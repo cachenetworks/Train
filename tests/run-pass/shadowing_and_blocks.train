@@ -1,0 +1,22 @@
+depart {
+    let x = 5;
+    let x = x * 2;
+    let y = {
+        let inner = x + 1;
+        inner * 2
+    };
+    say("{x} {y}");
+    let mut speed = 100;
+    speed += 50;
+    speed -= 10;
+    speed *= 2;
+    speed /= 4;
+    speed %= 40;
+    say("Current speed: {speed}");
+    let early = 3;
+    if early == 3 {
+        say("leaving early");
+        return;
+    }
+    say("unreachable");
+}

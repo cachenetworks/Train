@@ -1,0 +1,4 @@
+// error: T0027
+depart {
+    let b: u8 = 256;
+}

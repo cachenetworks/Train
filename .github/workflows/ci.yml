@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - name: Acceptance (train new / depart / test / assemble)
+        shell: bash
+        run: |
+          cargo build --locked -p train-cli
+          TRAIN="$PWD/target/debug/train"
+          cd "$RUNNER_TEMP"
+          "$TRAIN" new hello-world
+          cd hello-world
+          "$TRAIN" depart | tr -d '\r' > out.txt
+          printf 'Hello from Train!\nThe answer is 42\n' | diff - out.txt
+          "$TRAIN" inspect
+          "$TRAIN" test
+          "$TRAIN" assemble --release

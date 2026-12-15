@@ -1,0 +1,5 @@
+// panic: attempt to add with overflow
+depart {
+    let x: u8 = 250;
+    say(x + 10);
+}

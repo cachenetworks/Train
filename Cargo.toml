@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/cachenetworks/Train"
+rust-version = "1.80"
+
+[workspace.dependencies]
+train-diagnostics = { path = "crates/train-diagnostics" }
+train-lexer = { path = "crates/train-lexer" }
+train-ast = { path = "crates/train-ast" }
+train-parser = { path = "crates/train-parser" }
+train-types = { path = "crates/train-types" }
+train-codegen = { path = "crates/train-codegen" }
+locomotive = { path = "crates/locomotive" }
+cranelift-codegen = "0.138.1"
+cranelift-frontend = "0.138.1"
+cranelift-module = "0.138.1"
+cranelift-object = "0.138.1"
+cranelift-native = "0.138.1"
+cc = "1"
+serde_json = "1"

@@ -1,0 +1,6 @@
+// panic: assertion failed at
+depart {
+    say("before");
+    assert(1 + 1 == 3);
+    say("after");
+}

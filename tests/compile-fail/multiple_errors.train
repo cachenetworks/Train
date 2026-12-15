@@ -1,0 +1,8 @@
+// error: T0022 T0020 T0023
+fn f(a: i64) -> i64 { a }
+depart {
+    let x = 1;
+    x = 2;
+    say(nope);
+    f(1, 2);
+}

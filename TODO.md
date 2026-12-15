@@ -1,0 +1,111 @@
+# TODO
+
+Tick a task only when it is implemented **and** covered by passing tests.
+
+## Phase 0 — Foundation
+- [x] Initialise Git repository and Rust workspace
+- [x] Establish compiler architecture ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
+- [x] Write language design principles (README, SPECIFICATION)
+- [x] Define initial lexical grammar
+- [x] Define syntax grammar ([docs/GRAMMAR.md](docs/GRAMMAR.md))
+- [x] Specify primitive types
+- [x] Establish coding standards ([CONTRIBUTING.md](CONTRIBUTING.md))
+- [x] Configure CI (Linux + Windows)
+- [x] Configure automated testing
+- [x] Create initial documentation
+- [x] Establish semantic versioning (CHANGELOG)
+
+## Phase 1 — Frontend
+- [x] Source manager
+- [x] Lexer and token definitions
+- [x] Parser and AST
+- [x] Source spans
+- [x] Diagnostic engine (themed, professional, JSON, colour)
+- [x] Comments (nested block comments)
+- [x] String literals, escapes and interpolation
+- [x] Integer literals
+- [x] Operators
+- [x] Parser recovery
+- [x] Lexer and parser tests
+- [ ] Float and char literals
+- [ ] Parser fuzzing harness (cargo-fuzz)
+- [ ] Property-based tests
+
+## Phase 2 — Core language
+- [x] Variables and mutability
+- [x] Checked integer arithmetic
+- [x] Functions and recursion
+- [x] Control flow (`if`/`else`, `while`, `loop`, `break`, `continue`, `return`)
+- [x] `depart`, `say`, `assert`
+- [x] Type checking and literal type inference
+- [ ] Modules: `carriage` declarations, `.carriage` discovery
+- [ ] `board` imports and name resolution across files
+- [ ] Structures
+- [ ] Enumerations
+- [ ] Pattern matching (`match`)
+- [ ] `for` loops and ranges
+- [ ] Owned `String`, arrays, slices, collections
+- [ ] Explicit `as` conversions
+
+## Phase 3 — Native compilation
+- [ ] Design TIR (deferred, see DECISIONS.md D-003)
+- [x] Cranelift backend integration
+- [x] Function calling convention (platform C ABI)
+- [x] Linking (MSVC `link.exe` on Windows, `cc` on Unix)
+- [x] Standalone executables
+- [x] Debug and release builds
+- [ ] Debug info (DWARF / CodeView)
+- [ ] Cross-compilation targets
+- [ ] Performance benchmarks (see BENCHMARKS.md)
+
+## Phase 4 — Memory safety
+- [ ] Specify ownership semantics (RFC)
+- [ ] Move analysis
+- [ ] Immutable and mutable borrowing
+- [ ] Lifetime analysis
+- [ ] Deterministic destruction
+- [ ] Borrow checker
+- [ ] Explicit `unsafe` boundaries
+- [ ] Positive and compile-fail ownership tests
+- [ ] Memory-safety audit
+
+## Phase 5 — Advanced language
+- [ ] Generics
+- [ ] Traits
+- [ ] Closures
+- [ ] Iterators
+- [ ] `Result` and `?` propagation
+- [ ] `track` structured concurrency
+- [ ] async / await
+- [ ] Typed signals
+- [ ] C FFI
+
+## Phase 6 — Ecosystem
+- [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help
+- [x] `manifest.freight` reader
+- [ ] Freight dependency resolution and lockfiles
+- [ ] Railway standard library
+- [ ] Rail formatter
+- [ ] Inspector linter
+- [ ] `train repair`
+- [ ] Ticket: named test functions, filtering, timeouts
+- [ ] Signal language server
+- [ ] VS Code extension
+- [ ] Conductor debugger
+- [ ] Speedometer profiler
+- [ ] Manual documentation generator
+- [ ] Junction toolchain manager
+- [ ] Depot registry
+- [ ] Trainyard playground
+- [ ] Platform REPL
+
+## Phase 7 — Production readiness
+- [ ] Compiler fuzzing
+- [ ] Security review
+- [ ] Memory-safety review
+- [ ] Compatibility test suite
+- [ ] Compile-time and runtime performance work
+- [ ] Platform validation
+- [ ] Installers
+- [ ] Published documentation and tutorials
+- [ ] Stable release

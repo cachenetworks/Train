@@ -1,0 +1,2 @@
+// error: T0012
+fn main() {}

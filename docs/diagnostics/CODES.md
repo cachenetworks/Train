@@ -1,0 +1,40 @@
+# Diagnostic Codes
+
+Codes are stable: once a code is published, its meaning never changes. Retired
+codes are never reused.
+
+| Code | Stage | Meaning |
+|---|---|---|
+| T0001 | lexer | Unexpected character |
+| T0002 | lexer | Unterminated string literal |
+| T0003 | lexer | Unterminated block comment |
+| T0004 | lexer | Invalid or too-large integer literal |
+| T0005 | parser | Unknown escape sequence in a string |
+| T0006 | lexer | Source file too large |
+| T0007 | parser | Nesting too deep |
+| T0010 | parser | Unexpected token (expected X, found Y), including chained comparisons |
+| T0011 | parser | Malformed string interpolation |
+| T0012 | checker | Missing or duplicate `depart` entry point |
+| T0013 | parser | Reserved feature not implemented yet |
+| T0020 | checker | Unknown name |
+| T0021 | checker | Type mismatch |
+| T0022 | checker | Assignment to an immutable variable |
+| T0023 | checker | Wrong number of arguments |
+| T0024 | checker | Unknown type |
+| T0025 | checker | Duplicate definition, or redefinition of a built-in |
+| T0027 | checker | Integer literal out of range for its type |
+| T0028 | checker | Operator not applicable to operand types |
+| T0029 | checker | `break`/`continue` outside a loop |
+| T0030 | checker | Invalid assignment target |
+| T0031 | checker | Interpolated string used outside `say` |
+
+Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
+`T0042` example, use after move, will land in this range).
+
+## Output formats
+
+- Themed (default): `DERAILED [T0021]: ...` with a "Suggested repair" section.
+- Professional (`--professional` / `trainc --style professional`): `error [T0021]: ...`.
+- JSON (`--message-format json`): one object per line, with the fields
+  `severity code message file span{start,end} line column end_line end_column label notes help`.
+- Colour is enabled for terminals and disabled by `--color never` or `NO_COLOR`.

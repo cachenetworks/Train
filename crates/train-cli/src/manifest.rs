@@ -1,0 +1,208 @@
+//! Reader for `manifest.freight` project manifests.
+//!
+//! Grammar (a restricted declarative format):
+//!
+//! ```text
+//! manifest  := "freight" "{" entry* "}"
+//! entry     := IDENT ":" STRING ","?  |  IDENT "{" entry* "}"
+//! ```
+
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    pub edition: Option<String>,
+    pub license: Option<String>,
+    pub dependencies: BTreeMap<String, String>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Str(String),
+    Punct(char),
+}
+
+fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
+    let mut out = Vec::new();
+    let mut chars = src.char_indices().peekable();
+    let mut line = 1;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\n' => line += 1,
+            c if c.is_whitespace() => {}
+            '/' if src[i..].starts_with("//") => {
+                while chars.peek().is_some_and(|&(_, c)| c != '\n') {
+                    chars.next();
+                }
+            }
+            '{' | '}' | ':' | ',' => out.push((Tok::Punct(c), line)),
+            '"' => {
+                let mut s = String::new();
+                loop {
+                    match chars.next() {
+                        Some((_, '"')) => break,
+                        Some((_, '\\')) => match chars.next() {
+                            Some((_, '"')) => s.push('"'),
+                            Some((_, '\\')) => s.push('\\'),
+                            _ => return Err(format!("line {line}: unsupported escape in string")),
+                        },
+                        Some((_, '\n')) | None => return Err(format!("line {line}: unterminated string")),
+                        Some((_, c)) => s.push(c),
+                    }
+                }
+                out.push((Tok::Str(s), line));
+            }
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => {
+                let mut s = String::from(c);
+                while let Some(&(_, c)) = chars.peek() {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        s.push(c);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                out.push((Tok::Ident(s), line));
+            }
+            other => return Err(format!("line {line}: unexpected character `{other}`")),
+        }
+    }
+    Ok(out)
+}
+
+struct P {
+    toks: Vec<(Tok, usize)>,
+    pos: usize,
+}
+
+impl P {
+    fn line(&self) -> usize {
+        self.toks.get(self.pos).or(self.toks.last()).map_or(1, |t| t.1)
+    }
+
+    fn next(&mut self) -> Option<&Tok> {
+        let t = self.toks.get(self.pos).map(|t| &t.0);
+        self.pos += 1;
+        t
+    }
+
+    fn expect(&mut self, c: char) -> Result<(), String> {
+        let line = self.line();
+        match self.next() {
+            Some(Tok::Punct(p)) if *p == c => Ok(()),
+            _ => Err(format!("line {line}: expected `{c}`")),
+        }
+    }
+
+    /// Parse `{ entries }` into a flat map; nested tables become `table.key`.
+    fn table(&mut self, prefix: &str, out: &mut BTreeMap<String, String>) -> Result<(), String> {
+        self.expect('{')?;
+        loop {
+            let line = self.line();
+            let key = match self.next() {
+                Some(Tok::Punct('}')) => return Ok(()),
+                Some(Tok::Ident(k)) => k.clone(),
+                _ => return Err(format!("line {line}: expected a key or `}}`")),
+            };
+            let full = if prefix.is_empty() { key } else { format!("{prefix}.{key}") };
+            match self.toks.get(self.pos).map(|t| &t.0) {
+                Some(Tok::Punct('{')) => self.table(&full, out)?,
+                Some(Tok::Punct(':')) => {
+                    self.pos += 1;
+                    let line = self.line();
+                    match self.next() {
+                        Some(Tok::Str(v)) => {
+                            let v = v.clone();
+                            if out.insert(full.clone(), v).is_some() {
+                                return Err(format!("line {line}: duplicate key `{full}`"));
+                            }
+                        }
+                        _ => return Err(format!("line {line}: expected a string value for `{full}`")),
+                    }
+                }
+                _ => return Err(format!("line {line}: expected `:` or `{{` after `{full}`")),
+            }
+            if let Some(Tok::Punct(',')) = self.toks.get(self.pos).map(|t| &t.0) {
+                self.pos += 1;
+            }
+        }
+    }
+}
+
+pub fn parse(src: &str) -> Result<Manifest, String> {
+    let mut p = P { toks: tokenize(src)?, pos: 0 };
+    match p.next() {
+        Some(Tok::Ident(k)) if k == "freight" => {}
+        _ => return Err("line 1: a manifest starts with `freight {`".into()),
+    }
+    let mut map = BTreeMap::new();
+    p.table("", &mut map)?;
+    if p.pos < p.toks.len() {
+        return Err(format!("line {}: unexpected content after the closing `}}`", p.line()));
+    }
+    let mut m = Manifest::default();
+    for (k, v) in map {
+        match k.as_str() {
+            "name" => m.name = v,
+            "version" => m.version = v,
+            "edition" => m.edition = Some(v),
+            "license" => m.license = Some(v),
+            _ => match k.strip_prefix("dependencies.") {
+                Some(dep) => {
+                    m.dependencies.insert(dep.to_string(), v);
+                }
+                None => return Err(format!("unknown manifest key `{k}`")),
+            },
+        }
+    }
+    if m.name.is_empty() {
+        return Err("the manifest is missing `name`".into());
+    }
+    if !m.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("invalid package name `{}`: use letters, digits, `-` and `_`", m.name));
+    }
+    if m.version.is_empty() {
+        return Err("the manifest is missing `version`".into());
+    }
+    Ok(m)
+}
+
+pub fn template(name: &str) -> String {
+    format!("freight {{\n    name: \"{name}\",\n    version: \"0.1.0\",\n    edition: \"2026\",\n\n    dependencies {{\n    }}\n}}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_example_manifest() {
+        let m = parse(
+            "freight {\n name: \"my-application\",\n version: \"0.1.0\",\n edition: \"2026\",\n license: \"MIT\",\n\n dependencies {\n  http: \"1.0\",\n  json: \"2.0\",\n }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(m.name, "my-application");
+        assert_eq!(m.license.as_deref(), Some("MIT"));
+        assert_eq!(m.dependencies.len(), 2);
+    }
+
+    #[test]
+    fn template_round_trips() {
+        let m = parse(&template("hello-world")).unwrap();
+        assert_eq!((m.name.as_str(), m.version.as_str()), ("hello-world", "0.1.0"));
+        assert!(m.dependencies.is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_manifests() {
+        assert!(parse("").is_err());
+        assert!(parse("freight { version: \"1\" }").is_err());
+        assert!(parse("freight { name: \"a b\", version: \"1\" }").is_err());
+        assert!(parse("freight { name: \"a\", version: \"1\", bogus: \"x\" }").is_err());
+        assert!(parse("freight { name: \"a\", name: \"b\", version: \"1\" }").is_err());
+        assert!(parse("freight { name: \"a\" ").is_err());
+    }
+}

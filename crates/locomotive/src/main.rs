@@ -1,0 +1,97 @@
+//! `trainc`: compile a single Train source file to a native executable.
+//!
+//! Usage: trainc <file.train> [-o <output>] [--release] [--check]
+//!               [--message-format human|json] [--style themed|professional]
+//!               [--color auto|always|never]
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use locomotive::{MessageFormat, OptLevel, ReportOptions};
+use train_diagnostics::Style;
+
+const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
+[--message-format human|json] [--style themed|professional] [--color auto|always|never]";
+
+fn main() -> ExitCode {
+    locomotive::with_compiler_stack(run)
+}
+
+fn run() -> ExitCode {
+    let mut input = None;
+    let mut output = None;
+    let mut opt = OptLevel::Debug;
+    let mut check_only = false;
+    let mut format = MessageFormat::Human;
+    let mut style = Style::Themed;
+    let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "-o" => output = args.next().map(PathBuf::from),
+            "--release" => opt = OptLevel::Release,
+            "--check" => check_only = true,
+            "--message-format" => match args.next().as_deref() {
+                Some("json") => format = MessageFormat::Json,
+                Some("human") => format = MessageFormat::Human,
+                _ => return usage(),
+            },
+            "--style" => match args.next().as_deref() {
+                Some("themed") => style = Style::Themed,
+                Some("professional") => style = Style::Professional,
+                _ => return usage(),
+            },
+            "--color" => match args.next().as_deref() {
+                Some("always") => color = true,
+                Some("never") => color = false,
+                Some("auto") => {}
+                _ => return usage(),
+            },
+            "--version" | "-V" => {
+                println!("trainc (Locomotive) {}", locomotive::VERSION);
+                return ExitCode::SUCCESS;
+            }
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            _ if input.is_none() && !a.starts_with('-') => input = Some(PathBuf::from(a)),
+            _ => return usage(),
+        }
+    }
+    let Some(input) = input else { return usage() };
+
+    let checked = match locomotive::check_file(&input) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("trainc: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    eprint!("{}", checked.render(ReportOptions { format, style, color }));
+    if checked.error_count() > 0 {
+        return ExitCode::FAILURE;
+    }
+    if check_only {
+        return ExitCode::SUCCESS;
+    }
+    let output = output.unwrap_or_else(|| {
+        PathBuf::from(locomotive::exe_name(&input.file_stem().unwrap_or_default().to_string_lossy()))
+    });
+    let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
+    let result = locomotive::build_executable(&checked, opt, &work, &output);
+    let _ = std::fs::remove_dir_all(&work);
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("trainc: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(64)
+}

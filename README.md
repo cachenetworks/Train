@@ -1,9 +1,115 @@
 # Train
 
-Train is a new programming language.
+**Write safe code. Stay on track. Never derail.**
+*Serious performance. Ridiculous branding.*
 
-> 🚧 Early development — syntax, semantics, and tooling are still being designed.
+Train is a new compiled systems programming language. It aims for Rust-class
+performance and safety with a friendlier syntax, excellent diagnostics, and a
+railway theme you can switch off.
+
+> **Status: v0.1.0 "First Departure"** is an early compiler for a small
+> language subset (integers, booleans, functions and control flow). It compiles
+> to **native standalone executables** through Cranelift. Ownership,
+> structs, modules and most tooling are not built yet. See
+> [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
+```train
+fn fib(n: u64) -> u64 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+depart {
+    say("Hello from Train!");
+
+    let mut speed = 100;
+    speed += 50;
+
+    say("Current speed: {speed}");
+    say("fib(30) = {fib(30)}");
+}
+```
+
+## Quick start
+
+Requirements: a Rust toolchain (1.80 or newer), plus a system linker. On
+Windows that is Visual Studio Build Tools with "Desktop development with C++".
+On Linux and macOS, `cc` must be on `PATH`.
+
+```bash
+git clone https://github.com/cachenetworks/Train
+cd Train
+cargo install --path crates/train-cli      # installs `train`
+cargo install --path crates/locomotive     # installs `trainc` (optional)
+
+train new hello-world
+cd hello-world
+train depart
+```
+
+```text
+Hello from Train!
+The answer is 42
+```
+
+## Commands
+
+| Command | Alias | What it does |
+|---|---|---|
+| `train new <name>` / `train init` | | Create a project |
+| `train depart` | `run` | Build and run |
+| `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
+| `train inspect [--strict]` | `check` | Type-check without building |
+| `train test` | | Compile and run each `tests/**/*.ticket` |
+| `train clean` | | Remove `build/` |
+
+Diagnostics support `--professional` (no theme), `--message-format json`
+and `--color never`. Run `train help` for the full list, including exit codes.
+
+```text
+DERAILED [T0022]: cannot assign twice to immutable variable `speed`
+  --> src/main.train:4:5
+ 3 |     let speed = 100;
+ 4 |     speed += 50;
+   |     ^^^^^^^^^^^
+   |     cannot assign
+
+Suggested repair:
+
+    Declare it as mutable: `let mut speed`.
+
+Departure cancelled.
+1 error, 0 warnings.
+```
+
+## What is implemented
+
+- Integer types `i8`–`i64` and `u8`–`u64`, plus `bool` and `str` literals. There are no
+  implicit conversions.
+- Overflow, division by zero and failed `assert`s **panic in every build
+  profile** (exit code 101).
+- Functions, recursion, `let`/`let mut`, shadowing, block expressions,
+  `if`/`else`, `while`, `loop`, `break`, `continue`, `return`.
+- `say` with `{expr}` interpolation.
+
+Reserved but not yet implemented (the compiler says so with `T0013`): `struct`,
+`enum`, `impl`, `match`, `for`, `board`/`carriage` modules, `track`, async,
+signals, references and `unsafe`.
+
+## Documentation
+
+- [Language specification](docs/SPECIFICATION.md) · [Grammar](docs/GRAMMAR.md) · [Diagnostic codes](docs/diagnostics/CODES.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [File types](docs/FILE_TYPES.md)
+- [Roadmap](ROADMAP.md) · [TODO](TODO.md) · [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [AI agents](AGENTS.md)
+
+## Ecosystem names
+
+Locomotive (compiler, `trainc`), Freight (package manager), Depot (registry),
+Signal (LSP), Conductor (debugger), Rail (formatter), Inspector (linter),
+Speedometer (profiler), Ticket (tests), Manual (docs), Junction (toolchain
+manager), Railway (standard library), Platform (REPL), Trainyard (playground).
+Only Locomotive, the `train` CLI and Ticket's basic runner exist today.
 
 ## License
 
-TBD
+[MIT](LICENSE)

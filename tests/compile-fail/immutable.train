@@ -1,0 +1,5 @@
+// error: T0022
+depart {
+    let speed = 100;
+    speed += 50;
+}

@@ -1,0 +1,8 @@
+depart {
+    say("Hello from Train!");
+
+    let a = 20;
+    let b = 22;
+
+    say("The answer is {a + b}");
+}

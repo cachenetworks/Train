@@ -1,0 +1,6 @@
+// error: T0021
+fn add(a: i32, b: i32) -> i32 { a + b }
+depart {
+    let x: i64 = 1;
+    say(add(x, 2));
+}

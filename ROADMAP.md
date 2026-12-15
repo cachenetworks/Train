@@ -1,0 +1,29 @@
+# Roadmap
+
+Milestones are ordered by feature dependency, not by date. The status column
+reflects the code in this repository.
+
+| Version | Name | Objective | Status |
+|---|---|---|---|
+| v0.0.1 | First Tracks | Project foundation | **Done** |
+| v0.0.2 | Starting Engine | Lexer and parser | **Done** |
+| v0.0.3 | First Carriage | AST and module system | AST done. Modules not started |
+| v0.1.0 | First Departure | Executable core language | **Done** (scalar subset, native executables) |
+| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | Not started |
+| v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Not started |
+| v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | Not started |
+| v0.5.0 | Freight Service | Package manager | Manifest reader only |
+| v0.6.0 | Switching Tracks | `track` structured concurrency, async | Not started |
+| v0.7.0 | Green Signals | Signal LSP, Rail formatter, Inspector linter, VS Code | Not started |
+| v0.8.0 | Connecting Stations | C FFI, standard library breadth | Not started |
+| v0.9.0 | Final Inspection | Security, performance, stabilisation | Not started |
+| v1.0.0 | All Aboard | Stable release | — |
+| v1.1.0 | Express Service | Compiler and tooling improvements | — |
+| v1.5.0 | Transcontinental | Expanded platform support | — |
+| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | — |
+
+## Why v0.1.0 came before the v0.0.3 module system
+
+The v0.1 acceptance criterion (`train new` / `train depart` producing a real
+native executable) shapes every later stage, so the full vertical slice was
+built first to validate the architecture end to end. Modules are next.

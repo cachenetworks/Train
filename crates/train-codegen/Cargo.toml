@@ -1,0 +1,17 @@
+[package]
+name = "train-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+
+[dependencies]
+train-ast.workspace = true
+train-types.workspace = true
+cranelift-codegen.workspace = true
+cranelift-frontend.workspace = true
+cranelift-module.workspace = true
+cranelift-object.workspace = true
+cranelift-native.workspace = true
+train-diagnostics.workspace = true
+target-lexicon = "0.13.6"

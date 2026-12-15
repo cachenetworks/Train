@@ -1,0 +1,5 @@
+// error: T0010
+depart {
+    let a = 1
+    say(a);
+}

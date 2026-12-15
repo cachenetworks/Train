@@ -1,0 +1,19 @@
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+depart {
+    say(add(10, -30));
+    let max: u64 = 18446744073709551615;
+    let min: i64 = -9223372036854775808;
+    say("max {max} min {min}");
+    let small: i8 = -128;
+    let byte: u8 = 255;
+    say("{small} {byte}");
+    say(17 / 5);
+    say(-17 / 5);
+    say(-17 % 5);
+    let u: u32 = 7;
+    say(u % 4);
+    say(0);
+}

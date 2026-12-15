@@ -1,0 +1,4 @@
+// error: T0020
+depart {
+    say(cargo);
+}

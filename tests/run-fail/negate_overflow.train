@@ -1,0 +1,5 @@
+// panic: attempt to negate with overflow
+fn neg(a: i16) -> i16 { -a }
+depart {
+    say(neg(-32768));
+}

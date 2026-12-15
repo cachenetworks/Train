@@ -1,0 +1,29 @@
+# Progress
+
+**Current version:** 0.1.0 "First Departure" (2026-12-15)
+
+## Works today
+
+- `train new hello-world && cd hello-world && train depart` builds a **native,
+  standalone executable** with Cranelift and runs it.
+- `train inspect`, `train test`, `train assemble [--release]`, `train clean`.
+- `trainc file.train -o out` compiles single files.
+- Language: functions, recursion, `let` / `let mut`, shadowing, the integer
+  types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
+  arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
+  `while`, `loop`, `break`, `continue`, `return`, `say` with interpolation, and
+  `assert`.
+- Diagnostics: 22 stable codes, multiple errors per run, and themed,
+  professional and JSON output.
+
+## Verified on
+
+- Windows 11 x86-64 (MSVC linker): the full test suite, in debug and release.
+- Linux x86-64: CI is configured, but nothing has run there yet. The first CI
+  run will be the first validation.
+
+## Tests
+
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 4 run-pass,
+5 run-fail and 8 compile-fail programs. The run tests are built in both the
+debug and release profiles.

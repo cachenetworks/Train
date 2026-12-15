@@ -1,0 +1,30 @@
+# File Types
+
+All executable source extensions share **one** grammar and type system. The
+extension states a file's role in a project. It does not select a different
+language. Configuration formats use small, restricted declarative grammars.
+
+| Extension | Role | Status in v0.1 |
+|---|---|---|
+| `.train` | Application entry point (`src/main.train`) | **Implemented.** Compiled by `train`/`trainc` |
+| `.ticket` | Tests. Each file is a program with a `depart` block. It passes if it exits with status 0 | **Implemented.** Discovered recursively under `tests/` by `train test` |
+| `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, dependencies). Declaring a dependency is an error until Freight ships |
+| `.carriage` | Modules | Proposed (v0.0.3/v0.1.x, with `carriage`/`board`) |
+| `.engine` | Core logic modules | Proposed. Same grammar as `.carriage` |
+| `.coupling` | Interfaces and contracts | Proposed (needs traits) |
+| `.brake` | Error-handling policies | Proposed (needs `Result`) |
+| `.signal` | Typed events | Proposed |
+| `.station` | Services and endpoints | Proposed |
+| `.track` | Pipelines and workflows | Proposed |
+| `.timetable` | Scheduled tasks | Proposed |
+| `.cabin` | Application configuration (declarative) | Proposed |
+| `.cargo` | Static resources and data (declarative) | Proposed |
+| `.junction` | Workspace and build configuration (declarative) | Proposed |
+| `.blueprint` | Project templates | Proposed (`train new` currently uses a built-in template) |
+
+## Current discovery rules
+
+1. `train` walks up from the current directory to the nearest `manifest.freight`.
+2. The entry point is `src/main.train`.
+3. `train test` compiles and runs every `tests/**/*.ticket` in sorted order.
+4. Build output goes to `build/<debug|release>/`.
