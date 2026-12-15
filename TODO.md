@@ -42,9 +42,13 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] `board` imports and name resolution across files
 - [x] `pub` visibility for functions
 - [ ] Nested module paths (`board engine.boiler;`)
-- [ ] Structures
-- [ ] Enumerations
-- [ ] Pattern matching (`match`)
+- [x] Structures (literals, field access, field assignment, nesting)
+- [x] Enumerations (unit and payload variants)
+- [x] `impl` blocks: associated functions, `self` / `&self` / `&mut self` methods
+- [x] Pattern matching (`match`) with exhaustiveness checking
+- [ ] Nested variant patterns
+- [ ] Equality (`==`) for structs and enums
+- [ ] Per-field visibility
 - [ ] `for` loops and ranges
 - [ ] Owned `String`, arrays, slices, collections
 - [ ] Explicit `as` conversions

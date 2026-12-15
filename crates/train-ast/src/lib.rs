@@ -1,8 +1,8 @@
 //! Abstract syntax tree for Train.
 //!
-//! Every expression carries a unique [`ExprId`] so later passes (type
-//! checking, code generation) can attach information without mutating the
-//! tree.
+//! Every expression and pattern carries a unique [`ExprId`] so later passes
+//! (type checking, code generation) can attach information without mutating
+//! the tree.
 
 use train_diagnostics::Span;
 
@@ -36,6 +36,9 @@ impl Module {
 #[derive(Clone, Debug)]
 pub enum Item {
     Fn(FnDecl),
+    Struct(StructDecl),
+    Enum(EnumDecl),
+    Impl(ImplBlock),
     /// `carriage name;`: declares the module a `.carriage` file defines.
     Carriage {
         name: String,
@@ -53,12 +56,25 @@ pub enum Item {
     },
 }
 
+/// How a method receives `self`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Receiver {
+    /// `self`
+    Value,
+    /// `&self`
+    Ref,
+    /// `&mut self`
+    RefMut,
+}
+
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     /// Declared `pub`: callable from other modules.
     pub public: bool,
     pub name: String,
     pub name_span: Span,
+    /// `self` parameter, if the function is a method.
+    pub receiver: Option<(Receiver, Span)>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     pub body: Block,
@@ -73,9 +89,51 @@ pub struct Param {
     pub span: Span,
 }
 
-/// A written type. Only named types exist in this version.
+#[derive(Clone, Debug)]
+pub struct StructDecl {
+    pub public: bool,
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldDecl {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDecl {
+    pub public: bool,
+    pub name: String,
+    pub name_span: Span,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantDecl {
+    pub name: String,
+    /// Positional payload types; empty for a unit variant.
+    pub fields: Vec<TypeExpr>,
+    pub span: Span,
+}
+
+/// `impl Type { fn ... }`
+#[derive(Clone, Debug)]
+pub struct ImplBlock {
+    pub ty: TypeExpr,
+    pub methods: Vec<FnDecl>,
+    pub span: Span,
+}
+
+/// A written type: `name` or `module.name`.
 #[derive(Clone, Debug)]
 pub struct TypeExpr {
+    pub module: Option<(String, Span)>,
     pub name: String,
     pub span: Span,
 }
@@ -160,6 +218,48 @@ pub enum StrPart {
 }
 
 #[derive(Clone, Debug)]
+pub struct FieldInit {
+    pub name: String,
+    pub span: Span,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    pub id: ExprId,
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    /// `_`
+    Wild,
+    /// A bare name: a unit variant of the scrutinee's enum if one has this
+    /// name, otherwise a new binding.
+    Ident(String),
+    /// An integer literal, optionally negated.
+    Int {
+        negative: bool,
+        value: u128,
+    },
+    Bool(bool),
+    /// `Variant(..)`, `Enum.Variant`, `Enum.Variant(..)` or
+    /// `module.Enum.Variant(..)`. `args` is `None` without parentheses.
+    Variant {
+        path: Vec<(String, Span)>,
+        args: Option<Vec<Pattern>>,
+    },
+}
+
+#[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(u128),
     Bool(bool),
@@ -173,12 +273,37 @@ pub enum ExprKind {
         target: Box<Expr>,
         value: Box<Expr>,
     },
+    /// `name(args)`
     Call {
-        /// `module.callee(...)`: the module qualifier, if any.
-        module: Option<(String, Span)>,
         callee: String,
         callee_span: Span,
         args: Vec<Expr>,
+    },
+    /// `receiver.method(args)`. The receiver may also name a module
+    /// (`database.connect()`) or a type (`Locomotive.new()`, `Shape.Circle(1)`);
+    /// the type checker decides.
+    MethodCall {
+        receiver: Box<Expr>,
+        method: String,
+        method_span: Span,
+        args: Vec<Expr>,
+    },
+    /// `base.name`: a struct field, or a unit enum variant (`Signal.Green`).
+    Field {
+        base: Box<Expr>,
+        name: String,
+        name_span: Span,
+    },
+    /// `Name { field: value, ... }` or `module.Name { ... }`
+    StructLit {
+        module: Option<(String, Span)>,
+        name: String,
+        name_span: Span,
+        fields: Vec<FieldInit>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
     },
     If {
         cond: Box<Expr>,
@@ -203,6 +328,13 @@ pub enum ExprKind {
 impl Expr {
     /// Block-like expressions may appear as statements without a `;`.
     pub fn is_block_like(&self) -> bool {
-        matches!(self.kind, ExprKind::If { .. } | ExprKind::While { .. } | ExprKind::Loop { .. } | ExprKind::Block(_))
+        matches!(
+            self.kind,
+            ExprKind::If { .. }
+                | ExprKind::While { .. }
+                | ExprKind::Loop { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Match { .. }
+        )
     }
 }

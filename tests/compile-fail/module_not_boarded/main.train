@@ -1,4 +1,4 @@
-// error: T0032
+// error: T0020
 depart {
     database.connect();
 }

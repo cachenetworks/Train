@@ -89,10 +89,10 @@ fn chained_comparison_is_rejected() {
 
 #[test]
 fn unimplemented_features_are_named() {
-    let src = "struct S { a: i32 }\nfn main() { match x { } }\ndepart {}";
+    let src = "track { a(); }\nfn main() { for x in y { } }\ndepart {}";
     let p = parse_source(FileId(0), src);
     assert_eq!(p.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["T0013", "T0013"]);
-    assert!(p.diagnostics[0].message.contains("struct"));
+    assert!(p.diagnostics[0].message.contains("track"));
     // Recovery keeps the later `depart`.
     assert!(p.program.items.iter().any(|i| matches!(i, Item::Depart { .. })));
 }
@@ -107,10 +107,19 @@ fn bad_interpolations() {
 
 #[test]
 fn deep_nesting_is_bounded() {
-    let src = format!("depart {{ let x = {}1{}; }}", "(".repeat(5000), ")".repeat(5000));
-    assert!(codes(&src).contains(&"T0007"));
-    let src = format!("depart {{ let x = {}1; }}", "-".repeat(5000));
-    assert!(codes(&src).contains(&"T0007"));
+    // Like the compiler driver, give the parser a generous stack: the depth
+    // limit bounds recursion, but unoptimised builds use large frames.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let src = format!("depart {{ let x = {}1{}; }}", "(".repeat(5000), ")".repeat(5000));
+            assert!(codes(&src).contains(&"T0007"));
+            let src = format!("depart {{ let x = {}1; }}", "-".repeat(5000));
+            assert!(codes(&src).contains(&"T0007"));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]
@@ -140,8 +149,10 @@ fn modules_pub_and_qualified_calls() {
     let Item::Fn(f) = &p.items[2] else { panic!() };
     assert!(f.public);
     let Stmt::Expr(call) = &f.body.stmts[0] else { panic!() };
-    let ExprKind::Call { module: Some((m, _)), callee, .. } = &call.kind else { panic!("{call:?}") };
-    assert_eq!((m.as_str(), callee.as_str()), ("math", "add"));
+    // `math.add(...)` parses as a method call; the checker resolves `math` as a module.
+    let ExprKind::MethodCall { receiver, method, .. } = &call.kind else { panic!("{call:?}") };
+    assert!(matches!(&receiver.kind, ExprKind::Ident(m) if m == "math"));
+    assert_eq!(method, "add");
     let Item::Fn(g) = &p.items[3] else { panic!() };
     assert!(!g.public);
 }
@@ -151,7 +162,7 @@ fn module_syntax_errors() {
     assert_eq!(codes("board;"), vec!["T0010"]);
     assert_eq!(codes("board a"), vec!["T0010"]);
     assert_eq!(codes("pub depart {}"), vec!["T0010"]);
-    assert_eq!(codes("depart { a.b; }"), vec!["T0013"]);
+    assert_eq!(codes("depart { a::b(); }"), vec!["T0010"]);
 }
 
 #[test]
@@ -160,4 +171,47 @@ fn expression_ids_continue_across_files() {
     let b = parse_source_from(FileId(1), "fn f() { say(2); }", a.expr_count);
     assert!(a.expr_count > 0);
     assert!(b.expr_count > a.expr_count);
+}
+
+#[test]
+fn structs_enums_impls() {
+    let p = parse_ok(
+        "pub struct P { x: i64, y: i64, }
+enum E { A, B(i64, bool) }
+impl P {
+ pub fn new() -> P { P { x: 1, y: 2 } }
+ fn m(&mut self, d: i64) { self.x += d; }
+ fn r(&self) -> i64 { self.x }
+}",
+    );
+    let Item::Struct(s) = &p.items[0] else { panic!() };
+    assert!(s.public);
+    assert_eq!(s.fields.len(), 2);
+    let Item::Enum(e) = &p.items[1] else { panic!() };
+    assert_eq!(e.variants[1].fields.len(), 2);
+    let Item::Impl(i) = &p.items[2] else { panic!() };
+    assert_eq!(i.methods.len(), 3);
+    assert!(i.methods[0].public && i.methods[0].receiver.is_none());
+    assert_eq!(i.methods[1].receiver.map(|r| r.0), Some(Receiver::RefMut));
+    assert_eq!(i.methods[2].receiver.map(|r| r.0), Some(Receiver::Ref));
+}
+
+#[test]
+fn struct_literals_are_not_parsed_in_conditions() {
+    // `x { ... }` after `if` is the condition followed by the body.
+    parse_ok("depart { let x = true; if x { say(1); } while x { break; } }");
+    parse_ok("depart { let p = P { a: 1 }; if (P { a: 1 }).a == 1 { } }");
+}
+
+#[test]
+fn postfix_chains_and_match() {
+    let p = parse_ok("depart { let n = match a.b.c(1).d { E.A => 1, E.B(x, _) => { x } B(-1, true) => 2, _ => 3 }; }");
+    let Stmt::Let { init, .. } = &depart_body(&p).stmts[0] else { panic!() };
+    let ExprKind::Match { scrutinee, arms } = &init.kind else { panic!() };
+    assert!(matches!(scrutinee.kind, ExprKind::Field { .. }));
+    assert_eq!(arms.len(), 4);
+    assert!(
+        matches!(&arms[2].pattern.kind, PatKind::Variant { path, args: Some(a) } if path.len() == 1 && a.len() == 2)
+    );
+    assert!(matches!(arms[3].pattern.kind, PatKind::Wild));
 }

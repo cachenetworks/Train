@@ -1,5 +1,0 @@
-// error: T0013
-struct Locomotive {
-    speed: u32,
-}
-depart {}

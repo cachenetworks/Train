@@ -9,7 +9,7 @@ reflects the code in this repository.
 | v0.0.2 | Starting Engine | Lexer and parser | **Done** |
 | v0.0.3 | First Carriage | AST and module system | **Done** (shipped in v0.1.1) |
 | v0.1.0 | First Departure | Executable core language | **Done** (scalar subset, native executables) |
-| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | Not started |
+| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2 |
 | v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Not started |
 | v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | Not started |
 | v0.5.0 | Freight Service | Package manager | Manifest reader only |
@@ -27,4 +27,5 @@ reflects the code in this repository.
 The v0.1 acceptance criterion (`train new` / `train depart` producing a real
 native executable) shapes every later stage, so the full vertical slice was
 built first to validate the architecture end to end. Modules followed in
-v0.1.1. Next is v0.2.0: structs, enums and `match`.
+v0.1.1. Structs, enums, methods and `match` followed in v0.1.2. Next:
+arrays and `for` loops, then the owned `String` type, then generics.

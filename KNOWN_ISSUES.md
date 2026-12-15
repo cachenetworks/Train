@@ -2,7 +2,11 @@
 
 - **No ownership or borrow checker yet.** v0.1 is safe only because it has no
   references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
-- **Flat module namespace.** Modules cannot be nested (`board a.b;`), and only functions can be exported.
+- **Flat module namespace.** Modules cannot be nested (`board a.b;`).
+- **Structs and enums are copied, not moved or borrowed** (DECISIONS D-009). This is sound today but changes with v0.3.0.
+- **No nested variant patterns** (`A(B(x))`), and no `==` on structs and enums.
+- **All struct fields are visible** wherever the struct type is.
+- **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Host-only compilation.** `--target` accepts only the host platform.
 - **Windows requires the MSVC linker** (Visual Studio Build Tools with the
   "Desktop development with C++" workload). Set `TRAIN_LINKER` to override it.

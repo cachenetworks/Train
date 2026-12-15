@@ -1,0 +1,9 @@
+// error: T0060
+enum Signal { Green, Yellow, Red }
+depart {
+    let s = Signal.Green;
+    match s {
+        Green => say("go"),
+        Red => say("stop"),
+    }
+}

@@ -27,10 +27,18 @@ codes are never reused.
 | T0029 | checker | `break`/`continue` outside a loop |
 | T0030 | checker | Invalid assignment target |
 | T0031 | checker | Interpolated string used outside `say` |
-| T0032 | loader/checker | Module not found, not boarded, or not boardable |
-| T0033 | checker | Call to a private function in another module |
+| T0032 | loader/checker | Module or type path not found, not boarded, or not boardable |
+| T0033 | checker | Use of a private function, method or type from another module |
 | T0034 | loader | Missing, mismatched, misplaced or duplicate `carriage` declaration |
 | T0036 | checker | `depart` inside a carriage |
+| T0037 | checker | Recursive type has infinite size |
+| T0038 | checker | Struct literal with a missing, unknown or duplicate field |
+| T0039 | checker | No such field, method, variant or associated function |
+| T0060 | checker | `match` is not exhaustive |
+| T0061 | checker | Pattern cannot match the scrutinee type, or unsupported nested pattern |
+| T0062 | checker | `impl` on a built-in type or a type from another carriage |
+| T0063 | checker | `&mut self` method called on a temporary |
+| T0064 | checker | `self` parameter outside an `impl` block |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

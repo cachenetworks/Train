@@ -1,0 +1,16 @@
+board yard;
+
+fn total(t: yard.Train) -> u32 {
+    t.cars * t.length()
+}
+
+depart {
+    let mut t = yard.Train.new(3);
+    t.couple(2);
+    say("cars {t.cars}, total {total(t)}");
+    let w = yard.Weather.Rain(7);
+    say(yard.delay(w));
+    say(yard.delay(yard.Weather.Clear));
+    let direct = yard.Train { cars: 1, id: 9 };
+    say(direct.id);
+}

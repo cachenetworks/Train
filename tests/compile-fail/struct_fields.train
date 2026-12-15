@@ -1,0 +1,5 @@
+// error: T0038 T0038
+struct Point { x: i64, y: i64 }
+depart {
+    let p = Point { x: 1, z: 2 };
+}

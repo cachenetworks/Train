@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.1. This document describes what is
+**Status:** draft, tracking compiler v0.1.2. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -52,10 +52,15 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 
 ### 2.1 Reserved keywords
 
-Implemented: `fn let mut if else while loop break continue return true false depart carriage board pub`.
+Implemented: `fn let mut if else while loop break continue return true false
+depart carriage board pub struct enum impl match`.
 
-Reserved for future use (using them gives `T0013`): `struct enum impl match for in as
-unsafe async await track signal emit listen station couple halt`.
+Reserved for future use (using them gives `T0013`): `for in as unsafe async await track`.
+
+**Contextual keywords:** `signal emit listen station couple halt` are ordinary
+identifiers today (`fn respond(signal: Signal)` is valid). They will be
+recognised as keywords only in the positions their future features use. `self`
+is an identifier with a special meaning as a method's first parameter (§5.1).
 
 `say` and `assert` are **not** keywords. They are built-in functions in the
 prelude (§7), and user code may not redefine them (`T0025`).
@@ -70,9 +75,50 @@ prelude (§7), and user code may not redefine them (`T0025`).
 | `str` | immutable, statically allocated UTF-8 string literal | pointer (8 bytes) |
 | `()` | unit: the type of expressions that produce no value | 0 |
 | `!` | never: expressions that do not complete (`return`, `break`, `continue`, a `loop` with no `break`) | — |
+| `struct` types | named records (§3.1) | sum of fields |
+| `enum` types | tagged unions (§3.2) | tag + largest payload |
 
-`!` coerces to every type. All current types are *Copy*: using a value never
-moves it, so the ownership rules (§9) do not yet restrict any program.
+`!` coerces to every type. All current types, including structs and enums,
+have **value semantics**: assigning or passing a value copies it. The ownership
+rules (§9) do not yet restrict any program.
+
+### 3.1 Structs
+
+```train
+pub struct Locomotive {
+    name: str,
+    speed: u32,
+}
+```
+
+A struct literal must initialise every field exactly once, in any order
+(`Locomotive { speed: 0, name: "Rocket" }`, `T0038`). `value.field` reads a
+field (`T0039` if there is none). A field can be assigned when the root variable
+is mutable: `loco.speed = 10`, `train.engine.speed += 5` (`T0022` otherwise).
+Fields are visible wherever the type is. A struct may not contain itself by
+value, directly or indirectly (`T0037`).
+
+### 3.2 Enums
+
+```train
+enum Cargo {
+    Empty,
+    Coal(u32),
+    Passengers(u16, bool),
+}
+```
+
+Variants without fields are written `Cargo.Empty`. Variants with fields are
+constructed like calls: `Cargo.Coal(250)`. Using the wrong form, or the wrong
+number of fields, is `T0023`. Enums are inspected with `match` (§6.5).
+
+### 3.3 Type paths and visibility
+
+Types live in their module's namespace. Another module's type is named
+`module.Type`, both in type positions (`fn f(t: yard.Train)`) and in expressions
+(`yard.Train.new()`, `yard.Weather.Rain(3)`, `yard.Train { ... }`). This
+requires `board module;` and `pub struct` / `pub enum` (`T0033`). A local
+variable shadows a type of the same name in expressions.
 
 **No implicit conversions.** Values of different integer types cannot be mixed
 (`T0021`, `T0028`). *Proposed:* explicit `as` conversions and checked
@@ -107,6 +153,39 @@ expression, or the value of an explicit `return expr;`. A non-unit function
 whose body can complete without producing a value is an error (`T0021`).
 Arguments are passed by value and evaluated left to right. The number of
 arguments must match (`T0023`).
+
+### 5.1 Methods and associated functions
+
+```train
+impl Locomotive {
+    fn new(name: str) -> Locomotive { Locomotive { name: name, speed: 0 } }  // associated
+    fn get_speed(&self) -> u32 { self.speed }                               // method
+    fn accelerate(&mut self, by: u32) { self.speed += by; }                 // mutating method
+}
+```
+
+An `impl` block must be in the module that declares the type (`T0062`), and
+cannot target built-in types. Inside it:
+
+- A function without `self` is an **associated function**, called as
+  `Type.name(...)`.
+- `self`, `&self` and `&mut self` declare a **method**, called as
+  `value.name(...)`. `self` is an immutable local inside `self` and `&self`
+  methods, and a mutable one inside `&mut self` methods.
+- A `&mut self` method may only be called on a mutable place: a `let mut`
+  variable, a field path rooted at one, or `self` inside another `&mut self`
+  method. Calling it on an immutable variable is `T0022`, and on a temporary
+  is `T0063`.
+
+**Semantics (v0.1.2):** the receiver is passed by value. A `&mut self` method
+returns its final `self`, and the caller writes it back into the place it was
+called on. Train has no references yet, so no other alias of the receiver can
+exist, and this copy-in/copy-out is indistinguishable from a borrow. Once
+references land (v0.3.0), `&self` and `&mut self` become real borrows checked
+by the borrow checker, with the same observable behaviour.
+
+`self` outside an `impl` is `T0064`. Methods need `pub` to be called from other
+modules.
 
 ## 6. Expressions
 
@@ -155,6 +234,36 @@ argument of `say` (`T0031`), because there is no owned string type yet.
 - `loop { }` has type `!` unless its body contains `break`, in which case it is `()`.
 - `break` and `continue` apply to the innermost loop. Outside a loop they are `T0029`.
 
+### 6.5 `match`
+
+```train
+match cargo {
+    Cargo.Empty => 0,
+    Coal(tons) => tons,
+    Passengers(n, true) => n,
+    _ => 1,
+}
+```
+
+`match` evaluates its scrutinee once and runs the first arm whose pattern
+matches. All arms must have the same type (`!` arms excepted). Patterns:
+
+| Pattern | Matches |
+|---|---|
+| `_` | anything |
+| `name` | a **unit variant** of the scrutinee's enum if one is called `name`, otherwise anything, binding it to `name` |
+| `Variant(p, ...)`, `Enum.Variant`, `Enum.Variant(p, ...)`, `module.Enum.Variant(...)` | that variant, with fields matching the sub-patterns |
+| `42`, `-1` | an equal integer |
+| `true`, `false` | that boolean |
+
+Sub-patterns inside a variant may be `_`, bindings and literals. Nested
+variant patterns are not supported yet (`T0061`). A pattern that cannot match
+the scrutinee's type is `T0061`.
+
+**Exhaustiveness:** a `match` must cover every value (`T0060`). Enum variants
+and `bool` values are tracked, including combinations of boolean fields
+(`A(true, _)`, `A(false, _)`). Integers and `str` need a `_` or binding arm.
+
 ## 7. Built-in functions
 
 | Function | Behaviour |
@@ -172,9 +281,11 @@ process with exit status **101**. Panics do not unwind and run no cleanup.
 *Proposed design (Phase 4):* single ownership with moves, shared `&T` and
 exclusive `&mut T` borrows, inferred lifetimes, and deterministic destruction.
 
-**Current guarantee:** all values are fixed-size Copy scalars or pointers to
-immutable static data. There are no references, heap allocations or unsafe
-operations in the language, so a type-correct v0.1 program cannot perform an
+**Current guarantee:** all values are fixed-size scalars, pointers to
+immutable static data, or structs and enums built from those, all with value
+semantics. There are no references, heap allocations or unsafe operations in
+the language, and the compiler keeps aggregates in registers and SSA values,
+never in addressable memory. So a type-correct v0.1.2 program cannot perform an
 out-of-bounds, dangling or aliased memory access. This argument rests on the
 small language surface. It is not the output of a verified borrow checker, and
 it will no longer hold once references are added.

@@ -1,0 +1,9 @@
+// error: T0022
+struct Counter { n: i64 }
+impl Counter {
+    fn peek(&self) -> i64 {
+        self.n = 5;
+        self.n
+    }
+}
+depart {}

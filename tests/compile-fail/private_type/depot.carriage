@@ -1,0 +1,2 @@
+carriage depot;
+struct Secret { code: i64 }

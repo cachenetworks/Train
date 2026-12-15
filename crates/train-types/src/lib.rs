@@ -3,6 +3,7 @@
 //! Produces a [`TypeInfo`] side table keyed by [`ExprId`] that code
 //! generation consumes. Checking never stops at the first error.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use train_ast::*;
@@ -27,6 +28,16 @@ pub enum Ty {
     Never,
     /// Placeholder after an error, suppressing cascading diagnostics.
     Error,
+    /// A user-defined struct, indexing [`TypeInfo::structs`].
+    Struct(u32),
+    /// A user-defined enum, indexing [`TypeInfo::enums`].
+    Enum(u32),
+}
+
+thread_local! {
+    /// Names of user-defined types for `Display`, set by the checker for the
+    /// program currently being compiled on this thread.
+    static TYPE_NAMES: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
 impl Ty {
@@ -78,25 +89,40 @@ impl Ty {
     fn fits(self, expected: Ty) -> bool {
         self == expected || self == Ty::Never || self == Ty::Error || expected == Ty::Error
     }
+
+    fn displayable(self) -> bool {
+        self.is_int() || matches!(self, Ty::Bool | Ty::Str | Ty::Error | Ty::Never)
+    }
 }
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Ty::I8 => "i8",
-            Ty::I16 => "i16",
-            Ty::I32 => "i32",
-            Ty::I64 => "i64",
-            Ty::U8 => "u8",
-            Ty::U16 => "u16",
-            Ty::U32 => "u32",
-            Ty::U64 => "u64",
-            Ty::Bool => "bool",
-            Ty::Str => "str",
-            Ty::Unit => "()",
-            Ty::Never => "!",
-            Ty::Error => "{error}",
-        })
+        let user = |i: u32, structs: bool| {
+            TYPE_NAMES.with(|n| {
+                let n = n.borrow();
+                let list = if structs { &n.0 } else { &n.1 };
+                list.get(i as usize).cloned().unwrap_or_else(|| format!("type#{i}"))
+            })
+        };
+        match self {
+            Ty::Struct(i) => f.write_str(&user(*i, true)),
+            Ty::Enum(i) => f.write_str(&user(*i, false)),
+            _ => f.write_str(match self {
+                Ty::I8 => "i8",
+                Ty::I16 => "i16",
+                Ty::I32 => "i32",
+                Ty::I64 => "i64",
+                Ty::U8 => "u8",
+                Ty::U16 => "u16",
+                Ty::U32 => "u32",
+                Ty::U64 => "u64",
+                Ty::Bool => "bool",
+                Ty::Str => "str",
+                Ty::Unit => "()",
+                Ty::Never => "!",
+                _ => "{error}",
+            }),
+        }
     }
 }
 
@@ -106,8 +132,38 @@ pub struct LocalId(pub u32);
 #[derive(Clone, Debug)]
 pub struct FnSig {
     pub public: bool,
+    /// For methods: how `self` is received, and its type.
+    pub receiver: Option<(Receiver, Ty)>,
     pub params: Vec<Ty>,
     pub ret: Ty,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructDef {
+    pub name: String,
+    pub module: String,
+    pub public: bool,
+    pub fields: Vec<(String, Ty)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDef {
+    pub name: String,
+    pub module: String,
+    pub public: bool,
+    pub variants: Vec<(String, Vec<Ty>)>,
+}
+
+/// What a call-like or path expression refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolved {
+    /// A free or associated function, by qualified key; arguments only.
+    Fn(String),
+    /// A method: the receiver is passed first. With `RefMut`, the callee also
+    /// returns the updated receiver, which the caller writes back.
+    Method(String, Receiver),
+    /// Construction of an enum variant.
+    Variant { enum_id: u32, index: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,18 +190,21 @@ pub struct TypeInfo {
     pub ident_locals: HashMap<ExprId, LocalId>,
     /// Local introduced by each `let`, keyed by its initialiser's id.
     pub let_locals: HashMap<ExprId, LocalId>,
-    /// Locals bound to each function's parameters, in order.
+    /// Locals bound to each function's parameters, in order (`self` first).
     pub param_locals: HashMap<String, Vec<LocalId>>,
     pub local_types: Vec<Ty>,
-    /// Every function, keyed by qualified name `module.function`.
+    /// Every function, keyed by `module.function` or `module.Type.function`.
     pub fns: HashMap<String, FnSig>,
-    /// Qualified name of the function each user-function call invokes.
-    pub call_targets: HashMap<ExprId, String>,
-}
-
-/// The qualified name `module.function` used as a key in [`TypeInfo`].
-pub fn qualified(module: &str, name: &str) -> String {
-    format!("{module}.{name}")
+    pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
+    /// Target of each `Call`, `MethodCall`, and variant-valued `Field`.
+    pub resolved: HashMap<ExprId, Resolved>,
+    /// Field index for each struct `Field` access.
+    pub field_index: HashMap<ExprId, u32>,
+    /// Local bound by each binding pattern.
+    pub bind_locals: HashMap<ExprId, LocalId>,
+    /// `(enum, variant)` matched by each variant pattern.
+    pub pattern_variants: HashMap<ExprId, (u32, u32)>,
 }
 
 impl TypeInfo {
@@ -154,9 +213,47 @@ impl TypeInfo {
     }
 }
 
+/// The qualified name `module.function` used as a key in [`TypeInfo`].
+pub fn qualified(module: &str, name: &str) -> String {
+    format!("{module}.{name}")
+}
+
+/// Name of the entry module (the `.train` file containing `depart`).
+pub const ENTRY_MODULE: &str = "main";
+
 struct Local {
     id: LocalId,
     mutable: bool,
+}
+
+/// How completely a match arm's pattern covers the scrutinee.
+#[derive(Clone)]
+enum Cover {
+    /// Matches every value (`_` or a binding).
+    All,
+    /// Matches a variant whose fields match the given row.
+    Variant(u32, Vec<Cover>),
+    Bool(bool),
+    /// Matches some values only (e.g. an integer literal).
+    Partial,
+}
+
+/// Do `rows` together match every value of the tuple type `tys`?
+/// A small instance of the classic pattern-matrix usefulness check: `bool`
+/// columns are split by constructor; other columns need a catch-all.
+fn rows_exhaustive(rows: &[Vec<Cover>], tys: &[Ty]) -> bool {
+    let Some((_, rest)) = tys.split_first() else { return !rows.is_empty() };
+    let tail = |keep: &dyn Fn(&Cover) -> bool| -> Vec<Vec<Cover>> {
+        rows.iter().filter(|r| keep(&r[0])).map(|r| r[1..].to_vec()).collect()
+    };
+    if tys[0] == Ty::Bool {
+        [true, false].iter().all(|&b| {
+            let r = tail(&|c| matches!(c, Cover::All) || matches!(c, Cover::Bool(x) if *x == b));
+            rows_exhaustive(&r, rest)
+        })
+    } else {
+        rows_exhaustive(&tail(&|c| matches!(c, Cover::All)), rest)
+    }
 }
 
 struct Checker {
@@ -170,10 +267,9 @@ struct Checker {
     module: String,
     /// Modules boarded by the current module.
     boards: Vec<String>,
+    /// User types keyed by `module.Type`.
+    types: HashMap<String, Ty>,
 }
-
-/// Name of the entry module (the `.train` file containing `depart`).
-pub const ENTRY_MODULE: &str = "main";
 
 /// Check a single-file program (the entry module).
 pub fn check(program: &Program, expr_count: u32) -> (TypeInfo, Vec<Diagnostic>) {
@@ -192,8 +288,24 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         loops: Vec::new(),
         module: String::new(),
         boards: Vec::new(),
+        types: HashMap::new(),
     };
     for m in modules {
+        c.declare_types(m);
+    }
+    TYPE_NAMES.with(|n| {
+        *n.borrow_mut() = (
+            c.info.structs.iter().map(|s| s.name.clone()).collect(),
+            c.info.enums.iter().map(|e| e.name.clone()).collect(),
+        )
+    });
+    for m in modules {
+        c.enter(m);
+        c.define_types(m);
+    }
+    c.check_recursive_types(modules);
+    for m in modules {
+        c.enter(m);
         c.signatures(m);
     }
     let mut entry_departs = 0;
@@ -220,6 +332,7 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         }
     }
     for m in modules {
+        c.enter(m);
         c.bodies(m);
     }
     (c.info, c.diags)
@@ -230,104 +343,328 @@ impl Checker {
         self.diags.push(d);
     }
 
-    fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
-        match Ty::from_name(&t.name) {
-            Some(ty) => ty,
-            None => {
-                let mut d =
-                    Diagnostic::error("T0024", format!("unknown type `{}`", t.name), t.span).label("not a known type");
-                let hint = match t.name.as_str() {
-                    "int" | "isize" => Some("i64"),
-                    "uint" | "usize" => Some("u64"),
-                    "String" | "string" => Some("str"),
-                    "i128" | "u128" | "f32" | "f64" | "char" => None,
-                    _ => None,
-                };
-                if let Some(h) = hint {
-                    d = d.help(format!("Did you mean `{h}`?"));
+    fn enter(&mut self, m: &Module) {
+        self.module = m.name.clone();
+        self.boards = m.boards().map(|(n, _)| n.to_string()).collect();
+    }
+
+    fn is_module(&self, name: &str) -> bool {
+        name == self.module || self.boards.iter().any(|b| b == name)
+    }
+
+    // ---- types -------------------------------------------------------------
+
+    /// Pass 0: register every struct and enum name so types may refer to each
+    /// other in any order.
+    fn declare_types(&mut self, m: &Module) {
+        for item in &m.items {
+            let (name, span, public, is_struct) = match item {
+                Item::Struct(s) => (&s.name, s.name_span, s.public, true),
+                Item::Enum(e) => (&e.name, e.name_span, e.public, false),
+                _ => continue,
+            };
+            let key = qualified(&m.name, name);
+            if Ty::from_name(name).is_some() || self.types.contains_key(&key) {
+                self.err(
+                    Diagnostic::error("T0025", format!("type `{name}` is defined more than once"), span)
+                        .label("redefined here"),
+                );
+                continue;
+            }
+            let ty = if is_struct {
+                self.info.structs.push(StructDef {
+                    name: name.clone(),
+                    module: m.name.clone(),
+                    public,
+                    fields: Vec::new(),
+                });
+                Ty::Struct(self.info.structs.len() as u32 - 1)
+            } else {
+                self.info.enums.push(EnumDef {
+                    name: name.clone(),
+                    module: m.name.clone(),
+                    public,
+                    variants: Vec::new(),
+                });
+                Ty::Enum(self.info.enums.len() as u32 - 1)
+            };
+            self.types.insert(key, ty);
+        }
+    }
+
+    /// Pass 1: resolve field and variant types.
+    fn define_types(&mut self, m: &Module) {
+        for item in &m.items {
+            match item {
+                Item::Struct(s) => {
+                    let Some(&Ty::Struct(id)) = self.types.get(&qualified(&m.name, &s.name)) else { continue };
+                    if !self.info.structs[id as usize].fields.is_empty() {
+                        continue; // duplicate definition, already reported
+                    }
+                    let mut fields: Vec<(String, Ty)> = Vec::new();
+                    for f in &s.fields {
+                        let ty = self.resolve_type(&f.ty);
+                        if fields.iter().any(|(n, _)| *n == f.name) {
+                            self.err(Diagnostic::error(
+                                "T0025",
+                                format!("field `{}` is declared twice", f.name),
+                                f.span,
+                            ));
+                            continue;
+                        }
+                        fields.push((f.name.clone(), ty));
+                    }
+                    self.info.structs[id as usize].fields = fields;
                 }
-                d = d.note("supported types in this version: i8 i16 i32 i64 u8 u16 u32 u64 bool str");
-                self.err(d);
-                Ty::Error
+                Item::Enum(e) => {
+                    let Some(&Ty::Enum(id)) = self.types.get(&qualified(&m.name, &e.name)) else { continue };
+                    if !self.info.enums[id as usize].variants.is_empty() {
+                        continue;
+                    }
+                    if e.variants.is_empty() {
+                        self.err(
+                            Diagnostic::error("T0021", format!("enum `{}` has no variants", e.name), e.name_span)
+                                .note("an enum without variants can never be constructed"),
+                        );
+                    }
+                    let mut variants: Vec<(String, Vec<Ty>)> = Vec::new();
+                    for v in &e.variants {
+                        let tys = v.fields.iter().map(|t| self.resolve_type(t)).collect();
+                        if variants.iter().any(|(n, _)| *n == v.name) {
+                            self.err(Diagnostic::error(
+                                "T0025",
+                                format!("variant `{}` is declared twice", v.name),
+                                v.span,
+                            ));
+                            continue;
+                        }
+                        variants.push((v.name.clone(), tys));
+                    }
+                    self.info.enums[id as usize].variants = variants;
+                }
+                _ => {}
             }
         }
     }
 
-    /// Pass 1: collect signatures so functions may be called before their
+    /// Reject types that contain themselves by value (infinite size).
+    fn check_recursive_types(&mut self, modules: &[Module]) {
+        fn contains(info: &TypeInfo, ty: Ty, target: Ty, seen: &mut Vec<Ty>) -> bool {
+            if seen.contains(&ty) {
+                return false;
+            }
+            seen.push(ty);
+            let children: Vec<Ty> = match ty {
+                Ty::Struct(i) => info.structs[i as usize].fields.iter().map(|f| f.1).collect(),
+                Ty::Enum(i) => info.enums[i as usize].variants.iter().flat_map(|v| v.1.iter().copied()).collect(),
+                _ => return false,
+            };
+            children.into_iter().any(|c| c == target || contains(info, c, target, seen))
+        }
+        for m in modules {
+            for item in &m.items {
+                let (name, span) = match item {
+                    Item::Struct(s) => (&s.name, s.name_span),
+                    Item::Enum(e) => (&e.name, e.name_span),
+                    _ => continue,
+                };
+                let Some(&ty) = self.types.get(&qualified(&m.name, name)) else { continue };
+                if contains(&self.info, ty, ty, &mut Vec::new()) {
+                    self.err(
+                        Diagnostic::error("T0037", format!("recursive type `{name}` has infinite size"), span)
+                            .label("contains itself by value")
+                            .note("indirection (boxes and references) arrives with the ownership system"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn lookup_type(&mut self, module: Option<&(String, Span)>, name: &str, span: Span) -> Option<Ty> {
+        match module {
+            None => {
+                if let Some(t) = Ty::from_name(name) {
+                    return Some(t);
+                }
+                self.types.get(&qualified(&self.module, name)).copied()
+            }
+            Some((m, m_span)) => {
+                if !self.is_module(m) {
+                    self.err(
+                        Diagnostic::error("T0032", format!("module `{m}` is not boarded here"), *m_span)
+                            .label("unknown module")
+                            .help(format!("Import it at the top of this file: `board {m};`")),
+                    );
+                    return Some(Ty::Error);
+                }
+                let ty = self.types.get(&qualified(m, name)).copied()?;
+                if *m != self.module && !self.type_public(ty) {
+                    self.err(
+                        Diagnostic::error("T0033", format!("type `{m}.{name}` is private"), span)
+                            .label("not visible outside its carriage")
+                            .help(format!("Mark it `pub` in `{m}.carriage`.")),
+                    );
+                }
+                Some(ty)
+            }
+        }
+    }
+
+    fn type_public(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Struct(i) => self.info.structs[i as usize].public,
+            Ty::Enum(i) => self.info.enums[i as usize].public,
+            _ => true,
+        }
+    }
+
+    fn type_module(&self, ty: Ty) -> &str {
+        match ty {
+            Ty::Struct(i) => &self.info.structs[i as usize].module,
+            Ty::Enum(i) => &self.info.enums[i as usize].module,
+            _ => "",
+        }
+    }
+
+    fn type_name(&self, ty: Ty) -> &str {
+        match ty {
+            Ty::Struct(i) => &self.info.structs[i as usize].name,
+            Ty::Enum(i) => &self.info.enums[i as usize].name,
+            _ => "",
+        }
+    }
+
+    fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
+        if let Some(ty) = self.lookup_type(t.module.as_ref(), &t.name, t.span) {
+            return ty;
+        }
+        let mut d = Diagnostic::error("T0024", format!("unknown type `{}`", t.name), t.span).label("not a known type");
+        let hint = match t.name.as_str() {
+            "int" | "isize" => Some("i64"),
+            "uint" | "usize" => Some("u64"),
+            "String" | "string" => Some("str"),
+            _ => None,
+        };
+        if let Some(h) = hint {
+            d = d.help(format!("Did you mean `{h}`?"));
+        }
+        d = d.note("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 bool str");
+        self.err(d);
+        Ty::Error
+    }
+
+    // ---- functions -------------------------------------------------------
+
+    fn fn_sig(&mut self, f: &FnDecl, self_ty: Option<Ty>) -> FnSig {
+        let params = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
+        let ret = f.ret.as_ref().map_or(Ty::Unit, |t| self.resolve_type(t));
+        let receiver = match (f.receiver, self_ty) {
+            (Some((r, _)), Some(t)) => Some((r, t)),
+            (Some((_, span)), None) => {
+                self.err(
+                    Diagnostic::error("T0064", "`self` parameter outside an `impl` block", span)
+                        .help("Only methods declared inside `impl Type { ... }` take `self`."),
+                );
+                None
+            }
+            (None, _) => None,
+        };
+        FnSig { public: f.public, receiver, params, ret }
+    }
+
+    /// The type an `impl` block attaches to, if valid here.
+    fn impl_target(&mut self, b: &ImplBlock) -> Option<Ty> {
+        let ty = self.resolve_type(&b.ty);
+        match ty {
+            Ty::Error => None,
+            Ty::Struct(_) | Ty::Enum(_) if self.type_module(ty) == self.module => Some(ty),
+            Ty::Struct(_) | Ty::Enum(_) => {
+                self.err(
+                    Diagnostic::error("T0062", format!("cannot add methods to `{ty}` outside its carriage"), b.ty.span)
+                        .help("Write the `impl` block in the carriage that declares the type."),
+                );
+                None
+            }
+            _ => {
+                self.err(Diagnostic::error("T0062", format!("cannot add methods to built-in type `{ty}`"), b.ty.span));
+                None
+            }
+        }
+    }
+
+    fn method_key(&self, ty: Ty, name: &str) -> String {
+        qualified(self.type_module(ty), &format!("{}.{name}", self.type_name(ty)))
+    }
+
+    fn add_fn(&mut self, key: String, sig: FnSig, name: &str, span: Span) {
+        if self.info.fns.contains_key(&key) {
+            self.err(
+                Diagnostic::error("T0025", format!("function `{name}` is defined more than once"), span)
+                    .label("redefined here"),
+            );
+            return;
+        }
+        self.info.fns.insert(key, sig);
+    }
+
+    /// Pass 2: collect signatures so functions may be called before their
     /// definition, recursively, and across modules.
     fn signatures(&mut self, p: &Module) {
-        let mut seen: HashMap<String, Span> = HashMap::new();
-        for item in &p.items {
-            if let Item::Fn(f) = item {
-                if Builtin::from_name(&f.name).is_some() {
-                    self.err(
-                        Diagnostic::error(
-                            "T0025",
-                            format!("`{}` is a built-in function and cannot be redefined", f.name),
-                            f.name_span,
-                        )
-                        .label("conflicts with the built-in")
-                        .help("Choose a different name."),
-                    );
-                    continue;
-                }
-                if seen.contains_key(&f.name) {
-                    self.err(
-                        Diagnostic::error(
-                            "T0025",
-                            format!("function `{}` is defined more than once", f.name),
-                            f.name_span,
-                        )
-                        .label("redefined here"),
-                    );
-                    continue;
-                }
-                seen.insert(f.name.clone(), f.name_span);
-                let params = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
-                let ret = f.ret.as_ref().map_or(Ty::Unit, |t| self.resolve_type(t));
-                self.info.fns.insert(qualified(&p.name, &f.name), FnSig { public: f.public, params, ret });
-            }
-        }
-    }
-
-    /// Pass 2: function bodies and `depart`.
-    fn bodies(&mut self, p: &Module) {
-        self.module = p.name.clone();
-        self.boards = p.boards().map(|(n, _)| n.to_string()).collect();
         for item in &p.items {
             match item {
                 Item::Fn(f) => {
-                    let key = qualified(&p.name, &f.name);
-                    let Some(sig) = self.info.fns.get(&key).cloned() else { continue };
-                    if self.info.param_locals.contains_key(&key) {
-                        continue; // duplicate already reported
-                    }
-                    self.scopes.push(HashMap::new());
-                    let mut locals = Vec::new();
-                    for (p, ty) in f.params.iter().zip(&sig.params) {
-                        locals.push(self.declare(&p.name, *ty, p.mutable));
-                    }
-                    self.info.param_locals.insert(key, locals);
-                    self.ret = sig.ret;
-                    let ty = self.block(&f.body, Some(sig.ret));
-                    if !ty.fits(sig.ret) {
-                        let span =
-                            f.body.tail.as_ref().map_or(Span { start: f.body.span.end - 1, ..f.body.span }, |t| t.span);
-                        let mut d = Diagnostic::error(
-                            "T0021",
-                            format!("function `{}` must return `{}`, but its body produces `{ty}`", f.name, sig.ret),
-                            span,
+                    if Builtin::from_name(&f.name).is_some() {
+                        self.err(
+                            Diagnostic::error(
+                                "T0025",
+                                format!("`{}` is a built-in function and cannot be redefined", f.name),
+                                f.name_span,
+                            )
+                            .label("conflicts with the built-in")
+                            .help("Choose a different name."),
                         );
-                        if ty == Ty::Unit && f.body.tail.is_none() {
-                            d = d
-                                .label("the body ends without a value")
-                                .help("End the body with an expression (no trailing `;`) or use `return`.");
-                        } else {
-                            d = d.label(format!("this is `{ty}`"));
-                        }
-                        self.err(d);
+                        continue;
                     }
-                    self.scopes.pop();
+                    let sig = self.fn_sig(f, None);
+                    self.add_fn(qualified(&p.name, &f.name), sig, &f.name, f.name_span);
+                }
+                Item::Impl(b) => {
+                    let Some(ty) = self.impl_target(b) else { continue };
+                    for f in &b.methods {
+                        if let Ty::Enum(e) = ty {
+                            if self.info.enums[e as usize].variants.iter().any(|v| v.0 == f.name) {
+                                self.err(Diagnostic::error(
+                                    "T0025",
+                                    format!("`{}` is already a variant of `{ty}`", f.name),
+                                    f.name_span,
+                                ));
+                                continue;
+                            }
+                        }
+                        let sig = self.fn_sig(f, Some(ty));
+                        let key = self.method_key(ty, &f.name);
+                        self.add_fn(key, sig, &f.name, f.name_span);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Pass 3: function bodies and `depart`.
+    fn bodies(&mut self, p: &Module) {
+        for item in &p.items {
+            match item {
+                Item::Fn(f) => self.fn_body(qualified(&p.name, &f.name), f),
+                Item::Impl(b) => {
+                    // Invalid impl targets were reported in `signatures`.
+                    let Some(&ty) = self.types.get(&qualified(&p.name, &b.ty.name)) else { continue };
+                    if b.ty.module.as_ref().is_some_and(|(m, _)| *m != p.name) {
+                        continue;
+                    }
+                    for f in &b.methods {
+                        self.fn_body(self.method_key(ty, &f.name), f);
+                    }
                 }
                 Item::Depart { body, .. } => {
                     self.scopes.push(HashMap::new());
@@ -346,9 +683,44 @@ impl Checker {
                     }
                     self.scopes.pop();
                 }
-                Item::Carriage { .. } | Item::Board { .. } => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Carriage { .. } | Item::Board { .. } => {}
             }
         }
+    }
+
+    fn fn_body(&mut self, key: String, f: &FnDecl) {
+        let Some(sig) = self.info.fns.get(&key).cloned() else { return };
+        if self.info.param_locals.contains_key(&key) {
+            return; // duplicate already reported
+        }
+        self.scopes.push(HashMap::new());
+        let mut locals = Vec::new();
+        if let Some((r, ty)) = sig.receiver {
+            locals.push(self.declare("self", ty, r == Receiver::RefMut));
+        }
+        for (p, ty) in f.params.iter().zip(&sig.params) {
+            locals.push(self.declare(&p.name, *ty, p.mutable));
+        }
+        self.info.param_locals.insert(key, locals);
+        self.ret = sig.ret;
+        let ty = self.block(&f.body, Some(sig.ret));
+        if !ty.fits(sig.ret) {
+            let span = f.body.tail.as_ref().map_or(Span { start: f.body.span.end - 1, ..f.body.span }, |t| t.span);
+            let mut d = Diagnostic::error(
+                "T0021",
+                format!("function `{}` must return `{}`, but its body produces `{ty}`", f.name, sig.ret),
+                span,
+            );
+            if ty == Ty::Unit && f.body.tail.is_none() {
+                d = d
+                    .label("the body ends without a value")
+                    .help("End the body with an expression (no trailing `;`) or use `return`.");
+            } else {
+                d = d.label(format!("this is `{ty}`"));
+            }
+            self.err(d);
+        }
+        self.scopes.pop();
     }
 
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool) -> LocalId {
@@ -361,6 +733,8 @@ impl Checker {
     fn lookup(&self, name: &str) -> Option<&Local> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
     }
+
+    // ---- statements and expressions ---------------------------------------
 
     fn block(&mut self, b: &Block, expected: Option<Ty>) -> Ty {
         self.scopes.push(HashMap::new());
@@ -448,6 +822,70 @@ impl Checker {
         self.record(e, ty)
     }
 
+    fn check_args(&mut self, args: &[Expr], params: &[Ty], what: &str, span: Span) {
+        if params.len() != args.len() {
+            self.err(
+                Diagnostic::error(
+                    "T0023",
+                    format!("{what} takes {} argument(s) but {} were supplied", params.len(), args.len()),
+                    span,
+                )
+                .label("wrong number of arguments"),
+            );
+        }
+        for (i, a) in args.iter().enumerate() {
+            let want = params.get(i).copied();
+            let t = self.expr(a, want);
+            if let Some(w) = want {
+                self.expect_ty(a, t, w);
+            }
+        }
+    }
+
+    fn skip_args(&mut self, args: &[Expr]) {
+        for a in args {
+            self.expr(a, None);
+        }
+    }
+
+    /// If `e` names a type (`Type` or `module.Type`) rather than a value,
+    /// return it. Locals shadow type names.
+    fn type_path(&mut self, e: &Expr) -> Option<Ty> {
+        match &e.kind {
+            ExprKind::Ident(name) if self.lookup(name).is_none() => {
+                self.types.get(&qualified(&self.module, name)).copied()
+            }
+            ExprKind::Field { base, name, name_span } => {
+                let ExprKind::Ident(m) = &base.kind else { return None };
+                if self.lookup(m).is_some() || !self.is_module(m) {
+                    return None;
+                }
+                let ty = self.types.get(&qualified(m, name)).copied()?;
+                if *m != self.module && !self.type_public(ty) {
+                    self.err(
+                        Diagnostic::error("T0033", format!("type `{m}.{name}` is private"), *name_span)
+                            .help(format!("Mark it `pub` in `{m}.carriage`.")),
+                    );
+                }
+                Some(ty)
+            }
+            _ => None,
+        }
+    }
+
+    /// The root local of a place expression (`x`, `x.a.b`), if any.
+    fn place_root<'e>(&self, e: &'e Expr) -> Option<(&'e str, bool)> {
+        match &e.kind {
+            ExprKind::Ident(n) => self.lookup(n).map(|l| (n.as_str(), l.mutable)),
+            ExprKind::Field { base, .. } => self.place_root(base),
+            _ => None,
+        }
+    }
+
+    fn variant_index(&self, enum_id: u32, name: &str) -> Option<u32> {
+        self.info.enums[enum_id as usize].variants.iter().position(|v| v.0 == name).map(|i| i as u32)
+    }
+
     fn expr_inner(&mut self, e: &Expr, expected: Option<Ty>) -> Ty {
         match &e.kind {
             ExprKind::Error => Ty::Error,
@@ -489,6 +927,10 @@ impl Checker {
                     if self.info.fns.contains_key(&qualified(&self.module, name)) || Builtin::from_name(name).is_some()
                     {
                         d = d.help(format!("`{name}` is a function; call it with `{name}(...)`."));
+                    } else if self.types.contains_key(&qualified(&self.module, name)) {
+                        d = d.help(format!("`{name}` is a type, not a value."));
+                    } else if self.is_module(name) {
+                        d = d.help(format!("`{name}` is a module; call its functions with `{name}.function(...)`."));
                     }
                     self.err(d);
                     Ty::Error
@@ -527,28 +969,30 @@ impl Checker {
             }
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, expected, e.span),
             ExprKind::Assign { op, target, value } => {
-                let ExprKind::Ident(name) = &target.kind else {
-                    self.expr(target, None);
-                    self.expr(value, None);
-                    self.err(
-                        Diagnostic::error("T0030", "cannot assign to this expression", target.span)
-                            .label("only variables can be assigned"),
-                    );
-                    return Ty::Unit;
-                };
                 let tt = self.expr(target, None);
-                if let Some(l) = self.lookup(name) {
-                    if !l.mutable {
-                        self.err(
-                            Diagnostic::error(
-                                "T0022",
-                                format!("cannot assign twice to immutable variable `{name}`"),
-                                e.span,
-                            )
-                            .label("cannot assign")
-                            .help(format!("Declare it as mutable: `let mut {name}`.")),
-                        );
+                match self.place_root(target) {
+                    None => {
+                        if tt != Ty::Error {
+                            self.err(
+                                Diagnostic::error("T0030", "cannot assign to this expression", target.span)
+                                    .label("only variables and their fields can be assigned"),
+                            );
+                        }
                     }
+                    Some((root, false)) => {
+                        let what = if matches!(target.kind, ExprKind::Ident(_)) {
+                            format!("cannot assign twice to immutable variable `{root}`")
+                        } else {
+                            format!("cannot assign to a field of immutable variable `{root}`")
+                        };
+                        let help = if root == "self" {
+                            "Take `&mut self` to modify the receiver.".to_string()
+                        } else {
+                            format!("Declare it as mutable: `let mut {root}`.")
+                        };
+                        self.err(Diagnostic::error("T0022", what, e.span).label("cannot assign").help(help));
+                    }
+                    Some(_) => {}
                 }
                 let vt = self.expr(value, Some(tt));
                 self.expect_ty(value, vt, tt);
@@ -563,9 +1007,130 @@ impl Checker {
                 }
                 Ty::Unit
             }
-            ExprKind::Call { module, callee, callee_span, args } => {
-                self.call(e, module.as_ref(), callee, *callee_span, args, e.span)
+            ExprKind::Call { callee, callee_span, args } => self.call(e, None, callee, *callee_span, args, e.span),
+            ExprKind::MethodCall { receiver, method, method_span, args } => {
+                self.method_call(e, receiver, method, *method_span, args)
             }
+            ExprKind::Field { base, name, name_span } => {
+                if let Some(ty) = self.type_path(base) {
+                    // `Enum.Variant` for a variant without fields.
+                    let Ty::Enum(id) = ty else {
+                        if ty != Ty::Error {
+                            self.err(
+                                Diagnostic::error("T0039", format!("`{ty}` has no variant `{name}`"), *name_span)
+                                    .help("Only enums have variants; build structs with `Name { field: value }`."),
+                            );
+                        }
+                        return Ty::Error;
+                    };
+                    let Some(index) = self.variant_index(id, name) else {
+                        self.err(Diagnostic::error(
+                            "T0039",
+                            format!("enum `{ty}` has no variant `{name}`"),
+                            *name_span,
+                        ));
+                        return Ty::Error;
+                    };
+                    let n = self.info.enums[id as usize].variants[index as usize].1.len();
+                    if n > 0 {
+                        self.err(
+                            Diagnostic::error("T0023", format!("variant `{ty}.{name}` has {n} field(s)"), e.span)
+                                .help(format!("Construct it with `{ty}.{name}(...)`.")),
+                        );
+                    }
+                    self.info.resolved.insert(e.id, Resolved::Variant { enum_id: id, index });
+                    return ty;
+                }
+                if let ExprKind::Ident(m) = &base.kind {
+                    if self.lookup(m).is_none() && self.is_module(m) {
+                        self.err(
+                            Diagnostic::error("T0039", format!("module `{m}` has no value `{name}`"), *name_span)
+                                .help("Modules export functions and types; call functions with `module.f(...)`."),
+                        );
+                        return Ty::Error;
+                    }
+                }
+                let bt = self.expr(base, None);
+                match bt {
+                    Ty::Error => Ty::Error,
+                    Ty::Struct(id) => {
+                        let def = &self.info.structs[id as usize];
+                        match def.fields.iter().position(|f| f.0 == *name) {
+                            Some(i) => {
+                                let ty = def.fields[i].1;
+                                self.info.field_index.insert(e.id, i as u32);
+                                ty
+                            }
+                            None => {
+                                self.err(
+                                    Diagnostic::error(
+                                        "T0039",
+                                        format!("struct `{bt}` has no field `{name}`"),
+                                        *name_span,
+                                    )
+                                    .label("unknown field"),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
+                    _ => {
+                        self.err(
+                            Diagnostic::error("T0039", format!("`{bt}` has no field `{name}`"), *name_span)
+                                .label("unknown field"),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            ExprKind::StructLit { module, name, name_span, fields } => {
+                let ty = self.lookup_type(module.as_ref(), name, *name_span);
+                let Some(Ty::Struct(id)) = ty else {
+                    if ty != Some(Ty::Error) {
+                        let msg = if ty.is_some() {
+                            format!("`{name}` is not a struct")
+                        } else {
+                            format!("cannot find struct `{name}`")
+                        };
+                        self.err(Diagnostic::error("T0024", msg, *name_span));
+                    }
+                    for f in fields {
+                        self.expr(&f.value, None);
+                    }
+                    return Ty::Error;
+                };
+                let defs = self.info.structs[id as usize].fields.clone();
+                let mut seen: Vec<&str> = Vec::new();
+                for f in fields {
+                    let want = defs.iter().find(|d| d.0 == f.name).map(|d| d.1);
+                    if seen.contains(&f.name.as_str()) {
+                        self.err(Diagnostic::error("T0038", format!("field `{}` is given twice", f.name), f.span));
+                    } else if want.is_none() {
+                        self.err(
+                            Diagnostic::error("T0038", format!("struct `{name}` has no field `{}`", f.name), f.span)
+                                .label("unknown field"),
+                        );
+                    }
+                    seen.push(&f.name);
+                    let t = self.expr(&f.value, want);
+                    if let Some(w) = want {
+                        self.expect_ty(&f.value, t, w);
+                    }
+                }
+                let missing: Vec<&str> = defs.iter().map(|d| d.0.as_str()).filter(|n| !seen.contains(n)).collect();
+                if !missing.is_empty() {
+                    self.err(
+                        Diagnostic::error(
+                            "T0038",
+                            format!("missing field(s) in `{name}`: {}", missing.join(", ")),
+                            *name_span,
+                        )
+                        .help("Every field must be initialised."),
+                    );
+                }
+                Ty::Struct(id)
+            }
+            ExprKind::Match { scrutinee, arms } => self.match_expr(e, scrutinee, arms, expected),
             ExprKind::If { cond, then, else_ } => {
                 let ct = self.expr(cond, Some(Ty::Bool));
                 self.expect_ty(cond, ct, Ty::Bool);
@@ -705,6 +1270,8 @@ impl Checker {
                     .label("unsupported operand types");
             if lt.is_int() && rt.is_int() {
                 d = d.note("both operands must have the same integer type; Train never converts implicitly");
+            } else if matches!(operand, Ty::Struct(_) | Ty::Enum(_)) {
+                d = d.note("structs and enums cannot be compared with operators yet; use `match` for enums");
             }
             self.err(d);
             return if op.is_comparison() { Ty::Bool } else { Ty::Error };
@@ -713,6 +1280,148 @@ impl Checker {
             Ty::Bool
         } else {
             operand
+        }
+    }
+
+    fn method_call(&mut self, e: &Expr, receiver: &Expr, method: &str, method_span: Span, args: &[Expr]) -> Ty {
+        // `Type.f(...)`: a variant with fields, or an associated function.
+        if let Some(ty) = self.type_path(receiver) {
+            if ty == Ty::Error {
+                self.skip_args(args);
+                return Ty::Error;
+            }
+            if let Ty::Enum(id) = ty {
+                if let Some(index) = self.variant_index(id, method) {
+                    let fields = self.info.enums[id as usize].variants[index as usize].1.clone();
+                    if fields.is_empty() {
+                        self.err(
+                            Diagnostic::error("T0023", format!("variant `{ty}.{method}` has no fields"), e.span)
+                                .help(format!("Write `{ty}.{method}` without parentheses.")),
+                        );
+                        self.skip_args(args);
+                    } else {
+                        self.check_args(args, &fields, &format!("variant `{ty}.{method}`"), e.span);
+                    }
+                    self.info.resolved.insert(e.id, Resolved::Variant { enum_id: id, index });
+                    return ty;
+                }
+            }
+            let key = self.method_key(ty, method);
+            let Some(sig) = self.info.fns.get(&key).cloned() else {
+                self.err(
+                    Diagnostic::error("T0039", format!("`{ty}` has no function `{method}`"), method_span)
+                        .label("not found"),
+                );
+                self.skip_args(args);
+                return Ty::Error;
+            };
+            if sig.receiver.is_some() {
+                self.err(
+                    Diagnostic::error(
+                        "T0039",
+                        format!("`{ty}.{method}` is a method, not an associated function"),
+                        method_span,
+                    )
+                    .help(format!("Call it on a value: `value.{method}(...)`.")),
+                );
+            }
+            self.check_visible(&sig, ty, method, method_span);
+            self.check_args(args, &sig.params, &format!("`{ty}.{method}`"), e.span);
+            self.info.resolved.insert(e.id, Resolved::Fn(key));
+            return sig.ret;
+        }
+        // `module.f(...)`
+        if let ExprKind::Ident(m) = &receiver.kind {
+            if self.lookup(m).is_none() {
+                if self.is_module(m) {
+                    return self.call(e, Some(&(m.clone(), receiver.span)), method, method_span, args, e.span);
+                }
+                self.err(
+                    Diagnostic::error("T0020", format!("cannot find `{m}` in this scope"), receiver.span)
+                        .label("not a variable, type or boarded module")
+                        .help(format!("If `{m}` is a carriage, import it with `board {m};`")),
+                );
+                self.skip_args(args);
+                return Ty::Error;
+            }
+        }
+        // `value.method(...)`
+        let rt = self.expr(receiver, None);
+        if rt == Ty::Error {
+            self.skip_args(args);
+            return Ty::Error;
+        }
+        if !matches!(rt, Ty::Struct(_) | Ty::Enum(_)) {
+            self.err(
+                Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span).label("not found"),
+            );
+            self.skip_args(args);
+            return Ty::Error;
+        }
+        let key = self.method_key(rt, method);
+        let Some(sig) = self.info.fns.get(&key).cloned() else {
+            self.err(
+                Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span).label("not found"),
+            );
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        let Some((recv, _)) = sig.receiver else {
+            self.err(
+                Diagnostic::error(
+                    "T0039",
+                    format!("`{rt}.{method}` is an associated function, not a method"),
+                    method_span,
+                )
+                .help(format!("Call it on the type: `{rt}.{method}(...)`.")),
+            );
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        if recv == Receiver::RefMut {
+            match self.place_root(receiver) {
+                None => self.err(
+                    Diagnostic::error(
+                        "T0063",
+                        format!("`{method}` takes `&mut self` and needs a variable to modify"),
+                        receiver.span,
+                    )
+                    .label("this is a temporary value")
+                    .help("Store the value in a `let mut` variable first."),
+                ),
+                Some((root, false)) => {
+                    let help = if root == "self" {
+                        "Take `&mut self` in the enclosing method.".to_string()
+                    } else {
+                        format!("Declare it as mutable: `let mut {root}`.")
+                    };
+                    self.err(
+                        Diagnostic::error(
+                            "T0022",
+                            format!("cannot call `&mut self` method `{method}` on immutable `{root}`"),
+                            e.span,
+                        )
+                        .label("needs a mutable variable")
+                        .help(help),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+        self.check_visible(&sig, rt, method, method_span);
+        self.check_args(args, &sig.params, &format!("method `{method}`"), e.span);
+        self.info.resolved.insert(e.id, Resolved::Method(key, recv));
+        sig.ret
+    }
+
+    fn check_visible(&mut self, sig: &FnSig, ty: Ty, method: &str, span: Span) {
+        let module = self.type_module(ty).to_string();
+        if module != self.module && !sig.public {
+            self.err(
+                Diagnostic::error("T0033", format!("`{ty}.{method}` is private"), span)
+                    .label("not visible outside its carriage")
+                    .help(format!("Mark it public in `{module}.carriage`: `pub fn {method}(...)`.")),
+            );
         }
     }
 
@@ -733,9 +1442,7 @@ impl Checker {
                     format!("`{callee}` takes 1 argument but {} were supplied", args.len()),
                     span,
                 ));
-                for a in args {
-                    self.expr(a, None);
-                }
+                self.skip_args(args);
                 return Ty::Unit;
             }
             let a = &args[0];
@@ -745,7 +1452,7 @@ impl Checker {
                         for p in parts {
                             if let StrPart::Expr(x) = p {
                                 let t = self.expr(x, None);
-                                if !(t.is_int() || matches!(t, Ty::Bool | Ty::Str | Ty::Error | Ty::Never)) {
+                                if !t.displayable() {
                                     self.err(Diagnostic::error(
                                         "T0021",
                                         format!("cannot display a value of type `{t}`"),
@@ -757,7 +1464,7 @@ impl Checker {
                         self.record(a, Ty::Str);
                     } else {
                         let t = self.expr(a, None);
-                        if !(t.is_int() || matches!(t, Ty::Bool | Ty::Str | Ty::Error | Ty::Never)) {
+                        if !t.displayable() {
                             self.err(Diagnostic::error(
                                 "T0021",
                                 format!("cannot display a value of type `{t}`"),
@@ -774,20 +1481,7 @@ impl Checker {
             return Ty::Unit;
         }
         let target = match module {
-            Some((m, m_span)) => {
-                if *m != self.module && !self.boards.iter().any(|b| b == m) {
-                    self.err(
-                        Diagnostic::error("T0032", format!("module `{m}` is not boarded here"), *m_span)
-                            .label("unknown module")
-                            .help(format!("Import it at the top of this file: `board {m};`")),
-                    );
-                    for a in args {
-                        self.expr(a, None);
-                    }
-                    return Ty::Error;
-                }
-                qualified(m, callee)
-            }
+            Some((m, _)) => qualified(m, callee),
             None => qualified(&self.module, callee),
         };
         let Some(sig) = self.info.fns.get(&target).cloned() else {
@@ -798,9 +1492,7 @@ impl Checker {
                 d = d.help("Train prints with `say(...)`.");
             }
             self.err(d);
-            for a in args {
-                self.expr(a, None);
-            }
+            self.skip_args(args);
             return Ty::Error;
         };
         if let Some((m, _)) = module.filter(|(m, _)| *m != self.module) {
@@ -812,25 +1504,183 @@ impl Checker {
                 );
             }
         }
-        self.info.call_targets.insert(call.id, target);
-        if sig.params.len() != args.len() {
-            self.err(
-                Diagnostic::error(
-                    "T0023",
-                    format!("`{callee}` takes {} argument(s) but {} were supplied", sig.params.len(), args.len()),
-                    span,
-                )
-                .label("wrong number of arguments"),
-            );
+        self.check_args(args, &sig.params, &format!("`{callee}`"), span);
+        self.info.resolved.insert(call.id, Resolved::Fn(target));
+        sig.ret
+    }
+
+    // ---- match -------------------------------------------------------------
+
+    fn match_expr(&mut self, e: &Expr, scrutinee: &Expr, arms: &[Arm], expected: Option<Ty>) -> Ty {
+        let st = self.expr(scrutinee, None);
+        let mut result: Option<Ty> = None;
+        let mut covers = Vec::new();
+        for arm in arms {
+            self.scopes.push(HashMap::new());
+            covers.push(self.pattern(&arm.pattern, st));
+            let want = result.or(expected);
+            let t = self.expr(&arm.body, want);
+            match result {
+                None if t != Ty::Never => result = Some(t),
+                Some(r) if !t.fits(r) => self.err(
+                    Diagnostic::error(
+                        "T0021",
+                        format!("match arms have different types: `{r}` and `{t}`"),
+                        arm.body.span,
+                    )
+                    .label(format!("this is `{t}`")),
+                ),
+                _ => {}
+            }
+            self.scopes.pop();
         }
-        for (i, a) in args.iter().enumerate() {
-            let want = sig.params.get(i).copied();
-            let t = self.expr(a, want);
-            if let Some(w) = want {
-                self.expect_ty(a, t, w);
+        if st != Ty::Error && !covers.iter().any(|c| matches!(c, Cover::All)) {
+            let missing: Vec<String> = match st {
+                Ty::Enum(id) => {
+                    let variants = self.info.enums[id as usize].variants.clone();
+                    variants
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, (_, fields))| {
+                            let rows: Vec<Vec<Cover>> = covers
+                                .iter()
+                                .filter_map(|c| match c {
+                                    Cover::Variant(v, row) if *v == *i as u32 => Some(row.clone()),
+                                    _ => None,
+                                })
+                                .collect();
+                            !rows_exhaustive(&rows, fields)
+                        })
+                        .map(|(_, v)| format!("{st}.{}", v.0))
+                        .collect()
+                }
+                Ty::Bool => ["false", "true"]
+                    .iter()
+                    .filter(|n| !covers.iter().any(|c| matches!(c, Cover::Bool(b) if b.to_string() == **n)))
+                    .map(|n| n.to_string())
+                    .collect(),
+                _ => vec!["_".to_string()],
+            };
+            if !missing.is_empty() {
+                let head = Span { end: e.span.start + 5, ..e.span };
+                self.err(
+                    Diagnostic::error("T0060", format!("`match` does not cover every `{st}` value"), head)
+                        .label(format!("missing: {}", missing.join(", ")))
+                        .help("Add arms for the missing cases, or a catch-all `_ => ...` arm."),
+                );
             }
         }
-        sig.ret
+        // Every arm diverged (or there are none): the match never produces a value.
+        result.unwrap_or(Ty::Never)
+    }
+
+    fn pattern(&mut self, p: &Pattern, ty: Ty) -> Cover {
+        self.info.expr_types[p.id.0 as usize] = Some(ty);
+        match &p.kind {
+            PatKind::Wild => Cover::All,
+            PatKind::Ident(name) => {
+                if let Ty::Enum(id) = ty {
+                    if let Some(index) = self.variant_index(id, name) {
+                        let n = self.info.enums[id as usize].variants[index as usize].1.len();
+                        if n > 0 {
+                            self.err(
+                                Diagnostic::error("T0023", format!("variant `{name}` has {n} field(s)"), p.span)
+                                    .help(format!("Match it with `{name}({})`.", vec!["_"; n].join(", "))),
+                            );
+                        }
+                        self.info.pattern_variants.insert(p.id, (id, index));
+                        return Cover::Variant(index, vec![Cover::All; n]);
+                    }
+                }
+                let local = self.declare(name, ty, false);
+                self.info.bind_locals.insert(p.id, local);
+                Cover::All
+            }
+            PatKind::Int { negative, value } => {
+                if ty == Ty::Error {
+                    return Cover::Partial;
+                }
+                if !ty.is_int() {
+                    self.err(Diagnostic::error("T0061", format!("an integer pattern cannot match `{ty}`"), p.span));
+                } else if *negative && !ty.is_signed() {
+                    self.err(Diagnostic::error(
+                        "T0061",
+                        format!("a negative pattern cannot match unsigned `{ty}`"),
+                        p.span,
+                    ));
+                } else if *value > ty.int_max() + u128::from(*negative) {
+                    self.err(Diagnostic::error("T0027", format!("integer pattern is out of range for `{ty}`"), p.span));
+                }
+                Cover::Partial
+            }
+            PatKind::Bool(b) => {
+                if ty != Ty::Bool && ty != Ty::Error {
+                    self.err(Diagnostic::error("T0061", format!("a `bool` pattern cannot match `{ty}`"), p.span));
+                    return Cover::Partial;
+                }
+                Cover::Bool(*b)
+            }
+            PatKind::Variant { path, args } => {
+                if ty == Ty::Error {
+                    return Cover::Partial;
+                }
+                let Ty::Enum(id) = ty else {
+                    self.err(Diagnostic::error("T0061", format!("a variant pattern cannot match `{ty}`"), p.span));
+                    return Cover::Partial;
+                };
+                let (vname, vspan) = path.last().unwrap();
+                if path.len() > 1 {
+                    let (tname, tspan) = &path[path.len() - 2];
+                    let module = if path.len() == 3 { Some(path[0].clone()) } else { None };
+                    if path.len() > 3 {
+                        self.err(Diagnostic::error("T0061", "pattern path is too long", p.span));
+                        return Cover::Partial;
+                    }
+                    let named = self.lookup_type(module.as_ref(), tname, *tspan);
+                    if named != Some(ty) {
+                        self.err(
+                            Diagnostic::error("T0061", format!("expected a `{ty}` pattern, found `{tname}`"), *tspan)
+                                .label("wrong type"),
+                        );
+                        return Cover::Partial;
+                    }
+                }
+                let Some(index) = self.variant_index(id, vname) else {
+                    self.err(Diagnostic::error("T0039", format!("enum `{ty}` has no variant `{vname}`"), *vspan));
+                    return Cover::Partial;
+                };
+                self.info.pattern_variants.insert(p.id, (id, index));
+                let fields = self.info.enums[id as usize].variants[index as usize].1.clone();
+                let subs = args.as_deref().unwrap_or(&[]);
+                if subs.len() != fields.len() || (args.is_some() && fields.is_empty()) {
+                    self.err(Diagnostic::error(
+                        "T0023",
+                        format!("variant `{vname}` has {} field(s), but the pattern has {}", fields.len(), subs.len()),
+                        p.span,
+                    ));
+                }
+                let mut row = Vec::new();
+                let mut complete = subs.len() == fields.len();
+                for (sub, fty) in subs.iter().zip(fields) {
+                    if matches!(sub.kind, PatKind::Variant { .. })
+                        || matches!(&sub.kind, PatKind::Ident(n) if matches!(fty, Ty::Enum(e) if self.variant_index(e, n).is_some()))
+                    {
+                        self.err(
+                            Diagnostic::error("T0061", "nested variant patterns are not supported yet", sub.span)
+                                .help("Bind the field to a name and `match` on it in the arm body."),
+                        );
+                        complete = false;
+                        continue;
+                    }
+                    row.push(self.pattern(sub, fty));
+                }
+                if complete {
+                    Cover::Variant(index, row)
+                } else {
+                    Cover::Partial
+                }
+            }
+        }
     }
 }
 

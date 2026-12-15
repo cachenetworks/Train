@@ -3,6 +3,24 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.2] "Building Steam, part 1" — 2026-12-15
+
+### Added
+- `struct` declarations, struct literals, field access and field assignment.
+- `enum` declarations with unit and payload variants.
+- `impl` blocks: associated functions (`Type.new()`) and `self`, `&self` and
+  `&mut self` methods.
+- `match` with variant, binding, wildcard, integer and boolean patterns, and
+  exhaustiveness checking (including combinations of `bool` fields).
+- `pub struct` / `pub enum`, and `module.Type` paths across carriages.
+- Diagnostics T0037–T0039 and T0060–T0064.
+
+### Changed
+- `signal emit listen station couple halt` are now contextual keywords, usable as identifiers.
+- `a.b(...)` is parsed as a method call. The checker resolves it as a module
+  function, associated function, variant constructor or method.
+- `::` gets a dedicated error suggesting `.`.
+
 ## [0.1.1] "First Carriage" — 2026-12-15
 
 ### Added

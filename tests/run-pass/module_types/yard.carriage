@@ -1,0 +1,42 @@
+carriage yard;
+
+pub struct Train {
+    cars: u32,
+    id: u64,
+}
+
+impl Train {
+    pub fn new(cars: u32) -> Train {
+        Train { cars: cars, id: 1 }
+    }
+
+    pub fn couple(&mut self, more: u32) {
+        self.cars += more;
+    }
+
+    pub fn length(&self) -> u32 {
+        self.cars * 20
+    }
+}
+
+pub enum Weather {
+    Clear,
+    Rain(u8),
+}
+
+pub fn delay(w: Weather) -> u64 {
+    match w {
+        Weather.Clear => 0,
+        Weather.Rain(mm) => helper(mm),
+    }
+}
+
+fn helper(mm: u8) -> u64 {
+    let mut d: u64 = 0;
+    let mut i: u8 = 0;
+    while i < mm {
+        d += 5;
+        i += 1;
+    }
+    d
+}

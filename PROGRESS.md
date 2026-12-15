@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 0.1.1 "First Carriage" (2026-12-15)
+**Current version:** 0.1.2 "Building Steam, part 1" (2026-12-15)
 
 ## Works today
 
@@ -10,12 +10,16 @@
 - `trainc file.train -o out` compiles a program from its entry file.
 - Modules: `.carriage` files with `carriage NAME;`, `board NAME;` imports,
   `pub fn`, qualified calls `NAME.f(...)`, per-module namespaces.
+- Structs, enums with payloads, `impl` blocks with associated functions and
+  `self` / `&self` / `&mut self` methods, field assignment, `match` with
+  exhaustiveness checking. Types can be exported with `pub` and used as
+  `module.Type`.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
   `while`, `loop`, `break`, `continue`, `return`, `say` with interpolation, and
   `assert`.
-- Diagnostics: 26 stable codes, multiple errors per run, and themed,
+- Diagnostics: 34 stable codes, multiple errors per run, and themed,
   professional and JSON output.
 
 ## Verified on
@@ -26,6 +30,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 5 run-pass
-(one multi-module), 5 run-fail and 13 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 8 run-pass
+(two multi-module), 5 run-fail and 22 compile-fail programs. The run tests are built in both the
 debug and release profiles.

@@ -1,0 +1,31 @@
+struct Wide {
+    a: i64, b: i64, c: i64, d: i64,
+    e: u8, f: bool, g: str, h: u32,
+}
+
+enum Payload {
+    Nothing,
+    Lots(Wide, i64),
+}
+
+fn make(seed: i64) -> Wide {
+    Wide { a: seed, b: seed + 1, c: seed + 2, d: seed + 3, e: 7, f: true, g: "wide", h: 9 }
+}
+
+fn bump(w: Wide) -> Wide {
+    Wide { a: w.a * 10, b: w.b, c: w.c, d: w.d, e: w.e, f: !w.f, g: w.g, h: w.h + 1 }
+}
+
+fn unpack(p: Payload) -> i64 {
+    match p {
+        Nothing => -1,
+        Lots(w, extra) => w.a + w.d + extra,
+    }
+}
+
+depart {
+    let w = bump(make(4));
+    say("{w.a} {w.b} {w.c} {w.d} {w.e} {w.f} {w.g} {w.h}");
+    say(unpack(Payload.Lots(make(1), 100)));
+    say(unpack(Payload.Nothing));
+}

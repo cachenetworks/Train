@@ -37,12 +37,6 @@ pub enum Kw {
     Board,
     Carriage,
     Track,
-    Signal,
-    Emit,
-    Listen,
-    Station,
-    Couple,
-    Halt,
 }
 
 impl Kw {
@@ -75,12 +69,6 @@ impl Kw {
             "board" => Kw::Board,
             "carriage" => Kw::Carriage,
             "track" => Kw::Track,
-            "signal" => Kw::Signal,
-            "emit" => Kw::Emit,
-            "listen" => Kw::Listen,
-            "station" => Kw::Station,
-            "couple" => Kw::Couple,
-            "halt" => Kw::Halt,
             _ => return None,
         })
     }
@@ -114,12 +102,6 @@ impl Kw {
             Kw::Board => "board",
             Kw::Carriage => "carriage",
             Kw::Track => "track",
-            Kw::Signal => "signal",
-            Kw::Emit => "emit",
-            Kw::Listen => "listen",
-            Kw::Station => "station",
-            Kw::Couple => "couple",
-            Kw::Halt => "halt",
         }
     }
 }

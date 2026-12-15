@@ -7,10 +7,11 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.1 "First Carriage"** is an early compiler for a small
-> language subset (integers, booleans, functions, control flow and modules). It compiles
+> **Status: v0.1.2 "Building Steam, part 1"** is an early compiler for a
+> growing language subset (integers, booleans, functions, control flow, modules,
+> structs, enums, methods and `match`). It compiles
 > to **native standalone executables** through Cranelift. Ownership,
-> structs and most tooling are not built yet. See
+> collections, strings and most tooling are not built yet. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ```train
@@ -110,8 +111,48 @@ depart {
 }
 ```
 
-Reserved but not yet implemented (the compiler says so with `T0013`): `struct`,
-`enum`, `impl`, `match`, `for`, `track`, async, signals, references and `unsafe`.
+- Structs, enums, methods and `match`:
+
+```train
+struct Locomotive {
+    name: str,
+    speed: u32,
+}
+
+impl Locomotive {
+    fn new(name: str) -> Locomotive {
+        Locomotive { name: name, speed: 0 }
+    }
+
+    fn accelerate(&mut self, amount: u32) {
+        self.speed += amount;
+    }
+}
+
+enum Signal {
+    Green,
+    Yellow,
+    Red,
+}
+
+fn respond(signal: Signal) {
+    match signal {
+        Green => say("Full steam ahead!"),
+        Yellow => say("Slow down!"),
+        Red => say("Emergency stop!"),
+    }
+}
+
+depart {
+    let mut loco = Locomotive.new("Rocket");
+    loco.accelerate(40);
+    say("{loco.name} at {loco.speed} km/h");
+    respond(Signal.Green);
+}
+```
+
+Reserved but not yet implemented (the compiler says so with `T0013`): `for`,
+`track`, async, references, `as` and `unsafe`.
 
 ## Documentation
 

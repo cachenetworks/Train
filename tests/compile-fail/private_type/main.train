@@ -1,0 +1,5 @@
+// error: T0033
+board depot;
+depart {
+    let s = depot.Secret { code: 1 };
+}

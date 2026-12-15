@@ -1,0 +1,106 @@
+struct Locomotive {
+    name: str,
+    speed: u32,
+    fuel: u64,
+}
+
+impl Locomotive {
+    fn new(name: str) -> Locomotive {
+        Locomotive { name: name, speed: 0, fuel: 1000 }
+    }
+
+    fn accelerate(&mut self, amount: u32) {
+        self.speed += amount;
+        self.fuel -= 10;
+    }
+
+    fn get_speed(&self) -> u32 {
+        self.speed
+    }
+}
+
+enum Signal {
+    Green,
+    Yellow,
+    Red,
+}
+
+fn respond(signal: Signal) {
+    match signal {
+        Green => say("Full steam ahead!"),
+        Yellow => say("Slow down!"),
+        Red => say("Emergency stop!"),
+    }
+}
+
+enum Cargo {
+    Empty,
+    Coal(u32),
+    Passengers(u16, bool),
+}
+
+fn describe(c: Cargo) -> u32 {
+    match c {
+        Cargo.Empty => 0,
+        Cargo.Coal(tons) => tons,
+        Passengers(n, true) => 100,
+        Passengers(_, false) => 1,
+    }
+}
+
+depart {
+    let mut loco = Locomotive.new("Rocket");
+    loco.accelerate(40);
+    loco.accelerate(25);
+    say("{loco.name} at {loco.get_speed()} km/h, fuel {loco.fuel}");
+
+    respond(Signal.Green);
+    respond(Signal.Red);
+    let s = Signal.Yellow;
+    respond(s);
+    report();
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+struct Segment {
+    from: Point,
+    to: Point,
+}
+
+fn length_squared(s: Segment) -> i64 {
+    let dx = s.to.x - s.from.x;
+    let dy = s.to.y - s.from.y;
+    dx * dx + dy * dy
+}
+
+fn grade(n: i64) -> str {
+    match n {
+        0 => "zero",
+        1 => "one",
+        -1 => "minus one",
+        _ => "many",
+    }
+}
+
+fn report() {
+    say(describe(Cargo.Empty));
+    say(describe(Cargo.Coal(250)));
+    say(describe(Cargo.Passengers(80, true)));
+    say(describe(Cargo.Passengers(3, false)));
+    let mut seg = Segment { from: Point { x: 1, y: 2 }, to: Point { x: 4, y: 6 } };
+    say(length_squared(seg));
+    seg.to.x = 1;
+    seg.from = Point { y: 0, x: 1 };
+    say(length_squared(seg));
+    say("{grade(0)} {grade(1)} {grade(-1)} {grade(7)}");
+    let flag = true;
+    let word = match flag {
+        true => "yes",
+        false => "no",
+    };
+    say(word);
+}

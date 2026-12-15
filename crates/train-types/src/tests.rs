@@ -89,3 +89,50 @@ fn entry_points() {
     assert_eq!(codes("depart {}\ndepart {}"), vec!["T0012"]);
     assert_eq!(codes("depart { 5 }"), vec!["T0021"]);
 }
+
+#[test]
+fn structs_methods_and_enums() {
+    ok("struct P { x: i64 }\nimpl P {\n fn new() -> P { P { x: 0 } }\n fn inc(&mut self) { self.x += 1; }\n fn get(&self) -> i64 { self.x }\n}\ndepart { let mut p = P.new(); p.inc(); say(p.get()); }");
+    ok("enum E { A, B(i64) }\nfn f(e: E) -> i64 { match e { A => 0, E.B(n) => n } }\ndepart { say(f(E.B(2))); say(f(E.A)); }");
+    ok("struct In { v: u8 }\nstruct Out { i: In }\ndepart { let mut o = Out { i: In { v: 1 } }; o.i.v = 2; say(o.i.v); }");
+}
+
+#[test]
+fn struct_and_enum_errors() {
+    assert_eq!(codes("struct P { x: i64 }\ndepart { let p = P { x: 1, x: 2 }; }"), vec!["T0038"]);
+    assert_eq!(codes("struct P { x: i64 }\ndepart { let p = P {}; }"), vec!["T0038"]);
+    assert_eq!(codes("enum E { A(i64) }\ndepart { let e = E.A; }"), vec!["T0023"]);
+    assert_eq!(codes("enum E { A }\ndepart { let e = E.A(1); }"), vec!["T0023"]);
+    assert_eq!(codes("enum E { A }\ndepart { let e = E.Z; }"), vec!["T0039"]);
+    assert_eq!(codes("struct P { x: i64 }\ndepart { let p = P { x: 1 }; p.go(); }"), vec!["T0039"]);
+    assert_eq!(
+        codes("struct P { x: i64 }\nimpl P { fn m(&mut self) {} }\nfn mk() -> P { P { x: 1 } }\ndepart { mk().m(); }"),
+        vec!["T0063"]
+    );
+    assert_eq!(codes("fn f(self) {}\ndepart {}"), vec!["T0064"]);
+    assert_eq!(codes("struct A { b: B }\nstruct B { a: A }\ndepart {}"), vec!["T0037", "T0037"]);
+    assert_eq!(codes("struct P { x: i64 }\ndepart { let a = P { x: 1 }; let b = a == a; }"), vec!["T0028"]);
+}
+
+#[test]
+fn match_exhaustiveness() {
+    ok("depart { let b = true; match b { true => say(1), false => say(0) } }");
+    ok("enum E { A(bool, bool) }\nfn f(e: E) { match e { A(true, _) => {} A(false, true) => {} A(_, false) => {} } }\ndepart {}");
+    assert_eq!(
+        codes("enum E { A(bool, bool) }\nfn f(e: E) { match e { A(true, _) => {} A(_, false) => {} } }\ndepart {}"),
+        vec!["T0060"]
+    );
+    assert_eq!(codes("depart { let n = 3; match n { 1 => say(1), 2 => say(2) } }"), vec!["T0060"]);
+    assert_eq!(codes("depart { let b = true; match b { true => say(1) } }"), vec!["T0060"]);
+    assert_eq!(
+        codes("enum E { A(E2) }\nenum E2 { X }\nfn f(e: E) { match e { A(X) => {} } }\ndepart {}"),
+        vec!["T0061", "T0060"]
+    );
+}
+
+#[test]
+fn match_types() {
+    assert_eq!(codes("depart { let x = match 1 { 1 => true, _ => 5 }; }"), vec!["T0021"]);
+    ok("fn f(n: i64) -> i64 { match n { 0 => return 1, _ => n } }\ndepart { say(f(0)); }");
+    ok("enum S { Green }\nfn signal(signal: S) { match signal { Green => say(1) } }\ndepart {}");
+}

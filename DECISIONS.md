@@ -41,3 +41,27 @@ This avoids implicit heap allocation before ownership semantics are defined.
 ## D-008: MIT license (2026-12-15)
 Chosen to match the manifest example. Dual MIT/Apache-2.0 can still be adopted
 before v1.0.
+
+## D-009: Value semantics for structs and enums until references exist (2026-12-15)
+Structs and enums are copied on assignment and when passed. `&self` methods
+receive a copy, and `&mut self` methods use copy-in/copy-out (the callee
+returns the updated receiver and the caller writes it back to the place). With
+no references in the language, no alias can observe the difference from real
+borrowing, so this is sound and keeps the upgrade path open. When v0.3.0 adds
+references and the borrow checker, the same surface syntax becomes genuine
+borrows, and non-Copy types (`String`) will move instead of copy.
+
+## D-010: Flattened aggregate representation in codegen (2026-12-15)
+Aggregates lower to lists of scalar SSA values. An enum is an `i32` tag plus
+`i64` payload slots sized for its largest variant. This needs no stack memory
+or layout ABI yet, cannot produce memory errors, and lets Cranelift keep values
+in registers. Large values are passed and returned as many values, relying on
+Cranelift's `enable_multi_ret_implicit_sret`. It will be revisited together
+with TIR, a proper memory layout and C FFI (v0.8.0), which need addressable,
+ABI-compatible layouts.
+
+## D-011: Railway "event" words are contextual keywords (2026-12-15)
+`signal emit listen station couple halt` were reserved, but the language's own
+`match` example uses `signal` as a parameter name. They are now identifiers,
+recognised as keywords only in the syntactic positions their features will
+use. `track` stays reserved because it begins a statement block like `depart`.

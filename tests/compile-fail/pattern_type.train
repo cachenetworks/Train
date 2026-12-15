@@ -1,0 +1,8 @@
+// error: T0061
+depart {
+    let x = 5;
+    match x {
+        true => say("?"),
+        _ => say("!"),
+    }
+}

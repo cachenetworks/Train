@@ -18,6 +18,11 @@ pub struct Parsed {
     pub expr_count: u32,
 }
 
+/// Parse one source file.
+///
+/// Nesting is limited to `MAX_DEPTH` levels, which bounds recursion, but
+/// callers should still run the parser on a thread with a generous stack
+/// (the driver uses 64 MiB; see `locomotive::with_compiler_stack`).
 pub fn parse_source(file: FileId, src: &str) -> Parsed {
     parse_source_from(file, src, 0)
 }
@@ -26,7 +31,7 @@ pub fn parse_source(file: FileId, src: &str) -> Parsed {
 /// share one id space. On return, `expr_count` is the next unused id.
 pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
     let (tokens, mut diagnostics) = lex(file, src);
-    let mut p = Parser { tokens, pos: 0, src, file, diags: Vec::new(), next_id: first_id, depth: 0 };
+    let mut p = Parser { tokens, pos: 0, src, file, diags: Vec::new(), next_id: first_id, depth: 0, no_struct: false };
     let program = p.program();
     diagnostics.append(&mut p.diags);
     Parsed { program, diagnostics, expr_count: p.next_id }
@@ -40,6 +45,9 @@ struct Parser<'a> {
     diags: Vec<Diagnostic>,
     next_id: u32,
     depth: u32,
+    /// Set while parsing an `if`/`while` condition or `match` scrutinee,
+    /// where `name {` starts the body, not a struct literal.
+    no_struct: bool,
 }
 
 /// Marker for "an error was already reported; unwind to a recovery point".
@@ -50,16 +58,8 @@ type PResult<T> = Result<T, Bail>;
 /// implemented. Using them produces T0013 rather than a confusing parse error.
 fn unimplemented_feature(k: Kw) -> Option<&'static str> {
     Some(match k {
-        Kw::Struct => "structures (`struct`)",
-        Kw::Enum => "enumerations (`enum`)",
-        Kw::Impl => "`impl` blocks",
-        Kw::Match => "pattern matching (`match`)",
         Kw::For => "`for` loops",
         Kw::Track => "structured concurrency (`track`)",
-        Kw::Signal | Kw::Emit | Kw::Listen => "typed signals",
-        Kw::Station => "services (`station`)",
-        Kw::Couple => "interface composition (`couple`)",
-        Kw::Halt => "controlled termination (`halt`)",
         Kw::Async | Kw::Await => "async and await",
         Kw::Unsafe => "unsafe blocks",
         Kw::As => "`as` conversions",
@@ -208,7 +208,13 @@ impl Parser<'_> {
     }
 
     fn recover_item(&mut self) {
-        while !matches!(self.peek(), T::Eof | T::Keyword(Kw::Fn | Kw::Depart | Kw::Pub | Kw::Board | Kw::Carriage)) {
+        while !matches!(
+            self.peek(),
+            T::Eof
+                | T::Keyword(
+                    Kw::Fn | Kw::Depart | Kw::Pub | Kw::Board | Kw::Carriage | Kw::Struct | Kw::Enum | Kw::Impl
+                )
+        ) {
             if self.at(&T::LBrace) {
                 self.skip_construct();
             } else {
@@ -222,14 +228,29 @@ impl Parser<'_> {
             T::Keyword(Kw::Fn) => Ok(Some(Item::Fn(self.fn_decl(false)?))),
             T::Keyword(Kw::Pub) => {
                 let pub_span = self.bump().span;
-                if !self.at_kw(Kw::Fn) {
-                    self.error_expected("`fn`", "after `pub`");
-                    return Err(Bail);
+                match self.peek() {
+                    T::Keyword(Kw::Fn) => {
+                        let mut f = self.fn_decl(true)?;
+                        f.span = pub_span.to(f.span);
+                        Ok(Some(Item::Fn(f)))
+                    }
+                    T::Keyword(Kw::Struct) => Ok(Some(Item::Struct(self.struct_decl(true, pub_span)?))),
+                    T::Keyword(Kw::Enum) => Ok(Some(Item::Enum(self.enum_decl(true, pub_span)?))),
+                    _ => {
+                        self.error_expected("`fn`, `struct` or `enum`", "after `pub`");
+                        Err(Bail)
+                    }
                 }
-                let mut f = self.fn_decl(true)?;
-                f.span = pub_span.to(f.span);
-                Ok(Some(Item::Fn(f)))
             }
+            T::Keyword(Kw::Struct) => {
+                let s = self.span();
+                Ok(Some(Item::Struct(self.struct_decl(false, s)?)))
+            }
+            T::Keyword(Kw::Enum) => {
+                let s = self.span();
+                Ok(Some(Item::Enum(self.enum_decl(false, s)?)))
+            }
+            T::Keyword(Kw::Impl) => Ok(Some(Item::Impl(self.impl_block()?))),
             T::Keyword(kw @ (Kw::Board | Kw::Carriage)) => {
                 let start = self.bump().span;
                 let (name, _) = self.ident(&format!("after `{}`", kw.as_str()))?;
@@ -250,7 +271,10 @@ impl Parser<'_> {
                 Ok(None)
             }
             _ => {
-                self.error_expected("`fn`, `board` or `depart`", "at the top level");
+                self.error_expected(
+                    "an item (`fn`, `struct`, `enum`, `impl`, `board` or `depart`)",
+                    "at the top level",
+                );
                 Err(Bail)
             }
         }
@@ -260,6 +284,10 @@ impl Parser<'_> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
         self.expect(&T::LParen, "to start the parameter list")?;
+        let receiver = self.receiver()?;
+        if receiver.is_some() && !self.at(&T::RParen) {
+            self.expect(&T::Comma, "after the `self` parameter")?;
+        }
         let mut params = Vec::new();
         while !self.at(&T::RParen) {
             let pstart = self.span();
@@ -276,7 +304,93 @@ impl Parser<'_> {
         let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
         let body = self.block()?;
         let span = start.to(body.span);
-        Ok(FnDecl { public, name, name_span, params, ret, body, span })
+        Ok(FnDecl { public, name, name_span, receiver, params, ret, body, span })
+    }
+
+    /// `self`, `&self` or `&mut self` at the start of a parameter list.
+    fn receiver(&mut self) -> PResult<Option<(Receiver, Span)>> {
+        let is_self = |t: &T| matches!(t, T::Ident(n) if n == "self");
+        let start = self.span();
+        if is_self(self.peek()) {
+            self.bump();
+            return Ok(Some((Receiver::Value, start)));
+        }
+        if self.at(&T::Amp) && is_self(self.peek_at(1)) {
+            self.bump();
+            self.bump();
+            return Ok(Some((Receiver::Ref, start.to(self.prev_span()))));
+        }
+        if self.at(&T::Amp) && *self.peek_at(1) == T::Keyword(Kw::Mut) && is_self(self.peek_at(2)) {
+            self.bump();
+            self.bump();
+            self.bump();
+            return Ok(Some((Receiver::RefMut, start.to(self.prev_span()))));
+        }
+        Ok(None)
+    }
+
+    fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
+        self.bump();
+        let (name, name_span) = self.ident("after `struct`")?;
+        self.expect(&T::LBrace, "to start the field list")?;
+        let mut fields = Vec::new();
+        while !self.at(&T::RBrace) {
+            let (fname, fspan) = self.ident("for a field name")?;
+            self.expect(&T::Colon, "after the field name")?;
+            let ty = self.type_expr()?;
+            fields.push(FieldDecl { name: fname, ty, span: fspan.to(self.prev_span()) });
+            if !self.eat(&T::Comma) {
+                break;
+            }
+        }
+        let end = self.expect(&T::RBrace, "to close the field list")?;
+        Ok(StructDecl { public, name, name_span, fields, span: start.to(end) })
+    }
+
+    fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {
+        self.bump();
+        let (name, name_span) = self.ident("after `enum`")?;
+        self.expect(&T::LBrace, "to start the variant list")?;
+        let mut variants = Vec::new();
+        while !self.at(&T::RBrace) {
+            let (vname, vspan) = self.ident("for a variant name")?;
+            let mut fields = Vec::new();
+            if self.eat(&T::LParen) {
+                while !self.at(&T::RParen) {
+                    fields.push(self.type_expr()?);
+                    if !self.eat(&T::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&T::RParen, "to close the variant's fields")?;
+            }
+            variants.push(VariantDecl { name: vname, fields, span: vspan.to(self.prev_span()) });
+            if !self.eat(&T::Comma) {
+                break;
+            }
+        }
+        let end = self.expect(&T::RBrace, "to close the variant list")?;
+        Ok(EnumDecl { public, name, name_span, variants, span: start.to(end) })
+    }
+
+    fn impl_block(&mut self) -> PResult<ImplBlock> {
+        let start = self.bump().span;
+        let ty = self.type_expr()?;
+        self.expect(&T::LBrace, "to start the `impl` block")?;
+        let mut methods = Vec::new();
+        while !matches!(self.peek(), T::RBrace | T::Eof) {
+            let fstart = self.span();
+            let public = self.eat(&T::Keyword(Kw::Pub));
+            if !self.at_kw(Kw::Fn) {
+                self.error_expected("`fn`", "inside an `impl` block");
+                return Err(Bail);
+            }
+            let mut f = self.fn_decl(public)?;
+            f.span = fstart.to(f.span);
+            methods.push(f);
+        }
+        let end = self.expect(&T::RBrace, "to close the `impl` block")?;
+        Ok(ImplBlock { ty, methods, span: start.to(end) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -289,8 +403,13 @@ impl Parser<'_> {
             );
             return Err(Bail);
         }
-        let (name, span) = self.ident("for a type")?;
-        Ok(TypeExpr { name, span })
+        let (first, span) = self.ident("for a type")?;
+        if self.at(&T::Dot) && matches!(self.peek_at(1), T::Ident(_)) {
+            self.bump();
+            let (name, nspan) = self.ident("after `.`")?;
+            return Ok(TypeExpr { module: Some((first, span)), name, span: span.to(nspan) });
+        }
+        Ok(TypeExpr { module: None, name: first, span })
     }
 
     // ---- blocks and statements -----------------------------------------
@@ -469,7 +588,7 @@ impl Parser<'_> {
         let op = match self.peek() {
             T::Minus => UnOp::Neg,
             T::Bang => UnOp::Not,
-            _ => return self.primary(),
+            _ => return self.postfix(),
         };
         let start = self.bump().span;
         self.depth += 1;
@@ -483,6 +602,101 @@ impl Parser<'_> {
         let inner = inner?;
         let span = start.to(inner.span);
         Ok(self.new_expr(ExprKind::Unary(op, Box::new(inner)), span))
+    }
+
+    /// Does `{` here start a struct literal (`{}` or `{ name: ...`)?
+    fn struct_lit_ahead(&self) -> bool {
+        !self.no_struct
+            && self.at(&T::LBrace)
+            && (matches!(self.peek_at(1), T::RBrace)
+                || matches!(self.peek_at(1), T::Ident(_)) && matches!(self.peek_at(2), T::Colon))
+    }
+
+    /// Field accesses and method calls: `a.b`, `a.b(...)`, chained.
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut e = self.primary()?;
+        while self.at(&T::Dot) {
+            self.bump();
+            let (name, name_span) = self.ident("after `.`")?;
+            if self.at(&T::LParen) {
+                let args = self.args()?;
+                let span = e.span.to(self.prev_span());
+                e = self.new_expr(
+                    ExprKind::MethodCall { receiver: Box::new(e), method: name, method_span: name_span, args },
+                    span,
+                );
+            } else if self.struct_lit_ahead() && matches!(e.kind, ExprKind::Ident(_)) {
+                // `module.Type { ... }`
+                let ExprKind::Ident(module) = e.kind else { unreachable!() };
+                e = self.struct_lit(Some((module, e.span)), name, name_span, e.span)?;
+            } else {
+                let span = e.span.to(name_span);
+                e = self.new_expr(ExprKind::Field { base: Box::new(e), name, name_span }, span);
+            }
+        }
+        if self.at(&T::ColonColon) {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error("T0010", "`::` is not used in Train", span)
+                    .label("unexpected `::`")
+                    .help("Use `.` for paths, e.g. `database.connect()` or `Signal.Green`."),
+            );
+            return Err(Bail);
+        }
+        Ok(e)
+    }
+
+    fn struct_lit(
+        &mut self,
+        module: Option<(String, Span)>,
+        name: String,
+        name_span: Span,
+        start: Span,
+    ) -> PResult<Expr> {
+        self.expect(&T::LBrace, "to start the struct literal")?;
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let mut fields = Vec::new();
+        let result = (|| {
+            while !self.at(&T::RBrace) {
+                let (fname, fspan) = self.ident("for a field name")?;
+                self.expect(&T::Colon, "after the field name")?;
+                let value = self.expr()?;
+                fields.push(FieldInit { name: fname, span: fspan, value });
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            self.expect(&T::RBrace, "to close the struct literal")
+        })();
+        self.no_struct = saved;
+        let end = result?;
+        Ok(self.new_expr(ExprKind::StructLit { module, name, name_span, fields }, start.to(end)))
+    }
+
+    fn args(&mut self) -> PResult<Vec<Expr>> {
+        self.expect(&T::LParen, "to start the argument list")?;
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let mut args = Vec::new();
+        let result = (|| {
+            while !self.at(&T::RParen) {
+                args.push(self.expr()?);
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            self.expect(&T::RParen, "to close the argument list")
+        })();
+        self.no_struct = saved;
+        result?;
+        Ok(args)
+    }
+
+    /// Parse an expression in a position where `{` begins a block.
+    fn cond_expr(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct, true);
+        let r = self.expr();
+        self.no_struct = saved;
+        r
     }
 
     fn primary(&mut self) -> PResult<Expr> {
@@ -505,30 +719,21 @@ impl Parser<'_> {
             T::Ident(name) => {
                 self.bump();
                 if self.at(&T::LParen) {
-                    self.call(None, name, span, span)
-                } else if self.at(&T::Dot)
-                    && matches!(self.peek_at(1), T::Ident(_))
-                    && matches!(self.peek_at(2), T::LParen)
-                {
-                    // `module.function(...)`
-                    self.bump();
-                    let (callee, callee_span) = self.ident("after `.`")?;
-                    self.call(Some((name, span)), callee, callee_span, span)
-                } else if matches!(self.peek(), T::Dot | T::ColonColon) && matches!(self.peek_at(1), T::Ident(_)) {
-                    let s = self.span();
-                    self.diags.push(
-                        Diagnostic::error("T0013", "paths, fields and method calls not implemented yet", s)
-                            .label("only `module.function(...)` calls are supported")
-                            .note("see ROADMAP.md"),
-                    );
-                    Err(Bail)
+                    let args = self.args()?;
+                    let end = self.prev_span();
+                    Ok(self.new_expr(ExprKind::Call { callee: name, callee_span: span, args }, span.to(end)))
+                } else if self.struct_lit_ahead() {
+                    self.struct_lit(None, name, span, span)
                 } else {
                     Ok(self.new_expr(ExprKind::Ident(name), span))
                 }
             }
             T::LParen => {
                 self.bump();
-                let mut e = self.expr()?;
+                let saved = std::mem::replace(&mut self.no_struct, false);
+                let e = self.expr();
+                self.no_struct = saved;
+                let mut e = e?;
                 let end = self.expect(&T::RParen, "to close the parenthesis")?;
                 e.span = span.to(end);
                 Ok(e)
@@ -539,9 +744,10 @@ impl Parser<'_> {
                 Ok(self.new_expr(ExprKind::Block(b), s))
             }
             T::Keyword(Kw::If) => self.if_expr(),
+            T::Keyword(Kw::Match) => self.match_expr(),
             T::Keyword(Kw::While) => {
                 self.bump();
-                let cond = self.expr()?;
+                let cond = self.cond_expr()?;
                 let body = self.block()?;
                 let s = span.to(body.span);
                 Ok(self.new_expr(ExprKind::While { cond: Box::new(cond), body }, s))
@@ -578,29 +784,96 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse an argument list; the current token is `(`.
-    fn call(
-        &mut self,
-        module: Option<(String, Span)>,
-        callee: String,
-        callee_span: Span,
-        start: Span,
-    ) -> PResult<Expr> {
-        self.expect(&T::LParen, "to start the argument list")?;
-        let mut args = Vec::new();
-        while !self.at(&T::RParen) {
-            args.push(self.expr()?);
-            if !self.eat(&T::Comma) {
-                break;
+    fn match_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let scrutinee = self.cond_expr()?;
+        self.expect(&T::LBrace, "to start the `match` arms")?;
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let mut arms = Vec::new();
+        let result = (|| {
+            while !matches!(self.peek(), T::RBrace | T::Eof) {
+                let pattern = self.pattern()?;
+                self.expect(&T::FatArrow, "after the pattern")?;
+                let body = self.expr()?;
+                let span = pattern.span.to(body.span);
+                let block_like = body.is_block_like();
+                arms.push(Arm { pattern, body, span });
+                if !self.eat(&T::Comma) && !block_like && !self.at(&T::RBrace) {
+                    self.error_expected("`,`", "after the match arm");
+                    return Err(Bail);
+                }
+            }
+            self.expect(&T::RBrace, "to close the `match`")
+        })();
+        self.no_struct = saved;
+        let end = result?;
+        Ok(self.new_expr(ExprKind::Match { scrutinee: Box::new(scrutinee), arms }, start.to(end)))
+    }
+
+    fn new_pattern(&mut self, kind: PatKind, span: Span) -> Pattern {
+        let id = ExprId(self.next_id);
+        self.next_id += 1;
+        Pattern { id, kind, span }
+    }
+
+    fn pattern(&mut self) -> PResult<Pattern> {
+        let start = self.span();
+        match self.peek().clone() {
+            T::Ident(n) if n == "_" => {
+                self.bump();
+                Ok(self.new_pattern(PatKind::Wild, start))
+            }
+            T::Keyword(k @ (Kw::True | Kw::False)) => {
+                self.bump();
+                Ok(self.new_pattern(PatKind::Bool(k == Kw::True), start))
+            }
+            T::Int(value) => {
+                self.bump();
+                Ok(self.new_pattern(PatKind::Int { negative: false, value }, start))
+            }
+            T::Minus if matches!(self.peek_at(1), T::Int(_)) => {
+                self.bump();
+                let T::Int(value) = self.bump().kind else { unreachable!() };
+                Ok(self.new_pattern(PatKind::Int { negative: true, value }, start.to(self.prev_span())))
+            }
+            T::Ident(first) => {
+                self.bump();
+                let mut path = vec![(first, start)];
+                while self.at(&T::Dot) {
+                    self.bump();
+                    path.push(self.ident("in the pattern path")?);
+                }
+                let args = if self.at(&T::LParen) {
+                    self.bump();
+                    let mut args = Vec::new();
+                    while !self.at(&T::RParen) {
+                        args.push(self.pattern()?);
+                        if !self.eat(&T::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(&T::RParen, "to close the pattern")?;
+                    Some(args)
+                } else {
+                    None
+                };
+                let span = start.to(self.prev_span());
+                if path.len() == 1 && args.is_none() {
+                    let (name, _) = path.pop().unwrap();
+                    return Ok(self.new_pattern(PatKind::Ident(name), span));
+                }
+                Ok(self.new_pattern(PatKind::Variant { path, args }, span))
+            }
+            _ => {
+                self.error_expected("a pattern", "in the match arm");
+                Err(Bail)
             }
         }
-        let end = self.expect(&T::RParen, "to close the argument list")?;
-        Ok(self.new_expr(ExprKind::Call { module, callee, callee_span, args }, start.to(end)))
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span;
-        let cond = self.expr()?;
+        let cond = self.cond_expr()?;
         let then = self.block()?;
         let mut end = then.span;
         let else_ = if self.eat(&T::Keyword(Kw::Else)) {
@@ -748,6 +1021,7 @@ impl Parser<'_> {
             diags: Vec::new(),
             next_id: self.next_id,
             depth: self.depth,
+            no_struct: false,
         };
         let result = sub.expr();
         if result.is_ok() && !sub.at(&T::Eof) {

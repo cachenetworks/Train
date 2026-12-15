@@ -1,0 +1,5 @@
+// error: T0062
+impl i64 {
+    fn double(self) -> i64 { self }
+}
+depart {}
