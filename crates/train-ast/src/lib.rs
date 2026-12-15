@@ -14,9 +14,38 @@ pub struct Program {
     pub items: Vec<Item>,
 }
 
+/// One source file after parsing, as part of a multi-file program.
+#[derive(Clone, Debug)]
+pub struct Module {
+    /// `main` for the entry file, otherwise the `carriage` name.
+    pub name: String,
+    pub file: train_diagnostics::FileId,
+    pub items: Vec<Item>,
+}
+
+impl Module {
+    /// Modules imported with `board`, in source order.
+    pub fn boards(&self) -> impl Iterator<Item = (&str, Span)> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Board { name, span } => Some((name.as_str(), *span)),
+            _ => None,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
     Fn(FnDecl),
+    /// `carriage name;`: declares the module a `.carriage` file defines.
+    Carriage {
+        name: String,
+        span: Span,
+    },
+    /// `board name;`: imports a module.
+    Board {
+        name: String,
+        span: Span,
+    },
     /// The program entry point: `depart { ... }`.
     Depart {
         body: Block,
@@ -26,6 +55,8 @@ pub enum Item {
 
 #[derive(Clone, Debug)]
 pub struct FnDecl {
+    /// Declared `pub`: callable from other modules.
+    pub public: bool,
     pub name: String,
     pub name_span: Span,
     pub params: Vec<Param>,
@@ -143,6 +174,8 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Call {
+        /// `module.callee(...)`: the module qualifier, if any.
+        module: Option<(String, Span)>,
         callee: String,
         callee_span: Span,
         args: Vec<Expr>,

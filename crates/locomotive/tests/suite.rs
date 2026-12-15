@@ -1,5 +1,8 @@
 //! File-driven end-to-end tests over `tests/` at the repository root.
 //!
+//! A case is either `X.train` or a directory `X/` holding `main.train` plus
+//! the `.carriage` modules it boards.
+//!
 //! - `run-pass/X.train`: must compile, run, exit 0 and print exactly `X.out`.
 //! - `run-fail/X.train`: first line `// panic: <text>`; must compile, exit
 //!   with code 101 and print `train: panic: <text>...` to stderr.
@@ -22,7 +25,9 @@ fn cases(dir: &str) -> Vec<PathBuf> {
         .unwrap()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "train"))
+        // A directory case is a multi-module program whose entry is `main.train`.
+        .map(|p| if p.is_dir() { p.join("main.train") } else { p })
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "train"))
         .collect();
     v.sort();
     assert!(!v.is_empty(), "no cases in {dir}");

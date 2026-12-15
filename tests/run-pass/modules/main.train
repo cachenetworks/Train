@@ -1,0 +1,13 @@
+board database;
+board math;
+
+depart {
+    database.connect();
+    say("2 + 3 = {math.add(2, 3)}");
+    say("10! = {math.factorial(10)}");
+    say(local_twice(21));
+}
+
+fn local_twice(n: i64) -> i64 {
+    n * 2
+}

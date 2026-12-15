@@ -44,7 +44,7 @@ pub struct ReportOptions {
 pub struct Checked {
     pub sources: SourceMap,
     pub diagnostics: Vec<Diagnostic>,
-    program: Option<(train_ast::Program, train_types::TypeInfo)>,
+    program: Option<(Vec<train_ast::Module>, train_types::TypeInfo)>,
 }
 
 impl Checked {
@@ -95,32 +95,195 @@ impl std::fmt::Display for CompileError {
 }
 
 /// Lex, parse and type-check a single file.
+/// Lex, parse and type-check a program starting from its entry file.
+/// Boarded modules are looked up next to the file that boards them.
 pub fn check_file(path: &Path) -> Result<Checked, CompileError> {
-    let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io(path.to_path_buf(), e))?;
-    Ok(check_source(path, text))
+    check_file_with(path, &[])
 }
 
+/// Like [`check_file`], also searching `extra_dirs` (in order) for boarded
+/// modules that are not found next to the boarding file.
+pub fn check_file_with(path: &Path, extra_dirs: &[PathBuf]) -> Result<Checked, CompileError> {
+    let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io(path.to_path_buf(), e))?;
+    Ok(check_program(path, text, extra_dirs, &mut |p| std::fs::read_to_string(p).ok()))
+}
+
+/// Check a single source file. Any `board` must resolve through the filesystem.
 pub fn check_source(path: &Path, text: String) -> Checked {
+    check_program(path, text, &[], &mut |p| std::fs::read_to_string(p).ok())
+}
+
+/// Upper bound on modules in one program, protecting against runaway inputs.
+const MAX_MODULES: usize = 4096;
+
+/// Core of module loading, with file access abstracted for testing.
+pub fn check_program(
+    entry: &Path,
+    text: String,
+    extra_dirs: &[PathBuf],
+    read: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Checked {
+    use train_ast::{Item, Module};
+    use train_diagnostics::Span;
+
     let mut sources = SourceMap::new();
-    let file = sources.add(path, text);
-    let parsed = train_parser::parse_source(file, &sources.get(file).text);
-    let mut diagnostics = parsed.diagnostics;
-    let has_depart = parsed.program.items.iter().any(|i| matches!(i, train_ast::Item::Depart { .. }));
-    if !has_depart && diagnostics.is_empty() {
-        let end = sources.get(file).text.len();
-        diagnostics.push(
-            Diagnostic::error("T0012", "no `depart` block found", train_diagnostics::Span::new(file, end, end))
-                .label("the program needs an entry point")
-                .help("Add an entry point:\n\ndepart {\n    say(\"All aboard!\");\n}"),
-        );
+    let mut diagnostics = Vec::new();
+    let mut modules: Vec<Module> = Vec::new();
+    let mut next_id = 0;
+    // (module name, path of the file that defines it)
+    let mut pending: Vec<(String, PathBuf, Option<Span>)> =
+        vec![(train_types::ENTRY_MODULE.to_string(), entry.to_path_buf(), None)];
+    let mut entry_text = Some(text);
+
+    while let Some((name, path, boarded_at)) = pending.pop() {
+        let text = match entry_text.take() {
+            Some(t) => t,
+            None => match read(&path) {
+                Some(t) => t,
+                None => {
+                    // Callers only queue paths they found, so this is a read error.
+                    let span = boarded_at.expect("entry text is provided");
+                    diagnostics.push(
+                        Diagnostic::error("T0032", format!("cannot read carriage `{name}`"), span)
+                            .note(format!("tried `{}`", path.display())),
+                    );
+                    continue;
+                }
+            },
+        };
+        let file = sources.add(&path, text);
+        let parsed = train_parser::parse_source_from(file, &sources.get(file).text, next_id);
+        next_id = parsed.expr_count;
+        diagnostics.extend(parsed.diagnostics);
+        let items = parsed.program.items;
+        let is_entry = boarded_at.is_none();
+
+        // Validate the `carriage` declaration.
+        let carriages: Vec<(&String, Span)> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Carriage { name, span } => Some((name, *span)),
+                _ => None,
+            })
+            .collect();
+        if is_entry {
+            for (_, span) in &carriages {
+                diagnostics.push(
+                    Diagnostic::error("T0034", "`carriage` declarations belong in `.carriage` files", *span)
+                        .label("not allowed in the entry file")
+                        .help("Remove this line; the entry file is the program's main module."),
+                );
+            }
+        } else {
+            match carriages.first() {
+                None => {
+                    let end = sources.get(file).text.len().min(1);
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "T0034",
+                            format!("missing `carriage {name};` declaration"),
+                            Span::new(file, 0, end),
+                        )
+                        .label("expected at the top of the file")
+                        .help(format!("Start the file with:\n\ncarriage {name};")),
+                    );
+                }
+                Some((declared, span)) if **declared != name => {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "T0034",
+                            format!("carriage name `{declared}` does not match its file name `{name}.carriage`"),
+                            *span,
+                        )
+                        .help(format!("Rename the declaration to `carriage {name};` or rename the file.")),
+                    );
+                }
+                Some(_) if !matches!(items.first(), Some(Item::Carriage { .. })) => {
+                    diagnostics.push(
+                        Diagnostic::error("T0034", "`carriage` must be the first item in the file", carriages[0].1)
+                            .label("move this to the top"),
+                    );
+                }
+                _ => {}
+            }
+            for (_, span) in carriages.iter().skip(1) {
+                diagnostics.push(Diagnostic::error("T0034", "duplicate `carriage` declaration", *span));
+            }
+        }
+
+        // Queue boarded modules.
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut boarded_here: Vec<&str> = Vec::new();
+        for item in &items {
+            let Item::Board { name: target, span } = item else { continue };
+            if boarded_here.contains(&target.as_str()) {
+                diagnostics.push(
+                    Diagnostic::error("T0025", format!("`{target}` is boarded more than once"), *span)
+                        .label("duplicate import"),
+                );
+                continue;
+            }
+            boarded_here.push(target);
+            if target == train_types::ENTRY_MODULE {
+                diagnostics.push(
+                    Diagnostic::error("T0032", "the entry module cannot be boarded", *span)
+                        .help("Move shared functions into a `.carriage` file and board that instead."),
+                );
+                continue;
+            }
+            if *target == name
+                || modules.iter().any(|m| m.name == *target)
+                || pending.iter().any(|(n, _, _)| n == target)
+            {
+                continue; // already loaded or queued; cycles are fine
+            }
+            let file_name = format!("{target}.carriage");
+            let candidates: Vec<PathBuf> =
+                std::iter::once(dir.join(&file_name)).chain(extra_dirs.iter().map(|d| d.join(&file_name))).collect();
+            match candidates.iter().find(|c| c.is_file()) {
+                Some(found) => pending.push((target.clone(), found.clone(), Some(*span))),
+                None => {
+                    let tried: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
+                    diagnostics.push(
+                        Diagnostic::error("T0032", format!("cannot find carriage `{target}`"), *span)
+                            .label("no such module")
+                            .note(format!("looked for: {}", tried.join(", ")))
+                            .help(format!(
+                                "Create `{file_name}` next to this file, starting with `carriage {target};`."
+                            )),
+                    );
+                }
+            }
+        }
+
+        if is_entry
+            && !items.iter().any(|i| matches!(i, Item::Depart { .. }))
+            && !diagnostics.iter().any(|d| d.span.file == file)
+        {
+            let end = sources.get(file).text.len();
+            diagnostics.push(
+                Diagnostic::error("T0012", "no `depart` block found", Span::new(file, end, end))
+                    .label("the program needs an entry point")
+                    .help("Add an entry point:\n\ndepart {\n    say(\"All aboard!\");\n}"),
+            );
+        }
+        modules.push(Module { name, file, items });
+        if modules.len() + pending.len() > MAX_MODULES {
+            diagnostics.push(
+                Diagnostic::error("T0006", "too many modules", boarded_at.unwrap_or(Span::new(file, 0, 0)))
+                    .note(format!("the limit is {MAX_MODULES}")),
+            );
+            break;
+        }
     }
+
     let mut program = None;
-    // Type checking assumes a well-formed tree, so it only runs after a clean parse.
+    // Type checking assumes well-formed trees, so it only runs after clean parses.
     if diagnostics.is_empty() {
-        let (info, mut type_diags) = train_types::check(&parsed.program, parsed.expr_count);
-        diagnostics.append(&mut type_diags);
+        let (info, type_diags) = train_types::check_modules(&modules, next_id);
+        diagnostics.extend(type_diags);
         if diagnostics.is_empty() {
-            program = Some((parsed.program, info));
+            program = Some((modules, info));
         }
     }
     diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));

@@ -1,0 +1,2 @@
+carriage vault;
+fn secret() -> i64 { 42 }

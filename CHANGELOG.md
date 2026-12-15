@@ -3,6 +3,17 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.1] "First Carriage" — 2026-12-15
+
+### Added
+- Modules: `.carriage` files declared with `carriage NAME;`, imported with
+  `board NAME;`, `pub fn` visibility, qualified calls `NAME.f(...)`,
+  per-module namespaces, and cyclic boarding.
+- Diagnostics T0032 (module not found or not boarded), T0033 (private function),
+  T0034 (bad `carriage` declaration) and T0036 (`depart` in a carriage).
+- `train test` tickets can board modules from `src/`.
+- End-to-end tests can be directories holding a multi-file program.
+
 ## [0.1.0] "First Departure" — 2026-12-15
 
 ### Added

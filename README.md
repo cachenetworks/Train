@@ -7,10 +7,10 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.0 "First Departure"** is an early compiler for a small
-> language subset (integers, booleans, functions and control flow). It compiles
+> **Status: v0.1.1 "First Carriage"** is an early compiler for a small
+> language subset (integers, booleans, functions, control flow and modules). It compiles
 > to **native standalone executables** through Cranelift. Ownership,
-> structs, modules and most tooling are not built yet. See
+> structs and most tooling are not built yet. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ```train
@@ -90,10 +90,28 @@ Departure cancelled.
 - Functions, recursion, `let`/`let mut`, shadowing, block expressions,
   `if`/`else`, `while`, `loop`, `break`, `continue`, `return`.
 - `say` with `{expr}` interpolation.
+- Modules:
+
+```train
+// src/database.carriage
+carriage database;
+
+pub fn connect() {
+    say("Database connected!");
+}
+```
+
+```train
+// src/main.train
+board database;
+
+depart {
+    database.connect();
+}
+```
 
 Reserved but not yet implemented (the compiler says so with `T0013`): `struct`,
-`enum`, `impl`, `match`, `for`, `board`/`carriage` modules, `track`, async,
-signals, references and `unsafe`.
+`enum`, `impl`, `match`, `for`, `track`, async, signals, references and `unsafe`.
 
 ## Documentation
 

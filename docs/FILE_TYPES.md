@@ -9,7 +9,7 @@ language. Configuration formats use small, restricted declarative grammars.
 | `.train` | Application entry point (`src/main.train`) | **Implemented.** Compiled by `train`/`trainc` |
 | `.ticket` | Tests. Each file is a program with a `depart` block. It passes if it exits with status 0 | **Implemented.** Discovered recursively under `tests/` by `train test` |
 | `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, dependencies). Declaring a dependency is an error until Freight ships |
-| `.carriage` | Modules | Proposed (v0.0.3/v0.1.x, with `carriage`/`board`) |
+| `.carriage` | Modules | **Implemented.** Declared with `carriage NAME;` and imported with `board NAME;` |
 | `.engine` | Core logic modules | Proposed. Same grammar as `.carriage` |
 | `.coupling` | Interfaces and contracts | Proposed (needs traits) |
 | `.brake` | Error-handling policies | Proposed (needs `Result`) |
@@ -26,5 +26,7 @@ language. Configuration formats use small, restricted declarative grammars.
 
 1. `train` walks up from the current directory to the nearest `manifest.freight`.
 2. The entry point is `src/main.train`.
+   Each `board NAME;` loads `NAME.carriage` from the boarding file's directory
+   (and, for tickets, from `src/`).
 3. `train test` compiles and runs every `tests/**/*.ticket` in sorted order.
 4. Build output goes to `build/<debug|release>/`.

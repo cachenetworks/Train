@@ -2,7 +2,7 @@
 
 - **No ownership or borrow checker yet.** v0.1 is safe only because it has no
   references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
-- **Single-file programs only.** `board` and `carriage` are reserved (`T0013`).
+- **Flat module namespace.** Modules cannot be nested (`board a.b;`), and only functions can be exported.
 - **Host-only compilation.** `--target` accepts only the host platform.
 - **Windows requires the MSVC linker** (Visual Studio Build Tools with the
   "Desktop development with C++" workload). Set `TRAIN_LINKER` to override it.

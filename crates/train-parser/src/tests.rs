@@ -131,3 +131,33 @@ fn never_panics_on_garbage() {
         let _ = parse_source(FileId(0), src);
     }
 }
+
+#[test]
+fn modules_pub_and_qualified_calls() {
+    let p = parse_ok("carriage db;\nboard math;\npub fn connect() { math.add(1, 2); }\nfn private() {}");
+    assert!(matches!(&p.items[0], Item::Carriage { name, .. } if name == "db"));
+    assert!(matches!(&p.items[1], Item::Board { name, .. } if name == "math"));
+    let Item::Fn(f) = &p.items[2] else { panic!() };
+    assert!(f.public);
+    let Stmt::Expr(call) = &f.body.stmts[0] else { panic!() };
+    let ExprKind::Call { module: Some((m, _)), callee, .. } = &call.kind else { panic!("{call:?}") };
+    assert_eq!((m.as_str(), callee.as_str()), ("math", "add"));
+    let Item::Fn(g) = &p.items[3] else { panic!() };
+    assert!(!g.public);
+}
+
+#[test]
+fn module_syntax_errors() {
+    assert_eq!(codes("board;"), vec!["T0010"]);
+    assert_eq!(codes("board a"), vec!["T0010"]);
+    assert_eq!(codes("pub depart {}"), vec!["T0010"]);
+    assert_eq!(codes("depart { a.b; }"), vec!["T0013"]);
+}
+
+#[test]
+fn expression_ids_continue_across_files() {
+    let a = parse_source_from(FileId(0), "depart { say(1); }", 0);
+    let b = parse_source_from(FileId(1), "fn f() { say(2); }", a.expr_count);
+    assert!(a.expr_count > 0);
+    assert!(b.expr_count > a.expr_count);
+}

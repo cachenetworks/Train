@@ -1,19 +1,21 @@
 # Progress
 
-**Current version:** 0.1.0 "First Departure" (2026-12-15)
+**Current version:** 0.1.1 "First Carriage" (2026-12-15)
 
 ## Works today
 
 - `train new hello-world && cd hello-world && train depart` builds a **native,
   standalone executable** with Cranelift and runs it.
 - `train inspect`, `train test`, `train assemble [--release]`, `train clean`.
-- `trainc file.train -o out` compiles single files.
+- `trainc file.train -o out` compiles a program from its entry file.
+- Modules: `.carriage` files with `carriage NAME;`, `board NAME;` imports,
+  `pub fn`, qualified calls `NAME.f(...)`, per-module namespaces.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
   `while`, `loop`, `break`, `continue`, `return`, `say` with interpolation, and
   `assert`.
-- Diagnostics: 22 stable codes, multiple errors per run, and themed,
+- Diagnostics: 26 stable codes, multiple errors per run, and themed,
   professional and JSON output.
 
 ## Verified on
@@ -24,6 +26,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 4 run-pass,
-5 run-fail and 8 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 5 run-pass
+(one multi-module), 5 run-fail and 13 compile-fail programs. The run tests are built in both the
 debug and release profiles.

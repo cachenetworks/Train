@@ -38,8 +38,10 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Control flow (`if`/`else`, `while`, `loop`, `break`, `continue`, `return`)
 - [x] `depart`, `say`, `assert`
 - [x] Type checking and literal type inference
-- [ ] Modules: `carriage` declarations, `.carriage` discovery
-- [ ] `board` imports and name resolution across files
+- [x] Modules: `carriage` declarations, `.carriage` discovery
+- [x] `board` imports and name resolution across files
+- [x] `pub` visibility for functions
+- [ ] Nested module paths (`board engine.boiler;`)
 - [ ] Structures
 - [ ] Enumerations
 - [ ] Pattern matching (`match`)

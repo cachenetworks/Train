@@ -1,23 +1,41 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.0. This document describes what is
+**Status:** draft, tracking compiler v0.1.1. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
 The concrete syntax is in [GRAMMAR.md](GRAMMAR.md).
 
-## 1. Programs
+## 1. Programs and modules
 
-A program is one source file containing zero or more function declarations and
-exactly one `depart` block. `depart` is the entry point. When it finishes, the
-process exits with status `0`. A `return;` inside `depart` ends the program
-early with status `0`.
+A program has an **entry file** (`.train`) containing exactly one `depart`
+block, plus any number of **carriages** (modules, `.carriage` files). `depart`
+is the entry point. When it finishes, the process exits with status `0`. A
+`return;` inside `depart` ends the program early with status `0`.
 
 Items may appear in any order. Functions may call functions declared later and
 may be recursive.
 
-*Proposed:* multi-file programs using `carriage` (module declaration) and
-`board` (import). See [FILE_TYPES.md](FILE_TYPES.md).
+### 1.1 Carriages
+
+A file `NAME.carriage` defines the module `NAME`. Its first item must be
+`carriage NAME;` (`T0034`). A carriage may not contain `depart` (`T0036`).
+
+### 1.2 Boarding
+
+`board NAME;` makes module `NAME` available in the current file. The compiler
+looks for `NAME.carriage` in the boarding file's directory, then in any extra
+search directories (`train test` adds the project's `src/`). A missing module
+is `T0032`. Boarding the same module twice in one file is `T0025`. The entry
+module cannot be boarded. Modules may board each other in cycles: they hold
+only functions, so there is no initialisation order to resolve.
+
+### 1.3 Namespaces and visibility
+
+Each module has its own function namespace. Inside a module, `f(...)` calls
+that module's `f`. Another module's function is called as `NAME.f(...)`, which
+requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
+`pub fn` (`T0033`). Built-ins (`say`, `assert`) are only reachable unqualified.
 
 ## 2. Lexical structure
 
@@ -34,10 +52,10 @@ may be recursive.
 
 ### 2.1 Reserved keywords
 
-Implemented: `fn let mut if else while loop break continue return true false depart`.
+Implemented: `fn let mut if else while loop break continue return true false depart carriage board pub`.
 
-Reserved for future use (using them gives `T0013`): `struct enum impl match for in pub as
-unsafe async await board carriage track signal emit listen station couple halt`.
+Reserved for future use (using them gives `T0013`): `struct enum impl match for in as
+unsafe async await track signal emit listen station couple halt`.
 
 `say` and `assert` are **not** keywords. They are built-in functions in the
 prelude (§7), and user code may not redefine them (`T0025`).

@@ -16,8 +16,17 @@ source ──► train-lexer ──► train-parser ──► train-types ──
 | `train-parser` | Recursive descent plus Pratt expressions, string interpolation, error recovery, depth limits |
 | `train-types` | Name resolution, scopes, literal inference, type checking, mutability and control-flow typing. Produces `TypeInfo` |
 | `train-codegen` | Lowers the typed AST to Cranelift IR and writes an object file. Generates the runtime helpers (print, panic) as IR |
-| `locomotive` | Driver library plus the `trainc` binary: check, emit, link |
+| `locomotive` | Driver library plus the `trainc` binary: module loading, check, emit, link |
 | `train-cli` | The `train` binary: projects, manifests, build profiles, tests |
+
+## Modules
+
+The driver loads the entry file, then follows `board` declarations to find
+`.carriage` files, parsing each into a `Module` that shares one `ExprId`
+space. The checker collects every module's signatures first, then checks the
+bodies with per-module namespaces. It records each call's resolved target as
+the qualified name `module.function`. Codegen emits one object for the whole
+program and mangles symbols as `train_<module>__<function>`.
 
 ## Key properties
 
@@ -33,6 +42,6 @@ source ──► train-lexer ──► train-parser ──► train-types ──
 
 ## Planned stages (not yet built)
 
-Module resolution (`board`/`carriage`) → **TIR** (Train IR: a typed CFG with
+**TIR** (Train IR: a typed CFG with
 explicit moves and drops) → ownership and borrow checking on TIR → optimisation →
 backends (Cranelift now, LLVM evaluated later). See [DECISIONS.md](../DECISIONS.md).

@@ -19,8 +19,14 @@ pub struct Parsed {
 }
 
 pub fn parse_source(file: FileId, src: &str) -> Parsed {
+    parse_source_from(file, src, 0)
+}
+
+/// Parse with expression ids starting at `first_id`, so several files can
+/// share one id space. On return, `expr_count` is the next unused id.
+pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
     let (tokens, mut diagnostics) = lex(file, src);
-    let mut p = Parser { tokens, pos: 0, src, file, diags: Vec::new(), next_id: 0, depth: 0 };
+    let mut p = Parser { tokens, pos: 0, src, file, diags: Vec::new(), next_id: first_id, depth: 0 };
     let program = p.program();
     diagnostics.append(&mut p.diags);
     Parsed { program, diagnostics, expr_count: p.next_id }
@@ -49,9 +55,6 @@ fn unimplemented_feature(k: Kw) -> Option<&'static str> {
         Kw::Impl => "`impl` blocks",
         Kw::Match => "pattern matching (`match`)",
         Kw::For => "`for` loops",
-        Kw::Board => "module imports (`board`)",
-        Kw::Carriage => "module declarations (`carriage`)",
-        Kw::Pub => "visibility modifiers (`pub`)",
         Kw::Track => "structured concurrency (`track`)",
         Kw::Signal | Kw::Emit | Kw::Listen => "typed signals",
         Kw::Station => "services (`station`)",
@@ -205,7 +208,7 @@ impl Parser<'_> {
     }
 
     fn recover_item(&mut self) {
-        while !matches!(self.peek(), T::Eof | T::Keyword(Kw::Fn) | T::Keyword(Kw::Depart)) {
+        while !matches!(self.peek(), T::Eof | T::Keyword(Kw::Fn | Kw::Depart | Kw::Pub | Kw::Board | Kw::Carriage)) {
             if self.at(&T::LBrace) {
                 self.skip_construct();
             } else {
@@ -216,7 +219,24 @@ impl Parser<'_> {
 
     fn item(&mut self) -> PResult<Option<Item>> {
         match self.peek().clone() {
-            T::Keyword(Kw::Fn) => Ok(Some(Item::Fn(self.fn_decl()?))),
+            T::Keyword(Kw::Fn) => Ok(Some(Item::Fn(self.fn_decl(false)?))),
+            T::Keyword(Kw::Pub) => {
+                let pub_span = self.bump().span;
+                if !self.at_kw(Kw::Fn) {
+                    self.error_expected("`fn`", "after `pub`");
+                    return Err(Bail);
+                }
+                let mut f = self.fn_decl(true)?;
+                f.span = pub_span.to(f.span);
+                Ok(Some(Item::Fn(f)))
+            }
+            T::Keyword(kw @ (Kw::Board | Kw::Carriage)) => {
+                let start = self.bump().span;
+                let (name, _) = self.ident(&format!("after `{}`", kw.as_str()))?;
+                self.expect(&T::Semi, &format!("after the `{}` declaration", kw.as_str()))?;
+                let span = start.to(self.prev_span());
+                Ok(Some(if kw == Kw::Board { Item::Board { name, span } } else { Item::Carriage { name, span } }))
+            }
             T::Keyword(Kw::Depart) => {
                 let start = self.bump().span;
                 let body = self.block()?;
@@ -230,13 +250,13 @@ impl Parser<'_> {
                 Ok(None)
             }
             _ => {
-                self.error_expected("`fn` or `depart`", "at the top level");
+                self.error_expected("`fn`, `board` or `depart`", "at the top level");
                 Err(Bail)
             }
         }
     }
 
-    fn fn_decl(&mut self) -> PResult<FnDecl> {
+    fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
         self.expect(&T::LParen, "to start the parameter list")?;
@@ -256,7 +276,7 @@ impl Parser<'_> {
         let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
         let body = self.block()?;
         let span = start.to(body.span);
-        Ok(FnDecl { name, name_span, params, ret, body, span })
+        Ok(FnDecl { public, name, name_span, params, ret, body, span })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -485,21 +505,20 @@ impl Parser<'_> {
             T::Ident(name) => {
                 self.bump();
                 if self.at(&T::LParen) {
+                    self.call(None, name, span, span)
+                } else if self.at(&T::Dot)
+                    && matches!(self.peek_at(1), T::Ident(_))
+                    && matches!(self.peek_at(2), T::LParen)
+                {
+                    // `module.function(...)`
                     self.bump();
-                    let mut args = Vec::new();
-                    while !self.at(&T::RParen) {
-                        args.push(self.expr()?);
-                        if !self.eat(&T::Comma) {
-                            break;
-                        }
-                    }
-                    let end = self.expect(&T::RParen, "to close the argument list")?;
-                    Ok(self.new_expr(ExprKind::Call { callee: name, callee_span: span, args }, span.to(end)))
+                    let (callee, callee_span) = self.ident("after `.`")?;
+                    self.call(Some((name, span)), callee, callee_span, span)
                 } else if matches!(self.peek(), T::Dot | T::ColonColon) && matches!(self.peek_at(1), T::Ident(_)) {
                     let s = self.span();
                     self.diags.push(
-                        Diagnostic::error("T0013", "paths and method calls not implemented yet", s)
-                            .label("modules, methods and fields arrive in a later version")
+                        Diagnostic::error("T0013", "paths, fields and method calls not implemented yet", s)
+                            .label("only `module.function(...)` calls are supported")
                             .note("see ROADMAP.md"),
                     );
                     Err(Bail)
@@ -557,6 +576,26 @@ impl Parser<'_> {
                 Err(Bail)
             }
         }
+    }
+
+    /// Parse an argument list; the current token is `(`.
+    fn call(
+        &mut self,
+        module: Option<(String, Span)>,
+        callee: String,
+        callee_span: Span,
+        start: Span,
+    ) -> PResult<Expr> {
+        self.expect(&T::LParen, "to start the argument list")?;
+        let mut args = Vec::new();
+        while !self.at(&T::RParen) {
+            args.push(self.expr()?);
+            if !self.eat(&T::Comma) {
+                break;
+            }
+        }
+        let end = self.expect(&T::RParen, "to close the argument list")?;
+        Ok(self.new_expr(ExprKind::Call { module, callee, callee_span, args }, start.to(end)))
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {

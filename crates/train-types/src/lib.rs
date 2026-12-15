@@ -105,6 +105,7 @@ pub struct LocalId(pub u32);
 
 #[derive(Clone, Debug)]
 pub struct FnSig {
+    pub public: bool,
     pub params: Vec<Ty>,
     pub ret: Ty,
 }
@@ -136,7 +137,15 @@ pub struct TypeInfo {
     /// Locals bound to each function's parameters, in order.
     pub param_locals: HashMap<String, Vec<LocalId>>,
     pub local_types: Vec<Ty>,
+    /// Every function, keyed by qualified name `module.function`.
     pub fns: HashMap<String, FnSig>,
+    /// Qualified name of the function each user-function call invokes.
+    pub call_targets: HashMap<ExprId, String>,
+}
+
+/// The qualified name `module.function` used as a key in [`TypeInfo`].
+pub fn qualified(module: &str, name: &str) -> String {
+    format!("{module}.{name}")
 }
 
 impl TypeInfo {
@@ -157,17 +166,62 @@ struct Checker {
     ret: Ty,
     /// One entry per enclosing loop: whether it contains a `break`.
     loops: Vec<bool>,
+    /// Module whose bodies are being checked.
+    module: String,
+    /// Modules boarded by the current module.
+    boards: Vec<String>,
 }
 
+/// Name of the entry module (the `.train` file containing `depart`).
+pub const ENTRY_MODULE: &str = "main";
+
+/// Check a single-file program (the entry module).
 pub fn check(program: &Program, expr_count: u32) -> (TypeInfo, Vec<Diagnostic>) {
+    let module = Module { name: ENTRY_MODULE.into(), file: train_diagnostics::FileId(0), items: program.items.clone() };
+    check_modules(std::slice::from_ref(&module), expr_count)
+}
+
+/// Check a whole program. `modules[0]` must be the entry module; every module
+/// shares one `ExprId` space of size `expr_count`.
+pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diagnostic>) {
     let mut c = Checker {
         info: TypeInfo { expr_types: vec![None; expr_count as usize], ..Default::default() },
         diags: Vec::new(),
         scopes: Vec::new(),
         ret: Ty::Unit,
         loops: Vec::new(),
+        module: String::new(),
+        boards: Vec::new(),
     };
-    c.program(program);
+    for m in modules {
+        c.signatures(m);
+    }
+    let mut entry_departs = 0;
+    for m in modules {
+        for item in &m.items {
+            let Item::Depart { span, .. } = item else { continue };
+            let head = Span { end: span.start + 6, ..*span };
+            if m.name != ENTRY_MODULE {
+                c.err(
+                    Diagnostic::error("T0036", "`depart` is only allowed in the entry `.train` file", head)
+                        .label("entry point inside a carriage")
+                        .help("Move this block to `src/main.train`, or turn it into a `pub fn`."),
+                );
+                continue;
+            }
+            entry_departs += 1;
+            if entry_departs > 1 {
+                c.err(
+                    Diagnostic::error("T0012", "more than one `depart` block", head)
+                        .label("second entry point")
+                        .help("A program has exactly one `depart` block."),
+                );
+            }
+        }
+    }
+    for m in modules {
+        c.bodies(m);
+    }
     (c.info, c.diags)
 }
 
@@ -199,9 +253,9 @@ impl Checker {
         }
     }
 
-    fn program(&mut self, p: &Program) {
-        // Pass 1: collect signatures so functions may be called before their
-        // definition and recursively.
+    /// Pass 1: collect signatures so functions may be called before their
+    /// definition, recursively, and across modules.
+    fn signatures(&mut self, p: &Module) {
         let mut seen: HashMap<String, Span> = HashMap::new();
         for item in &p.items {
             if let Item::Fn(f) = item {
@@ -231,33 +285,21 @@ impl Checker {
                 seen.insert(f.name.clone(), f.name_span);
                 let params = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
                 let ret = f.ret.as_ref().map_or(Ty::Unit, |t| self.resolve_type(t));
-                self.info.fns.insert(f.name.clone(), FnSig { params, ret });
+                self.info.fns.insert(qualified(&p.name, &f.name), FnSig { public: f.public, params, ret });
             }
         }
+    }
 
-        let departs: Vec<Span> = p
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                Item::Depart { span, .. } => Some(*span),
-                _ => None,
-            })
-            .collect();
-        if departs.len() > 1 {
-            let s = departs[1];
-            self.err(
-                Diagnostic::error("T0012", "more than one `depart` block", Span { end: s.start + 6, ..s })
-                    .label("second entry point")
-                    .help("A program has exactly one `depart` block."),
-            );
-        }
-
-        // Pass 2: bodies.
+    /// Pass 2: function bodies and `depart`.
+    fn bodies(&mut self, p: &Module) {
+        self.module = p.name.clone();
+        self.boards = p.boards().map(|(n, _)| n.to_string()).collect();
         for item in &p.items {
             match item {
                 Item::Fn(f) => {
-                    let Some(sig) = self.info.fns.get(&f.name).cloned() else { continue };
-                    if self.info.param_locals.contains_key(&f.name) {
+                    let key = qualified(&p.name, &f.name);
+                    let Some(sig) = self.info.fns.get(&key).cloned() else { continue };
+                    if self.info.param_locals.contains_key(&key) {
                         continue; // duplicate already reported
                     }
                     self.scopes.push(HashMap::new());
@@ -265,7 +307,7 @@ impl Checker {
                     for (p, ty) in f.params.iter().zip(&sig.params) {
                         locals.push(self.declare(&p.name, *ty, p.mutable));
                     }
-                    self.info.param_locals.insert(f.name.clone(), locals);
+                    self.info.param_locals.insert(key, locals);
                     self.ret = sig.ret;
                     let ty = self.block(&f.body, Some(sig.ret));
                     if !ty.fits(sig.ret) {
@@ -304,6 +346,7 @@ impl Checker {
                     }
                     self.scopes.pop();
                 }
+                Item::Carriage { .. } | Item::Board { .. } => {}
             }
         }
     }
@@ -443,7 +486,8 @@ impl Checker {
                 None => {
                     let mut d = Diagnostic::error("T0020", format!("cannot find `{name}` in this scope"), e.span)
                         .label("not found");
-                    if self.info.fns.contains_key(name) || Builtin::from_name(name).is_some() {
+                    if self.info.fns.contains_key(&qualified(&self.module, name)) || Builtin::from_name(name).is_some()
+                    {
                         d = d.help(format!("`{name}` is a function; call it with `{name}(...)`."));
                     }
                     self.err(d);
@@ -519,7 +563,9 @@ impl Checker {
                 }
                 Ty::Unit
             }
-            ExprKind::Call { callee, callee_span, args } => self.call(callee, *callee_span, args, e.span),
+            ExprKind::Call { module, callee, callee_span, args } => {
+                self.call(e, module.as_ref(), callee, *callee_span, args, e.span)
+            }
             ExprKind::If { cond, then, else_ } => {
                 let ct = self.expr(cond, Some(Ty::Bool));
                 self.expect_ty(cond, ct, Ty::Bool);
@@ -670,8 +716,17 @@ impl Checker {
         }
     }
 
-    fn call(&mut self, callee: &str, callee_span: Span, args: &[Expr], span: Span) -> Ty {
-        if let Some(b) = Builtin::from_name(callee) {
+    fn call(
+        &mut self,
+        call: &Expr,
+        module: Option<&(String, Span)>,
+        callee: &str,
+        callee_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Ty {
+        let builtin = if module.is_none() { Builtin::from_name(callee) } else { None };
+        if let Some(b) = builtin {
             if args.len() != 1 {
                 self.err(Diagnostic::error(
                     "T0023",
@@ -718,9 +773,27 @@ impl Checker {
             }
             return Ty::Unit;
         }
-        let Some(sig) = self.info.fns.get(callee).cloned() else {
+        let target = match module {
+            Some((m, m_span)) => {
+                if *m != self.module && !self.boards.iter().any(|b| b == m) {
+                    self.err(
+                        Diagnostic::error("T0032", format!("module `{m}` is not boarded here"), *m_span)
+                            .label("unknown module")
+                            .help(format!("Import it at the top of this file: `board {m};`")),
+                    );
+                    for a in args {
+                        self.expr(a, None);
+                    }
+                    return Ty::Error;
+                }
+                qualified(m, callee)
+            }
+            None => qualified(&self.module, callee),
+        };
+        let Some(sig) = self.info.fns.get(&target).cloned() else {
+            let shown = module.map_or(callee.to_string(), |(m, _)| format!("{m}.{callee}"));
             let mut d =
-                Diagnostic::error("T0020", format!("cannot find function `{callee}`"), callee_span).label("not found");
+                Diagnostic::error("T0020", format!("cannot find function `{shown}`"), callee_span).label("not found");
             if callee == "print" || callee == "println" {
                 d = d.help("Train prints with `say(...)`.");
             }
@@ -730,6 +803,16 @@ impl Checker {
             }
             return Ty::Error;
         };
+        if let Some((m, _)) = module.filter(|(m, _)| *m != self.module) {
+            if !sig.public {
+                self.err(
+                    Diagnostic::error("T0033", format!("function `{m}.{callee}` is private"), callee_span)
+                        .label("not visible outside its carriage")
+                        .help(format!("Mark it public in `{m}.carriage`: `pub fn {callee}(...)`.")),
+                );
+            }
+        }
+        self.info.call_targets.insert(call.id, target);
         if sig.params.len() != args.len() {
             self.err(
                 Diagnostic::error(

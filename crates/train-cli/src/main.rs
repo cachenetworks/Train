@@ -308,7 +308,7 @@ impl Progress<'_> {
 
 fn check_entry(o: &Opts, p: &Project, progress: &Progress, path: &Path) -> Result<Checked, ExitCode> {
     progress.stage("Starting locomotive", "Reading sources");
-    let checked = match locomotive::check_file(path) {
+    let checked = match locomotive::check_file_with(path, &[p.root.join("src")]) {
         Ok(c) => c,
         Err(e) => return Err(tool_error(e)),
     };

@@ -1,0 +1,13 @@
+carriage database;
+
+board math;
+
+pub fn connect() {
+    say("Database connected!");
+    say("pool size {math.add(pool(), 0)}");
+}
+
+// Private helper: only callable inside this carriage.
+fn pool() -> i64 {
+    4
+}

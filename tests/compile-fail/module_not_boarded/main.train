@@ -1,0 +1,4 @@
+// error: T0032
+depart {
+    database.connect();
+}

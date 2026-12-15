@@ -10,7 +10,7 @@ codes are never reused.
 | T0003 | lexer | Unterminated block comment |
 | T0004 | lexer | Invalid or too-large integer literal |
 | T0005 | parser | Unknown escape sequence in a string |
-| T0006 | lexer | Source file too large |
+| T0006 | lexer/loader | Source file too large, or too many modules |
 | T0007 | parser | Nesting too deep |
 | T0010 | parser | Unexpected token (expected X, found Y), including chained comparisons |
 | T0011 | parser | Malformed string interpolation |
@@ -27,6 +27,10 @@ codes are never reused.
 | T0029 | checker | `break`/`continue` outside a loop |
 | T0030 | checker | Invalid assignment target |
 | T0031 | checker | Interpolated string used outside `say` |
+| T0032 | loader/checker | Module not found, not boarded, or not boardable |
+| T0033 | checker | Call to a private function in another module |
+| T0034 | loader | Missing, mismatched, misplaced or duplicate `carriage` declaration |
+| T0036 | checker | `depart` inside a carriage |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

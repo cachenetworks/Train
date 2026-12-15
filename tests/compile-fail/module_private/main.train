@@ -1,0 +1,5 @@
+// error: T0033
+board vault;
+depart {
+    say(vault.secret());
+}

@@ -23,8 +23,9 @@ use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use train_ast::Module as AstModule;
 use train_ast::*;
-use train_types::{Builtin, LocalId, Ty, TypeInfo};
+use train_types::{qualified, Builtin, LocalId, Ty, TypeInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
@@ -39,7 +40,12 @@ pub struct Options {
 /// Turns a span into `path:line:column` for runtime messages.
 pub type LocateFn<'a> = &'a dyn Fn(train_diagnostics::Span) -> String;
 
-pub fn compile_object(program: &Program, info: &TypeInfo, opts: &Options, locate: LocateFn) -> Result<Vec<u8>, String> {
+pub fn compile_object(
+    modules: &[AstModule],
+    info: &TypeInfo,
+    opts: &Options,
+    locate: LocateFn,
+) -> Result<Vec<u8>, String> {
     let isa = host_isa(opts.opt)?;
     let windows = isa.triple().operating_system == target_lexicon::OperatingSystem::Windows;
     let builder = ObjectBuilder::new(isa, "train_program", cranelift_module::default_libcall_names())
@@ -47,12 +53,15 @@ pub fn compile_object(program: &Program, info: &TypeInfo, opts: &Options, locate
     let module = ObjectModule::new(builder);
     let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate };
     g.declare_runtime()?;
-    g.declare_user_fns(program)?;
+    g.declare_user_fns(modules)?;
     g.define_runtime()?;
-    for item in &program.items {
-        match item {
-            Item::Fn(f) => g.define_fn(f)?,
-            Item::Depart { body, .. } => g.define_main(body)?,
+    for m in modules {
+        for item in &m.items {
+            match item {
+                Item::Fn(f) => g.define_fn(&qualified(&m.name, &f.name), f)?,
+                Item::Depart { body, .. } => g.define_main(body)?,
+                Item::Carriage { .. } | Item::Board { .. } => {}
+            }
         }
     }
     let product = g.module.finish();
@@ -153,18 +162,20 @@ impl Gen<'_> {
         Ok(())
     }
 
-    fn declare_user_fns(&mut self, program: &Program) -> Result<(), String> {
-        for item in &program.items {
-            if let Item::Fn(f) = item {
-                let sig_t = &self.info.fns[&f.name];
+    fn declare_user_fns(&mut self, modules: &[AstModule]) -> Result<(), String> {
+        for item in modules.iter().flat_map(|m| m.items.iter().map(move |i| (m, i))) {
+            if let (m, Item::Fn(f)) = item {
+                let key = qualified(&m.name, &f.name);
+                let sig_t = &self.info.fns[&key];
                 let params: Vec<Type> = sig_t.params.iter().filter_map(|&t| clif_ty(t)).collect();
                 let sig = self.sig(&params, clif_ty(sig_t.ret));
-                // Prefixed so user functions never collide with C symbols.
+                // Prefixed and module-qualified so user functions never
+                // collide with C symbols or with each other.
                 let id = self
                     .module
-                    .declare_function(&format!("train_{}", f.name), Linkage::Local, &sig)
+                    .declare_function(&format!("train_{}__{}", m.name, f.name), Linkage::Local, &sig)
                     .map_err(|e| e.to_string())?;
-                self.fns.insert(f.name.clone(), id);
+                self.fns.insert(key, id);
             }
         }
         Ok(())
@@ -304,10 +315,10 @@ impl Gen<'_> {
         Ok(())
     }
 
-    fn define_fn(&mut self, f: &FnDecl) -> Result<(), String> {
+    fn define_fn(&mut self, key: &str, f: &FnDecl) -> Result<(), String> {
         let fc = self.module.isa().frontend_config();
-        let id = self.fns[&f.name];
-        let sig_t = &self.info.fns[&f.name];
+        let id = self.fns[key];
+        let sig_t = &self.info.fns[key];
         let ret = clif_ty(sig_t.ret);
         let params: Vec<Type> = sig_t.params.iter().filter_map(|&t| clif_ty(t)).collect();
         let mut ctx = self.module.make_context();
@@ -320,7 +331,7 @@ impl Gen<'_> {
             b.switch_to_block(entry);
             let mut fg = FnGen { g: self, vars: HashMap::new(), loops: Vec::new(), ret, calls: HashMap::new() };
             let args = b.block_params(entry).to_vec();
-            for (local, arg) in fg.g.info.param_locals[&f.name].iter().zip(args) {
+            for (local, arg) in fg.g.info.param_locals[key].iter().zip(args) {
                 let var = fg.var(&mut b, *local);
                 b.def_var(var, arg);
             }
@@ -515,8 +526,8 @@ impl FnGen<'_, '_> {
                 }
                 None
             }
-            ExprKind::Call { callee, args, .. } => {
-                if let Some(builtin) = Builtin::from_name(callee) {
+            ExprKind::Call { module, callee, args, .. } => {
+                if let Some(builtin) = Builtin::from_name(callee).filter(|_| module.is_none()) {
                     self.builtin(b, builtin, &args[0], e)?;
                     return Ok(None);
                 }
@@ -526,7 +537,7 @@ impl FnGen<'_, '_> {
                         vals.push(v);
                     }
                 }
-                let id = self.g.fns[callee];
+                let id = self.g.fns[&self.g.info.call_targets[&e.id]];
                 let f = self.func_ref(b, id);
                 let call = b.ins().call(f, &vals);
                 b.inst_results(call).first().copied()
