@@ -1,0 +1,6 @@
+// error: T0008 T0008 T0008
+depart {
+    let a = 'ab';
+    let b = '';
+    let c = '\q';
+}

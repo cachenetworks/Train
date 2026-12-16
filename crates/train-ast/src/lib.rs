@@ -280,6 +280,7 @@ pub enum PatKind {
         value: u128,
     },
     Bool(bool),
+    Char(u32),
     /// `Variant(..)`, `Enum.Variant`, `Enum.Variant(..)` or
     /// `module.Enum.Variant(..)`. `args` is `None` without parentheses.
     Variant {
@@ -291,6 +292,8 @@ pub enum PatKind {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(u128),
+    /// A character literal (a Unicode scalar value).
+    Char(u32),
     Bool(bool),
     Str(Vec<StrPart>),
     Ident(String),
@@ -420,6 +423,7 @@ fn renumber_expr(e: &mut Expr, next: &mut u32) {
     fresh(&mut e.id, next);
     match &mut e.kind {
         ExprKind::Int(_)
+        | ExprKind::Char(_)
         | ExprKind::Bool(_)
         | ExprKind::Ident(_)
         | ExprKind::Break

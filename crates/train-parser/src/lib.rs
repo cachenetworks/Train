@@ -843,6 +843,10 @@ impl Parser<'_> {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Int(v), span))
             }
+            T::Char(v) => {
+                self.bump();
+                Ok(self.new_expr(ExprKind::Char(v), span))
+            }
             T::Keyword(Kw::True) | T::Keyword(Kw::False) => {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Bool(tok == T::Keyword(Kw::True)), span))
@@ -1012,6 +1016,10 @@ impl Parser<'_> {
             T::Int(value) => {
                 self.bump();
                 Ok(self.new_pattern(PatKind::Int { negative: false, value }, start))
+            }
+            T::Char(value) => {
+                self.bump();
+                Ok(self.new_pattern(PatKind::Char(value), start))
             }
             T::Minus if matches!(self.peek_at(1), T::Int(_)) => {
                 self.bump();

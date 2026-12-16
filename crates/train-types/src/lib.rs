@@ -20,6 +20,8 @@ pub enum Ty {
     U32,
     U64,
     Bool,
+    /// A Unicode scalar value.
+    Char,
     /// A string literal: immutable, statically allocated UTF-8.
     Str,
     Unit,
@@ -68,6 +70,7 @@ impl Ty {
             "u32" => Ty::U32,
             "u64" => Ty::U64,
             "bool" => Ty::Bool,
+            "char" => Ty::Char,
             "str" => Ty::Str,
             _ => return None,
         })
@@ -107,7 +110,7 @@ impl Ty {
     }
 
     fn displayable(self) -> bool {
-        self.is_int() || matches!(self, Ty::Bool | Ty::Str | Ty::Error | Ty::Never)
+        self.is_int() || matches!(self, Ty::Bool | Ty::Char | Ty::Str | Ty::Error | Ty::Never)
     }
 }
 
@@ -140,6 +143,7 @@ impl fmt::Display for Ty {
                 Ty::U32 => "u32",
                 Ty::U64 => "u64",
                 Ty::Bool => "bool",
+                Ty::Char => "char",
                 Ty::Str => "str",
                 Ty::Unit => "()",
                 Ty::Never => "!",
@@ -807,7 +811,7 @@ impl Checker {
         if let Some(h) = hint {
             d = d.help(format!("Did you mean `{h}`?"));
         }
-        d = d.note("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 bool str");
+        d = d.note("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 bool char str");
         self.err(d);
         Ty::Error
     }
@@ -1223,6 +1227,7 @@ impl Checker {
                 ty
             }
             ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Char(_) => Ty::Char,
             ExprKind::Str(parts) => {
                 if parts.iter().any(|p| matches!(p, StrPart::Expr(_))) {
                     for p in parts {
@@ -1621,7 +1626,9 @@ impl Checker {
                 if matches!(source, Ty::Error | Ty::Never) || target == Ty::Error {
                     return target;
                 }
-                if !target.is_int() || !(source.is_int() || source == Ty::Bool) {
+                let to_int = target.is_int() && (source.is_int() || matches!(source, Ty::Bool | Ty::Char));
+                let to_char = target == Ty::Char && matches!(source, Ty::U8 | Ty::Char);
+                if !to_int && !to_char {
                     self.err(
                         Diagnostic::error(
                             "T0069",
@@ -1629,11 +1636,12 @@ impl Checker {
                             e.span,
                         )
                         .label("unsupported conversion")
-                        .note("`as` converts between integer types, and from `bool` to an integer"),
+                        .note("`as` converts between integer types, from `bool` or `char` to an integer, and from `u8` to `char`"),
                     );
                     return Ty::Error;
                 }
-                if let ExprKind::Int(v) = expr.kind {
+                if let (ExprKind::Int(v), true) = (&expr.kind, target.is_int()) {
+                    let v = *v;
                     if v > target.int_max() {
                         self.err(
                             Diagnostic::error("T0027", format!("`{v}` does not fit in `{target}`"), e.span)
@@ -1773,7 +1781,7 @@ impl Checker {
         } else if matches!(op, BinOp::Eq | BinOp::Ne) {
             self.comparable(operand) && rt.fits(operand)
         } else {
-            operand.is_int() && rt.fits(operand)
+            (operand.is_int() || operand == Ty::Char) && rt.fits(operand)
         };
         if !ok {
             let mut d =
@@ -1807,7 +1815,7 @@ impl Checker {
             Ty::Struct(i) => self.info.structs[i as usize].fields.iter().all(|f| self.comparable(f.1)),
             Ty::Enum(i) => self.info.enums[i as usize].variants.iter().all(|v| v.1.iter().all(|&t| self.comparable(t))),
             Ty::Array(i) => self.comparable(self.info.arrays[i as usize].0),
-            _ => ty.is_int() || ty == Ty::Bool,
+            _ => ty.is_int() || matches!(ty, Ty::Bool | Ty::Char),
         }
     }
 
@@ -2511,6 +2519,12 @@ impl Checker {
                     ));
                 } else if *value > ty.int_max() + u128::from(*negative) {
                     self.err(Diagnostic::error("T0027", format!("integer pattern is out of range for `{ty}`"), p.span));
+                }
+                Cover::Partial
+            }
+            PatKind::Char(_) => {
+                if ty != Ty::Char && ty != Ty::Error {
+                    self.err(Diagnostic::error("T0061", format!("a `char` pattern cannot match `{ty}`"), p.span));
                 }
                 Cover::Partial
             }

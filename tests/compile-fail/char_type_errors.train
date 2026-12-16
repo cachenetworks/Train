@@ -1,0 +1,9 @@
+// error: T0069 T0028 T0061
+depart {
+    let d = 300 as char;
+    let e = 'a' + 'b';
+    match 1 {
+        'x' => {}
+        _ => {}
+    }
+}

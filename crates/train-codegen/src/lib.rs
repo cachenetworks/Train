@@ -131,7 +131,7 @@ fn scalar_ty(ty: Ty) -> Option<Type> {
     match ty {
         Ty::I8 | Ty::U8 | Ty::Bool => Some(types::I8),
         Ty::I16 | Ty::U16 => Some(types::I16),
-        Ty::I32 | Ty::U32 => Some(types::I32),
+        Ty::I32 | Ty::U32 | Ty::Char => Some(types::I32),
         Ty::I64 | Ty::U64 | Ty::Str => Some(types::I64),
         _ => None,
     }
@@ -834,6 +834,7 @@ impl FnGen<'_, '_> {
             ExprKind::Error => return Err("internal error: code generation reached an error node".into()),
             ExprKind::Int(v) => vec![b.ins().iconst(scalar_ty(ty).unwrap(), *v as u64 as i64)],
             ExprKind::Bool(v) => vec![b.ins().iconst(types::I8, *v as i64)],
+            ExprKind::Char(v) => vec![b.ins().iconst(types::I32, *v as i64)],
             ExprKind::Str(parts) => {
                 let text: String = parts
                     .iter()
@@ -1076,6 +1077,11 @@ impl FnGen<'_, '_> {
 
     /// Checked integer conversion for `as`: panics unless the value fits.
     fn convert(&mut self, b: &mut FunctionBuilder, v: Value, from: Ty, to: Ty) -> R<Value> {
+        // A `char` converts like the `u32` it is stored as; `u8 as char` always fits.
+        let from = if from == Ty::Char { Ty::U32 } else { from };
+        if to == Ty::Char {
+            return Ok(if from == Ty::U32 { v } else { b.ins().uextend(types::I32, v) });
+        }
         let src_signed = from.is_signed();
         let w = match (b.func.dfg.value_type(v), src_signed) {
             (types::I64, _) => v,
@@ -1230,6 +1236,7 @@ impl FnGen<'_, '_> {
                 Some(b.ins().icmp_imm_s(IntCC::Equal, sv[0], v))
             }
             PatKind::Bool(v) => Some(b.ins().icmp_imm_s(IntCC::Equal, sv[0], *v as i64)),
+            PatKind::Char(v) => Some(b.ins().icmp_imm_s(IntCC::Equal, sv[0], *v as i64)),
             PatKind::Variant { args, .. } => {
                 let (enum_id, index) = self.info().pattern_variants[&p.id];
                 let mut cond = b.ins().icmp_imm_s(IntCC::Equal, sv[0], index as i64);
@@ -1386,6 +1393,7 @@ impl FnGen<'_, '_> {
                 let p = self.func_ref(b, self.g.rt().print_str);
                 b.ins().call(p, &[v]);
             }
+            Ty::Char => self.print_char(b, v),
             t if t.is_signed() => {
                 let w = if t == Ty::I64 { v } else { b.ins().sextend(types::I64, v) };
                 let p = self.func_ref(b, self.g.rt().print_i64);
@@ -1398,6 +1406,67 @@ impl FnGen<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Write a `char` as UTF-8 (1 to 4 bytes).
+    fn print_char(&mut self, b: &mut FunctionBuilder, c: Value) {
+        let slot = Self::new_slot(b, 1);
+        let base = b.ins().stack_addr(types::I64, slot, 0);
+        let write = b.create_block();
+        b.append_block_param(write, types::I64);
+        let store = |b: &mut FunctionBuilder, i: i32, v: Value| {
+            let byte = b.ins().ireduce(types::I8, v);
+            b.ins().store(MemFlagsData::trusted(), byte, base, i);
+        };
+        // Continuation byte `0x80 | (c >> shift) & 0x3F`.
+        let cont = |b: &mut FunctionBuilder, shift: i64| {
+            let x = b.ins().ushr_imm_s(c, shift);
+            let x = b.ins().band_imm_s(x, 0x3F);
+            b.ins().bor_imm_s(x, 0x80)
+        };
+        let lead = |b: &mut FunctionBuilder, shift: i64, tag: i64| {
+            let x = b.ins().ushr_imm_s(c, shift);
+            b.ins().bor_imm_s(x, tag)
+        };
+        let limits = [0x80, 0x800, 0x10000];
+        for (n, &limit) in limits.iter().enumerate() {
+            let this = b.create_block();
+            let next = b.create_block();
+            let fits = b.ins().icmp_imm_u(IntCC::UnsignedLessThan, c, limit);
+            b.ins().brif(fits, this, &[], next, &[]);
+            b.switch_to_block(this);
+            match n {
+                0 => store(b, 0, c),
+                1 => {
+                    let l = lead(b, 6, 0xC0);
+                    store(b, 0, l);
+                    let c0 = cont(b, 0);
+                    store(b, 1, c0);
+                }
+                _ => {
+                    let l = lead(b, 12, 0xE0);
+                    store(b, 0, l);
+                    let c1 = cont(b, 6);
+                    store(b, 1, c1);
+                    let c0 = cont(b, 0);
+                    store(b, 2, c0);
+                }
+            }
+            let len = b.ins().iconst(types::I64, n as i64 + 1);
+            b.ins().jump(write, &[len.into()]);
+            b.switch_to_block(next);
+        }
+        let l = lead(b, 18, 0xF0);
+        store(b, 0, l);
+        for (i, shift) in [(1, 12), (2, 6), (3, 0)] {
+            let x = cont(b, shift);
+            store(b, i, x);
+        }
+        let len = b.ins().iconst(types::I64, 4);
+        b.ins().jump(write, &[len.into()]);
+        b.switch_to_block(write);
+        let len = b.block_params(write)[0];
+        self.g.emit_write(b, 1, base, len);
     }
 
     fn print_expr(&mut self, b: &mut FunctionBuilder, x: &Expr) -> R<()> {

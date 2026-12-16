@@ -113,6 +113,8 @@ pub enum TokenKind {
     /// Integer literal value (underscores removed). Range is checked later
     /// against the literal's inferred type.
     Int(u128),
+    /// Character literal: a Unicode scalar value, escapes decoded.
+    Char(u32),
     /// String literal. Holds the raw text between the quotes; escapes and
     /// `{}` interpolation are decoded by the parser, which needs offsets.
     Str(String),
@@ -164,6 +166,7 @@ impl TokenKind {
             TokenKind::Ident(n) => format!("identifier `{n}`"),
             TokenKind::Keyword(k) => format!("keyword `{}`", k.as_str()),
             TokenKind::Int(_) => "integer literal".into(),
+            TokenKind::Char(_) => "character literal".into(),
             TokenKind::Str(_) => "string literal".into(),
             TokenKind::Eof => "end of file".into(),
             other => format!("`{}`", other.symbol()),
@@ -273,6 +276,7 @@ impl Lexer<'_> {
                 }
                 b'/' if self.peek(1) == b'*' => self.block_comment(),
                 b'"' => self.string(),
+                b'\'' => self.char_lit(),
                 b'0'..=b'9' => self.number(),
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                     while matches!(self.peek(0), b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'0'..=b'9') {
@@ -315,6 +319,58 @@ impl Lexer<'_> {
                 .label("comment starts here")
                 .help("Close the comment with `*/`. Block comments nest."),
         );
+    }
+
+    fn char_lit(&mut self) {
+        let start = self.pos;
+        self.pos += 1;
+        let rest = &self.src[self.pos..];
+        let mut chars = rest.chars();
+        let (value, used) = match chars.next() {
+            Some('\\') => match chars.next() {
+                Some('n') => (Some('\n' as u32), 2),
+                Some('t') => (Some('\t' as u32), 2),
+                Some('r') => (Some('\r' as u32), 2),
+                Some('0') => (Some(0), 2),
+                Some('\\') => (Some('\\' as u32), 2),
+                Some('\'') => (Some('\'' as u32), 2),
+                Some('"') => (Some('"' as u32), 2),
+                Some('u') => {
+                    // `\u{1F682}`: one to six hex digits naming a scalar value.
+                    let body = &rest[2..];
+                    match body.strip_prefix('{').and_then(|b| b.find('}').map(|end| &b[..end])) {
+                        Some(hex) if (1..=6).contains(&hex.len()) => {
+                            let v = u32::from_str_radix(hex, 16).ok().filter(|&v| char::from_u32(v).is_some());
+                            (v, 2 + hex.len() + 2)
+                        }
+                        _ => (None, 2),
+                    }
+                }
+                Some(c) => (None, 1 + c.len_utf8()),
+                None => (None, 1),
+            },
+            Some('\'') | Some('\n') | None => (None, 0),
+            Some(c) => (Some(c as u32), c.len_utf8()),
+        };
+        self.pos += used;
+        if let (Some(v), b'\'') = (value, self.peek(0)) {
+            self.pos += 1;
+            self.push(TokenKind::Char(v), start);
+            return;
+        }
+        // Skip to a closing quote on this line to resynchronise.
+        while !matches!(self.peek(0), b'\'' | b'\n' | 0) {
+            self.pos += 1;
+        }
+        if self.peek(0) == b'\'' {
+            self.pos += 1;
+        }
+        self.diags.push(
+            Diagnostic::error("T0008", "invalid character literal", self.span(start))
+                .label("expected exactly one character or escape between `'` quotes")
+                .help("Escapes are \\n \\t \\r \\0 \\\\ \\' \\\" and \\u{...}. Use double quotes for strings."),
+        );
+        self.push(TokenKind::Char(0), start);
     }
 
     fn string(&mut self) {
@@ -495,5 +551,33 @@ mod tests {
     fn huge_literal_is_an_error() {
         let (_, diags) = lex(FileId(0), "999999999999999999999999999999999999999999");
         assert_eq!(diags[0].code, "T0004");
+    }
+
+    #[test]
+    fn char_literals_and_ranges() {
+        let (toks, diags) = lex(FileId(0), r"'a' '\n' '\u{1F682}' 'é' '\'' 0..=9 a..b");
+        assert!(diags.is_empty(), "{diags:?}");
+        let kinds: Vec<_> = toks.into_iter().map(|t| t.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Char('a' as u32),
+                TokenKind::Char(10),
+                TokenKind::Char(0x1F682),
+                TokenKind::Char('é' as u32),
+                TokenKind::Char('\'' as u32),
+                TokenKind::Int(0),
+                TokenKind::DotDotEq,
+                TokenKind::Int(9),
+                TokenKind::Ident("a".into()),
+                TokenKind::DotDot,
+                TokenKind::Ident("b".into()),
+                TokenKind::Eof,
+            ]
+        );
+        for bad in ["'ab'", "''", r"'\q'", r"'\u{D800}'", "'a"] {
+            let (_, diags) = lex(FileId(0), bad);
+            assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["T0008"], "{bad}");
+        }
     }
 }
