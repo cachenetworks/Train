@@ -302,6 +302,19 @@ pub fn check_program(
     Checked { sources, diagnostics, program }
 }
 
+/// Build and validate TIR for a successfully checked program.
+pub fn build_tir(checked: &Checked) -> Result<train_tir::Program, CompileError> {
+    let (program, info) = checked.program.as_ref().expect("build_tir requires a program without errors");
+    let locate = |span: train_diagnostics::Span| {
+        let f = checked.sources.get(span.file);
+        let (l, c) = f.line_col(span.start as usize);
+        (f.path.to_string_lossy().replace('\\', "/"), l as u32, c as u32)
+    };
+    let tir = train_tir::build_program(program, info, &locate);
+    train_tir::validate(&tir, info).map_err(CompileError::Codegen)?;
+    Ok(tir)
+}
+
 /// Generate an object file for a successfully checked program.
 pub fn emit_object(checked: &Checked, opt: OptLevel) -> Result<Vec<u8>, CompileError> {
     emit_object_for(checked, opt, None)

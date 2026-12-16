@@ -366,6 +366,7 @@ dependencies = [
  "train-diagnostics",
  "train-lexer",
  "train-parser",
+ "train-tir",
  "train-types",
 ]
 
@@ -630,6 +631,16 @@ dependencies = [
  "train-ast",
  "train-diagnostics",
  "train-lexer",
+]
+
+[[package]]
+name = "train-tir"
+version = "0.1.12"
+dependencies = [
+ "train-ast",
+ "train-diagnostics",
+ "train-parser",
+ "train-types",
 ]
 
 [[package]]

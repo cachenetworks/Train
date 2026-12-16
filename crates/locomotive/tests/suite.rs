@@ -139,3 +139,16 @@ fn cross_targets_produce_objects() {
     }
     assert!(locomotive::emit_object_for(&checked, OptLevel::Debug, Some("riscv64gc-unknown-linux-gnu")).is_err());
 }
+
+/// Every program that compiles also lowers to valid TIR.
+#[test]
+fn tir_builds_and_validates_for_every_program() {
+    for dir in ["run-pass", "run-fail"] {
+        for path in cases(dir) {
+            let checked = locomotive::check_file(&path).unwrap();
+            assert_eq!(checked.error_count(), 0, "{}", path.display());
+            let tir = locomotive::build_tir(&checked).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(!train_tir::print(&tir).is_empty());
+        }
+    }
+}

@@ -1,0 +1,405 @@
+//! TIR, the Train intermediate representation: a typed control-flow graph
+//! over locals and places, built from the type-checked AST after
+//! monomorphisation (see docs/TIR.md).
+//!
+//! Every type in TIR is concrete. Operations that can panic (checked integer
+//! arithmetic, conversions, array indexing) are marked as such and checked by
+//! code generation; `assert` is an explicit terminator.
+
+use std::fmt::{self, Write as _};
+
+use train_ast::BinOp;
+use train_diagnostics::Span;
+use train_types::{Ty, TypeInfo};
+
+mod build;
+
+pub use build::{build_program, LocateFn};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Local(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockId(pub u32);
+
+/// A whole program: one body per concrete function and `depart`.
+#[derive(Debug, Default)]
+pub struct Program {
+    pub bodies: Vec<Body>,
+}
+
+#[derive(Debug)]
+pub struct Body {
+    /// `TypeInfo::fns` key (`depart` for the entry point).
+    pub key: String,
+    /// Object symbol name.
+    pub symbol: String,
+    /// `_0` is the return place; `_1 ..= _arg_count` are the parameters
+    /// (`self` first for methods).
+    pub locals: Vec<LocalDecl>,
+    pub arg_count: usize,
+    pub blocks: Vec<Block>,
+    /// The program entry point, which returns exit status 0.
+    pub is_main: bool,
+    /// A `&mut self` method: `_1` is returned after the result and the
+    /// caller writes it back.
+    pub writeback: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub ty: Ty,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub stmts: Vec<Statement>,
+    pub term: Terminator,
+}
+
+#[derive(Debug, Clone)]
+pub struct Statement {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum StmtKind {
+    Assign(Place, Rvalue),
+    /// Write a value of a displayable type to standard output.
+    Print(Operand),
+    StorageLive(Local),
+    StorageDead(Local),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub local: Local,
+    pub proj: Vec<Proj>,
+}
+
+impl Place {
+    pub fn local(l: Local) -> Place {
+        Place { local: l, proj: Vec::new() }
+    }
+
+    pub fn project(&self, p: Proj) -> Place {
+        let mut proj = self.proj.clone();
+        proj.push(p);
+        Place { local: self.local, proj }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Proj {
+    /// Struct field by declaration index.
+    Field(u32),
+    /// Array element; the index is a local of any integer type. Bounds are
+    /// checked at the use (index out of bounds panics).
+    Index(Local),
+    /// Payload field of an enum value known to be the given variant. Only
+    /// readable, and only after a tag test.
+    VariantField { variant: u32, field: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Operand {
+    Copy(Place),
+    Const(Const),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Const {
+    Int(Ty, i128),
+    Float(Ty, f64),
+    Bool(bool),
+    Char(u32),
+    /// A static string literal.
+    Str(String),
+    Unit,
+    /// The value of an expression that never completes (type `!`). Only
+    /// reachable in dead code; lowered as zeros of whatever type is needed.
+    Undef,
+}
+
+#[derive(Debug, Clone)]
+pub enum Rvalue {
+    Use(Operand),
+    /// Integer arithmetic is checked (panics on overflow and division by
+    /// zero); float arithmetic is IEEE. `And`/`Or` here are plain boolean
+    /// operations on already evaluated operands.
+    Binary(BinOp, Operand, Operand),
+    /// Checked negation (integers) or IEEE negation (floats).
+    Neg(Operand),
+    Not(Operand),
+    /// Checked `as` conversion to the type.
+    Cast(Operand, Ty),
+    Aggregate(AggKind, Vec<Operand>),
+    /// `[value; count]` of the array type.
+    Repeat(Operand, u64, Ty),
+    /// The variant index of an enum place.
+    Discriminant(Place),
+}
+
+#[derive(Debug, Clone)]
+pub enum AggKind {
+    /// Fields in declaration order.
+    Struct(Ty),
+    Variant {
+        enum_ty: Ty,
+        index: u32,
+    },
+    Array(Ty),
+}
+
+#[derive(Debug, Clone)]
+pub enum Terminator {
+    Goto(BlockId),
+    If {
+        cond: Operand,
+        then: BlockId,
+        else_: BlockId,
+    },
+    /// Call a function by `TypeInfo::fns` key. For a `&mut self` method,
+    /// `writeback` is the receiver place, passed first and updated after.
+    Call {
+        func: String,
+        args: Vec<Operand>,
+        dest: Place,
+        writeback: Option<Place>,
+        next: BlockId,
+        span: Span,
+    },
+    /// Panic with `message` unless `cond` is true.
+    Assert {
+        cond: Operand,
+        message: String,
+        next: BlockId,
+        span: Span,
+    },
+    Return,
+    Unreachable,
+}
+
+impl Body {
+    pub fn local_ty(&self, l: Local) -> Ty {
+        self.locals[l.0 as usize].ty
+    }
+
+    /// The type of a place.
+    pub fn place_ty(&self, info: &TypeInfo, p: &Place) -> Ty {
+        let mut ty = self.local_ty(p.local);
+        for proj in &p.proj {
+            ty = match (proj, ty) {
+                (Proj::Field(i), Ty::Struct(s)) => info.structs[s as usize].fields[*i as usize].1,
+                (Proj::Index(_), t) => info.array(t).map_or(Ty::Error, |a| a.0),
+                (Proj::VariantField { variant, field }, Ty::Enum(e)) => {
+                    info.enums[e as usize].variants[*variant as usize].1[*field as usize]
+                }
+                _ => Ty::Error,
+            };
+        }
+        ty
+    }
+
+    /// The type of an operand (`Never` for `Undef`).
+    pub fn operand_ty(&self, info: &TypeInfo, o: &Operand) -> Ty {
+        match o {
+            Operand::Copy(p) => self.place_ty(info, p),
+            Operand::Const(c) => match c {
+                Const::Int(t, _) | Const::Float(t, _) => *t,
+                Const::Bool(_) => Ty::Bool,
+                Const::Char(_) => Ty::Char,
+                Const::Str(_) => Ty::Str,
+                Const::Unit => Ty::Unit,
+                Const::Undef => Ty::Never,
+            },
+        }
+    }
+
+    pub fn successors(term: &Terminator) -> Vec<BlockId> {
+        match term {
+            Terminator::Goto(b) => vec![*b],
+            Terminator::If { then, else_, .. } => vec![*then, *else_],
+            Terminator::Call { next, .. } | Terminator::Assert { next, .. } => vec![*next],
+            Terminator::Return | Terminator::Unreachable => Vec::new(),
+        }
+    }
+}
+
+/// Structural checks: block targets exist, places are well typed, writes
+/// never go through `VariantField`, calls name known functions.
+pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
+    for body in &program.bodies {
+        let err = |m: String| Err(format!("TIR validation failed in `{}`: {m}", body.key));
+        let n = body.blocks.len() as u32;
+        let check_place = |p: &Place, write: bool| -> Result<(), String> {
+            if p.local.0 as usize >= body.locals.len() {
+                return Err(format!("unknown local _{}", p.local.0));
+            }
+            for proj in &p.proj {
+                if let Proj::Index(i) = proj {
+                    if i.0 as usize >= body.locals.len() || !body.local_ty(*i).is_int() {
+                        return Err(format!("bad index local _{}", i.0));
+                    }
+                }
+                if write && matches!(proj, Proj::VariantField { .. }) {
+                    return Err("assignment through a variant field".into());
+                }
+            }
+            if body.place_ty(info, p) == Ty::Error {
+                return Err(format!("ill-typed place {}", show_place(p)));
+            }
+            Ok(())
+        };
+        let check_op = |o: &Operand| match o {
+            Operand::Copy(p) => check_place(p, false),
+            Operand::Const(_) => Ok(()),
+        };
+        for (bi, block) in body.blocks.iter().enumerate() {
+            for s in &block.stmts {
+                let r = match &s.kind {
+                    StmtKind::Assign(p, rv) => check_place(p, true).and_then(|_| match rv {
+                        Rvalue::Use(o)
+                        | Rvalue::Neg(o)
+                        | Rvalue::Not(o)
+                        | Rvalue::Cast(o, _)
+                        | Rvalue::Repeat(o, _, _) => check_op(o),
+                        Rvalue::Binary(_, a, b) => check_op(a).and_then(|_| check_op(b)),
+                        Rvalue::Aggregate(_, ops) => ops.iter().try_for_each(check_op),
+                        Rvalue::Discriminant(p) => check_place(p, false),
+                    }),
+                    StmtKind::Print(o) => check_op(o),
+                    StmtKind::StorageLive(_) | StmtKind::StorageDead(_) => Ok(()),
+                };
+                if let Err(m) = r {
+                    return err(format!("bb{bi}: {m}"));
+                }
+            }
+            for t in Body::successors(&block.term) {
+                if t.0 >= n {
+                    return err(format!("bb{bi} jumps to missing bb{}", t.0));
+                }
+            }
+            match &block.term {
+                Terminator::Call { func, args, dest, writeback, .. } => {
+                    if !info.fns.contains_key(func) {
+                        return err(format!("bb{bi} calls unknown `{func}`"));
+                    }
+                    let r = args
+                        .iter()
+                        .try_for_each(check_op)
+                        .and_then(|_| check_place(dest, true))
+                        .and_then(|_| writeback.as_ref().map_or(Ok(()), |w| check_place(w, true)));
+                    if let Err(m) = r {
+                        return err(format!("bb{bi}: {m}"));
+                    }
+                }
+                Terminator::If { cond, .. } | Terminator::Assert { cond, .. } => {
+                    if let Err(m) = check_op(cond) {
+                        return err(format!("bb{bi}: {m}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn show_place(p: &Place) -> String {
+    let mut s = format!("_{}", p.local.0);
+    for proj in &p.proj {
+        match proj {
+            Proj::Field(i) => write!(s, ".{i}").unwrap(),
+            Proj::Index(l) => write!(s, "[_{}]", l.0).unwrap(),
+            Proj::VariantField { variant, field } => write!(s, ".v{variant}.{field}").unwrap(),
+        }
+    }
+    s
+}
+
+impl fmt::Display for Operand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Operand::Copy(p) => write!(f, "copy {}", show_place(p)),
+            Operand::Const(c) => match c {
+                Const::Int(t, v) => write!(f, "const {v}_{t}"),
+                Const::Float(t, v) => write!(f, "const {v:?}_{t}"),
+                Const::Bool(b) => write!(f, "const {b}"),
+                Const::Char(c) => write!(f, "const {:?}", char::from_u32(*c).unwrap_or('?')),
+                Const::Str(s) => write!(f, "const {s:?}"),
+                Const::Unit => write!(f, "const ()"),
+                Const::Undef => write!(f, "undef"),
+            },
+        }
+    }
+}
+
+/// Text form of a program, for `trainc --emit tir` and tests.
+pub fn print(program: &Program) -> String {
+    let mut out = String::new();
+    for body in &program.bodies {
+        let params: Vec<String> = (1..=body.arg_count).map(|i| format!("_{i}: {}", body.locals[i].ty)).collect();
+        writeln!(out, "fn {}({}) -> {} {{", body.key, params.join(", "), body.locals[0].ty).unwrap();
+        for (i, l) in body.locals.iter().enumerate().skip(body.arg_count + 1) {
+            let name = l.name.as_deref().map(|n| format!("  // {n}")).unwrap_or_default();
+            writeln!(out, "    let _{i}: {};{name}", l.ty).unwrap();
+        }
+        for (bi, b) in body.blocks.iter().enumerate() {
+            writeln!(out, "    bb{bi}: {{").unwrap();
+            for s in &b.stmts {
+                let text = match &s.kind {
+                    StmtKind::Assign(p, rv) => format!("{} = {};", show_place(p), show_rvalue(rv)),
+                    StmtKind::Print(o) => format!("print({o});"),
+                    StmtKind::StorageLive(l) => format!("storage_live(_{});", l.0),
+                    StmtKind::StorageDead(l) => format!("storage_dead(_{});", l.0),
+                };
+                writeln!(out, "        {text}").unwrap();
+            }
+            let t = match &b.term {
+                Terminator::Goto(t) => format!("goto bb{};", t.0),
+                Terminator::If { cond, then, else_ } => format!("if {cond} -> [bb{}, bb{}];", then.0, else_.0),
+                Terminator::Call { func, args, dest, writeback, next, .. } => {
+                    let a: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+                    let wb = writeback.as_ref().map(|w| format!(" writeback {}", show_place(w))).unwrap_or_default();
+                    format!("{} = {func}({}){wb} -> bb{};", show_place(dest), a.join(", "), next.0)
+                }
+                Terminator::Assert { cond, message, next, .. } => {
+                    format!("assert({cond}, {message:?}) -> bb{};", next.0)
+                }
+                Terminator::Return => "return;".into(),
+                Terminator::Unreachable => "unreachable;".into(),
+            };
+            writeln!(out, "        {t}").unwrap();
+            writeln!(out, "    }}").unwrap();
+        }
+        writeln!(out, "}}").unwrap();
+    }
+    out
+}
+
+fn show_rvalue(rv: &Rvalue) -> String {
+    match rv {
+        Rvalue::Use(o) => o.to_string(),
+        Rvalue::Binary(op, a, b) => format!("{}({a}, {b})", op.symbol()),
+        Rvalue::Neg(o) => format!("neg({o})"),
+        Rvalue::Not(o) => format!("not({o})"),
+        Rvalue::Cast(o, t) => format!("{o} as {t}"),
+        Rvalue::Aggregate(k, ops) => {
+            let a: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
+            match k {
+                AggKind::Struct(t) => format!("{t} {{ {} }}", a.join(", ")),
+                AggKind::Variant { enum_ty, index } => format!("{enum_ty}::v{index}({})", a.join(", ")),
+                AggKind::Array(_) => format!("[{}]", a.join(", ")),
+            }
+        }
+        Rvalue::Repeat(o, n, _) => format!("[{o}; {n}]"),
+        Rvalue::Discriminant(p) => format!("discriminant({})", show_place(p)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

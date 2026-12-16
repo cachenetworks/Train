@@ -15,6 +15,7 @@ train-ast.workspace = true
 train-parser.workspace = true
 train-types.workspace = true
 train-codegen.workspace = true
+train-tir.workspace = true
 cc.workspace = true
 
 [dev-dependencies]

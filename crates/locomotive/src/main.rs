@@ -12,7 +12,7 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--target <triple>] [--emit exe|obj] [-g] [--message-format human|json] [--style themed|professional] \
+[--target <triple>] [--emit exe|obj|tir] [-g] [--message-format human|json] [--style themed|professional] \
 [--color auto|always|never]";
 
 fn main() -> ExitCode {
@@ -26,6 +26,7 @@ fn run() -> ExitCode {
     let mut check_only = false;
     let mut target: Option<String> = None;
     let mut emit_obj = false;
+    let mut emit_tir = false;
     let mut debug_info = false;
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
@@ -43,6 +44,7 @@ fn run() -> ExitCode {
             },
             "--emit" => match args.next().as_deref() {
                 Some("obj") => emit_obj = true,
+                Some("tir") => emit_tir = true,
                 Some("exe") => emit_obj = false,
                 _ => return usage(),
             },
@@ -93,6 +95,18 @@ fn run() -> ExitCode {
     let output = output.unwrap_or_else(|| {
         PathBuf::from(locomotive::exe_name(&input.file_stem().unwrap_or_default().to_string_lossy()))
     });
+    if emit_tir {
+        return match locomotive::build_tir(&checked) {
+            Ok(tir) => {
+                print!("{}", train_tir::print(&tir));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("trainc: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if emit_obj {
         return match locomotive::emit_object_with(&checked, opt, target.as_deref(), debug_info) {
             Ok(bytes) => match std::fs::write(&output, bytes) {

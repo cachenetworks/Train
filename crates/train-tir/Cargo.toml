@@ -1,0 +1,13 @@
+[package]
+name = "train-tir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+train-diagnostics.workspace = true
+train-ast.workspace = true
+train-types.workspace = true
+
+[dev-dependencies]
+train-parser.workspace = true
