@@ -137,3 +137,12 @@ through the C library and keeps the first that reads back exactly (via
 `strtod`). Cranelift cannot make variadic calls, so the runtime calls the
 non-variadic `__stdio_common_vsprintf` (UCRT) on Windows and C23 `strfromd`
 elsewhere. A self-contained formatter (Ryu) can replace this later.
+
+## D-019: Benchmarks compare against Rust with overflow checks on (2026-12-16)
+Train always checks overflow and bounds, so the Rust references are built with
+`rustc -O -C overflow-checks=on` and use checked indexing. Results are
+published only from real runs of `benches/run.py`, with the environment
+recorded. Running the benchmarks exposed a crash for frames larger than a page
+on Windows; Cranelift inline stack probes (`enable_probestack`,
+`probestack_strategy=inline`) are now always on, at a small cost for large
+frames only.

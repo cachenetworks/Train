@@ -1,0 +1,24 @@
+// Benchmark: total Collatz steps for 1..=1000000 (loops, division, branches).
+fn steps(start: u64) -> u64 {
+    let mut n = start;
+    let mut s: u64 = 0;
+    while n != 1 {
+        if n % 2 == 0 {
+            n = n / 2;
+        } else {
+            n = 3 * n + 1;
+        }
+        s += 1;
+    }
+    s
+}
+
+depart {
+    let mut total: u64 = 0;
+    let mut n: u64 = 1;
+    while n <= 1000000 {
+        total += steps(n);
+        n += 1;
+    }
+    say("collatz checksum = {total}");
+}

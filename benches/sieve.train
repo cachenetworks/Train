@@ -1,0 +1,26 @@
+// Benchmark: sieve of Eratosthenes on a 4096-element array (the largest
+// allowed), repeated 20000 times. Bounds-checked indexing and checked
+// arithmetic throughout.
+depart {
+    let mut checksum: u64 = 0;
+    let mut round: u64 = 0;
+    while round < 20000 {
+        let mut composite = [false; 4096];
+        let mut count: u64 = 0;
+        let mut i: u64 = 2;
+        while i < 4096 {
+            if !composite[i] {
+                count += 1;
+                let mut j = i * i;
+                while j < 4096 {
+                    composite[j] = true;
+                    j += i;
+                }
+            }
+            i += 1;
+        }
+        checksum += count + round % 7;
+        round += 1;
+    }
+    say("sieve checksum = {checksum}");
+}

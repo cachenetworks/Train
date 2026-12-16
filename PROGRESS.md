@@ -33,6 +33,11 @@
 - Diagnostics: 45 stable codes, multiple errors per run, and themed,
   professional and JSON output.
 
+## Benchmarks
+
+Four runtime benchmarks in `benches/` with Rust references and a runner
+(`python benches/run.py`). Measured results are in BENCHMARKS.md.
+
 ## Verified on
 
 - Windows 11 x86-64 (MSVC linker): the full test suite, in debug and release.
@@ -43,7 +48,7 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 18 run-pass
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 19 run-pass
 (three multi-module), 10 run-fail and 39 compile-fail programs. The run tests are built in both the
 debug and release profiles.
 
