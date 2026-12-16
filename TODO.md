@@ -61,7 +61,8 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [ ] Default trait methods, `Self`, trait impls for built-in types
 
 ## Phase 3 — Native compilation
-- [ ] Design TIR (deferred, see DECISIONS.md D-003)
+- [x] Design TIR ([docs/TIR.md](docs/TIR.md); implementation is a v0.3.0 prerequisite)
+- [ ] Implement TIR (`train-tir` crate, TIR backend, differential test)
 - [x] Cranelift backend integration
 - [x] Function calling convention (platform C ABI)
 - [x] Linking (MSVC `link.exe` on Windows, `cc` on Unix)

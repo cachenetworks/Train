@@ -42,6 +42,6 @@ program and mangles symbols as `train_<module>__<function>`.
 
 ## Planned stages (not yet built)
 
-**TIR** (Train IR: a typed CFG with
+**TIR** (Train IR, designed in [TIR.md](TIR.md): a typed CFG with
 explicit moves and drops) → ownership and borrow checking on TIR → optimisation →
 backends (Cranelift now, LLVM evaluated later). See [DECISIONS.md](../DECISIONS.md).
