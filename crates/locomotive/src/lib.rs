@@ -310,13 +310,23 @@ pub fn emit_object(checked: &Checked, opt: OptLevel) -> Result<Vec<u8>, CompileE
 /// Generate an object file for `target` (a triple from
 /// [`train_codegen::SUPPORTED_TARGETS`]), or for the host when `None`.
 pub fn emit_object_for(checked: &Checked, opt: OptLevel, target: Option<&str>) -> Result<Vec<u8>, CompileError> {
+    emit_object_with(checked, opt, target, false)
+}
+
+/// [`emit_object_for`], optionally with DWARF debug info.
+pub fn emit_object_with(
+    checked: &Checked,
+    opt: OptLevel,
+    target: Option<&str>,
+    debug_info: bool,
+) -> Result<Vec<u8>, CompileError> {
     let (program, info) = checked.program.as_ref().expect("emit_object requires a program without errors");
     let locate = |span: train_diagnostics::Span| {
         let f = checked.sources.get(span.file);
         let (l, c) = f.line_col(span.start as usize);
-        format!("{}:{l}:{c}", f.path.to_string_lossy().replace('\\', "/"))
+        (f.path.to_string_lossy().replace('\\', "/"), l as u32, c as u32)
     };
-    let options = train_codegen::Options { opt, target: target.map(str::to_string) };
+    let options = train_codegen::Options { opt, debug_info, target: target.map(str::to_string) };
     train_codegen::compile_object(program, info, &options, &locate).map_err(CompileError::Codegen)
 }
 
@@ -388,7 +398,19 @@ pub fn build_executable_for(
     work_dir: &Path,
     output: &Path,
 ) -> Result<(), CompileError> {
-    let object = emit_object_for(checked, opt, target)?;
+    build_executable_with(checked, opt, target, false, work_dir, output)
+}
+
+/// [`build_executable_for`], optionally with DWARF debug info.
+pub fn build_executable_with(
+    checked: &Checked,
+    opt: OptLevel,
+    target: Option<&str>,
+    debug_info: bool,
+    work_dir: &Path,
+    output: &Path,
+) -> Result<(), CompileError> {
+    let object = emit_object_with(checked, opt, target, debug_info)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;
     let stem = output.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
     let windows = target.map_or(cfg!(windows), train_codegen::is_windows_target);

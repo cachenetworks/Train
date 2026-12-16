@@ -105,3 +105,37 @@ fn compile_fail() {
         assert_eq!(got, want, "{}:\n{}", case.display(), checked.render(plain()));
     }
 }
+
+/// `-g` adds DWARF sections to ELF objects; other formats are rejected.
+#[test]
+fn debug_info_for_elf_objects() {
+    let path = root().join("run-pass/hello.train");
+    let checked = locomotive::check_file(&path).unwrap();
+    let plain =
+        locomotive::emit_object_with(&checked, OptLevel::Debug, Some("x86_64-unknown-linux-gnu"), false).unwrap();
+    let debug =
+        locomotive::emit_object_with(&checked, OptLevel::Debug, Some("x86_64-unknown-linux-gnu"), true).unwrap();
+    let has = |obj: &[u8], name: &[u8]| obj.windows(name.len()).any(|w| w == name);
+    assert!(!has(&plain, b".debug_line"));
+    assert!(has(&debug, b".debug_line") && has(&debug, b".debug_info"));
+    assert!(locomotive::emit_object_with(&checked, OptLevel::Debug, Some("x86_64-pc-windows-msvc"), true).is_err());
+}
+
+/// Objects for every supported target start with the right file magic.
+#[test]
+fn cross_targets_produce_objects() {
+    let path = root().join("run-pass/arrays.train");
+    let checked = locomotive::check_file(&path).unwrap();
+    for target in train_codegen::SUPPORTED_TARGETS {
+        let obj = locomotive::emit_object_for(&checked, OptLevel::Release, Some(target)).unwrap();
+        let ok = if target.contains("linux") {
+            obj.starts_with(b"\x7fELF")
+        } else if target.contains("apple") {
+            obj.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
+        } else {
+            obj.starts_with(&[0x64, 0x86])
+        };
+        assert!(ok, "{target}: unexpected object header");
+    }
+    assert!(locomotive::emit_object_for(&checked, OptLevel::Debug, Some("riscv64gc-unknown-linux-gnu")).is_err());
+}

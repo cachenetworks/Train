@@ -17,6 +17,9 @@ minor versions may contain breaking changes.
 - `scripts/cross_check_linux.py`: builds every run-pass program for Linux on
   Windows and runs it under WSL (36/36 passed, debug and release, Debian 13,
   glibc 2.41).
+- `trainc -g`: DWARF debug info (line table and `DW_TAG_subprogram` per
+  function) for ELF targets. Checked under WSL with `objdump --dwarf` and
+  `addr2line`.
 - `benches/`: four runtime benchmarks (fib, sieve, collatz, particles) with
   Rust reference programs and a runner, `benches/run.py`. First measured
   results in BENCHMARKS.md.

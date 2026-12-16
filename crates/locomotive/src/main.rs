@@ -12,7 +12,7 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--target <triple>] [--emit exe|obj] [--message-format human|json] [--style themed|professional] \
+[--target <triple>] [--emit exe|obj] [-g] [--message-format human|json] [--style themed|professional] \
 [--color auto|always|never]";
 
 fn main() -> ExitCode {
@@ -26,6 +26,7 @@ fn run() -> ExitCode {
     let mut check_only = false;
     let mut target: Option<String> = None;
     let mut emit_obj = false;
+    let mut debug_info = false;
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
     let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -35,6 +36,7 @@ fn run() -> ExitCode {
             "-o" => output = args.next().map(PathBuf::from),
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
+            "-g" => debug_info = true,
             "--target" => match args.next() {
                 Some(t) => target = Some(t),
                 None => return usage(),
@@ -92,7 +94,7 @@ fn run() -> ExitCode {
         PathBuf::from(locomotive::exe_name(&input.file_stem().unwrap_or_default().to_string_lossy()))
     });
     if emit_obj {
-        return match locomotive::emit_object_for(&checked, opt, target.as_deref()) {
+        return match locomotive::emit_object_with(&checked, opt, target.as_deref(), debug_info) {
             Ok(bytes) => match std::fs::write(&output, bytes) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -107,7 +109,7 @@ fn run() -> ExitCode {
         };
     }
     let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
-    let result = locomotive::build_executable_for(&checked, opt, target.as_deref(), &work, &output);
+    let result = locomotive::build_executable_with(&checked, opt, target.as_deref(), debug_info, &work, &output);
     let _ = std::fs::remove_dir_all(&work);
     match result {
         Ok(()) => ExitCode::SUCCESS,

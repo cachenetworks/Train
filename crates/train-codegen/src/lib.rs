@@ -40,6 +40,8 @@ use train_ast::Module as AstModule;
 use train_ast::*;
 use train_types::{qualified, Builtin, LocalId, Resolved, Ty, TypeInfo};
 
+mod debuginfo;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
     Debug,
@@ -48,6 +50,8 @@ pub enum OptLevel {
 
 pub struct Options {
     pub opt: OptLevel,
+    /// Emit DWARF line tables and function entries (`trainc -g`).
+    pub debug_info: bool,
     /// Target triple; `None` compiles for the host.
     pub target: Option<String>,
 }
@@ -67,8 +71,20 @@ pub fn is_windows_target(target: &str) -> bool {
     target.contains("-windows")
 }
 
-/// Turns a span into `path:line:column` for runtime messages.
-pub type LocateFn<'a> = &'a dyn Fn(train_diagnostics::Span) -> String;
+/// Turns a span into `(path, line, column)`, for runtime messages and debug info.
+pub type LocateFn<'a> = &'a dyn Fn(train_diagnostics::Span) -> (String, u32, u32);
+
+/// Source locations and per-function line rows collected for DWARF.
+#[derive(Default)]
+struct DebugState {
+    /// Spans by `SourceLoc` value minus one.
+    locs: Vec<train_diagnostics::Span>,
+    funcs: Vec<DebugFn>,
+}
+
+/// One compiled function for DWARF: id, name, code size, and rows of
+/// (code offset, source loc).
+type DebugFn = (FuncId, String, u32, Vec<(u32, u32)>);
 
 /// Every function body in the program with its `TypeInfo` key and symbol.
 /// Generic functions are compiled only through their concrete instances.
@@ -109,7 +125,8 @@ pub fn compile_object(
     let builder = ObjectBuilder::new(isa, "train_program", cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let module = ObjectModule::new(builder);
-    let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate };
+    let debug = opts.debug_info.then(DebugState::default);
+    let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate, debug };
     g.declare_runtime()?;
     let fns = user_fns(modules, info);
     for (key, symbol, _) in &fns {
@@ -126,7 +143,11 @@ pub fn compile_object(
             }
         }
     }
-    let product = g.module.finish();
+    let debug = g.debug.take();
+    let mut product = g.module.finish();
+    if let Some(d) = debug {
+        debuginfo::write_dwarf(&mut product, &d, locate)?;
+    }
     product.emit().map_err(|e| e.to_string())
 }
 
@@ -237,6 +258,7 @@ struct Gen<'a> {
     fns: HashMap<String, FuncId>,
     windows: bool,
     locate: LocateFn<'a>,
+    debug: Option<DebugState>,
 }
 
 impl Gen<'_> {
@@ -336,6 +358,34 @@ impl Gen<'_> {
         self.module.define_function(id, ctx).map_err(|e| format!("code generation failed: {e:?}"))?;
         self.module.clear_context(ctx);
         Ok(())
+    }
+
+    /// Like `finish_fn`, also recording line rows for debug info.
+    fn finish_user_fn(&mut self, id: FuncId, ctx: &mut Context, name: &str) -> Result<(), String> {
+        self.module.define_function(id, ctx).map_err(|e| format!("code generation failed: {e:?}"))?;
+        if let Some(d) = &mut self.debug {
+            let base = ctx.func.params.base_srcloc();
+            let code = ctx.compiled_code().ok_or("internal error: no compiled code")?;
+            let size = code.code_info().total_size;
+            let rows = code
+                .buffer
+                .get_srclocs_sorted()
+                .iter()
+                .map(|s| (s.start, if s.loc.is_rel() { s.loc.relocate(base) } else { s.loc.as_abs() }))
+                .filter(|(_, l)| !l.is_default())
+                .map(|(o, l)| (o, l.bits()))
+                .collect();
+            d.funcs.push((id, name.to_string(), size, rows));
+        }
+        self.module.clear_context(ctx);
+        Ok(())
+    }
+
+    /// The `SourceLoc` for a span (debug builds only).
+    fn srcloc(&mut self, span: train_diagnostics::Span) -> Option<cranelift_codegen::ir::SourceLoc> {
+        let d = self.debug.as_mut()?;
+        d.locs.push(span);
+        Some(cranelift_codegen::ir::SourceLoc::new(d.locs.len() as u32))
     }
 
     /// Emit a call to `write(fd, ptr, len)`.
@@ -616,7 +666,7 @@ impl Gen<'_> {
             b.seal_all_blocks();
             b.finalize(fc);
         }
-        self.finish_fn(id, &mut ctx)
+        self.finish_user_fn(id, &mut ctx, key)
     }
 
     fn define_main(&mut self, body: &train_ast::Block) -> Result<(), String> {
@@ -645,7 +695,7 @@ impl Gen<'_> {
             b.seal_all_blocks();
             b.finalize(fc);
         }
-        self.finish_fn(id, &mut ctx)
+        self.finish_user_fn(id, &mut ctx, "depart")
     }
 }
 
@@ -1010,6 +1060,16 @@ impl FnGen<'_, '_> {
     }
 
     fn expr(&mut self, b: &mut FunctionBuilder, e: &Expr) -> R<Vals> {
+        let Some(loc) = self.g.srcloc(e.span) else { return self.expr_code(b, e) };
+        // Instructions emitted for `e` (but not its subexpressions) get its location.
+        let outer = b.srcloc();
+        b.set_srcloc(loc);
+        let r = self.expr_code(b, e);
+        b.set_srcloc(outer);
+        r
+    }
+
+    fn expr_code(&mut self, b: &mut FunctionBuilder, e: &Expr) -> R<Vals> {
         let ty = self.info().ty(e);
         Ok(match &e.kind {
             ExprKind::Error => return Err("internal error: code generation reached an error node".into()),
@@ -1751,7 +1811,8 @@ impl FnGen<'_, '_> {
             Builtin::Assert => {
                 let c = self.scalar(b, arg, Ty::Bool)?;
                 let failed = b.ins().icmp_imm_s(IntCC::Equal, c, 0);
-                let msg = format!("assertion failed at {}", (self.g.locate)(call.span));
+                let (path, line, col) = (self.g.locate)(call.span);
+                let msg = format!("assertion failed at {path}:{line}:{col}");
                 self.panic_if(b, failed, &msg)?;
             }
         }

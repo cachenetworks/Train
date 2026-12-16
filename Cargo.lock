@@ -600,6 +600,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
+ "gimli",
  "target-lexicon",
  "train-ast",
  "train-diagnostics",

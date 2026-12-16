@@ -67,7 +67,8 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Linking (MSVC `link.exe` on Windows, `cc` on Unix)
 - [x] Standalone executables
 - [x] Debug and release builds
-- [ ] Debug info (DWARF / CodeView)
+- [x] Debug info: DWARF line tables and functions for ELF (`trainc -g`), verified with binutils
+- [ ] Debug info: CodeView/PDB for Windows, DWARF for Mach-O, variables and types
 - [x] Cross-compilation targets (objects for x86_64/aarch64 Windows, Linux, macOS; Linux validated under WSL)
 - [x] Performance benchmarks (see BENCHMARKS.md)
 
