@@ -61,7 +61,6 @@ fn unimplemented_feature(k: Kw) -> Option<&'static str> {
         Kw::Track => "structured concurrency (`track`)",
         Kw::Async | Kw::Await => "async and await",
         Kw::Unsafe => "unsafe blocks",
-        Kw::As => "`as` conversions",
         _ => return None,
     })
 }
@@ -591,7 +590,7 @@ impl Parser<'_> {
     }
 
     fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
-        let mut lhs = self.unary()?;
+        let mut lhs = self.cast()?;
         while let Some((op, prec)) = self.binop_info() {
             if prec <= min_prec {
                 break;
@@ -622,6 +621,17 @@ impl Parser<'_> {
             lhs = self.new_expr(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span);
         }
         Ok(lhs)
+    }
+
+    /// `unary { "as" type }`: binds tighter than binary operators, looser than prefix ones.
+    fn cast(&mut self) -> PResult<Expr> {
+        let mut e = self.unary()?;
+        while self.eat(&T::Keyword(Kw::As)) {
+            let ty = self.type_expr()?;
+            let span = e.span.to(ty.span);
+            e = self.new_expr(ExprKind::Cast { expr: Box::new(e), ty }, span);
+        }
+        Ok(e)
     }
 
     fn unary(&mut self) -> PResult<Expr> {

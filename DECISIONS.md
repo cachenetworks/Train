@@ -80,3 +80,17 @@ leaves (`T0065`). Heap-backed collections will lift this limit.
 Alternatives rejected: a compare-and-select chain over all elements, which
 costs O(N) per access, and keeping every aggregate in memory, which gives up
 register allocation for the common struct and enum case.
+
+## D-013: `as` conversions are checked (2026-12-16)
+Rust's `as` silently truncates and wraps (`256 as u8 == 0`, `-1 as u64 ==
+u64::MAX`), a common source of bugs. Train already checks arithmetic in every
+profile, so `as` follows suit: a value that does not fit the target type
+panics. Wrapping and saturating conversions will be explicit library functions.
+
+## D-014: The owned `String` waits for move semantics (2026-12-16)
+A heap-allocated `String` under the current copy semantics (D-009) would
+either leak or need deep copies plus drop glue on every scope exit, `break`,
+`return` and panic path. Both are throwaway work, because v0.3.0 introduces
+moves and destruction anyway. `String` is therefore scheduled together with
+move semantics. The order within v0.2.0 is now generics, then the ownership
+groundwork for `String`.

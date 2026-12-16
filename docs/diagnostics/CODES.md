@@ -43,6 +43,7 @@ codes are never reused.
 | T0066 | checker | Indexing or iterating over a value that is not an array (or range) |
 | T0067 | checker | Literal array index out of bounds |
 | T0068 | checker | Element type of an empty array literal cannot be inferred |
+| T0069 | checker | Unsupported `as` conversion |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

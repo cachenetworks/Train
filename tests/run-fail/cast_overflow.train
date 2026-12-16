@@ -1,0 +1,9 @@
+// panic: value out of range for `u8` in `as` conversion
+fn shrink(v: i32) -> u8 {
+    v as u8
+}
+
+depart {
+    say(shrink(255));
+    say(shrink(256));
+}

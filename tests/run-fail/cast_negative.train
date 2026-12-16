@@ -1,0 +1,5 @@
+// panic: value out of range for `u64` in `as` conversion
+depart {
+    let v: i64 = -1;
+    say(v as u64);
+}

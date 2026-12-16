@@ -1,0 +1,11 @@
+// error: T0069 T0069 T0027 T0028
+struct P {
+    name: str,
+}
+
+depart {
+    let a = 1 as bool;
+    let b = "x" as u8;
+    let c = 300 as u8;
+    let d = P { name: "a" } == P { name: "b" };
+}

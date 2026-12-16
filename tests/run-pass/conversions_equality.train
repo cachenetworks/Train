@@ -1,0 +1,43 @@
+// Checked `as` conversions and `==` on structs, enums and arrays.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Cargo {
+    Empty,
+    Coal(u32),
+    Mixed(u8, bool),
+}
+
+depart {
+    let small: u8 = 200;
+    let wide = small as i64 + 1000;
+    say(wide);
+    let neg: i32 = -5;
+    say(neg as i64);
+    say(true as u8 + 1);
+    let big: u64 = 255;
+    say(big as u8);
+    let m: i8 = -128;
+    say(m as i16 * 2);
+    // `as` binds tighter than arithmetic and looser than unary minus.
+    let n: i16 = 7;
+    say(-n as i32 * 2);
+
+    let a = Point { x: 1, y: 2 };
+    let b = Point { x: 1, y: 2 };
+    let c = Point { x: 2, y: 1 };
+    say(a == b);
+    say(a != c);
+    say(Cargo.Coal(5) == Cargo.Coal(5));
+    say(Cargo.Coal(5) == Cargo.Coal(6));
+    say(Cargo.Empty == Cargo.Coal(0));
+    say(Cargo.Mixed(1, true) != Cargo.Mixed(1, false));
+    let xs = [1, 2, 3];
+    let mut ys = [1, 2, 0];
+    say(xs == ys);
+    ys[2] = 3;
+    say(xs == ys);
+}

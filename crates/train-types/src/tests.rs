@@ -111,7 +111,15 @@ fn struct_and_enum_errors() {
     );
     assert_eq!(codes("fn f(self) {}\ndepart {}"), vec!["T0064"]);
     assert_eq!(codes("struct A { b: B }\nstruct B { a: A }\ndepart {}"), vec!["T0037", "T0037"]);
-    assert_eq!(codes("struct P { x: i64 }\ndepart { let a = P { x: 1 }; let b = a == a; }"), vec!["T0028"]);
+    ok("struct P { x: i64 }
+depart { let a = P { x: 1 }; let b = a == a; }");
+    assert_eq!(
+        codes(
+            "struct P { x: i64 }
+depart { let a = P { x: 1 }; let b = a < a; }"
+        ),
+        vec!["T0028"]
+    );
 }
 
 #[test]
@@ -146,9 +154,19 @@ fn arrays_and_for_loops() {
     assert_eq!(codes("depart { let a: [u8; 2] = [1, 300]; }"), vec!["T0027"]);
     assert_eq!(codes("depart { let a: [u8; 2] = [1, 2, 3]; }"), vec!["T0021"]);
     assert_eq!(codes("depart { let a = [1, 2]; say(a); }"), vec!["T0021"]);
-    assert_eq!(codes("depart { let a = [1, 2]; let b = a == a; }"), vec!["T0028"]);
+    ok("depart { let a = [1, 2]; let b = a == a; }");
+    assert_eq!(codes("depart { let a = [1, 2]; let b = a > a; }"), vec!["T0028"]);
     assert_eq!(codes("depart { let a = [1, 2]; let b = a[true]; }"), vec!["T0021"]);
     assert_eq!(codes("depart { for i in 0..10 { } i; }"), vec!["T0020"]);
     assert_eq!(codes("depart { for i in 0..3 { i = 1; } }"), vec!["T0022"]);
     assert_eq!(codes("struct S { a: [S; 1] }\ndepart {}"), vec!["T0037"]);
+}
+
+#[test]
+fn casts_and_aggregate_equality() {
+    ok("depart { let a: u8 = 1; let b = a as i64 + 2; let c = true as u32; say(b); say(c); }");
+    ok("struct P { x: i32 }\nenum E { A, B(P) }\ndepart { let t = E.B(P { x: 1 }) == E.A; let u = [P { x: 1 }] != [P { x: 2 }]; }");
+    assert_eq!(codes("depart { let a = 1 as str; }"), vec!["T0069"]);
+    assert_eq!(codes("struct S { s: str }\ndepart { let a = S { s: \"\" } == S { s: \"\" }; }"), vec!["T0028"]);
+    assert_eq!(codes("struct P { x: i32 }\ndepart { let a = P { x: 1 } < P { x: 2 }; }"), vec!["T0028"]);
 }

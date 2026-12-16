@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.3. This document describes what is
+**Status:** draft, tracking compiler v0.1.4. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -53,9 +53,9 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 ### 2.1 Reserved keywords
 
 Implemented: `fn let mut if else while loop for in break continue return true
-false depart carriage board pub struct enum impl match`.
+false depart carriage board pub struct enum impl match as`.
 
-Reserved for future use (using them gives `T0013`): `as unsafe async await track`.
+Reserved for future use (using them gives `T0013`): `unsafe async await track`.
 
 **Contextual keywords:** `signal emit listen station couple halt` are ordinary
 identifiers today (`fn respond(signal: Signal)` is valid). They will be
@@ -149,11 +149,10 @@ copies it `N` times.
   example `[u64; 4096]`, or `[Point; 2048]` for a two-field `Point`). Larger
   types are `T0065`.
 
-Arrays cannot be compared with `==` or displayed with `say` yet.
+Arrays cannot be displayed with `say` yet.
 
 **No implicit conversions.** Values of different integer types cannot be mixed
-(`T0021`, `T0028`). *Proposed:* explicit `as` conversions and checked
-conversion functions.
+(`T0021`, `T0028`). Convert explicitly with `as` (§6.6).
 
 *Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
 slices, tuples, references, generics, traits, closures, `Option`, `Result`.
@@ -223,10 +222,11 @@ modules.
 
 | Precedence | Operators | Associativity | Operands |
 |---|---|---|---|
-| 6 | unary `-` `!` | prefix | `-`: signed integers. `!`: `bool` |
+| 7 | unary `-` `!` | prefix | `-`: signed integers. `!`: `bool` |
+| 6 | `as` | left | see §6.6 |
 | 5 | `*` `/` `%` | left | same integer type |
 | 4 | `+` `-` | left | same integer type |
-| 3 | `==` `!=` `<` `<=` `>` `>=` | none (chaining is `T0010`) | same integer type. `==` and `!=` also accept `bool` |
+| 3 | `==` `!=` `<` `<=` `>` `>=` | none (chaining is `T0010`) | same integer type. `==` and `!=` also accept `bool`, and structs, enums and arrays that contain no `str` |
 | 2 | `&&` | left, short-circuit | `bool` |
 | 1 | `\|\|` | left, short-circuit | `bool` |
 | 0 | `=` `+=` `-=` `*=` `/=` `%=` | right | target must be a mutable variable, or a field or element of one |
@@ -247,6 +247,11 @@ Division truncates toward zero. The sign of `%` follows the dividend
 
 *Proposed:* explicit wrapping, saturating and checked operations in the
 standard library.
+
+**Equality of aggregates:** two structs are equal when all fields are equal;
+two enum values when they are the same variant with equal fields; two arrays
+when all elements are equal. Values containing `str` cannot be compared yet
+(`T0028`), because string equality needs content comparison.
 
 ### 6.3 String interpolation
 
@@ -303,6 +308,18 @@ the scrutinee's type is `T0061`.
 **Exhaustiveness:** a `match` must cover every value (`T0060`). Enum variants
 and `bool` values are tracked, including combinations of boolean fields
 (`A(true, _)`, `A(false, _)`). Integers and `str` need a `_` or binding arm.
+
+### 6.6 Conversions with `as`
+
+`expr as T` converts an integer or `bool` to the integer type `T`. `bool`
+converts to `0` or `1`. Integer conversions are **checked**: if the value does
+not fit in `T` (for example `256 as u8` or `-1 as u64`), the program panics
+with ``value out of range for `T` in `as` conversion``. A literal that cannot
+fit is a compile-time error (`T0027`). Other conversions are `T0069`. `as`
+binds tighter than binary operators and looser than prefix ones:
+`-a as i32 * b` is `((-a) as i32) * b`.
+
+*Proposed:* explicit wrapping and saturating conversion functions.
 
 ## 7. Built-in functions
 

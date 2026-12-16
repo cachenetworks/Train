@@ -1042,6 +1042,11 @@ impl FnGen<'_, '_> {
                 let v = self.expr_as(b, value, elem)?;
                 v.repeat(*count as usize)
             }
+            ExprKind::Cast { expr, .. } => {
+                let source = self.info().ty(expr);
+                let v = self.scalar(b, expr, source)?;
+                vec![self.convert(b, v, source, ty)?]
+            }
             ExprKind::Index { base, index } => {
                 if self.is_place(e) {
                     let p = self.place(b, e)?.unwrap();
@@ -1063,6 +1068,36 @@ impl FnGen<'_, '_> {
                 Vec::new()
             }
         })
+    }
+
+    /// Checked integer conversion for `as`: panics unless the value fits.
+    fn convert(&mut self, b: &mut FunctionBuilder, v: Value, from: Ty, to: Ty) -> R<Value> {
+        let src_signed = from.is_signed();
+        let w = match (b.func.dfg.value_type(v), src_signed) {
+            (types::I64, _) => v,
+            (_, true) => b.ins().sextend(types::I64, v),
+            (_, false) => b.ins().uextend(types::I64, v),
+        };
+        let bits = to.int_bits().unwrap();
+        let msg = format!("value out of range for `{to}` in `as` conversion");
+        // Range of the target as i128 bounds; check only the sides that can fail.
+        let (tmin, tmax): (i128, i128) =
+            if to.is_signed() { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) };
+        let (smin, smax): (i128, i128) = match from.int_bits() {
+            Some(sb) if src_signed => (-(1i128 << (sb - 1)), (1i128 << (sb - 1)) - 1),
+            Some(sb) => (0, (1i128 << sb) - 1),
+            None => (0, 1), // bool
+        };
+        if smax > tmax {
+            let cc = if src_signed { IntCC::SignedGreaterThan } else { IntCC::UnsignedGreaterThan };
+            let over = b.ins().icmp_imm_s(cc, w, tmax as i64);
+            self.panic_if(b, over, &msg)?;
+        }
+        if smin < tmin {
+            let under = b.ins().icmp_imm_s(IntCC::SignedLessThan, w, tmin as i64);
+            self.panic_if(b, under, &msg)?;
+        }
+        Ok(if bits < 64 { b.ins().ireduce(scalar_ty(to).unwrap(), w) } else { w })
     }
 
     fn for_loop(&mut self, b: &mut FunctionBuilder, e: &Expr, iter: &ForIter, body: &train_ast::Block) -> R<()> {
@@ -1242,6 +1277,18 @@ impl FnGen<'_, '_> {
         }
         let operand_ty = self.info().ty(l);
         let operand_ty = if operand_ty == Ty::Never { self.info().ty(r) } else { operand_ty };
+        if !operand_ty.is_int() && operand_ty != Ty::Bool {
+            // Aggregate equality: every leaf equal. Enum payload slots that a
+            // variant does not use are always zero, so leaves compare exactly.
+            let lv = self.expr_as(b, l, operand_ty)?;
+            let rv = self.expr_as(b, r, operand_ty)?;
+            let mut all = b.ins().iconst(types::I8, 1);
+            for (x, y) in lv.into_iter().zip(rv) {
+                let eq = b.ins().icmp(IntCC::Equal, x, y);
+                all = b.ins().band(all, eq);
+            }
+            return Ok(vec![if op == BinOp::Eq { all } else { b.ins().bxor_imm_u(all, 1) }]);
+        }
         let lv = self.scalar(b, l, operand_ty)?;
         let rv = self.scalar(b, r, operand_ty)?;
         if op.is_arithmetic() {

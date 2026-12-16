@@ -47,12 +47,12 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] `impl` blocks: associated functions, `self` / `&self` / `&mut self` methods
 - [x] Pattern matching (`match`) with exhaustiveness checking
 - [ ] Nested variant patterns
-- [ ] Equality (`==`) for structs, enums and arrays
+- [x] Equality (`==`) for structs, enums and arrays
 - [ ] Per-field visibility
 - [x] `for` loops over ranges and arrays
 - [x] Fixed-size arrays with bounds-checked indexing
 - [ ] Owned `String`, slices, growable collections
-- [ ] Explicit `as` conversions
+- [x] Explicit, checked `as` conversions
 
 ## Phase 3 — Native compilation
 - [ ] Design TIR (deferred, see DECISIONS.md D-003)

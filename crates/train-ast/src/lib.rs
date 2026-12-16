@@ -352,6 +352,11 @@ pub enum ExprKind {
         count: u128,
         count_span: Span,
     },
+    /// `expr as Type`
+    Cast {
+        expr: Box<Expr>,
+        ty: TypeExpr,
+    },
     /// `base[index]`
     Index {
         base: Box<Expr>,

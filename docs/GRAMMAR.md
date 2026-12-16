@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.3)
+# Train Grammar (v0.1.4)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -37,7 +37,8 @@ logic_and   = comparison { "&&" comparison } ;
 comparison  = additive [ cmp_op additive ] ;  (* non-associative *)
 cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 additive    = multiplicative { ( "+" | "-" ) multiplicative } ;
-multiplicative = unary { ( "*" | "/" | "%" ) unary } ;
+multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
+cast        = unary { "as" type } ;
 unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
 primary     = INT | STRING | "true" | "false"

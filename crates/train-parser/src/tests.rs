@@ -236,3 +236,14 @@ fn arrays_indexing_and_for() {
     assert_eq!(codes("depart { let a: [u8; n] = [0; 2]; }"), vec!["T0010"]);
     assert_eq!(codes("depart { for in a { } }"), vec!["T0010"]);
 }
+
+#[test]
+fn cast_precedence() {
+    // `-a as T * b` is `((-a) as T) * b`.
+    let p = parse_ok("depart { let x = -a as i32 * b; }");
+    let Stmt::Let { init, .. } = &depart_body(&p).stmts[0] else { panic!() };
+    let ExprKind::Binary(BinOp::Mul, lhs, _) = &init.kind else { panic!("{init:?}") };
+    let ExprKind::Cast { expr, ty } = &lhs.kind else { panic!() };
+    assert_eq!(ty.name, "i32");
+    assert!(matches!(expr.kind, ExprKind::Unary(UnOp::Neg, _)));
+}

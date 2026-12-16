@@ -3,6 +3,18 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.4] "Building Steam, part 3" — 2026-12-16
+
+### Added
+- Explicit conversions `expr as T` between integer types and from `bool`.
+  They are checked: a value that does not fit panics.
+- `==` and `!=` on structs, enums and arrays that contain no `str`.
+- Diagnostic T0069 (unsupported conversion).
+
+### Changed
+- `as` is an implemented keyword.
+- The owned `String` is rescheduled to arrive with move semantics (DECISIONS D-014).
+
 ## [0.1.3] "Building Steam, part 2" — 2026-12-16
 
 ### Added

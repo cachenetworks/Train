@@ -4,10 +4,9 @@
   references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
 - **Flat module namespace.** Modules cannot be nested (`board a.b;`).
 - **Structs and enums are copied, not moved or borrowed** (DECISIONS D-009). This is sound today but changes with v0.3.0.
-- **No nested variant patterns** (`A(B(x))`), and no `==` on structs, enums or arrays.
+- **No nested variant patterns** (`A(B(x))`), and no `==` on values containing `str`.
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
-- **`as` is not detected as an unimplemented feature after an expression** (`1 as u8` gives a generic `T0010` instead of `T0013`).
 - **All struct fields are visible** wherever the struct type is.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Host-only compilation.** `--target` accepts only the host platform.

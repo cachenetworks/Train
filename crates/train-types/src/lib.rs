@@ -1366,6 +1366,34 @@ impl Checker {
                     _ => self.array_ty(want.unwrap_or(t), *count, e.span),
                 }
             }
+            ExprKind::Cast { expr, ty } => {
+                let target = self.resolve_type(ty);
+                let source = self.expr(expr, None);
+                if matches!(source, Ty::Error | Ty::Never) || target == Ty::Error {
+                    return target;
+                }
+                if !target.is_int() || !(source.is_int() || source == Ty::Bool) {
+                    self.err(
+                        Diagnostic::error(
+                            "T0069",
+                            format!("cannot convert `{source}` to `{target}` with `as`"),
+                            e.span,
+                        )
+                        .label("unsupported conversion")
+                        .note("`as` converts between integer types, and from `bool` to an integer"),
+                    );
+                    return Ty::Error;
+                }
+                if let ExprKind::Int(v) = expr.kind {
+                    if v > target.int_max() {
+                        self.err(
+                            Diagnostic::error("T0027", format!("`{v}` does not fit in `{target}`"), e.span)
+                                .label(format!("the maximum `{target}` is {}", target.int_max())),
+                        );
+                    }
+                }
+                target
+            }
             ExprKind::Index { base, index } => {
                 let bt = self.expr(base, None);
                 let it = self.expr(index, Some(Ty::U64));
@@ -1488,7 +1516,7 @@ impl Checker {
         let ok = if op.is_arithmetic() {
             operand.is_int() && rt.fits(operand)
         } else if matches!(op, BinOp::Eq | BinOp::Ne) {
-            (operand.is_int() || operand == Ty::Bool) && rt.fits(operand)
+            self.comparable(operand) && rt.fits(operand)
         } else {
             operand.is_int() && rt.fits(operand)
         };
@@ -1499,7 +1527,11 @@ impl Checker {
             if lt.is_int() && rt.is_int() {
                 d = d.note("both operands must have the same integer type; Train never converts implicitly");
             } else if matches!(operand, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
-                d = d.note("structs, enums and arrays cannot be compared with operators yet");
+                d = d.note(if op.is_comparison() && matches!(op, BinOp::Eq | BinOp::Ne) {
+                    "`==` compares structs, enums and arrays only when they contain no `str`"
+                } else {
+                    "structs, enums and arrays support only `==` and `!=`"
+                });
             }
             self.err(d);
             return if op.is_comparison() { Ty::Bool } else { Ty::Error };
@@ -1508,6 +1540,17 @@ impl Checker {
             Ty::Bool
         } else {
             operand
+        }
+    }
+
+    /// Can values of `ty` be compared with `==`? Integers, `bool`, and
+    /// aggregates of those. (`str` equality would need content comparison.)
+    fn comparable(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Struct(i) => self.info.structs[i as usize].fields.iter().all(|f| self.comparable(f.1)),
+            Ty::Enum(i) => self.info.enums[i as usize].variants.iter().all(|v| v.1.iter().all(|&t| self.comparable(t))),
+            Ty::Array(i) => self.comparable(self.info.arrays[i as usize].0),
+            _ => ty.is_int() || ty == Ty::Bool,
         }
     }
 
