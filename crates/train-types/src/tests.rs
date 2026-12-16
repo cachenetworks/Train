@@ -212,3 +212,14 @@ fn generic_structs_and_enums() {
         vec!["T0065"]
     );
 }
+
+#[test]
+fn generic_impls_and_methods() {
+    let opt = "enum Option<T> { None, Some(T) }\nimpl<T> Option<T> { fn get(self, d: T) -> T { match self { Some(v) => v, None => d } } fn of(v: T) -> Option<T> { Option.Some(v) } }\n";
+    ok(&format!(
+        "{opt}depart {{ let a = Option.of(3); say(a.get(4)); let b: Option<bool> = Option.None; say(b.get(true)); }}"
+    ));
+    ok("struct S { n: u8 }\nimpl S { fn first<T>(&self, a: T, b: T) -> T { a } }\ndepart { let s = S { n: 1 }; say(s.first(true, false)); }");
+    assert_eq!(codes(&format!("{opt}depart {{ let a = Option.of(3); say(a.get(true)); }}")), vec!["T0021"]);
+    assert_eq!(codes("struct W<T> { v: T }\nimpl<U> W<T> { }\ndepart {}"), vec!["T0013"]);
+}

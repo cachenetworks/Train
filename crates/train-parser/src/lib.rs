@@ -437,6 +437,7 @@ impl Parser<'_> {
 
     fn impl_block(&mut self) -> PResult<ImplBlock> {
         let start = self.bump().span;
+        let generics = self.generic_params()?;
         let ty = self.type_expr()?;
         self.expect(&T::LBrace, "to start the `impl` block")?;
         let mut methods = Vec::new();
@@ -452,7 +453,7 @@ impl Parser<'_> {
             methods.push(f);
         }
         let end = self.expect(&T::RBrace, "to close the `impl` block")?;
-        Ok(ImplBlock { ty, methods, span: start.to(end) })
+        Ok(ImplBlock { generics, ty, methods, span: start.to(end) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {

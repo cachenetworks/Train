@@ -1,11 +1,23 @@
-// error: T0013
-struct S {
+// error: T0013 T0013 T0028
+struct Wrap<T> {
+    value: T,
+}
+
+struct Plain {
     a: i32,
 }
 
-impl S {
-    fn get<T>(&self, x: T) -> T {
-        x
+impl Wrap<i32> {
+    fn get(&self) -> i32 { self.value }
+}
+
+impl<T> Plain {
+    fn get(&self) -> i32 { self.a }
+}
+
+impl<T> Wrap<T> {
+    fn double(&self) -> T {
+        self.value + self.value
     }
 }
 

@@ -30,4 +30,5 @@ built first to validate the architecture end to end. Modules followed in
 v0.1.1. Structs, enums, methods and `match` followed in v0.1.2, and arrays
 and `for` loops in v0.1.3, then checked `as` conversions and aggregate `==` in
 v0.1.4, generic functions in v0.1.5 and generic structs and enums in v0.1.6.
-Next: `impl` blocks on generic types, then traits. The owned `String` follows with move semantics (D-014).
+`impl` blocks on generic types and generic methods followed in v0.1.10.
+Next: traits. The owned `String` follows with move semantics (D-014).

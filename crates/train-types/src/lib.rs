@@ -322,8 +322,11 @@ pub struct Instance {
 struct GenericFn {
     decl: FnDecl,
     module: String,
-    /// The `Ty::Param` of each type parameter, in order.
+    /// The `Ty::Param` of each type parameter, in order. For a method, the
+    /// `impl` block's parameters come first, then the method's own.
     params: Vec<Ty>,
+    /// Names of `params`, as written.
+    names: Vec<String>,
 }
 
 struct Pending {
@@ -510,7 +513,7 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         let g = c.generics[&p.generic].clone();
         let Some(m) = modules.iter().find(|m| m.name == g.module) else { continue };
         c.enter(m);
-        c.type_params = g.decl.generics.iter().map(|(n, _)| n.clone()).zip(p.args.iter().copied()).collect();
+        c.type_params = g.names.iter().cloned().zip(p.args.iter().copied()).collect();
         let decl = g.decl.renumbered(&mut c.next_id);
         c.fn_body(p.key.clone(), &decl);
         c.type_params.clear();
@@ -851,13 +854,38 @@ impl Checker {
     /// The type an `impl` block attaches to, if valid here.
     fn impl_target(&mut self, b: &ImplBlock) -> Option<Ty> {
         let template = self.lookup_type(b.ty.module.as_ref(), &b.ty.name, b.ty.span);
-        if !b.ty.args.is_empty() || template.is_some_and(|t| !self.template_params(t).is_empty()) {
-            self.err(
-                Diagnostic::error("T0013", "methods on generic types not implemented yet", b.ty.span)
-                    .label("generic type")
-                    .help("Use generic free functions that take the type as a parameter."),
-            );
-            return None;
+        let tparams = template.map(|t| self.template_params(t)).unwrap_or_default();
+        if !tparams.is_empty() || !b.generics.is_empty() || !b.ty.args.is_empty() {
+            // Only `impl<T, U> Name<T, U>`: every parameter, once, in order.
+            let plain = b.generics.len() == tparams.len()
+                && b.ty.args.len() == b.generics.len()
+                && b.ty
+                    .args
+                    .iter()
+                    .zip(&b.generics)
+                    .all(|(a, g)| a.args.is_empty() && a.array.is_none() && a.module.is_none() && a.name == g.0);
+            if !plain {
+                let names: Vec<&str> = b.generics.iter().map(|g| g.0.as_str()).collect();
+                self.err(
+                    Diagnostic::error("T0013", "this form of generic `impl` is not supported yet", b.ty.span)
+                        .label("expected the type's own parameters")
+                        .help(if tparams.is_empty() {
+                            "Only generic types take `impl<...>`; use generic methods for extra parameters.".to_string()
+                        } else {
+                            format!("Write `impl<{0}> {1}<{0}> {{`.", names.join(", "), b.ty.name)
+                        }),
+                );
+                return None;
+            }
+            let ty = template?;
+            if self.type_module(ty) != self.module {
+                self.err(
+                    Diagnostic::error("T0062", format!("cannot add methods to `{ty}` outside its carriage"), b.ty.span)
+                        .help("Write the `impl` block in the carriage that declares the type."),
+                );
+                return None;
+            }
+            return Some(ty);
         }
         let ty = self.resolve_type(&b.ty);
         match ty {
@@ -932,13 +960,19 @@ impl Checker {
                     let sig = self.fn_sig(f, None);
                     self.type_params.clear();
                     if !self.info.fns.contains_key(&key) {
+                        let names = f.generics.iter().map(|g| g.0.clone()).collect();
                         self.generics
-                            .insert(key.clone(), GenericFn { decl: f.clone(), module: p.name.clone(), params });
+                            .insert(key.clone(), GenericFn { decl: f.clone(), module: p.name.clone(), params, names });
                     }
                     self.add_fn(key, sig, &f.name, f.name_span);
                 }
                 Item::Impl(b) => {
                     let Some(ty) = self.impl_target(b) else { continue };
+                    // Inside `impl<T> Name<T>`, `self` has type `Name<T>`.
+                    let tparams = self.template_params(ty);
+                    let self_ty =
+                        if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
+                    let impl_names: Vec<String> = b.generics.iter().map(|g| g.0.clone()).collect();
                     for f in &b.methods {
                         if let Ty::Enum(e) = ty {
                             if self.info.enums[e as usize].variants.iter().any(|v| v.0 == f.name) {
@@ -950,16 +984,27 @@ impl Checker {
                                 continue;
                             }
                         }
-                        if let Some((_, span)) = f.generics.first() {
-                            self.err(
-                                Diagnostic::error("T0013", "generic methods not implemented yet", *span)
-                                    .label("type parameters on a method")
-                                    .help("Use a generic free function for now."),
-                            );
-                            continue;
+                        let mut names = impl_names.clone();
+                        let mut params = tparams.clone();
+                        for (n, span) in &f.generics {
+                            if names.contains(n) {
+                                self.err(Diagnostic::error(
+                                    "T0025",
+                                    format!("type parameter `{n}` is declared twice"),
+                                    *span,
+                                ));
+                            }
+                            params.push(self.new_param(n));
+                            names.push(n.clone());
                         }
-                        let sig = self.fn_sig(f, Some(ty));
+                        self.type_params = names.iter().cloned().zip(params.iter().copied()).collect();
+                        let sig = self.fn_sig(f, Some(self_ty));
+                        self.type_params.clear();
                         let key = self.method_key(ty, &f.name);
+                        if !params.is_empty() && !self.info.fns.contains_key(&key) {
+                            let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names };
+                            self.generics.insert(key.clone(), g);
+                        }
                         self.add_fn(key, sig, &f.name, f.name_span);
                     }
                 }
@@ -995,7 +1040,17 @@ impl Checker {
                         continue;
                     }
                     for f in &b.methods {
-                        self.fn_body(self.method_key(ty, &f.name), f);
+                        let key = self.method_key(ty, &f.name);
+                        let generic = self.generics.get(&key).map(|g| (g.names.clone(), g.params.clone()));
+                        if let Some((names, params)) = &generic {
+                            self.type_params = names.iter().cloned().zip(params.iter().copied()).collect();
+                        }
+                        let before = self.diags.len();
+                        self.fn_body(key.clone(), f);
+                        self.type_params.clear();
+                        if generic.is_some() && self.diags.len() > before {
+                            self.failed_generics.insert(key);
+                        }
                     }
                 }
                 Item::Depart { body, .. } => {
@@ -1912,6 +1967,10 @@ impl Checker {
                 );
             }
             self.check_visible(&sig, ty, method, method_span);
+            if let Some(g) = self.generics.get(&key).cloned() {
+                let init = vec![None; g.params.len()];
+                return self.generic_call(e, &key, method, &g, &sig, args, expected, e.span, init);
+            }
             self.check_args(args, &sig.params, &format!("`{ty}.{method}`"), e.span);
             self.info.resolved.insert(e.id, Resolved::Fn(key));
             return sig.ret;
@@ -1952,7 +2011,11 @@ impl Checker {
             self.skip_args(args);
             return Ty::Error;
         }
-        let key = self.method_key(rt, method);
+        // Methods of `Pair<i32>` are those of the generic `Pair`, with `T` known.
+        let (key, known) = match self.instance_of(rt) {
+            Some((template, args)) => (self.method_key(template, method), args),
+            None => (self.method_key(rt, method), Vec::new()),
+        };
         let Some(sig) = self.info.fns.get(&key).cloned() else {
             self.err(
                 Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span).label("not found"),
@@ -2003,6 +2066,13 @@ impl Checker {
             }
         }
         self.check_visible(&sig, rt, method, method_span);
+        if let Some(g) = self.generics.get(&key).cloned() {
+            let mut init = vec![None; g.params.len()];
+            for (slot, t) in init.iter_mut().zip(known) {
+                *slot = Some(t);
+            }
+            return self.generic_call(e, &key, method, &g, &sig, args, expected, e.span, init);
+        }
         self.check_args(args, &sig.params, &format!("method `{method}`"), e.span);
         self.info.resolved.insert(e.id, Resolved::Method(key, recv));
         sig.ret
@@ -2101,7 +2171,8 @@ impl Checker {
             }
         }
         if let Some(g) = self.generics.get(&target).cloned() {
-            return self.generic_call(call, &target, callee, &g, &sig, args, expected, span);
+            let init = vec![None; g.params.len()];
+            return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
         }
         self.check_args(args, &sig.params, &format!("`{callee}`"), span);
         self.info.resolved.insert(call.id, Resolved::Fn(target));
@@ -2363,6 +2434,7 @@ impl Checker {
         args: &[Expr],
         expected: Option<Ty>,
         span: Span,
+        init: Vec<Option<Ty>>,
     ) -> Ty {
         if sig.params.len() != args.len() {
             self.err(
@@ -2374,7 +2446,7 @@ impl Checker {
                 .label("wrong number of arguments"),
             );
         }
-        let mut map = vec![None; g.params.len()];
+        let mut map = init;
         // The expected result type informs inference first, so literal
         // arguments adopt it (`let x: u8 = pick(true, 1, 2)`).
         if let Some(e) = expected {
@@ -2423,12 +2495,17 @@ impl Checker {
             }
             let params =
                 sig.params.iter().map(|&p| self.subst(p, &g.params, &map, span).unwrap_or(Ty::Error)).collect();
-            self.info.fns.insert(key.clone(), FnSig { public: sig.public, receiver: None, params, ret });
+            let receiver = sig.receiver.map(|(r, t)| (r, self.subst(t, &g.params, &map, span).unwrap_or(Ty::Error)));
+            self.info.fns.insert(key.clone(), FnSig { public: sig.public, receiver, params, ret });
             self.instance_count += 1;
             let symbol = format!("train_{}__{}__g{}", g.module, g.decl.name, self.instance_count);
             self.pending.push(Pending { generic: target.to_string(), key: key.clone(), symbol, args: tys });
         }
-        self.info.resolved.insert(call.id, Resolved::Fn(key));
+        let resolved = match sig.receiver {
+            Some((r, _)) => Resolved::Method(key, r),
+            None => Resolved::Fn(key),
+        };
+        self.info.resolved.insert(call.id, resolved);
         ret
     }
 

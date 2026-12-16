@@ -56,7 +56,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Explicit, checked `as` conversions
 - [x] Generic functions (monomorphised)
 - [x] Generic structs and enums
-- [ ] `impl` blocks on generic types, generic methods
+- [x] `impl` blocks on generic types, generic methods
 - [ ] Traits and trait bounds
 
 ## Phase 3 — Native compilation

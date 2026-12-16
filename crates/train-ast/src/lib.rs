@@ -133,6 +133,8 @@ pub struct VariantDecl {
 /// `impl Type { fn ... }`
 #[derive(Clone, Debug)]
 pub struct ImplBlock {
+    /// `impl<T> Name<T>`: the block's type parameters.
+    pub generics: Vec<(String, Span)>,
     pub ty: TypeExpr,
     pub methods: Vec<FnDecl>,
     pub span: Span,

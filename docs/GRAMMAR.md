@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.9)
+# Train Grammar (v0.1.10)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -12,7 +12,7 @@ struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ 
 field       = [ "pub" ] IDENT ":" type ;
 enum_decl   = [ "pub" ] "enum" IDENT [ generics ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" [ type { "," type } [ "," ] ] ")" ] ;
-impl_block  = "impl" type "{" { [ "pub" ] fn_decl } "}" ;
+impl_block  = "impl" [ generics ] type "{" { [ "pub" ] fn_decl } "}" ;
 carriage    = "carriage" IDENT { "." IDENT } ";" ;            (* first item of a .carriage file *)
 board       = "board" IDENT { "." IDENT } ";" ;   (* engine.boiler -> engine/boiler.carriage *)
 depart      = "depart" block ;

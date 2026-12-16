@@ -63,8 +63,9 @@ fn user_fns<'a>(modules: &'a [AstModule], info: &'a TypeInfo) -> Vec<(String, St
                 Item::Fn(f) if f.generics.is_empty() => {
                     out.push((qualified(&m.name, &f.name), format!("train_{}__{}", m.name, f.name), f))
                 }
-                Item::Impl(b) => {
-                    for f in &b.methods {
+                // Generic types and methods are compiled through their instances.
+                Item::Impl(b) if b.generics.is_empty() => {
+                    for f in b.methods.iter().filter(|f| f.generics.is_empty()) {
                         out.push((
                             qualified(&m.name, &format!("{}.{}", b.ty.name, f.name)),
                             format!("train_{}__{}__{}", m.name, b.ty.name, f.name),

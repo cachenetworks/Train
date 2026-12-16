@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.9. This document describes what is
+**Status:** draft, tracking compiler v0.1.10. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -155,8 +155,13 @@ nest (`Option<Option<u8>>`), appear in arrays, and be the parameters and
 results of generic functions (`fn get<T>(o: Option<T>, d: T) -> T`). Patterns
 may name the generic type without arguments: `Option.Some(x)`.
 
-`impl` blocks on generic types are not supported yet (`T0013`). Train has no
-built-in `Option`; programs declare it themselves for now.
+Methods are added to a generic type with `impl<T> Name<T> { ... }`, naming the
+type's parameters once each, in order. Specialised blocks such as
+`impl Name<i32>` are not supported yet (`T0013`). Inside the block, `self` has
+type `Name<T>`. Calling a method on a `Name<u8>` value instantiates it with
+`T = u8`, and associated functions (`Name.new(x)`) infer `T` from their
+arguments or the expected type. Train has no built-in `Option`; programs
+declare it themselves for now.
 
 ### 3.3 Type paths and visibility
 
@@ -255,8 +260,9 @@ used anywhere a type can, including inside array types (`[T; 3]`).
   fully typed copy of the function (monomorphisation). A program may create at
   most 1000 copies (`T0071`), which stops generic functions that call
   themselves with ever larger types.
-- Methods cannot have type parameters yet (`T0013`). Generic structs and
-  enums are described in §3.2a.
+- Methods may have their own type parameters (`fn tag<T>(&self, v: T)`),
+  inferred at each call like a function's. Generic structs and enums, and
+  `impl` blocks on them, are described in §3.2a.
 
 ### 5.1 Methods and associated functions
 

@@ -3,6 +3,13 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.10] "Junction, part 2" — 2026-12-16
+
+### Added
+- `impl<T> Name<T>` blocks: methods and associated functions on generic types,
+  instantiated per concrete type.
+- Generic methods with their own type parameters, on any type.
+
 ## [0.1.9] "Junction" — 2026-12-16
 
 ### Added

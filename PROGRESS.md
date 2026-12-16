@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 0.1.9 "Junction" (2026-12-16)
+**Current version:** 0.1.10 "Junction, part 2" (2026-12-16)
 
 ## Works today
 
@@ -22,6 +22,7 @@
 - Nested variant patterns and `pub` struct fields.
 - The `char` type with UTF-8 output.
 - Nested module paths (`board engine.boiler;`).
+- `impl<T>` blocks on generic types and generic methods.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
@@ -38,6 +39,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 15 run-pass
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 16 run-pass
 (three multi-module), 9 run-fail and 36 compile-fail programs. The run tests are built in both the
 debug and release profiles.
