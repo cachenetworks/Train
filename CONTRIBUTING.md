@@ -7,6 +7,11 @@
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
 
+Property-based tests (proptest) live in `crates/*/tests/props.rs`. They use a
+fixed number of cases; the end-to-end property links one executable per case,
+so keep its case count small. A failing case prints a minimal counterexample:
+turn it into an ordinary regression test before fixing the bug.
+
 ## Adding a language test
 
 - `tests/run-pass/NAME.train` plus `NAME.out`: the program must print exactly `NAME.out`.

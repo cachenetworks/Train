@@ -18,3 +18,4 @@ train-codegen.workspace = true
 cc.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true

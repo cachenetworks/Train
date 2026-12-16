@@ -9,3 +9,6 @@ license.workspace = true
 train-diagnostics.workspace = true
 train-lexer.workspace = true
 train-ast.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

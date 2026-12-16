@@ -48,3 +48,11 @@ debug and release profiles.
 A cargo-fuzz harness lives in `fuzz/` (targets `lex`, `parse`, `check`). It
 type-checks on stable Rust, but it has **not been run yet**: the development
 machine has no nightly toolchain or `cargo-fuzz`. No fuzzing results exist.
+
+Property-based tests (proptest) in `crates/train-lexer/tests/props.rs`,
+`crates/train-parser/tests/props.rs` and `crates/locomotive/tests/props.rs`:
+the lexer and parser never panic on arbitrary input, lexer spans are sane,
+valid token streams round-trip, well-formed integer expressions parse cleanly,
+and random `i64` arithmetic (`+ - * / %`, unary `-`) compiled and run agrees
+with Rust's checked arithmetic, panicking with exit code 101 on overflow or
+division by zero. No compiler bugs were found by these properties so far.

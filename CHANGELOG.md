@@ -8,6 +8,8 @@ minor versions may contain breaking changes.
 ### Added
 - `fuzz/` cargo-fuzz harness with `lex`, `parse` and `check` targets and a
   small seed corpus. Not yet run on CI or locally (needs nightly Rust).
+- Property-based tests (proptest) for the lexer, the parser and end-to-end
+  `i64` arithmetic against Rust's checked arithmetic.
 
 ## [0.1.12] "Interlocking, part 2" — 2026-12-16
 
