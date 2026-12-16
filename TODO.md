@@ -85,8 +85,8 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [ ] Memory-safety audit
 
 ## Phase 5 — Advanced language
-- [ ] Generics
-- [ ] Traits
+- [x] Generics (functions, types, methods; monomorphised)
+- [x] Traits (signatures, impls, bounds; see Phase 2 for follow-ups)
 - [ ] Closures
 - [ ] Iterators
 - [ ] `Result` and `?` propagation
