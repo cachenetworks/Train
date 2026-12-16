@@ -130,12 +130,31 @@ pub struct ImplBlock {
     pub span: Span,
 }
 
-/// A written type: `name` or `module.name`.
+/// A written type: `name`, `module.name` or `[T; N]`.
 #[derive(Clone, Debug)]
 pub struct TypeExpr {
     pub module: Option<(String, Span)>,
+    /// Empty for an array type.
     pub name: String,
+    /// `[elem; len]` when this is an array type.
+    pub array: Option<Box<ArrayTypeExpr>>,
     pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArrayTypeExpr {
+    pub elem: TypeExpr,
+    pub len: u128,
+    pub len_span: Span,
+}
+
+/// What a `for` loop iterates over.
+#[derive(Clone, Debug)]
+pub enum ForIter {
+    /// `start..end` or `start..=end`
+    Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
+    /// The elements of an array value.
+    Array(Box<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -317,6 +336,27 @@ pub enum ExprKind {
     Loop {
         body: Block,
     },
+    /// `for name in iter { body }`. `name` is `None` for `_`. The loop
+    /// variable is bound under this expression's id.
+    For {
+        name: Option<String>,
+        name_span: Span,
+        iter: ForIter,
+        body: Block,
+    },
+    /// `[a, b, c]`
+    ArrayLit(Vec<Expr>),
+    /// `[value; count]`
+    ArrayRepeat {
+        value: Box<Expr>,
+        count: u128,
+        count_span: Span,
+    },
+    /// `base[index]`
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
     Break,
     Continue,
     Return(Option<Box<Expr>>),
@@ -333,6 +373,7 @@ impl Expr {
             ExprKind::If { .. }
                 | ExprKind::While { .. }
                 | ExprKind::Loop { .. }
+                | ExprKind::For { .. }
                 | ExprKind::Block(_)
                 | ExprKind::Match { .. }
         )

@@ -65,3 +65,18 @@ ABI-compatible layouts.
 `match` example uses `signal` as a parameter name. They are now identifiers,
 recognised as keywords only in the syntactic positions their features will
 use. `track` stays reserved because it begins a statement block like `depart`.
+
+## D-012: Arrays are values; array-holding locals live in stack slots (2026-12-16)
+`[T; N]` follows D-009: arrays are copied on assignment, when passed and when
+iterated. In codegen they flatten like structs (`N` copies of `T`'s leaves),
+so passing and returning them reuses the existing machinery. Run-time indexing
+needs addressable storage, so a local whose type contains an array (directly or
+through struct fields) is kept in an explicit stack slot with one 8-byte cell
+per leaf. Every index is extended to 64 bits and compared, unsigned, against
+the length before the address is formed, so negative indices fail too. Indexing
+a temporary first spills it to a fresh slot. Other locals remain SSA
+variables. To bound generated code, a single value may hold at most 4096
+leaves (`T0065`). Heap-backed collections will lift this limit.
+Alternatives rejected: a compare-and-select chain over all elements, which
+costs O(N) per access, and keeping every aggregate in memory, which gives up
+register allocation for the common struct and enum case.

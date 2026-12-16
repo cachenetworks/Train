@@ -1,0 +1,10 @@
+// error: T0067 T0066 T0066 T0068
+depart {
+    let a = [1, 2, 3];
+    say(a[3]);
+    let n = 5;
+    say(n[0]);
+    for x in n {
+    }
+    let e = [];
+}

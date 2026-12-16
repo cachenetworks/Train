@@ -1,4 +1,0 @@
-// error: T0013
-depart {
-    for x in 1 {}
-}

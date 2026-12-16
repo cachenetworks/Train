@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.2. This document describes what is
+**Status:** draft, tracking compiler v0.1.3. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -52,10 +52,10 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 
 ### 2.1 Reserved keywords
 
-Implemented: `fn let mut if else while loop break continue return true false
-depart carriage board pub struct enum impl match`.
+Implemented: `fn let mut if else while loop for in break continue return true
+false depart carriage board pub struct enum impl match`.
 
-Reserved for future use (using them gives `T0013`): `for in as unsafe async await track`.
+Reserved for future use (using them gives `T0013`): `as unsafe async await track`.
 
 **Contextual keywords:** `signal emit listen station couple halt` are ordinary
 identifiers today (`fn respond(signal: Signal)` is valid). They will be
@@ -77,9 +77,10 @@ prelude (§7), and user code may not redefine them (`T0025`).
 | `!` | never: expressions that do not complete (`return`, `break`, `continue`, a `loop` with no `break`) | — |
 | `struct` types | named records (§3.1) | sum of fields |
 | `enum` types | tagged unions (§3.2) | tag + largest payload |
+| `[T; N]` | fixed-size arrays (§3.4) | `N` × size of `T` |
 
-`!` coerces to every type. All current types, including structs and enums,
-have **value semantics**: assigning or passing a value copies it. The ownership
+`!` coerces to every type. All current types, including structs, enums and
+arrays, have **value semantics**: assigning or passing a value copies it. The ownership
 rules (§9) do not yet restrict any program.
 
 ### 3.1 Structs
@@ -120,13 +121,42 @@ Types live in their module's namespace. Another module's type is named
 requires `board module;` and `pub struct` / `pub enum` (`T0033`). A local
 variable shadows a type of the same name in expressions.
 
+### 3.4 Arrays
+
+```train
+let primes: [u32; 4] = [2, 3, 5, 7];
+let mut grid: [[u32; 3]; 3] = [[0; 3]; 3];   // [value; count] repeats a value
+grid[1][2] = primes[3];
+for p in primes { say(p); }
+for i in 0..grid.len() { grid[i][0] = 1; }
+```
+
+`[T; N]` holds exactly `N` values of type `T`. `N` is an integer literal. An
+array literal `[a, b, c]` takes its element type from the expected type when
+there is one (`let a: [u8; 3] = [1, 2, 3]`), otherwise from its first element.
+`[]` needs an expected type (`T0068`). `[value; N]` evaluates `value` once and
+copies it `N` times.
+
+- **Indexing:** `a[i]` accepts an index of any integer type. An index outside
+  `0..N` (including a negative one) **panics** with `index out of bounds: the
+  length is N`. A literal index that is out of bounds is a compile-time error
+  (`T0067`). Indexing a non-array is `T0066`.
+- **Element assignment:** `a[i] = v`, `a[i] += v` and `s.items[i].x = v` need
+  the root variable to be mutable (`T0022`). `&mut self` methods may be called
+  on an element (`trains[i].accelerate(5)`).
+- **Length:** `a.len()` returns the length as a `u64` constant.
+- **Size limit:** a single value may hold at most 4096 scalar values (for
+  example `[u64; 4096]`, or `[Point; 2048]` for a two-field `Point`). Larger
+  types are `T0065`.
+
+Arrays cannot be compared with `==` or displayed with `say` yet.
+
 **No implicit conversions.** Values of different integer types cannot be mixed
 (`T0021`, `T0028`). *Proposed:* explicit `as` conversions and checked
 conversion functions.
 
 *Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
-arrays, slices, tuples, structs, enums, references, generics, traits, closures,
-`Option`, `Result`.
+slices, tuples, references, generics, traits, closures, `Option`, `Result`.
 
 ## 4. Variables
 
@@ -173,11 +203,11 @@ cannot target built-in types. Inside it:
   `value.name(...)`. `self` is an immutable local inside `self` and `&self`
   methods, and a mutable one inside `&mut self` methods.
 - A `&mut self` method may only be called on a mutable place: a `let mut`
-  variable, a field path rooted at one, or `self` inside another `&mut self`
-  method. Calling it on an immutable variable is `T0022`, and on a temporary
+  variable, a field or element path rooted at one (`yard.trains[2]`), or
+  `self` inside another `&mut self` method. Calling it on an immutable variable is `T0022`, and on a temporary
   is `T0063`.
 
-**Semantics (v0.1.2):** the receiver is passed by value. A `&mut self` method
+**Semantics (v0.1.3):** the receiver is passed by value. A `&mut self` method
 returns its final `self`, and the caller writes it back into the place it was
 called on. Train has no references yet, so no other alias of the receiver can
 exist, and this copy-in/copy-out is indistinguishable from a borrow. Once
@@ -199,9 +229,10 @@ modules.
 | 3 | `==` `!=` `<` `<=` `>` `>=` | none (chaining is `T0010`) | same integer type. `==` and `!=` also accept `bool` |
 | 2 | `&&` | left, short-circuit | `bool` |
 | 1 | `\|\|` | left, short-circuit | `bool` |
-| 0 | `=` `+=` `-=` `*=` `/=` `%=` | right | target must be a mutable variable |
+| 0 | `=` `+=` `-=` `*=` `/=` `%=` | right | target must be a mutable variable, or a field or element of one |
 
-Assignment expressions have type `()`.
+Assignment expressions have type `()`. The right-hand side is evaluated before
+any index expressions in the target.
 
 ### 6.2 Integer arithmetic semantics
 
@@ -232,6 +263,15 @@ argument of `say` (`T0031`), because there is no owned string type yet.
   `bool`. There is no truthiness.
 - `while c { }` has type `()`.
 - `loop { }` has type `!` unless its body contains `break`, in which case it is `()`.
+- `for name in start..end { }` runs `name` from `start` up to but excluding
+  `end`. `start..=end` includes `end`, and stops there without computing
+  `end + 1`, so `0..=255` over `u8` cannot overflow. Both bounds must have the
+  same integer type (`T0028`), defaulting to `i64`. They are evaluated once,
+  before the first iteration. An empty range runs zero times.
+- `for name in array { }` iterates over a copy of the array's elements, in
+  order. Iterating anything else is `T0066`.
+- The `for` variable is immutable and scoped to the body. `_` discards it. A
+  `for` loop has type `()`.
 - `break` and `continue` apply to the innermost loop. Outside a loop they are `T0029`.
 
 ### 6.5 `match`
@@ -282,13 +322,15 @@ process with exit status **101**. Panics do not unwind and run no cleanup.
 exclusive `&mut T` borrows, inferred lifetimes, and deterministic destruction.
 
 **Current guarantee:** all values are fixed-size scalars, pointers to
-immutable static data, or structs and enums built from those, all with value
-semantics. There are no references, heap allocations or unsafe operations in
-the language, and the compiler keeps aggregates in registers and SSA values,
-never in addressable memory. So a type-correct v0.1.2 program cannot perform an
-out-of-bounds, dangling or aliased memory access. This argument rests on the
-small language surface. It is not the output of a verified borrow checker, and
-it will no longer hold once references are added.
+immutable static data, or structs, enums and arrays built from those, all with
+value semantics. There are no references, heap allocations or unsafe
+operations in the language. The only memory the compiler addresses is the
+stack slot of a local that contains an array, and every run-time index into it
+is checked against the array's length before the address is computed. So a
+type-correct v0.1.3 program cannot perform an out-of-bounds, dangling or
+aliased memory access. This argument rests on the small language surface. It
+is not the output of a verified borrow checker, and it will no longer hold once
+references are added.
 
 ## 10. Implementation-defined behaviour
 

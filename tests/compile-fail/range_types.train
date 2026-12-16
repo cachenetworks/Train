@@ -1,0 +1,8 @@
+// error: T0028 T0021
+depart {
+    let a: i32 = 0;
+    let b: u8 = 3;
+    for i in a..b {
+    }
+    let c = [1, true];
+}

@@ -127,6 +127,10 @@ pub enum TokenKind {
     Colon,
     ColonColon,
     Dot,
+    /// `..` (exclusive range)
+    DotDot,
+    /// `..=` (inclusive range)
+    DotDotEq,
     Arrow,
     FatArrow,
     Plus,
@@ -179,6 +183,8 @@ impl TokenKind {
             TokenKind::Colon => ":",
             TokenKind::ColonColon => "::",
             TokenKind::Dot => ".",
+            TokenKind::DotDot => "..",
+            TokenKind::DotDotEq => "..=",
             TokenKind::Arrow => "->",
             TokenKind::FatArrow => "=>",
             TokenKind::Plus => "+",
@@ -372,6 +378,8 @@ impl Lexer<'_> {
         let start = self.pos;
         let two = (self.peek(0), self.peek(1));
         let (kind, len) = match two {
+            (b'.', b'.') if self.peek(2) == b'=' => (DotDotEq, 3),
+            (b'.', b'.') => (DotDot, 2),
             (b':', b':') => (ColonColon, 2),
             (b'-', b'>') => (Arrow, 2),
             (b'=', b'>') => (FatArrow, 2),

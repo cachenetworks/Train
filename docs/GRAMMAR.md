@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.2)
+# Train Grammar (v0.1.3)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -20,12 +20,13 @@ fn_decl     = [ "pub" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params      = ( receiver [ "," param { "," param } ] | param { "," param } ) [ "," ] ;
 receiver    = "self" | "&" "self" | "&" "mut" "self" ;
 param       = [ "mut" ] IDENT ":" type ;
-type        = IDENT [ "." IDENT ] ;           (* builtin, Type, or module.Type *)
+type        = IDENT [ "." IDENT ]             (* builtin, Type, or module.Type *)
+            | "[" type ";" INT "]" ;          (* array *)
 
 block       = "{" { stmt } [ expr ] "}" ;
 stmt        = let_stmt
             | expr ";"
-            | block_like ;                    (* if / while / loop / block: ";" optional *)
+            | block_like ;                    (* if / while / loop / for / match / block: ";" optional *)
 let_stmt    = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";" ;
 
 expr        = assignment ;
@@ -38,10 +39,12 @@ cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 additive    = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" ) unary | postfix ;
-postfix     = primary { "." IDENT [ args ] } ;    (* fields, methods, module and type paths *)
+postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
 primary     = INT | STRING | "true" | "false"
             | IDENT [ args ]
             | struct_lit
+            | "[" [ expr { "," expr } [ "," ] ] "]"
+            | "[" expr ";" INT "]"
             | "(" expr ")"
             | block_like
             | "break" | "continue"
@@ -55,14 +58,16 @@ block_like  = block
             | "if" expr block [ "else" ( block | if_expr ) ]
             | "while" expr block
             | "loop" block
+            | "for" IDENT "in" for_iter block      (* IDENT may be "_" *)
             | match_expr ;
+for_iter    = expr [ ( ".." | "..=" ) expr ] ;     (* a range, or an array *)
 ```
 
 Inside a `STRING`, each `{ ... }` hole contains a single `expr` (with no string
 literals in this version).
 
-**Struct literal restriction:** in the condition of `if`/`while` and the
-scrutinee of `match`, `Name {` is not parsed as a struct literal (the `{`
+**Struct literal restriction:** in the condition of `if`/`while`, the
+iterator of `for` and the scrutinee of `match`, `Name {` is not parsed as a struct literal (the `{`
 starts the body). Parenthesise to use one there: `if (P { a: 1 }).a == 1 { }`.
 Elsewhere, `Name {` starts a struct literal only when followed by `}` or `field:`.
 

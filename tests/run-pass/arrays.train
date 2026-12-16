@@ -1,0 +1,103 @@
+// Fixed-size arrays, indexing, ranges and `for` loops.
+
+struct Wagon {
+    id: u32,
+    load: u64,
+}
+
+struct Consist {
+    wagons: [Wagon; 3],
+    count: u8,
+}
+
+impl Consist {
+    fn total(&self) -> u64 {
+        let mut sum: u64 = 0;
+        for w in self.wagons {
+            sum += w.load;
+        }
+        sum
+    }
+
+    fn add_load(&mut self, i: u64, extra: u64) {
+        self.wagons[i].load += extra;
+    }
+}
+
+fn sum(values: [i32; 5]) -> i32 {
+    let mut total: i32 = 0;
+    for v in values {
+        total += v;
+    }
+    total
+}
+
+fn doubled(values: [i32; 5]) -> [i32; 5] {
+    let mut out = values;
+    for i in 0..out.len() {
+        out[i] *= 2;
+    }
+    out
+}
+
+fn next(counter: [u8; 1]) -> u8 {
+    counter[0] + 1
+}
+
+depart {
+    let primes: [i32; 5] = [2, 3, 5, 7, 11];
+    say("len = {primes.len()}");
+    say("first = {primes[0]}, last = {primes[4]}");
+    say("sum = {sum(primes)}");
+
+    // Arrays are values: `doubled` works on a copy.
+    let d = doubled(primes);
+    say("doubled[2] = {d[2]}, primes[2] = {primes[2]}");
+
+    let mut zeros = [0; 4];
+    zeros[1] = 9;
+    zeros[3] += 4;
+    for z in zeros {
+        say(z);
+    }
+
+    // Inclusive ranges reach the last value without overflowing.
+    let mut count: u32 = 0;
+    let top: u8 = 255;
+    for _ in 0..=top {
+        count += 1;
+    }
+    say("u8 values: {count}");
+
+    // Signed ranges, `break` and `continue`.
+    for i in -3..3 {
+        if i == -2 {
+            continue;
+        }
+        if i == 2 {
+            break;
+        }
+        say(i);
+    }
+
+    // Arrays of structs, nested element paths and `&mut self` writeback.
+    let mut train = Consist {
+        wagons: [Wagon { id: 1, load: 10 }, Wagon { id: 2, load: 20 }, Wagon { id: 3, load: 30 }],
+        count: 3,
+    };
+    train.wagons[1].load = 25;
+    train.add_load(2, 5);
+    say("total = {train.total()}, wagons = {train.count}, id = {train.wagons[2].id}");
+
+    // Two-dimensional arrays with run-time indices.
+    let mut grid: [[i64; 3]; 3] = [[0; 3]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            grid[r][c] = r * 3 + c;
+        }
+    }
+    say("grid[2][1] = {grid[2][1]}");
+
+    // Indexing a temporary value.
+    say("temp = {[10, 20, 30][1]}, next = {next([41])}");
+}

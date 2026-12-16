@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 4
+depart {
+    let mut a = [0; 4];
+    let i: i32 = -1;
+    a[i] = 5;
+}

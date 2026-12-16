@@ -39,6 +39,10 @@ codes are never reused.
 | T0062 | checker | `impl` on a built-in type or a type from another carriage |
 | T0063 | checker | `&mut self` method called on a temporary |
 | T0064 | checker | `self` parameter outside an `impl` block |
+| T0065 | checker | Array or type holds more than 4096 scalar values |
+| T0066 | checker | Indexing or iterating over a value that is not an array (or range) |
+| T0067 | checker | Literal array index out of bounds |
+| T0068 | checker | Element type of an empty array literal cannot be inferred |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

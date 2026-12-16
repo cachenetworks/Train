@@ -58,7 +58,6 @@ type PResult<T> = Result<T, Bail>;
 /// implemented. Using them produces T0013 rather than a confusing parse error.
 fn unimplemented_feature(k: Kw) -> Option<&'static str> {
     Some(match k {
-        Kw::For => "`for` loops",
         Kw::Track => "structured concurrency (`track`)",
         Kw::Async | Kw::Await => "async and await",
         Kw::Unsafe => "unsafe blocks",
@@ -403,13 +402,41 @@ impl Parser<'_> {
             );
             return Err(Bail);
         }
+        if self.at(&T::LBracket) {
+            let start = self.bump().span;
+            let elem = self.type_expr()?;
+            self.expect(&T::Semi, "between the element type and the length")?;
+            let (len, len_span) = self.array_len("for the array length")?;
+            let end = self.expect(&T::RBracket, "to close the array type")?;
+            return Ok(TypeExpr {
+                module: None,
+                name: String::new(),
+                array: Some(Box::new(ArrayTypeExpr { elem, len, len_span })),
+                span: start.to(end),
+            });
+        }
         let (first, span) = self.ident("for a type")?;
         if self.at(&T::Dot) && matches!(self.peek_at(1), T::Ident(_)) {
             self.bump();
             let (name, nspan) = self.ident("after `.`")?;
-            return Ok(TypeExpr { module: Some((first, span)), name, span: span.to(nspan) });
+            return Ok(TypeExpr { module: Some((first, span)), name, array: None, span: span.to(nspan) });
         }
-        Ok(TypeExpr { module: None, name: first, span })
+        Ok(TypeExpr { module: None, name: first, array: None, span })
+    }
+
+    /// An array length: an integer literal.
+    fn array_len(&mut self, context: &str) -> PResult<(u128, Span)> {
+        if let T::Int(v) = *self.peek() {
+            return Ok((v, self.bump().span));
+        }
+        let found = self.peek().describe();
+        let span = self.span();
+        self.diags.push(
+            Diagnostic::error("T0010", format!("expected an integer literal {context}, found {found}"), span)
+                .label("array lengths must be integer literals")
+                .note("constant expressions are not supported yet"),
+        );
+        Err(Bail)
     }
 
     // ---- blocks and statements -----------------------------------------
@@ -451,9 +478,22 @@ impl Parser<'_> {
     }
 
     fn recover_stmt(&mut self) {
+        // `;` inside brackets or parentheses (`[u8; 4]`) does not end the statement.
+        let mut nesting = 0u32;
         loop {
             match self.peek() {
                 T::Eof | T::RBrace => return,
+                T::LBracket | T::LParen => {
+                    nesting += 1;
+                    self.bump();
+                }
+                T::RBracket | T::RParen => {
+                    nesting = nesting.saturating_sub(1);
+                    self.bump();
+                }
+                T::Semi if nesting > 0 => {
+                    self.bump();
+                }
                 T::Semi => {
                     self.bump();
                     return;
@@ -612,10 +652,24 @@ impl Parser<'_> {
                 || matches!(self.peek_at(1), T::Ident(_)) && matches!(self.peek_at(2), T::Colon))
     }
 
-    /// Field accesses and method calls: `a.b`, `a.b(...)`, chained.
+    /// Field accesses, method calls and indexing: `a.b`, `a.b(...)`, `a[i]`, chained.
     fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
-        while self.at(&T::Dot) {
+        loop {
+            if self.at(&T::LBracket) {
+                self.bump();
+                let saved = std::mem::replace(&mut self.no_struct, false);
+                let index = self.expr();
+                self.no_struct = saved;
+                let index = index?;
+                let end = self.expect(&T::RBracket, "to close the index")?;
+                let span = e.span.to(end);
+                e = self.new_expr(ExprKind::Index { base: Box::new(e), index: Box::new(index) }, span);
+                continue;
+            }
+            if !self.at(&T::Dot) {
+                break;
+            }
             self.bump();
             let (name, name_span) = self.ident("after `.`")?;
             if self.at(&T::LParen) {
@@ -758,6 +812,8 @@ impl Parser<'_> {
                 let s = span.to(body.span);
                 Ok(self.new_expr(ExprKind::Loop { body }, s))
             }
+            T::Keyword(Kw::For) => self.for_expr(),
+            T::LBracket => self.array_expr(),
             T::Keyword(Kw::Break) => {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Break, span))
@@ -782,6 +838,50 @@ impl Parser<'_> {
                 Err(Bail)
             }
         }
+    }
+
+    fn for_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let (name, name_span) = self.ident("after `for`")?;
+        let name = if name == "_" { None } else { Some(name) };
+        self.expect(&T::Keyword(Kw::In), "after the loop variable")?;
+        let first = self.cond_expr()?;
+        let iter = if self.at(&T::DotDot) || self.at(&T::DotDotEq) {
+            let inclusive = self.bump().kind == T::DotDotEq;
+            let end = self.cond_expr()?;
+            ForIter::Range { start: Box::new(first), end: Box::new(end), inclusive }
+        } else {
+            ForIter::Array(Box::new(first))
+        };
+        let body = self.block()?;
+        let s = start.to(body.span);
+        Ok(self.new_expr(ExprKind::For { name, name_span, iter, body }, s))
+    }
+
+    /// `[a, b, c]` or `[value; count]`.
+    fn array_expr(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let result = (|| {
+            let mut elems = Vec::new();
+            while !self.at(&T::RBracket) {
+                elems.push(self.expr()?);
+                if elems.len() == 1 && self.eat(&T::Semi) {
+                    let (count, count_span) = self.array_len("for the repeat count")?;
+                    let end = self.expect(&T::RBracket, "to close the array")?;
+                    let value = Box::new(elems.pop().unwrap());
+                    return Ok((ExprKind::ArrayRepeat { value, count, count_span }, end));
+                }
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            let end = self.expect(&T::RBracket, "to close the array")?;
+            Ok((ExprKind::ArrayLit(elems), end))
+        })();
+        self.no_struct = saved;
+        let (kind, end) = result?;
+        Ok(self.new_expr(kind, start.to(end)))
     }
 
     fn match_expr(&mut self) -> PResult<Expr> {

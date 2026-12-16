@@ -3,6 +3,23 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.3] "Building Steam, part 2" — 2026-12-16
+
+### Added
+- Fixed-size arrays `[T; N]`: literals `[a, b]` and `[value; N]`, indexing with
+  run-time bounds checks, element assignment (including `a[i].field` and
+  `&mut self` calls on elements), `len()`, and arrays as struct fields,
+  parameters and return values.
+- `for` loops over ranges (`a..b`, `a..=b`) and arrays, with `break`,
+  `continue` and `_` bindings.
+- Diagnostics T0065–T0068.
+
+### Changed
+- `for` and `in` are now implemented keywords.
+- In assignments, the right-hand side is evaluated before index expressions in
+  the target.
+- Statement error recovery skips over brackets, so `[u8; n]` gives one error.
+
 ## [0.1.2] "Building Steam, part 1" — 2026-12-15
 
 ### Added

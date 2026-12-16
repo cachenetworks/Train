@@ -1,0 +1,10 @@
+// panic: index out of bounds: the length is 3
+fn pick(i: u64) -> i32 {
+    let values: [i32; 3] = [1, 2, 3];
+    values[i]
+}
+
+depart {
+    say(pick(2));
+    say(pick(3));
+}

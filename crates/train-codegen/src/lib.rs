@@ -15,14 +15,20 @@
 //! SSA values ("leaves"). A struct is the concatenation of its fields' leaves.
 //! An enum is an `i32` tag followed by `i64` payload slots, as many as its
 //! largest variant needs; payload leaves are zero-extended into the slots.
-//! Aggregates therefore never live in memory, and functions pass and return
-//! them as multiple values.
+//! An array `[T; N]` is `N` copies of `T`'s leaves. Functions pass and return
+//! aggregates as multiple values.
+//!
+//! A local whose type contains an array (directly or through struct fields)
+//! lives in a stack slot instead of SSA variables, one 8-byte cell per leaf,
+//! so that elements can be selected by a run-time index. Every index is
+//! bounds-checked before the address is formed.
 
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, Type, Value,
+    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData, StackSlotKind,
+    Type, Value,
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
@@ -136,6 +142,10 @@ fn leaves(info: &TypeInfo, ty: Ty) -> Vec<Type> {
             v.extend(std::iter::repeat_n(types::I64, payload_slots(info, i)));
             v
         }
+        Ty::Array(i) => {
+            let (elem, len) = info.arrays[i as usize];
+            leaves(info, elem).repeat(len as usize)
+        }
         _ => scalar_ty(ty).into_iter().collect(),
     }
 }
@@ -155,6 +165,19 @@ fn field_range(info: &TypeInfo, struct_id: u32, index: u32) -> (usize, usize) {
     let offset = fields[..index as usize].iter().map(|f| leaves(info, f.1).len()).sum();
     (offset, leaves(info, fields[index as usize].1).len())
 }
+
+/// A storage location: leaves `offset..offset + count` of a local, shifted by
+/// `dynamic` further leaves computed at run time (array indexing). A dynamic
+/// part only occurs for locals kept in memory.
+struct Place {
+    local: LocalId,
+    offset: usize,
+    dynamic: Option<Value>,
+    count: usize,
+}
+
+/// Bytes per leaf in memory-backed locals.
+const CELL: i64 = 8;
 
 struct Runtime {
     write: FuncId,
@@ -415,14 +438,13 @@ impl Gen<'_> {
                 writeback,
                 is_main: false,
                 calls: HashMap::new(),
+                slots: HashMap::new(),
             };
             let mut args = b.block_params(entry).to_vec().into_iter();
             for local in fg.g.info.param_locals[key].clone() {
-                let vars = fg.vars(&mut b, local);
-                for v in vars {
-                    let a = args.next().unwrap();
-                    b.def_var(v, a);
-                }
+                let n = fg.leaves(fg.info().local_types[local.0 as usize]).len();
+                let vals: Vals = args.by_ref().take(n).collect();
+                fg.write_local(&mut b, local, 0, &vals);
             }
             let v = fg.expr_block(&mut b, &f.body, ret_ty)?;
             fg.emit_return(&mut b, v);
@@ -451,6 +473,7 @@ impl Gen<'_> {
                 writeback: None,
                 is_main: true,
                 calls: HashMap::new(),
+                slots: HashMap::new(),
             };
             fg.block(&mut b, body)?;
             fg.emit_return(&mut b, Vec::new());
@@ -475,6 +498,8 @@ struct FnGen<'g, 'a> {
     /// `main` returns exit status 0 rather than a Train value.
     is_main: bool,
     calls: HashMap<FuncId, FuncRef>,
+    /// Stack slots of memory-backed locals (see the module docs).
+    slots: HashMap<LocalId, StackSlot>,
 }
 
 impl FnGen<'_, '_> {
@@ -496,15 +521,119 @@ impl FnGen<'_, '_> {
         v
     }
 
+    fn local_ty(&self, local: LocalId) -> Ty {
+        self.info().local_types[local.0 as usize]
+    }
+
+    /// Is this local kept in a stack slot rather than SSA variables?
+    fn in_memory(&self, local: LocalId) -> bool {
+        self.info().contains_array(self.local_ty(local))
+    }
+
+    fn slot(&mut self, b: &mut FunctionBuilder, local: LocalId) -> StackSlot {
+        if let Some(&s) = self.slots.get(&local) {
+            return s;
+        }
+        let n = self.leaves(self.local_ty(local)).len();
+        let s = Self::new_slot(b, n);
+        self.slots.insert(local, s);
+        s
+    }
+
+    fn new_slot(b: &mut FunctionBuilder, leaves: usize) -> StackSlot {
+        let size = (leaves.max(1) as u32) * CELL as u32;
+        b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3))
+    }
+
+    /// Address of leaf `offset` (+ `dynamic` leaves) in a stack slot.
+    fn cell_addr(b: &mut FunctionBuilder, slot: StackSlot, offset: usize, dynamic: Option<Value>) -> Value {
+        let base = b.ins().stack_addr(types::I64, slot, 0);
+        let base = match dynamic {
+            Some(d) => {
+                let bytes = b.ins().imul_imm_s(d, CELL);
+                b.ins().iadd(base, bytes)
+            }
+            None => base,
+        };
+        b.ins().iadd_imm_s(base, offset as i64 * CELL)
+    }
+
+    fn load_cells(b: &mut FunctionBuilder, addr: Value, tys: &[Type]) -> Vals {
+        tys.iter()
+            .enumerate()
+            .map(|(i, &t)| b.ins().load(t, MemFlagsData::trusted(), addr, i as i32 * CELL as i32))
+            .collect()
+    }
+
+    fn store_cells(b: &mut FunctionBuilder, addr: Value, vals: &[Value]) {
+        for (i, &v) in vals.iter().enumerate() {
+            b.ins().store(MemFlagsData::trusted(), v, addr, i as i32 * CELL as i32);
+        }
+    }
+
+    fn read_place(&mut self, b: &mut FunctionBuilder, p: &Place) -> Vals {
+        let tys = self.leaves(self.local_ty(p.local))[p.offset..p.offset + p.count].to_vec();
+        if self.in_memory(p.local) {
+            // The dynamic part only selects among equal-typed array elements,
+            // so the leaf types at the static offset are the right ones.
+            let slot = self.slot(b, p.local);
+            let addr = Self::cell_addr(b, slot, p.offset, p.dynamic);
+            Self::load_cells(b, addr, &tys)
+        } else {
+            let vars = self.vars(b, p.local);
+            vars[p.offset..p.offset + p.count].iter().map(|&v| b.use_var(v)).collect()
+        }
+    }
+
+    fn write_place(&mut self, b: &mut FunctionBuilder, p: &Place, vals: &[Value]) {
+        if self.in_memory(p.local) {
+            let slot = self.slot(b, p.local);
+            let addr = Self::cell_addr(b, slot, p.offset, p.dynamic);
+            Self::store_cells(b, addr, vals);
+        } else {
+            let vars = self.vars(b, p.local);
+            for (v, &x) in vars[p.offset..].iter().zip(vals) {
+                b.def_var(*v, x);
+            }
+        }
+    }
+
+    fn whole(&self, local: LocalId) -> Place {
+        Place { local, offset: 0, dynamic: None, count: self.leaves(self.local_ty(local)).len() }
+    }
+
     fn read_local(&mut self, b: &mut FunctionBuilder, local: LocalId) -> Vals {
-        self.vars(b, local).into_iter().map(|v| b.use_var(v)).collect()
+        let p = self.whole(local);
+        self.read_place(b, &p)
     }
 
     fn write_local(&mut self, b: &mut FunctionBuilder, local: LocalId, offset: usize, vals: &[Value]) {
-        let vars = self.vars(b, local);
-        for (v, &x) in vars[offset..].iter().zip(vals) {
-            b.def_var(*v, x);
-        }
+        let p = Place { local, offset, dynamic: None, count: vals.len() };
+        self.write_place(b, &p, vals);
+    }
+
+    /// Evaluate an array index, panic unless it is below `len`, and return it
+    /// as an `i64`.
+    fn checked_index(&mut self, b: &mut FunctionBuilder, index: &Expr, len: u64) -> R<Value> {
+        let it = self.info().ty(index);
+        let v = self.scalar(b, index, it)?;
+        let w = match (b.func.dfg.value_type(v), it.is_signed()) {
+            (types::I64, _) => v,
+            (_, true) => b.ins().sextend(types::I64, v),
+            (_, false) => b.ins().uextend(types::I64, v),
+        };
+        // A negative signed index wraps to a huge unsigned value and fails too.
+        let out = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, w, len as i64);
+        self.panic_if(b, out, &format!("index out of bounds: the length is {len}"))?;
+        Ok(w)
+    }
+
+    /// Copy an aggregate value into a fresh stack slot so it can be indexed.
+    fn spill(&mut self, b: &mut FunctionBuilder, vals: &[Value]) -> StackSlot {
+        let slot = Self::new_slot(b, vals.len());
+        let addr = Self::cell_addr(b, slot, 0, None);
+        Self::store_cells(b, addr, vals);
+        slot
     }
 
     fn func_ref(&mut self, b: &mut FunctionBuilder, id: FuncId) -> FuncRef {
@@ -610,20 +739,49 @@ impl FnGen<'_, '_> {
         Ok(vals)
     }
 
-    /// `(local, leaf offset, leaf count)` of a place expression.
-    fn place(&self, e: &Expr) -> Option<(LocalId, usize, usize)> {
-        match &e.kind {
-            ExprKind::Ident(_) => {
-                let local = *self.info().ident_locals.get(&e.id)?;
-                Some((local, 0, self.leaves(self.info().local_types[local.0 as usize]).len()))
-            }
+    /// The storage a place expression (`x`, `x.f`, `x[i]`, ...) denotes, or
+    /// `None` if `e` is not rooted at a local. Emits code for (and
+    /// bounds-checks) any index expressions; nothing is emitted for `None`.
+    fn place(&mut self, b: &mut FunctionBuilder, e: &Expr) -> R<Option<Place>> {
+        Ok(match &e.kind {
+            ExprKind::Ident(_) => self.info().ident_locals.get(&e.id).map(|&local| self.whole(local)),
             ExprKind::Field { base, .. } => {
-                let (local, offset, _) = self.place(base)?;
-                let Ty::Struct(sid) = self.info().ty(base) else { return None };
-                let (o, n) = field_range(self.info(), sid, *self.info().field_index.get(&e.id)?);
-                Some((local, offset + o, n))
+                let Ty::Struct(sid) = self.info().ty(base) else { return Ok(None) };
+                let Some(&fi) = self.info().field_index.get(&e.id) else { return Ok(None) };
+                let Some(p) = self.place(b, base)? else { return Ok(None) };
+                let (o, n) = field_range(self.info(), sid, fi);
+                Some(Place { offset: p.offset + o, count: n, ..p })
+            }
+            ExprKind::Index { base, index } => {
+                let Some((elem, len)) = self.info().array(self.info().ty(base)) else { return Ok(None) };
+                if !self.is_place(base) {
+                    return Ok(None);
+                }
+                let p = self.place(b, base)?.unwrap();
+                let i = self.checked_index(b, index, len)?;
+                let n = self.leaves(elem).len();
+                let shift = b.ins().imul_imm_s(i, n as i64);
+                let dynamic = match p.dynamic {
+                    Some(d) => b.ins().iadd(d, shift),
+                    None => shift,
+                };
+                Some(Place { dynamic: Some(dynamic), count: n, ..p })
             }
             _ => None,
+        })
+    }
+
+    /// Would [`Self::place`] return a place for `e`? (Emits nothing.)
+    fn is_place(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Ident(_) => self.info().ident_locals.contains_key(&e.id),
+            ExprKind::Field { base, .. } => {
+                matches!(self.info().ty(base), Ty::Struct(_))
+                    && self.info().field_index.contains_key(&e.id)
+                    && self.is_place(base)
+            }
+            ExprKind::Index { base, .. } => self.info().array(self.info().ty(base)).is_some() && self.is_place(base),
+            _ => false,
         }
     }
 
@@ -704,17 +862,18 @@ impl FnGen<'_, '_> {
             }
             ExprKind::Binary(op, l, r) => self.binary(b, *op, l, r)?,
             ExprKind::Assign { op, target, value } => {
+                // The value is evaluated before the target's index expressions.
                 let tty = self.info().ty(target);
-                let (local, offset, _) = self.place(target).ok_or("internal error: invalid assignment target")?;
                 let v = self.expr_as(b, value, tty)?;
+                let p = self.place(b, target)?.ok_or("internal error: invalid assignment target")?;
                 let v = match op {
                     Some(op) => {
-                        let cur = self.expr_as(b, target, tty)?[0];
+                        let cur = self.read_place(b, &p)[0];
                         vec![self.arith(b, *op, tty, cur, v[0])?]
                     }
                     None => v,
                 };
-                self.write_local(b, local, offset, &v);
+                self.write_place(b, &p, &v);
                 Vec::new()
             }
             ExprKind::Call { callee, args, .. } => {
@@ -745,23 +904,41 @@ impl FnGen<'_, '_> {
                     Resolved::Method(key, recv) => {
                         let sig = self.info().fns[&key].clone();
                         let self_ty = sig.receiver.unwrap().1;
-                        let mut vals = self.expr_as(b, receiver, self_ty)?;
+                        // A `&mut self` receiver is located once (evaluating any
+                        // index), read, and written back after the call.
+                        let place = if recv == Receiver::RefMut {
+                            Some(self.place(b, receiver)?.ok_or("internal error: `&mut self` on a temporary")?)
+                        } else {
+                            None
+                        };
+                        let mut vals = match &place {
+                            Some(p) => self.read_place(b, p),
+                            None => self.expr_as(b, receiver, self_ty)?,
+                        };
                         vals.extend(self.args(b, args, &sig.params)?);
                         let mut results = self.call_fn(b, &key, &vals);
-                        if recv == Receiver::RefMut {
+                        if let Some(p) = place {
                             let n = self.leaves(sig.ret).len();
                             let updated = results.split_off(n);
-                            let (local, offset, _) =
-                                self.place(receiver).ok_or("internal error: `&mut self` on a temporary")?;
-                            self.write_local(b, local, offset, &updated);
+                            self.write_place(b, &p, &updated);
                         }
                         results
+                    }
+                    Resolved::ArrayLen(len) => {
+                        let rt = self.info().ty(receiver);
+                        self.expr_as(b, receiver, rt)?;
+                        vec![b.ins().iconst(types::I64, len as i64)]
                     }
                 }
             }
             ExprKind::Field { base, .. } => {
                 if let Some(Resolved::Variant { enum_id, index }) = self.info().resolved.get(&e.id).cloned() {
                     return Ok(self.construct_variant(b, enum_id, index, Vec::new()));
+                }
+                if self.is_place(e) {
+                    // Load only the field, not the whole variable.
+                    let p = self.place(b, e)?.unwrap();
+                    return Ok(self.read_place(b, &p));
                 }
                 let bt = self.info().ty(base);
                 let Ty::Struct(sid) = bt else { return Err("internal error: field of a non-struct".into()) };
@@ -851,7 +1028,117 @@ impl FnGen<'_, '_> {
                 Vec::new()
             }
             ExprKind::Block(blk) => self.block(b, blk)?,
+            ExprKind::ArrayLit(elems) => {
+                let (elem, _) = self.info().array(ty).ok_or("internal error: array literal type")?;
+                let mut v = Vec::new();
+                for x in elems {
+                    v.extend(self.expr_as(b, x, elem)?);
+                }
+                v
+            }
+            ExprKind::ArrayRepeat { value, count, .. } => {
+                let (elem, _) = self.info().array(ty).ok_or("internal error: array literal type")?;
+                // Evaluated once, then copied (values are plain data).
+                let v = self.expr_as(b, value, elem)?;
+                v.repeat(*count as usize)
+            }
+            ExprKind::Index { base, index } => {
+                if self.is_place(e) {
+                    let p = self.place(b, e)?.unwrap();
+                    return Ok(self.read_place(b, &p));
+                }
+                // Indexing a temporary: spill it so the element can be selected.
+                let bt = self.info().ty(base);
+                let (elem, len) = self.info().array(bt).ok_or("internal error: index of a non-array")?;
+                let v = self.expr_as(b, base, bt)?;
+                let slot = self.spill(b, &v);
+                let i = self.checked_index(b, index, len)?;
+                let tys = self.leaves(elem);
+                let shift = b.ins().imul_imm_s(i, tys.len() as i64);
+                let addr = Self::cell_addr(b, slot, 0, Some(shift));
+                Self::load_cells(b, addr, &tys)
+            }
+            ExprKind::For { iter, body, .. } => {
+                self.for_loop(b, e, iter, body)?;
+                Vec::new()
+            }
         })
+    }
+
+    fn for_loop(&mut self, b: &mut FunctionBuilder, e: &Expr, iter: &ForIter, body: &train_ast::Block) -> R<()> {
+        let var = self.info().bind_locals.get(&e.id).copied();
+        // Loop state: the next value (range) or index (array), and the bound.
+        let (counter_ty, start, end, inclusive, array) = match iter {
+            ForIter::Range { start, end, inclusive } => {
+                let t = self.info().ty(start);
+                let s = self.scalar(b, start, t)?;
+                let n = self.scalar(b, end, t)?;
+                (t, s, n, *inclusive, None)
+            }
+            ForIter::Array(x) => {
+                let t = self.info().ty(x);
+                let (elem, len) = self.info().array(t).ok_or("internal error: `for` over a non-array")?;
+                // The array is evaluated once and iterated as a copy.
+                let v = self.expr_as(b, x, t)?;
+                let slot = self.spill(b, &v);
+                let s = b.ins().iconst(types::I64, 0);
+                let n = b.ins().iconst(types::I64, len as i64);
+                (Ty::U64, s, n, false, Some((slot, elem)))
+            }
+        };
+        let ct = b.func.dfg.value_type(start);
+        let counter = b.declare_var(ct);
+        b.def_var(counter, start);
+        let head = b.create_block();
+        let body_b = b.create_block();
+        let step = b.create_block();
+        let exit = b.create_block();
+        b.ins().jump(head, &[]);
+        b.switch_to_block(head);
+        let cur = b.use_var(counter);
+        let signed = counter_ty.is_signed();
+        let cc = match (inclusive, signed) {
+            (false, true) => IntCC::SignedLessThan,
+            (false, false) => IntCC::UnsignedLessThan,
+            (true, true) => IntCC::SignedLessThanOrEqual,
+            (true, false) => IntCC::UnsignedLessThanOrEqual,
+        };
+        let go = b.ins().icmp(cc, cur, end);
+        b.ins().brif(go, body_b, &[], exit, &[]);
+        b.switch_to_block(body_b);
+        if let Some(local) = var {
+            let vals = match array {
+                Some((slot, elem)) => {
+                    let tys = self.leaves(elem);
+                    let shift = b.ins().imul_imm_s(cur, tys.len() as i64);
+                    let addr = Self::cell_addr(b, slot, 0, Some(shift));
+                    Self::load_cells(b, addr, &tys)
+                }
+                None => vec![cur],
+            };
+            self.write_local(b, local, 0, &vals);
+        }
+        self.loops.push((step, exit));
+        self.block(b, body)?;
+        self.loops.pop();
+        b.ins().jump(step, &[]);
+        b.switch_to_block(step);
+        let cur = b.use_var(counter);
+        if inclusive {
+            // Stop after the last value instead of computing `end + 1`, which
+            // may overflow (`0..=255` over `u8`).
+            let last = b.ins().icmp(IntCC::Equal, cur, end);
+            let cont = b.create_block();
+            b.ins().brif(last, exit, &[], cont, &[]);
+            b.switch_to_block(cont);
+        }
+        // `cur < end` (or `cur < end` before the last inclusive step), so this
+        // never overflows.
+        let next = b.ins().iadd_imm_s(cur, 1);
+        b.def_var(counter, next);
+        b.ins().jump(head, &[]);
+        b.switch_to_block(exit);
+        Ok(())
     }
 
     fn jump(&mut self, b: &mut FunctionBuilder, target: Block, vals: &[Value]) {

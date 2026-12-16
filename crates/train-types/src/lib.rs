@@ -32,12 +32,20 @@ pub enum Ty {
     Struct(u32),
     /// A user-defined enum, indexing [`TypeInfo::enums`].
     Enum(u32),
+    /// A fixed-size array `[T; N]`, indexing [`TypeInfo::arrays`].
+    Array(u32),
 }
+
+/// The most scalar values ("leaves") a single type may hold. Values are
+/// flattened into leaves by code generation, so this bounds generated code size.
+pub const MAX_LEAVES: u64 = 4096;
 
 thread_local! {
     /// Names of user-defined types for `Display`, set by the checker for the
     /// program currently being compiled on this thread.
     static TYPE_NAMES: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// Element type and length of each interned array type, for `Display`.
+    static ARRAY_TYPES: RefCell<Vec<(Ty, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Ty {
@@ -107,6 +115,10 @@ impl fmt::Display for Ty {
         match self {
             Ty::Struct(i) => f.write_str(&user(*i, true)),
             Ty::Enum(i) => f.write_str(&user(*i, false)),
+            Ty::Array(i) => match ARRAY_TYPES.with(|a| a.borrow().get(*i as usize).copied()) {
+                Some((elem, len)) => write!(f, "[{elem}; {len}]"),
+                None => write!(f, "array#{i}"),
+            },
             _ => f.write_str(match self {
                 Ty::I8 => "i8",
                 Ty::I16 => "i16",
@@ -164,6 +176,8 @@ pub enum Resolved {
     Method(String, Receiver),
     /// Construction of an enum variant.
     Variant { enum_id: u32, index: u32 },
+    /// `array.len()`: the constant length of an array.
+    ArrayLen(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +211,8 @@ pub struct TypeInfo {
     pub fns: HashMap<String, FnSig>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
+    /// Element type and length of each array type, indexed by `Ty::Array`.
+    pub arrays: Vec<(Ty, u64)>,
     /// Target of each `Call`, `MethodCall`, and variant-valued `Field`.
     pub resolved: HashMap<ExprId, Resolved>,
     /// Field index for each struct `Field` access.
@@ -210,6 +226,56 @@ pub struct TypeInfo {
 impl TypeInfo {
     pub fn ty(&self, e: &Expr) -> Ty {
         self.expr_types[e.id.0 as usize].unwrap_or(Ty::Error)
+    }
+
+    /// Element type and length of an array type.
+    pub fn array(&self, ty: Ty) -> Option<(Ty, u64)> {
+        match ty {
+            Ty::Array(i) => Some(self.arrays[i as usize]),
+            _ => None,
+        }
+    }
+
+    /// Does a value of this type contain an array reachable through struct
+    /// fields? Such values can be indexed in place.
+    pub fn contains_array(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Array(_) => true,
+            Ty::Struct(i) => self.structs[i as usize].fields.iter().any(|f| self.contains_array(f.1)),
+            _ => false,
+        }
+    }
+
+    /// Number of scalar leaves in a value of `ty` (saturating). Types that
+    /// contain themselves count as zero; they are rejected separately.
+    pub fn leaf_count(&self, ty: Ty) -> u64 {
+        fn go(info: &TypeInfo, ty: Ty, stack: &mut Vec<Ty>) -> u64 {
+            if stack.contains(&ty) {
+                return 0;
+            }
+            stack.push(ty);
+            let n = match ty {
+                Ty::Struct(i) => {
+                    info.structs[i as usize].fields.iter().fold(0u64, |a, f| a.saturating_add(go(info, f.1, stack)))
+                }
+                Ty::Enum(i) => info.enums[i as usize]
+                    .variants
+                    .iter()
+                    .map(|v| v.1.iter().fold(0u64, |a, &t| a.saturating_add(go(info, t, stack))))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1),
+                Ty::Array(i) => {
+                    let (elem, len) = info.arrays[i as usize];
+                    go(info, elem, stack).saturating_mul(len)
+                }
+                Ty::Unit | Ty::Never | Ty::Error => 0,
+                _ => 1,
+            };
+            stack.pop();
+            n
+        }
+        go(self, ty, &mut Vec::new())
     }
 }
 
@@ -290,6 +356,7 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         boards: Vec::new(),
         types: HashMap::new(),
     };
+    ARRAY_TYPES.with(|a| a.borrow_mut().clear());
     for m in modules {
         c.declare_types(m);
     }
@@ -457,6 +524,7 @@ impl Checker {
             let children: Vec<Ty> = match ty {
                 Ty::Struct(i) => info.structs[i as usize].fields.iter().map(|f| f.1).collect(),
                 Ty::Enum(i) => info.enums[i as usize].variants.iter().flat_map(|v| v.1.iter().copied()).collect(),
+                Ty::Array(i) => vec![info.arrays[i as usize].0],
                 _ => return false,
             };
             children.into_iter().any(|c| c == target || contains(info, c, target, seen))
@@ -475,6 +543,8 @@ impl Checker {
                             .label("contains itself by value")
                             .note("indirection (boxes and references) arrives with the ownership system"),
                     );
+                } else if self.info.leaf_count(ty) > MAX_LEAVES {
+                    self.err(Self::too_large(&format!("type `{name}`"), span));
                 }
             }
         }
@@ -534,7 +604,36 @@ impl Checker {
         }
     }
 
+    fn too_large(what: &str, span: Span) -> Diagnostic {
+        Diagnostic::error("T0065", format!("{what} is too large"), span)
+            .label(format!("holds more than {MAX_LEAVES} scalar values"))
+            .note("values are kept in registers and on the stack; heap-allocated collections are planned")
+    }
+
+    /// The array type `[elem; len]`, interning it on first use.
+    fn array_ty(&mut self, elem: Ty, len: u128, span: Span) -> Ty {
+        if elem == Ty::Error {
+            return Ty::Error;
+        }
+        let elem_leaves = self.info.leaf_count(elem).max(1);
+        if len > u128::from(MAX_LEAVES / elem_leaves) {
+            self.err(Self::too_large("this array", span));
+            return Ty::Error;
+        }
+        let key = (elem, len as u64);
+        if let Some(i) = self.info.arrays.iter().position(|a| *a == key) {
+            return Ty::Array(i as u32);
+        }
+        self.info.arrays.push(key);
+        ARRAY_TYPES.with(|a| *a.borrow_mut() = self.info.arrays.clone());
+        Ty::Array(self.info.arrays.len() as u32 - 1)
+    }
+
     fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
+        if let Some(a) = &t.array {
+            let elem = self.resolve_type(&a.elem);
+            return self.array_ty(elem, a.len, t.span);
+        }
         if let Some(ty) = self.lookup_type(t.module.as_ref(), &t.name, t.span) {
             return ty;
         }
@@ -877,7 +976,7 @@ impl Checker {
     fn place_root<'e>(&self, e: &'e Expr) -> Option<(&'e str, bool)> {
         match &e.kind {
             ExprKind::Ident(n) => self.lookup(n).map(|l| (n.as_str(), l.mutable)),
-            ExprKind::Field { base, .. } => self.place_root(base),
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => self.place_root(base),
             _ => None,
         }
     }
@@ -975,13 +1074,15 @@ impl Checker {
                         if tt != Ty::Error {
                             self.err(
                                 Diagnostic::error("T0030", "cannot assign to this expression", target.span)
-                                    .label("only variables and their fields can be assigned"),
+                                    .label("only variables, their fields and array elements can be assigned"),
                             );
                         }
                     }
                     Some((root, false)) => {
                         let what = if matches!(target.kind, ExprKind::Ident(_)) {
                             format!("cannot assign twice to immutable variable `{root}`")
+                        } else if matches!(target.kind, ExprKind::Index { .. }) {
+                            format!("cannot assign to an element of immutable variable `{root}`")
                         } else {
                             format!("cannot assign to a field of immutable variable `{root}`")
                         };
@@ -1201,7 +1302,7 @@ impl Checker {
                     }
                     None => self.err(
                         Diagnostic::error("T0029", format!("`{kw}` outside of a loop"), e.span)
-                            .label("not inside `while` or `loop`"),
+                            .label("not inside `while`, `loop` or `for`"),
                     ),
                 }
                 Ty::Never
@@ -1221,6 +1322,133 @@ impl Checker {
                 Ty::Never
             }
             ExprKind::Block(b) => self.block(b, expected),
+            ExprKind::ArrayLit(elems) => {
+                let want = expected.and_then(|t| self.info.array(t));
+                let mut elem = want.map(|w| w.0);
+                for x in elems {
+                    let t = self.expr(x, elem);
+                    match elem {
+                        Some(w) => self.expect_ty(x, t, w),
+                        None if t != Ty::Never => elem = Some(t),
+                        None => {}
+                    }
+                }
+                match elem {
+                    Some(Ty::Error) => Ty::Error,
+                    Some(Ty::Unit) => {
+                        self.err(Diagnostic::error("T0021", "arrays cannot hold `()` values", e.span));
+                        Ty::Error
+                    }
+                    Some(t) => self.array_ty(t, elems.len() as u128, e.span),
+                    None if elems.is_empty() => {
+                        self.err(
+                            Diagnostic::error("T0068", "cannot infer the element type of an empty array", e.span)
+                                .help("Annotate the binding, for example `let a: [i32; 0] = [];`."),
+                        );
+                        Ty::Error
+                    }
+                    None => Ty::Never,
+                }
+            }
+            ExprKind::ArrayRepeat { value, count, .. } => {
+                let want = expected.and_then(|t| self.info.array(t)).map(|w| w.0);
+                let t = self.expr(value, want);
+                if let Some(w) = want {
+                    self.expect_ty(value, t, w);
+                }
+                match t {
+                    Ty::Error => Ty::Error,
+                    Ty::Never => Ty::Never,
+                    Ty::Unit => {
+                        self.err(Diagnostic::error("T0021", "arrays cannot hold `()` values", e.span));
+                        Ty::Error
+                    }
+                    _ => self.array_ty(want.unwrap_or(t), *count, e.span),
+                }
+            }
+            ExprKind::Index { base, index } => {
+                let bt = self.expr(base, None);
+                let it = self.expr(index, Some(Ty::U64));
+                if !it.is_int() && !matches!(it, Ty::Error | Ty::Never) {
+                    self.err(
+                        Diagnostic::error("T0021", format!("array index must be an integer, found `{it}`"), index.span)
+                            .label(format!("this is `{it}`")),
+                    );
+                }
+                let Some((elem, len)) = self.info.array(bt) else {
+                    if bt != Ty::Error {
+                        self.err(
+                            Diagnostic::error("T0066", format!("cannot index into a value of type `{bt}`"), e.span)
+                                .label("not an array"),
+                        );
+                    }
+                    return Ty::Error;
+                };
+                if let ExprKind::Int(i) = index.kind {
+                    if i >= u128::from(len) {
+                        self.err(
+                            Diagnostic::error("T0067", format!("index {i} is out of bounds for `{bt}`"), index.span)
+                                .label(format!("the length is {len}")),
+                        );
+                    }
+                }
+                elem
+            }
+            ExprKind::For { name, iter, body, .. } => {
+                let var_ty = match iter {
+                    ForIter::Range { start, end, .. } => {
+                        let (st, et) = if Self::is_int_literal(start) && !Self::is_int_literal(end) {
+                            let et = self.expr(end, None);
+                            (self.expr(start, Some(et).filter(|t| t.is_int())), et)
+                        } else {
+                            let st = self.expr(start, None);
+                            (st, self.expr(end, Some(st).filter(|t| t.is_int())))
+                        };
+                        if st == Ty::Error || et == Ty::Error {
+                            Ty::Error
+                        } else if !st.is_int() || st != et {
+                            self.err(
+                                Diagnostic::error(
+                                    "T0028",
+                                    format!("range bounds must have the same integer type, found `{st}` and `{et}`"),
+                                    start.span.to(end.span),
+                                )
+                                .label("invalid range"),
+                            );
+                            Ty::Error
+                        } else {
+                            st
+                        }
+                    }
+                    ForIter::Array(x) => {
+                        let t = self.expr(x, None);
+                        match self.info.array(t) {
+                            Some((elem, _)) => elem,
+                            None => {
+                                if t != Ty::Error {
+                                    self.err(
+                                        Diagnostic::error("T0066", format!("cannot iterate over `{t}`"), x.span)
+                                            .label("not an array or range")
+                                            .help("`for` loops over arrays and ranges such as `0..10`."),
+                                    );
+                                }
+                                Ty::Error
+                            }
+                        }
+                    }
+                };
+                self.scopes.push(HashMap::new());
+                if let Some(name) = name {
+                    let local = self.declare(name, var_ty, false);
+                    self.info.bind_locals.insert(e.id, local);
+                }
+                self.loops.push(false);
+                let bt = self.block(body, Some(Ty::Unit));
+                self.loops.pop();
+                self.scopes.pop();
+                self.loop_body_unit(body, bt);
+                Ty::Unit
+            }
         }
     }
 
@@ -1270,8 +1498,8 @@ impl Checker {
                     .label("unsupported operand types");
             if lt.is_int() && rt.is_int() {
                 d = d.note("both operands must have the same integer type; Train never converts implicitly");
-            } else if matches!(operand, Ty::Struct(_) | Ty::Enum(_)) {
-                d = d.note("structs and enums cannot be compared with operators yet; use `match` for enums");
+            } else if matches!(operand, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
+                d = d.note("structs, enums and arrays cannot be compared with operators yet");
             }
             self.err(d);
             return if op.is_comparison() { Ty::Bool } else { Ty::Error };
@@ -1350,6 +1578,13 @@ impl Checker {
         if rt == Ty::Error {
             self.skip_args(args);
             return Ty::Error;
+        }
+        if let Some((_, len)) = self.info.array(rt) {
+            if method == "len" {
+                self.check_args(args, &[], "`len`", e.span);
+                self.info.resolved.insert(e.id, Resolved::ArrayLen(len));
+                return Ty::U64;
+            }
         }
         if !matches!(rt, Ty::Struct(_) | Ty::Enum(_)) {
             self.err(

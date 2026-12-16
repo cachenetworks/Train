@@ -1,0 +1,6 @@
+// error: T0013
+depart {
+    unsafe {
+        say(1);
+    }
+}

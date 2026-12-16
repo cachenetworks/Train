@@ -136,3 +136,19 @@ fn match_types() {
     ok("fn f(n: i64) -> i64 { match n { 0 => return 1, _ => n } }\ndepart { say(f(0)); }");
     ok("enum S { Green }\nfn signal(signal: S) { match signal { Green => say(1) } }\ndepart {}");
 }
+
+#[test]
+fn arrays_and_for_loops() {
+    ok("fn f(a: [u8; 3]) -> u8 { a[0] + a[2] }\ndepart { say(f([1, 2, 3])); let z: [u8; 0] = []; say(z.len()); }");
+    ok("depart { let mut a = [[0; 2]; 2]; a[1][0] = 3; for row in a { for x in row { say(x); } } }");
+    ok("depart { let n: u16 = 9; for i in 0..=n { say(i); } for _ in 1..3 { break; } }");
+    // The element type comes from the annotation, so `300` is checked as `u8`.
+    assert_eq!(codes("depart { let a: [u8; 2] = [1, 300]; }"), vec!["T0027"]);
+    assert_eq!(codes("depart { let a: [u8; 2] = [1, 2, 3]; }"), vec!["T0021"]);
+    assert_eq!(codes("depart { let a = [1, 2]; say(a); }"), vec!["T0021"]);
+    assert_eq!(codes("depart { let a = [1, 2]; let b = a == a; }"), vec!["T0028"]);
+    assert_eq!(codes("depart { let a = [1, 2]; let b = a[true]; }"), vec!["T0021"]);
+    assert_eq!(codes("depart { for i in 0..10 { } i; }"), vec!["T0020"]);
+    assert_eq!(codes("depart { for i in 0..3 { i = 1; } }"), vec!["T0022"]);
+    assert_eq!(codes("struct S { a: [S; 1] }\ndepart {}"), vec!["T0037"]);
+}

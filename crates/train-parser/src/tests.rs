@@ -89,7 +89,7 @@ fn chained_comparison_is_rejected() {
 
 #[test]
 fn unimplemented_features_are_named() {
-    let src = "track { a(); }\nfn main() { for x in y { } }\ndepart {}";
+    let src = "track { a(); }\nfn main() { unsafe { } }\ndepart {}";
     let p = parse_source(FileId(0), src);
     assert_eq!(p.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["T0013", "T0013"]);
     assert!(p.diagnostics[0].message.contains("track"));
@@ -214,4 +214,25 @@ fn postfix_chains_and_match() {
         matches!(&arms[2].pattern.kind, PatKind::Variant { path, args: Some(a) } if path.len() == 1 && a.len() == 2)
     );
     assert!(matches!(arms[3].pattern.kind, PatKind::Wild));
+}
+
+#[test]
+fn arrays_indexing_and_for() {
+    let p = parse_ok("fn f(a: [[u8; 2]; 3]) {}\ndepart { let a = [1, 2]; let b = [0; 4]; a[0][1] = b[x.y]; for i in 0..=n { } for _ in a { } }");
+    let Item::Fn(f) = &p.items[0] else { panic!() };
+    let outer = f.params[0].ty.array.as_ref().unwrap();
+    assert_eq!(outer.len, 3);
+    assert_eq!(outer.elem.array.as_ref().unwrap().len, 2);
+    let body = depart_body(&p);
+    let Stmt::Let { init, .. } = &body.stmts[1] else { panic!() };
+    assert!(matches!(init.kind, ExprKind::ArrayRepeat { count: 4, .. }));
+    let Stmt::Expr(e) = &body.stmts[3] else { panic!() };
+    assert!(
+        matches!(&e.kind, ExprKind::For { name: Some(n), iter: ForIter::Range { inclusive: true, .. }, .. } if n == "i")
+    );
+    let e = body.tail.as_deref().unwrap();
+    assert!(matches!(&e.kind, ExprKind::For { name: None, iter: ForIter::Array(_), .. }));
+    // A `for` header does not take a struct literal: `n { }` is the body.
+    assert_eq!(codes("depart { let a: [u8; n] = [0; 2]; }"), vec!["T0010"]);
+    assert_eq!(codes("depart { for in a { } }"), vec!["T0010"]);
 }

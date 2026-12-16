@@ -7,9 +7,9 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.2 "Building Steam, part 1"** is an early compiler for a
+> **Status: v0.1.3 "Building Steam, part 2"** is an early compiler for a
 > growing language subset (integers, booleans, functions, control flow, modules,
-> structs, enums, methods and `match`). It compiles
+> structs, enums, methods, `match`, arrays and `for` loops). It compiles
 > to **native standalone executables** through Cranelift. Ownership,
 > collections, strings and most tooling are not built yet. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
@@ -151,7 +151,7 @@ depart {
 }
 ```
 
-Reserved but not yet implemented (the compiler says so with `T0013`): `for`,
+Reserved but not yet implemented (the compiler says so with `T0013`):
 `track`, async, references, `as` and `unsafe`.
 
 ## Documentation
