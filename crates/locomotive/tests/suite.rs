@@ -9,12 +9,14 @@
 //! - `compile-fail/X.train`: first line `// error: T0001 T0002 ...`; must
 //!   fail to compile with exactly those diagnostic codes, in that order.
 //!
-//! Every case is built with both the debug and release profiles.
+//! Every case is built with both the debug and release profiles, and with
+//! both code generation backends (AST and TIR), which must agree.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use locomotive::OptLevel;
+use train_codegen::Backend;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests")
@@ -44,14 +46,17 @@ fn header(path: &Path, key: &str) -> String {
         .to_string()
 }
 
-fn build_and_run(path: &Path, opt: OptLevel) -> std::process::Output {
+const BACKENDS: [Backend; 2] = [Backend::Ast, Backend::Tir];
+
+fn build_and_run(path: &Path, opt: OptLevel, backend: Backend) -> std::process::Output {
     let checked = locomotive::check_file(path).unwrap();
     assert_eq!(checked.error_count(), 0, "{}:\n{}", path.display(), checked.render(plain()));
-    let tag = if opt == OptLevel::Release { "release" } else { "debug" };
+    let tag = format!("{}-{backend:?}", if opt == OptLevel::Release { "release" } else { "debug" });
     let work = std::env::temp_dir().join(format!("train-suite-{}-{tag}", std::process::id()));
     let stem = path.file_stem().unwrap().to_string_lossy();
     let exe = work.join(locomotive::exe_name(&format!("{stem}-{tag}")));
-    locomotive::build_executable(&checked, opt, &work.join(format!("obj-{stem}")), &exe).unwrap();
+    let obj_dir = work.join(format!("obj-{stem}-{tag}"));
+    locomotive::build_executable_backend(&checked, opt, None, false, backend, &obj_dir, &exe).unwrap();
     Command::new(&exe).output().unwrap()
 }
 
@@ -72,9 +77,12 @@ fn run_pass() {
     for case in cases("run-pass") {
         let expected = std::fs::read_to_string(case.with_extension("out")).unwrap().replace("\r\n", "\n");
         for opt in [OptLevel::Debug, OptLevel::Release] {
-            let out = build_and_run(&case, opt);
-            assert!(out.status.success(), "{} ({opt:?}) failed: {}", case.display(), normalize(&out.stderr));
-            assert_eq!(normalize(&out.stdout), expected, "{} ({opt:?})", case.display());
+            for backend in BACKENDS {
+                let out = build_and_run(&case, opt, backend);
+                let what = format!("{} ({opt:?}, {backend:?})", case.display());
+                assert!(out.status.success(), "{what} failed: {}", normalize(&out.stderr));
+                assert_eq!(normalize(&out.stdout), expected, "{what}");
+            }
         }
     }
 }
@@ -84,14 +92,13 @@ fn run_fail() {
     for case in cases("run-fail") {
         let want = header(&case, "panic");
         for opt in [OptLevel::Debug, OptLevel::Release] {
-            let out = build_and_run(&case, opt);
-            assert_eq!(out.status.code(), Some(101), "{} ({opt:?})", case.display());
-            let stderr = normalize(&out.stderr);
-            assert!(
-                stderr.starts_with(&format!("train: panic: {want}")),
-                "{} ({opt:?}): stderr was {stderr:?}",
-                case.display()
-            );
+            for backend in BACKENDS {
+                let out = build_and_run(&case, opt, backend);
+                let what = format!("{} ({opt:?}, {backend:?})", case.display());
+                assert_eq!(out.status.code(), Some(101), "{what}");
+                let stderr = normalize(&out.stderr);
+                assert!(stderr.starts_with(&format!("train: panic: {want}")), "{what}: stderr was {stderr:?}");
+            }
         }
     }
 }

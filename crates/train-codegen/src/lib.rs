@@ -41,6 +41,7 @@ use train_ast::*;
 use train_types::{qualified, Builtin, LocalId, Resolved, Ty, TypeInfo};
 
 mod debuginfo;
+mod tir_backend;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
@@ -48,8 +49,19 @@ pub enum OptLevel {
     Release,
 }
 
+/// Which lowering produces Cranelift IR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Backend {
+    /// Directly from the typed AST (the original backend).
+    #[default]
+    Ast,
+    /// Through TIR (docs/TIR.md).
+    Tir,
+}
+
 pub struct Options {
     pub opt: OptLevel,
+    pub backend: Backend,
     /// Emit DWARF line tables and function entries (`trainc -g`).
     pub debug_info: bool,
     /// Target triple; `None` compiles for the host.
@@ -133,6 +145,23 @@ pub fn compile_object(
     let debug = opts.debug_info.then(DebugState::default);
     let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate, debug };
     g.declare_runtime()?;
+    if opts.backend == Backend::Tir {
+        let tir = train_tir::build_program(modules, info, locate);
+        train_tir::validate(&tir, info)?;
+        for body in tir.bodies.iter().filter(|b| !b.is_main) {
+            g.declare_user_fn(&body.key, &body.symbol)?;
+        }
+        g.define_runtime()?;
+        for body in &tir.bodies {
+            g.define_tir_body(body)?;
+        }
+        let debug = g.debug.take();
+        let mut product = g.module.finish();
+        if let Some(d) = debug {
+            debuginfo::write_dwarf(&mut product, &d, locate)?;
+        }
+        return product.emit().map_err(|e| e.to_string());
+    }
     let fns = user_fns(modules, info);
     for (key, symbol, _) in &fns {
         g.declare_user_fn(key, symbol)?;
@@ -659,6 +688,7 @@ impl Gen<'_> {
                 is_main: false,
                 calls: HashMap::new(),
                 slots: HashMap::new(),
+                tir_types: Vec::new(),
             };
             let mut args = b.block_params(entry).to_vec().into_iter();
             for local in fg.g.info.param_locals[key].clone() {
@@ -694,6 +724,7 @@ impl Gen<'_> {
                 is_main: true,
                 calls: HashMap::new(),
                 slots: HashMap::new(),
+                tir_types: Vec::new(),
             };
             fg.block(&mut b, body)?;
             fg.emit_return(&mut b, Vec::new());
@@ -720,6 +751,9 @@ struct FnGen<'g, 'a> {
     calls: HashMap<FuncId, FuncRef>,
     /// Stack slots of memory-backed locals (see the module docs).
     slots: HashMap<LocalId, StackSlot>,
+    /// TIR backend: local types by TIR local index (empty for the AST backend,
+    /// which uses the checker's locals).
+    tir_types: Vec<Ty>,
 }
 
 impl FnGen<'_, '_> {
@@ -735,14 +769,18 @@ impl FnGen<'_, '_> {
         if let Some(v) = self.vars.get(&local) {
             return v.clone();
         }
-        let tys = self.leaves(self.info().local_types[local.0 as usize]);
+        let tys = self.leaves(self.local_ty(local));
         let v: Vec<Variable> = tys.into_iter().map(|t| b.declare_var(t)).collect();
         self.vars.insert(local, v.clone());
         v
     }
 
     fn local_ty(&self, local: LocalId) -> Ty {
-        self.info().local_types[local.0 as usize]
+        if self.tir_types.is_empty() {
+            self.info().local_types[local.0 as usize]
+        } else {
+            self.tir_types[local.0 as usize]
+        }
     }
 
     /// Is this local kept in a stack slot rather than SSA variables?

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 train-ast.workspace = true
 train-types.workspace = true
+train-tir.workspace = true
 cranelift-codegen.workspace = true
 cranelift-frontend.workspace = true
 cranelift-module.workspace = true

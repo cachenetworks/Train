@@ -605,6 +605,7 @@ dependencies = [
  "target-lexicon",
  "train-ast",
  "train-diagnostics",
+ "train-tir",
  "train-types",
 ]
 

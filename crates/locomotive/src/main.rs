@@ -12,7 +12,7 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--target <triple>] [--emit exe|obj|tir] [-g] [--message-format human|json] [--style themed|professional] \
+[--target <triple>] [--emit exe|obj|tir] [-g] [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
 [--color auto|always|never]";
 
 fn main() -> ExitCode {
@@ -28,6 +28,7 @@ fn run() -> ExitCode {
     let mut emit_obj = false;
     let mut emit_tir = false;
     let mut debug_info = false;
+    let mut backend = train_codegen::Backend::default();
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
     let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -38,6 +39,11 @@ fn run() -> ExitCode {
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
             "-g" => debug_info = true,
+            "--backend" => match args.next().as_deref() {
+                Some("ast") => backend = train_codegen::Backend::Ast,
+                Some("tir") => backend = train_codegen::Backend::Tir,
+                _ => return usage(),
+            },
             "--target" => match args.next() {
                 Some(t) => target = Some(t),
                 None => return usage(),
@@ -108,7 +114,7 @@ fn run() -> ExitCode {
         };
     }
     if emit_obj {
-        return match locomotive::emit_object_with(&checked, opt, target.as_deref(), debug_info) {
+        return match locomotive::emit_object_backend(&checked, opt, target.as_deref(), debug_info, backend) {
             Ok(bytes) => match std::fs::write(&output, bytes) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -123,7 +129,8 @@ fn run() -> ExitCode {
         };
     }
     let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
-    let result = locomotive::build_executable_with(&checked, opt, target.as_deref(), debug_info, &work, &output);
+    let result =
+        locomotive::build_executable_backend(&checked, opt, target.as_deref(), debug_info, backend, &work, &output);
     let _ = std::fs::remove_dir_all(&work);
     match result {
         Ok(()) => ExitCode::SUCCESS,

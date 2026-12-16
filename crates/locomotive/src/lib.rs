@@ -333,13 +333,24 @@ pub fn emit_object_with(
     target: Option<&str>,
     debug_info: bool,
 ) -> Result<Vec<u8>, CompileError> {
+    emit_object_backend(checked, opt, target, debug_info, train_codegen::Backend::default())
+}
+
+/// [`emit_object_with`] using a specific code generation backend.
+pub fn emit_object_backend(
+    checked: &Checked,
+    opt: OptLevel,
+    target: Option<&str>,
+    debug_info: bool,
+    backend: train_codegen::Backend,
+) -> Result<Vec<u8>, CompileError> {
     let (program, info) = checked.program.as_ref().expect("emit_object requires a program without errors");
     let locate = |span: train_diagnostics::Span| {
         let f = checked.sources.get(span.file);
         let (l, c) = f.line_col(span.start as usize);
         (f.path.to_string_lossy().replace('\\', "/"), l as u32, c as u32)
     };
-    let options = train_codegen::Options { opt, debug_info, target: target.map(str::to_string) };
+    let options = train_codegen::Options { opt, backend, debug_info, target: target.map(str::to_string) };
     train_codegen::compile_object(program, info, &options, &locate).map_err(CompileError::Codegen)
 }
 
@@ -423,7 +434,20 @@ pub fn build_executable_with(
     work_dir: &Path,
     output: &Path,
 ) -> Result<(), CompileError> {
-    let object = emit_object_with(checked, opt, target, debug_info)?;
+    build_executable_backend(checked, opt, target, debug_info, train_codegen::Backend::default(), work_dir, output)
+}
+
+/// [`build_executable_with`] using a specific code generation backend.
+pub fn build_executable_backend(
+    checked: &Checked,
+    opt: OptLevel,
+    target: Option<&str>,
+    debug_info: bool,
+    backend: train_codegen::Backend,
+    work_dir: &Path,
+    output: &Path,
+) -> Result<(), CompileError> {
+    let object = emit_object_backend(checked, opt, target, debug_info, backend)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;
     let stem = output.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
     let windows = target.map_or(cfg!(windows), train_codegen::is_windows_target);
