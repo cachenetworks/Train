@@ -182,3 +182,23 @@ fn generic_functions() {
     // The body is checked even if the function is never called.
     assert_eq!(codes("fn f<T>(a: T) -> T { a.x }\ndepart {}"), vec!["T0039"]);
 }
+
+#[test]
+fn generic_structs_and_enums() {
+    let opt = "enum Option<T> { None, Some(T) }\n";
+    ok(&format!(
+        "{opt}depart {{ let a = Option.Some(3); let b: Option<u8> = Option.None; let c = a == Option.Some(4); }}"
+    ));
+    ok(&format!("{opt}fn get<T>(o: Option<T>, d: T) -> T {{ match o {{ Some(v) => v, None => d }} }}\ndepart {{ say(get(Option.Some(true), false)); }}"));
+    ok("struct Box2<T> { a: T, b: T }\ndepart { let x = Box2 { a: [1, 2], b: [3, 4] }; say(x.b[1]); }");
+    assert_eq!(codes(&format!("{opt}depart {{ let a = Option.None; }}")), vec!["T0070"]);
+    assert_eq!(codes(&format!("{opt}fn f(o: Option) {{}}\ndepart {{}}")), vec!["T0072"]);
+    assert_eq!(codes(&format!("{opt}depart {{ let a: Option<u8> = Option.Some(true); }}")), vec!["T0021"]);
+    assert_eq!(codes("struct S<T> { a: T, b: T }\ndepart { let s = S { a: 1, b: false }; }"), vec!["T0021"]);
+    // Opaque fields inside a generic type support no operators.
+    assert_eq!(codes("struct S<T> { a: T }\nfn f<T>(s: S<T>) -> bool { s.a == s.a }\ndepart {}"), vec!["T0028"]);
+    assert_eq!(
+        codes("struct W<T> { a: [T; 4000] }\nstruct Two { x: u64, y: u64 }\nfn f(w: W<Two>) {}\ndepart {}"),
+        vec!["T0065"]
+    );
+}

@@ -46,6 +46,7 @@ codes are never reused.
 | T0069 | checker | Unsupported `as` conversion |
 | T0070 | checker | Type parameter of a generic call cannot be inferred |
 | T0071 | checker | Too many generic instantiations (polymorphic recursion) |
+| T0072 | checker | Wrong number of type arguments |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

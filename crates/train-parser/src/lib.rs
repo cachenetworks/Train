@@ -31,7 +31,17 @@ pub fn parse_source(file: FileId, src: &str) -> Parsed {
 /// share one id space. On return, `expr_count` is the next unused id.
 pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
     let (tokens, mut diagnostics) = lex(file, src);
-    let mut p = Parser { tokens, pos: 0, src, file, diags: Vec::new(), next_id: first_id, depth: 0, no_struct: false };
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        src,
+        file,
+        diags: Vec::new(),
+        next_id: first_id,
+        depth: 0,
+        no_struct: false,
+        no_type_args: false,
+    };
     let program = p.program();
     diagnostics.append(&mut p.diags);
     Parsed { program, diagnostics, expr_count: p.next_id }
@@ -48,6 +58,8 @@ struct Parser<'a> {
     /// Set while parsing an `if`/`while` condition or `match` scrutinee,
     /// where `name {` starts the body, not a struct literal.
     no_struct: bool,
+    /// Set while parsing the type after `as`, where `<` is a comparison.
+    no_type_args: bool,
 }
 
 /// Marker for "an error was already reported; unwind to a recovery point".
@@ -281,16 +293,7 @@ impl Parser<'_> {
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
-        let mut generics = Vec::new();
-        if self.eat(&T::Lt) {
-            while !self.at(&T::Gt) {
-                generics.push(self.ident("for a type parameter")?);
-                if !self.eat(&T::Comma) {
-                    break;
-                }
-            }
-            self.expect(&T::Gt, "to close the type parameters")?;
-        }
+        let generics = self.generic_params()?;
         self.expect(&T::LParen, "to start the parameter list")?;
         let receiver = self.receiver()?;
         if receiver.is_some() && !self.at(&T::RParen) {
@@ -313,6 +316,49 @@ impl Parser<'_> {
         let body = self.block()?;
         let span = start.to(body.span);
         Ok(FnDecl { public, name, name_span, generics, receiver, params, ret, body, span })
+    }
+
+    /// Optional `<T, U>` after a function or type name.
+    fn generic_params(&mut self) -> PResult<Vec<(String, Span)>> {
+        let mut generics = Vec::new();
+        if self.eat(&T::Lt) {
+            while !self.at(&T::Gt) {
+                generics.push(self.ident("for a type parameter")?);
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            self.expect(&T::Gt, "to close the type parameters")?;
+        }
+        Ok(generics)
+    }
+
+    /// `<A, B>` after a type name.
+    fn type_args(&mut self) -> PResult<Vec<TypeExpr>> {
+        self.bump();
+        let mut args = Vec::new();
+        while !matches!(self.peek(), T::Gt | T::Ge) {
+            args.push(self.type_expr()?);
+            if !self.eat(&T::Comma) {
+                break;
+            }
+        }
+        match self.peek() {
+            T::Gt => {
+                self.bump();
+            }
+            // `let x: Option<u8>= ...`: split `>=` into `>` and `=`.
+            T::Ge => {
+                let t = &mut self.tokens[self.pos];
+                t.kind = T::Eq;
+                t.span.start += 1;
+            }
+            _ => {
+                self.error_expected("`>`", "to close the type arguments");
+                return Err(Bail);
+            }
+        }
+        Ok(args)
     }
 
     /// `self`, `&self` or `&mut self` at the start of a parameter list.
@@ -340,6 +386,7 @@ impl Parser<'_> {
     fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `struct`")?;
+        let generics = self.generic_params()?;
         self.expect(&T::LBrace, "to start the field list")?;
         let mut fields = Vec::new();
         while !self.at(&T::RBrace) {
@@ -352,12 +399,13 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(&T::RBrace, "to close the field list")?;
-        Ok(StructDecl { public, name, name_span, fields, span: start.to(end) })
+        Ok(StructDecl { public, name, name_span, generics, fields, span: start.to(end) })
     }
 
     fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `enum`")?;
+        let generics = self.generic_params()?;
         self.expect(&T::LBrace, "to start the variant list")?;
         let mut variants = Vec::new();
         while !self.at(&T::RBrace) {
@@ -378,7 +426,7 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(&T::RBrace, "to close the variant list")?;
-        Ok(EnumDecl { public, name, name_span, variants, span: start.to(end) })
+        Ok(EnumDecl { public, name, name_span, generics, variants, span: start.to(end) })
     }
 
     fn impl_block(&mut self) -> PResult<ImplBlock> {
@@ -421,16 +469,26 @@ impl Parser<'_> {
                 module: None,
                 name: String::new(),
                 array: Some(Box::new(ArrayTypeExpr { elem, len, len_span })),
+                args: Vec::new(),
                 span: start.to(end),
             });
         }
         let (first, span) = self.ident("for a type")?;
-        if self.at(&T::Dot) && matches!(self.peek_at(1), T::Ident(_)) {
+        let (module, name, mut span) = if self.at(&T::Dot) && matches!(self.peek_at(1), T::Ident(_)) {
             self.bump();
             let (name, nspan) = self.ident("after `.`")?;
-            return Ok(TypeExpr { module: Some((first, span)), name, array: None, span: span.to(nspan) });
-        }
-        Ok(TypeExpr { module: None, name: first, array: None, span })
+            (Some((first, span)), name, span.to(nspan))
+        } else {
+            (None, first, span)
+        };
+        let args = if !self.no_type_args && self.at(&T::Lt) {
+            let a = self.type_args()?;
+            span = span.to(self.prev_span());
+            a
+        } else {
+            Vec::new()
+        };
+        Ok(TypeExpr { module, name, array: None, args, span })
     }
 
     /// An array length: an integer literal.
@@ -637,7 +695,10 @@ impl Parser<'_> {
     fn cast(&mut self) -> PResult<Expr> {
         let mut e = self.unary()?;
         while self.eat(&T::Keyword(Kw::As)) {
-            let ty = self.type_expr()?;
+            let saved = std::mem::replace(&mut self.no_type_args, true);
+            let ty = self.type_expr();
+            self.no_type_args = saved;
+            let ty = ty?;
             let span = e.span.to(ty.span);
             e = self.new_expr(ExprKind::Cast { expr: Box::new(e), ty }, span);
         }
@@ -1142,6 +1203,7 @@ impl Parser<'_> {
             next_id: self.next_id,
             depth: self.depth,
             no_struct: false,
+            no_type_args: false,
         };
         let result = sub.expr();
         if result.is_ok() && !sub.at(&T::Eof) {

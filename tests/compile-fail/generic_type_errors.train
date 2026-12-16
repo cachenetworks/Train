@@ -1,0 +1,28 @@
+// error: T0072 T0072 T0072 T0037 T0013 T0070 T0021
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+fn a(x: Option) {}
+fn b(x: Pair<i32>) {}
+fn c(x: i32<u8>) {}
+
+struct Node<T> {
+    value: T,
+    next: Node<T>,
+}
+
+impl Option<T> {
+    fn get(&self) {}
+}
+
+depart {
+    let n = Option.None;
+    let p: Pair<u8, bool> = Pair { first: true, second: true };
+}

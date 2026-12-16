@@ -3,6 +3,18 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.6] "Building Steam, part 5" — 2026-12-16
+
+### Added
+- Generic structs and enums (`enum Option<T>`, `struct Pair<A, B>`), with type
+  arguments in types (`Option<u8>`) and inferred in literals, variant
+  constructors and patterns. They work with generic functions, arrays and `==`.
+- Diagnostic T0072 (wrong number of type arguments).
+
+### Changed
+- `==` and `!=` pass the left operand's type to the right operand, so
+  `x == Option.Some(5)` infers the right type.
+
 ## [0.1.5] "Building Steam, part 4" — 2026-12-16
 
 ### Added

@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.5. This document describes what is
+**Status:** draft, tracking compiler v0.1.6. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -113,6 +113,39 @@ Variants without fields are written `Cargo.Empty`. Variants with fields are
 constructed like calls: `Cargo.Coal(250)`. Using the wrong form, or the wrong
 number of fields, is `T0023`. Enums are inspected with `match` (§6.5).
 
+### 3.2a Generic structs and enums
+
+```train
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+let a = Option.Some(5);                  // Option<i64>
+let b: Option<u8> = Option.None;         // the annotation decides T
+let p = Pair { first: 1, second: "one" };  // Pair<i64, str>
+```
+
+A struct or enum may declare type parameters. A generic type is used with
+type arguments, `Option<u8>` or `Pair<i32, bool>`. A missing or wrong number
+of arguments is `T0072`. In expressions, the arguments are inferred: from the
+expected type first, then from the field or variant values. A value with
+nothing to infer from, such as a bare `Option.None`, is `T0070`.
+
+Each distinct set of arguments creates a separate concrete type
+(monomorphisation), with the usual size limit (`T0065`). Generic types may
+nest (`Option<Option<u8>>`), appear in arrays, and be the parameters and
+results of generic functions (`fn get<T>(o: Option<T>, d: T) -> T`). Patterns
+may name the generic type without arguments: `Option.Some(x)`.
+
+`impl` blocks on generic types are not supported yet (`T0013`). Train has no
+built-in `Option`; programs declare it themselves for now.
+
 ### 3.3 Type paths and visibility
 
 Types live in their module's namespace. Another module's type is named
@@ -155,7 +188,7 @@ Arrays cannot be displayed with `say` yet.
 (`T0021`, `T0028`). Convert explicitly with `as` (§6.6).
 
 *Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
-slices, tuples, references, generic types, traits, closures, `Option`, `Result`.
+slices, tuples, references, traits, closures, and a standard `Option` and `Result`.
 
 ## 4. Variables
 
@@ -210,8 +243,8 @@ used anywhere a type can, including inside array types (`[T; 3]`).
   fully typed copy of the function (monomorphisation). A program may create at
   most 1000 copies (`T0071`), which stops generic functions that call
   themselves with ever larger types.
-- Methods cannot have type parameters yet (`T0013`). Structs and enums cannot
-  be generic yet.
+- Methods cannot have type parameters yet (`T0013`). Generic structs and
+  enums are described in §3.2a.
 
 ### 5.1 Methods and associated functions
 

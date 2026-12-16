@@ -9,7 +9,7 @@ reflects the code in this repository.
 | v0.0.2 | Starting Engine | Lexer and parser | **Done** |
 | v0.0.3 | First Carriage | AST and module system | **Done** (shipped in v0.1.1) |
 | v0.1.0 | First Departure | Executable core language | **Done** (scalar subset, native executables) |
-| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5 |
+| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5; generic types in v0.1.6 |
 | v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Not started |
 | v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | Not started |
 | v0.5.0 | Freight Service | Package manager | Manifest reader only |
@@ -29,5 +29,5 @@ native executable) shapes every later stage, so the full vertical slice was
 built first to validate the architecture end to end. Modules followed in
 v0.1.1. Structs, enums, methods and `match` followed in v0.1.2, and arrays
 and `for` loops in v0.1.3, then checked `as` conversions and aggregate `==` in
-v0.1.4, and generic functions in v0.1.5. Next: generic structs and enums
-(`Option<T>`), then traits. The owned `String` follows with move semantics (D-014).
+v0.1.4, generic functions in v0.1.5 and generic structs and enums in v0.1.6.
+Next: `impl` blocks on generic types, then traits. The owned `String` follows with move semantics (D-014).

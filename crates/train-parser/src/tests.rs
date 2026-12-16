@@ -266,3 +266,21 @@ fn renumbering_gives_fresh_ids() {
     let Stmt::Let { init, .. } = &copy.body.stmts[0] else { panic!() };
     assert!(init.id.0 >= p.expr_count);
 }
+
+#[test]
+fn generic_types_and_type_arguments() {
+    let p = parse_ok("enum Option<T> { None, Some(T) }\nstruct P<A, B> { a: A, b: B }\nfn f(x: m.P<Option<u8>, [i32; 2]>) {}\ndepart { let o: Option<u8>= Option.None; let c = x as u8 < y; }");
+    let Item::Enum(e) = &p.items[0] else { panic!() };
+    assert_eq!(e.generics.len(), 1);
+    let Item::Fn(f) = &p.items[2] else { panic!() };
+    let t = &f.params[0].ty;
+    assert_eq!(t.module.as_ref().unwrap().0, "m");
+    assert_eq!(t.args.len(), 2);
+    assert_eq!(t.args[0].args[0].name, "u8");
+    // `>=` after type arguments splits into `>` and `=`; `as u8 < y` is a comparison.
+    let body = depart_body(&p);
+    let Stmt::Let { ty: Some(ty), .. } = &body.stmts[0] else { panic!() };
+    assert_eq!(ty.args.len(), 1);
+    let Stmt::Let { init, .. } = &body.stmts[1] else { panic!() };
+    assert!(matches!(init.kind, ExprKind::Binary(BinOp::Lt, _, _)));
+}

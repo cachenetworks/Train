@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.5)
+# Train Grammar (v0.1.6)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -8,9 +8,9 @@ quoted. `IDENT`, `INT` and `STRING` are defined in
 ```ebnf
 program     = { item } EOF ;
 item        = fn_decl | struct_decl | enum_decl | impl_block | depart | carriage | board ;
-struct_decl = [ "pub" ] "struct" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
+struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
 field       = IDENT ":" type ;
-enum_decl   = [ "pub" ] "enum" IDENT "{" [ variant { "," variant } [ "," ] ] "}" ;
+enum_decl   = [ "pub" ] "enum" IDENT [ generics ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" [ type { "," type } [ "," ] ] ")" ] ;
 impl_block  = "impl" type "{" { [ "pub" ] fn_decl } "}" ;
 carriage    = "carriage" IDENT ";" ;            (* first item of a .carriage file *)
@@ -21,8 +21,9 @@ generics    = "<" [ IDENT { "," IDENT } [ "," ] ] ">" ;
 params      = ( receiver [ "," param { "," param } ] | param { "," param } ) [ "," ] ;
 receiver    = "self" | "&" "self" | "&" "mut" "self" ;
 param       = [ "mut" ] IDENT ":" type ;
-type        = IDENT [ "." IDENT ]             (* builtin, Type, or module.Type *)
+type        = IDENT [ "." IDENT ] [ type_args ]   (* builtin, Type, module.Type, Type<A, B> *)
             | "[" type ";" INT "]" ;          (* array *)
+type_args   = "<" [ type { "," type } [ "," ] ] ">" ;  (* a closing ">=" splits into ">" "=" *)
 
 block       = "{" { stmt } [ expr ] "}" ;
 stmt        = let_stmt
@@ -39,7 +40,7 @@ comparison  = additive [ cmp_op additive ] ;  (* non-associative *)
 cmp_op      = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 additive    = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
-cast        = unary { "as" type } ;
+cast        = unary { "as" type } ;          (* no type_args after "as" *)
 unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
 primary     = INT | STRING | "true" | "false"

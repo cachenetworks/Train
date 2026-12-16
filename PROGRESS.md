@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 0.1.5 "Building Steam, part 4" (2026-12-16)
+**Current version:** 0.1.6 "Building Steam, part 5" (2026-12-16)
 
 ## Works today
 
@@ -17,13 +17,14 @@
 - Fixed-size arrays `[T; N]` with bounds-checked indexing, element assignment
   and `len()`, and `for` loops over ranges and arrays.
 - Checked `as` conversions, and `==` on structs, enums and arrays.
-- Generic functions with inferred type arguments, compiled per instantiation.
+- Generic functions, structs and enums (`Option<T>`) with inferred type
+  arguments, compiled per instantiation.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
   `while`, `loop`, `break`, `continue`, `return`, `say` with interpolation, and
   `assert`.
-- Diagnostics: 41 stable codes, multiple errors per run, and themed,
+- Diagnostics: 42 stable codes, multiple errors per run, and themed,
   professional and JSON output.
 
 ## Verified on
@@ -34,6 +35,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 11 run-pass
-(two multi-module), 9 run-fail and 30 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 12 run-pass
+(two multi-module), 9 run-fail and 31 compile-fail programs. The run tests are built in both the
 debug and release profiles.

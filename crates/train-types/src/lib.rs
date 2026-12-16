@@ -167,6 +167,11 @@ pub struct StructDef {
     pub module: String,
     pub public: bool,
     pub fields: Vec<(String, Ty)>,
+    /// For a generic type: its `Ty::Param`s. Fields mention them.
+    pub generics: Vec<Ty>,
+    /// For an instantiation such as `Pair<i32>`: the template's index and
+    /// the type arguments.
+    pub instance: Option<(u32, Vec<Ty>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +180,10 @@ pub struct EnumDef {
     pub module: String,
     pub public: bool,
     pub variants: Vec<(String, Vec<Ty>)>,
+    /// See [`StructDef::generics`].
+    pub generics: Vec<Ty>,
+    /// See [`StructDef::instance`].
+    pub instance: Option<(u32, Vec<Ty>)>,
 }
 
 /// What a call-like or path expression refers to.
@@ -384,6 +393,13 @@ struct Checker {
     /// Next fresh `ExprId` for instantiated copies.
     next_id: u32,
     instance_count: usize,
+    /// Instantiated generic types by (template, arguments).
+    type_cache: HashMap<(Ty, Vec<Ty>), Ty>,
+    /// Every instantiated type with the span that first requested it.
+    type_instances: Vec<(Ty, Span)>,
+    /// Set once every template's fields are resolved; earlier instances are
+    /// filled in afterwards.
+    types_defined: bool,
 }
 
 /// Check a single-file program (the entry module).
@@ -410,21 +426,27 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         pending: Vec::new(),
         next_id: expr_count,
         instance_count: 0,
+        type_cache: HashMap::new(),
+        type_instances: Vec::new(),
+        types_defined: false,
     };
     ARRAY_TYPES.with(|a| a.borrow_mut().clear());
     PARAM_NAMES.with(|a| a.borrow_mut().clear());
     for m in modules {
         c.declare_types(m);
     }
-    TYPE_NAMES.with(|n| {
-        *n.borrow_mut() = (
-            c.info.structs.iter().map(|s| s.name.clone()).collect(),
-            c.info.enums.iter().map(|e| e.name.clone()).collect(),
-        )
-    });
+    c.sync_names();
     for m in modules {
         c.enter(m);
         c.define_types(m);
+    }
+    // Instances requested while fields were still being resolved are filled now.
+    c.types_defined = true;
+    let mut i = 0;
+    while i < c.type_instances.len() {
+        let (ty, span) = c.type_instances[i];
+        c.fill_instance(ty, span);
+        i += 1;
     }
     c.check_recursive_types(modules);
     for m in modules {
@@ -499,9 +521,9 @@ impl Checker {
     /// other in any order.
     fn declare_types(&mut self, m: &Module) {
         for item in &m.items {
-            let (name, span, public, is_struct) = match item {
-                Item::Struct(s) => (&s.name, s.name_span, s.public, true),
-                Item::Enum(e) => (&e.name, e.name_span, e.public, false),
+            let (name, span, public, is_struct, generic_names) = match item {
+                Item::Struct(s) => (&s.name, s.name_span, s.public, true, &s.generics),
+                Item::Enum(e) => (&e.name, e.name_span, e.public, false, &e.generics),
                 _ => continue,
             };
             let key = qualified(&m.name, name);
@@ -512,12 +534,21 @@ impl Checker {
                 );
                 continue;
             }
+            let mut generics: Vec<Ty> = Vec::new();
+            for (pname, pspan) in generic_names {
+                if self.info.params.iter().rev().take(generics.len()).any(|n| n == pname) {
+                    self.err(Diagnostic::error("T0025", format!("type parameter `{pname}` is declared twice"), *pspan));
+                }
+                generics.push(self.new_param(pname));
+            }
             let ty = if is_struct {
                 self.info.structs.push(StructDef {
                     name: name.clone(),
                     module: m.name.clone(),
                     public,
                     fields: Vec::new(),
+                    generics,
+                    instance: None,
                 });
                 Ty::Struct(self.info.structs.len() as u32 - 1)
             } else {
@@ -526,6 +557,8 @@ impl Checker {
                     module: m.name.clone(),
                     public,
                     variants: Vec::new(),
+                    generics,
+                    instance: None,
                 });
                 Ty::Enum(self.info.enums.len() as u32 - 1)
             };
@@ -542,6 +575,8 @@ impl Checker {
                     if !self.info.structs[id as usize].fields.is_empty() {
                         continue; // duplicate definition, already reported
                     }
+                    let params = self.info.structs[id as usize].generics.clone();
+                    self.type_params = s.generics.iter().map(|g| g.0.clone()).zip(params).collect();
                     let mut fields: Vec<(String, Ty)> = Vec::new();
                     for f in &s.fields {
                         let ty = self.resolve_type(&f.ty);
@@ -556,12 +591,15 @@ impl Checker {
                         fields.push((f.name.clone(), ty));
                     }
                     self.info.structs[id as usize].fields = fields;
+                    self.type_params.clear();
                 }
                 Item::Enum(e) => {
                     let Some(&Ty::Enum(id)) = self.types.get(&qualified(&m.name, &e.name)) else { continue };
                     if !self.info.enums[id as usize].variants.is_empty() {
                         continue;
                     }
+                    let params = self.info.enums[id as usize].generics.clone();
+                    self.type_params = e.generics.iter().map(|g| g.0.clone()).zip(params).collect();
                     if e.variants.is_empty() {
                         self.err(
                             Diagnostic::error("T0021", format!("enum `{}` has no variants", e.name), e.name_span)
@@ -582,6 +620,7 @@ impl Checker {
                         variants.push((v.name.clone(), tys));
                     }
                     self.info.enums[id as usize].variants = variants;
+                    self.type_params.clear();
                 }
                 _ => {}
             }
@@ -611,6 +650,9 @@ impl Checker {
                     _ => continue,
                 };
                 let Some(&ty) = self.types.get(&qualified(&m.name, name)) else { continue };
+                // A generic type is checked through `Name<T, ...>` itself.
+                let params = self.template_params(ty);
+                let ty = if params.is_empty() { ty } else { self.instantiate(ty, params, span) };
                 if contains(&self.info, ty, ty, &mut Vec::new()) {
                     self.err(
                         Diagnostic::error("T0037", format!("recursive type `{name}` has infinite size"), span)
@@ -712,7 +754,29 @@ impl Checker {
             return self.array_ty(elem, a.len, t.span);
         }
         if let Some(ty) = self.lookup_type(t.module.as_ref(), &t.name, t.span) {
-            return ty;
+            let params = self.template_params(ty);
+            if params.len() != t.args.len() {
+                let msg = if params.is_empty() {
+                    format!("`{}` takes no type arguments", t.name)
+                } else {
+                    format!("`{}` takes {} type argument(s) but {} were given", t.name, params.len(), t.args.len())
+                };
+                let names: Vec<String> = params.iter().map(|p| p.to_string()).collect();
+                let mut d = Diagnostic::error("T0072", msg, t.span).label("wrong number of type arguments");
+                if !params.is_empty() {
+                    d = d.help(format!("Write `{}<{}>` with concrete types.", t.name, names.join(", ")));
+                }
+                self.err(d);
+                return Ty::Error;
+            }
+            if params.is_empty() {
+                return ty;
+            }
+            let args: Vec<Ty> = t.args.iter().map(|a| self.resolve_type(a)).collect();
+            if args.contains(&Ty::Error) {
+                return Ty::Error;
+            }
+            return self.instantiate(ty, args, t.span);
         }
         let mut d = Diagnostic::error("T0024", format!("unknown type `{}`", t.name), t.span).label("not a known type");
         let hint = match t.name.as_str() {
@@ -750,6 +814,15 @@ impl Checker {
 
     /// The type an `impl` block attaches to, if valid here.
     fn impl_target(&mut self, b: &ImplBlock) -> Option<Ty> {
+        let template = self.lookup_type(b.ty.module.as_ref(), &b.ty.name, b.ty.span);
+        if !b.ty.args.is_empty() || template.is_some_and(|t| !self.template_params(t).is_empty()) {
+            self.err(
+                Diagnostic::error("T0013", "methods on generic types not implemented yet", b.ty.span)
+                    .label("generic type")
+                    .help("Use generic free functions that take the type as a parameter."),
+            );
+            return None;
+        }
         let ty = self.resolve_type(&b.ty);
         match ty {
             Ty::Error => None,
@@ -816,9 +889,7 @@ impl Checker {
                                 *span,
                             ));
                         }
-                        let ty = Ty::Param(self.info.params.len() as u32);
-                        self.info.params.push(name.clone());
-                        PARAM_NAMES.with(|n| n.borrow_mut().push(name.clone()));
+                        let ty = self.new_param(name);
                         self.type_params.insert(name.clone(), ty);
                         params.push(ty);
                     }
@@ -1246,7 +1317,7 @@ impl Checker {
                 self.call(e, None, callee, *callee_span, args, e.span, expected)
             }
             ExprKind::MethodCall { receiver, method, method_span, args } => {
-                self.method_call(e, receiver, method, *method_span, args)
+                self.method_call(e, receiver, method, *method_span, args, expected)
             }
             ExprKind::Field { base, name, name_span } => {
                 if let Some(ty) = self.type_path(base) {
@@ -1274,6 +1345,15 @@ impl Checker {
                             Diagnostic::error("T0023", format!("variant `{ty}.{name}` has {n} field(s)"), e.span)
                                 .help(format!("Construct it with `{ty}.{name}(...)`.")),
                         );
+                    }
+                    let mut ty = ty;
+                    let mut id = id;
+                    let params = self.template_params(ty);
+                    if !params.is_empty() {
+                        let map = self.map_from_expected(ty, expected, params.len());
+                        ty = self.finish_inference(ty, &params, map, &format!("{ty}.{name}"), e.span);
+                        let Ty::Enum(i) = ty else { return Ty::Error };
+                        id = i;
                     }
                     self.info.resolved.insert(e.id, Resolved::Variant { enum_id: id, index });
                     return ty;
@@ -1337,21 +1417,28 @@ impl Checker {
                     return Ty::Error;
                 };
                 let defs = self.info.structs[id as usize].fields.clone();
+                let params = self.info.structs[id as usize].generics.clone();
+                let mut map = self.map_from_expected(Ty::Struct(id), expected, params.len());
                 let mut seen: Vec<&str> = Vec::new();
                 for f in fields {
-                    let want = defs.iter().find(|d| d.0 == f.name).map(|d| d.1);
+                    let declared = defs.iter().find(|d| d.0 == f.name).map(|d| d.1);
                     if seen.contains(&f.name.as_str()) {
                         self.err(Diagnostic::error("T0038", format!("field `{}` is given twice", f.name), f.span));
-                    } else if want.is_none() {
+                    } else if declared.is_none() {
                         self.err(
                             Diagnostic::error("T0038", format!("struct `{name}` has no field `{}`", f.name), f.span)
                                 .label("unknown field"),
                         );
                     }
                     seen.push(&f.name);
+                    let want = declared.and_then(|d| self.subst(d, &params, &map, f.span));
                     let t = self.expr(&f.value, want);
-                    if let Some(w) = want {
-                        self.expect_ty(&f.value, t, w);
+                    match declared {
+                        Some(d) if !params.is_empty() => {
+                            self.unify_or_report(d, t, want, &params, &mut map, f.value.span)
+                        }
+                        Some(d) => self.expect_ty(&f.value, t, d),
+                        None => {}
                     }
                 }
                 let missing: Vec<&str> = defs.iter().map(|d| d.0.as_str()).filter(|n| !seen.contains(n)).collect();
@@ -1364,6 +1451,9 @@ impl Checker {
                         )
                         .help("Every field must be initialised."),
                     );
+                }
+                if !params.is_empty() {
+                    return self.finish_inference(Ty::Struct(id), &params, map, name, *name_span);
                 }
                 Ty::Struct(id)
             }
@@ -1642,7 +1732,13 @@ impl Checker {
             (lt, rt)
         } else {
             let lt = self.expr(l, hint);
-            let rt = self.expr(r, Some(lt).filter(|t| t.is_int()).or(hint));
+            // `==` passes the left type down so `x == Option.Some(5)` infers.
+            let rhint = if matches!(op, BinOp::Eq | BinOp::Ne) && !matches!(lt, Ty::Error | Ty::Never) {
+                Some(lt)
+            } else {
+                Some(lt).filter(|t| t.is_int()).or(hint)
+            };
+            let rt = self.expr(r, rhint);
             (lt, rt)
         };
         if lt == Ty::Error || rt == Ty::Error {
@@ -1692,7 +1788,15 @@ impl Checker {
         }
     }
 
-    fn method_call(&mut self, e: &Expr, receiver: &Expr, method: &str, method_span: Span, args: &[Expr]) -> Ty {
+    fn method_call(
+        &mut self,
+        e: &Expr,
+        receiver: &Expr,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+        expected: Option<Ty>,
+    ) -> Ty {
         // `Type.f(...)`: a variant with fields, or an associated function.
         if let Some(ty) = self.type_path(receiver) {
             if ty == Ty::Error {
@@ -1702,6 +1806,34 @@ impl Checker {
             if let Ty::Enum(id) = ty {
                 if let Some(index) = self.variant_index(id, method) {
                     let fields = self.info.enums[id as usize].variants[index as usize].1.clone();
+                    let params = self.template_params(ty);
+                    if !params.is_empty() && !fields.is_empty() {
+                        // `Option.Some(5)`: infer the type arguments.
+                        let mut map = self.map_from_expected(ty, expected, params.len());
+                        if fields.len() != args.len() {
+                            self.err(Diagnostic::error(
+                                "T0023",
+                                format!(
+                                    "variant `{ty}.{method}` takes {} argument(s) but {} were supplied",
+                                    fields.len(),
+                                    args.len()
+                                ),
+                                e.span,
+                            ));
+                        }
+                        for (i, a) in args.iter().enumerate() {
+                            let p = fields.get(i).copied();
+                            let want = p.and_then(|p| self.subst(p, &params, &map, a.span));
+                            let t = self.expr(a, want);
+                            if let Some(p) = p {
+                                self.unify_or_report(p, t, want, &params, &mut map, a.span);
+                            }
+                        }
+                        let inst = self.finish_inference(ty, &params, map, &format!("{ty}.{method}"), e.span);
+                        let Ty::Enum(iid) = inst else { return Ty::Error };
+                        self.info.resolved.insert(e.id, Resolved::Variant { enum_id: iid, index });
+                        return inst;
+                    }
                     if fields.is_empty() {
                         self.err(
                             Diagnostic::error("T0023", format!("variant `{ty}.{method}` has no fields"), e.span)
@@ -1937,15 +2069,175 @@ impl Checker {
         match ty {
             Ty::Param(_) => true,
             Ty::Array(i) => self.contains_param(self.info.arrays[i as usize].0),
-            _ => false,
+            _ => self.instance_of(ty).is_some_and(|(_, args)| args.iter().any(|&a| self.contains_param(a))),
+        }
+    }
+
+    fn new_param(&mut self, name: &str) -> Ty {
+        let ty = Ty::Param(self.info.params.len() as u32);
+        self.info.params.push(name.to_string());
+        PARAM_NAMES.with(|n| n.borrow_mut().push(name.to_string()));
+        ty
+    }
+
+    fn sync_names(&self) {
+        TYPE_NAMES.with(|n| {
+            *n.borrow_mut() = (
+                self.info.structs.iter().map(|s| s.name.clone()).collect(),
+                self.info.enums.iter().map(|e| e.name.clone()).collect(),
+            )
+        });
+    }
+
+    /// The type parameters of a generic struct or enum (empty otherwise).
+    fn template_params(&self, ty: Ty) -> Vec<Ty> {
+        match ty {
+            Ty::Struct(i) => self.info.structs[i as usize].generics.clone(),
+            Ty::Enum(i) => self.info.enums[i as usize].generics.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `(template, arguments)` if `ty` is an instantiated generic type.
+    fn instance_of(&self, ty: Ty) -> Option<(Ty, Vec<Ty>)> {
+        match ty {
+            Ty::Struct(i) => self.info.structs[i as usize].instance.clone().map(|(t, a)| (Ty::Struct(t), a)),
+            Ty::Enum(i) => self.info.enums[i as usize].instance.clone().map(|(t, a)| (Ty::Enum(t), a)),
+            _ => None,
+        }
+    }
+
+    /// `template<args>`, created on first use.
+    fn instantiate(&mut self, template: Ty, args: Vec<Ty>, span: Span) -> Ty {
+        if let Some(&t) = self.type_cache.get(&(template, args.clone())) {
+            return t;
+        }
+        if self.type_instances.len() >= MAX_INSTANCES {
+            self.err(
+                Diagnostic::error("T0071", format!("too many instantiations of generic type `{template}`"), span)
+                    .note(format!("the limit is {MAX_INSTANCES}; a generic type that contains itself with larger arguments never stops")),
+            );
+            return Ty::Error;
+        }
+        let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let ty = match template {
+            Ty::Struct(t) => {
+                let d = &self.info.structs[t as usize];
+                let def = StructDef {
+                    name: format!("{}<{}>", d.name, shown.join(", ")),
+                    module: d.module.clone(),
+                    public: d.public,
+                    fields: Vec::new(),
+                    generics: Vec::new(),
+                    instance: Some((t, args.clone())),
+                };
+                self.info.structs.push(def);
+                Ty::Struct(self.info.structs.len() as u32 - 1)
+            }
+            Ty::Enum(t) => {
+                let d = &self.info.enums[t as usize];
+                let def = EnumDef {
+                    name: format!("{}<{}>", d.name, shown.join(", ")),
+                    module: d.module.clone(),
+                    public: d.public,
+                    variants: Vec::new(),
+                    generics: Vec::new(),
+                    instance: Some((t, args.clone())),
+                };
+                self.info.enums.push(def);
+                Ty::Enum(self.info.enums.len() as u32 - 1)
+            }
+            _ => return Ty::Error,
+        };
+        self.type_cache.insert((template, args), ty);
+        self.type_instances.push((ty, span));
+        self.sync_names();
+        if self.types_defined {
+            self.fill_instance(ty, span);
+        }
+        ty
+    }
+
+    /// Compute an instance's fields or variants from its template.
+    fn fill_instance(&mut self, ty: Ty, span: Span) {
+        let Some((template, args)) = self.instance_of(ty) else { return };
+        let map: Vec<Option<Ty>> = args.iter().map(|&a| Some(a)).collect();
+        let params = self.template_params(template);
+        match (ty, template) {
+            (Ty::Struct(i), Ty::Struct(t)) => {
+                let fields = self.info.structs[t as usize].fields.clone();
+                let fields = fields
+                    .into_iter()
+                    .map(|(n, f)| (n, self.subst(f, &params, &map, span).unwrap_or(Ty::Error)))
+                    .collect();
+                self.info.structs[i as usize].fields = fields;
+            }
+            (Ty::Enum(i), Ty::Enum(t)) => {
+                let variants = self.info.enums[t as usize].variants.clone();
+                let variants = variants
+                    .into_iter()
+                    .map(|(n, fs)| {
+                        (n, fs.into_iter().map(|f| self.subst(f, &params, &map, span).unwrap_or(Ty::Error)).collect())
+                    })
+                    .collect();
+                self.info.enums[i as usize].variants = variants;
+            }
+            _ => {}
+        }
+        if !args.iter().any(|&a| self.contains_param(a)) && self.info.leaf_count(ty) > MAX_LEAVES {
+            self.err(Self::too_large(&format!("type `{ty}`"), span));
+        }
+    }
+
+    /// Type arguments of `template` already known from an expected type.
+    fn map_from_expected(&self, template: Ty, expected: Option<Ty>, n: usize) -> Vec<Option<Ty>> {
+        match expected.and_then(|e| self.instance_of(e)) {
+            Some((t, args)) if t == template => args.into_iter().map(Some).collect(),
+            _ => vec![None; n],
+        }
+    }
+
+    /// Instantiate `template` once inference is done, or report the first
+    /// parameter that could not be inferred.
+    fn finish_inference(&mut self, template: Ty, params: &[Ty], map: Vec<Option<Ty>>, what: &str, span: Span) -> Ty {
+        if let Some(i) = map.iter().position(|m| m.is_none()) {
+            self.err(
+                Diagnostic::error("T0070", format!("cannot infer type parameter `{}` of `{what}`", params[i]), span)
+                    .label("type unknown")
+                    .help("Annotate the variable that receives the value, for example `let x: Option<i32> = ...`."),
+            );
+            return Ty::Error;
+        }
+        let args: Vec<Ty> = map.into_iter().map(Option::unwrap).collect();
+        if args.contains(&Ty::Error) {
+            return Ty::Error;
+        }
+        self.instantiate(template, args, span)
+    }
+
+    fn unify_or_report(
+        &mut self,
+        param: Ty,
+        actual: Ty,
+        want: Option<Ty>,
+        params: &[Ty],
+        map: &mut [Option<Ty>],
+        span: Span,
+    ) {
+        if !self.unify(param, actual, params, map) {
+            let shown = want.map_or(param.to_string(), |w| w.to_string());
+            self.err(
+                Diagnostic::error("T0021", format!("type mismatch: expected `{shown}`, found `{actual}`"), span)
+                    .label(format!("this is `{actual}`")),
+            );
         }
     }
 
     /// `ty` with the type parameters of `g` replaced by `map`, or `None` if
     /// some parameter it mentions is not known yet.
-    fn subst(&mut self, ty: Ty, g: &GenericFn, map: &[Option<Ty>], span: Span) -> Option<Ty> {
+    fn subst(&mut self, ty: Ty, params: &[Ty], map: &[Option<Ty>], span: Span) -> Option<Ty> {
         match ty {
-            Ty::Param(_) => match g.params.iter().position(|&p| p == ty) {
+            Ty::Param(_) => match params.iter().position(|&p| p == ty) {
                 Some(i) => map[i],
                 None => Some(ty),
             },
@@ -1954,20 +2246,29 @@ impl Checker {
                 if !self.contains_param(elem) {
                     return Some(ty);
                 }
-                let elem = self.subst(elem, g, map, span)?;
+                let elem = self.subst(elem, params, map, span)?;
                 Some(self.array_ty(elem, u128::from(len), span))
             }
-            _ => Some(ty),
+            _ => match self.instance_of(ty) {
+                Some((template, args)) if args.iter().any(|&a| self.contains_param(a)) => {
+                    let mut new = Vec::new();
+                    for a in args {
+                        new.push(self.subst(a, params, map, span)?);
+                    }
+                    Some(self.instantiate(template, new, span))
+                }
+                _ => Some(ty),
+            },
         }
     }
 
     /// Match a parameter type against an argument type, binding type
     /// parameters. Returns false on a conflict.
-    fn unify(&self, param: Ty, arg: Ty, g: &GenericFn, map: &mut [Option<Ty>]) -> bool {
+    fn unify(&self, param: Ty, arg: Ty, params: &[Ty], map: &mut [Option<Ty>]) -> bool {
         if matches!(arg, Ty::Never | Ty::Error) {
             return true;
         }
-        if let Some(i) = g.params.iter().position(|&p| p == param) {
+        if let Some(i) = params.iter().position(|&p| p == param) {
             return match map[i] {
                 None => {
                     map[i] = Some(arg);
@@ -1976,9 +2277,17 @@ impl Checker {
                 Some(t) => t == arg,
             };
         }
-        match (self.info.array(param), self.info.array(arg)) {
-            (Some((pe, pl)), Some((ae, al))) if self.contains_param(pe) => pl == al && self.unify(pe, ae, g, map),
-            _ => param == arg,
+        if !self.contains_param(param) {
+            return param == arg;
+        }
+        if let (Some((pe, pl)), Some((ae, al))) = (self.info.array(param), self.info.array(arg)) {
+            return pl == al && self.unify(pe, ae, params, map);
+        }
+        match (self.instance_of(param), self.instance_of(arg)) {
+            (Some((pt, pa)), Some((at, aa))) if pt == at => {
+                pa.iter().zip(&aa).all(|(&p, &a)| self.unify(p, a, params, map))
+            }
+            _ => false,
         }
     }
 
@@ -2009,22 +2318,16 @@ impl Checker {
         // arguments adopt it (`let x: u8 = pick(true, 1, 2)`).
         if let Some(e) = expected {
             let mut trial = map.clone();
-            if self.unify(sig.ret, e, g, &mut trial) {
+            if self.unify(sig.ret, e, &g.params, &mut trial) {
                 map = trial;
             }
         }
         for (i, a) in args.iter().enumerate() {
             let p = sig.params.get(i).copied();
-            let want = p.and_then(|p| self.subst(p, g, &map, span));
+            let want = p.and_then(|p| self.subst(p, &g.params, &map, span));
             let t = self.expr(a, want);
             if let Some(p) = p {
-                if !self.unify(p, t, g, &mut map) {
-                    let shown = want.map_or(p.to_string(), |w| w.to_string());
-                    self.err(
-                        Diagnostic::error("T0021", format!("type mismatch: expected `{shown}`, found `{t}`"), a.span)
-                            .label(format!("this is `{t}`")),
-                    );
-                }
+                self.unify_or_report(p, t, want, &g.params, &mut map, a.span);
             }
         }
         if let Some(i) = map.iter().position(|m| m.is_none()) {
@@ -2041,7 +2344,7 @@ impl Checker {
             return Ty::Error;
         }
         let map: Vec<Option<Ty>> = tys.iter().map(|&t| Some(t)).collect();
-        let ret = self.subst(sig.ret, g, &map, span).unwrap_or(Ty::Error);
+        let ret = self.subst(sig.ret, &g.params, &map, span).unwrap_or(Ty::Error);
         if tys.iter().any(|&t| self.contains_param(t)) {
             // A call inside another generic body: instantiated later, once the
             // enclosing function is instantiated with concrete types.
@@ -2057,7 +2360,8 @@ impl Checker {
                 );
                 return Ty::Error;
             }
-            let params = sig.params.iter().map(|&p| self.subst(p, g, &map, span).unwrap_or(Ty::Error)).collect();
+            let params =
+                sig.params.iter().map(|&p| self.subst(p, &g.params, &map, span).unwrap_or(Ty::Error)).collect();
             self.info.fns.insert(key.clone(), FnSig { public: sig.public, receiver: None, params, ret });
             self.instance_count += 1;
             let symbol = format!("train_{}__{}__g{}", g.module, g.decl.name, self.instance_count);
@@ -2195,7 +2499,8 @@ impl Checker {
                         return Cover::Partial;
                     }
                     let named = self.lookup_type(module.as_ref(), tname, *tspan);
-                    if named != Some(ty) {
+                    let template = self.instance_of(ty).map(|(t, _)| t);
+                    if named != Some(ty) && (named.is_none() || named != template) {
                         self.err(
                             Diagnostic::error("T0061", format!("expected a `{ty}` pattern, found `{tname}`"), *tspan)
                                 .label("wrong type"),

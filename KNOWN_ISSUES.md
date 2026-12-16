@@ -8,7 +8,8 @@
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
 - **All struct fields are visible** wherever the struct type is.
-- **Generics are limited to free functions** without trait bounds: no generic structs, enums or methods, and no explicit type arguments (`f::<T>()`).
+- **Generics have no trait bounds**, no `impl` blocks on generic types, no generic methods, and no explicit type arguments in expressions (`f::<T>()`).
+- **No standard library yet:** programs declare their own `Option` and `Result`.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Host-only compilation.** `--target` accepts only the host platform.

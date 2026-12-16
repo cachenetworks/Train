@@ -96,6 +96,8 @@ pub struct StructDecl {
     pub public: bool,
     pub name: String,
     pub name_span: Span,
+    /// Type parameters: `struct Name<T, U>`.
+    pub generics: Vec<(String, Span)>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -112,6 +114,8 @@ pub struct EnumDecl {
     pub public: bool,
     pub name: String,
     pub name_span: Span,
+    /// Type parameters: `enum Name<T>`.
+    pub generics: Vec<(String, Span)>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -140,6 +144,8 @@ pub struct TypeExpr {
     pub name: String,
     /// `[elem; len]` when this is an array type.
     pub array: Option<Box<ArrayTypeExpr>>,
+    /// Type arguments: `Name<A, B>`.
+    pub args: Vec<TypeExpr>,
     pub span: Span,
 }
 

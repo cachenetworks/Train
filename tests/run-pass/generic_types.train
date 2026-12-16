@@ -1,0 +1,65 @@
+// Generic structs and enums, instantiated per set of type arguments.
+
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+struct Wagon {
+    id: u32,
+}
+
+fn unwrap_or<T>(value: Option<T>, fallback: T) -> T {
+    match value {
+        Some(v) => v,
+        None => fallback,
+    }
+}
+
+fn find(ids: [u32; 4], wanted: u32) -> Option<u64> {
+    let mut i: u64 = 0;
+    for id in ids {
+        if id == wanted {
+            return Option.Some(i);
+        }
+        i += 1;
+    }
+    Option.None
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    Pair { first: p.second, second: p.first }
+}
+
+depart {
+    let ids: [u32; 4] = [7, 3, 9, 1];
+    say(unwrap_or(find(ids, 9), 99));
+    say(unwrap_or(find(ids, 5), 99));
+
+    let empty: Option<bool> = Option.None;
+    say(unwrap_or(empty, true));
+
+    let p = Pair { first: 1, second: "one" };
+    let q = swap(p);
+    say("{q.first} = {q.second}");
+
+    let w: Option<Wagon> = Option.Some(Wagon { id: 12 });
+    match w {
+        Option.Some(wagon) => say(wagon.id),
+        Option.None => say("no wagon"),
+    }
+
+    // Nested instantiations and equality.
+    let nested: Option<Option<u8>> = Option.Some(Option.Some(5));
+    say(nested == Option.Some(Option.Some(5)));
+    let mut slots: [Option<i32>; 3] = [Option.None; 3];
+    slots[1] = Option.Some(-4);
+    for s in slots {
+        say(unwrap_or(s, 0));
+    }
+}

@@ -54,7 +54,8 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [ ] Owned `String`, slices, growable collections
 - [x] Explicit, checked `as` conversions
 - [x] Generic functions (monomorphised)
-- [ ] Generic structs and enums, generic methods
+- [x] Generic structs and enums
+- [ ] `impl` blocks on generic types, generic methods
 - [ ] Traits and trait bounds
 
 ## Phase 3 — Native compilation

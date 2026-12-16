@@ -106,3 +106,13 @@ whole checker unchanged, and catches size limits (`T0065`) that only concrete
 types reveal. Instantiations are capped at 1000 (`T0071`). Without trait
 bounds an opaque type supports no operations, which is sound but restrictive.
 Bounds come with traits.
+
+## D-016: Generic types are instantiated eagerly into concrete definitions (2026-12-16)
+Each use of a generic struct or enum with new type arguments appends a
+concrete `StructDef` or `EnumDef` (`Option<u8>`), cached by template and
+arguments. Everything downstream (field access, `match`, equality, code
+generation) then sees ordinary types, as with generic functions (D-015).
+Instances requested while templates are still being resolved are filled in
+once all templates are known. A template's self-containment is checked
+through its own instance `Name<T>`, and instantiations are capped like
+function instances (`T0071`).
