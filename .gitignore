@@ -1,2 +1,5 @@
 /target
 **/build/
+
+# Local Claude Code state (agent worktrees)
+.claude/
