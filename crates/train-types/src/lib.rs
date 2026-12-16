@@ -167,6 +167,8 @@ pub struct StructDef {
     pub module: String,
     pub public: bool,
     pub fields: Vec<(String, Ty)>,
+    /// Whether each field is `pub`, parallel to `fields`.
+    pub field_public: Vec<bool>,
     /// For a generic type: its `Ty::Param`s. Fields mention them.
     pub generics: Vec<Ty>,
     /// For an instantiation such as `Pair<i32>`: the template's index and
@@ -353,20 +355,35 @@ enum Cover {
 }
 
 /// Do `rows` together match every value of the tuple type `tys`?
-/// A small instance of the classic pattern-matrix usefulness check: `bool`
-/// columns are split by constructor; other columns need a catch-all.
-fn rows_exhaustive(rows: &[Vec<Cover>], tys: &[Ty]) -> bool {
-    let Some((_, rest)) = tys.split_first() else { return !rows.is_empty() };
+/// The classic pattern-matrix usefulness check: `bool` and enum columns are
+/// split by constructor (an enum variant's fields become new columns); other
+/// columns need a catch-all.
+fn rows_exhaustive(info: &TypeInfo, rows: &[Vec<Cover>], tys: &[Ty]) -> bool {
+    let Some((first, rest)) = tys.split_first() else { return !rows.is_empty() };
     let tail = |keep: &dyn Fn(&Cover) -> bool| -> Vec<Vec<Cover>> {
         rows.iter().filter(|r| keep(&r[0])).map(|r| r[1..].to_vec()).collect()
     };
-    if tys[0] == Ty::Bool {
-        [true, false].iter().all(|&b| {
+    match *first {
+        Ty::Bool => [true, false].iter().all(|&b| {
             let r = tail(&|c| matches!(c, Cover::All) || matches!(c, Cover::Bool(x) if *x == b));
-            rows_exhaustive(&r, rest)
-        })
-    } else {
-        rows_exhaustive(&tail(&|c| matches!(c, Cover::All)), rest)
+            rows_exhaustive(info, &r, rest)
+        }),
+        Ty::Enum(id) => info.enums[id as usize].variants.iter().enumerate().all(|(vi, (_, fields))| {
+            let expanded: Vec<Vec<Cover>> = rows
+                .iter()
+                .filter_map(|r| {
+                    let head = match &r[0] {
+                        Cover::All => vec![Cover::All; fields.len()],
+                        Cover::Variant(v, sub) if *v as usize == vi => sub.clone(),
+                        _ => return None,
+                    };
+                    Some(head.into_iter().chain(r[1..].iter().cloned()).collect())
+                })
+                .collect();
+            let tys: Vec<Ty> = fields.iter().chain(rest).copied().collect();
+            rows_exhaustive(info, &expanded, &tys)
+        }),
+        _ => rows_exhaustive(info, &tail(&|c| matches!(c, Cover::All)), rest),
     }
 }
 
@@ -547,6 +564,7 @@ impl Checker {
                     module: m.name.clone(),
                     public,
                     fields: Vec::new(),
+                    field_public: Vec::new(),
                     generics,
                     instance: None,
                 });
@@ -589,6 +607,7 @@ impl Checker {
                             continue;
                         }
                         fields.push((f.name.clone(), ty));
+                        self.info.structs[id as usize].field_public.push(f.public);
                     }
                     self.info.structs[id as usize].fields = fields;
                     self.type_params.clear();
@@ -1375,6 +1394,7 @@ impl Checker {
                         match def.fields.iter().position(|f| f.0 == *name) {
                             Some(i) => {
                                 let ty = def.fields[i].1;
+                                self.check_field_visible(id, i, *name_span);
                                 self.info.field_index.insert(e.id, i as u32);
                                 ty
                             }
@@ -1422,6 +1442,9 @@ impl Checker {
                 let mut seen: Vec<&str> = Vec::new();
                 for f in fields {
                     let declared = defs.iter().find(|d| d.0 == f.name).map(|d| d.1);
+                    if let Some(i) = defs.iter().position(|d| d.0 == f.name) {
+                        self.check_field_visible(id, i, f.span);
+                    }
                     if seen.contains(&f.name.as_str()) {
                         self.err(Diagnostic::error("T0038", format!("field `{}` is given twice", f.name), f.span));
                     } else if declared.is_none() {
@@ -2073,6 +2096,20 @@ impl Checker {
         }
     }
 
+    /// Fields are private to the struct's carriage unless declared `pub`.
+    fn check_field_visible(&mut self, struct_id: u32, field: usize, span: Span) {
+        let def = &self.info.structs[struct_id as usize];
+        if def.module == self.module || def.field_public.get(field).copied().unwrap_or(true) {
+            return;
+        }
+        let (fname, sname, module) = (def.fields[field].0.clone(), def.name.clone(), def.module.clone());
+        self.err(
+            Diagnostic::error("T0033", format!("field `{fname}` of `{sname}` is private"), span)
+                .label("not visible outside its carriage")
+                .help(format!("Mark it `pub {fname}` in `{module}.carriage`, or use a `pub` method.")),
+        );
+    }
+
     fn new_param(&mut self, name: &str) -> Ty {
         let ty = Ty::Param(self.info.params.len() as u32);
         self.info.params.push(name.to_string());
@@ -2128,6 +2165,7 @@ impl Checker {
                     module: d.module.clone(),
                     public: d.public,
                     fields: Vec::new(),
+                    field_public: Vec::new(),
                     generics: Vec::new(),
                     instance: Some((t, args.clone())),
                 };
@@ -2171,6 +2209,7 @@ impl Checker {
                     .map(|(n, f)| (n, self.subst(f, &params, &map, span).unwrap_or(Ty::Error)))
                     .collect();
                 self.info.structs[i as usize].fields = fields;
+                self.info.structs[i as usize].field_public = self.info.structs[t as usize].field_public.clone();
             }
             (Ty::Enum(i), Ty::Enum(t)) => {
                 let variants = self.info.enums[t as usize].variants.clone();
@@ -2411,7 +2450,7 @@ impl Checker {
                                     _ => None,
                                 })
                                 .collect();
-                            !rows_exhaustive(&rows, fields)
+                            !rows_exhaustive(&self.info, &rows, fields)
                         })
                         .map(|(_, v)| format!("{st}.{}", v.0))
                         .collect()
@@ -2523,18 +2562,8 @@ impl Checker {
                     ));
                 }
                 let mut row = Vec::new();
-                let mut complete = subs.len() == fields.len();
+                let complete = subs.len() == fields.len();
                 for (sub, fty) in subs.iter().zip(fields) {
-                    if matches!(sub.kind, PatKind::Variant { .. })
-                        || matches!(&sub.kind, PatKind::Ident(n) if matches!(fty, Ty::Enum(e) if self.variant_index(e, n).is_some()))
-                    {
-                        self.err(
-                            Diagnostic::error("T0061", "nested variant patterns are not supported yet", sub.span)
-                                .help("Bind the field to a name and `match` on it in the arm body."),
-                        );
-                        complete = false;
-                        continue;
-                    }
                     row.push(self.pattern(sub, fty));
                 }
                 if complete {

@@ -1,2 +1,2 @@
 carriage depot;
-struct Secret { code: i64 }
+struct Secret { pub code: i64 }

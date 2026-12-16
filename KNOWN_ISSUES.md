@@ -4,10 +4,9 @@
   references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
 - **Flat module namespace.** Modules cannot be nested (`board a.b;`).
 - **Structs and enums are copied, not moved or borrowed** (DECISIONS D-009). This is sound today but changes with v0.3.0.
-- **No nested variant patterns** (`A(B(x))`), and no `==` on values containing `str`.
+- **No `==` on values containing `str`.**
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
-- **All struct fields are visible** wherever the struct type is.
 - **Generics have no trait bounds**, no `impl` blocks on generic types, no generic methods, and no explicit type arguments in expressions (`f::<T>()`).
 - **No standard library yet:** programs declare their own `Option` and `Result`.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.

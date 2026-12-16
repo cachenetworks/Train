@@ -46,9 +46,9 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Enumerations (unit and payload variants)
 - [x] `impl` blocks: associated functions, `self` / `&self` / `&mut self` methods
 - [x] Pattern matching (`match`) with exhaustiveness checking
-- [ ] Nested variant patterns
+- [x] Nested variant patterns
 - [x] Equality (`==`) for structs, enums and arrays
-- [ ] Per-field visibility
+- [x] Per-field visibility (`pub` fields)
 - [x] `for` loops over ranges and arrays
 - [x] Fixed-size arrays with bounds-checked indexing
 - [ ] Owned `String`, slices, growable collections

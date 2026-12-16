@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.6. This document describes what is
+**Status:** draft, tracking compiler v0.1.7. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -96,7 +96,9 @@ A struct literal must initialise every field exactly once, in any order
 (`Locomotive { speed: 0, name: "Rocket" }`, `T0038`). `value.field` reads a
 field (`T0039` if there is none). A field can be assigned when the root variable
 is mutable: `loco.speed = 10`, `train.engine.speed += 5` (`T0022` otherwise).
-Fields are visible wherever the type is. A struct may not contain itself by
+Fields are private to the struct's carriage unless declared `pub name: T`.
+Reading, assigning or initialising a private field from another module is
+`T0033`. A struct may not contain itself by
 value, directly or indirectly (`T0037`).
 
 ### 3.2 Enums
@@ -364,13 +366,13 @@ matches. All arms must have the same type (`!` arms excepted). Patterns:
 | `42`, `-1` | an equal integer |
 | `true`, `false` | that boolean |
 
-Sub-patterns inside a variant may be `_`, bindings and literals. Nested
-variant patterns are not supported yet (`T0061`). A pattern that cannot match
-the scrutinee's type is `T0061`.
+Sub-patterns inside a variant may be any pattern, including further variants
+(`Some(Some(n))`, `Signal(Red, true)`). A pattern that cannot match the
+scrutinee's type is `T0061`.
 
 **Exhaustiveness:** a `match` must cover every value (`T0060`). Enum variants
-and `bool` values are tracked, including combinations of boolean fields
-(`A(true, _)`, `A(false, _)`). Integers and `str` need a `_` or binding arm.
+and `bool` values are tracked through any depth of nesting, including
+combinations of fields (`A(true, X)`, `A(false, _)`). Integers and `str` need a `_` or binding arm.
 
 ### 6.6 Conversions with `as`
 

@@ -390,10 +390,11 @@ impl Parser<'_> {
         self.expect(&T::LBrace, "to start the field list")?;
         let mut fields = Vec::new();
         while !self.at(&T::RBrace) {
+            let public = self.eat(&T::Keyword(Kw::Pub));
             let (fname, fspan) = self.ident("for a field name")?;
             self.expect(&T::Colon, "after the field name")?;
             let ty = self.type_expr()?;
-            fields.push(FieldDecl { name: fname, ty, span: fspan.to(self.prev_span()) });
+            fields.push(FieldDecl { public, name: fname, ty, span: fspan.to(self.prev_span()) });
             if !self.eat(&T::Comma) {
                 break;
             }

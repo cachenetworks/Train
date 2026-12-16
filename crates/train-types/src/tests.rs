@@ -132,9 +132,19 @@ fn match_exhaustiveness() {
     );
     assert_eq!(codes("depart { let n = 3; match n { 1 => say(1), 2 => say(2) } }"), vec!["T0060"]);
     assert_eq!(codes("depart { let b = true; match b { true => say(1) } }"), vec!["T0060"]);
+    // Nested variant patterns take part in exhaustiveness checking.
+    ok("enum E { A(E2) }
+enum E2 { X }
+fn f(e: E) { match e { A(X) => {} } }
+depart {}");
     assert_eq!(
-        codes("enum E { A(E2) }\nenum E2 { X }\nfn f(e: E) { match e { A(X) => {} } }\ndepart {}"),
-        vec!["T0061", "T0060"]
+        codes(
+            "enum E { A(E2) }
+enum E2 { X, Y }
+fn f(e: E) { match e { A(X) => {} } }
+depart {}"
+        ),
+        vec!["T0060"]
     );
 }
 

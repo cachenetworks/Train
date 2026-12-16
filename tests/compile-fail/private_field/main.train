@@ -1,0 +1,10 @@
+// error: T0033 T0033 T0033
+board depot;
+
+depart {
+    let mut e = depot.make();
+    say(e.name);
+    say(e.fuel);
+    e.fuel = 3;
+    let f = depot.Engine { name: "x", fuel: 1 };
+}

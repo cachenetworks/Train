@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.6)
+# Train Grammar (v0.1.7)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -9,7 +9,7 @@ quoted. `IDENT`, `INT` and `STRING` are defined in
 program     = { item } EOF ;
 item        = fn_decl | struct_decl | enum_decl | impl_block | depart | carriage | board ;
 struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
-field       = IDENT ":" type ;
+field       = [ "pub" ] IDENT ":" type ;
 enum_decl   = [ "pub" ] "enum" IDENT [ generics ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" [ type { "," type } [ "," ] ] ")" ] ;
 impl_block  = "impl" type "{" { [ "pub" ] fn_decl } "}" ;

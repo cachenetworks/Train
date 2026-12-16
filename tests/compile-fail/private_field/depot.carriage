@@ -1,0 +1,10 @@
+carriage depot;
+
+pub struct Engine {
+    pub name: str,
+    fuel: u32,
+}
+
+pub fn make() -> Engine {
+    Engine { name: "Rocket", fuel: 10 }
+}

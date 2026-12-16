@@ -3,6 +3,17 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.7] "Signal Box" — 2026-12-16
+
+### Added
+- Nested variant patterns (`Some(Some(n))`), with exhaustiveness checking
+  through every level of nesting.
+- Per-field visibility: `pub name: T`.
+
+### Changed
+- **Breaking:** struct fields are now private to their carriage unless marked
+  `pub`. Accessing a private field from another module is `T0033`.
+
 ## [0.1.6] "Building Steam, part 5" — 2026-12-16
 
 ### Added

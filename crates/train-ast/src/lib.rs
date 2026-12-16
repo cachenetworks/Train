@@ -104,6 +104,8 @@ pub struct StructDecl {
 
 #[derive(Clone, Debug)]
 pub struct FieldDecl {
+    /// Declared `pub`: readable and writable from other modules.
+    pub public: bool,
     pub name: String,
     pub ty: TypeExpr,
     pub span: Span,

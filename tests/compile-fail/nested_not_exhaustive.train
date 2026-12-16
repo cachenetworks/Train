@@ -1,0 +1,14 @@
+// error: T0060
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+depart {
+    let o: Option<Option<bool>> = Option.None;
+    let n = match o {
+        Some(Some(true)) => 1,
+        Some(None) => 2,
+        None => 3,
+    };
+}

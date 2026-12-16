@@ -1,0 +1,43 @@
+// Nested variant patterns with exhaustiveness checking.
+
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+enum Light {
+    Red,
+    Green,
+}
+
+enum Track {
+    Clear,
+    Signal(Light, bool),
+}
+
+fn describe(o: Option<Option<u8>>) -> u8 {
+    match o {
+        Some(Some(0)) => 100,
+        Some(Some(n)) => n,
+        Some(None) => 1,
+        None => 0,
+    }
+}
+
+fn go(t: Track) -> bool {
+    match t {
+        Track.Clear => true,
+        Signal(Green, _) => true,
+        Signal(Red, true) => true,
+        Signal(Red, false) => false,
+    }
+}
+
+depart {
+    say(describe(Option.Some(Option.Some(0))));
+    say(describe(Option.Some(Option.Some(7))));
+    say(describe(Option.Some(Option.None)));
+    say(describe(Option.None));
+    say(go(Track.Signal(Light.Red, false)));
+    say(go(Track.Signal(Light.Green, false)));
+}
