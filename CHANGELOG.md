@@ -3,6 +3,13 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.9] "Junction" — 2026-12-16
+
+### Added
+- Nested module paths: `board engine.boiler;` loads `engine/boiler.carriage`,
+  which is used as `boiler`.
+- Boarded modules are also looked up next to the entry file.
+
 ## [0.1.8] "Signal Box, part 2" — 2026-12-16
 
 ### Added

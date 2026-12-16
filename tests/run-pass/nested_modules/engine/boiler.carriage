@@ -1,0 +1,11 @@
+carriage engine.boiler;
+
+board engine.firebox;
+
+pub struct Boiler {
+    pub pressure: u32,
+}
+
+pub fn heat(b: Boiler) -> Boiler {
+    Boiler { pressure: b.pressure + firebox.burn(3) }
+}

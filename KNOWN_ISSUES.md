@@ -2,7 +2,6 @@
 
 - **No ownership or borrow checker yet.** v0.1 is safe only because it has no
   references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
-- **Flat module namespace.** Modules cannot be nested (`board a.b;`).
 - **Structs and enums are copied, not moved or borrowed** (DECISIONS D-009). This is sound today but changes with v0.3.0.
 - **No `==` on values containing `str`.**
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.

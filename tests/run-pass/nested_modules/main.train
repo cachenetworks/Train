@@ -1,0 +1,7 @@
+board engine.boiler;
+
+depart {
+    let b = boiler.Boiler { pressure: 5 };
+    let hot: boiler.Boiler = boiler.heat(b);
+    say(hot.pressure);
+}

@@ -134,6 +134,7 @@ pub fn check_program(
     let mut pending: Vec<(String, PathBuf, Option<Span>)> =
         vec![(train_types::ENTRY_MODULE.to_string(), entry.to_path_buf(), None)];
     let mut entry_text = Some(text);
+    let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
 
     while let Some((name, path, boarded_at)) = pending.pop() {
         let text = match entry_text.take() {
@@ -213,17 +214,19 @@ pub fn check_program(
 
         // Queue boarded modules.
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        // Modules are referred to by the last segment of their path.
         let mut boarded_here: Vec<&str> = Vec::new();
         for item in &items {
             let Item::Board { name: target, span } = item else { continue };
-            if boarded_here.contains(&target.as_str()) {
+            let alias = target.rsplit('.').next().unwrap_or(target);
+            if boarded_here.contains(&alias) {
                 diagnostics.push(
-                    Diagnostic::error("T0025", format!("`{target}` is boarded more than once"), *span)
+                    Diagnostic::error("T0025", format!("a module named `{alias}` is boarded more than once"), *span)
                         .label("duplicate import"),
                 );
                 continue;
             }
-            boarded_here.push(target);
+            boarded_here.push(alias);
             if target == train_types::ENTRY_MODULE {
                 diagnostics.push(
                     Diagnostic::error("T0032", "the entry module cannot be boarded", *span)
@@ -237,9 +240,18 @@ pub fn check_program(
             {
                 continue; // already loaded or queued; cycles are fine
             }
-            let file_name = format!("{target}.carriage");
-            let candidates: Vec<PathBuf> =
-                std::iter::once(dir.join(&file_name)).chain(extra_dirs.iter().map(|d| d.join(&file_name))).collect();
+            // `engine.boiler` lives in `engine/boiler.carriage`, looked up next to the
+            // boarding file, then next to the entry file, then in `extra_dirs`.
+            let file_name = format!("{}.carriage", target.replace('.', "/"));
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            for c in std::iter::once(dir.join(&file_name))
+                .chain(std::iter::once(root.join(&file_name)))
+                .chain(extra_dirs.iter().map(|d| d.join(&file_name)))
+            {
+                if !candidates.contains(&c) {
+                    candidates.push(c);
+                }
+            }
             match candidates.iter().find(|c| c.is_file()) {
                 Some(found) => pending.push((target.clone(), found.clone(), Some(*span))),
                 None => {

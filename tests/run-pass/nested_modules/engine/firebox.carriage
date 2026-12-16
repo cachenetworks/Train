@@ -1,0 +1,5 @@
+carriage engine.firebox;
+
+pub fn burn(coal: u32) -> u32 {
+    coal * 10
+}

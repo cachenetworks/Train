@@ -263,7 +263,12 @@ impl Parser<'_> {
             T::Keyword(Kw::Impl) => Ok(Some(Item::Impl(self.impl_block()?))),
             T::Keyword(kw @ (Kw::Board | Kw::Carriage)) => {
                 let start = self.bump().span;
-                let (name, _) = self.ident(&format!("after `{}`", kw.as_str()))?;
+                // A module path: `engine` or `engine.boiler`.
+                let (mut name, _) = self.ident(&format!("after `{}`", kw.as_str()))?;
+                while self.eat(&T::Dot) {
+                    let (part, _) = self.ident("after `.` in a module path")?;
+                    name = format!("{name}.{part}");
+                }
                 self.expect(&T::Semi, &format!("after the `{}` declaration", kw.as_str()))?;
                 let span = start.to(self.prev_span());
                 Ok(Some(if kw == Kw::Board { Item::Board { name, span } } else { Item::Carriage { name, span } }))

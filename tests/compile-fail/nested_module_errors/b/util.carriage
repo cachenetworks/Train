@@ -1,0 +1,2 @@
+carriage b.util;
+pub fn f() {}

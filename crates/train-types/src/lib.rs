@@ -533,7 +533,19 @@ impl Checker {
     }
 
     fn is_module(&self, name: &str) -> bool {
-        name == self.module || self.boards.iter().any(|b| b == name)
+        self.resolve_module(name).is_some()
+    }
+
+    /// The full name of the module `name` refers to here. A boarded module
+    /// `engine.boiler` is referred to by its last segment, `boiler`.
+    fn resolve_module(&self, name: &str) -> Option<String> {
+        fn last(m: &str) -> &str {
+            m.rsplit('.').next().unwrap_or(m)
+        }
+        if name == self.module || name == last(&self.module) {
+            return Some(self.module.clone());
+        }
+        self.boards.iter().find(|b| *b == name || last(b) == name).cloned()
     }
 
     // ---- types -------------------------------------------------------------
@@ -709,6 +721,7 @@ impl Checker {
                     );
                     return Some(Ty::Error);
                 }
+                let m = &self.resolve_module(m).unwrap_or_default();
                 let ty = self.types.get(&qualified(m, name)).copied()?;
                 if *m != self.module && !self.type_public(ty) {
                     self.err(
@@ -1187,6 +1200,7 @@ impl Checker {
                 if self.lookup(m).is_some() || !self.is_module(m) {
                     return None;
                 }
+                let m = &self.resolve_module(m).unwrap_or_default();
                 let ty = self.types.get(&qualified(m, name)).copied()?;
                 if *m != self.module && !self.type_public(ty) {
                     self.err(
@@ -1905,8 +1919,8 @@ impl Checker {
         // `module.f(...)`
         if let ExprKind::Ident(m) = &receiver.kind {
             if self.lookup(m).is_none() {
-                if self.is_module(m) {
-                    let m = (m.clone(), receiver.span);
+                if let Some(full) = self.resolve_module(m) {
+                    let m = (full, receiver.span);
                     return self.call(e, Some(&m), method, method_span, args, e.span, None);
                 }
                 self.err(

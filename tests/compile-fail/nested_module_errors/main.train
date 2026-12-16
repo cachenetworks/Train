@@ -1,0 +1,8 @@
+// error: T0025 T0032
+board a.util;
+board b.util;
+board c.missing;
+
+depart {
+    util.f();
+}

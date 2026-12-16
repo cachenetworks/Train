@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.8. This document describes what is
+**Status:** draft, tracking compiler v0.1.9. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -24,8 +24,14 @@ A file `NAME.carriage` defines the module `NAME`. Its first item must be
 ### 1.2 Boarding
 
 `board NAME;` makes module `NAME` available in the current file. The compiler
-looks for `NAME.carriage` in the boarding file's directory, then in any extra
-search directories (`train test` adds the project's `src/`). A missing module
+looks for `NAME.carriage` in the boarding file's directory, then in the entry
+file's directory, then in any extra search directories (`train test` adds the
+project's `src/`).
+
+Module paths may be nested: `board engine.boiler;` loads
+`engine/boiler.carriage`, which must declare `carriage engine.boiler;`. The
+module is referred to by its last segment: `boiler.heat()`, `boiler.Boiler`.
+Two boarded modules with the same last segment are `T0025`. A missing module
 is `T0032`. Boarding the same module twice in one file is `T0025`. The entry
 module cannot be boarded. Modules may board each other in cycles: they hold
 only functions, so there is no initialisation order to resolve.

@@ -42,7 +42,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Modules: `carriage` declarations, `.carriage` discovery
 - [x] `board` imports and name resolution across files
 - [x] `pub` visibility for functions
-- [ ] Nested module paths (`board engine.boiler;`)
+- [x] Nested module paths (`board engine.boiler;`)
 - [x] Structures (literals, field access, field assignment, nesting)
 - [x] Enumerations (unit and payload variants)
 - [x] `impl` blocks: associated functions, `self` / `&self` / `&mut self` methods
