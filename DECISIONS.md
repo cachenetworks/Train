@@ -146,3 +146,12 @@ recorded. Running the benchmarks exposed a crash for frames larger than a page
 on Windows; Cranelift inline stack probes (`enable_probestack`,
 `probestack_strategy=inline`) are now always on, at a small cost for large
 frames only.
+
+## D-020: Default trait methods are copied per implementing type (2026-12-16)
+A default body is checked once with `Self` as an opaque parameter bounded by
+the trait, which catches errors at the definition. Each impl that keeps the
+default then gets a renumbered copy, checked with the concrete `Self` and
+compiled like an ordinary method. This is monomorphisation of `Self`,
+consistent with D-015/D-017: no vtables, and calls stay direct. Trait methods
+of built-in types are compiled from the checker's instance list, because
+their keys belong to the type rather than to the impl's module.

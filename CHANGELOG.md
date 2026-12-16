@@ -17,6 +17,9 @@ minor versions may contain breaking changes.
 - `scripts/cross_check_linux.py`: builds every run-pass program for Linux on
   Windows and runs it under WSL (36/36 passed, debug and release, Debian 13,
   glibc 2.41).
+- Default trait method bodies (checked once with an opaque `Self`, then
+  copied into each impl that does not override them), the `Self` type in
+  traits and `impl` blocks, and trait impls for built-in scalar types.
 - `docs/TIR.md`: the design for TIR, the typed CFG intermediate representation
   that ownership, borrow checking and drops will run on (*Proposed*).
 - `trainc -g`: DWARF debug info (line table and `DW_TAG_subprogram` per

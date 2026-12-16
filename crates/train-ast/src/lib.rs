@@ -148,8 +148,10 @@ pub struct TraitDecl {
     pub public: bool,
     pub name: String,
     pub name_span: Span,
-    /// Method signatures; their bodies are empty.
+    /// Methods. A method without a default body has an empty body.
     pub methods: Vec<FnDecl>,
+    /// Whether each method has a default body.
+    pub defaults: Vec<bool>,
     pub span: Span,
 }
 

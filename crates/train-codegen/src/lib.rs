@@ -97,7 +97,12 @@ fn user_fns<'a>(modules: &'a [AstModule], info: &'a TypeInfo) -> Vec<(String, St
                     out.push((qualified(&m.name, &f.name), format!("train_{}__{}", m.name, f.name), f))
                 }
                 // Generic types and methods are compiled through their instances.
-                Item::Impl(b) if b.generics.is_empty() => {
+                // Built-in types' trait methods and trait default methods
+                // are compiled from `info.instances`.
+                Item::Impl(b)
+                    if b.generics.is_empty()
+                        && !(b.ty.module.is_none() && train_types::Ty::from_name(&b.ty.name).is_some()) =>
+                {
                     for f in b.methods.iter().filter(|f| f.generics.is_empty()) {
                         out.push((
                             qualified(&m.name, &format!("{}.{}", b.ty.name, f.name)),

@@ -342,13 +342,6 @@ impl Parser<'_> {
             let span = self.bump().span;
             Block { stmts: Vec::new(), tail: None, span }
         } else {
-            if self.in_trait {
-                self.diags.push(
-                    Diagnostic::error("T0013", "default method bodies not implemented yet", self.span())
-                        .label("trait methods are signatures")
-                        .help("End the signature with `;` and implement it in each `impl` block."),
-                );
-            }
             self.block()?
         };
         let span = start.to(body.span);
@@ -529,19 +522,22 @@ impl Parser<'_> {
         let saved = std::mem::replace(&mut self.in_trait, true);
         let result = (|| {
             let mut methods = Vec::new();
+            let mut defaults = Vec::new();
             while !matches!(self.peek(), T::RBrace | T::Eof) {
                 if !self.at_kw(Kw::Fn) {
                     self.error_expected("`fn`", "inside a trait");
                     return Err(Bail);
                 }
                 methods.push(self.fn_decl(true)?);
+                // A signature ends with `;`, a default method with its body's `}`.
+                defaults.push(self.tokens[self.pos - 1].kind == T::RBrace);
             }
             let end = self.expect(&T::RBrace, "to close the trait")?;
-            Ok((methods, end))
+            Ok((methods, defaults, end))
         })();
         self.in_trait = saved;
-        let (methods, end) = result?;
-        Ok(TraitDecl { public, name, name_span, methods, span: start.to(end) })
+        let (methods, defaults, end) = result?;
+        Ok(TraitDecl { public, name, name_span, methods, defaults, span: start.to(end) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {

@@ -1,0 +1,88 @@
+// Default trait methods, `Self`, and trait impls for built-in types.
+
+trait Describe {
+    fn code(&self) -> u32;
+
+    // A default method, copied into each impl that does not override it.
+    fn label(&self) -> u32 {
+        self.code() * 10
+    }
+
+    fn twice(&self) -> u32 {
+        self.label() + self.label()
+    }
+}
+
+trait Merge {
+    fn merge(self, other: Self) -> Self;
+}
+
+struct Wagon {
+    load: u32,
+}
+
+impl Describe for Wagon {
+    fn code(&self) -> u32 {
+        self.load
+    }
+}
+
+impl Merge for Wagon {
+    fn merge(self, other: Self) -> Self {
+        Self { load: self.load + other.load }
+    }
+}
+
+impl Describe for u8 {
+    fn code(&self) -> u32 {
+        self as u32
+    }
+
+    fn label(&self) -> u32 {
+        7
+    }
+}
+
+impl Merge for i64 {
+    fn merge(self, other: i64) -> i64 {
+        self + other
+    }
+}
+
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+impl<T> Pair<T> {
+    fn new(a: T, b: T) -> Self {
+        Pair { a: a, b: b }
+    }
+}
+
+impl<T> Describe for Pair<T> {
+    fn code(&self) -> u32 {
+        2
+    }
+}
+
+fn combine<T: Merge>(x: T, y: T, z: T) -> T {
+    x.merge(y).merge(z)
+}
+
+fn show<T: Describe>(x: T) -> u32 {
+    x.twice()
+}
+
+depart {
+    let w = Wagon { load: 4 };
+    say(w.label());
+    say(show(w));
+    let small: u8 = 3;
+    say(small.code());
+    say(show(small));
+    say(combine(Wagon { load: 1 }, Wagon { load: 2 }, w).load);
+    say(combine(10, 20, 30));
+    let p = Pair.new(true, false);
+    say(show(p));
+}

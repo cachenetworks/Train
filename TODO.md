@@ -58,7 +58,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Generic structs and enums
 - [x] `impl` blocks on generic types, generic methods
 - [x] Traits and trait bounds (signatures, `impl Trait for Type`, `<T: A + B>`)
-- [ ] Default trait methods, `Self`, trait impls for built-in types
+- [x] Default trait methods, `Self`, trait impls for built-in types
 
 ## Phase 3 — Native compilation
 - [x] Design TIR ([docs/TIR.md](docs/TIR.md); implementation is a v0.3.0 prerequisite)

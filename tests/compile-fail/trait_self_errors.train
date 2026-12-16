@@ -1,0 +1,24 @@
+// error: T0028 T0024 T0062 T0073
+trait Show {
+    fn show(&self) -> u32 {
+        self.size() + true
+    }
+
+    fn size(&self) -> u32;
+}
+
+fn outside(x: Self) {}
+
+impl u32 {
+    fn double(&self) -> u32 { 2 }
+}
+
+struct S {
+    a: u32,
+}
+
+impl Show for S {
+    fn size(&self) -> u64 { 1 }
+}
+
+depart {}

@@ -346,6 +346,23 @@ struct GenericFn {
     names: Vec<String>,
     /// Trait bounds: (index into `params`, trait key).
     bounds: Vec<(usize, String)>,
+    /// For methods: the type `Self` names, in terms of `params`.
+    self_ty: Option<Ty>,
+}
+
+/// A body checked after the module bodies: a trait's default method copied
+/// into an `impl` (one copy per implementing type).
+struct ExtraBody {
+    key: String,
+    decl: FnDecl,
+    /// The trait's module and its boards, where the body's names resolve.
+    module: String,
+    boards: Vec<String>,
+    self_ty: Ty,
+    /// For a generic implementing type: names of its parameters.
+    generic: Option<Vec<String>>,
+    /// (trait key, method name) the body comes from.
+    origin: (String, String),
 }
 
 /// A trait: method signatures that implementing types provide.
@@ -353,7 +370,12 @@ struct GenericFn {
 struct TraitDef {
     name: String,
     module: String,
+    boards: Vec<String>,
     public: bool,
+    /// The `Ty::Param` that `Self` means in the signatures.
+    self_param: Ty,
+    /// Default method bodies by name.
+    defaults: HashMap<String, FnDecl>,
     /// (name, receiver, parameter types, return type)
     methods: Vec<(String, Receiver, Vec<Ty>, Ty)>,
 }
@@ -363,6 +385,26 @@ struct Pending {
     key: String,
     symbol: String,
     args: Vec<Ty>,
+}
+
+/// The name of a scalar built-in type (empty for others).
+fn builtin_name(ty: Ty) -> &'static str {
+    match ty {
+        Ty::I8 => "i8",
+        Ty::I16 => "i16",
+        Ty::I32 => "i32",
+        Ty::I64 => "i64",
+        Ty::U8 => "u8",
+        Ty::U16 => "u16",
+        Ty::U32 => "u32",
+        Ty::U64 => "u64",
+        Ty::F32 => "f32",
+        Ty::F64 => "f64",
+        Ty::Bool => "bool",
+        Ty::Char => "char",
+        Ty::Str => "str",
+        _ => "",
+    }
 }
 
 /// The qualified name `module.function` used as a key in [`TypeInfo`].
@@ -459,6 +501,14 @@ struct Checker {
     impls: HashSet<(String, Ty)>,
     /// Trait bounds of each type parameter.
     param_bounds: HashMap<Ty, Vec<String>>,
+    /// The type `Self` names here (inside `impl` blocks and traits).
+    self_ty: Option<Ty>,
+    /// Default trait methods copied into impls, checked after the bodies.
+    extra_bodies: Vec<ExtraBody>,
+    /// Implementing type of each `impl` block, by (file, start offset).
+    impl_types: HashMap<(u32, u32), Ty>,
+    /// Default trait methods whose generic check failed.
+    failed_defaults: HashSet<(String, String)>,
 }
 
 /// Check a single-file program (the entry module).
@@ -491,6 +541,10 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         traits: HashMap::new(),
         impls: HashSet::new(),
         param_bounds: HashMap::new(),
+        self_ty: None,
+        extra_bodies: Vec::new(),
+        impl_types: HashMap::new(),
+        failed_defaults: HashSet::new(),
     };
     ARRAY_TYPES.with(|a| a.borrow_mut().clear());
     PARAM_NAMES.with(|a| a.borrow_mut().clear());
@@ -542,6 +596,7 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         c.enter(m);
         c.bodies(m);
     }
+    c.extra_bodies();
     // Check each instantiation of a generic function with concrete types.
     // Checking may request further instantiations, so loop until done.
     while let Some(p) = c.pending.pop() {
@@ -552,9 +607,12 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         let Some(m) = modules.iter().find(|m| m.name == g.module) else { continue };
         c.enter(m);
         c.type_params = g.names.iter().cloned().zip(p.args.iter().copied()).collect();
+        let map: Vec<Option<Ty>> = p.args.iter().map(|&a| Some(a)).collect();
+        c.self_ty = g.self_ty.and_then(|t| c.subst(t, &g.params, &map, g.decl.span));
         let decl = g.decl.renumbered(&mut c.next_id);
         c.fn_body(p.key.clone(), &decl);
         c.type_params.clear();
+        c.self_ty = None;
         c.info.instances.push(Instance { key: p.key, symbol: p.symbol, decl });
     }
     // An instantiation re-checks the generic body; drop repeated reports.
@@ -608,8 +666,23 @@ impl Checker {
                     );
                     continue;
                 }
-                let def =
-                    TraitDef { name: t.name.clone(), module: m.name.clone(), public: t.public, methods: Vec::new() };
+                let self_param = self.new_param("Self");
+                let defaults = t
+                    .methods
+                    .iter()
+                    .zip(&t.defaults)
+                    .filter(|(_, d)| **d)
+                    .map(|(f, _)| (f.name.clone(), f.clone()))
+                    .collect();
+                let def = TraitDef {
+                    name: t.name.clone(),
+                    module: m.name.clone(),
+                    boards: m.boards().map(|(n, _)| n.to_string()).collect(),
+                    public: t.public,
+                    self_param,
+                    defaults,
+                    methods: Vec::new(),
+                };
                 self.traits.insert(key, def);
             }
         }
@@ -670,6 +743,7 @@ impl Checker {
                         continue; // duplicate, already reported
                     }
                     let mut methods: Vec<(String, Receiver, Vec<Ty>, Ty)> = Vec::new();
+                    self.self_ty = Some(self.traits[&key].self_param);
                     for f in &t.methods {
                         let Some((recv, _)) = f.receiver else {
                             self.err(
@@ -702,6 +776,10 @@ impl Checker {
                         let ret = f.ret.as_ref().map_or(Ty::Unit, |t| self.resolve_type(t));
                         methods.push((f.name.clone(), recv, params, ret));
                     }
+                    self.self_ty = None;
+                    // Inside the trait's own default bodies, `Self` has the trait's methods.
+                    let self_param = self.traits[&key].self_param;
+                    self.param_bounds.entry(self_param).or_default().push(key.clone());
                     self.traits.get_mut(&key).unwrap().methods = methods;
                 }
                 Item::Struct(s) => {
@@ -807,6 +885,20 @@ impl Checker {
                 if let Some(&t) = self.type_params.get(name) {
                     return Some(t);
                 }
+                if name == "Self" {
+                    if self.self_ty.is_none() {
+                        self.err(
+                            Diagnostic::error(
+                                "T0024",
+                                "`Self` is only available inside `impl` blocks and traits",
+                                span,
+                            )
+                            .label("no implementing type here"),
+                        );
+                        return Some(Ty::Error);
+                    }
+                    return self.self_ty;
+                }
                 if let Some(t) = Ty::from_name(name) {
                     return Some(t);
                 }
@@ -855,7 +947,7 @@ impl Checker {
         match ty {
             Ty::Struct(i) => &self.info.structs[i as usize].name,
             Ty::Enum(i) => &self.info.enums[i as usize].name,
-            _ => "",
+            _ => builtin_name(ty),
         }
     }
 
@@ -995,8 +1087,12 @@ impl Checker {
                 );
                 None
             }
+            _ if b.trait_.is_some() && !builtin_name(ty).is_empty() => Some(ty),
             _ => {
-                self.err(Diagnostic::error("T0062", format!("cannot add methods to built-in type `{ty}`"), b.ty.span));
+                self.err(
+                    Diagnostic::error("T0062", format!("cannot add methods to built-in type `{ty}`"), b.ty.span)
+                        .help("Built-in scalar types can implement traits: `impl Trait for i32 { ... }`."),
+                );
                 None
             }
         }
@@ -1059,7 +1155,8 @@ impl Checker {
                     let names: Vec<String> = f.generics.iter().map(|g| g.0.clone()).collect();
                     let bounds = self.bounds(f, &names, &params);
                     if !self.info.fns.contains_key(&key) {
-                        let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds };
+                        let g =
+                            GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds, self_ty: None };
                         self.generics.insert(key.clone(), g);
                     }
                     self.add_fn(key, sig, &f.name, f.name_span);
@@ -1071,6 +1168,8 @@ impl Checker {
                     let self_ty =
                         if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
                     let impl_names: Vec<String> = b.generics.iter().map(|g| g.0.clone()).collect();
+                    self.impl_types.insert((b.span.file.0, b.span.start), ty);
+                    self.self_ty = Some(self_ty);
                     for f in &b.methods {
                         if let Ty::Enum(e) = ty {
                             if self.info.enums[e as usize].variants.iter().any(|v| v.0 == f.name) {
@@ -1101,7 +1200,14 @@ impl Checker {
                         let key = self.method_key(ty, &f.name);
                         let bounds = self.bounds(f, &names, &params);
                         if !params.is_empty() && !self.info.fns.contains_key(&key) {
-                            let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds };
+                            let g = GenericFn {
+                                decl: f.clone(),
+                                module: p.name.clone(),
+                                params,
+                                names,
+                                bounds,
+                                self_ty: Some(self_ty),
+                            };
                             self.generics.insert(key.clone(), g);
                         }
                         // Trait methods are part of the trait's public interface.
@@ -1111,6 +1217,7 @@ impl Checker {
                         }
                         self.add_fn(key, sig, &f.name, f.name_span);
                     }
+                    self.self_ty = None;
                     if let Some(t) = &b.trait_ {
                         self.check_trait_impl(t, ty, b);
                     }
@@ -1142,10 +1249,12 @@ impl Checker {
                 }
                 Item::Impl(b) => {
                     // Invalid impl targets were reported in `signatures`.
-                    let Some(&ty) = self.types.get(&qualified(&p.name, &b.ty.name)) else { continue };
-                    if b.ty.module.as_ref().is_some_and(|(m, _)| *m != p.name) {
-                        continue;
-                    }
+                    let Some(&ty) = self.impl_types.get(&(b.span.file.0, b.span.start)) else { continue };
+                    let tparams = self.template_params(ty);
+                    let self_ty =
+                        if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
+                    self.self_ty = Some(self_ty);
+                    let builtin = !builtin_name(ty).is_empty();
                     for f in &b.methods {
                         let key = self.method_key(ty, &f.name);
                         let generic = self.generics.get(&key).map(|g| (g.names.clone(), g.params.clone()));
@@ -1156,9 +1265,17 @@ impl Checker {
                         self.fn_body(key.clone(), f);
                         self.type_params.clear();
                         if generic.is_some() && self.diags.len() > before {
-                            self.failed_generics.insert(key);
+                            self.failed_generics.insert(key.clone());
+                        }
+                        if builtin && generic.is_none() {
+                            // Methods of built-in types are compiled from here,
+                            // since their keys do not follow the impl's module.
+                            self.instance_count += 1;
+                            let symbol = format!("train_{}__{}__{}__b{}", p.name, ty, f.name, self.instance_count);
+                            self.info.instances.push(Instance { key, symbol, decl: f.clone() });
                         }
                     }
+                    self.self_ty = None;
                 }
                 Item::Depart { body, .. } => {
                     self.scopes.push(HashMap::new());
@@ -1177,7 +1294,8 @@ impl Checker {
                     }
                     self.scopes.pop();
                 }
-                Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Carriage { .. } | Item::Board { .. } => {}
+                Item::Trait(t) => self.trait_default_bodies(&qualified(&p.name, &t.name)),
+                Item::Struct(_) | Item::Enum(_) | Item::Carriage { .. } | Item::Board { .. } => {}
             }
         }
     }
@@ -1355,6 +1473,9 @@ impl Checker {
     fn type_path(&mut self, e: &Expr) -> Option<Ty> {
         match &e.kind {
             ExprKind::Ident(name) if self.lookup(name).is_none() => {
+                if name == "Self" {
+                    return self.self_ty;
+                }
                 self.types.get(&qualified(&self.module, name)).copied()
             }
             ExprKind::Field { base, name, name_span } => {
@@ -2126,7 +2247,7 @@ impl Checker {
         if let Ty::Param(_) = rt {
             return self.bounded_method_call(e, receiver, rt, method, method_span, args);
         }
-        if !matches!(rt, Ty::Struct(_) | Ty::Enum(_)) {
+        if !matches!(rt, Ty::Struct(_) | Ty::Enum(_)) && !self.info.fns.contains_key(&self.method_key(rt, method)) {
             self.err(
                 Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span).label("not found"),
             );
@@ -2212,8 +2333,11 @@ impl Checker {
         args: &[Expr],
     ) -> Ty {
         let bounds = self.param_bounds.get(&rt).cloned().unwrap_or_default();
-        let found = bounds.iter().find_map(|k| self.traits[k].methods.iter().find(|m| m.0 == method).cloned());
-        let Some((_, recv, params, ret)) = found else {
+        let found = bounds.iter().find_map(|k| {
+            let t = &self.traits[k];
+            t.methods.iter().find(|m| m.0 == method).cloned().map(|m| (t.self_param, m))
+        });
+        let Some((trait_self, (_, recv, params, ret))) = found else {
             self.err(
                 Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span)
                     .label("not provided by any trait bound of this type parameter")
@@ -2237,8 +2361,107 @@ impl Checker {
                 Some(_) => {}
             }
         }
+        let map = [Some(rt)];
+        let sp = [trait_self];
+        let params: Vec<Ty> = params.iter().map(|&p| self.subst(p, &sp, &map, e.span).unwrap_or(p)).collect();
+        let ret = self.subst(ret, &sp, &map, e.span).unwrap_or(ret);
         self.check_args(args, &params, &format!("method `{method}`"), e.span);
         ret
+    }
+
+    /// Give an `impl` the trait's default body for a method it leaves out: a
+    /// renumbered copy, checked with `Self` = the implementing type.
+    fn add_default_method(&mut self, def: &TraitDef, default: &FnDecl, ty: Ty, b: &ImplBlock) {
+        let tparams = self.template_params(ty);
+        let self_ty = if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
+        let names: Vec<String> = b.generics.iter().map(|g| g.0.clone()).collect();
+        let copy = default.renumbered(&mut self.next_id);
+        // Resolve the signature where the trait was written.
+        let saved = (
+            std::mem::replace(&mut self.module, def.module.clone()),
+            std::mem::replace(&mut self.boards, def.boards.clone()),
+        );
+        self.self_ty = Some(self_ty);
+        self.type_params = names.iter().cloned().zip(tparams.iter().copied()).collect();
+        let mut sig = self.fn_sig(&copy, Some(self_ty));
+        self.type_params.clear();
+        self.self_ty = None;
+        (self.module, self.boards) = saved;
+        sig.public = true;
+        let key = self.method_key(ty, &copy.name);
+        self.add_fn(key.clone(), sig, &copy.name, b.ty.span);
+        let generic = if tparams.is_empty() {
+            None
+        } else {
+            let g = GenericFn {
+                decl: copy.clone(),
+                module: def.module.clone(),
+                params: tparams,
+                names: names.clone(),
+                bounds: Vec::new(),
+                self_ty: Some(self_ty),
+            };
+            self.generics.insert(key.clone(), g);
+            Some(names)
+        };
+        self.extra_bodies.push(ExtraBody {
+            key,
+            decl: copy,
+            module: def.module.clone(),
+            boards: def.boards.clone(),
+            self_ty,
+            generic,
+            origin: (qualified(&def.module, &def.name), default.name.clone()),
+        });
+    }
+
+    /// Check a trait's default bodies once, with `Self` an opaque type that
+    /// has the trait's methods. Copies of a failing body are not checked again.
+    fn trait_default_bodies(&mut self, key: &str) {
+        let Some(def) = self.traits.get(key).cloned() else { return };
+        for (name, recv, params, ret) in &def.methods {
+            let Some(decl) = def.defaults.get(name) else { continue };
+            let fkey = format!("{key}.{name}");
+            let sig =
+                FnSig { public: true, receiver: Some((*recv, def.self_param)), params: params.clone(), ret: *ret };
+            self.info.fns.insert(fkey.clone(), sig);
+            self.self_ty = Some(def.self_param);
+            let before = self.diags.len();
+            self.fn_body(fkey, decl);
+            self.self_ty = None;
+            if self.diags.len() > before {
+                self.failed_defaults.insert((key.to_string(), name.clone()));
+            }
+        }
+    }
+
+    /// Check the bodies queued by [`Self::add_default_method`].
+    fn extra_bodies(&mut self) {
+        for x in std::mem::take(&mut self.extra_bodies) {
+            if self.failed_defaults.contains(&x.origin) {
+                continue;
+            }
+            self.module = x.module.clone();
+            self.boards = x.boards.clone();
+            self.self_ty = Some(x.self_ty);
+            let before = self.diags.len();
+            if let Some(names) = &x.generic {
+                let params = self.generics[&x.key].params.clone();
+                self.type_params = names.iter().cloned().zip(params).collect();
+            }
+            self.fn_body(x.key.clone(), &x.decl);
+            self.type_params.clear();
+            self.self_ty = None;
+            if x.generic.is_some() {
+                if self.diags.len() > before {
+                    self.failed_generics.insert(x.key);
+                }
+            } else {
+                self.instance_count += 1;
+                let symbol = format!("train_{}__{}__d{}", x.module, x.decl.name, self.instance_count);
+                self.info.instances.push(Instance { key: x.key, symbol, decl: x.decl });
+            }
+        }
     }
 
     fn check_visible(&mut self, sig: &FnSig, ty: Ty, method: &str, span: Span) {
@@ -2429,6 +2652,10 @@ impl Checker {
         let def = self.traits[&key].clone();
         for (name, recv, params, ret) in &def.methods {
             let Some(f) = b.methods.iter().find(|f| f.name == *name) else {
+                if let Some(default) = def.defaults.get(name) {
+                    self.add_default_method(&def, default, ty, b);
+                    continue;
+                }
                 self.err(
                     Diagnostic::error(
                         "T0073",
@@ -2442,7 +2669,14 @@ impl Checker {
             let Some(sig) = self.info.fns.get(&self.method_key(ty, name)).cloned() else { continue };
             // Compare against the trait; `Name<T>`'s own parameters are not
             // mentioned by the trait, so a concrete match is required.
-            let matches = sig.receiver.map(|r| r.0) == Some(*recv) && sig.params == *params && sig.ret == *ret;
+            // `Self` in the trait means the implementing type.
+            let span = f.name_span;
+            let self_ty = sig.receiver.map_or(ty, |r| r.1);
+            let map = [Some(self_ty)];
+            let sp = [def.self_param];
+            let params: Vec<Ty> = params.iter().map(|&p| self.subst(p, &sp, &map, span).unwrap_or(p)).collect();
+            let ret = &self.subst(*ret, &sp, &map, span).unwrap_or(*ret);
+            let matches = sig.receiver.map(|r| r.0) == Some(*recv) && sig.params == params && sig.ret == *ret;
             if !matches || !f.generics.is_empty() {
                 let want: Vec<String> = params.iter().map(|p| p.to_string()).collect();
                 let recv_s = match recv {

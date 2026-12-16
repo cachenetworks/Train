@@ -285,9 +285,19 @@ impl Describe for Wagon {
 fn report<T: Describe + Refuel>(mut item: T) -> u64 { item.refuel(5); item.weight(true) }
 ```
 
-A trait declares method signatures, each ending in `;` and taking `self`,
-`&self` or `&mut self`. `impl Trait for Type` must provide exactly those
-methods with the same signatures (`T0073`). A type implements a trait at most
+A trait declares methods taking `self`, `&self` or `&mut self`. A method is
+either a signature ending in `;` or has a **default body**. A default body is
+checked once, where it is written, with `Self` as an opaque type that has the
+trait's methods. Each `impl` that does not override a default method gets its
+own copy, specialised to the implementing type.
+
+**`Self`** names the implementing type in trait signatures and bodies, and
+the target type inside an `impl` block (`fn new() -> Self`, `Self { .. }`,
+`Self.new()`). Outside those it is `T0024`. `impl Trait for Type` must provide every method without a default, with
+the same signatures after replacing `Self` (`T0073`), and no others. Built-in
+scalar types (`i32`, `f64`, `bool`, `char`, `str` and so on) may implement
+traits (`impl Describe for u8`), although they still cannot have inherent
+`impl` blocks (`T0062`). A type implements a trait at most
 once (`T0025`). Generic types implement traits with
 `impl<T> Trait for Name<T>`, which covers every instance. Trait methods also
 become ordinary public methods of the type, so they share its method namespace.
@@ -298,10 +308,9 @@ body, a value of type `T` can call the methods its bounds declare (`T0039`
 otherwise). At each call, the inferred type must implement every bound
 (`T0074`).
 
-Not implemented yet (`T0013`): default method bodies, trait functions without
-`self`, generic trait methods, bounds on the parameters of structs, enums and
-`impl` blocks, and trait implementations for built-in types (`T0062`). There
-is no `Self` type, so trait methods cannot return the implementing type.
+Not implemented yet (`T0013`): trait functions without `self`, generic trait
+methods, associated types, and bounds on the parameters of structs, enums and
+`impl` blocks. Trait impls for arrays are not supported.
 
 ### 5.1 Methods and associated functions
 

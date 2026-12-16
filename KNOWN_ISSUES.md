@@ -6,7 +6,7 @@
 - **No `==` on values containing `str`.**
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
-- **Traits are minimal:** no default methods, no `Self` type, no impls for built-in types, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
+- **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
 - **No standard library yet:** programs declare their own `Option` and `Result`.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
