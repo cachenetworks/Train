@@ -3,6 +3,18 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [Unreleased]
+
+### Added
+- `benches/`: four runtime benchmarks (fib, sieve, collatz, particles) with
+  Rust reference programs and a runner, `benches/run.py`. First measured
+  results in BENCHMARKS.md.
+
+### Fixed
+- Programs with a stack frame larger than one page (for example a local
+  `[u64; 4096]`) crashed on Windows with an access violation. Cranelift
+  inline stack probes are now enabled.
+
 ## [0.1.11] "Interlocking" — 2026-12-16
 
 ### Added

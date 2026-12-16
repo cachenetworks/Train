@@ -127,3 +127,12 @@ a call with an unsatisfied bound is not instantiated. Default methods, `Self`,
 associated types and impls for built-in types are deferred: each needs either
 `Self` substitution or method keys for built-in types, and none is needed to
 make bounded generics useful.
+
+## D-018: Benchmarks compare against Rust with overflow checks on (2026-12-16)
+Train always checks overflow and bounds, so the Rust references are built with
+`rustc -O -C overflow-checks=on` and use checked indexing. Results are
+published only from real runs of `benches/run.py`, with the environment
+recorded. Running the benchmarks exposed a crash for frames larger than a page
+on Windows; Cranelift inline stack probes (`enable_probestack`,
+`probestack_strategy=inline`) are now always on, at a small cost for large
+frames only.

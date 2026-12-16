@@ -123,6 +123,10 @@ fn host_isa(opt: OptLevel) -> Result<OwnedTargetIsa, String> {
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     // Flattened aggregates may need more return values than registers.
     flags.set("enable_multi_ret_implicit_sret", "true").map_err(|e| e.to_string())?;
+    // Frames larger than a page (e.g. a `[u64; 4096]` local) must touch each
+    // page in order, or they skip the Windows guard page and crash.
+    flags.set("enable_probestack", "true").map_err(|e| e.to_string())?;
+    flags.set("probestack_strategy", "inline").map_err(|e| e.to_string())?;
     let isa = cranelift_native::builder().map_err(|e| format!("unsupported host: {e}"))?;
     isa.finish(settings::Flags::new(flags)).map_err(|e| e.to_string())
 }

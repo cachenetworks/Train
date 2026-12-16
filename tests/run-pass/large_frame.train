@@ -1,0 +1,15 @@
+// A local array at the 4096-scalar limit makes a stack frame much larger
+// than one page. Regression test: this crashed on Windows before stack
+// probes were enabled.
+fn biggest() -> u64 {
+    let mut a: [u64; 4096] = [0; 4096];
+    a[4095] = 7;
+    a[0] + a[4095]
+}
+
+depart {
+    let mut flags = [false; 4096];
+    flags[4095] = true;
+    say(flags[4095]);
+    say(biggest());
+}

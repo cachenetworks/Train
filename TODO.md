@@ -69,7 +69,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Debug and release builds
 - [ ] Debug info (DWARF / CodeView)
 - [ ] Cross-compilation targets
-- [ ] Performance benchmarks (see BENCHMARKS.md)
+- [x] Performance benchmarks (see BENCHMARKS.md)
 
 ## Phase 4 — Memory safety
 - [ ] Specify ownership semantics (RFC)
