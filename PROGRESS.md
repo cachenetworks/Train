@@ -36,8 +36,10 @@
 ## Verified on
 
 - Windows 11 x86-64 (MSVC linker): the full test suite, in debug and release.
-- Linux x86-64: CI is configured, but nothing has run there yet. The first CI
-  run will be the first validation.
+- Linux x86_64 (Debian 13 under WSL 2, glibc 2.41): every run-pass program,
+  cross-compiled from Windows with `--target x86_64-unknown-linux-gnu`, linked
+  with `cc` and run, in debug and release (`scripts/cross_check_linux.py`).
+  CI is configured but has not run.
 
 ## Tests
 

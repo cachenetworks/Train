@@ -48,6 +48,23 @@ pub enum OptLevel {
 
 pub struct Options {
     pub opt: OptLevel,
+    /// Target triple; `None` compiles for the host.
+    pub target: Option<String>,
+}
+
+/// Targets Train can generate objects for. Executables additionally need a
+/// linker for the target (see `locomotive::link_for`).
+pub const SUPPORTED_TARGETS: &[&str] = &[
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+];
+
+/// Is `target` a Windows triple (which selects the MSVC runtime symbols)?
+pub fn is_windows_target(target: &str) -> bool {
+    target.contains("-windows")
 }
 
 /// Turns a span into `path:line:column` for runtime messages.
@@ -87,7 +104,7 @@ pub fn compile_object(
     opts: &Options,
     locate: LocateFn,
 ) -> Result<Vec<u8>, String> {
-    let isa = host_isa(opts.opt)?;
+    let isa = target_isa(opts.opt, opts.target.as_deref())?;
     let windows = isa.triple().operating_system == target_lexicon::OperatingSystem::Windows;
     let builder = ObjectBuilder::new(isa, "train_program", cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
@@ -113,7 +130,7 @@ pub fn compile_object(
     product.emit().map_err(|e| e.to_string())
 }
 
-fn host_isa(opt: OptLevel) -> Result<OwnedTargetIsa, String> {
+fn target_isa(opt: OptLevel, target: Option<&str>) -> Result<OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     let level = match opt {
         OptLevel::Debug => "none",
@@ -123,7 +140,16 @@ fn host_isa(opt: OptLevel) -> Result<OwnedTargetIsa, String> {
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     // Flattened aggregates may need more return values than registers.
     flags.set("enable_multi_ret_implicit_sret", "true").map_err(|e| e.to_string())?;
-    let isa = cranelift_native::builder().map_err(|e| format!("unsupported host: {e}"))?;
+    let isa = match target {
+        None => cranelift_native::builder().map_err(|e| format!("unsupported host: {e}"))?,
+        Some(t) => {
+            if !SUPPORTED_TARGETS.contains(&t) {
+                return Err(format!("unsupported target `{t}`; supported targets: {}", SUPPORTED_TARGETS.join(", ")));
+            }
+            let triple: target_lexicon::Triple = t.parse().map_err(|e| format!("invalid target `{t}`: {e}"))?;
+            cranelift_codegen::isa::lookup(triple).map_err(|e| format!("unsupported target `{t}`: {e}"))?
+        }
+    };
     isa.finish(settings::Flags::new(flags)).map_err(|e| e.to_string())
 }
 

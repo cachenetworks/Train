@@ -304,14 +304,20 @@ pub fn check_program(
 
 /// Generate an object file for a successfully checked program.
 pub fn emit_object(checked: &Checked, opt: OptLevel) -> Result<Vec<u8>, CompileError> {
+    emit_object_for(checked, opt, None)
+}
+
+/// Generate an object file for `target` (a triple from
+/// [`train_codegen::SUPPORTED_TARGETS`]), or for the host when `None`.
+pub fn emit_object_for(checked: &Checked, opt: OptLevel, target: Option<&str>) -> Result<Vec<u8>, CompileError> {
     let (program, info) = checked.program.as_ref().expect("emit_object requires a program without errors");
     let locate = |span: train_diagnostics::Span| {
         let f = checked.sources.get(span.file);
         let (l, c) = f.line_col(span.start as usize);
         format!("{}:{l}:{c}", f.path.to_string_lossy().replace('\\', "/"))
     };
-    train_codegen::compile_object(program, info, &train_codegen::Options { opt }, &locate)
-        .map_err(CompileError::Codegen)
+    let options = train_codegen::Options { opt, target: target.map(str::to_string) };
+    train_codegen::compile_object(program, info, &options, &locate).map_err(CompileError::Codegen)
 }
 
 /// Name of an executable on the host platform.
@@ -322,8 +328,21 @@ pub fn exe_name(stem: &str) -> String {
 /// Link an object file into a standalone executable using the platform's
 /// system linker. `TRAIN_LINKER` overrides the linker program.
 pub fn link(object: &Path, output: &Path) -> Result<(), CompileError> {
+    link_for(object, output, None)
+}
+
+/// Link for `target`. A foreign target needs `TRAIN_LINKER`: an MSVC-style
+/// linker for Windows targets, a `cc`-style driver otherwise.
+pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<(), CompileError> {
     let override_linker = std::env::var_os("TRAIN_LINKER");
-    let mut cmd = if cfg!(windows) {
+    if target.is_some() && override_linker.is_none() {
+        return Err(CompileError::Link(
+            "cross-linking needs a linker for the target: set TRAIN_LINKER, or emit an object file with              `--emit obj` and link it on the target"
+                .into(),
+        ));
+    }
+    let windows = target.map_or(cfg!(windows), train_codegen::is_windows_target);
+    let mut cmd = if windows {
         let mut cmd = match &override_linker {
             Some(l) => Command::new(l),
             None => cc::windows_registry::find("x86_64-pc-windows-msvc", "link.exe").ok_or_else(|| {
@@ -358,13 +377,25 @@ pub fn link(object: &Path, output: &Path) -> Result<(), CompileError> {
 /// Compile an already-checked program to an executable at `output`.
 /// Intermediate files go in `work_dir`.
 pub fn build_executable(checked: &Checked, opt: OptLevel, work_dir: &Path, output: &Path) -> Result<(), CompileError> {
-    let object = emit_object(checked, opt)?;
+    build_executable_for(checked, opt, None, work_dir, output)
+}
+
+/// [`build_executable`] for a target triple (`None` for the host).
+pub fn build_executable_for(
+    checked: &Checked,
+    opt: OptLevel,
+    target: Option<&str>,
+    work_dir: &Path,
+    output: &Path,
+) -> Result<(), CompileError> {
+    let object = emit_object_for(checked, opt, target)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;
     let stem = output.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
-    let obj_path = work_dir.join(format!("{stem}.{}", if cfg!(windows) { "obj" } else { "o" }));
+    let windows = target.map_or(cfg!(windows), train_codegen::is_windows_target);
+    let obj_path = work_dir.join(format!("{stem}.{}", if windows { "obj" } else { "o" }));
     std::fs::write(&obj_path, object).map_err(|e| CompileError::Io(obj_path.clone(), e))?;
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|e| CompileError::Io(parent.to_path_buf(), e))?;
     }
-    link(&obj_path, output)
+    link_for(&obj_path, output, target)
 }

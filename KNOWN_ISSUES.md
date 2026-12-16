@@ -11,10 +11,10 @@
 - **No standard library yet:** programs declare their own `Option` and `Result`.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
-- **Host-only compilation.** `--target` accepts only the host platform.
+- **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).
 - **Windows requires the MSVC linker** (Visual Studio Build Tools with the
   "Desktop development with C++" workload). Set `TRAIN_LINKER` to override it.
-- **Linux and macOS are not tested locally.** They need `cc` on `PATH`. macOS is not in CI.
+- **macOS is not tested.** Linux x86_64 is checked with `scripts/cross_check_linux.py` under WSL, not yet in CI.
 - **Output is unbuffered.** Each piece of a `say` call is a separate `write` call.
 - **Windows text-mode output** converts `\n` to `\r\n`.
 - **Float output uses C `%g` notation** (`1e+21`), not Rust's positional form, and needs `strfromd` (glibc 2.25+) on Unix; macOS lacks `strfromd`.

@@ -49,3 +49,15 @@ cargo +nightly fuzz run check -- -max_total_time=60
 Seed inputs are in `fuzz/corpus/<target>/seed_*.train`. New corpus entries and `fuzz/artifacts/` are git-ignored. To reproduce a crash: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<crash-file>`. Fix the bug, then add a regression test to the crate that failed.
 
 You can type-check the harness on stable with `cargo check --manifest-path fuzz/Cargo.toml`.
+
+## Checking Linux from Windows
+
+With a WSL distro that has `cc`:
+
+```
+cargo build --release --bin trainc
+python scripts/cross_check_linux.py
+```
+
+This cross-compiles every `tests/run-pass` program for
+`x86_64-unknown-linux-gnu`, links and runs it under WSL, and compares the output.

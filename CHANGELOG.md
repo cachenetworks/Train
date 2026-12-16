@@ -10,6 +10,13 @@ minor versions may contain breaking changes.
   small seed corpus. Not yet run on CI or locally (needs nightly Rust).
 - Property-based tests (proptest) for the lexer, the parser and end-to-end
   `i64` arithmetic against Rust's checked arithmetic.
+- Cross-compilation: `trainc --target <triple> [--emit obj]` for
+  x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu,
+  x86_64-apple-darwin and aarch64-apple-darwin. `TRAIN_LINKER` links foreign
+  targets.
+- `scripts/cross_check_linux.py`: builds every run-pass program for Linux on
+  Windows and runs it under WSL (36/36 passed, debug and release, Debian 13,
+  glibc 2.41).
 
 ## [0.1.12] "Interlocking, part 2" — 2026-12-16
 

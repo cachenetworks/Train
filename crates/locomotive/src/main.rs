@@ -12,7 +12,8 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--message-format human|json] [--style themed|professional] [--color auto|always|never]";
+[--target <triple>] [--emit exe|obj] [--message-format human|json] [--style themed|professional] \
+[--color auto|always|never]";
 
 fn main() -> ExitCode {
     locomotive::with_compiler_stack(run)
@@ -23,6 +24,8 @@ fn run() -> ExitCode {
     let mut output = None;
     let mut opt = OptLevel::Debug;
     let mut check_only = false;
+    let mut target: Option<String> = None;
+    let mut emit_obj = false;
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
     let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -32,6 +35,15 @@ fn run() -> ExitCode {
             "-o" => output = args.next().map(PathBuf::from),
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
+            "--target" => match args.next() {
+                Some(t) => target = Some(t),
+                None => return usage(),
+            },
+            "--emit" => match args.next().as_deref() {
+                Some("obj") => emit_obj = true,
+                Some("exe") => emit_obj = false,
+                _ => return usage(),
+            },
             "--message-format" => match args.next().as_deref() {
                 Some("json") => format = MessageFormat::Json,
                 Some("human") => format = MessageFormat::Human,
@@ -79,8 +91,23 @@ fn run() -> ExitCode {
     let output = output.unwrap_or_else(|| {
         PathBuf::from(locomotive::exe_name(&input.file_stem().unwrap_or_default().to_string_lossy()))
     });
+    if emit_obj {
+        return match locomotive::emit_object_for(&checked, opt, target.as_deref()) {
+            Ok(bytes) => match std::fs::write(&output, bytes) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("trainc: cannot write {}: {e}", output.display());
+                    ExitCode::from(2)
+                }
+            },
+            Err(e) => {
+                eprintln!("trainc: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
-    let result = locomotive::build_executable(&checked, opt, &work, &output);
+    let result = locomotive::build_executable_for(&checked, opt, target.as_deref(), &work, &output);
     let _ = std::fs::remove_dir_all(&work);
     match result {
         Ok(()) => ExitCode::SUCCESS,

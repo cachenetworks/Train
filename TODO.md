@@ -68,7 +68,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Standalone executables
 - [x] Debug and release builds
 - [ ] Debug info (DWARF / CodeView)
-- [ ] Cross-compilation targets
+- [x] Cross-compilation targets (objects for x86_64/aarch64 Windows, Linux, macOS; Linux validated under WSL)
 - [ ] Performance benchmarks (see BENCHMARKS.md)
 
 ## Phase 4 — Memory safety
