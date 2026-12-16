@@ -1,0 +1,21 @@
+// error: T0028 T0021 T0070 T0021
+fn add<T>(a: T, b: T) -> T {
+    a + b
+}
+
+fn show<T>(x: T) {
+    say(x);
+}
+
+fn make<T>() -> [T; 0] {
+    []
+}
+
+fn same<T>(a: T, b: T) -> T {
+    a
+}
+
+depart {
+    let m = make();
+    let s = same(1, true);
+}

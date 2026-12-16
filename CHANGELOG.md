@@ -3,6 +3,15 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.5] "Building Steam, part 4" — 2026-12-16
+
+### Added
+- Generic functions `fn f<T, U>(...)`: bodies are checked once with opaque type
+  parameters. Calls infer type arguments from the expected type and the
+  arguments, and each instantiation is compiled as its own copy.
+- Diagnostics T0070 (cannot infer a type parameter) and T0071 (too many
+  instantiations).
+
 ## [0.1.4] "Building Steam, part 3" — 2026-12-16
 
 ### Added

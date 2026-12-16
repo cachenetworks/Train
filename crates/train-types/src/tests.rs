@@ -170,3 +170,15 @@ fn casts_and_aggregate_equality() {
     assert_eq!(codes("struct S { s: str }\ndepart { let a = S { s: \"\" } == S { s: \"\" }; }"), vec!["T0028"]);
     assert_eq!(codes("struct P { x: i32 }\ndepart { let a = P { x: 1 } < P { x: 2 }; }"), vec!["T0028"]);
 }
+
+#[test]
+fn generic_functions() {
+    ok("fn id<T>(x: T) -> T { x }\ndepart { let a: u8 = id(3); let b = id(true); let c = id([1, 2]); say(a); say(b); say(c[1]); }");
+    ok("fn wrap<T>(x: T) -> [T; 1] { [x] }\nfn twice<T>(x: T) -> [[T; 1]; 1] { wrap(wrap(x)) }\ndepart { say(twice(5)[0][0]); }");
+    assert_eq!(codes("fn f<T>(a: T, b: T) -> bool { a == b }\ndepart {}"), vec!["T0028"]);
+    assert_eq!(codes("fn f<T>(a: T, b: T) {}\ndepart { f(1, true); }"), vec!["T0021"]);
+    assert_eq!(codes("fn f<T>() {}\ndepart { f(); }"), vec!["T0070"]);
+    assert_eq!(codes("fn f<T, T>(a: T) {}\ndepart {}"), vec!["T0025"]);
+    // The body is checked even if the function is never called.
+    assert_eq!(codes("fn f<T>(a: T) -> T { a.x }\ndepart {}"), vec!["T0039"]);
+}

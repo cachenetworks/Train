@@ -94,3 +94,15 @@ either leak or need deep copies plus drop glue on every scope exit, `break`,
 moves and destruction anyway. `String` is therefore scheduled together with
 move semantics. The order within v0.2.0 is now generics, then the ownership
 groundwork for `String`.
+
+## D-015: Generics by monomorphisation of checked bodies (2026-12-16)
+A generic function's body is checked once with opaque type parameters, so
+errors appear at the definition, as in Rust, rather than at each use as with
+C++ templates. Each call infers concrete type arguments, and every distinct
+instantiation gets a renumbered copy of the AST that is re-checked with the
+concrete types. Code generation then compiles copies like ordinary functions,
+with no `Ty::Param` reaching it. Re-checking costs compile time but reuses the
+whole checker unchanged, and catches size limits (`T0065`) that only concrete
+types reveal. Instantiations are capped at 1000 (`T0071`). Without trait
+bounds an opaque type supports no operations, which is sound but restrictive.
+Bounds come with traits.

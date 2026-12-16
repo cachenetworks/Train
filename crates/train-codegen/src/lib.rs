@@ -54,12 +54,15 @@ pub struct Options {
 pub type LocateFn<'a> = &'a dyn Fn(train_diagnostics::Span) -> String;
 
 /// Every function body in the program with its `TypeInfo` key and symbol.
-fn user_fns(modules: &[AstModule]) -> Vec<(String, String, &FnDecl)> {
+/// Generic functions are compiled only through their concrete instances.
+fn user_fns<'a>(modules: &'a [AstModule], info: &'a TypeInfo) -> Vec<(String, String, &'a FnDecl)> {
     let mut out = Vec::new();
     for m in modules {
         for item in &m.items {
             match item {
-                Item::Fn(f) => out.push((qualified(&m.name, &f.name), format!("train_{}__{}", m.name, f.name), f)),
+                Item::Fn(f) if f.generics.is_empty() => {
+                    out.push((qualified(&m.name, &f.name), format!("train_{}__{}", m.name, f.name), f))
+                }
                 Item::Impl(b) => {
                     for f in &b.methods {
                         out.push((
@@ -73,6 +76,7 @@ fn user_fns(modules: &[AstModule]) -> Vec<(String, String, &FnDecl)> {
             }
         }
     }
+    out.extend(info.instances.iter().map(|i| (i.key.clone(), i.symbol.clone(), &i.decl)));
     out
 }
 
@@ -89,7 +93,7 @@ pub fn compile_object(
     let module = ObjectModule::new(builder);
     let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate };
     g.declare_runtime()?;
-    let fns = user_fns(modules);
+    let fns = user_fns(modules, info);
     for (key, symbol, _) in &fns {
         g.declare_user_fn(key, symbol)?;
     }

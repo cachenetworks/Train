@@ -53,6 +53,9 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Fixed-size arrays with bounds-checked indexing
 - [ ] Owned `String`, slices, growable collections
 - [x] Explicit, checked `as` conversions
+- [x] Generic functions (monomorphised)
+- [ ] Generic structs and enums, generic methods
+- [ ] Traits and trait bounds
 
 ## Phase 3 — Native compilation
 - [ ] Design TIR (deferred, see DECISIONS.md D-003)

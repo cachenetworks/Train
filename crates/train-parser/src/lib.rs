@@ -281,6 +281,16 @@ impl Parser<'_> {
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
+        let mut generics = Vec::new();
+        if self.eat(&T::Lt) {
+            while !self.at(&T::Gt) {
+                generics.push(self.ident("for a type parameter")?);
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            self.expect(&T::Gt, "to close the type parameters")?;
+        }
         self.expect(&T::LParen, "to start the parameter list")?;
         let receiver = self.receiver()?;
         if receiver.is_some() && !self.at(&T::RParen) {
@@ -302,7 +312,7 @@ impl Parser<'_> {
         let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
         let body = self.block()?;
         let span = start.to(body.span);
-        Ok(FnDecl { public, name, name_span, receiver, params, ret, body, span })
+        Ok(FnDecl { public, name, name_span, generics, receiver, params, ret, body, span })
     }
 
     /// `self`, `&self` or `&mut self` at the start of a parameter list.

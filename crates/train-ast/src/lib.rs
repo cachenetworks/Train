@@ -73,6 +73,8 @@ pub struct FnDecl {
     pub public: bool,
     pub name: String,
     pub name_span: Span,
+    /// Type parameters: `fn name<T, U>(...)`.
+    pub generics: Vec<(String, Span)>,
     /// `self` parameter, if the function is a method.
     pub receiver: Option<(Receiver, Span)>,
     pub params: Vec<Param>,
@@ -368,6 +370,119 @@ pub enum ExprKind {
     Block(Block),
     /// Placeholder produced by parser error recovery.
     Error,
+}
+
+impl FnDecl {
+    /// A copy of this function whose expressions and patterns get fresh ids
+    /// starting at `*next`. Used to instantiate generic functions.
+    pub fn renumbered(&self, next: &mut u32) -> FnDecl {
+        let mut f = self.clone();
+        renumber_block(&mut f.body, next);
+        f
+    }
+}
+
+fn fresh(id: &mut ExprId, next: &mut u32) {
+    *id = ExprId(*next);
+    *next += 1;
+}
+
+fn renumber_block(b: &mut Block, next: &mut u32) {
+    for s in &mut b.stmts {
+        match s {
+            Stmt::Let { init, .. } => renumber_expr(init, next),
+            Stmt::Expr(e) => renumber_expr(e, next),
+        }
+    }
+    if let Some(t) = &mut b.tail {
+        renumber_expr(t, next);
+    }
+}
+
+fn renumber_pattern(p: &mut Pattern, next: &mut u32) {
+    fresh(&mut p.id, next);
+    if let PatKind::Variant { args: Some(args), .. } = &mut p.kind {
+        for a in args {
+            renumber_pattern(a, next);
+        }
+    }
+}
+
+fn renumber_expr(e: &mut Expr, next: &mut u32) {
+    fresh(&mut e.id, next);
+    match &mut e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Ident(_)
+        | ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Error => {}
+        ExprKind::Str(parts) => {
+            for p in parts {
+                if let StrPart::Expr(x) = p {
+                    renumber_expr(x, next);
+                }
+            }
+        }
+        ExprKind::Unary(_, x) | ExprKind::Cast { expr: x, .. } => renumber_expr(x, next),
+        ExprKind::ArrayRepeat { value: x, .. } | ExprKind::Field { base: x, .. } => renumber_expr(x, next),
+        ExprKind::Binary(_, l, r)
+        | ExprKind::Assign { target: l, value: r, .. }
+        | ExprKind::Index { base: l, index: r } => {
+            renumber_expr(l, next);
+            renumber_expr(r, next);
+        }
+        ExprKind::Call { args, .. } | ExprKind::ArrayLit(args) => {
+            for a in args {
+                renumber_expr(a, next);
+            }
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            renumber_expr(receiver, next);
+            for a in args {
+                renumber_expr(a, next);
+            }
+        }
+        ExprKind::StructLit { fields, .. } => {
+            for f in fields {
+                renumber_expr(&mut f.value, next);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            renumber_expr(scrutinee, next);
+            for a in arms {
+                renumber_pattern(&mut a.pattern, next);
+                renumber_expr(&mut a.body, next);
+            }
+        }
+        ExprKind::If { cond, then, else_ } => {
+            renumber_expr(cond, next);
+            renumber_block(then, next);
+            if let Some(x) = else_ {
+                renumber_expr(x, next);
+            }
+        }
+        ExprKind::While { cond, body } => {
+            renumber_expr(cond, next);
+            renumber_block(body, next);
+        }
+        ExprKind::Loop { body } | ExprKind::Block(body) => renumber_block(body, next),
+        ExprKind::For { iter, body, .. } => {
+            match iter {
+                ForIter::Range { start, end, .. } => {
+                    renumber_expr(start, next);
+                    renumber_expr(end, next);
+                }
+                ForIter::Array(x) => renumber_expr(x, next),
+            }
+            renumber_block(body, next);
+        }
+        ExprKind::Return(v) => {
+            if let Some(x) = v {
+                renumber_expr(x, next);
+            }
+        }
+    }
 }
 
 impl Expr {

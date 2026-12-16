@@ -44,6 +44,8 @@ codes are never reused.
 | T0067 | checker | Literal array index out of bounds |
 | T0068 | checker | Element type of an empty array literal cannot be inferred |
 | T0069 | checker | Unsupported `as` conversion |
+| T0070 | checker | Type parameter of a generic call cannot be inferred |
+| T0071 | checker | Too many generic instantiations (polymorphic recursion) |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

@@ -4,7 +4,7 @@
 //! generation consumes. Checking never stops at the first error.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use train_ast::*;
 use train_diagnostics::{Diagnostic, Span};
@@ -34,7 +34,13 @@ pub enum Ty {
     Enum(u32),
     /// A fixed-size array `[T; N]`, indexing [`TypeInfo::arrays`].
     Array(u32),
+    /// A type parameter of a generic function while its body is checked
+    /// generically, indexing [`TypeInfo::params`]. Never reaches codegen.
+    Param(u32),
 }
+
+/// Upper bound on generic instantiations, which catches polymorphic recursion.
+pub const MAX_INSTANCES: usize = 1000;
 
 /// The most scalar values ("leaves") a single type may hold. Values are
 /// flattened into leaves by code generation, so this bounds generated code size.
@@ -46,6 +52,8 @@ thread_local! {
     static TYPE_NAMES: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     /// Element type and length of each interned array type, for `Display`.
     static ARRAY_TYPES: RefCell<Vec<(Ty, u64)>> = const { RefCell::new(Vec::new()) };
+    /// Names of type parameters, for `Display`.
+    static PARAM_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Ty {
@@ -115,6 +123,9 @@ impl fmt::Display for Ty {
         match self {
             Ty::Struct(i) => f.write_str(&user(*i, true)),
             Ty::Enum(i) => f.write_str(&user(*i, false)),
+            Ty::Param(i) => {
+                f.write_str(&PARAM_NAMES.with(|n| n.borrow().get(*i as usize).cloned().unwrap_or_default()))
+            }
             Ty::Array(i) => match ARRAY_TYPES.with(|a| a.borrow().get(*i as usize).copied()) {
                 Some((elem, len)) => write!(f, "[{elem}; {len}]"),
                 None => write!(f, "array#{i}"),
@@ -213,6 +224,10 @@ pub struct TypeInfo {
     pub enums: Vec<EnumDef>,
     /// Element type and length of each array type, indexed by `Ty::Array`.
     pub arrays: Vec<(Ty, u64)>,
+    /// Names of type parameters, indexed by `Ty::Param`.
+    pub params: Vec<String>,
+    /// Concrete copies of generic functions, to be compiled like ordinary ones.
+    pub instances: Vec<Instance>,
     /// Target of each `Call`, `MethodCall`, and variant-valued `Field`.
     pub resolved: HashMap<ExprId, Resolved>,
     /// Field index for each struct `Field` access.
@@ -279,6 +294,30 @@ impl TypeInfo {
     }
 }
 
+/// One instantiation of a generic function: a renumbered copy of its
+/// declaration, checked with concrete types. `key` indexes [`TypeInfo::fns`].
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub key: String,
+    pub symbol: String,
+    pub decl: FnDecl,
+}
+
+#[derive(Clone)]
+struct GenericFn {
+    decl: FnDecl,
+    module: String,
+    /// The `Ty::Param` of each type parameter, in order.
+    params: Vec<Ty>,
+}
+
+struct Pending {
+    generic: String,
+    key: String,
+    symbol: String,
+    args: Vec<Ty>,
+}
+
 /// The qualified name `module.function` used as a key in [`TypeInfo`].
 pub fn qualified(module: &str, name: &str) -> String {
     format!("{module}.{name}")
@@ -335,6 +374,16 @@ struct Checker {
     boards: Vec<String>,
     /// User types keyed by `module.Type`.
     types: HashMap<String, Ty>,
+    /// Type parameters in scope, by name (generic or concrete).
+    type_params: HashMap<String, Ty>,
+    /// Generic functions by key.
+    generics: HashMap<String, GenericFn>,
+    /// Generic functions whose bodies failed to check; never instantiated.
+    failed_generics: HashSet<String>,
+    pending: Vec<Pending>,
+    /// Next fresh `ExprId` for instantiated copies.
+    next_id: u32,
+    instance_count: usize,
 }
 
 /// Check a single-file program (the entry module).
@@ -355,8 +404,15 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         module: String::new(),
         boards: Vec::new(),
         types: HashMap::new(),
+        type_params: HashMap::new(),
+        generics: HashMap::new(),
+        failed_generics: HashSet::new(),
+        pending: Vec::new(),
+        next_id: expr_count,
+        instance_count: 0,
     };
     ARRAY_TYPES.with(|a| a.borrow_mut().clear());
+    PARAM_NAMES.with(|a| a.borrow_mut().clear());
     for m in modules {
         c.declare_types(m);
     }
@@ -402,6 +458,24 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         c.enter(m);
         c.bodies(m);
     }
+    // Check each instantiation of a generic function with concrete types.
+    // Checking may request further instantiations, so loop until done.
+    while let Some(p) = c.pending.pop() {
+        if c.failed_generics.contains(&p.generic) {
+            continue;
+        }
+        let g = c.generics[&p.generic].clone();
+        let Some(m) = modules.iter().find(|m| m.name == g.module) else { continue };
+        c.enter(m);
+        c.type_params = g.decl.generics.iter().map(|(n, _)| n.clone()).zip(p.args.iter().copied()).collect();
+        let decl = g.decl.renumbered(&mut c.next_id);
+        c.fn_body(p.key.clone(), &decl);
+        c.type_params.clear();
+        c.info.instances.push(Instance { key: p.key, symbol: p.symbol, decl });
+    }
+    // An instantiation re-checks the generic body; drop repeated reports.
+    let mut seen = HashSet::new();
+    c.diags.retain(|d| seen.insert(format!("{} {:?} {}", d.code, d.span, d.message)));
     (c.info, c.diags)
 }
 
@@ -553,6 +627,9 @@ impl Checker {
     fn lookup_type(&mut self, module: Option<&(String, Span)>, name: &str, span: Span) -> Option<Ty> {
         match module {
             None => {
+                if let Some(&t) = self.type_params.get(name) {
+                    return Some(t);
+                }
                 if let Some(t) = Ty::from_name(name) {
                     return Some(t);
                 }
@@ -724,8 +801,34 @@ impl Checker {
                         );
                         continue;
                     }
+                    let key = qualified(&p.name, &f.name);
+                    if f.generics.is_empty() {
+                        let sig = self.fn_sig(f, None);
+                        self.add_fn(key, sig, &f.name, f.name_span);
+                        continue;
+                    }
+                    let mut params = Vec::new();
+                    for (name, span) in &f.generics {
+                        if self.type_params.contains_key(name) {
+                            self.err(Diagnostic::error(
+                                "T0025",
+                                format!("type parameter `{name}` is declared twice"),
+                                *span,
+                            ));
+                        }
+                        let ty = Ty::Param(self.info.params.len() as u32);
+                        self.info.params.push(name.clone());
+                        PARAM_NAMES.with(|n| n.borrow_mut().push(name.clone()));
+                        self.type_params.insert(name.clone(), ty);
+                        params.push(ty);
+                    }
                     let sig = self.fn_sig(f, None);
-                    self.add_fn(qualified(&p.name, &f.name), sig, &f.name, f.name_span);
+                    self.type_params.clear();
+                    if !self.info.fns.contains_key(&key) {
+                        self.generics
+                            .insert(key.clone(), GenericFn { decl: f.clone(), module: p.name.clone(), params });
+                    }
+                    self.add_fn(key, sig, &f.name, f.name_span);
                 }
                 Item::Impl(b) => {
                     let Some(ty) = self.impl_target(b) else { continue };
@@ -739,6 +842,14 @@ impl Checker {
                                 ));
                                 continue;
                             }
+                        }
+                        if let Some((_, span)) = f.generics.first() {
+                            self.err(
+                                Diagnostic::error("T0013", "generic methods not implemented yet", *span)
+                                    .label("type parameters on a method")
+                                    .help("Use a generic free function for now."),
+                            );
+                            continue;
                         }
                         let sig = self.fn_sig(f, Some(ty));
                         let key = self.method_key(ty, &f.name);
@@ -754,7 +865,22 @@ impl Checker {
     fn bodies(&mut self, p: &Module) {
         for item in &p.items {
             match item {
-                Item::Fn(f) => self.fn_body(qualified(&p.name, &f.name), f),
+                Item::Fn(f) => {
+                    let key = qualified(&p.name, &f.name);
+                    // A generic body is checked once with opaque parameters,
+                    // which support only being passed around and stored.
+                    let generic = self.generics.get(&key).map(|g| g.params.clone());
+                    if let Some(params) = &generic {
+                        self.type_params =
+                            f.generics.iter().map(|(n, _)| n.clone()).zip(params.iter().copied()).collect();
+                    }
+                    let before = self.diags.len();
+                    self.fn_body(key.clone(), f);
+                    self.type_params.clear();
+                    if generic.is_some() && self.diags.len() > before {
+                        self.failed_generics.insert(key);
+                    }
+                }
                 Item::Impl(b) => {
                     // Invalid impl targets were reported in `signatures`.
                     let Some(&ty) = self.types.get(&qualified(&p.name, &b.ty.name)) else { continue };
@@ -892,8 +1018,16 @@ impl Checker {
     }
 
     fn record(&mut self, e: &Expr, ty: Ty) -> Ty {
-        self.info.expr_types[e.id.0 as usize] = Some(ty);
+        self.set_ty(e.id, ty);
         ty
+    }
+
+    fn set_ty(&mut self, id: ExprId, ty: Ty) {
+        let i = id.0 as usize;
+        if i >= self.info.expr_types.len() {
+            self.info.expr_types.resize(i + 1, None);
+        }
+        self.info.expr_types[i] = Some(ty);
     }
 
     fn expect_ty(&mut self, e: &Expr, actual: Ty, expected: Ty) {
@@ -1108,7 +1242,9 @@ impl Checker {
                 }
                 Ty::Unit
             }
-            ExprKind::Call { callee, callee_span, args } => self.call(e, None, callee, *callee_span, args, e.span),
+            ExprKind::Call { callee, callee_span, args } => {
+                self.call(e, None, callee, *callee_span, args, e.span, expected)
+            }
             ExprKind::MethodCall { receiver, method, method_span, args } => {
                 self.method_call(e, receiver, method, *method_span, args)
             }
@@ -1526,6 +1662,8 @@ impl Checker {
                     .label("unsupported operand types");
             if lt.is_int() && rt.is_int() {
                 d = d.note("both operands must have the same integer type; Train never converts implicitly");
+            } else if matches!(operand, Ty::Param(_)) {
+                d = d.note("a type parameter supports no operators yet; trait bounds are planned");
             } else if matches!(operand, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
                 d = d.note(if op.is_comparison() && matches!(op, BinOp::Eq | BinOp::Ne) {
                     "`==` compares structs, enums and arrays only when they contain no `str`"
@@ -1605,7 +1743,8 @@ impl Checker {
         if let ExprKind::Ident(m) = &receiver.kind {
             if self.lookup(m).is_none() {
                 if self.is_module(m) {
-                    return self.call(e, Some(&(m.clone(), receiver.span)), method, method_span, args, e.span);
+                    let m = (m.clone(), receiver.span);
+                    return self.call(e, Some(&m), method, method_span, args, e.span, None);
                 }
                 self.err(
                     Diagnostic::error("T0020", format!("cannot find `{m}` in this scope"), receiver.span)
@@ -1703,6 +1842,7 @@ impl Checker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn call(
         &mut self,
         call: &Expr,
@@ -1711,6 +1851,7 @@ impl Checker {
         callee_span: Span,
         args: &[Expr],
         span: Span,
+        expected: Option<Ty>,
     ) -> Ty {
         let builtin = if module.is_none() { Builtin::from_name(callee) } else { None };
         if let Some(b) = builtin {
@@ -1782,9 +1923,148 @@ impl Checker {
                 );
             }
         }
+        if let Some(g) = self.generics.get(&target).cloned() {
+            return self.generic_call(call, &target, callee, &g, &sig, args, expected, span);
+        }
         self.check_args(args, &sig.params, &format!("`{callee}`"), span);
         self.info.resolved.insert(call.id, Resolved::Fn(target));
         sig.ret
+    }
+
+    // ---- generics ----------------------------------------------------------
+
+    fn contains_param(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Param(_) => true,
+            Ty::Array(i) => self.contains_param(self.info.arrays[i as usize].0),
+            _ => false,
+        }
+    }
+
+    /// `ty` with the type parameters of `g` replaced by `map`, or `None` if
+    /// some parameter it mentions is not known yet.
+    fn subst(&mut self, ty: Ty, g: &GenericFn, map: &[Option<Ty>], span: Span) -> Option<Ty> {
+        match ty {
+            Ty::Param(_) => match g.params.iter().position(|&p| p == ty) {
+                Some(i) => map[i],
+                None => Some(ty),
+            },
+            Ty::Array(i) => {
+                let (elem, len) = self.info.arrays[i as usize];
+                if !self.contains_param(elem) {
+                    return Some(ty);
+                }
+                let elem = self.subst(elem, g, map, span)?;
+                Some(self.array_ty(elem, u128::from(len), span))
+            }
+            _ => Some(ty),
+        }
+    }
+
+    /// Match a parameter type against an argument type, binding type
+    /// parameters. Returns false on a conflict.
+    fn unify(&self, param: Ty, arg: Ty, g: &GenericFn, map: &mut [Option<Ty>]) -> bool {
+        if matches!(arg, Ty::Never | Ty::Error) {
+            return true;
+        }
+        if let Some(i) = g.params.iter().position(|&p| p == param) {
+            return match map[i] {
+                None => {
+                    map[i] = Some(arg);
+                    true
+                }
+                Some(t) => t == arg,
+            };
+        }
+        match (self.info.array(param), self.info.array(arg)) {
+            (Some((pe, pl)), Some((ae, al))) if self.contains_param(pe) => pl == al && self.unify(pe, ae, g, map),
+            _ => param == arg,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generic_call(
+        &mut self,
+        call: &Expr,
+        target: &str,
+        callee: &str,
+        g: &GenericFn,
+        sig: &FnSig,
+        args: &[Expr],
+        expected: Option<Ty>,
+        span: Span,
+    ) -> Ty {
+        if sig.params.len() != args.len() {
+            self.err(
+                Diagnostic::error(
+                    "T0023",
+                    format!("`{callee}` takes {} argument(s) but {} were supplied", sig.params.len(), args.len()),
+                    span,
+                )
+                .label("wrong number of arguments"),
+            );
+        }
+        let mut map = vec![None; g.params.len()];
+        // The expected result type informs inference first, so literal
+        // arguments adopt it (`let x: u8 = pick(true, 1, 2)`).
+        if let Some(e) = expected {
+            let mut trial = map.clone();
+            if self.unify(sig.ret, e, g, &mut trial) {
+                map = trial;
+            }
+        }
+        for (i, a) in args.iter().enumerate() {
+            let p = sig.params.get(i).copied();
+            let want = p.and_then(|p| self.subst(p, g, &map, span));
+            let t = self.expr(a, want);
+            if let Some(p) = p {
+                if !self.unify(p, t, g, &mut map) {
+                    let shown = want.map_or(p.to_string(), |w| w.to_string());
+                    self.err(
+                        Diagnostic::error("T0021", format!("type mismatch: expected `{shown}`, found `{t}`"), a.span)
+                            .label(format!("this is `{t}`")),
+                    );
+                }
+            }
+        }
+        if let Some(i) = map.iter().position(|m| m.is_none()) {
+            let name = &g.decl.generics[i].0;
+            self.err(
+                Diagnostic::error("T0070", format!("cannot infer type parameter `{name}` of `{callee}`"), span)
+                    .label("type unknown")
+                    .help("Pass arguments that determine it, or annotate the variable that receives the result."),
+            );
+            return Ty::Error;
+        }
+        let tys: Vec<Ty> = map.into_iter().map(Option::unwrap).collect();
+        if tys.contains(&Ty::Error) {
+            return Ty::Error;
+        }
+        let map: Vec<Option<Ty>> = tys.iter().map(|&t| Some(t)).collect();
+        let ret = self.subst(sig.ret, g, &map, span).unwrap_or(Ty::Error);
+        if tys.iter().any(|&t| self.contains_param(t)) {
+            // A call inside another generic body: instantiated later, once the
+            // enclosing function is instantiated with concrete types.
+            return ret;
+        }
+        let shown: Vec<String> = tys.iter().map(|t| t.to_string()).collect();
+        let key = format!("{target}<{}>", shown.join(", "));
+        if !self.info.fns.contains_key(&key) {
+            if self.info.instances.len() + self.pending.len() >= MAX_INSTANCES {
+                self.err(
+                    Diagnostic::error("T0071", format!("too many instantiations of generic functions at `{callee}`"), span)
+                        .note(format!("the limit is {MAX_INSTANCES}; a generic function that calls itself with ever larger types never stops"))
+                );
+                return Ty::Error;
+            }
+            let params = sig.params.iter().map(|&p| self.subst(p, g, &map, span).unwrap_or(Ty::Error)).collect();
+            self.info.fns.insert(key.clone(), FnSig { public: sig.public, receiver: None, params, ret });
+            self.instance_count += 1;
+            let symbol = format!("train_{}__{}__g{}", g.module, g.decl.name, self.instance_count);
+            self.pending.push(Pending { generic: target.to_string(), key: key.clone(), symbol, args: tys });
+        }
+        self.info.resolved.insert(call.id, Resolved::Fn(key));
+        ret
     }
 
     // ---- match -------------------------------------------------------------
@@ -1853,7 +2133,7 @@ impl Checker {
     }
 
     fn pattern(&mut self, p: &Pattern, ty: Ty) -> Cover {
-        self.info.expr_types[p.id.0 as usize] = Some(ty);
+        self.set_ty(p.id, ty);
         match &p.kind {
             PatKind::Wild => Cover::All,
             PatKind::Ident(name) => {

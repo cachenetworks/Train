@@ -1,0 +1,46 @@
+// Generic functions, instantiated once per set of concrete types.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn pick<T>(first: bool, a: T, b: T) -> T {
+    if first { a } else { b }
+}
+
+fn swap<A, B>(a: A, b: B) -> [B; 1] {
+    let unused = a;
+    [b]
+}
+
+fn fill<T>(value: T) -> [T; 3] {
+    [value; 3]
+}
+
+fn last<T>(items: [T; 3]) -> T {
+    let mut out = items[0];
+    for x in items {
+        out = x;
+    }
+    out
+}
+
+// Generic functions may call each other; instances are created on demand.
+fn last_filled<T>(value: T) -> T {
+    last(fill(value))
+}
+
+depart {
+    say(pick(true, 1, 2));
+    say(pick(false, "left", "right"));
+    let p = pick(false, Point { x: 1, y: 2 }, Point { x: 3, y: 4 });
+    say("{p.x}, {p.y}");
+    let small: u8 = pick(true, 200, 7);
+    say(small);
+    say(swap(true, 99)[0]);
+    say(last([4, 5, 6]));
+    say(last_filled(false));
+    let q = last_filled(Point { x: 9, y: 8 });
+    say(q == Point { x: 9, y: 8 });
+}

@@ -1,0 +1,8 @@
+// error: T0071
+fn grow<T>(x: T, n: u32) -> u32 {
+    if n == 0 { 0 } else { grow([x], n - 1) }
+}
+
+depart {
+    say(grow(1, 3));
+}

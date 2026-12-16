@@ -247,3 +247,22 @@ fn cast_precedence() {
     assert_eq!(ty.name, "i32");
     assert!(matches!(expr.kind, ExprKind::Unary(UnOp::Neg, _)));
 }
+
+#[test]
+fn generic_functions() {
+    let p = parse_ok("fn pick<T, U>(a: T, b: U) -> T { a }");
+    let Item::Fn(f) = &p.items[0] else { panic!() };
+    assert_eq!(f.generics.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), vec!["T", "U"]);
+    assert_eq!(codes("fn f<T(a: T) {}"), vec!["T0010"]);
+}
+
+#[test]
+fn renumbering_gives_fresh_ids() {
+    let p = parse_source(FileId(0), "fn f<T>(x: T) -> T { let y = [x; 2]; match 1 { n => y[0] } }");
+    let Item::Fn(f) = &p.program.items[0] else { panic!() };
+    let mut next = p.expr_count;
+    let copy = f.renumbered(&mut next);
+    assert_eq!(next - p.expr_count, p.expr_count, "every expression and pattern gets a new id");
+    let Stmt::Let { init, .. } = &copy.body.stmts[0] else { panic!() };
+    assert!(init.id.0 >= p.expr_count);
+}

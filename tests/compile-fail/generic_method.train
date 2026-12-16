@@ -1,0 +1,12 @@
+// error: T0013
+struct S {
+    a: i32,
+}
+
+impl S {
+    fn get<T>(&self, x: T) -> T {
+        x
+    }
+}
+
+depart {}

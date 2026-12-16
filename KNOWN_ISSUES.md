@@ -8,6 +8,8 @@
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
 - **All struct fields are visible** wherever the struct type is.
+- **Generics are limited to free functions** without trait bounds: no generic structs, enums or methods, and no explicit type arguments (`f::<T>()`).
+- **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Host-only compilation.** `--target` accepts only the host platform.
 - **Windows requires the MSVC linker** (Visual Studio Build Tools with the

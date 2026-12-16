@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.4. This document describes what is
+**Status:** draft, tracking compiler v0.1.5. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -155,7 +155,7 @@ Arrays cannot be displayed with `say` yet.
 (`T0021`, `T0028`). Convert explicitly with `as` (§6.6).
 
 *Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
-slices, tuples, references, generics, traits, closures, `Option`, `Result`.
+slices, tuples, references, generic types, traits, closures, `Option`, `Result`.
 
 ## 4. Variables
 
@@ -182,6 +182,36 @@ expression, or the value of an explicit `return expr;`. A non-unit function
 whose body can complete without producing a value is an error (`T0021`).
 Arguments are passed by value and evaluated left to right. The number of
 arguments must match (`T0023`).
+
+### 5.0 Generic functions
+
+```train
+fn pick<T>(first: bool, a: T, b: T) -> T {
+    if first { a } else { b }
+}
+
+let n: u8 = pick(true, 200, 7);     // T = u8
+let s = pick(false, "left", "right"); // T = str
+```
+
+A function may declare type parameters in `<...>` after its name. They can be
+used anywhere a type can, including inside array types (`[T; 3]`).
+
+- **Inference:** type arguments are inferred at each call, first from the
+  expected result type, then from the arguments in order. A parameter that
+  cannot be inferred is `T0070`. Conflicting arguments (`pick(true, 1, false)`)
+  are `T0021`. There is no syntax for explicit type arguments yet.
+- **Checking:** the body is checked once with each type parameter as an
+  opaque type, whether or not the function is called. An opaque type supports
+  only being bound, passed, returned, stored in arrays and matched with `_`
+  or a binding. It has no operators (`T0028`), fields or methods, and cannot
+  be displayed. *Proposed:* trait bounds to permit more.
+- **Compilation:** each distinct set of type arguments produces a separate,
+  fully typed copy of the function (monomorphisation). A program may create at
+  most 1000 copies (`T0071`), which stops generic functions that call
+  themselves with ever larger types.
+- Methods cannot have type parameters yet (`T0013`). Structs and enums cannot
+  be generic yet.
 
 ### 5.1 Methods and associated functions
 
