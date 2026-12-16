@@ -1,0 +1,8 @@
+// error: T0028 T0028 T0027 T0021 T0069
+depart {
+    let a = 5.0 % 2.0;
+    let b = 1.0 + 1;
+    let c: f32 = 1e300;
+    let d: f64 = 1;
+    let e = 1.5 as bool;
+}

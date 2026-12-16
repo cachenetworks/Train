@@ -1,0 +1,7 @@
+// panic: value out of range for `i32` in `as` conversion
+depart {
+    let zero = 0.0;
+    let nan = zero / zero;
+    say(2.9 as i32);
+    say(nan as i32);
+}

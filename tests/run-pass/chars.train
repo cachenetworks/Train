@@ -20,6 +20,10 @@ depart {
     say(kind('\''));
     say('a' < 'b');
     say('z' == 'z');
+    // Ordering compares scalar values (regression: v0.1.8 compiled `<` as `!=`).
+    say('b' < 'a');
+    say('a' >= 'b');
+    say('\u{1F682}' > 'z');
     let b: u8 = 65;
     say(b as char);
     let mut letters: [char; 3] = ['x'; 3];

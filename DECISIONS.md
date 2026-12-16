@@ -127,3 +127,13 @@ a call with an unsatisfied bound is not instantiated. Default methods, `Self`,
 associated types and impls for built-in types are deferred: each needs either
 `Self` substitution or method keys for built-in types, and none is needed to
 make bounded generics useful.
+
+## D-018: Floats are IEEE; float-to-integer `as` is checked; printing uses libc (2026-12-16)
+Float arithmetic follows IEEE 754 with no panics, matching hardware and every
+mainstream language. Converting a float to an integer is checked like integer
+`as` (D-013): NaN and out-of-range values panic instead of saturating. Correct
+shortest round-trip printing is subtle, so the runtime tries `%.1g` to `%.17g`
+through the C library and keeps the first that reads back exactly (via
+`strtod`). Cranelift cannot make variadic calls, so the runtime calls the
+non-variadic `__stdio_common_vsprintf` (UCRT) on Windows and C23 `strfromd`
+elsewhere. A self-contained formatter (Ryu) can replace this later.

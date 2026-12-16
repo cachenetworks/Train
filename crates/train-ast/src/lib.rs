@@ -321,6 +321,8 @@ pub enum ExprKind {
     Int(u128),
     /// A character literal (a Unicode scalar value).
     Char(u32),
+    /// A floating-point literal.
+    Float(f64),
     Bool(bool),
     Str(Vec<StrPart>),
     Ident(String),
@@ -451,6 +453,7 @@ fn renumber_expr(e: &mut Expr, next: &mut u32) {
     match &mut e.kind {
         ExprKind::Int(_)
         | ExprKind::Char(_)
+        | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Ident(_)
         | ExprKind::Break

@@ -17,6 +17,7 @@
 - **Linux and macOS are not tested locally.** They need `cc` on `PATH`. macOS is not in CI.
 - **Output is unbuffered.** Each piece of a `say` call is a separate `write` call.
 - **Windows text-mode output** converts `\n` to `\r\n`.
+- **Float output uses C `%g` notation** (`1e+21`), not Rust's positional form, and needs `strfromd` (glibc 2.25+) on Unix; macOS lacks `strfromd`.
 - **Stack overflow from deep recursion** is not detected by Train.
 - **No debug info** in generated executables.
 - **`train test` has no timeout.** A ticket that loops forever hangs the run.

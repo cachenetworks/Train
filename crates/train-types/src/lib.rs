@@ -19,6 +19,10 @@ pub enum Ty {
     U16,
     U32,
     U64,
+    /// IEEE 754 binary32.
+    F32,
+    /// IEEE 754 binary64.
+    F64,
     Bool,
     /// A Unicode scalar value.
     Char,
@@ -69,6 +73,8 @@ impl Ty {
             "u16" => Ty::U16,
             "u32" => Ty::U32,
             "u64" => Ty::U64,
+            "f32" => Ty::F32,
+            "f64" => Ty::F64,
             "bool" => Ty::Bool,
             "char" => Ty::Char,
             "str" => Ty::Str,
@@ -78,6 +84,15 @@ impl Ty {
 
     pub fn is_int(self) -> bool {
         self.int_bits().is_some()
+    }
+
+    pub fn is_float(self) -> bool {
+        matches!(self, Ty::F32 | Ty::F64)
+    }
+
+    /// Integers and floats: types with arithmetic operators.
+    pub fn is_numeric(self) -> bool {
+        self.is_int() || self.is_float()
     }
 
     pub fn is_signed(self) -> bool {
@@ -110,7 +125,7 @@ impl Ty {
     }
 
     fn displayable(self) -> bool {
-        self.is_int() || matches!(self, Ty::Bool | Ty::Char | Ty::Str | Ty::Error | Ty::Never)
+        self.is_numeric() || matches!(self, Ty::Bool | Ty::Char | Ty::Str | Ty::Error | Ty::Never)
     }
 }
 
@@ -142,6 +157,8 @@ impl fmt::Display for Ty {
                 Ty::U16 => "u16",
                 Ty::U32 => "u32",
                 Ty::U64 => "u64",
+                Ty::F32 => "f32",
+                Ty::F64 => "f64",
                 Ty::Bool => "bool",
                 Ty::Char => "char",
                 Ty::Str => "str",
@@ -907,7 +924,7 @@ impl Checker {
         if let Some(h) = hint {
             d = d.help(format!("Did you mean `{h}`?"));
         }
-        d = d.note("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 bool char str");
+        d = d.note("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool char str");
         self.err(d);
         Ty::Error
     }
@@ -1387,6 +1404,16 @@ impl Checker {
             }
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Char(_) => Ty::Char,
+            ExprKind::Float(v) => {
+                let ty = expected.filter(|t| t.is_float()).unwrap_or(Ty::F64);
+                if ty == Ty::F32 && (*v as f32).is_infinite() {
+                    self.err(
+                        Diagnostic::error("T0027", "float literal is out of range for `f32`", e.span)
+                            .label(format!("the maximum `f32` is {:e}", f32::MAX)),
+                    );
+                }
+                ty
+            }
             ExprKind::Str(parts) => {
                 if parts.iter().any(|p| matches!(p, StrPart::Expr(_))) {
                     for p in parts {
@@ -1443,7 +1470,7 @@ impl Checker {
                     self.err(Diagnostic::error("T0028", format!("cannot negate an unsigned `{ty}`"), e.span));
                     return Ty::Error;
                 }
-                if !ty.is_int() && !matches!(ty, Ty::Error | Ty::Never) {
+                if !ty.is_numeric() && !matches!(ty, Ty::Error | Ty::Never) {
                     self.err(Diagnostic::error("T0028", format!("cannot negate a value of type `{ty}`"), e.span));
                     return Ty::Error;
                 }
@@ -1486,7 +1513,8 @@ impl Checker {
                 let vt = self.expr(value, Some(tt));
                 self.expect_ty(value, vt, tt);
                 if let Some(op) = op {
-                    if !tt.is_int() && tt != Ty::Error {
+                    let float_ok = tt.is_float() && *op != BinOp::Rem;
+                    if !tt.is_int() && !float_ok && tt != Ty::Error {
                         self.err(Diagnostic::error(
                             "T0028",
                             format!("`{}=` requires integer operands, found `{tt}`", op.symbol()),
@@ -1785,9 +1813,10 @@ impl Checker {
                 if matches!(source, Ty::Error | Ty::Never) || target == Ty::Error {
                     return target;
                 }
-                let to_int = target.is_int() && (source.is_int() || matches!(source, Ty::Bool | Ty::Char));
+                let to_int = target.is_int() && (source.is_numeric() || matches!(source, Ty::Bool | Ty::Char));
                 let to_char = target == Ty::Char && matches!(source, Ty::U8 | Ty::Char);
-                if !to_int && !to_char {
+                let to_float = target.is_float() && source.is_numeric();
+                if !to_int && !to_char && !to_float {
                     self.err(
                         Diagnostic::error(
                             "T0069",
@@ -1914,11 +1943,11 @@ impl Checker {
             self.expect_ty(r, rt, Ty::Bool);
             return Ty::Bool;
         }
-        let hint = if op.is_arithmetic() { expected.filter(|t| t.is_int()) } else { None };
+        let hint = if op.is_arithmetic() { expected.filter(|t| t.is_numeric()) } else { None };
         // Check the non-literal side first so a literal adopts its type.
         let (lt, rt) = if Self::is_int_literal(l) && !Self::is_int_literal(r) {
             let rt = self.expr(r, hint);
-            let lt = self.expr(l, Some(rt).filter(|t| t.is_int()).or(hint));
+            let lt = self.expr(l, Some(rt).filter(|t| t.is_numeric()).or(hint));
             (lt, rt)
         } else {
             let lt = self.expr(l, hint);
@@ -1926,7 +1955,7 @@ impl Checker {
             let rhint = if matches!(op, BinOp::Eq | BinOp::Ne) && !matches!(lt, Ty::Error | Ty::Never) {
                 Some(lt)
             } else {
-                Some(lt).filter(|t| t.is_int()).or(hint)
+                Some(lt).filter(|t| t.is_numeric()).or(hint)
             };
             let rt = self.expr(r, rhint);
             (lt, rt)
@@ -1936,11 +1965,11 @@ impl Checker {
         }
         let operand = if lt == Ty::Never { rt } else { lt };
         let ok = if op.is_arithmetic() {
-            operand.is_int() && rt.fits(operand)
+            (operand.is_int() || operand.is_float() && op != BinOp::Rem) && rt.fits(operand)
         } else if matches!(op, BinOp::Eq | BinOp::Ne) {
             self.comparable(operand) && rt.fits(operand)
         } else {
-            (operand.is_int() || operand == Ty::Char) && rt.fits(operand)
+            (operand.is_numeric() || operand == Ty::Char) && rt.fits(operand)
         };
         if !ok {
             let mut d =
@@ -1974,7 +2003,7 @@ impl Checker {
             Ty::Struct(i) => self.info.structs[i as usize].fields.iter().all(|f| self.comparable(f.1)),
             Ty::Enum(i) => self.info.enums[i as usize].variants.iter().all(|v| v.1.iter().all(|&t| self.comparable(t))),
             Ty::Array(i) => self.comparable(self.info.arrays[i as usize].0),
-            _ => ty.is_int() || matches!(ty, Ty::Bool | Ty::Char),
+            _ => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char),
         }
     }
 

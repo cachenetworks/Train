@@ -941,6 +941,10 @@ impl Parser<'_> {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Char(v), span))
             }
+            T::Float(bits) => {
+                self.bump();
+                Ok(self.new_expr(ExprKind::Float(f64::from_bits(bits)), span))
+            }
             T::Keyword(Kw::True) | T::Keyword(Kw::False) => {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Bool(tok == T::Keyword(Kw::True)), span))

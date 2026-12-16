@@ -3,6 +3,18 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.12] "Interlocking, part 2" — 2026-12-16
+
+### Added
+- `f32` and `f64` with float literals, IEEE arithmetic and comparisons,
+  checked float-to-integer `as` conversions, integer-to-float and float-to-float
+  conversions, and shortest round-trip printing. Floats work in structs, enum
+  payloads, arrays and `==`.
+
+### Fixed
+- `<`, `<=`, `>` and `>=` on `char` were compiled as `!=` (since v0.1.8).
+  They now compare scalar values. Regression test added to `tests/run-pass/chars.train`.
+
 ## [0.1.11] "Interlocking" — 2026-12-16
 
 ### Added

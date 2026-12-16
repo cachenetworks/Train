@@ -118,6 +118,8 @@ pub enum TokenKind {
     Int(u128),
     /// Character literal: a Unicode scalar value, escapes decoded.
     Char(u32),
+    /// Floating-point literal, as the bits of an `f64` (keeps `Eq`).
+    Float(u64),
     /// String literal. Holds the raw text between the quotes; escapes and
     /// `{}` interpolation are decoded by the parser, which needs offsets.
     Str(String),
@@ -170,6 +172,7 @@ impl TokenKind {
             TokenKind::Keyword(k) => format!("keyword `{}`", k.as_str()),
             TokenKind::Int(_) => "integer literal".into(),
             TokenKind::Char(_) => "character literal".into(),
+            TokenKind::Float(_) => "float literal".into(),
             TokenKind::Str(_) => "string literal".into(),
             TokenKind::Eof => "end of file".into(),
             other => format!("`{}`", other.symbol()),
@@ -409,10 +412,49 @@ impl Lexer<'_> {
 
     fn number(&mut self) {
         let start = self.pos;
+        let digits = |l: &mut Self| {
+            while matches!(l.peek(0), b'0'..=b'9' | b'_') {
+                l.pos += 1;
+            }
+        };
+        digits(self);
+        // A fraction needs a digit after `.`, so `0..5` stays a range.
+        let mut float = false;
+        if self.peek(0) == b'.' && self.peek(1).is_ascii_digit() {
+            self.pos += 1;
+            digits(self);
+            float = true;
+        }
+        if matches!(self.peek(0), b'e' | b'E')
+            && (self.peek(1).is_ascii_digit() || matches!(self.peek(1), b'+' | b'-') && self.peek(2).is_ascii_digit())
+        {
+            self.pos += if self.peek(1).is_ascii_digit() { 1 } else { 2 };
+            digits(self);
+            float = true;
+        }
         while matches!(self.peek(0), b'0'..=b'9' | b'_' | b'a'..=b'z' | b'A'..=b'Z') {
             self.pos += 1;
         }
         let text = &self.src[start..self.pos];
+        if float {
+            let clean: String = text.chars().filter(|&c| c != '_').collect();
+            let value = match clean.parse::<f64>() {
+                Ok(v) if v.is_finite() => v,
+                Ok(_) => {
+                    self.diags.push(Diagnostic::error("T0004", "float literal is too large", self.span(start)));
+                    0.0
+                }
+                Err(_) => {
+                    self.diags.push(
+                        Diagnostic::error("T0004", "invalid float literal", self.span(start))
+                            .note("write floats as `1.5`, `2e10` or `1.5e-3`; type suffixes are not supported"),
+                    );
+                    0.0
+                }
+            };
+            self.push(TokenKind::Float(value.to_bits()), start);
+            return;
+        }
         let digits: String = text.chars().filter(|&c| c != '_').collect();
         let value = match digits.parse::<u128>() {
             Ok(v) => v,

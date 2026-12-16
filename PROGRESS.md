@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 0.1.11 "Interlocking" (2026-12-16)
+**Current version:** 0.1.12 "Interlocking, part 2" (2026-12-16)
 
 ## Works today
 
@@ -24,6 +24,7 @@
 - Nested module paths (`board engine.boiler;`).
 - `impl<T>` blocks on generic types and generic methods.
 - Traits with `impl Trait for Type` and bounded generics.
+- `f32` and `f64` floats.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
@@ -40,6 +41,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 17 run-pass
-(three multi-module), 9 run-fail and 38 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 18 run-pass
+(three multi-module), 10 run-fail and 39 compile-fail programs. The run tests are built in both the
 debug and release profiles.

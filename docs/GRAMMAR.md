@@ -1,8 +1,8 @@
-# Train Grammar (v0.1.11)
+# Train Grammar (v0.1.12)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
-quoted. `IDENT`, `INT`, `CHAR` and `STRING` are defined in
+quoted. `IDENT`, `INT`, `FLOAT`, `CHAR` and `STRING` are defined in
 [SPECIFICATION.md §2](SPECIFICATION.md#2-lexical-structure).
 
 ```ebnf
@@ -46,7 +46,7 @@ multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
 cast        = unary { "as" type } ;          (* no type_args after "as" *)
 unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
-primary     = INT | CHAR | STRING | "true" | "false"
+primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | IDENT [ args ]
             | struct_lit
             | "[" [ expr { "," expr } [ "," ] ] "]"

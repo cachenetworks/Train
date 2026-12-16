@@ -28,7 +28,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Parser recovery
 - [x] Lexer and parser tests
 - [x] Char literals and the `char` type
-- [ ] Float literals and `f32`/`f64`
+- [x] Float literals and `f32`/`f64`
 - [ ] Parser fuzzing harness (cargo-fuzz)
 - [ ] Property-based tests
 

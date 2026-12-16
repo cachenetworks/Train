@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData, StackSlotKind,
     Type, Value,
@@ -134,6 +134,8 @@ fn scalar_ty(ty: Ty) -> Option<Type> {
         Ty::I16 | Ty::U16 => Some(types::I16),
         Ty::I32 | Ty::U32 | Ty::Char => Some(types::I32),
         Ty::I64 | Ty::U64 | Ty::Str => Some(types::I64),
+        Ty::F32 => Some(types::F32),
+        Ty::F64 => Some(types::F64),
         _ => None,
     }
 }
@@ -191,6 +193,10 @@ struct Runtime {
     print_i64: FuncId,
     print_str: FuncId,
     panic: FuncId,
+    print_f64: FuncId,
+    /// `strtod`, and the C formatter used for floats (see `define_print_f64`).
+    strtod: FuncId,
+    format_f64: FuncId,
 }
 
 struct Gen<'a> {
@@ -251,7 +257,20 @@ impl Gen<'_> {
         let print_i64 = m.declare_function("__train_print_i64", Linkage::Local, &s_u64).map_err(e)?;
         let print_str = m.declare_function("__train_print_str", Linkage::Local, &s_ptr).map_err(e)?;
         let panic = m.declare_function("__train_panic", Linkage::Local, &s_ptr).map_err(e)?;
-        self.rt = Some(Runtime { write, exit, print_u64, print_i64, print_str, panic });
+        let s_f64 = self.sig(&[types::F64, types::I8], &[]);
+        let strtod_sig = self.sig(&[ptr, ptr], &[types::F64]);
+        // Windows: the UCRT's non-variadic core of `snprintf`. Elsewhere:
+        // C23 `strfromd`. Cranelift cannot call variadic functions.
+        let (format_name, format_sig) = if self.windows {
+            ("__stdio_common_vsprintf", self.sig(&[types::I64, ptr, types::I64, ptr, ptr, ptr], &[types::I32]))
+        } else {
+            ("strfromd", self.sig(&[ptr, types::I64, ptr, types::F64], &[types::I32]))
+        };
+        let m = &mut self.module;
+        let print_f64 = m.declare_function("__train_print_f64", Linkage::Local, &s_f64).map_err(e)?;
+        let strtod = m.declare_function("strtod", Linkage::Import, &strtod_sig).map_err(e)?;
+        let format_f64 = m.declare_function(format_name, Linkage::Import, &format_sig).map_err(e)?;
+        self.rt = Some(Runtime { write, exit, print_u64, print_i64, print_str, panic, print_f64, strtod, format_f64 });
         Ok(())
     }
 
@@ -414,7 +433,118 @@ impl Gen<'_> {
             }
             self.finish_fn(id, &mut ctx)?;
         }
-        Ok(())
+        self.define_print_f64(&mut ctx, &mut fctx)
+    }
+
+    /// `__train_print_f64(x, single)`: the shortest `%.Ng` (N = 1..17) that
+    /// reads back as exactly `x` (as an `f32` when `single` is set, so an
+    /// `f32` prints with `f32` precision). `0.1` prints as `0.1`. NaN and infinities are
+    /// printed directly as `NaN`, `inf` and `-inf`.
+    fn define_print_f64(&mut self, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), String> {
+        let fc = self.module.isa().frontend_config();
+        // Formats "%.1g".."%.17g", NUL-terminated, in 6-byte entries.
+        let mut table = Vec::new();
+        for p in 1..=17 {
+            let mut f = format!("%.{p}g").into_bytes();
+            f.resize(6, 0);
+            table.extend(f);
+        }
+        let table_id = self
+            .module
+            .declare_data("__train_float_formats", Linkage::Local, false, false)
+            .map_err(|e| e.to_string())?;
+        let mut desc = DataDescription::new();
+        desc.define(table.into_boxed_slice());
+        self.module.define_data(table_id, &desc).map_err(|e| e.to_string())?;
+        let nan = self.string("NaN")?;
+        let inf = self.string("inf")?;
+        let neg_inf = self.string("-inf")?;
+        ctx.func.signature = self.sig(&[types::F64, types::I8], &[]);
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            let x = b.block_params(entry)[0];
+            let single = b.block_params(entry)[1];
+            let print_str = self.module.declare_func_in_func(self.rt().print_str, b.func);
+            // Special values.
+            for (cond, data) in [(0, nan), (1, inf), (2, neg_inf)] {
+                let hit = match cond {
+                    0 => b.ins().fcmp(FloatCC::Unordered, x, x),
+                    1 => {
+                        let i = b.ins().f64const(f64::INFINITY);
+                        b.ins().fcmp(FloatCC::Equal, x, i)
+                    }
+                    _ => {
+                        let i = b.ins().f64const(f64::NEG_INFINITY);
+                        b.ins().fcmp(FloatCC::Equal, x, i)
+                    }
+                };
+                let special = b.create_block();
+                let next = b.create_block();
+                b.ins().brif(hit, special, &[], next, &[]);
+                b.switch_to_block(special);
+                let gv = self.module.declare_data_in_func(data, b.func);
+                let s = b.ins().symbol_value(types::I64, gv);
+                b.ins().call(print_str, &[s]);
+                b.ins().return_(&[]);
+                b.switch_to_block(next);
+            }
+            let buf = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 40, 3));
+            let args = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+            let buf_p = b.ins().stack_addr(types::I64, buf, 0);
+            let tgv = self.module.declare_data_in_func(table_id, b.func);
+            let table_p = b.ins().symbol_value(types::I64, tgv);
+            let format = self.module.declare_func_in_func(self.rt().format_f64, b.func);
+            let strtod = self.module.declare_func_in_func(self.rt().strtod, b.func);
+            let head = b.create_block();
+            let done = b.create_block();
+            b.append_block_param(head, types::I64); // precision index 0..=16
+            b.append_block_param(done, types::I64); // length
+            let zero = b.ins().iconst(types::I64, 0);
+            b.ins().jump(head, &[zero.into()]);
+            b.switch_to_block(head);
+            let i = b.block_params(head)[0];
+            let off = b.ins().imul_imm_s(i, 6);
+            let fmt = b.ins().iadd(table_p, off);
+            let n = b.ins().iconst(types::I64, 40);
+            let len = if self.windows {
+                // __stdio_common_vsprintf(options, buf, count, format, locale, va_list):
+                // option 2 is standard `snprintf` behaviour; the va_list is a
+                // pointer to the 8-byte argument slots.
+                b.ins().stack_store(types::I64, x, args, 0);
+                let opts = b.ins().iconst(types::I64, 2);
+                let null = b.ins().iconst(types::I64, 0);
+                let ap = b.ins().stack_addr(types::I64, args, 0);
+                let call = b.ins().call(format, &[opts, buf_p, n, fmt, null, ap]);
+                b.inst_results(call)[0]
+            } else {
+                let call = b.ins().call(format, &[buf_p, n, fmt, x]);
+                b.inst_results(call)[0]
+            };
+            let len = b.ins().uextend(types::I64, len);
+            let null = b.ins().iconst(types::I64, 0);
+            let call = b.ins().call(strtod, &[buf_p, null]);
+            let back = b.inst_results(call)[0];
+            let same64 = b.ins().fcmp(FloatCC::Equal, back, x);
+            let back32 = b.ins().fdemote(types::F32, back);
+            let x32 = b.ins().fdemote(types::F32, x);
+            let same32 = b.ins().fcmp(FloatCC::Equal, back32, x32);
+            let same = b.ins().select(single, same32, same64);
+            let last = b.ins().icmp_imm_s(IntCC::Equal, i, 16);
+            let stop = b.ins().bor(same, last);
+            let next_i = b.ins().iadd_imm_s(i, 1);
+            b.ins().brif(stop, done, &[len.into()], head, &[next_i.into()]);
+            b.switch_to_block(done);
+            let len = b.block_params(done)[0];
+            self.emit_write(&mut b, 1, buf_p, len);
+            b.ins().return_(&[]);
+            b.seal_all_blocks();
+            b.finalize(fc);
+        }
+        let id = self.rt().print_f64;
+        self.finish_fn(id, ctx)
     }
 
     fn define_fn(&mut self, key: &str, f: &FnDecl) -> Result<(), String> {
@@ -654,7 +784,15 @@ impl FnGen<'_, '_> {
     /// Zero constants for every leaf of `ty`: placeholder values in code that
     /// can never run (after a diverging expression).
     fn dummy(&mut self, b: &mut FunctionBuilder, ty: Ty) -> Vals {
-        self.leaves(ty).into_iter().map(|t| b.ins().iconst(t, 0)).collect()
+        self.leaves(ty).into_iter().map(|t| Self::zero(b, t)).collect()
+    }
+
+    fn zero(b: &mut FunctionBuilder, t: Type) -> Value {
+        match t {
+            types::F32 => b.ins().f32const(0.0),
+            types::F64 => b.ins().f64const(0.0),
+            _ => b.ins().iconst(t, 0),
+        }
     }
 
     /// After a terminator, continue emitting into a fresh unreachable block
@@ -801,7 +939,15 @@ impl FnGen<'_, '_> {
         let mut v = vec![b.ins().iconst(types::I32, index as i64)];
         for x in payload {
             let t = b.func.dfg.value_type(x);
-            v.push(if t == types::I64 { x } else { b.ins().uextend(types::I64, x) });
+            v.push(match t {
+                types::I64 => x,
+                types::F64 => b.ins().bitcast(types::I64, MemFlagsData::new(), x),
+                types::F32 => {
+                    let bits = b.ins().bitcast(types::I32, MemFlagsData::new(), x);
+                    b.ins().uextend(types::I64, bits)
+                }
+                _ => b.ins().uextend(types::I64, x),
+            });
         }
         let slots = payload_slots(self.info(), enum_id);
         while v.len() < slots + 1 {
@@ -820,10 +966,14 @@ impl FnGen<'_, '_> {
             .enumerate()
             .map(|(i, &t)| {
                 let slot = sv[1 + offset + i];
-                if t == types::I64 {
-                    slot
-                } else {
-                    b.ins().ireduce(t, slot)
+                match t {
+                    types::I64 => slot,
+                    types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), slot),
+                    types::F32 => {
+                        let bits = b.ins().ireduce(types::I32, slot);
+                        b.ins().bitcast(types::F32, MemFlagsData::new(), bits)
+                    }
+                    _ => b.ins().ireduce(t, slot),
                 }
             })
             .collect()
@@ -836,6 +986,7 @@ impl FnGen<'_, '_> {
             ExprKind::Int(v) => vec![b.ins().iconst(scalar_ty(ty).unwrap(), *v as u64 as i64)],
             ExprKind::Bool(v) => vec![b.ins().iconst(types::I8, *v as i64)],
             ExprKind::Char(v) => vec![b.ins().iconst(types::I32, *v as i64)],
+            ExprKind::Float(v) => vec![if ty == Ty::F32 { b.ins().f32const(*v as f32) } else { b.ins().f64const(*v) }],
             ExprKind::Str(parts) => {
                 let text: String = parts
                     .iter()
@@ -856,6 +1007,9 @@ impl FnGen<'_, '_> {
                     return Ok(vec![b.ins().iconst(t, (v as i128).wrapping_neg() as i64)]);
                 }
                 let x = self.scalar(b, inner, ty)?;
+                if ty.is_float() {
+                    return Ok(vec![b.ins().fneg(x)]);
+                }
                 let xt = b.func.dfg.value_type(x);
                 let zero = b.ins().iconst(xt, 0);
                 let (r, of) = b.ins().ssub_overflow(zero, x);
@@ -1080,6 +1234,40 @@ impl FnGen<'_, '_> {
     fn convert(&mut self, b: &mut FunctionBuilder, v: Value, from: Ty, to: Ty) -> R<Value> {
         // A `char` converts like the `u32` it is stored as; `u8 as char` always fits.
         let from = if from == Ty::Char { Ty::U32 } else { from };
+        if to.is_float() {
+            let t = scalar_ty(to).unwrap();
+            return Ok(match from {
+                Ty::F32 if to == Ty::F64 => b.ins().fpromote(t, v),
+                Ty::F64 if to == Ty::F32 => b.ins().fdemote(t, v),
+                _ if from.is_float() => v,
+                _ if from.is_signed() => b.ins().fcvt_from_sint(t, v),
+                _ => b.ins().fcvt_from_uint(t, v),
+            });
+        }
+        if from.is_float() {
+            // Truncate toward zero; NaN and values outside the target panic.
+            let bits = to.int_bits().unwrap();
+            let (lo, hi) = if to.is_signed() {
+                (-(2f64.powi(bits as i32 - 1)), 2f64.powi(bits as i32 - 1))
+            } else {
+                (-1.0, 2f64.powi(bits as i32))
+            };
+            let x = if from == Ty::F32 { b.ins().fpromote(types::F64, v) } else { v };
+            let lo_v = b.ins().f64const(lo);
+            let hi_v = b.ins().f64const(hi);
+            // Signed: lo <= x < hi. Unsigned: -1 < x < 2^bits. NaN fails both.
+            let above = if to.is_signed() {
+                b.ins().fcmp(FloatCC::GreaterThanOrEqual, x, lo_v)
+            } else {
+                b.ins().fcmp(FloatCC::GreaterThan, x, lo_v)
+            };
+            let below = b.ins().fcmp(FloatCC::LessThan, x, hi_v);
+            let ok = b.ins().band(above, below);
+            let bad = b.ins().bxor_imm_u(ok, 1);
+            self.panic_if(b, bad, &format!("value out of range for `{to}` in `as` conversion"))?;
+            let t = scalar_ty(to).unwrap();
+            return Ok(if to.is_signed() { b.ins().fcvt_to_sint_sat(t, x) } else { b.ins().fcvt_to_uint_sat(t, x) });
+        }
         if to == Ty::Char {
             return Ok(if from == Ty::U32 { v } else { b.ins().uextend(types::I32, v) });
         }
@@ -1289,14 +1477,18 @@ impl FnGen<'_, '_> {
         }
         let operand_ty = self.info().ty(l);
         let operand_ty = if operand_ty == Ty::Never { self.info().ty(r) } else { operand_ty };
-        if !operand_ty.is_int() && operand_ty != Ty::Bool {
+        if matches!(operand_ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
             // Aggregate equality: every leaf equal. Enum payload slots that a
             // variant does not use are always zero, so leaves compare exactly.
             let lv = self.expr_as(b, l, operand_ty)?;
             let rv = self.expr_as(b, r, operand_ty)?;
             let mut all = b.ins().iconst(types::I8, 1);
             for (x, y) in lv.into_iter().zip(rv) {
-                let eq = b.ins().icmp(IntCC::Equal, x, y);
+                let eq = if b.func.dfg.value_type(x).is_float() {
+                    b.ins().fcmp(FloatCC::Equal, x, y)
+                } else {
+                    b.ins().icmp(IntCC::Equal, x, y)
+                };
                 all = b.ins().band(all, eq);
             }
             return Ok(vec![if op == BinOp::Eq { all } else { b.ins().bxor_imm_u(all, 1) }]);
@@ -1305,6 +1497,18 @@ impl FnGen<'_, '_> {
         let rv = self.scalar(b, r, operand_ty)?;
         if op.is_arithmetic() {
             return Ok(vec![self.arith(b, op, operand_ty, lv, rv)?]);
+        }
+        if operand_ty.is_float() {
+            // Ordered comparisons: anything compared with NaN is false, except `!=`.
+            let cc = match op {
+                BinOp::Eq => FloatCC::Equal,
+                BinOp::Ne => FloatCC::NotEqual,
+                BinOp::Lt => FloatCC::LessThan,
+                BinOp::Le => FloatCC::LessThanOrEqual,
+                BinOp::Gt => FloatCC::GreaterThan,
+                _ => FloatCC::GreaterThanOrEqual,
+            };
+            return Ok(vec![b.ins().fcmp(cc, lv, rv)]);
         }
         let signed = operand_ty.is_signed();
         let cc = match op {
@@ -1325,6 +1529,15 @@ impl FnGen<'_, '_> {
 
     /// Checked integer arithmetic: every overflow is a panic.
     fn arith(&mut self, b: &mut FunctionBuilder, op: BinOp, ty: Ty, l: Value, r: Value) -> R<Value> {
+        if ty.is_float() {
+            // IEEE 754: overflow gives infinity and 0/0 gives NaN; nothing panics.
+            return Ok(match op {
+                BinOp::Add => b.ins().fadd(l, r),
+                BinOp::Sub => b.ins().fsub(l, r),
+                BinOp::Mul => b.ins().fmul(l, r),
+                _ => b.ins().fdiv(l, r),
+            });
+        }
         let signed = ty.is_signed();
         let (res, of, what) = match op {
             BinOp::Add if signed => {
@@ -1395,6 +1608,12 @@ impl FnGen<'_, '_> {
                 b.ins().call(p, &[v]);
             }
             Ty::Char => self.print_char(b, v),
+            Ty::F32 | Ty::F64 => {
+                let w = if ty == Ty::F32 { b.ins().fpromote(types::F64, v) } else { v };
+                let single = b.ins().iconst(types::I8, (ty == Ty::F32) as i64);
+                let p = self.func_ref(b, self.g.rt().print_f64);
+                b.ins().call(p, &[w, single]);
+            }
             t if t.is_signed() => {
                 let w = if t == Ty::I64 { v } else { b.ins().sextend(types::I64, v) };
                 let p = self.func_ref(b, self.g.rt().print_i64);

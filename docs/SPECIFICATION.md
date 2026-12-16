@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.11. This document describes what is
+**Status:** draft, tracking compiler v0.1.12. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -53,6 +53,10 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
   no type of its own. Its type is inferred from context, and is `i64` when the
   context does not decide. A literal that does not fit its inferred type is
   an error (`T0027`). `-N` is checked as one value, so `-128` is a valid `i8`.
+- Float literals: digits with a fraction (`1.5`) and/or an exponent (`2e10`,
+  `1.5e-3`). A `.` starts a fraction only before a digit, so `0..5` is a range.
+  A float literal is `f64` unless the context expects `f32`. An integer
+  literal is never a float (`let x: f64 = 1;` is `T0021`).
 - Character literals: `'a'`, holding one Unicode scalar value or one escape:
   `\n \t \r \0 \\ \' \"` or `\u{1F682}` (1 to 6 hex digits, not a surrogate).
   Anything else is `T0008`.
@@ -80,6 +84,7 @@ prelude (§7), and user code may not redefine them (`T0025`).
 |---|---|---|
 | `i8` `i16` `i32` `i64` | two's-complement signed integers | 1, 2, 4, 8 bytes |
 | `u8` `u16` `u32` `u64` | unsigned integers | 1, 2, 4, 8 bytes |
+| `f32` `f64` | IEEE 754 binary32 and binary64 floats | 4, 8 bytes |
 | `bool` | `true` or `false` | 1 byte (0 or 1) |
 | `char` | a Unicode scalar value (`U+0000` to `U+10FFFF`, no surrogates) | 4 bytes |
 | `str` | immutable, statically allocated UTF-8 string literal | pointer (8 bytes) |
@@ -360,6 +365,11 @@ operations *panic* (§8) instead of producing a wrapped or undefined result:
 Division truncates toward zero. The sign of `%` follows the dividend
 (`-17 % 5 == -2`).
 
+**Floats** follow IEEE 754 and never panic. Overflow gives an infinity, and
+`0.0 / 0.0` gives NaN. `+ - * /`, unary `-`, comparisons and `==` are
+available. Comparisons with NaN are false, except `!=`. `%` is not defined for
+floats (`T0028`). Mixing `f32` and `f64` requires `as`.
+
 *Proposed:* explicit wrapping, saturating and checked operations in the
 standard library.
 
@@ -426,7 +436,11 @@ combinations of fields (`A(true, X)`, `A(false, _)`). Integers and `str` need a 
 
 ### 6.6 Conversions with `as`
 
-`expr as T` converts an integer, `bool` or `char` to the integer type `T`.
+`expr as T` converts an integer, float, `bool` or `char` to the integer type
+`T`. A float converts by truncating toward zero, and panics if the result does
+not fit or the value is NaN. An integer or float converts to `f32` or `f64`,
+rounding to the nearest representable value. `f32` and `f64` convert to each
+other.
 `bool` converts to `0` or `1`, and `char` to its scalar value. A `u8`
 converts to `char` (`65 as char` is `'A'`). No other type converts to `char`. Integer conversions are **checked**: if the value does
 not fit in `T` (for example `256 as u8` or `-1 as u64`), the program panics
@@ -441,7 +455,7 @@ binds tighter than binary operators and looser than prefix ones:
 
 | Function | Behaviour |
 |---|---|
-| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, `bool`, `str` or interpolated string. Output is unbuffered. |
+| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, float, `bool`, `char`, `str` or interpolated string. Output is unbuffered. |
 | `assert(c)` | If `c` is `false`, panics with `assertion failed at <file>:<line>:<col>`. |
 
 ## 8. Panics
@@ -468,5 +482,10 @@ references are added.
 ## 10. Implementation-defined behaviour
 
 - On Windows, standard output is written in CRT text mode, so `\n` appears as `\r\n`.
+- Floats display as the shortest C `%g` form that reads back as the same value
+  (`0.1`, `3`, `1e+21`, `2.5e-08`), with `NaN`, `inf` and `-inf` for special
+  values. An `f32` uses `f32` precision (`0.33333334`). Formatting uses the C
+  library (`__stdio_common_vsprintf` on Windows, `strfromd` elsewhere, which
+  needs glibc 2.25 or later).
 - Stack overflow from deep recursion is not detected by Train. The operating
   system terminates the process.
