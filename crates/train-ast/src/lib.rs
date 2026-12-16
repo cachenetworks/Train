@@ -39,6 +39,7 @@ pub enum Item {
     Struct(StructDecl),
     Enum(EnumDecl),
     Impl(ImplBlock),
+    Trait(TraitDecl),
     /// `carriage name;`: declares the module a `.carriage` file defines.
     Carriage {
         name: String,
@@ -75,6 +76,8 @@ pub struct FnDecl {
     pub name_span: Span,
     /// Type parameters: `fn name<T, U>(...)`.
     pub generics: Vec<(String, Span)>,
+    /// Trait bounds on the type parameters: `<T: Show + Count>`.
+    pub bounds: Vec<Bound>,
     /// `self` parameter, if the function is a method.
     pub receiver: Option<(Receiver, Span)>,
     pub params: Vec<Param>,
@@ -130,11 +133,33 @@ pub struct VariantDecl {
     pub span: Span,
 }
 
+/// `param: Trait` in a type parameter list.
+#[derive(Clone, Debug)]
+pub struct Bound {
+    pub param: String,
+    pub trait_module: Option<(String, Span)>,
+    pub trait_name: String,
+    pub span: Span,
+}
+
+/// `trait Name { fn method(&self, ...) -> R; ... }`
+#[derive(Clone, Debug)]
+pub struct TraitDecl {
+    pub public: bool,
+    pub name: String,
+    pub name_span: Span,
+    /// Method signatures; their bodies are empty.
+    pub methods: Vec<FnDecl>,
+    pub span: Span,
+}
+
 /// `impl Type { fn ... }`
 #[derive(Clone, Debug)]
 pub struct ImplBlock {
     /// `impl<T> Name<T>`: the block's type parameters.
     pub generics: Vec<(String, Span)>,
+    /// `impl Trait for Type`: the trait being implemented.
+    pub trait_: Option<TypeExpr>,
     pub ty: TypeExpr,
     pub methods: Vec<FnDecl>,
     pub span: Span,

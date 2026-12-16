@@ -284,3 +284,20 @@ fn generic_types_and_type_arguments() {
     let Stmt::Let { init, .. } = &body.stmts[1] else { panic!() };
     assert!(matches!(init.kind, ExprKind::Binary(BinOp::Lt, _, _)));
 }
+
+#[test]
+fn traits_impls_and_bounds() {
+    let p = parse_ok("pub trait Show { fn show(&self) -> u32; fn set(&mut self, v: u8); }\nimpl<T> Show for W<T> { fn show(&self) -> u32 { 1 } }\nfn f<T: Show + m.Count, U>(t: T, u: U) {}");
+    let Item::Trait(t) = &p.items[0] else { panic!() };
+    assert!(t.public);
+    assert_eq!(t.methods.len(), 2);
+    assert!(t.methods[0].body.stmts.is_empty() && t.methods[0].body.tail.is_none());
+    let Item::Impl(i) = &p.items[1] else { panic!() };
+    assert_eq!(i.trait_.as_ref().unwrap().name, "Show");
+    assert_eq!(i.ty.name, "W");
+    let Item::Fn(f) = &p.items[2] else { panic!() };
+    assert_eq!(f.generics.len(), 2);
+    assert_eq!(f.bounds.len(), 2);
+    assert_eq!(f.bounds[1].trait_module.as_ref().unwrap().0, "m");
+    assert_eq!(codes("struct S<T: Show> { a: T }"), vec!["T0013"]);
+}

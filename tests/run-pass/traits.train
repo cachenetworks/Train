@@ -1,0 +1,91 @@
+// Traits, implementations and bounded generics.
+
+trait Describe {
+    fn code(&self) -> u32;
+    fn weight(&self, loaded: bool) -> u64;
+}
+
+trait Refuel {
+    fn refuel(&mut self, amount: u32);
+}
+
+struct Locomotive {
+    id: u32,
+    fuel: u32,
+}
+
+struct Wagon {
+    id: u32,
+    cargo: u64,
+}
+
+impl Describe for Locomotive {
+    fn code(&self) -> u32 {
+        1000 + self.id
+    }
+
+    fn weight(&self, loaded: bool) -> u64 {
+        if loaded { 90 + self.fuel as u64 } else { 90 }
+    }
+}
+
+impl Refuel for Locomotive {
+    fn refuel(&mut self, amount: u32) {
+        self.fuel += amount;
+    }
+}
+
+impl Describe for Wagon {
+    fn code(&self) -> u32 {
+        2000 + self.id
+    }
+
+    fn weight(&self, loaded: bool) -> u64 {
+        if loaded { 20 + self.cargo } else { 20 }
+    }
+}
+
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+impl<T> Describe for Option<T> {
+    fn code(&self) -> u32 {
+        match self {
+            Some(_) => 1,
+            None => 0,
+        }
+    }
+
+    fn weight(&self, loaded: bool) -> u64 {
+        0
+    }
+}
+
+fn report<T: Describe>(item: T) -> u64 {
+    say("unit {item.code()}");
+    item.weight(true)
+}
+
+fn total<A: Describe, B: Describe>(a: A, b: B) -> u64 {
+    a.weight(true) + b.weight(false)
+}
+
+fn service<T: Describe + Refuel>(mut item: T) -> u64 {
+    item.refuel(5);
+    item.weight(true)
+}
+
+depart {
+    let loco = Locomotive { id: 7, fuel: 10 };
+    let wagon = Wagon { id: 3, cargo: 40 };
+    say(report(loco));
+    say(report(wagon));
+    say(total(loco, wagon));
+    say(service(loco));
+    let o: Option<u8> = Option.Some(1);
+    say(report(o));
+    // Trait methods are also ordinary methods of the type.
+    say(wagon.code());
+}

@@ -7,9 +7,9 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.10 "Junction, part 2"** is an early compiler for a
+> **Status: v0.1.11 "Interlocking"** is an early compiler for a
 > growing language subset (integers, booleans, functions, control flow, modules,
-> structs, enums, methods, `match`, arrays, `for` loops and generic functions and types). It compiles
+> structs, enums, methods, `match`, arrays, `for` loops, generics and traits). It compiles
 > to **native standalone executables** through Cranelift. Ownership,
 > collections, strings and most tooling are not built yet. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).

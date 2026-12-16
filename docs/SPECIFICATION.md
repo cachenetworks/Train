@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.10. This document describes what is
+**Status:** draft, tracking compiler v0.1.11. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -62,7 +62,7 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 ### 2.1 Reserved keywords
 
 Implemented: `fn let mut if else while loop for in break continue return true
-false depart carriage board pub struct enum impl match as`.
+false depart carriage board pub struct enum impl trait match as`.
 
 Reserved for future use (using them gives `T0013`): `unsafe async await track`.
 
@@ -205,7 +205,7 @@ Arrays cannot be displayed with `say` yet.
 (`T0021`, `T0028`). Convert explicitly with `as` (§6.6).
 
 *Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
-slices, tuples, references, traits, closures, and a standard `Option` and `Result`.
+slices, tuples, references, closures, and a standard `Option` and `Result`.
 
 ## 4. Variables
 
@@ -254,8 +254,8 @@ used anywhere a type can, including inside array types (`[T; 3]`).
 - **Checking:** the body is checked once with each type parameter as an
   opaque type, whether or not the function is called. An opaque type supports
   only being bound, passed, returned, stored in arrays and matched with `_`
-  or a binding. It has no operators (`T0028`), fields or methods, and cannot
-  be displayed. *Proposed:* trait bounds to permit more.
+  or a binding, plus the methods of its trait bounds (§5.0a). It has no
+  operators (`T0028`) or fields, and cannot be displayed.
 - **Compilation:** each distinct set of type arguments produces a separate,
   fully typed copy of the function (monomorphisation). A program may create at
   most 1000 copies (`T0071`), which stops generic functions that call
@@ -263,6 +263,40 @@ used anywhere a type can, including inside array types (`[T; 3]`).
 - Methods may have their own type parameters (`fn tag<T>(&self, v: T)`),
   inferred at each call like a function's. Generic structs and enums, and
   `impl` blocks on them, are described in §3.2a.
+
+### 5.0a Traits
+
+```train
+pub trait Describe {
+    fn code(&self) -> u32;
+    fn weight(&self, loaded: bool) -> u64;
+}
+
+impl Describe for Wagon {
+    fn code(&self) -> u32 { 2000 + self.id }
+    fn weight(&self, loaded: bool) -> u64 { if loaded { 20 + self.cargo } else { 20 } }
+}
+
+fn report<T: Describe + Refuel>(mut item: T) -> u64 { item.refuel(5); item.weight(true) }
+```
+
+A trait declares method signatures, each ending in `;` and taking `self`,
+`&self` or `&mut self`. `impl Trait for Type` must provide exactly those
+methods with the same signatures (`T0073`). A type implements a trait at most
+once (`T0025`). Generic types implement traits with
+`impl<T> Trait for Name<T>`, which covers every instance. Trait methods also
+become ordinary public methods of the type, so they share its method namespace.
+
+A function or method type parameter may be bounded: `<T: A + B>`, where each
+bound names a trait (`m.Trait` for another module's `pub trait`). Inside the
+body, a value of type `T` can call the methods its bounds declare (`T0039`
+otherwise). At each call, the inferred type must implement every bound
+(`T0074`).
+
+Not implemented yet (`T0013`): default method bodies, trait functions without
+`self`, generic trait methods, bounds on the parameters of structs, enums and
+`impl` blocks, and trait implementations for built-in types (`T0062`). There
+is no `Self` type, so trait methods cannot return the implementing type.
 
 ### 5.1 Methods and associated functions
 

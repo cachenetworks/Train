@@ -41,6 +41,8 @@ pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
         depth: 0,
         no_struct: false,
         no_type_args: false,
+        bounds: Vec::new(),
+        in_trait: false,
     };
     let program = p.program();
     diagnostics.append(&mut p.diags);
@@ -60,6 +62,10 @@ struct Parser<'a> {
     no_struct: bool,
     /// Set while parsing the type after `as`, where `<` is a comparison.
     no_type_args: bool,
+    /// Trait bounds read by the last `generic_params` call.
+    bounds: Vec<Bound>,
+    /// Inside a `trait` body, where methods are signatures ending in `;`.
+    in_trait: bool,
 }
 
 /// Marker for "an error was already reported; unwind to a recovery point".
@@ -222,7 +228,15 @@ impl Parser<'_> {
             self.peek(),
             T::Eof
                 | T::Keyword(
-                    Kw::Fn | Kw::Depart | Kw::Pub | Kw::Board | Kw::Carriage | Kw::Struct | Kw::Enum | Kw::Impl
+                    Kw::Fn
+                        | Kw::Depart
+                        | Kw::Pub
+                        | Kw::Board
+                        | Kw::Carriage
+                        | Kw::Struct
+                        | Kw::Enum
+                        | Kw::Impl
+                        | Kw::Trait
                 )
         ) {
             if self.at(&T::LBrace) {
@@ -246,8 +260,9 @@ impl Parser<'_> {
                     }
                     T::Keyword(Kw::Struct) => Ok(Some(Item::Struct(self.struct_decl(true, pub_span)?))),
                     T::Keyword(Kw::Enum) => Ok(Some(Item::Enum(self.enum_decl(true, pub_span)?))),
+                    T::Keyword(Kw::Trait) => Ok(Some(Item::Trait(self.trait_decl(true, pub_span)?))),
                     _ => {
-                        self.error_expected("`fn`, `struct` or `enum`", "after `pub`");
+                        self.error_expected("`fn`, `struct`, `enum` or `trait`", "after `pub`");
                         Err(Bail)
                     }
                 }
@@ -261,6 +276,10 @@ impl Parser<'_> {
                 Ok(Some(Item::Enum(self.enum_decl(false, s)?)))
             }
             T::Keyword(Kw::Impl) => Ok(Some(Item::Impl(self.impl_block()?))),
+            T::Keyword(Kw::Trait) => {
+                let s = self.span();
+                Ok(Some(Item::Trait(self.trait_decl(false, s)?)))
+            }
             T::Keyword(kw @ (Kw::Board | Kw::Carriage)) => {
                 let start = self.bump().span;
                 // A module path: `engine` or `engine.boiler`.
@@ -299,6 +318,7 @@ impl Parser<'_> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
         let generics = self.generic_params()?;
+        let bounds = std::mem::take(&mut self.bounds);
         self.expect(&T::LParen, "to start the parameter list")?;
         let receiver = self.receiver()?;
         if receiver.is_some() && !self.at(&T::RParen) {
@@ -318,17 +338,47 @@ impl Parser<'_> {
         }
         self.expect(&T::RParen, "to close the parameter list")?;
         let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
-        let body = self.block()?;
+        let body = if self.in_trait && self.at(&T::Semi) {
+            let span = self.bump().span;
+            Block { stmts: Vec::new(), tail: None, span }
+        } else {
+            if self.in_trait {
+                self.diags.push(
+                    Diagnostic::error("T0013", "default method bodies not implemented yet", self.span())
+                        .label("trait methods are signatures")
+                        .help("End the signature with `;` and implement it in each `impl` block."),
+                );
+            }
+            self.block()?
+        };
         let span = start.to(body.span);
-        Ok(FnDecl { public, name, name_span, generics, receiver, params, ret, body, span })
+        Ok(FnDecl { public, name, name_span, generics, bounds, receiver, params, ret, body, span })
     }
 
     /// Optional `<T, U>` after a function or type name.
     fn generic_params(&mut self) -> PResult<Vec<(String, Span)>> {
         let mut generics = Vec::new();
+        self.bounds.clear();
         if self.eat(&T::Lt) {
             while !self.at(&T::Gt) {
-                generics.push(self.ident("for a type parameter")?);
+                let (name, span) = self.ident("for a type parameter")?;
+                if self.eat(&T::Colon) {
+                    // `T: A + m.B`
+                    loop {
+                        let (first, fspan) = self.ident("for a trait bound")?;
+                        let (trait_module, trait_name, bspan) = if self.eat(&T::Dot) {
+                            let (n, nspan) = self.ident("after `.`")?;
+                            (Some((first, fspan)), n, fspan.to(nspan))
+                        } else {
+                            (None, first, fspan)
+                        };
+                        self.bounds.push(Bound { param: name.clone(), trait_module, trait_name, span: bspan });
+                        if !self.eat(&T::Plus) {
+                            break;
+                        }
+                    }
+                }
+                generics.push((name, span));
                 if !self.eat(&T::Comma) {
                     break;
                 }
@@ -336,6 +386,20 @@ impl Parser<'_> {
             self.expect(&T::Gt, "to close the type parameters")?;
         }
         Ok(generics)
+    }
+
+    /// Type parameters of a type or `impl` block, which take no bounds yet.
+    fn unbounded_generic_params(&mut self) -> PResult<Vec<(String, Span)>> {
+        let g = self.generic_params()?;
+        if let Some(b) = self.bounds.first() {
+            self.diags.push(
+                Diagnostic::error("T0013", "trait bounds here are not implemented yet", b.span)
+                    .label("bound on a type's parameter")
+                    .help("Put the bound on the functions or methods that need it."),
+            );
+        }
+        self.bounds.clear();
+        Ok(g)
     }
 
     /// `<A, B>` after a type name.
@@ -391,7 +455,7 @@ impl Parser<'_> {
     fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `struct`")?;
-        let generics = self.generic_params()?;
+        let generics = self.unbounded_generic_params()?;
         self.expect(&T::LBrace, "to start the field list")?;
         let mut fields = Vec::new();
         while !self.at(&T::RBrace) {
@@ -411,7 +475,7 @@ impl Parser<'_> {
     fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `enum`")?;
-        let generics = self.generic_params()?;
+        let generics = self.unbounded_generic_params()?;
         self.expect(&T::LBrace, "to start the variant list")?;
         let mut variants = Vec::new();
         while !self.at(&T::RBrace) {
@@ -437,8 +501,10 @@ impl Parser<'_> {
 
     fn impl_block(&mut self) -> PResult<ImplBlock> {
         let start = self.bump().span;
-        let generics = self.generic_params()?;
-        let ty = self.type_expr()?;
+        let generics = self.unbounded_generic_params()?;
+        let first = self.type_expr()?;
+        let (trait_, ty) =
+            if self.eat(&T::Keyword(Kw::For)) { (Some(first), self.type_expr()?) } else { (None, first) };
         self.expect(&T::LBrace, "to start the `impl` block")?;
         let mut methods = Vec::new();
         while !matches!(self.peek(), T::RBrace | T::Eof) {
@@ -453,7 +519,29 @@ impl Parser<'_> {
             methods.push(f);
         }
         let end = self.expect(&T::RBrace, "to close the `impl` block")?;
-        Ok(ImplBlock { generics, ty, methods, span: start.to(end) })
+        Ok(ImplBlock { generics, trait_, ty, methods, span: start.to(end) })
+    }
+
+    fn trait_decl(&mut self, public: bool, start: Span) -> PResult<TraitDecl> {
+        self.bump();
+        let (name, name_span) = self.ident("after `trait`")?;
+        self.expect(&T::LBrace, "to start the trait body")?;
+        let saved = std::mem::replace(&mut self.in_trait, true);
+        let result = (|| {
+            let mut methods = Vec::new();
+            while !matches!(self.peek(), T::RBrace | T::Eof) {
+                if !self.at_kw(Kw::Fn) {
+                    self.error_expected("`fn`", "inside a trait");
+                    return Err(Bail);
+                }
+                methods.push(self.fn_decl(true)?);
+            }
+            let end = self.expect(&T::RBrace, "to close the trait")?;
+            Ok((methods, end))
+        })();
+        self.in_trait = saved;
+        let (methods, end) = result?;
+        Ok(TraitDecl { public, name, name_span, methods, span: start.to(end) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -1219,6 +1307,8 @@ impl Parser<'_> {
             depth: self.depth,
             no_struct: false,
             no_type_args: false,
+            bounds: Vec::new(),
+            in_trait: false,
         };
         let result = sub.expr();
         if result.is_ok() && !sub.at(&T::Eof) {

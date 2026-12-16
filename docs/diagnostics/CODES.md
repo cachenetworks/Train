@@ -48,6 +48,8 @@ codes are never reused.
 | T0070 | checker | Type parameter of a generic call cannot be inferred |
 | T0071 | checker | Too many generic instantiations (polymorphic recursion) |
 | T0072 | checker | Wrong number of type arguments |
+| T0073 | checker | `impl Trait for Type` does not match the trait |
+| T0074 | checker | Type does not implement a required trait bound |
 
 Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
 `T0042` example, use after move, will land in this range).

@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.10)
+# Train Grammar (v0.1.11)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -7,17 +7,20 @@ quoted. `IDENT`, `INT`, `CHAR` and `STRING` are defined in
 
 ```ebnf
 program     = { item } EOF ;
-item        = fn_decl | struct_decl | enum_decl | impl_block | depart | carriage | board ;
+item        = fn_decl | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board ;
+trait_decl  = [ "pub" ] "trait" IDENT "{" { "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" } "}" ;
 struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
 field       = [ "pub" ] IDENT ":" type ;
 enum_decl   = [ "pub" ] "enum" IDENT [ generics ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" [ type { "," type } [ "," ] ] ")" ] ;
-impl_block  = "impl" [ generics ] type "{" { [ "pub" ] fn_decl } "}" ;
+impl_block  = "impl" [ generics ] [ type "for" ] type "{" { [ "pub" ] fn_decl } "}" ;
 carriage    = "carriage" IDENT { "." IDENT } ";" ;            (* first item of a .carriage file *)
 board       = "board" IDENT { "." IDENT } ";" ;   (* engine.boiler -> engine/boiler.carriage *)
 depart      = "depart" block ;
 fn_decl     = [ "pub" ] "fn" IDENT [ generics ] "(" [ params ] ")" [ "->" type ] block ;
-generics    = "<" [ IDENT { "," IDENT } [ "," ] ] ">" ;
+generics    = "<" [ generic { "," generic } [ "," ] ] ">" ;
+generic     = IDENT [ ":" path { "+" path } ] ;     (* bounds: functions and methods only *)
+path        = IDENT [ "." IDENT ] ;
 params      = ( receiver [ "," param { "," param } ] | param { "," param } ) [ "," ] ;
 receiver    = "self" | "&" "self" | "&" "mut" "self" ;
 param       = [ "mut" ] IDENT ":" type ;

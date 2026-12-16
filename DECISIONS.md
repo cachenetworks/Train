@@ -116,3 +116,14 @@ Instances requested while templates are still being resolved are filled in
 once all templates are known. A template's self-containment is checked
 through its own instance `Name<T>`, and instantiations are capped like
 function instances (`T0071`).
+
+## D-017: Minimal traits checked at definition and use (2026-12-16)
+Traits declare method signatures only. `impl Trait for Type` registers its
+methods as ordinary methods of the type, so monomorphised code calls them
+directly, with no vtables or dictionaries. A bounded type parameter can call
+its bounds' methods inside the generic body, which is checked once
+opaquely. Every call checks that the inferred types implement the bounds, and
+a call with an unsatisfied bound is not instantiated. Default methods, `Self`,
+associated types and impls for built-in types are deferred: each needs either
+`Self` substitution or method keys for built-in types, and none is needed to
+make bounded generics useful.

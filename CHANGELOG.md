@@ -3,6 +3,17 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.11] "Interlocking" — 2026-12-16
+
+### Added
+- Traits: `trait` declarations with method signatures, `impl Trait for Type`
+  (including generic types), and trait bounds `<T: A + B>` on generic
+  functions and methods, checked at every call.
+- Diagnostics T0073 (impl does not match trait) and T0074 (bound not satisfied).
+
+### Changed
+- `trait` is now a keyword.
+
 ## [0.1.10] "Junction, part 2" — 2026-12-16
 
 ### Added

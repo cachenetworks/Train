@@ -1,0 +1,36 @@
+// error: T0073 T0073 T0073 T0024 T0039 T0074
+trait Show {
+    fn show(&self) -> u32;
+    fn size(&self) -> u8;
+}
+
+struct A {
+    x: u32,
+}
+
+struct B {
+    y: u32,
+}
+
+impl Show for A {
+    fn show(&self) -> u64 {
+        1
+    }
+
+    fn extra(&self) {}
+}
+
+fn needs<T: Show>(t: T) -> u32 {
+    t.show()
+}
+
+fn bad<T: Missing>(t: T) {}
+
+fn unbounded<T>(t: T) -> u32 {
+    t.show()
+}
+
+depart {
+    let b = B { y: 1 };
+    say(needs(b));
+}

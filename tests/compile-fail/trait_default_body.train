@@ -1,0 +1,8 @@
+// error: T0013
+trait Show {
+    fn show(&self) -> u32 {
+        1
+    }
+}
+
+depart {}

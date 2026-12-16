@@ -327,6 +327,18 @@ struct GenericFn {
     params: Vec<Ty>,
     /// Names of `params`, as written.
     names: Vec<String>,
+    /// Trait bounds: (index into `params`, trait key).
+    bounds: Vec<(usize, String)>,
+}
+
+/// A trait: method signatures that implementing types provide.
+#[derive(Clone)]
+struct TraitDef {
+    name: String,
+    module: String,
+    public: bool,
+    /// (name, receiver, parameter types, return type)
+    methods: Vec<(String, Receiver, Vec<Ty>, Ty)>,
 }
 
 struct Pending {
@@ -424,6 +436,12 @@ struct Checker {
     /// Set once every template's fields are resolved; earlier instances are
     /// filled in afterwards.
     types_defined: bool,
+    /// Traits keyed by `module.Trait`.
+    traits: HashMap<String, TraitDef>,
+    /// `(trait key, type)` for every `impl Trait for Type` (generic types by template).
+    impls: HashSet<(String, Ty)>,
+    /// Trait bounds of each type parameter.
+    param_bounds: HashMap<Ty, Vec<String>>,
 }
 
 /// Check a single-file program (the entry module).
@@ -453,6 +471,9 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         type_cache: HashMap::new(),
         type_instances: Vec::new(),
         types_defined: false,
+        traits: HashMap::new(),
+        impls: HashSet::new(),
+        param_bounds: HashMap::new(),
     };
     ARRAY_TYPES.with(|a| a.borrow_mut().clear());
     PARAM_NAMES.with(|a| a.borrow_mut().clear());
@@ -557,6 +578,25 @@ impl Checker {
     /// other in any order.
     fn declare_types(&mut self, m: &Module) {
         for item in &m.items {
+            if let Item::Trait(t) = item {
+                let key = qualified(&m.name, &t.name);
+                if self.traits.contains_key(&key) {
+                    self.err(
+                        Diagnostic::error(
+                            "T0025",
+                            format!("trait `{}` is defined more than once", t.name),
+                            t.name_span,
+                        )
+                        .label("redefined here"),
+                    );
+                    continue;
+                }
+                let def =
+                    TraitDef { name: t.name.clone(), module: m.name.clone(), public: t.public, methods: Vec::new() };
+                self.traits.insert(key, def);
+            }
+        }
+        for item in &m.items {
             let (name, span, public, is_struct, generic_names) = match item {
                 Item::Struct(s) => (&s.name, s.name_span, s.public, true, &s.generics),
                 Item::Enum(e) => (&e.name, e.name_span, e.public, false, &e.generics),
@@ -603,10 +643,50 @@ impl Checker {
         }
     }
 
-    /// Pass 1: resolve field and variant types.
+    /// Pass 1: resolve field and variant types, and trait signatures.
     fn define_types(&mut self, m: &Module) {
         for item in &m.items {
             match item {
+                Item::Trait(t) => {
+                    let key = qualified(&m.name, &t.name);
+                    if self.traits.get(&key).is_none_or(|d| !d.methods.is_empty()) {
+                        continue; // duplicate, already reported
+                    }
+                    let mut methods: Vec<(String, Receiver, Vec<Ty>, Ty)> = Vec::new();
+                    for f in &t.methods {
+                        let Some((recv, _)) = f.receiver else {
+                            self.err(
+                                Diagnostic::error(
+                                    "T0013",
+                                    "trait functions without `self` are not implemented yet",
+                                    f.name_span,
+                                )
+                                .help("Give the method a `self`, `&self` or `&mut self` receiver."),
+                            );
+                            continue;
+                        };
+                        if let Some((_, span)) = f.generics.first() {
+                            self.err(Diagnostic::error(
+                                "T0013",
+                                "generic trait methods are not implemented yet",
+                                *span,
+                            ));
+                            continue;
+                        }
+                        if methods.iter().any(|m| m.0 == f.name) {
+                            self.err(Diagnostic::error(
+                                "T0025",
+                                format!("method `{}` is declared twice", f.name),
+                                f.name_span,
+                            ));
+                            continue;
+                        }
+                        let params = f.params.iter().map(|p| self.resolve_type(&p.ty)).collect();
+                        let ret = f.ret.as_ref().map_or(Ty::Unit, |t| self.resolve_type(t));
+                        methods.push((f.name.clone(), recv, params, ret));
+                    }
+                    self.traits.get_mut(&key).unwrap().methods = methods;
+                }
                 Item::Struct(s) => {
                     let Some(&Ty::Struct(id)) = self.types.get(&qualified(&m.name, &s.name)) else { continue };
                     if !self.info.structs[id as usize].fields.is_empty() {
@@ -959,10 +1039,11 @@ impl Checker {
                     }
                     let sig = self.fn_sig(f, None);
                     self.type_params.clear();
+                    let names: Vec<String> = f.generics.iter().map(|g| g.0.clone()).collect();
+                    let bounds = self.bounds(f, &names, &params);
                     if !self.info.fns.contains_key(&key) {
-                        let names = f.generics.iter().map(|g| g.0.clone()).collect();
-                        self.generics
-                            .insert(key.clone(), GenericFn { decl: f.clone(), module: p.name.clone(), params, names });
+                        let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds };
+                        self.generics.insert(key.clone(), g);
                     }
                     self.add_fn(key, sig, &f.name, f.name_span);
                 }
@@ -1001,11 +1082,20 @@ impl Checker {
                         let sig = self.fn_sig(f, Some(self_ty));
                         self.type_params.clear();
                         let key = self.method_key(ty, &f.name);
+                        let bounds = self.bounds(f, &names, &params);
                         if !params.is_empty() && !self.info.fns.contains_key(&key) {
-                            let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names };
+                            let g = GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds };
                             self.generics.insert(key.clone(), g);
                         }
+                        // Trait methods are part of the trait's public interface.
+                        let mut sig = sig;
+                        if b.trait_.is_some() {
+                            sig.public = true;
+                        }
                         self.add_fn(key, sig, &f.name, f.name_span);
+                    }
+                    if let Some(t) = &b.trait_ {
+                        self.check_trait_impl(t, ty, b);
                     }
                 }
                 _ => {}
@@ -1070,7 +1160,7 @@ impl Checker {
                     }
                     self.scopes.pop();
                 }
-                Item::Struct(_) | Item::Enum(_) | Item::Carriage { .. } | Item::Board { .. } => {}
+                Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Carriage { .. } | Item::Board { .. } => {}
             }
         }
     }
@@ -2004,6 +2094,9 @@ impl Checker {
                 return Ty::U64;
             }
         }
+        if let Ty::Param(_) = rt {
+            return self.bounded_method_call(e, receiver, rt, method, method_span, args);
+        }
         if !matches!(rt, Ty::Struct(_) | Ty::Enum(_)) {
             self.err(
                 Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span).label("not found"),
@@ -2076,6 +2169,47 @@ impl Checker {
         self.check_args(args, &sig.params, &format!("method `{method}`"), e.span);
         self.info.resolved.insert(e.id, Resolved::Method(key, recv));
         sig.ret
+    }
+
+    /// `x.method(...)` where `x` has a type parameter's type: the method must
+    /// come from one of the parameter's trait bounds.
+    fn bounded_method_call(
+        &mut self,
+        e: &Expr,
+        receiver: &Expr,
+        rt: Ty,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+    ) -> Ty {
+        let bounds = self.param_bounds.get(&rt).cloned().unwrap_or_default();
+        let found = bounds.iter().find_map(|k| self.traits[k].methods.iter().find(|m| m.0 == method).cloned());
+        let Some((_, recv, params, ret)) = found else {
+            self.err(
+                Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span)
+                    .label("not provided by any trait bound of this type parameter")
+                    .help(format!("Add a bound that declares it: `{rt}: SomeTrait`.")),
+            );
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        if recv == Receiver::RefMut {
+            match self.place_root(receiver) {
+                None => self.err(Diagnostic::error(
+                    "T0063",
+                    format!("`{method}` takes `&mut self` and needs a variable to modify"),
+                    receiver.span,
+                )),
+                Some((root, false)) => self.err(Diagnostic::error(
+                    "T0022",
+                    format!("cannot call `&mut self` method `{method}` on immutable `{root}`"),
+                    e.span,
+                )),
+                Some(_) => {}
+            }
+        }
+        self.check_args(args, &params, &format!("method `{method}`"), e.span);
+        ret
     }
 
     fn check_visible(&mut self, sig: &FnSig, ty: Ty, method: &str, span: Span) {
@@ -2201,6 +2335,117 @@ impl Checker {
                 .label("not visible outside its carriage")
                 .help(format!("Mark it `pub {fname}` in `{module}.carriage`, or use a `pub` method.")),
         );
+    }
+
+    fn lookup_trait(&mut self, module: Option<&(String, Span)>, name: &str, span: Span) -> Option<String> {
+        let key = match module {
+            None => qualified(&self.module, name),
+            Some((m, m_span)) => {
+                let Some(full) = self.resolve_module(m) else {
+                    self.err(
+                        Diagnostic::error("T0032", format!("module `{m}` is not boarded here"), *m_span)
+                            .help(format!("Import it at the top of this file: `board {m};`")),
+                    );
+                    return None;
+                };
+                qualified(&full, name)
+            }
+        };
+        let Some(def) = self.traits.get(&key) else {
+            self.err(Diagnostic::error("T0024", format!("unknown trait `{name}`"), span).label("not a known trait"));
+            return None;
+        };
+        if def.module != self.module && !def.public {
+            let m = def.module.clone();
+            self.err(
+                Diagnostic::error("T0033", format!("trait `{name}` is private"), span)
+                    .help(format!("Mark it `pub trait` in `{m}.carriage`.")),
+            );
+        }
+        Some(key)
+    }
+
+    /// Resolve a function's `<T: Trait>` bounds and record them on the parameters.
+    fn bounds(&mut self, f: &FnDecl, names: &[String], params: &[Ty]) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
+        for b in &f.bounds {
+            let Some(i) = names.iter().position(|n| *n == b.param) else { continue };
+            let Some(key) = self.lookup_trait(b.trait_module.as_ref(), &b.trait_name, b.span) else { continue };
+            self.param_bounds.entry(params[i]).or_default().push(key.clone());
+            out.push((i, key));
+        }
+        out
+    }
+
+    /// Does `ty` implement the trait `key`?
+    fn implements(&self, ty: Ty, key: &str) -> bool {
+        match ty {
+            Ty::Error | Ty::Never => true,
+            Ty::Param(_) => self.param_bounds.get(&ty).is_some_and(|b| b.iter().any(|k| k == key)),
+            _ => {
+                let base = self.instance_of(ty).map_or(ty, |(t, _)| t);
+                self.impls.contains(&(key.to_string(), base))
+            }
+        }
+    }
+
+    /// Check that an `impl Trait for Type` block provides exactly the
+    /// trait's methods, with matching signatures.
+    fn check_trait_impl(&mut self, t: &TypeExpr, ty: Ty, b: &ImplBlock) {
+        let Some(key) = self.lookup_trait(t.module.as_ref(), &t.name, t.span) else { return };
+        if !self.impls.insert((key.clone(), ty)) {
+            self.err(Diagnostic::error("T0025", format!("`{}` is implemented twice for `{ty}`", t.name), t.span));
+            return;
+        }
+        let def = self.traits[&key].clone();
+        for (name, recv, params, ret) in &def.methods {
+            let Some(f) = b.methods.iter().find(|f| f.name == *name) else {
+                self.err(
+                    Diagnostic::error(
+                        "T0073",
+                        format!("`impl {} for {ty}` is missing method `{name}`", def.name),
+                        t.span,
+                    )
+                    .help("Implement every method the trait declares."),
+                );
+                continue;
+            };
+            let Some(sig) = self.info.fns.get(&self.method_key(ty, name)).cloned() else { continue };
+            // Compare against the trait; `Name<T>`'s own parameters are not
+            // mentioned by the trait, so a concrete match is required.
+            let matches = sig.receiver.map(|r| r.0) == Some(*recv) && sig.params == *params && sig.ret == *ret;
+            if !matches || !f.generics.is_empty() {
+                let want: Vec<String> = params.iter().map(|p| p.to_string()).collect();
+                let recv_s = match recv {
+                    Receiver::Value => "self",
+                    Receiver::Ref => "&self",
+                    Receiver::RefMut => "&mut self",
+                };
+                let mut shown = vec![recv_s.to_string()];
+                shown.extend(want);
+                self.err(
+                    Diagnostic::error(
+                        "T0073",
+                        format!("method `{name}` does not match its declaration in trait `{}`", def.name),
+                        f.name_span,
+                    )
+                    .label("different signature")
+                    .help(format!("The trait declares `fn {name}({}) -> {ret}`.", shown.join(", "))),
+                );
+            }
+        }
+        for f in &b.methods {
+            if !def.methods.iter().any(|m| m.0 == f.name) {
+                self.err(
+                    Diagnostic::error(
+                        "T0073",
+                        format!("method `{}` is not part of trait `{}`", f.name, def.name),
+                        f.name_span,
+                    )
+                    .help("Move it to an inherent `impl` block."),
+                );
+            }
+        }
     }
 
     fn new_param(&mut self, name: &str) -> Ty {
@@ -2476,9 +2721,24 @@ impl Checker {
         if tys.contains(&Ty::Error) {
             return Ty::Error;
         }
+        let mut bounds_ok = true;
+        for (i, key) in &g.bounds {
+            let t = tys[*i];
+            if !self.implements(t, key) {
+                bounds_ok = false;
+                let tname = self.traits[key].name.clone();
+                let pname = &g.names[*i];
+                self.err(
+                    Diagnostic::error("T0074", format!("`{t}` does not implement trait `{tname}`"), span)
+                        .label(format!("required by the bound `{pname}: {tname}` of `{callee}`"))
+                        .help(format!("Add `impl {tname} for {t} {{ ... }}`.")),
+                );
+            }
+        }
         let map: Vec<Option<Ty>> = tys.iter().map(|&t| Some(t)).collect();
         let ret = self.subst(sig.ret, &g.params, &map, span).unwrap_or(Ty::Error);
-        if tys.iter().any(|&t| self.contains_param(t)) {
+        // Not instantiated after a failed bound: its body would only repeat the error.
+        if !bounds_ok || tys.iter().any(|&t| self.contains_param(t)) {
             // A call inside another generic body: instantiated later, once the
             // enclosing function is instantiated with concrete types.
             return ret;
