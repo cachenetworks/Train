@@ -1,0 +1,93 @@
+// `impl` blocks on generic types, and generic methods.
+
+enum Option<T> {
+    None,
+    Some(T),
+}
+
+impl<T> Option<T> {
+    fn is_some(&self) -> bool {
+        match self {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    fn unwrap_or(self, fallback: T) -> T {
+        match self {
+            Some(v) => v,
+            None => fallback,
+        }
+    }
+
+    fn wrap(value: T) -> Option<T> {
+        Option.Some(value)
+    }
+}
+
+struct Stack<T> {
+    items: [T; 4],
+    len: u64,
+}
+
+impl<T> Stack<T> {
+    fn new(fill: T) -> Stack<T> {
+        Stack { items: [fill; 4], len: 0 }
+    }
+
+    fn push(&mut self, value: T) {
+        self.items[self.len] = value;
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if self.len == 0 {
+            return Option.None;
+        }
+        self.len -= 1;
+        Option.Some(self.items[self.len])
+    }
+
+    // A generic method on a generic type.
+    fn pair_with<U>(&self, other: U) -> Pair<T, U> {
+        Pair { left: self.items[0], right: other }
+    }
+}
+
+struct Pair<A, B> {
+    left: A,
+    right: B,
+}
+
+struct Counter {
+    n: u32,
+}
+
+impl Counter {
+    // A generic method on an ordinary type.
+    fn tag<T>(&self, value: T) -> Pair<u32, T> {
+        Pair { left: self.n, right: value }
+    }
+}
+
+depart {
+    let a: Option<u8> = Option.Some(7);
+    say(a.is_some());
+    say(a.unwrap_or(0));
+    let none: Option<bool> = Option.None;
+    say(none.unwrap_or(true));
+    say(Option.wrap('w').unwrap_or('x'));
+
+    let mut s = Stack.new(0);
+    s.push(10);
+    s.push(20);
+    say(s.pop().unwrap_or(-1));
+    say(s.pop().unwrap_or(-1));
+    say(s.pop().unwrap_or(-1));
+
+    let p = s.pair_with("rails");
+    say("{p.left} {p.right}");
+    let c = Counter { n: 3 };
+    let t = c.tag(false);
+    say("{t.left} {t.right}");
+}

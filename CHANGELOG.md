@@ -3,6 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [Unreleased]
+
+### Added
+- `fuzz/` cargo-fuzz harness with `lex`, `parse` and `check` targets and a
+  small seed corpus. Not yet run on CI or locally (needs nightly Rust).
+
 ## [0.1.11] "Interlocking" — 2026-12-16
 
 ### Added

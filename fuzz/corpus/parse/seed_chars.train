@@ -1,0 +1,30 @@
+// The `char` type: literals, escapes, comparisons, patterns and conversions.
+
+fn kind(c: char) -> str {
+    match c {
+        'a' => "the letter a",
+        '\n' => "a newline",
+        _ => "something else",
+    }
+}
+
+depart {
+    let c = 'T';
+    say(c);
+    say("letter {c}, code {c as u32}");
+    say('é');
+    say('€');
+    say('\u{1F682}');
+    say(kind('a'));
+    say(kind('\n'));
+    say(kind('\''));
+    say('a' < 'b');
+    say('z' == 'z');
+    let b: u8 = 65;
+    say(b as char);
+    let mut letters: [char; 3] = ['x'; 3];
+    letters[1] = 'y';
+    for l in letters {
+        say(l);
+    }
+}

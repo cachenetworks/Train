@@ -43,3 +43,7 @@
 Unit tests in each crate, plus an end-to-end suite over `tests/`: 17 run-pass
 (three multi-module), 9 run-fail and 38 compile-fail programs. The run tests are built in both the
 debug and release profiles.
+
+A cargo-fuzz harness lives in `fuzz/` (targets `lex`, `parse`, `check`). It
+type-checks on stable Rust, but it has **not been run yet**: the development
+machine has no nightly toolchain or `cargo-fuzz`. No fuzzing results exist.
