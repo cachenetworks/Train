@@ -12,6 +12,7 @@ codes are never reused.
 | T0005 | parser | Unknown escape sequence in a string |
 | T0006 | lexer/loader | Source file too large, or too many modules |
 | T0007 | parser | Nesting too deep |
+| T0008 | lexer | Invalid character literal |
 | T0010 | parser | Unexpected token (expected X, found Y), including chained comparisons |
 | T0011 | parser | Malformed string interpolation |
 | T0012 | checker | Missing or duplicate `depart` entry point |

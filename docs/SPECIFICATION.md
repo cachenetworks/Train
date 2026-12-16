@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.7. This document describes what is
+**Status:** draft, tracking compiler v0.1.8. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
@@ -47,6 +47,9 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
   no type of its own. Its type is inferred from context, and is `i64` when the
   context does not decide. A literal that does not fit its inferred type is
   an error (`T0027`). `-N` is checked as one value, so `-128` is a valid `i8`.
+- Character literals: `'a'`, holding one Unicode scalar value or one escape:
+  `\n \t \r \0 \\ \' \"` or `\u{1F682}` (1 to 6 hex digits, not a surrogate).
+  Anything else is `T0008`.
 - String literals: `"..."` with escapes `\n \t \r \0 \\ \" \{ \}`, and `{expr}`
   interpolation (§6.3). `{{` and `}}` produce literal braces.
 
@@ -72,6 +75,7 @@ prelude (§7), and user code may not redefine them (`T0025`).
 | `i8` `i16` `i32` `i64` | two's-complement signed integers | 1, 2, 4, 8 bytes |
 | `u8` `u16` `u32` `u64` | unsigned integers | 1, 2, 4, 8 bytes |
 | `bool` | `true` or `false` | 1 byte (0 or 1) |
+| `char` | a Unicode scalar value (`U+0000` to `U+10FFFF`, no surrogates) | 4 bytes |
 | `str` | immutable, statically allocated UTF-8 string literal | pointer (8 bytes) |
 | `()` | unit: the type of expressions that produce no value | 0 |
 | `!` | never: expressions that do not complete (`return`, `break`, `continue`, a `loop` with no `break`) | — |
@@ -376,8 +380,9 @@ combinations of fields (`A(true, X)`, `A(false, _)`). Integers and `str` need a 
 
 ### 6.6 Conversions with `as`
 
-`expr as T` converts an integer or `bool` to the integer type `T`. `bool`
-converts to `0` or `1`. Integer conversions are **checked**: if the value does
+`expr as T` converts an integer, `bool` or `char` to the integer type `T`.
+`bool` converts to `0` or `1`, and `char` to its scalar value. A `u8`
+converts to `char` (`65 as char` is `'A'`). No other type converts to `char`. Integer conversions are **checked**: if the value does
 not fit in `T` (for example `256 as u8` or `-1 as u64`), the program panics
 with ``value out of range for `T` in `as` conversion``. A literal that cannot
 fit is a compile-time error (`T0027`). Other conversions are `T0069`. `as`

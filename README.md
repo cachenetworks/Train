@@ -7,7 +7,7 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.7 "Signal Box"** is an early compiler for a
+> **Status: v0.1.8 "Signal Box, part 2"** is an early compiler for a
 > growing language subset (integers, booleans, functions, control flow, modules,
 > structs, enums, methods, `match`, arrays, `for` loops and generic functions and types). It compiles
 > to **native standalone executables** through Cranelift. Ownership,

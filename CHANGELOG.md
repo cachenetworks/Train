@@ -3,6 +3,14 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [0.1.8] "Signal Box, part 2" — 2026-12-16
+
+### Added
+- The `char` type and character literals (`'a'`, `'\n'`, `'\u{1F682}'`),
+  printed as UTF-8, with comparisons, `==`, `match` patterns, `char as u32`
+  and `u8 as char`.
+- Diagnostic T0008 (invalid character literal).
+
 ## [0.1.7] "Signal Box" — 2026-12-16
 
 ### Added

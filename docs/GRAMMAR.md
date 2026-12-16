@@ -1,8 +1,8 @@
-# Train Grammar (v0.1.7)
+# Train Grammar (v0.1.8)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
-quoted. `IDENT`, `INT` and `STRING` are defined in
+quoted. `IDENT`, `INT`, `CHAR` and `STRING` are defined in
 [SPECIFICATION.md §2](SPECIFICATION.md#2-lexical-structure).
 
 ```ebnf
@@ -43,7 +43,7 @@ multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
 cast        = unary { "as" type } ;          (* no type_args after "as" *)
 unary       = ( "-" | "!" ) unary | postfix ;
 postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
-primary     = INT | STRING | "true" | "false"
+primary     = INT | CHAR | STRING | "true" | "false"
             | IDENT [ args ]
             | struct_lit
             | "[" [ expr { "," expr } [ "," ] ] "]"
@@ -55,7 +55,7 @@ primary     = INT | STRING | "true" | "false"
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
 struct_lit  = [ IDENT "." ] IDENT "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}" ;
 match_expr  = "match" expr "{" { pattern "=>" expr [ "," ] } "}" ;  (* "," optional after a block-like arm *)
-pattern     = "_" | "true" | "false" | [ "-" ] INT
+pattern     = "_" | "true" | "false" | [ "-" ] INT | CHAR
             | IDENT { "." IDENT } [ "(" [ pattern { "," pattern } [ "," ] ] ")" ] ;
 block_like  = block
             | "if" expr block [ "else" ( block | if_expr ) ]

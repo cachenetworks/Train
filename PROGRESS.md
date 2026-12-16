@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 0.1.7 "Signal Box" (2026-12-16)
+**Current version:** 0.1.8 "Signal Box, part 2" (2026-12-16)
 
 ## Works today
 
@@ -20,12 +20,13 @@
 - Generic functions, structs and enums (`Option<T>`) with inferred type
   arguments, compiled per instantiation.
 - Nested variant patterns and `pub` struct fields.
+- The `char` type with UTF-8 output.
 - Language: functions, recursion, `let` / `let mut`, shadowing, the integer
   types `i8`–`i64` and `u8`–`u64`, `bool`, `str` literals, checked
   arithmetic, comparisons, short-circuit logic, `if`/`else` expressions,
   `while`, `loop`, `break`, `continue`, `return`, `say` with interpolation, and
   `assert`.
-- Diagnostics: 42 stable codes, multiple errors per run, and themed,
+- Diagnostics: 43 stable codes, multiple errors per run, and themed,
   professional and JSON output.
 
 ## Verified on
@@ -36,6 +37,6 @@
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 13 run-pass
-(two multi-module), 9 run-fail and 33 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 14 run-pass
+(two multi-module), 9 run-fail and 35 compile-fail programs. The run tests are built in both the
 debug and release profiles.
