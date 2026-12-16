@@ -1,0 +1,40 @@
+fn fib(n: u64) -> u64 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn classify(n: i64) -> i64 {
+    if n < 0 {
+        return -1;
+    }
+    if n == 0 { 0 } else { 1 }
+}
+
+fn first_square_over(limit: i64) -> i64 {
+    let mut i = 0;
+    loop {
+        i += 1;
+        if i * i > limit {
+            return i;
+        }
+    }
+}
+
+depart {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 10 {
+        i += 1;
+        if i % 2 == 0 {
+            continue;
+        }
+        sum += i;
+    }
+    say("odd sum {sum}");
+    say("fib(30) = {fib(30)}");
+    say("{classify(-5)} {classify(0)} {classify(9)}");
+    say(first_square_over(50));
+    let label = if sum > 20 { "big" } else { "small" };
+    say(label);
+    say(true && !false || false);
+    say("{1 < 2} {2 <= 1} {{braces}}");
+}

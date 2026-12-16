@@ -22,3 +22,4 @@
 - **No debug info** in generated executables.
 - **`train test` has no timeout.** A ticket that loops forever hangs the run.
 - **Not implemented:** `repair`, `fmt`, `lint`, `speedtest`, `doc`, `repl`. These commands exit with code 3.
+- **Fuzzing has not been run.** The `fuzz/` harness compiles (`cargo check` on stable), but it has not been run locally or in CI because it needs nightly Rust and `cargo-fuzz`.

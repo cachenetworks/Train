@@ -21,3 +21,26 @@
 - Language changes need an RFC (`docs/rfcs/`).
 - Keep the theme optional: every themed message needs a professional equivalent.
 - Commits: imperative mood, with a short summary line.
+
+## Fuzzing
+
+`fuzz/` is a [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) crate. It is excluded from the main workspace, so `cargo build`/`cargo test` at the root ignore it. Targets:
+
+- `lex`: arbitrary bytes (lossy UTF-8) into `train_lexer::lex`.
+- `parse`: `train_parser::parse_source`, on a 64 MiB stack thread like the compiler driver.
+- `check`: parse, then `train_types::check` when parsing reported no diagnostics.
+
+You need nightly Rust and cargo-fuzz:
+
+```sh
+rustup toolchain install nightly
+cargo install cargo-fuzz
+cargo +nightly fuzz list
+cargo +nightly fuzz run parse -- -max_total_time=60
+cargo +nightly fuzz run lex   -- -max_total_time=60
+cargo +nightly fuzz run check -- -max_total_time=60
+```
+
+Seed inputs are in `fuzz/corpus/<target>/seed_*.train`. New corpus entries and `fuzz/artifacts/` are git-ignored. To reproduce a crash: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<crash-file>`. Fix the bug, then add a regression test to the crate that failed.
+
+You can type-check the harness on stable with `cargo check --manifest-path fuzz/Cargo.toml`.
