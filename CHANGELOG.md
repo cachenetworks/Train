@@ -3,6 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
+## [Unreleased]
+
+### Added
+- Property-based tests (proptest) for the lexer, the parser and end-to-end
+  `i64` arithmetic against Rust's checked arithmetic.
+
 ## [0.1.11] "Interlocking" — 2026-12-16
 
 ### Added

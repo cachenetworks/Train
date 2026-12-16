@@ -30,7 +30,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Char literals and the `char` type
 - [ ] Float literals and `f32`/`f64`
 - [ ] Parser fuzzing harness (cargo-fuzz)
-- [ ] Property-based tests
+- [x] Property-based tests
 
 ## Phase 2 — Core language
 - [x] Variables and mutability

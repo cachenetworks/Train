@@ -43,3 +43,11 @@
 Unit tests in each crate, plus an end-to-end suite over `tests/`: 17 run-pass
 (three multi-module), 9 run-fail and 38 compile-fail programs. The run tests are built in both the
 debug and release profiles.
+
+Property-based tests (proptest) in `crates/train-lexer/tests/props.rs`,
+`crates/train-parser/tests/props.rs` and `crates/locomotive/tests/props.rs`:
+the lexer and parser never panic on arbitrary input, lexer spans are sane,
+valid token streams round-trip, well-formed integer expressions parse cleanly,
+and random `i64` arithmetic (`+ - * / %`, unary `-`) compiled and run agrees
+with Rust's checked arithmetic, panicking with exit code 101 on overflow or
+division by zero. No compiler bugs were found by these properties so far.
