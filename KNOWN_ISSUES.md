@@ -89,3 +89,8 @@
   rename, references or workspace symbols. It does not load Freight
   dependencies, so `board` of a package reports T0032 in the editor. Go to
   definition covers functions, methods and `let` locals, not types or fields.
+- **The VS Code extension is not published to the Marketplace.** Build the
+  `.vsix` locally. It does not download `signal`; install it with
+  `cargo install --path crates/train-lsp`. The grammar highlights `move`,
+  `extern` and `signal` as keywords wherever they appear, although the
+  lexer treats them as identifiers.

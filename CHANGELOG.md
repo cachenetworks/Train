@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- VS Code extension in `editors/vscode`: TextMate grammar (tested with the
+  real TextMate engine in CI), language configuration and a Signal client.
 - Signal language server (`signal` binary, LSP over stdio): live diagnostics
   for unsaved buffers, hover types, go to definition for functions, methods
   and locals, document symbols and Rail formatting.

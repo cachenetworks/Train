@@ -1,0 +1,77 @@
+{
+  "name": "train-language",
+  "displayName": "Train",
+  "description": "Train language support: syntax highlighting and the Signal language server.",
+  "version": "0.1.12",
+  "publisher": "cachenetworks",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cachenetworks/Train"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "train",
+        "aliases": [
+          "Train",
+          "train"
+        ],
+        "extensions": [
+          ".train",
+          ".carriage",
+          ".ticket"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "train",
+        "scopeName": "source.train",
+        "path": "./syntaxes/train.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Train",
+      "properties": {
+        "train.signal.path": {
+          "type": "string",
+          "default": "signal",
+          "description": "Path to the Signal language server. Leave as `signal` to use PATH."
+        },
+        "train.signal.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the Signal language server for diagnostics, hover, definitions and formatting."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "train.restartServer",
+        "title": "Train: Restart Signal Language Server"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.2.0"
+  },
+  "scripts": {
+    "test": "node test/grammar.test.js"
+  }
+}
