@@ -66,13 +66,11 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 ### 2.1 Reserved keywords
 
 Implemented: `fn let mut if else while loop for in break continue return true
-false depart carriage board pub struct enum impl trait match as`.
+false depart carriage board pub struct enum impl trait match as unsafe async await track`.
 
-Reserved for future use (using them gives `T0013`): `unsafe async await track`.
-
-**Contextual keywords:** `signal emit listen station couple halt` are ordinary
-identifiers today (`fn respond(signal: Signal)` is valid). They will be
-recognised as keywords only in the positions their future features use. `self`
+**Contextual keywords:** `signal`, `emit`, `listen` and `extern` have special
+meaning in declaration or expression positions. `iter` is contextual in a
+`for` iterable. `station`, `couple` and `halt` remain ordinary identifiers. `self`
 is an identifier with a special meaning as a method's first parameter (§5.1).
 
 `say` and `assert` are **not** keywords. They are built-in functions in the
@@ -95,8 +93,8 @@ prelude (§7), and user code may not redefine them (`T0025`).
 | `[T; N]` | fixed-size arrays (§3.4) | `N` × size of `T` |
 
 `!` coerces to every type. All current types, including structs, enums and
-arrays, have **value semantics**: assigning or passing a value copies it. The ownership
-rules (§9) do not yet restrict any program.
+arrays, have **value semantics**: assigning or passing a value copies it. The explicit transfer and scoped alias forms in section 9 impose additional
+checks. `move` is contextual at the start of a binding initializer.
 
 ### 3.1 Structs
 
@@ -165,8 +163,8 @@ type's parameters once each, in order. Specialised blocks such as
 `impl Name<i32>` are not supported yet (`T0013`). Inside the block, `self` has
 type `Name<T>`. Calling a method on a `Name<u8>` value instantiates it with
 `T = u8`, and associated functions (`Name.new(x)`) infer `T` from their
-arguments or the expected type. Train has no built-in `Option`; programs
-declare it themselves for now.
+arguments or the expected type. The prelude provides `Option<T>` and `Result<T, E>`; a module may declare
+its own types with these names.
 
 ### 3.3 Type paths and visibility
 
@@ -209,8 +207,27 @@ Arrays cannot be displayed with `say` yet.
 **No implicit conversions.** Values of different integer types cannot be mixed
 (`T0021`, `T0028`). Convert explicitly with `as` (§6.6).
 
-*Proposed:* `i128`, `u128`, `isize`, `usize`, `f32`, `f64`, `char`, `String`,
-slices, tuples, references, closures, and a standard `Option` and `Result`.
+### Owned strings and sequences
+
+`String.new()` creates an empty UTF-8 string. `String.from(text)` copies a
+`str`. On a mutable string, `push(c)` appends a character and `push_str(s)`
+appends a `str` or `String`. The length is measured in bytes. Indexing a
+string is an error. `s.slice(start, end)` returns an owned substring and
+panics if either byte offset splits a character.
+
+`Vec.from(array)` copies the elements of an array. `Vec.new()` requires an
+expected element type, as in `let mut v: Vec<i64> = Vec.new();`. A mutable
+vector accepts `push(value)` and `pop()`. Popping an empty vector panics.
+`v.slice(start, end)` produces a read-only snapshot of type `Slice<T>`.
+Both sequences support checked indexing and iteration in element order.
+Writes through a slice are rejected. Iteration observes the initial sequence.
+
+For all three types, `len()` returns a `u64`. Slice operations use half-open
+bounds and panic unless `start <= end <= len()`. Assignments preserve value
+semantics. Mutating a copy leaves the source unchanged.
+
+*Proposed:* `i128`, `u128`, `isize`, `usize`, tuples, first-class references
+and first-class closures.
 
 ## 4. Variables
 
@@ -337,10 +354,9 @@ cannot target built-in types. Inside it:
 
 **Semantics (v0.1.3):** the receiver is passed by value. A `&mut self` method
 returns its final `self`, and the caller writes it back into the place it was
-called on. Train has no references yet, so no other alias of the receiver can
-exist, and this copy-in/copy-out is indistinguishable from a borrow. Once
-references land (v0.3.0), `&self` and `&mut self` become real borrows checked
-by the borrow checker, with the same observable behaviour.
+called on. A mutable receiver reserves the whole owner during argument
+evaluation. Other reads are allowed. Competing writes, transfers and
+exclusive loans are rejected.
 
 `self` outside an `impl` is `T0064`. Methods need `pub` to be called from other
 modules.
@@ -384,15 +400,16 @@ standard library.
 
 **Equality of aggregates:** two structs are equal when all fields are equal;
 two enum values when they are the same variant with equal fields; two arrays
-when all elements are equal. Values containing `str` cannot be compared yet
-(`T0028`), because string equality needs content comparison.
+when all elements are equal. Two `str` values or two `String` values
+compare by content. Aggregates containing strings are rejected (`T0028`).
 
 ### 6.3 String interpolation
 
 `"text {expr} more"` evaluates each `{expr}` left to right and displays it.
 Integers display in decimal, `bool` as `true` or `false`, and `str` as its
-contents. Interpolated strings currently may only appear directly as the
-argument of `say` (`T0031`), because there is no owned string type yet.
+contents. Interpolation works directly in `say`, or where a `String`
+is expected, as in `let text: String = "count {n}";`. Untyped stored
+interpolation is rejected (`T0031`).
 
 ### 6.4 Blocks and control flow
 
@@ -464,29 +481,68 @@ binds tighter than binary operators and looser than prefix ones:
 
 | Function | Behaviour |
 |---|---|
-| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, float, `bool`, `char`, `str` or interpolated string. Output is unbuffered. |
+| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, float, `bool`, `char`, `str`, `String` or interpolated string. Output is unbuffered. |
 | `assert(c)` | If `c` is `false`, panics with `assertion failed at <file>:<line>:<col>`. |
 
 ## 8. Panics
 
 A panic writes `train: panic: <message>` to standard error and terminates the
 process with exit status **101**. Panics do not unwind and run no cleanup.
+Termination uses C `_Exit` so concurrent worker panics cannot run process-exit
+handlers simultaneously. Generated panic diagnostics use a single write.
 
 ## 9. Ownership and memory safety
 
-*Proposed design (Phase 4):* single ownership with moves, shared `&T` and
-exclusive `&mut T` borrows, inferred lifetimes, and deterministic destruction.
+### 9.1 Transfers
 
-**Current guarantee:** all values are fixed-size scalars, pointers to
-immutable static data, or structs, enums and arrays built from those, all with
-value semantics. There are no references, heap allocations or unsafe
-operations in the language. The only memory the compiler addresses is the
-stack slot of a local that contains an array, and every run-time index into it
-is checked against the array's length before the address is computed. So a
-type-correct v0.1.3 program cannot perform an out-of-bounds, dangling or
-aliased memory access. This argument rests on the small language surface. It
-is not the output of a verified borrow checker, and it will no longer hold once
-references are added.
+`let b = move a;` transfers a named local to a new binding. This applies
+even to scalars. The source cannot be read, borrowed, moved again, or
+partially written until a whole assignment initializes it. Reassignment
+requires a mutable source. Every path reaching a read must initialize it,
+including paths through loops. Ordinary bindings and arguments copy values.
+The compiler checks concrete function bodies after monomorphisation.
+
+### 9.2 Scoped loans
+
+```train
+depart {
+    let mut n = 3;
+    { let r = &n; say(r); }
+    { let w = &mut n; w += 4; }
+    say(n);
+}
+```
+
+An alias names the original storage directly. Shared loans allow reads
+and other shared loans. Exclusive loans require a mutable owner and
+prevent direct owner access. The loan lasts until the end of the declaring
+block, even if a new variable shadows the alias. A loan covers the whole
+local. Reading the alias into a result, argument or field copies its value.
+Aliases have no independent reference type. Neither moving nor reborrowing
+an alias is supported. `self` cannot be transferred.
+
+### 9.3 Unsafe calls
+
+A top-level `unsafe fn` declares a caller obligation. Its calls require
+an enclosing `unsafe("reason") { ... }` expression with a nonempty literal
+reason without braces. This applies inside unsafe functions too. A block
+authorizes calls only in that lexical region. Bounds, arithmetic, move and
+borrow checks remain active. Raw pointers and unchecked operations are
+unsupported. The compiler cannot verify the truth of the given reason.
+
+### 9.4 Storage lifetime
+
+Collection writes allocate replacement buffers. TIR tracks live values
+backward across control flow. The runtime reclaims unreachable frame
+buffers at grouped local scope ends, unconditional jumps and normal
+returns. Live results and mutable receiver updates survive in the caller.
+A matching integer bit pattern can conservatively retain a buffer until
+a later cleanup. Normal exit releases remaining program buffers. Panic
+terminates without unwinding. User-defined destructors, first-class
+references, partial moves and non-lexical loans are *Proposed*.
+
+See [RFC 0001](rfcs/0001-ownership.md) and the
+[memory-safety audit](MEMORY_SAFETY_AUDIT.md).
 
 ## 10. Implementation-defined behaviour
 
@@ -498,3 +554,124 @@ references are added.
   needs glibc 2.25 or later).
 - Stack overflow from deep recursion is not detected by Train. The operating
   system terminates the process.
+
+## 11. Advanced language (unreleased)
+
+### 11.1 Local expression closures
+
+```train
+depart {
+    let mut offset = 3;
+    let add = |x: i64| x + offset;
+    offset = 9;
+    assert(add(1) == 4);
+}
+```
+
+Declare a closure with immutable `let` and no binding type annotation.
+Parameters may be annotated or inferred at each call. Use `||` for zero
+parameters. Free value identifiers are captured as snapshots at declaration.
+Direct calls evaluate arguments once and expand into checked local bindings
+and the expression. Captures are immutable. Active closure names cannot be
+shadowed by ordinary local, loop, pattern or task-result bindings or used as
+first-class values (`T0084`). Scope ends at the declaring block.
+Bodies support literals, identifiers, arithmetic, comparisons, casts,
+fields, indexing, array literals, calls and value-receiver method calls.
+Block/control-flow bodies, struct literals, qualified static receivers,
+nested closure calls and `?` in closure bodies are unsupported. Escaping
+closures, mutable captures and function-valued parameters are *Proposed*.
+
+### 11.2 Custom iterators
+
+`for item in iter(value) { ... }` evaluates `value` once and calls `next()`
+repeatedly on a private mutable copy. The method returns `Option<T>` with
+`Some(item)` for a value or `None` to terminate. The loop supports `_`,
+`break` and `continue`. Ordinary range, array, vector and slice forms are
+unchanged. `iter(...)` in this position does not call a function named `iter`.
+
+### 11.3 Fallible values
+
+The prelude supplies `enum Option<T> { None, Some(T) }` and
+`enum Result<T, E> { Ok(T), Err(E) }`. Module-local declarations with these
+names take precedence. Postfix `?` evaluates a Result expression once. An
+`Ok` yields its payload and `Err` reconstructs the error and returns from
+the current function. The enclosing function must return a compatible
+Result; no automatic error conversion occurs. Both variant names resolve
+in the current module. Ordinary match and return checks apply.
+
+```train
+fn double(n: i64) -> Result<i64, i64> {
+    let r: Result<i64, i64> = Result.Ok(n);
+    Result.Ok(r? * 2)
+}
+```
+
+### 11.4 Structured workers
+
+```train
+async fn square(n: i64) -> i64 { n * n }
+depart {
+    track {
+        let a = square(4);
+        let b = square(5);
+    }
+    assert(a + b == 41);
+    assert(await square(7) == 49);
+}
+```
+
+Workers are module-local concrete free functions with exactly one `i64`
+parameter and an `i64` return. All task arguments in a nonempty `track`
+group are evaluated before any worker starts. All workers start on native
+OS threads before the first join. Results are joined in declaration order
+and become immutable locals in the enclosing block. `await worker(arg)`
+starts and joins one worker. Ordinary calls to workers are rejected
+(`T0086`). Heap values, references and native handles cannot cross this
+ABI. General futures, cancellation and other signatures are *Proposed*.
+
+### 11.5 Typed signals
+
+Declare a module-local queue with `signal messages: i64;`. Send with
+`emit messages(42)` and receive with `listen messages()`. Payloads may be
+`bool`, `i32`, `u32`, `i64`, `u64`, `f32` or `f64`. Each signal is a
+synchronized FIFO shared by workers in the process. Receive blocks until
+a message arrives; a missing producer can deadlock. Queues are unbounded
+and unconsumed messages are released on normal process exit. Floating-point
+payloads retain their bit representation. Concurrent output can interleave.
+
+### 11.6 C imports
+
+```train
+unsafe extern "C" fn abs(x: i32) -> i32;
+depart {
+    say(unsafe("C abs accepts this representable magnitude") { abs(-42) });
+}
+```
+
+Imports are concrete module-local free-function declarations ending in a
+semicolon. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+`i64`, `u64`, `f32` and `f64` arguments and results, or no result. The narrow
+integer ABI uses signed or unsigned extension as appropriate. Calls require a reason-bearing
+unsafe block. Reserved runtime symbols and conflicting declarations of the
+same imported symbol are rejected. The programmer must ensure the linked
+symbol has the declared ABI and obeys its contract. Imports resolve through
+the platform linker. `trainc --link PATH` may be repeated when building an
+executable. Paths are supplied to the linker in argument order after Train's
+objects. Windows accepts `.obj`, `.o` and `.lib`; Unix accepts `.o` and `.a`.
+Inputs must exist and be built for the target. The compiler cannot verify the
+foreign ABI. This option is incompatible with `--check` and object or TIR output.
+
+Projects and tickets can supply the same inputs in `manifest.freight`:
+
+```text
+freight {
+    name: "example"
+    version: "0.1.0"
+    native { fixture: "native code/fixture.lib" }
+}
+```
+
+Relative paths resolve from the project root, and aliases determine link order
+lexicographically. Absolute paths are also allowed. Pointers, callbacks,
+variadics, aggregate layouts, automatic library discovery and exports remain
+*Proposed*.

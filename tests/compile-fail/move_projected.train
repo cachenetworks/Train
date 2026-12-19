@@ -1,0 +1,2 @@
+// error: T0080
+depart { let mut a = [1, 2]; let b = move a; a[0] = 3; }

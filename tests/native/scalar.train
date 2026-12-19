@@ -1,0 +1,17 @@
+unsafe extern "C" fn fixture_mix(x: i32, y: u32, z: f64) -> i64;
+unsafe extern "C" fn fixture_scale(x: f32, y: f32) -> f32;
+unsafe extern "C" fn fixture_i8(x: i8, y: u8, z: i16, w: u16) -> i8;
+unsafe extern "C" fn fixture_u8() -> u8;
+unsafe extern "C" fn fixture_i16() -> i16;
+unsafe extern "C" fn fixture_u16() -> u16;
+unsafe extern "C" fn fixture_void();
+depart {
+    assert(unsafe("matches the native fixture signature") { fixture_mix(-7, 4000000000, 9.0) } == 4000000002);
+    assert(unsafe("matches the native fixture signature") { fixture_scale(2.0, 3.5) } == 7.0);
+    assert(unsafe("matches the native fixture signature") { fixture_i8(-120, 250, -30000, 65000) } == -99);
+    assert(unsafe("matches the native fixture signature") { fixture_u8() } == 251);
+    assert(unsafe("matches the native fixture signature") { fixture_i16() } == -31001);
+    assert(unsafe("matches the native fixture signature") { fixture_u16() } == 65123);
+    unsafe("matches the native fixture signature") { fixture_void(); };
+    say(42);
+}

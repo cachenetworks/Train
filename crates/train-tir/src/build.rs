@@ -7,7 +7,7 @@ use train_ast::{
     UnOp,
 };
 use train_diagnostics::Span;
-use train_types::{qualified, Builtin, LocalId, Resolved, Ty, TypeInfo};
+use train_types::{qualified, Builtin, BuiltinOp, LocalId, Resolved, Ty, TypeInfo};
 
 use crate::*;
 
@@ -21,7 +21,10 @@ fn user_fns<'a>(modules: &'a [Module], info: &'a TypeInfo) -> Vec<(String, Strin
     for m in modules {
         for item in &m.items {
             match item {
-                Item::Fn(f) if f.generics.is_empty() => {
+                Item::Fn(f)
+                    if f.generics.is_empty()
+                        && matches!(f.kind, train_ast::FunctionKind::Train | train_ast::FunctionKind::Async) =>
+                {
                     out.push((qualified(&m.name, &f.name), format!("train_{}__{}", m.name, f.name), f))
                 }
                 // Built-in types' trait methods and trait default methods are
@@ -200,11 +203,19 @@ impl<'a> Builder<'a> {
         let mut declared = Vec::new();
         for s in &b.stmts {
             match s {
-                Stmt::Let { name, init, .. } => {
+                Stmt::Let { name, init, binding, .. } => {
+                    use train_ast::Binding;
                     let v = self.expr(init);
+                    if matches!(binding, Binding::Shared | Binding::Exclusive) {
+                        continue;
+                    }
                     let l = self.local_for(self.info.let_locals[&init.id], Some(name.clone()));
                     self.push(StmtKind::StorageLive(l), init.span);
                     self.assign(Place::local(l), Rvalue::Use(v), init.span);
+                    if *binding == Binding::Move {
+                        let source = self.local_for(self.info.ident_locals[&init.id], None);
+                        self.push(StmtKind::Moved(source), init.span);
+                    }
                     declared.push(l);
                 }
                 Stmt::Expr(e) => {
@@ -231,6 +242,13 @@ impl<'a> Builder<'a> {
 
     fn expr(&mut self, e: &Expr) -> Operand {
         let v = self.expr_kind(e);
+        if self.info.explicit_moves && self.is_place(e) {
+            if let Operand::Copy(ref p) = v {
+                self.push(StmtKind::Read(p.local), e.span);
+                // Freeze the value before later arguments can move its owner.
+                return self.eval_temp(self.ty(e), Rvalue::Use(v), e.span);
+            }
+        }
         if self.ty(e) == Ty::Never {
             Operand::Const(Const::Undef)
         } else {
@@ -247,7 +265,10 @@ impl<'a> Builder<'a> {
                     && self.info.field_index.contains_key(&e.id)
                     && self.is_place(base)
             }
-            ExprKind::Index { base, .. } => self.info.array(self.info.ty(base)).is_some() && self.is_place(base),
+            ExprKind::Index { base, .. } => {
+                let bt = self.info.ty(base);
+                (self.info.array(bt).is_some() || self.info.elem(bt).is_some()) && self.is_place(base)
+            }
             _ => false,
         }
     }
@@ -289,6 +310,27 @@ impl<'a> Builder<'a> {
             ExprKind::Float(v) => Operand::Const(Const::Float(ty, *v)),
             ExprKind::Bool(b) => Operand::Const(Const::Bool(*b)),
             ExprKind::Char(c) => Operand::Const(Const::Char(*c)),
+            ExprKind::Str(parts) if ty == Ty::String => {
+                // An interpolated string value: append each part to a new `String`.
+                let s = self.temp(Ty::String);
+                let new = Rvalue::Intrinsic(Intrinsic::Op(BuiltinOp::StringNew), Vec::new());
+                self.assign(Place::local(s), new, span);
+                for p in parts {
+                    let arg = match p {
+                        StrPart::Lit(t) if t.is_empty() => continue,
+                        StrPart::Lit(t) => Operand::Const(Const::Str(t.clone())),
+                        StrPart::Expr(x) => self.expr(x),
+                    };
+                    let stmt = StmtKind::MutIntrinsic {
+                        op: Intrinsic::PushDisplay,
+                        place: Place::local(s),
+                        args: vec![arg],
+                        dest: None,
+                    };
+                    self.push(stmt, span);
+                }
+                Operand::Copy(Place::local(s))
+            }
             ExprKind::Str(parts) => {
                 let text: String = parts
                     .iter()
@@ -338,6 +380,9 @@ impl<'a> Builder<'a> {
                 // The value is evaluated before the target's index expressions.
                 let v = self.expr(value);
                 let p = self.place_of(target).expect("assignment target is a place");
+                if self.info.explicit_moves && (op.is_some() || !p.proj.is_empty()) {
+                    self.push(StmtKind::Read(p.local), target.span);
+                }
                 match op {
                     Some(op) => {
                         let tt = self.ty(target);
@@ -378,9 +423,15 @@ impl<'a> Builder<'a> {
                         // Locate the receiver once; it is read before the
                         // arguments and written back after the call.
                         let p = self.place_of(receiver).expect("`&mut self` receiver is a place");
+                        if self.info.explicit_moves {
+                            self.push(StmtKind::Read(p.local), span);
+                        }
                         let first = self.eval_temp(rt, Rvalue::Use(Operand::Copy(p.clone())), span);
                         let mut ops = vec![first];
                         ops.extend(args.iter().map(|a| self.expr(a)));
+                        if self.info.explicit_moves {
+                            self.push(StmtKind::Read(p.local), span);
+                        }
                         self.call(key, ops, Some(p), span)
                     } else {
                         let mut ops = vec![self.expr(receiver)];
@@ -388,6 +439,7 @@ impl<'a> Builder<'a> {
                         self.call(key, ops, None, span)
                     }
                 }
+                Some(Resolved::Builtin(op)) => self.builtin_op(op, receiver, args, ty, span),
                 Some(Resolved::ArrayLen(len)) => {
                     self.expr(receiver);
                     Operand::Const(Const::Int(Ty::U64, len as i128))
@@ -548,6 +600,27 @@ impl<'a> Builder<'a> {
         Operand::Copy(Place::local(dest))
     }
 
+    fn builtin_op(&mut self, op: BuiltinOp, receiver: &Expr, args: &[Expr], ty: Ty, span: Span) -> Operand {
+        let assoc = matches!(op, BuiltinOp::StringNew | BuiltinOp::StringFrom | BuiltinOp::VecNew | BuiltinOp::VecFrom);
+        if op.mutates() {
+            let place = self.place_of(receiver).expect("checked: a mutable place");
+            let ops = args.iter().map(|a| self.expr(a)).collect();
+            let dest = (ty != Ty::Unit).then(|| Place::local(self.temp(ty)));
+            if self.info.explicit_moves {
+                self.push(StmtKind::Read(place.local), span);
+            }
+            let stmt = StmtKind::MutIntrinsic { op: Intrinsic::Op(op), place, args: ops, dest: dest.clone() };
+            self.push(stmt, span);
+            return dest.map_or(Operand::Const(Const::Unit), Operand::Copy);
+        }
+        let mut ops = Vec::new();
+        if !assoc {
+            ops.push(self.expr(receiver));
+        }
+        ops.extend(args.iter().map(|a| self.expr(a)));
+        self.eval_temp(ty, Rvalue::Intrinsic(Intrinsic::Op(op), ops), span)
+    }
+
     fn builtin(&mut self, b: Builtin, arg: &Expr, call: &Expr) {
         match b {
             Builtin::Say => {
@@ -606,14 +679,20 @@ impl<'a> Builder<'a> {
             }
             ForIter::Array(x) => {
                 let t = self.ty(x);
-                let len = self.info.array(t).map_or(0, |a| a.1);
-                // The array is evaluated once and iterated as a copy.
+                // The sequence is evaluated once and iterated as a copy.
                 let v = self.expr(x);
                 let copy = self.temp(t);
                 self.assign(Place::local(copy), Rvalue::Use(v), span);
                 let counter = self.temp(Ty::U64);
                 let bound = self.temp(Ty::U64);
-                self.assign(Place::local(bound), Rvalue::Use(Operand::Const(Const::Int(Ty::U64, len as i128))), span);
+                let len = match (t, self.info.array(t)) {
+                    (_, Some((_, n))) => Rvalue::Use(Operand::Const(Const::Int(Ty::U64, n as i128))),
+                    (Ty::Vec(_), _) => {
+                        Rvalue::Intrinsic(Intrinsic::Op(BuiltinOp::VecLen), vec![Operand::Copy(Place::local(copy))])
+                    }
+                    _ => Rvalue::Intrinsic(Intrinsic::Op(BuiltinOp::SliceLen), vec![Operand::Copy(Place::local(copy))]),
+                };
+                self.assign(Place::local(bound), len, span);
                 self.assign(Place::local(counter), Rvalue::Use(Operand::Const(Const::Int(Ty::U64, 0))), span);
                 (counter, bound, false, Some(copy))
             }

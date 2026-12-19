@@ -1,0 +1,40 @@
+unsafe fn checked_add(x: i64) -> i64 { x + 1 }
+
+struct Text { value: String }
+impl Text {
+    fn append(&mut self) {
+        self.value.push_str("!");
+    }
+}
+
+fn make(n: i64) -> Vec<String> {
+    let tmp = String.from("discard me");
+    let mut v: Vec<String> = Vec.new();
+    let text: String = "record {n}";
+    v.push(text);
+    if n == 0 { return v; }
+    make(n - 1)
+}
+
+depart {
+    let mut n = 1;
+    {
+        let a = &n;
+        let b = &n;
+        assert(a == b);
+    }
+    {
+        let w = &mut n;
+        w += 2;
+    }
+    let old = move n;
+    if old > 0 { n = 7; } else { n = 8; }
+    say(unsafe("checked small input") { checked_add(n) });
+    let mut t = Text { value: make(3)[0] };
+    {
+        let text = &mut t;
+        text.append();
+    }
+    let result = move t;
+    say(result.value);
+}

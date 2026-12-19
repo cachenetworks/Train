@@ -1,0 +1,4 @@
+unsafe extern "C" fn abs(x: i32) -> i32;
+depart {
+    say(unsafe("C abs accepts this representable magnitude") { abs(-42) });
+}

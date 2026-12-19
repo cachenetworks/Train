@@ -1,0 +1,26 @@
+depart {
+    let mut s = String.from("abc");
+    s.push('!');
+    s.push_str("def");
+    say(s.slice(2, 5));
+    let msg: String = "length {s.len()}";
+    say(msg);
+    let mut v: Vec<i64> = Vec.from([1, 2]);
+    let view = v.slice(0, 2);
+    v[0] = 9;
+    v.push(3);
+    say(v.pop());
+    say(v[0]);
+    for x in view { say(x); }
+    let mut w: Vec<i64> = Vec.new();
+    w.push(42);
+    say(w[0]);
+    let mut copy = s;
+    copy.push_str(s);
+    assert(s == String.from("abc!def"));
+    assert(copy.len() == 14);
+    let mut nested = Vec.from([v, w]);
+    nested[1].push(10);
+    assert(w.len() == 1);
+    assert(nested[1][1] == 10);
+}

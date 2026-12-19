@@ -1,0 +1,3 @@
+// error: T0085
+unsafe extern "C" fn bad(x: String) -> i32;
+depart {}

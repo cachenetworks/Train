@@ -1,0 +1,2 @@
+// error: T0010
+depart { unsafe("") { say(1); } }

@@ -7,7 +7,7 @@ quoted. `IDENT`, `INT`, `FLOAT`, `CHAR` and `STRING` are defined in
 
 ```ebnf
 program     = { item } EOF ;
-item        = fn_decl | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board ;
+item        = fn_decl | unsafe_fn | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board | async_fn | foreign_fn | signal_decl ;
 trait_decl  = [ "pub" ] "trait" IDENT "{" { "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" } "}" ;
 struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
 field       = [ "pub" ] IDENT ":" type ;
@@ -17,7 +17,11 @@ impl_block  = "impl" [ generics ] [ type "for" ] type "{" { [ "pub" ] fn_decl } 
 carriage    = "carriage" IDENT { "." IDENT } ";" ;            (* first item of a .carriage file *)
 board       = "board" IDENT { "." IDENT } ";" ;   (* engine.boiler -> engine/boiler.carriage *)
 depart      = "depart" block ;
+unsafe_fn   = [ "pub" ] "unsafe" "fn" IDENT [ generics ] "(" [ params ] ")" [ "->" type ] block ;
 fn_decl     = [ "pub" ] "fn" IDENT [ generics ] "(" [ params ] ")" [ "->" type ] block ;
+async_fn    = "async" "fn" IDENT "(" param ")" "->" type block ;
+foreign_fn  = "unsafe" "extern" '"C"' "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" ;
+signal_decl = "signal" IDENT ":" type ";" ;
 generics    = "<" [ generic { "," generic } [ "," ] ] ">" ;
 generic     = IDENT [ ":" path { "+" path } ] ;     (* bounds: functions and methods only *)
 path        = IDENT [ "." IDENT ] ;
@@ -31,8 +35,15 @@ type_args   = "<" [ type { "," type } [ "," ] ] ">" ;  (* a closing ">=" splits 
 block       = "{" { stmt } [ expr ] "}" ;
 stmt        = let_stmt
             | expr ";"
-            | block_like ;                    (* if / while / loop / for / match / block: ";" optional *)
-let_stmt    = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";" ;
+            | block_like                     (* block-like expressions: ";" optional *)
+            | track_stmt ;
+track_stmt  = "track" "{" task { task } "}" ;
+task        = "let" IDENT "=" IDENT "(" expr ")" ";" ;
+let_stmt    = "let" [ "mut" ] IDENT [ ":" type ] "=" ( expr | "move" IDENT ) ";"
+            | "let" IDENT "=" "&" [ "mut" ] IDENT ";"
+            | "let" IDENT "=" closure ";" ;
+closure     = ( "||" | "|" closure_param { "," closure_param } "|" ) expr ;
+closure_param = IDENT [ ":" type ] ;
 
 expr        = assignment ;
 assignment  = logic_or [ assign_op expr ] ;
@@ -45,7 +56,7 @@ additive    = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
 cast        = unary { "as" type } ;          (* no type_args after "as" *)
 unary       = ( "-" | "!" ) unary | postfix ;
-postfix     = primary { "." IDENT [ args ] | "[" expr "]" } ;  (* fields, methods, paths, indexing *)
+postfix     = primary { "." IDENT [ args ] | "[" expr "]" | "?" } ;  (* fields, methods, paths, indexing, propagation *)
 primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | IDENT [ args ]
             | struct_lit
@@ -54,19 +65,23 @@ primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | "(" expr ")"
             | block_like
             | "break" | "continue"
-            | "return" [ expr ] ;
+            | "return" [ expr ]
+            | "await" IDENT "(" expr ")"
+            | "emit" IDENT "(" expr ")"
+            | "listen" IDENT "(" ")" ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
 struct_lit  = [ IDENT "." ] IDENT "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}" ;
 match_expr  = "match" expr "{" { pattern "=>" expr [ "," ] } "}" ;  (* "," optional after a block-like arm *)
 pattern     = "_" | "true" | "false" | [ "-" ] INT | CHAR
             | IDENT { "." IDENT } [ "(" [ pattern { "," pattern } [ "," ] ] ")" ] ;
 block_like  = block
+            | "unsafe" "(" STRING ")" block   (* nonempty reason without braces *)
             | "if" expr block [ "else" ( block | if_expr ) ]
             | "while" expr block
             | "loop" block
             | "for" IDENT "in" for_iter block      (* IDENT may be "_" *)
             | match_expr ;
-for_iter    = expr [ ( ".." | "..=" ) expr ] ;     (* a range, or an array *)
+for_iter    = expr [ ( ".." | "..=" ) expr ] ;     (* range, array, vector, slice or contextual iter(value) *)
 ```
 
 Inside a `STRING`, each `{ ... }` hole contains a single `expr` (with no string
@@ -76,6 +91,19 @@ literals in this version).
 iterator of `for` and the scrutinee of `match`, `Name {` is not parsed as a struct literal (the `{`
 starts the body). Parenthesise to use one there: `if (P { a: 1 }).a == 1 { }`.
 Elsewhere, `Name {` starts a struct literal only when followed by `}` or `field:`.
+
+## Collection syntax
+
+`String`, `Vec<T>` and `Slice<T>` use the existing named type and generic
+type productions. Constructors and methods use ordinary dotted calls.
+Ranges for slicing are two arguments, as in `v.slice(0, 2)`. Vectors and
+slices use the same indexing and `for` syntax as arrays.
+
+## Advanced syntax restrictions
+
+See [specification section 11](SPECIFICATION.md#11-advanced-language-unreleased)
+for closure body restrictions, contextual iterator and signal syntax,
+worker signatures and the scalar-only C ABI.
 
 ## Limits
 

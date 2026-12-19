@@ -1,0 +1,2 @@
+// error: T0020
+depart { let x = 0; { let a = &x; } say(a); }

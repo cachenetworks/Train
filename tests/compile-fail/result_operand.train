@@ -1,0 +1,3 @@
+// error: T0061 T0020 T0020 T0060
+fn f() -> Result<i64,i64> { let x = 1?; Result.Ok(x) }
+depart {}

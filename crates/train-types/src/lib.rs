@@ -40,10 +40,19 @@ pub enum Ty {
     Enum(u32),
     /// A fixed-size array `[T; N]`, indexing [`TypeInfo::arrays`].
     Array(u32),
+    /// An owned, growable UTF-8 string.
+    String,
+    /// A growable sequence `Vec<T>`, indexing [`TypeInfo::elems`].
+    Vec(u32),
+    /// A read-only snapshot `Slice<T>` of part of a vector, indexing [`TypeInfo::elems`].
+    Slice(u32),
     /// A type parameter of a generic function while its body is checked
     /// generically, indexing [`TypeInfo::params`]. Never reaches codegen.
     Param(u32),
 }
+
+/// `Ty::Vec` id standing for `Vec` itself in `Vec.new()` and `Vec.from(..)`.
+const VEC_TEMPLATE: u32 = u32::MAX;
 
 /// Upper bound on generic instantiations, which catches polymorphic recursion.
 pub const MAX_INSTANCES: usize = 1000;
@@ -58,6 +67,8 @@ thread_local! {
     static TYPE_NAMES: RefCell<(Vec<String>, Vec<String>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     /// Element type and length of each interned array type, for `Display`.
     static ARRAY_TYPES: RefCell<Vec<(Ty, u64)>> = const { RefCell::new(Vec::new()) };
+    /// Element types of `Vec`/`Slice` types, for `Display`.
+    static ELEM_TYPES: RefCell<Vec<Ty>> = const { RefCell::new(Vec::new()) };
     /// Names of type parameters, for `Display`.
     static PARAM_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -125,7 +136,7 @@ impl Ty {
     }
 
     fn displayable(self) -> bool {
-        self.is_numeric() || matches!(self, Ty::Bool | Ty::Char | Ty::Str | Ty::Error | Ty::Never)
+        self.is_numeric() || matches!(self, Ty::Bool | Ty::Char | Ty::Str | Ty::String | Ty::Error | Ty::Never)
     }
 }
 
@@ -143,6 +154,14 @@ impl fmt::Display for Ty {
             Ty::Enum(i) => f.write_str(&user(*i, false)),
             Ty::Param(i) => {
                 f.write_str(&PARAM_NAMES.with(|n| n.borrow().get(*i as usize).cloned().unwrap_or_default()))
+            }
+            Ty::String => f.write_str("String"),
+            Ty::Vec(i) | Ty::Slice(i) => {
+                let kind = if matches!(self, Ty::Vec(_)) { "Vec" } else { "Slice" };
+                match ELEM_TYPES.with(|a| a.borrow().get(*i as usize).copied()) {
+                    Some(elem) => write!(f, "{kind}<{elem}>"),
+                    None => write!(f, "{kind}"),
+                }
             }
             Ty::Array(i) => match ARRAY_TYPES.with(|a| a.borrow().get(*i as usize).copied()) {
                 Some((elem, len)) => write!(f, "[{elem}; {len}]"),
@@ -175,6 +194,7 @@ pub struct LocalId(pub u32);
 
 #[derive(Clone, Debug)]
 pub struct FnSig {
+    pub unsafe_fn: bool,
     pub public: bool,
     /// For methods: how `self` is received, and its type.
     pub receiver: Option<(Receiver, Ty)>,
@@ -221,6 +241,38 @@ pub enum Resolved {
     Variant { enum_id: u32, index: u32 },
     /// `array.len()`: the constant length of an array.
     ArrayLen(u64),
+    /// An operation of a built-in heap type.
+    Builtin(BuiltinOp),
+}
+
+/// Operations of `String`, `Vec<T>` and `Slice<T>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinOp {
+    StringNew,
+    StringFrom,
+    StringLen,
+    /// `&mut`: append a `str` or `String`.
+    StringPushStr,
+    /// `&mut`: append a `char`.
+    StringPush,
+    /// Copy of the bytes `a..b` (must be on character boundaries).
+    StringSlice,
+    VecNew,
+    VecFrom,
+    VecLen,
+    /// `&mut`
+    VecPush,
+    /// `&mut`; panics when empty.
+    VecPop,
+    VecSlice,
+    SliceLen,
+}
+
+impl BuiltinOp {
+    /// Does the operation modify its receiver?
+    pub fn mutates(self) -> bool {
+        matches!(self, BuiltinOp::StringPushStr | BuiltinOp::StringPush | BuiltinOp::VecPush | BuiltinOp::VecPop)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,8 +291,20 @@ impl Builtin {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum Native {
+    Import(String),
+    Worker,
+    Start(String),
+    Join(String),
+    Emit(i64),
+    Listen(i64),
+}
 #[derive(Default, Debug)]
 pub struct TypeInfo {
+    pub native: HashMap<String, Native>,
+    pub ownership_syntax: bool,
+    pub explicit_moves: bool,
     /// Type of every expression, indexed by `ExprId`.
     pub expr_types: Vec<Option<Ty>>,
     /// Local variable referenced by each identifier expression.
@@ -258,6 +322,8 @@ pub struct TypeInfo {
     pub arrays: Vec<(Ty, u64)>,
     /// Names of type parameters, indexed by `Ty::Param`.
     pub params: Vec<String>,
+    /// Element types of `Vec` and `Slice` types, indexed by their id.
+    pub elems: Vec<Ty>,
     /// Concrete copies of generic functions, to be compiled like ordinary ones.
     pub instances: Vec<Instance>,
     /// Target of each `Call`, `MethodCall`, and variant-valued `Field`.
@@ -273,6 +339,26 @@ pub struct TypeInfo {
 impl TypeInfo {
     pub fn ty(&self, e: &Expr) -> Ty {
         self.expr_types[e.id.0 as usize].unwrap_or(Ty::Error)
+    }
+
+    /// Element type of a `Vec` or `Slice` type.
+    pub fn elem(&self, ty: Ty) -> Option<Ty> {
+        match ty {
+            Ty::Vec(i) | Ty::Slice(i) if (i as usize) < self.elems.len() => Some(self.elems[i as usize]),
+            _ => None,
+        }
+    }
+
+    /// Does a value of `ty` own heap memory (a `String`, `Vec` or `Slice`
+    /// anywhere inside it)?
+    pub fn needs_drop(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::String | Ty::Vec(_) | Ty::Slice(_) => true,
+            Ty::Struct(i) => self.structs[i as usize].fields.iter().any(|f| self.needs_drop(f.1)),
+            Ty::Enum(i) => self.enums[i as usize].variants.iter().any(|v| v.1.iter().any(|&t| self.needs_drop(t))),
+            Ty::Array(i) => self.needs_drop(self.arrays[i as usize].0),
+            _ => false,
+        }
     }
 
     /// Element type and length of an array type.
@@ -415,7 +501,12 @@ pub fn qualified(module: &str, name: &str) -> String {
 /// Name of the entry module (the `.train` file containing `depart`).
 pub const ENTRY_MODULE: &str = "main";
 
+struct Loan {
+    owner: LocalId,
+    exclusive: bool,
+}
 struct Local {
+    alias: bool,
     id: LocalId,
     mutable: bool,
 }
@@ -466,6 +557,9 @@ fn rows_exhaustive(info: &TypeInfo, rows: &[Vec<Cover>], tys: &[Ty]) -> bool {
 }
 
 struct Checker {
+    loans: Vec<Loan>,
+    reservations: Vec<LocalId>,
+    unsafe_depth: usize,
     info: TypeInfo,
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Local>>,
@@ -524,6 +618,9 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         info: TypeInfo { expr_types: vec![None; expr_count as usize], ..Default::default() },
         diags: Vec::new(),
         scopes: Vec::new(),
+        loans: vec![],
+        reservations: vec![],
+        unsafe_depth: 0,
         ret: Ty::Unit,
         loops: Vec::new(),
         module: String::new(),
@@ -547,9 +644,22 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
         failed_defaults: HashSet::new(),
     };
     ARRAY_TYPES.with(|a| a.borrow_mut().clear());
+    ELEM_TYPES.with(|a| a.borrow_mut().clear());
     PARAM_NAMES.with(|a| a.borrow_mut().clear());
     for m in modules {
         c.declare_types(m);
+    }
+    if let Some(first) = modules.first() {
+        let prelude = prelude(first.file);
+        c.declare_types(&prelude);
+        c.enter(&prelude);
+        c.define_types(&prelude);
+        for m in modules {
+            for name in ["Result", "Option"] {
+                let ty = c.types[&qualified(&prelude.name, name)];
+                c.types.entry(qualified(&m.name, name)).or_insert(ty);
+            }
+        }
     }
     c.sync_names();
     for m in modules {
@@ -902,6 +1012,9 @@ impl Checker {
                 if let Some(t) = Ty::from_name(name) {
                     return Some(t);
                 }
+                if name == "String" {
+                    return Some(Ty::String);
+                }
                 self.types.get(&qualified(&self.module, name)).copied()
             }
             Some((m, m_span)) => {
@@ -976,7 +1089,42 @@ impl Checker {
         Ty::Array(self.info.arrays.len() as u32 - 1)
     }
 
+    /// The id of element type `elem` for `Vec`/`Slice`, interning it.
+    fn elem_id(&mut self, elem: Ty) -> u32 {
+        if let Some(i) = self.info.elems.iter().position(|&e| e == elem) {
+            return i as u32;
+        }
+        self.info.elems.push(elem);
+        ELEM_TYPES.with(|a| *a.borrow_mut() = self.info.elems.clone());
+        self.info.elems.len() as u32 - 1
+    }
+
+    fn vec_of(&mut self, elem: Ty) -> Ty {
+        if elem == Ty::Error {
+            return Ty::Error;
+        }
+        Ty::Vec(self.elem_id(elem))
+    }
+
+    fn slice_of(&mut self, elem: Ty) -> Ty {
+        if elem == Ty::Error {
+            return Ty::Error;
+        }
+        Ty::Slice(self.elem_id(elem))
+    }
+
     fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
+        if t.module.is_none() && t.array.is_none() && matches!(t.name.as_str(), "Vec" | "Slice") {
+            if t.args.len() != 1 {
+                self.err(
+                    Diagnostic::error("T0072", format!("`{}` takes 1 type argument", t.name), t.span)
+                        .help(format!("Write `{}<T>` with the element type.", t.name)),
+                );
+                return Ty::Error;
+            }
+            let elem = self.resolve_type(&t.args[0]);
+            return if t.name == "Vec" { self.vec_of(elem) } else { self.slice_of(elem) };
+        }
         if let Some(a) = &t.array {
             let elem = self.resolve_type(&a.elem);
             return self.array_ty(elem, a.len, t.span);
@@ -1037,7 +1185,7 @@ impl Checker {
             }
             (None, _) => None,
         };
-        FnSig { public: f.public, receiver, params, ret }
+        FnSig { unsafe_fn: f.unsafe_fn, public: f.public, receiver, params, ret }
     }
 
     /// The type an `impl` block attaches to, if valid here.
@@ -1113,6 +1261,84 @@ impl Checker {
         self.info.fns.insert(key, sig);
     }
 
+    fn native_signature(&mut self, f: &FnDecl, key: String) {
+        if !f.generics.is_empty() || f.receiver.is_some() {
+            self.err(Diagnostic::error("T0085", "native declarations require a concrete free function", f.span));
+            return;
+        }
+        let sig = self.fn_sig(f, None);
+        let scalar = |t: Ty| matches!(t, Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 | Ty::F32 | Ty::F64);
+        match f.kind {
+            FunctionKind::Async => {
+                let worker_scalar =
+                    |t| scalar(t) || matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::Bool | Ty::Char);
+                if sig.params.len() > 64 || !sig.params.iter().copied().all(worker_scalar) || !worker_scalar(sig.ret) {
+                    self.err(Diagnostic::error(
+                        "T0085",
+                        "async workers require at most 64 scalar parameters and a scalar result (numbers, bool or char)",
+                        f.span,
+                    ));
+                    return;
+                }
+                let start = qualified(&self.module, &format!("@start_{}", f.name));
+                let join = qualified(&self.module, &format!("@join_{}", f.name));
+                self.info.native.insert(key.clone(), Native::Worker);
+                self.info.native.insert(start.clone(), Native::Start(key.clone()));
+                self.info.native.insert(join.clone(), Native::Join(key.clone()));
+                self.info.fns.insert(start, FnSig { ret: Ty::I64, ..sig.clone() });
+                self.info.fns.insert(join, FnSig { params: vec![Ty::I64], ..sig.clone() });
+                self.add_fn(key, sig, &f.name, f.span);
+            }
+            FunctionKind::Signal => {
+                if !scalar(sig.ret) && sig.ret != Ty::Bool {
+                    self.err(Diagnostic::error(
+                        "T0085",
+                        "signal payload must be bool, i32, u32, i64, u64, f32 or f64",
+                        f.span,
+                    ));
+                    return;
+                }
+                let id = self.info.native.len() as i64;
+                let emit = qualified(&self.module, &format!("@emit_{}", f.name));
+                let listen = qualified(&self.module, &format!("@listen_{}", f.name));
+                let send = FnSig { params: vec![sig.ret], ret: Ty::Unit, ..sig.clone() };
+                self.info.native.insert(emit.clone(), Native::Emit(id));
+                self.info.native.insert(listen.clone(), Native::Listen(id));
+                self.add_fn(emit, send, &f.name, f.span);
+                self.add_fn(listen, sig, &f.name, f.span);
+            }
+            FunctionKind::Foreign => {
+                let numeric = |t| scalar(t) || matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16);
+                if matches!(
+                    f.name.as_str(),
+                    "main" | "_Exit" | "write" | "_write" | "strtod" | "strfromd" | "__stdio_common_vsprintf"
+                ) || f.name.starts_with("train_")
+                    || f.name.starts_with("__train_")
+                    || !f.name.is_ascii()
+                    || !sig.params.iter().copied().all(numeric)
+                    || !(numeric(sig.ret) || sig.ret == Ty::Unit)
+                {
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol and fixed-width numeric arguments and results or a void return",f.span));
+                    return;
+                }
+                let conflicting = self.info.native.iter().any(|(other, kind)| {
+                    matches!(kind, Native::Import(symbol) if symbol == &f.name)
+                        && self
+                            .info
+                            .fns
+                            .get(other)
+                            .is_some_and(|existing| existing.params != sig.params || existing.ret != sig.ret)
+                });
+                if conflicting {
+                    self.err(Diagnostic::error("T0085", "conflicting signatures for the same C symbol", f.span));
+                    return;
+                }
+                self.info.native.insert(key.clone(), Native::Import(f.name.clone()));
+                self.add_fn(key, sig, &f.name, f.span);
+            }
+            FunctionKind::Train => unreachable!(),
+        }
+    }
     /// Pass 2: collect signatures so functions may be called before their
     /// definition, recursively, and across modules.
     fn signatures(&mut self, p: &Module) {
@@ -1132,6 +1358,10 @@ impl Checker {
                         continue;
                     }
                     let key = qualified(&p.name, &f.name);
+                    if f.kind != FunctionKind::Train {
+                        self.native_signature(f, key);
+                        continue;
+                    }
                     if f.generics.is_empty() {
                         let sig = self.fn_sig(f, None);
                         self.add_fn(key, sig, &f.name, f.name_span);
@@ -1233,6 +1463,11 @@ impl Checker {
             match item {
                 Item::Fn(f) => {
                     let key = qualified(&p.name, &f.name);
+                    if matches!(f.kind, FunctionKind::Foreign | FunctionKind::Signal)
+                        || (f.kind == FunctionKind::Async && !f.generics.is_empty())
+                    {
+                        continue;
+                    }
                     // A generic body is checked once with opaque parameters,
                     // which support only being passed around and stored.
                     let generic = self.generics.get(&key).map(|g| g.params.clone());
@@ -1338,7 +1573,7 @@ impl Checker {
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool) -> LocalId {
         let id = LocalId(self.info.local_types.len() as u32);
         self.info.local_types.push(ty);
-        self.scopes.last_mut().unwrap().insert(name.to_string(), Local { id, mutable });
+        self.scopes.last_mut().unwrap().insert(name.to_string(), Local { id, mutable, alias: false });
         id
     }
 
@@ -1349,12 +1584,23 @@ impl Checker {
     // ---- statements and expressions ---------------------------------------
 
     fn block(&mut self, b: &Block, expected: Option<Ty>) -> Ty {
+        let base = self.loans.len();
+        let boundary = usize::from(b.unsafe_reason.is_some());
+        self.unsafe_depth += boundary;
         self.scopes.push(HashMap::new());
         let mut diverges = false;
         for s in &b.stmts {
             match s {
-                Stmt::Let { name, mutable, ty, init, .. } => {
-                    let declared = ty.as_ref().map(|t| self.resolve_type(t));
+                Stmt::Let { name, mutable, ty, init, binding, .. } => {
+                    let declared = ty.as_ref().map(|t| self.resolve_type(t)).or_else(|| {
+                        let mut parts = name.strip_prefix("@input:")?.split(':');
+                        let worker = qualified(&self.module, parts.next()?);
+                        let index: usize = parts.next()?.parse().ok()?;
+                        if !matches!(self.info.native.get(&worker), Some(Native::Worker)) {
+                            return None;
+                        }
+                        self.info.fns.get(&worker)?.params.get(index).copied()
+                    });
                     let actual = self.expr(init, declared);
                     if actual == Ty::Never {
                         diverges = true;
@@ -1378,6 +1624,57 @@ impl Checker {
                             actual
                         }
                     };
+                    if *binding != Binding::Value {
+                        self.info.ownership_syntax = true;
+                        let ExprKind::Ident(source) = &init.kind else { unreachable!() };
+                        let Some(local) = self.lookup(source) else { continue };
+                        let (owner, can_write, alias) = (local.id, local.mutable, local.alias);
+                        let exclusive = *binding == Binding::Exclusive;
+                        let moving = *binding == Binding::Move;
+                        if alias || (moving && source == "self") {
+                            self.err(Diagnostic::error(
+                                "T0082",
+                                "moving self and moving or reborrowing aliases are unsupported",
+                                init.span,
+                            ));
+                            continue;
+                        }
+                        if (moving || exclusive)
+                            && (self.reservations.contains(&owner)
+                                || self.loans.iter().any(|l| l.owner == owner && !l.exclusive))
+                        {
+                            self.err(Diagnostic::error(
+                                "T0081",
+                                "cannot move or exclusively borrow an already borrowed owner",
+                                init.span,
+                            ));
+                            continue;
+                        }
+                        if !moving {
+                            if *mutable || ty.is_some() {
+                                self.err(Diagnostic::error(
+                                    "T0082",
+                                    "write a scoped alias as `let r = &x;` or `let r = &mut x;`",
+                                    init.span,
+                                ));
+                            }
+                            if exclusive && !can_write {
+                                self.err(Diagnostic::error(
+                                    "T0081",
+                                    "exclusive borrowing requires a mutable owner",
+                                    init.span,
+                                ));
+                            }
+                            self.loans.push(Loan { owner, exclusive });
+                            self.scopes
+                                .last_mut()
+                                .unwrap()
+                                .insert(name.clone(), Local { id: owner, mutable: exclusive, alias: true });
+                            self.info.let_locals.insert(init.id, owner);
+                            continue;
+                        }
+                        self.info.explicit_moves = true;
+                    }
                     let id = self.declare(name, final_ty, *mutable);
                     self.info.let_locals.insert(init.id, id);
                 }
@@ -1401,6 +1698,8 @@ impl Checker {
             None => Ty::Unit,
         };
         self.scopes.pop();
+        self.loans.truncate(base);
+        self.unsafe_depth -= boundary;
         ty
     }
 
@@ -1476,6 +1775,13 @@ impl Checker {
                 if name == "Self" {
                     return self.self_ty;
                 }
+                // `String.new()`, `Vec.new()`: built-in types with associated functions.
+                if name == "String" {
+                    return Some(Ty::String);
+                }
+                if name == "Vec" {
+                    return Some(Ty::Vec(VEC_TEMPLATE));
+                }
                 self.types.get(&qualified(&self.module, name)).copied()
             }
             ExprKind::Field { base, name, name_span } => {
@@ -1497,7 +1803,22 @@ impl Checker {
         }
     }
 
-    /// The root local of a place expression (`x`, `x.a.b`), if any.
+    /// Reserve the receiver against conflicting argument writes while permitting reads.
+    fn reserve_receiver(&mut self, e: &Expr) {
+        self.check_write_loan(e);
+        if let Some(id) = self.place_root(e).and_then(|(n, _)| self.lookup(n)).map(|l| l.id) {
+            self.reservations.push(id);
+        }
+    }
+    fn check_write_loan(&mut self, e: &Expr) {
+        let Some((name, _)) = self.place_root(e) else { return };
+        if self.lookup(name).is_some_and(|l| {
+            self.reservations.contains(&l.id)
+                || !l.alias && l.mutable && self.loans.iter().any(|loan| loan.owner == l.id && !loan.exclusive)
+        }) {
+            self.err(Diagnostic::error("T0081", format!("cannot modify `{name}` during a conflicting borrow"), e.span));
+        }
+    }
     fn place_root<'e>(&self, e: &'e Expr) -> Option<(&'e str, bool)> {
         match &e.kind {
             ExprKind::Ident(n) => self.lookup(n).map(|l| (n.as_str(), l.mutable)),
@@ -1537,22 +1858,39 @@ impl Checker {
             }
             ExprKind::Str(parts) => {
                 if parts.iter().any(|p| matches!(p, StrPart::Expr(_))) {
+                    if expected != Some(Ty::String) {
+                        self.err(Diagnostic::error(
+                            "T0031",
+                            "stored interpolation needs an explicit String type",
+                            e.span,
+                        ));
+                    }
                     for p in parts {
                         if let StrPart::Expr(x) = p {
-                            self.expr(x, None);
+                            let t = self.expr(x, None);
+                            if !t.displayable() {
+                                self.err(Diagnostic::error(
+                                    "T0021",
+                                    format!("cannot display a value of type `{t}`"),
+                                    x.span,
+                                ));
+                            }
                         }
                     }
-                    self.err(
-                        Diagnostic::error("T0031", "interpolated strings can only be passed directly to `say`", e.span)
-                            .note("string formatting into values arrives with the `String` type"),
-                    );
-                    return Ty::Error;
+                    return Ty::String;
                 }
                 Ty::Str
             }
             ExprKind::Ident(name) => match self.lookup(name) {
                 Some(l) => {
                     let id = l.id;
+                    if !l.alias && self.loans.iter().any(|loan| loan.owner == id && loan.exclusive) {
+                        self.err(Diagnostic::error(
+                            "T0081",
+                            format!("cannot access `{name}` during an exclusive borrow"),
+                            e.span,
+                        ));
+                    }
                     self.info.ident_locals.insert(e.id, id);
                     self.info.local_types[id.0 as usize]
                 }
@@ -1605,6 +1943,14 @@ impl Checker {
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, expected, e.span),
             ExprKind::Assign { op, target, value } => {
                 let tt = self.expr(target, None);
+                self.check_write_loan(target);
+                if self.through_slice(target) {
+                    self.err(
+                        Diagnostic::error("T0030", "cannot assign through a `Slice`", target.span)
+                            .label("slices are read-only views")
+                            .help("Modify the `Vec` the slice was taken from."),
+                    );
+                }
                 match self.place_root(target) {
                     None => {
                         if tt != Ty::Error {
@@ -1649,7 +1995,10 @@ impl Checker {
                 self.call(e, None, callee, *callee_span, args, e.span, expected)
             }
             ExprKind::MethodCall { receiver, method, method_span, args } => {
-                self.method_call(e, receiver, method, *method_span, args, expected)
+                let depth = self.reservations.len();
+                let result = self.method_call(e, receiver, method, *method_span, args, expected);
+                self.reservations.truncate(depth);
+                result
             }
             ExprKind::Field { base, name, name_span } => {
                 if let Some(ty) = self.type_path(base) {
@@ -1969,7 +2318,18 @@ impl Checker {
                             .label(format!("this is `{it}`")),
                     );
                 }
+                if let Some(elem) = self.info.elem(bt) {
+                    return elem;
+                }
                 let Some((elem, len)) = self.info.array(bt) else {
+                    if bt == Ty::String {
+                        self.err(
+                            Diagnostic::error("T0066", "cannot index into a `String`", e.span)
+                                .label("strings are UTF-8 bytes, not characters")
+                                .help("Take a part with `s.slice(start, end)`."),
+                        );
+                        return Ty::Error;
+                    }
                     if bt != Ty::Error {
                         self.err(
                             Diagnostic::error("T0066", format!("cannot index into a value of type `{bt}`"), e.span)
@@ -2016,8 +2376,8 @@ impl Checker {
                     }
                     ForIter::Array(x) => {
                         let t = self.expr(x, None);
-                        match self.info.array(t) {
-                            Some((elem, _)) => elem,
+                        match self.info.array(t).map(|a| a.0).or_else(|| self.info.elem(t)) {
+                            Some(elem) => elem,
                             None => {
                                 if t != Ty::Error {
                                     self.err(
@@ -2088,7 +2448,7 @@ impl Checker {
         let ok = if op.is_arithmetic() {
             (operand.is_int() || operand.is_float() && op != BinOp::Rem) && rt.fits(operand)
         } else if matches!(op, BinOp::Eq | BinOp::Ne) {
-            self.comparable(operand) && rt.fits(operand)
+            self.equatable(operand) && rt.fits(operand)
         } else {
             (operand.is_numeric() || operand == Ty::Char) && rt.fits(operand)
         };
@@ -2128,6 +2488,12 @@ impl Checker {
         }
     }
 
+    /// Can `==` compare values of `ty`? Strings compare by content at the top
+    /// level; aggregates must be made of plain scalars.
+    fn equatable(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Str | Ty::String) || self.comparable(ty)
+    }
+
     fn method_call(
         &mut self,
         e: &Expr,
@@ -2142,6 +2508,9 @@ impl Checker {
             if ty == Ty::Error {
                 self.skip_args(args);
                 return Ty::Error;
+            }
+            if ty == Ty::String || ty == Ty::Vec(VEC_TEMPLATE) {
+                return self.builtin_assoc(e, ty, method, method_span, args, expected);
             }
             if let Ty::Enum(id) = ty {
                 if let Some(index) = self.variant_index(id, method) {
@@ -2237,6 +2606,9 @@ impl Checker {
             self.skip_args(args);
             return Ty::Error;
         }
+        if matches!(rt, Ty::String | Ty::Vec(_) | Ty::Slice(_)) {
+            return self.builtin_method(e, receiver, rt, method, method_span, args);
+        }
         if let Some((_, len)) = self.info.array(rt) {
             if method == "len" {
                 self.check_args(args, &[], "`len`", e.span);
@@ -2279,6 +2651,10 @@ impl Checker {
             return Ty::Error;
         };
         if recv == Receiver::RefMut {
+            self.reserve_receiver(receiver);
+            if self.through_slice(receiver) {
+                self.err(Diagnostic::error("T0030", "cannot call a mutable method through a Slice", receiver.span));
+            }
             match self.place_root(receiver) {
                 None => self.err(
                     Diagnostic::error(
@@ -2347,6 +2723,10 @@ impl Checker {
             return Ty::Error;
         };
         if recv == Receiver::RefMut {
+            self.reserve_receiver(receiver);
+            if self.through_slice(receiver) {
+                self.err(Diagnostic::error("T0030", "cannot call a mutable method through a Slice", receiver.span));
+            }
             match self.place_root(receiver) {
                 None => self.err(Diagnostic::error(
                     "T0063",
@@ -2422,8 +2802,13 @@ impl Checker {
         for (name, recv, params, ret) in &def.methods {
             let Some(decl) = def.defaults.get(name) else { continue };
             let fkey = format!("{key}.{name}");
-            let sig =
-                FnSig { public: true, receiver: Some((*recv, def.self_param)), params: params.clone(), ret: *ret };
+            let sig = FnSig {
+                unsafe_fn: false,
+                public: true,
+                receiver: Some((*recv, def.self_param)),
+                params: params.clone(),
+                ret: *ret,
+            };
             self.info.fns.insert(fkey.clone(), sig);
             self.self_ty = Some(def.self_param);
             let before = self.diags.len();
@@ -2461,6 +2846,167 @@ impl Checker {
                 let symbol = format!("train_{}__{}__d{}", x.module, x.decl.name, self.instance_count);
                 self.info.instances.push(Instance { key: x.key, symbol, decl: x.decl });
             }
+        }
+    }
+
+    fn builtin_assoc(
+        &mut self,
+        e: &Expr,
+        ty: Ty,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+        expected: Option<Ty>,
+    ) -> Ty {
+        let (op, result) = match (ty, method) {
+            (Ty::String, "new") => {
+                self.check_args(args, &[], "`String.new`", e.span);
+                (BuiltinOp::StringNew, Ty::String)
+            }
+            (Ty::String, "from") => {
+                self.check_args(args, &[Ty::Str], "`String.from`", e.span);
+                (BuiltinOp::StringFrom, Ty::String)
+            }
+            (_, "new") => {
+                self.check_args(args, &[], "`Vec.new`", e.span);
+                match expected.filter(|t| matches!(t, Ty::Vec(_))) {
+                    Some(t) => (BuiltinOp::VecNew, t),
+                    None => {
+                        self.err(
+                            Diagnostic::error("T0070", "cannot infer the element type of `Vec.new()`", e.span)
+                                .help("Annotate the variable, for example `let v: Vec<i32> = Vec.new();`."),
+                        );
+                        return Ty::Error;
+                    }
+                }
+            }
+            (_, "from") => {
+                if args.len() != 1 {
+                    self.check_args(args, &[Ty::Error], "`Vec.from`", e.span);
+                    return Ty::Error;
+                }
+                // `let v: Vec<u8> = Vec.from([1, 2])` types the literal elements.
+                let want = match (expected.and_then(|t| self.info.elem(t)), &args[0].kind) {
+                    (Some(el), ExprKind::ArrayLit(xs)) => Some(self.array_ty(el, xs.len() as u128, args[0].span)),
+                    _ => None,
+                };
+                let at = self.expr(&args[0], want);
+                let Some((elem, _)) = self.info.array(at) else {
+                    if at != Ty::Error {
+                        self.err(Diagnostic::error(
+                            "T0021",
+                            format!("`Vec.from` takes an array, found `{at}`"),
+                            args[0].span,
+                        ));
+                    }
+                    return Ty::Error;
+                };
+                (BuiltinOp::VecFrom, self.vec_of(elem))
+            }
+            _ => {
+                let shown = if ty == Ty::String { "String" } else { "Vec" };
+                self.err(
+                    Diagnostic::error("T0039", format!("`{shown}` has no function `{method}`"), method_span)
+                        .label("not found"),
+                );
+                self.skip_args(args);
+                return Ty::Error;
+            }
+        };
+        self.info.resolved.insert(e.id, Resolved::Builtin(op));
+        result
+    }
+
+    fn builtin_method(
+        &mut self,
+        e: &Expr,
+        receiver: &Expr,
+        rt: Ty,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+    ) -> Ty {
+        let elem = self.info.elem(rt).unwrap_or(Ty::Error);
+        let (op, params, result): (BuiltinOp, Vec<Ty>, Ty) = match (rt, method) {
+            (Ty::String, "len") => (BuiltinOp::StringLen, vec![], Ty::U64),
+            (Ty::String, "push") => (BuiltinOp::StringPush, vec![Ty::Char], Ty::Unit),
+            (Ty::String, "slice") => (BuiltinOp::StringSlice, vec![Ty::U64, Ty::U64], Ty::String),
+            (Ty::String, "push_str") => {
+                self.require_mut_receiver(e, receiver, method);
+                if args.len() != 1 {
+                    self.check_args(args, &[Ty::Str], "method `push_str`", e.span);
+                } else {
+                    let t = self.expr(&args[0], None);
+                    if !matches!(t, Ty::Str | Ty::String | Ty::Error | Ty::Never) {
+                        self.err(Diagnostic::error(
+                            "T0021",
+                            format!("`push_str` takes a `str` or `String`, found `{t}`"),
+                            args[0].span,
+                        ));
+                    }
+                }
+                self.info.resolved.insert(e.id, Resolved::Builtin(BuiltinOp::StringPushStr));
+                return Ty::Unit;
+            }
+            (Ty::Vec(_), "len") => (BuiltinOp::VecLen, vec![], Ty::U64),
+            (Ty::Vec(_), "push") => (BuiltinOp::VecPush, vec![elem], Ty::Unit),
+            (Ty::Vec(_), "pop") => (BuiltinOp::VecPop, vec![], elem),
+            (Ty::Vec(_), "slice") => {
+                let s = self.slice_of(elem);
+                (BuiltinOp::VecSlice, vec![Ty::U64, Ty::U64], s)
+            }
+            (Ty::Slice(_), "len") => (BuiltinOp::SliceLen, vec![], Ty::U64),
+            _ => {
+                self.err(
+                    Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span)
+                        .label("not found"),
+                );
+                self.skip_args(args);
+                return Ty::Error;
+            }
+        };
+        if op.mutates() {
+            self.require_mut_receiver(e, receiver, method);
+        }
+        self.check_args(args, &params, &format!("method `{method}`"), e.span);
+        self.info.resolved.insert(e.id, Resolved::Builtin(op));
+        result
+    }
+
+    /// A modifying built-in method needs a mutable place, not reached through a slice.
+    fn require_mut_receiver(&mut self, e: &Expr, receiver: &Expr, method: &str) {
+        self.reserve_receiver(receiver);
+        if self.through_slice(receiver) {
+            self.err(
+                Diagnostic::error("T0030", "cannot modify a value through a `Slice`", receiver.span)
+                    .label("slices are read-only views"),
+            );
+            return;
+        }
+        match self.place_root(receiver) {
+            None => self.err(
+                Diagnostic::error(
+                    "T0063",
+                    format!("`{method}` modifies its receiver and needs a variable"),
+                    receiver.span,
+                )
+                .label("this is a temporary value")
+                .help("Store the value in a `let mut` variable first."),
+            ),
+            Some((root, false)) => self.err(
+                Diagnostic::error("T0022", format!("cannot call `{method}` on immutable `{root}`"), e.span)
+                    .help(format!("Declare it as mutable: `let mut {root}`.")),
+            ),
+            Some(_) => {}
+        }
+    }
+
+    /// Does the place expression `e` index into a `Slice`?
+    fn through_slice(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Index { base, .. } => matches!(self.info.ty(base), Ty::Slice(_)) || self.through_slice(base),
+            ExprKind::Field { base, .. } => self.through_slice(base),
+            _ => false,
         }
     }
 
@@ -2536,7 +3082,15 @@ impl Checker {
             Some((m, _)) => qualified(m, callee),
             None => qualified(&self.module, callee),
         };
+        if matches!(self.info.native.get(&target), Some(Native::Worker)) {
+            self.err(Diagnostic::error("T0086", "an async function requires await or a track group", callee_span));
+        }
         let Some(sig) = self.info.fns.get(&target).cloned() else {
+            if callee.starts_with('@') {
+                self.err(Diagnostic::error("T0086", "unknown async worker or signal in this module", callee_span));
+                self.skip_args(args);
+                return Ty::Error;
+            }
             let shown = module.map_or(callee.to_string(), |(m, _)| format!("{m}.{callee}"));
             let mut d =
                 Diagnostic::error("T0020", format!("cannot find function `{shown}`"), callee_span).label("not found");
@@ -2556,6 +3110,13 @@ impl Checker {
                 );
             }
         }
+        if sig.unsafe_fn && self.unsafe_depth == 0 {
+            self.err(Diagnostic::error(
+                "T0083",
+                format!("call to unsafe function `{callee}` requires an unsafe block with a reason"),
+                callee_span,
+            ));
+        }
         if let Some(g) = self.generics.get(&target).cloned() {
             let init = vec![None; g.params.len()];
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
@@ -2571,6 +3132,7 @@ impl Checker {
         match ty {
             Ty::Param(_) => true,
             Ty::Array(i) => self.contains_param(self.info.arrays[i as usize].0),
+            Ty::Vec(_) | Ty::Slice(_) => self.info.elem(ty).is_some_and(|e| self.contains_param(e)),
             _ => self.instance_of(ty).is_some_and(|(_, args)| args.iter().any(|&a| self.contains_param(a))),
         }
     }
@@ -2889,6 +3451,11 @@ impl Checker {
                 let elem = self.subst(elem, params, map, span)?;
                 Some(self.array_ty(elem, u128::from(len), span))
             }
+            Ty::Vec(_) | Ty::Slice(_) if self.contains_param(ty) => {
+                let elem = self.info.elem(ty).unwrap();
+                let elem = self.subst(elem, params, map, span)?;
+                Some(if matches!(ty, Ty::Vec(_)) { self.vec_of(elem) } else { self.slice_of(elem) })
+            }
             _ => match self.instance_of(ty) {
                 Some((template, args)) if args.iter().any(|&a| self.contains_param(a)) => {
                     let mut new = Vec::new();
@@ -2922,6 +3489,9 @@ impl Checker {
         }
         if let (Some((pe, pl)), Some((ae, al))) = (self.info.array(param), self.info.array(arg)) {
             return pl == al && self.unify(pe, ae, params, map);
+        }
+        if let (Some(pe), Some(ae)) = (self.info.elem(param), self.info.elem(arg)) {
+            return matches!(param, Ty::Vec(_)) == matches!(arg, Ty::Vec(_)) && self.unify(pe, ae, params, map);
         }
         match (self.instance_of(param), self.instance_of(arg)) {
             (Some((pt, pa)), Some((at, aa))) if pt == at => {
@@ -3019,7 +3589,9 @@ impl Checker {
             let params =
                 sig.params.iter().map(|&p| self.subst(p, &g.params, &map, span).unwrap_or(Ty::Error)).collect();
             let receiver = sig.receiver.map(|(r, t)| (r, self.subst(t, &g.params, &map, span).unwrap_or(Ty::Error)));
-            self.info.fns.insert(key.clone(), FnSig { public: sig.public, receiver, params, ret });
+            self.info
+                .fns
+                .insert(key.clone(), FnSig { unsafe_fn: sig.unsafe_fn, public: sig.public, receiver, params, ret });
             self.instance_count += 1;
             let symbol = format!("train_{}__{}__g{}", g.module, g.decl.name, self.instance_count);
             self.pending.push(Pending { generic: target.to_string(), key: key.clone(), symbol, args: tys });
@@ -3206,3 +3778,24 @@ impl Checker {
 
 #[cfg(test)]
 mod tests;
+
+fn prelude(file: train_diagnostics::FileId) -> Module {
+    let span = Span::new(file, 0, 0);
+    let ty = |name: &str| TypeExpr { module: None, name: name.into(), array: None, args: vec![], span };
+    let variant = |name: &str, fields| VariantDecl { name: name.into(), fields, span };
+    let item = |name: &str, generics, variants| {
+        Item::Enum(EnumDecl { public: true, name: name.into(), name_span: span, generics, variants, span })
+    };
+    Module {
+        name: "@prelude".into(),
+        file,
+        items: vec![
+            item(
+                "Result",
+                vec![("T".into(), span), ("E".into(), span)],
+                vec![variant("Ok", vec![ty("T")]), variant("Err", vec![ty("E")])],
+            ),
+            item("Option", vec![("T".into(), span)], vec![variant("Some", vec![ty("T")]), variant("None", vec![])]),
+        ],
+    }
+}

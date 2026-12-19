@@ -40,8 +40,9 @@ program and mangles symbols as `train_<module>__<function>`.
   (`_write` on Windows) and `exit` from the C runtime. On Windows it links
   against the static CRT, so executables need no DLLs beyond the OS.
 
-## Planned stages (not yet built)
+## Ownership and storage
 
-**TIR** (Train IR, designed in [TIR.md](TIR.md): a typed CFG with
-explicit moves and drops) → ownership and borrow checking on TIR → optimisation →
-backends (Cranelift now, LLVM evaluated later). See [DECISIONS.md](../DECISIONS.md).
+The checker resolves lexical aliases and unsafe call boundaries. The
+[typed CFG](TIR.md) checks explicit moves before emission and computes
+live collection roots for the native runtime. The [audit](MEMORY_SAFETY_AUDIT.md)
+describes validation and remaining limits.

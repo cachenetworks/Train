@@ -16,6 +16,7 @@ pub struct Manifest {
     pub edition: Option<String>,
     pub license: Option<String>,
     pub dependencies: BTreeMap<String, String>,
+    pub native: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -154,6 +155,13 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
                 Some(dep) => {
                     m.dependencies.insert(dep.to_string(), v);
                 }
+                None if k.starts_with("native.") => {
+                    let alias = &k[7..];
+                    if alias.contains('.') || v.is_empty() {
+                        return Err(format!("invalid native input `{k}`: expected a nonempty file path"));
+                    }
+                    m.native.insert(alias.to_string(), v);
+                }
                 None => return Err(format!("unknown manifest key `{k}`")),
             },
         }
@@ -204,5 +212,14 @@ mod tests {
         assert!(parse("freight { name: \"a\", version: \"1\", bogus: \"x\" }").is_err());
         assert!(parse("freight { name: \"a\", name: \"b\", version: \"1\" }").is_err());
         assert!(parse("freight { name: \"a\" ").is_err());
+        assert!(parse("freight { name: \"a\", version: \"1\", native { x: \"\" } }").is_err());
+        assert!(parse("freight { name: \"a\", version: \"1\", native { x { y: \"a.lib\" } } }").is_err());
+    }
+
+    #[test]
+    fn parses_native_inputs_in_alias_order() {
+        let m =
+            parse("freight { name: \"a\", version: \"1\", native { b: \"lib/b.lib\", a: \"lib/a.lib\" } }").unwrap();
+        assert_eq!(m.native.values().map(String::as_str).collect::<Vec<_>>(), ["lib/a.lib", "lib/b.lib"]);
     }
 }

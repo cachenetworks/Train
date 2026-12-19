@@ -6,6 +6,26 @@ minor versions may contain breaking changes.
 ## [Unreleased]
 
 ### Added
+
+- Local snapshot-capturing expression closures and custom `iter(value)` loops.
+- Prelude `Option<T>` and `Result<T, E>` and checked `?` propagation.
+- Structured native `track` groups, scalar async workers and immediate `await`.
+- Typed FIFO signals and reason-bearing scalar C imports.
+- Signed and unsigned 8/16-bit C ABI support, repeatable `trainc --link` and
+  `manifest.freight` native object/archive inputs for project and ticket builds.
+- Independent concurrency review and simultaneous-worker panic regressions.
+  Immediate panic termination avoids racing process-exit handlers.
+- Thread-local collection allocation tracking, advanced-language regression
+  fixtures and a native concurrency sanitizer stress test.
+- Explicit `move` bindings, lexical `&` and `&mut` aliases and diagnostics
+  T0080 through T0083.
+- Reason-bearing unsafe blocks and top-level unsafe functions.
+- TIR liveness and collection cleanup on scope exits, jumps and returns.
+- Ownership regression cases and a sanitizer harness for the C runtime.
+
+- `String`, `Vec<T>` and read-only `Slice<T>`, including checked slicing.
+- Collection lowering through TIR and native runtime linking.
+- Windows x64 CodeView/PDB, Mach-O DWARF and primitive scalar debug records.
 - `fuzz/` cargo-fuzz harness with `lex`, `parse` and `check` targets and a
   small seed corpus. Not yet run on CI or locally (needs nightly Rust).
 - Property-based tests (proptest) for the lexer, the parser and end-to-end

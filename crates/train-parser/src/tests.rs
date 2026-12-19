@@ -301,3 +301,25 @@ fn traits_impls_and_bounds() {
     assert_eq!(f.bounds[1].trait_module.as_ref().unwrap().0, "m");
     assert_eq!(codes("struct S<T: Show> { a: T }"), vec!["T0013"]);
 }
+
+#[test]
+fn advanced_syntax_rejects_bad_closure_arity() {
+    let parsed = parse_source(FileId(0), "depart { let f = |x: i64| x; f(); }");
+    assert_eq!(parsed.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["T0084"]);
+}
+
+#[test]
+fn closure_names_cannot_be_used_as_values_or_shadowed_by_generated_bindings() {
+    for source in [
+        "depart { let f = || 1; let x = f; }",
+        "depart { let f = || 1; for f in 0..2 {} }",
+        "depart { let f = || 1; match 1 { f => 2 } }",
+        "depart { let f = || 1; track { let f = work(1); } }",
+        "depart { let f = || 1; let f = || 2; }",
+        "depart { let f = 9; let f = || 1; let x = move f; }",
+        "depart { let f = 9; let f = || 1; let x = &f; }",
+        "depart { let mut f = 9; let f = || 1; let x = &mut f; }",
+    ] {
+        assert!(codes(source).contains(&"T0084"), "{source}");
+    }
+}

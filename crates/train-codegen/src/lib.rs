@@ -3,7 +3,7 @@
 //! Lowers a type-checked program to a relocatable object file containing a
 //! C-ABI `main`. The few runtime services Train needs (printing integers and
 //! strings, panicking) are generated here as Cranelift IR on top of the C
-//! library's `write`/`_write` and `exit`, so no separate runtime library has
+//! library's `write`/`_write` and `_Exit`, so no separate runtime library has
 //! to be compiled or shipped.
 //!
 //! Runtime semantics implemented here (see docs/SPECIFICATION.md):
@@ -92,6 +92,13 @@ struct DebugState {
     /// Spans by `SourceLoc` value minus one.
     locs: Vec<train_diagnostics::Span>,
     funcs: Vec<DebugFn>,
+    locals: HashMap<FuncId, Vec<DebugLocal>>,
+}
+struct DebugLocal {
+    name: String,
+    ty: Ty,
+    parameter: bool,
+    ranges: Vec<(u32, u32, u16)>,
 }
 
 /// One compiled function for DWARF: id, name, code size, and rows of
@@ -143,15 +150,39 @@ pub fn compile_object(
         .map_err(|e| e.to_string())?;
     let module = ObjectModule::new(builder);
     let debug = opts.debug_info.then(DebugState::default);
-    let mut g = Gen { module, info, strings: HashMap::new(), rt: None, fns: HashMap::new(), windows, locate, debug };
+    let mut g = Gen {
+        module,
+        info,
+        strings: HashMap::new(),
+        rt: None,
+        fns: HashMap::new(),
+        worker_thunks: HashMap::new(),
+        windows,
+        locate,
+        debug,
+    };
     g.declare_runtime()?;
-    if opts.backend == Backend::Tir {
+    if !info.native.is_empty()
+        || info.ownership_syntax
+        || opts.debug_info
+        || opts.backend == Backend::Tir
+        || info.expr_types.iter().flatten().any(|&t| matches!(t, Ty::String | Ty::Vec(_) | Ty::Slice(_)))
+        || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_)))
+    {
         let tir = train_tir::build_program(modules, info, locate);
         train_tir::validate(&tir, info)?;
+        for (key, kind) in &info.native {
+            if let train_types::Native::Import(symbol) = kind {
+                let sig = g.foreign_sig(key);
+                let id = g.module.declare_function(symbol, Linkage::Import, &sig).map_err(|e| e.to_string())?;
+                g.fns.insert(key.clone(), id);
+            }
+        }
         for body in tir.bodies.iter().filter(|b| !b.is_main) {
             g.declare_user_fn(&body.key, &body.symbol)?;
         }
         g.define_runtime()?;
+        g.define_worker_thunks()?;
         for body in &tir.bodies {
             g.define_tir_body(body)?;
         }
@@ -186,6 +217,9 @@ pub fn compile_object(
 }
 
 fn target_isa(opt: OptLevel, target: Option<&str>) -> Result<OwnedTargetIsa, String> {
+    if target.is_none() && cfg!(all(windows, target_arch = "aarch64")) {
+        return Err("unsupported host: ARM64 Windows COFF relocations are unavailable".into());
+    }
     let mut flags = settings::builder();
     let level = match opt {
         OptLevel::Debug => "none",
@@ -218,7 +252,7 @@ fn scalar_ty(ty: Ty) -> Option<Type> {
         Ty::I8 | Ty::U8 | Ty::Bool => Some(types::I8),
         Ty::I16 | Ty::U16 => Some(types::I16),
         Ty::I32 | Ty::U32 | Ty::Char => Some(types::I32),
-        Ty::I64 | Ty::U64 | Ty::Str => Some(types::I64),
+        Ty::I64 | Ty::U64 | Ty::Str | Ty::String | Ty::Vec(_) | Ty::Slice(_) => Some(types::I64),
         Ty::F32 => Some(types::F32),
         Ty::F64 => Some(types::F64),
         _ => None,
@@ -262,6 +296,7 @@ fn field_range(info: &TypeInfo, struct_id: u32, index: u32) -> (usize, usize) {
 /// `dynamic` further leaves computed at run time (array indexing). A dynamic
 /// part only occurs for locals kept in memory.
 struct Place {
+    heap: Option<(Value, Ty)>,
     local: LocalId,
     offset: usize,
     dynamic: Option<Value>,
@@ -290,6 +325,7 @@ struct Gen<'a> {
     strings: HashMap<String, DataId>,
     rt: Option<Runtime>,
     fns: HashMap<String, FuncId>,
+    worker_thunks: HashMap<String, FuncId>,
     windows: bool,
     locate: LocateFn<'a>,
     debug: Option<DebugState>,
@@ -304,6 +340,26 @@ impl Gen<'_> {
         let mut s = Signature::new(self.call_conv());
         s.params.extend(params.iter().map(|&t| AbiParam::new(t)));
         s.returns.extend(rets.iter().map(|&t| AbiParam::new(t)));
+        s
+    }
+
+    /// C integer arguments narrower than 32 bits carry their signedness in
+    /// the ABI signature. Train's internal scalar convention is unchanged.
+    fn foreign_sig(&self, key: &str) -> Signature {
+        let sig = &self.info.fns[key];
+        let param = |ty| {
+            let abi = AbiParam::new(scalar_ty(ty).expect("checked foreign scalar"));
+            match ty {
+                Ty::I8 | Ty::I16 => abi.sext(),
+                Ty::U8 | Ty::U16 => abi.uext(),
+                _ => abi,
+            }
+        };
+        let mut s = Signature::new(self.call_conv());
+        s.params.extend(sig.params.iter().copied().map(param));
+        if sig.ret != Ty::Unit {
+            s.returns.push(param(sig.ret));
+        }
         s
     }
 
@@ -335,7 +391,7 @@ impl Gen<'_> {
         let m = &mut self.module;
         let e = |e: cranelift_module::ModuleError| e.to_string();
         let write = m.declare_function(write_name, Linkage::Import, &write_sig).map_err(e)?;
-        let exit = m.declare_function("exit", Linkage::Import, &exit_sig).map_err(e)?;
+        let exit = m.declare_function("_Exit", Linkage::Import, &exit_sig).map_err(e)?;
         let s_u64 = self.sig(&[types::I64], &[]);
         let s_ptr = self.sig(&[ptr], &[]);
         let m = &mut self.module;
@@ -409,6 +465,20 @@ impl Gen<'_> {
                 .filter(|(_, l)| !l.is_default())
                 .map(|(o, l)| (o, l.bits()))
                 .collect();
+            if let Some(locals) = d.locals.get_mut(&id) {
+                for (i, var) in locals.iter_mut().enumerate() {
+                    let key = cranelift_codegen::ir::ValueLabel::from_u32(i as u32);
+                    if let Some(ranges) = code.value_labels_ranges.get(&key) {
+                        for r in ranges {
+                            let cranelift_codegen::LabelValueLoc::Reg(reg) = r.loc else { continue };
+                            let Ok(num) = self.module.isa().map_regalloc_reg_to_dwarf(reg) else { continue };
+                            if r.start < r.end {
+                                var.ranges.push((r.start, r.end, num));
+                            }
+                        }
+                    }
+                }
+            }
             d.funcs.push((id, name.to_string(), size, rows));
         }
         self.module.clear_context(ctx);
@@ -511,8 +581,6 @@ impl Gen<'_> {
 
         // __train_print_str(s) and the shared body for __train_panic(s).
         for (id, fd, is_panic) in [(self.rt().print_str, 1, false), (self.rt().panic, 2, true)] {
-            let prefix = self.string("train: panic: ")?;
-            let newline = self.string("\n")?;
             ctx.func.signature = self.sig(&[types::I64], &[]);
             {
                 let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
@@ -525,16 +593,8 @@ impl Gen<'_> {
                     let ptr = b.ins().iadd_imm_s(s, 8);
                     g.emit_write(b, fd, ptr, len);
                 };
-                if is_panic {
-                    let gv = self.module.declare_data_in_func(prefix, b.func);
-                    let p = b.ins().symbol_value(types::I64, gv);
-                    emit(self, &mut b, p);
-                }
                 emit(self, &mut b, s);
                 if is_panic {
-                    let gv = self.module.declare_data_in_func(newline, b.func);
-                    let p = b.ins().symbol_value(types::I64, gv);
-                    emit(self, &mut b, p);
                     let exit = self.module.declare_func_in_func(self.rt().exit, b.func);
                     let code = b.ins().iconst(types::I32, 101);
                     b.ins().call(exit, &[code]);
@@ -830,6 +890,10 @@ impl FnGen<'_, '_> {
     }
 
     fn read_place(&mut self, b: &mut FunctionBuilder, p: &Place) -> Vals {
+        if let Some((addr, t)) = p.heap {
+            let ptr = Self::heap_addr(b, addr, p);
+            return Self::load_cells(b, ptr, &self.leaves(t)[p.offset..p.offset + p.count]);
+        }
         let tys = self.leaves(self.local_ty(p.local))[p.offset..p.offset + p.count].to_vec();
         if self.in_memory(p.local) {
             // The dynamic part only selects among equal-typed array elements,
@@ -843,12 +907,30 @@ impl FnGen<'_, '_> {
         }
     }
 
+    fn heap_addr(b: &mut FunctionBuilder, addr: Value, p: &Place) -> Value {
+        let ptr = b.ins().iadd_imm_s(addr, p.offset as i64 * 8);
+        if let Some(d) = p.dynamic {
+            let shift = b.ins().imul_imm_s(d, 8);
+            b.ins().iadd(ptr, shift)
+        } else {
+            ptr
+        }
+    }
     fn write_place(&mut self, b: &mut FunctionBuilder, p: &Place, vals: &[Value]) {
+        if let Some((addr, _)) = p.heap {
+            let ptr = Self::heap_addr(b, addr, p);
+            Self::store_cells(b, ptr, vals);
+            return;
+        }
         if self.in_memory(p.local) {
             let slot = self.slot(b, p.local);
             let addr = Self::cell_addr(b, slot, p.offset, p.dynamic);
             Self::store_cells(b, addr, vals);
         } else {
+            if self.g.debug.is_some() && vals.len() == 1 && p.offset == 0 && scalar_ty(self.local_ty(p.local)).is_some()
+            {
+                b.set_val_label(vals[0], cranelift_codegen::ir::ValueLabel::from_u32(p.local.0));
+            }
             let vars = self.vars(b, p.local);
             for (v, &x) in vars[p.offset..].iter().zip(vals) {
                 b.def_var(*v, x);
@@ -857,7 +939,7 @@ impl FnGen<'_, '_> {
     }
 
     fn whole(&self, local: LocalId) -> Place {
-        Place { local, offset: 0, dynamic: None, count: self.leaves(self.local_ty(local)).len() }
+        Place { heap: None, local, offset: 0, dynamic: None, count: self.leaves(self.local_ty(local)).len() }
     }
 
     fn read_local(&mut self, b: &mut FunctionBuilder, local: LocalId) -> Vals {
@@ -866,7 +948,7 @@ impl FnGen<'_, '_> {
     }
 
     fn write_local(&mut self, b: &mut FunctionBuilder, local: LocalId, offset: usize, vals: &[Value]) {
-        let p = Place { local, offset, dynamic: None, count: vals.len() };
+        let p = Place { heap: None, local, offset, dynamic: None, count: vals.len() };
         self.write_place(b, &p, vals);
     }
 
@@ -942,7 +1024,9 @@ impl FnGen<'_, '_> {
     }
 
     fn panic(&mut self, b: &mut FunctionBuilder, msg: &str) -> R<()> {
-        let p = self.str_ptr(b, msg)?;
+        // A complete diagnostic in one write avoids mixing its pieces with
+        // another worker's panic before immediate process termination.
+        let p = self.str_ptr(b, &format!("train: panic: {msg}\n"))?;
         let f = self.func_ref(b, self.g.rt().panic);
         b.ins().call(f, &[p]);
         b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
@@ -1184,6 +1268,7 @@ impl FnGen<'_, '_> {
             }
             ExprKind::MethodCall { receiver, args, .. } => {
                 match self.info().resolved.get(&e.id).cloned().ok_or("internal error: unresolved method call")? {
+                    Resolved::Builtin(_) => return Err("collection operations require TIR".into()),
                     Resolved::Variant { enum_id, index } => {
                         let fields = self.info().enums[enum_id as usize].variants[index as usize].1.clone();
                         let payload = self.args(b, args, &fields)?;
@@ -1736,7 +1821,7 @@ impl FnGen<'_, '_> {
                 let p = self.func_ref(b, self.g.rt().print_str);
                 b.ins().call(p, &[s]);
             }
-            Ty::Str => {
+            Ty::Str | Ty::String => {
                 let p = self.func_ref(b, self.g.rt().print_str);
                 b.ins().call(p, &[v]);
             }

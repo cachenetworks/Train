@@ -1,0 +1,2 @@
+// error: T0080
+depart { let x = 1; while true { let y = move x; } }

@@ -1,0 +1,2 @@
+// panic: invalid UTF-8 boundary
+depart { let s = String.from("café"); say(s.slice(0, 4)); }

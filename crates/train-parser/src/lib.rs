@@ -4,6 +4,8 @@
 //! boundaries, so one typo does not hide the rest of a file's problems.
 
 use train_ast::*;
+mod advanced;
+use advanced::Closure;
 use train_diagnostics::{Diagnostic, FileId, Span};
 use train_lexer::{lex, Kw, Token, TokenKind as T};
 
@@ -43,6 +45,7 @@ pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
         no_type_args: false,
         bounds: Vec::new(),
         in_trait: false,
+        closures: vec![],
     };
     let program = p.program();
     diagnostics.append(&mut p.diags);
@@ -66,6 +69,7 @@ struct Parser<'a> {
     bounds: Vec<Bound>,
     /// Inside a `trait` body, where methods are signatures ending in `;`.
     in_trait: bool,
+    closures: Vec<Closure>,
 }
 
 /// Marker for "an error was already reported; unwind to a recovery point".
@@ -168,6 +172,13 @@ impl Parser<'_> {
     }
 
     fn unimplemented(&mut self, k: Kw, span: Span) {
+        if k == Kw::Unsafe {
+            self.diags.push(
+                Diagnostic::error("T0013", "unsafe blocks require a safety reason", span)
+                    .help(r#"Use `unsafe("reason") { ... }` to authorize an unsafe call."#),
+            );
+            return;
+        }
         let what = unimplemented_feature(k).unwrap_or("this feature");
         self.diags.push(
             Diagnostic::error("T0013", format!("{what} not implemented yet"), span)
@@ -249,12 +260,47 @@ impl Parser<'_> {
 
     fn item(&mut self) -> PResult<Option<Item>> {
         match self.peek().clone() {
+            T::Keyword(Kw::Async) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
+                self.bump();
+                let mut f = self.fn_decl(false)?;
+                f.kind = FunctionKind::Async;
+                Ok(Some(Item::Fn(f)))
+            }
+            T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1),T::Ident(n) if n=="extern") => {
+                self.bump();
+                self.bump();
+                if !matches!(self.peek(),T::Str(abi) if abi=="C") {
+                    return self.advanced_error(self.span(), "only the C ABI is supported");
+                }
+                self.bump();
+                if !self.at_kw(Kw::Fn) {
+                    self.error_expected("fn", "in a C import");
+                    return Err(Bail);
+                }
+                let mut f = self.parse_fn(false, true)?;
+                f.unsafe_fn = true;
+                f.kind = FunctionKind::Foreign;
+                Ok(Some(Item::Fn(f)))
+            }
+            T::Ident(n) if n == "signal" => self.signal(),
+            T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
+                self.bump();
+                let mut f = self.fn_decl(false)?;
+                f.unsafe_fn = true;
+                Ok(Some(Item::Fn(f)))
+            }
             T::Keyword(Kw::Fn) => Ok(Some(Item::Fn(self.fn_decl(false)?))),
             T::Keyword(Kw::Pub) => {
                 let pub_span = self.bump().span;
                 match self.peek() {
-                    T::Keyword(Kw::Fn) => {
+                    T::Keyword(Kw::Fn | Kw::Unsafe) => {
+                        let unsafe_fn = self.eat(&T::Keyword(Kw::Unsafe));
+                        if !self.at_kw(Kw::Fn) {
+                            self.error_expected("`fn`", "after `pub unsafe`");
+                            return Err(Bail);
+                        }
                         let mut f = self.fn_decl(true)?;
+                        f.unsafe_fn = unsafe_fn;
                         f.span = pub_span.to(f.span);
                         Ok(Some(Item::Fn(f)))
                     }
@@ -315,6 +361,9 @@ impl Parser<'_> {
     }
 
     fn fn_decl(&mut self, public: bool) -> PResult<FnDecl> {
+        self.parse_fn(public, false)
+    }
+    fn parse_fn(&mut self, public: bool, foreign: bool) -> PResult<FnDecl> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `fn`")?;
         let generics = self.generic_params()?;
@@ -338,14 +387,30 @@ impl Parser<'_> {
         }
         self.expect(&T::RParen, "to close the parameter list")?;
         let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
-        let body = if self.in_trait && self.at(&T::Semi) {
+        if foreign && !self.at(&T::Semi) {
+            return self.advanced_error(self.span(), "a C import ends with a semicolon");
+        }
+        let body = if (foreign || self.in_trait) && self.at(&T::Semi) {
             let span = self.bump().span;
-            Block { stmts: Vec::new(), tail: None, span }
+            Block { unsafe_reason: None, stmts: Vec::new(), tail: None, span }
         } else {
             self.block()?
         };
         let span = start.to(body.span);
-        Ok(FnDecl { public, name, name_span, generics, bounds, receiver, params, ret, body, span })
+        Ok(FnDecl {
+            kind: FunctionKind::Train,
+            unsafe_fn: false,
+            public,
+            name,
+            name_span,
+            generics,
+            bounds,
+            receiver,
+            params,
+            ret,
+            body,
+            span,
+        })
     }
 
     /// Optional `<T, U>` after a function or type name.
@@ -610,11 +675,13 @@ impl Parser<'_> {
             self.depth -= 1;
             return Err(Bail);
         }
+        let saved_closures = self.closures.len();
         let mut stmts = Vec::new();
         let mut tail = None;
         while !matches!(self.peek(), T::RBrace | T::Eof) {
             let before = self.pos;
             match self.stmt() {
+                Ok(StmtOrTail::Many(group)) => stmts.extend(group),
                 Ok(StmtOrTail::Stmt(s)) => stmts.push(s),
                 Ok(StmtOrTail::Tail(e)) => {
                     if self.at(&T::RBrace) {
@@ -631,8 +698,9 @@ impl Parser<'_> {
             }
         }
         self.depth -= 1;
+        self.closures.truncate(saved_closures);
         let end = self.expect(&T::RBrace, "to close the block")?;
-        Ok(Block { stmts, tail, span: start.to(end) })
+        Ok(Block { unsafe_reason: None, stmts, tail, span: start.to(end) })
     }
 
     fn recover_stmt(&mut self) {
@@ -666,15 +734,48 @@ impl Parser<'_> {
     }
 
     fn stmt(&mut self) -> PResult<StmtOrTail> {
+        if self.at_kw(Kw::Track) {
+            return self.track();
+        }
         if self.at_kw(Kw::Let) {
             let start = self.bump().span;
             let mutable = self.eat(&T::Keyword(Kw::Mut));
             let (name, name_span) = self.ident("after `let`")?;
             let ty = if self.eat(&T::Colon) { Some(self.type_expr()?) } else { None };
             self.expect(&T::Eq, "in a `let` binding")?;
-            let init = self.expr()?;
+            if self.closures.iter().any(|c| c.name == name) {
+                return self.advanced_error(name_span, "cannot shadow an active closure");
+            }
+            if self.at(&T::Pipe) || self.at(&T::OrOr) {
+                if mutable || ty.is_some() {
+                    return self.advanced_error(start, "closure bindings use let without a type or mut");
+                }
+                return self.closure(name, start);
+            }
+            let binding = if self.eat(&T::Amp) {
+                if self.eat(&T::Keyword(Kw::Mut)) {
+                    Binding::Exclusive
+                } else {
+                    Binding::Shared
+                }
+            } else if matches!(self.peek(),T::Ident(n) if n=="move") && matches!(self.peek_at(1), T::Ident(_)) {
+                self.bump();
+                Binding::Move
+            } else {
+                Binding::Value
+            };
+            let init = if binding == Binding::Value {
+                self.expr()?
+            } else {
+                let (source, span) = self.ident("as the source of a move or borrow")?;
+                if self.closures.iter().any(|c| c.name == source) {
+                    return self.advanced_error(span, "local closures cannot be moved or borrowed as values");
+                }
+                self.new_expr(ExprKind::Ident(source), span)
+            };
             self.expect(&T::Semi, "after the `let` binding")?;
             return Ok(StmtOrTail::Stmt(Stmt::Let {
+                binding,
                 name,
                 name_span,
                 mutable,
@@ -839,6 +940,11 @@ impl Parser<'_> {
                 e = self.new_expr(ExprKind::Index { base: Box::new(e), index: Box::new(index) }, span);
                 continue;
             }
+            if self.eat(&T::Question) {
+                let span = e.span.to(self.prev_span());
+                e = self.propagate(e, span);
+                continue;
+            }
             if !self.at(&T::Dot) {
                 break;
             }
@@ -929,6 +1035,14 @@ impl Parser<'_> {
         let tok = self.peek().clone();
         let span = self.span();
         match tok {
+            T::Keyword(Kw::Await) => self.await_job(),
+            T::Ident(ref n) if (n == "emit" || n == "listen") && matches!(self.peek_at(1), T::Ident(_)) => {
+                self.bump();
+                let (channel, _) = self.ident("as a signal name")?;
+                let args = self.args()?;
+                let s = span.to(self.prev_span());
+                Ok(self.internal_call(format!("@{n}_{channel}"), args, s))
+            }
             T::Int(v) => {
                 self.bump();
                 Ok(self.new_expr(ExprKind::Int(v), span))
@@ -955,7 +1069,12 @@ impl Parser<'_> {
                 if self.at(&T::LParen) {
                     let args = self.args()?;
                     let end = self.prev_span();
+                    if let Some(index) = self.closures.iter().rposition(|c| c.name == name) {
+                        return self.invoke(index, args, span.to(end));
+                    }
                     Ok(self.new_expr(ExprKind::Call { callee: name, callee_span: span, args }, span.to(end)))
+                } else if self.closures.iter().any(|c| c.name == name) {
+                    self.advanced_error(span, "a local closure must be called directly")
                 } else if self.struct_lit_ahead() {
                     self.struct_lit(None, name, span, span)
                 } else {
@@ -971,6 +1090,24 @@ impl Parser<'_> {
                 let end = self.expect(&T::RParen, "to close the parenthesis")?;
                 e.span = span.to(end);
                 Ok(e)
+            }
+            T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1), T::LParen) => {
+                self.bump();
+                self.bump();
+                let T::Str(reason) = self.peek().clone() else {
+                    self.error_expected("a string literal", "as the safety reason");
+                    return Err(Bail);
+                };
+                if reason.trim().is_empty() || reason.contains(['{', '}']) {
+                    self.error_expected("a nonempty literal", "as the safety reason");
+                    return Err(Bail);
+                }
+                self.bump();
+                self.expect(&T::RParen, "after the safety reason")?;
+                let mut b = self.block()?;
+                b.unsafe_reason = Some(reason);
+                let s = span.to(b.span);
+                Ok(self.new_expr(ExprKind::Block(b), s))
             }
             T::LBrace => {
                 let b = self.block()?;
@@ -1023,6 +1160,9 @@ impl Parser<'_> {
     fn for_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span;
         let (name, name_span) = self.ident("after `for`")?;
+        if self.closures.iter().any(|c| c.name == name) {
+            return self.advanced_error(name_span, "cannot shadow an active closure");
+        }
         let name = if name == "_" { None } else { Some(name) };
         self.expect(&T::Keyword(Kw::In), "after the loop variable")?;
         let first = self.cond_expr()?;
@@ -1035,6 +1175,16 @@ impl Parser<'_> {
         };
         let body = self.block()?;
         let s = start.to(body.span);
+        if let ForIter::Array(ref source) = iter {
+            if matches!(&source.kind,ExprKind::Call{callee,..} if callee=="iter") {
+                let ForIter::Array(source) = iter else { unreachable!() };
+                let ExprKind::Call { mut args, .. } = source.kind else { unreachable!() };
+                if args.len() != 1 {
+                    return self.advanced_error(s, "iter expects one iterator value");
+                }
+                return Ok(self.iterator(name, args.remove(0), body, s));
+            }
+        }
         Ok(self.new_expr(ExprKind::For { name, name_span, iter, body }, s))
     }
 
@@ -1144,6 +1294,9 @@ impl Parser<'_> {
                 let span = start.to(self.prev_span());
                 if path.len() == 1 && args.is_none() {
                     let (name, _) = path.pop().unwrap();
+                    if self.closures.iter().any(|c| c.name == name) {
+                        return self.advanced_error(span, "cannot shadow an active closure in a pattern");
+                    }
                     return Ok(self.new_pattern(PatKind::Ident(name), span));
                 }
                 Ok(self.new_pattern(PatKind::Variant { path, args }, span))
@@ -1309,6 +1462,7 @@ impl Parser<'_> {
             no_type_args: false,
             bounds: Vec::new(),
             in_trait: false,
+            closures: self.closures.clone(),
         };
         let result = sub.expr();
         if result.is_ok() && !sub.at(&T::Eof) {
@@ -1321,6 +1475,7 @@ impl Parser<'_> {
 }
 
 enum StmtOrTail {
+    Many(Vec<Stmt>),
     Stmt(Stmt),
     Tail(Expr),
 }

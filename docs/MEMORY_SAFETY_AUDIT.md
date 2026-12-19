@@ -1,0 +1,87 @@
+# Phase 4 memory-safety audit
+
+Reviewed on 2026-12-17. This is an implementation review and targeted
+dynamic testing of the single-threaded compiler and collection runtime.
+Independent review and formal verification remain outstanding.
+
+## Findings and invariants
+
+| Area | Finding and response | Evidence |
+| --- | --- | --- |
+| Transfers | A straight-line check misses branch joins and repeated loop iterations. The TIR worklist unions moved sets at reachable joins. Only a whole write restores availability. Reads freeze a snapshot before later argument evaluation. | `move_branch`, `move_loop`, `move_projected`, `move_read`, TIR unit tests |
+| Loans | Name-based checks can lose an active loan on shadowing. Loans track local IDs through the whole declaring block. An alias compiles to its owner's storage. Value contexts copy data. Mutating receivers reserve the owner while evaluating arguments. | `loan_*`, `move_borrowed`, `ownership` |
+| Authority | Bare blocks and unguarded unsafe calls are rejected. Safety reasons authorize calls locally. Transfers remain checked inside the boundary. | `unsafe_call`, `unsafe_reason`, `unsafe_move`, existing bare-block tests |
+| Heap lifetime | Process-lifetime buffers accumulated even after a return. Each heap-using function now records its allocation boundary. A backward fixed point computes live locals at scope cleanup and jumps. Projected writes preserve the whole base. Results and mutable receiver values are roots on return. | `ownership`, `lifetimes`, TIR back-edge test |
+| Nested buffers | A shallow free would lose string and vector payloads. An iterative worklist follows exact addresses in the current allocation list. It never dereferences an arbitrary candidate. Strings have no child cells. Vector cells use eight bytes and narrow writes into new buffers initialize the padding. | `runtime_ownership.c`, `collections`, `lifetimes` |
+| Bounds and arithmetic | The allocator checks count times width plus header. Append checks addition. Index and slice operations check lengths before computing a pointer. Empty pop and invalid UTF-8 boundaries panic. | `vector_index`, `vector_pop`, `string_boundary` |
+
+Caller buffers cannot contain a newly allocated callee pointer because
+writes copy the affected buffer chain. This allows the callee to stop
+its traversal at the frame boundary. Escape through raw pointers, foreign
+calls, or shared mutable globals would invalidate this assumption.
+
+## Reproduction and results
+
+Run from the repository root with a Linux x86-64 C compiler and sanitizer
+libraries, either natively or in WSL on Windows.
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --bin trainc
+python scripts/check_ownership.py
+```
+
+The Windows workspace suite passed. Under Debian WSL the runtime harness
+checked 10,000 cleanup cycles, child retention, caller isolation and an
+empty final allocation list. The three Train fixtures ran in both debug
+and release profiles and matched expected output. No AddressSanitizer,
+LeakSanitizer or UndefinedBehaviorSanitizer diagnostic was observed.
+
+## Limits
+
+- Sanitizer instrumentation covers the C runtime. Cranelift-generated
+  loads and stores are outside that instrumentation.
+- Root discovery is conservative. An integer matching a buffer address
+  can delay reclamation. Searching the allocation list per candidate cell
+  can be expensive. Normal entry-point return releases the remaining list.
+- Checks apply to whole named locals. Generic move analysis runs on
+  instantiated bodies. Non-lexical loans, escaping references, partial
+  moves and user-defined destructors remain *Proposed*.
+- Panic exits without unwinding. At Phase 4 the allocation list assumed
+  one thread; the Phase 5 changes below supersede that assumption.
+
+## Phase 5 follow-up (2026-12-17)
+
+- Allocation lists are thread-local. Each worker starts with an empty list
+  and its normal return reclaims its frame. Only i64 input/result values
+  and typed scalar queue payloads cross the thread boundary.
+- Group arguments run before spawning. Generated handles are private and
+  each is joined once. The native join synchronizes the result read and
+  releases the handle. Queue links and message extraction are protected
+  by one mutex; condition waits recheck the selected queue after waking.
+- C imports require unsafe reasons. Their ABI and behavior are trusted
+  obligations of the caller, so memory safety across arbitrary foreign
+  code is not guaranteed.
+- The extended `scripts/check_ownership.py` passed under Debian WSL with
+  AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. The native
+  harness exercised 100 two-worker groups, 20,000 messages, per-channel FIFO,
+  parent/worker allocation isolation and exit cleanup. Six compiled Train
+  fixtures (ownership, lifetimes, collections, advanced, tasks, foreign)
+  matched expected outputs in both debug and release modes.
+- The C runtime is instrumented; generated machine-code accesses are not.
+  `python scripts/check_concurrency.py --disable-aslr` passed with GCC
+  ThreadSanitizer under Debian WSL, including 20 additional rounds with nested
+  producers, multiple consumers and exactly-once message delivery. Default
+  TSan encountered an unexpected memory mapping; the switch disables ASLR
+  for the test process only. No system-wide settings were changed.
+- Independent static review verified normal join synchronization, FIFO locking,
+  thread-local frame isolation and scalar boundary restrictions. It found that
+  concurrent calls to C `exit` could race process-exit handlers. Panic now uses
+  `_Exit` throughout; generated messages are written in one operation.
+  A simultaneous-worker panic regression exercises both native workers.
+- Blocking signals can deadlock, including before a group starts, and queues
+  have no capacity limit. TIR lacks independent exactly-once task-handle
+  validation. Generated-code race instrumentation, general future semantics,
+  foreign pointer contracts and formal verification remain outstanding.

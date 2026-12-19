@@ -10,9 +10,14 @@ use std::fmt::{self, Write as _};
 
 use train_ast::BinOp;
 use train_diagnostics::Span;
-use train_types::{Ty, TypeInfo};
+use train_types::{BuiltinOp, Ty, TypeInfo};
 
 mod build;
+mod lifetime;
+mod ownership;
+mod tasks;
+pub use lifetime::cleanup_points;
+pub use ownership::check_moves;
 
 pub use build::{build_program, LocateFn};
 
@@ -70,6 +75,17 @@ pub enum StmtKind {
     Assign(Place, Rvalue),
     /// Write a value of a displayable type to standard output.
     Print(Operand),
+    /// An intrinsic that modifies the `String`/`Vec` at `place` (making its
+    /// buffer unique first), optionally producing a value into `dest`.
+    MutIntrinsic {
+        op: Intrinsic,
+        place: Place,
+        args: Vec<Operand>,
+        dest: Option<Place>,
+    },
+    /// Static ownership events. These never load or invalidate native memory.
+    Read(Local),
+    Moved(Local),
     StorageLive(Local),
     StorageDead(Local),
 }
@@ -141,6 +157,15 @@ pub enum Rvalue {
     Repeat(Operand, u64, Ty),
     /// The variant index of an enum place.
     Discriminant(Place),
+    /// A built-in operation producing a value (receiver first, if any).
+    Intrinsic(Intrinsic, Vec<Operand>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intrinsic {
+    Op(BuiltinOp),
+    /// Append the display form of the argument to a `String`.
+    PushDisplay,
 }
 
 #[derive(Debug, Clone)]
@@ -194,7 +219,7 @@ impl Body {
         for proj in &p.proj {
             ty = match (proj, ty) {
                 (Proj::Field(i), Ty::Struct(s)) => info.structs[s as usize].fields[*i as usize].1,
-                (Proj::Index(_), t) => info.array(t).map_or(Ty::Error, |a| a.0),
+                (Proj::Index(_), t) => info.array(t).map(|a| a.0).or_else(|| info.elem(t)).unwrap_or(Ty::Error),
                 (Proj::VariantField { variant, field }, Ty::Enum(e)) => {
                     info.enums[e as usize].variants[*variant as usize].1[*field as usize]
                 }
@@ -268,10 +293,14 @@ pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
                         | Rvalue::Cast(o, _)
                         | Rvalue::Repeat(o, _, _) => check_op(o),
                         Rvalue::Binary(_, a, b) => check_op(a).and_then(|_| check_op(b)),
-                        Rvalue::Aggregate(_, ops) => ops.iter().try_for_each(check_op),
+                        Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => ops.iter().try_for_each(check_op),
                         Rvalue::Discriminant(p) => check_place(p, false),
                     }),
                     StmtKind::Print(o) => check_op(o),
+                    StmtKind::MutIntrinsic { place, args, dest, .. } => check_place(place, true)
+                        .and_then(|_| args.iter().try_for_each(check_op))
+                        .and_then(|_| dest.as_ref().map_or(Ok(()), |d| check_place(d, true))),
+                    StmtKind::Read(l) | StmtKind::Moved(l) => check_place(&Place::local(*l), false),
                     StmtKind::StorageLive(_) | StmtKind::StorageDead(_) => Ok(()),
                 };
                 if let Err(m) = r {
@@ -305,6 +334,12 @@ pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
                 _ => {}
             }
         }
+        if let Err(m) = tasks::validate_handles(body, info) {
+            return err(m);
+        }
+    }
+    if let Some(error) = check_moves(program).first() {
+        return Err(error.message.clone());
     }
     Ok(())
 }
@@ -354,6 +389,13 @@ pub fn print(program: &Program) -> String {
                 let text = match &s.kind {
                     StmtKind::Assign(p, rv) => format!("{} = {};", show_place(p), show_rvalue(rv)),
                     StmtKind::Print(o) => format!("print({o});"),
+                    StmtKind::MutIntrinsic { op, place, args, dest } => {
+                        let a: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+                        let d = dest.as_ref().map(|d| format!("{} = ", show_place(d))).unwrap_or_default();
+                        format!("{d}{op:?}(&mut {}, {});", show_place(place), a.join(", "))
+                    }
+                    StmtKind::Read(l) => format!("read(_{});", l.0),
+                    StmtKind::Moved(l) => format!("moved(_{});", l.0),
                     StmtKind::StorageLive(l) => format!("storage_live(_{});", l.0),
                     StmtKind::StorageDead(l) => format!("storage_dead(_{});", l.0),
                 };
@@ -398,6 +440,10 @@ fn show_rvalue(rv: &Rvalue) -> String {
         }
         Rvalue::Repeat(o, n, _) => format!("[{o}; {n}]"),
         Rvalue::Discriminant(p) => format!("discriminant({})", show_place(p)),
+        Rvalue::Intrinsic(op, ops) => {
+            let a: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
+            format!("{op:?}({})", a.join(", "))
+        }
     }
 }
 

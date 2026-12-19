@@ -1,0 +1,2 @@
+// error: T0080
+depart { let x = 0; let y = move x; unsafe("not an exemption") { say(x); } }

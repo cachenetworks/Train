@@ -1,0 +1,2 @@
+// error: T0082
+depart { let x = 0; let a = &x; let b = &a; }

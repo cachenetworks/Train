@@ -28,6 +28,8 @@ def cases():
             yield p.name, p / "main.train", p / "main.out"
         elif p.suffix == ".train":
             yield p.stem, p, p.with_suffix(".out")
+    yield "native-scalar", ROOT / "tests/native/scalar.train", ROOT / "tests/native/scalar.out"
+    yield "concurrent-panic", ROOT / "tests/run-fail/concurrent_panic.train", None
 
 
 def main() -> int:
@@ -47,14 +49,19 @@ def main() -> int:
                 print(f"FAIL compile {name} ({profile}): {r.stderr.strip()}")
                 failures += 1
                 continue
-            link = subprocess.run(["wsl", "--", "cc", wsl_path(obj), "-o", wsl_path(exe)], capture_output=True)
+            extra = [wsl_path(ROOT / "tests/native/scalar.c")] if name == "native-scalar" else []
+            link = subprocess.run(["wsl", "--", "cc", wsl_path(obj), wsl_path(ROOT / "crates/locomotive/collections.c"), wsl_path(ROOT / "crates/locomotive/tasks.c"), *extra, "-pthread", "-o", wsl_path(exe)], capture_output=True)
             if link.returncode != 0:
                 print(f"FAIL link {name} ({profile}): {link.stderr.decode(errors='replace').strip()}")
                 failures += 1
                 continue
-            run = subprocess.run(["wsl", "--", wsl_path(exe)], capture_output=True)
-            want = expected.read_bytes().replace(b"\r\n", b"\n")
-            if run.returncode != 0 or run.stdout != want:
+            run = subprocess.run(["wsl", "--", wsl_path(exe)], capture_output=True, timeout=120)
+            if expected is None:
+                passed = run.returncode == 101 and run.stderr.startswith(b"train: panic: assertion failed at")
+            else:
+                want = expected.read_bytes().replace(b"\r\n", b"\n")
+                passed = run.returncode == 0 and run.stdout == want
+            if not passed:
                 print(f"FAIL run {name} ({profile}): exit {run.returncode}")
                 failures += 1
                 continue

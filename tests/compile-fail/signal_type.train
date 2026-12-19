@@ -1,0 +1,3 @@
+// error: T0021
+signal messages: bool;
+depart { emit messages(1); }

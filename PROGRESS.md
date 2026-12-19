@@ -2,6 +2,28 @@
 
 **Current version:** 0.1.12 "Interlocking, part 2" (2026-12-16)
 
+## Unreleased work
+
+- [Phase 5](docs/rfcs/0002-advanced-language.md) adds local closures,
+  custom iterators, prelude enums and error propagation, native worker groups,
+  typed signals and unsafe scalar imports. The Windows workspace tests and
+  Linux debug/release programs passed, including the advanced fixtures.
+  The C runtime also passed targeted ASan/LSan/UBSan checks under WSL.
+  The follow-up adds narrow integer C imports, explicit object/archive inputs,
+  native linker integration tests, and a ThreadSanitizer harness. The independent
+  concurrency review found a concurrent-panic defect, addressed by immediate
+  process termination. Broader closure, future and FFI forms remain pending.
+
+- [Phase 4](docs/rfcs/0001-ownership.md) adds explicit moves, scoped
+  shared and exclusive aliases, TIR move and lifetime analysis, native
+  buffer cleanup and guarded unsafe calls. See the [audit](docs/MEMORY_SAFETY_AUDIT.md)
+  for the Windows and Linux runtime checks and outstanding limitations.
+
+- Owned strings, vectors and snapshot slices use a native runtime.
+- TIR validation, printing and native lowering are exercised by the suite.
+- The Windows x64 PDB was inspected with LLVM. A Linux collection program
+  ran under WSL. Mach-O DWARF was tested at the object level only.
+
 ## Works today
 
 - `train new hello-world && cd hello-world && train depart` builds a **native,
@@ -48,8 +70,7 @@ Four runtime benchmarks in `benches/` with Rust references and a runner
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 19 run-pass
-(three multi-module), 10 run-fail and 39 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: 26 run-pass, 13 run-fail and 62 compile-fail programs. The run tests are built in both the
 debug and release profiles.
 
 A cargo-fuzz harness lives in `fuzz/` (targets `lex`, `parse`, `check`). It

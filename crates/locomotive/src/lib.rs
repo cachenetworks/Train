@@ -295,7 +295,13 @@ pub fn check_program(
         let (info, type_diags) = train_types::check_modules(&modules, next_id);
         diagnostics.extend(type_diags);
         if diagnostics.is_empty() {
-            program = Some((modules, info));
+            if info.explicit_moves {
+                let tir = train_tir::build_program(&modules, &info, &|s| ("".into(), 1, s.start + 1));
+                diagnostics.extend(train_tir::check_moves(&tir));
+            }
+            if diagnostics.is_empty() {
+                program = Some((modules, info));
+            }
         }
     }
     diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
@@ -368,6 +374,39 @@ pub fn link(object: &Path, output: &Path) -> Result<(), CompileError> {
 /// Link for `target`. A foreign target needs `TRAIN_LINKER`: an MSVC-style
 /// linker for Windows targets, a `cc`-style driver otherwise.
 pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<(), CompileError> {
+    link_debug(object, output, target, false, &[])
+}
+fn native_inputs(inputs: &[PathBuf], windows: bool) -> Result<Vec<PathBuf>, CompileError> {
+    inputs
+        .iter()
+        .map(|path| {
+            let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+            if !(if windows {
+                matches!(extension.as_str(), "obj" | "o" | "lib")
+            } else {
+                matches!(extension.as_str(), "o" | "a")
+            }) {
+                return Err(CompileError::Link(format!(
+                    "unsupported native input `{}`: use a target object or static library",
+                    path.display()
+                )));
+            }
+            let absolute = std::path::absolute(path).map_err(|e| CompileError::Io(path.clone(), e))?;
+            if !absolute.is_file() {
+                return Err(CompileError::Link(format!("native input `{}` is not a file", path.display())));
+            }
+            Ok(absolute)
+        })
+        .collect()
+}
+
+fn link_debug(
+    object: &Path,
+    output: &Path,
+    target: Option<&str>,
+    debug: bool,
+    inputs: &[PathBuf],
+) -> Result<(), CompileError> {
     let override_linker = std::env::var_os("TRAIN_LINKER");
     if target.is_some() && override_linker.is_none() {
         return Err(CompileError::Link(
@@ -376,6 +415,32 @@ pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<()
         ));
     }
     let windows = target.map_or(cfg!(windows), train_codegen::is_windows_target);
+    let inputs = native_inputs(inputs, windows)?;
+    let runtime = object.with_extension("collections.o");
+    use object::{Object, ObjectSymbol};
+    let bytes = std::fs::read(object).map_err(|e| CompileError::Io(object.to_owned(), e))?;
+    let file = object::File::parse(&bytes[..]).map_err(|e| CompileError::Link(e.to_string()))?;
+    let needs_runtime =
+        file.symbols().any(|s| s.is_undefined() && matches!(s.name(), Ok("train_collection" | "_train_collection")));
+    let tasks = object.with_extension("tasks.o");
+    let needs_tasks = file
+        .symbols()
+        .filter(|s| s.is_undefined())
+        .filter_map(|s| s.name().ok())
+        .any(|s| matches!(s.trim_start_matches('_'), "train_spawn" | "train_join" | "train_emit" | "train_listen"));
+    if (needs_runtime || needs_tasks) && target.is_some_and(|t| t != env!("TRAIN_HOST")) {
+        return Err(CompileError::Link(
+            "compile the required collections.c or tasks.c runtime for the target and link it with the emitted object"
+                .into(),
+        ));
+    }
+    if needs_tasks {
+        std::fs::write(&tasks, include_bytes!(env!("TRAIN_TASKS"))).map_err(|e| CompileError::Io(tasks.clone(), e))?;
+    }
+    if needs_runtime {
+        std::fs::write(&runtime, include_bytes!(env!("TRAIN_COLLECTIONS")))
+            .map_err(|e| CompileError::Io(runtime.clone(), e))?;
+    }
     let mut cmd = if windows {
         let mut cmd = match &override_linker {
             Some(l) => Command::new(l),
@@ -387,6 +452,9 @@ pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<()
                 )
             })?,
         };
+        if debug {
+            cmd.args(["/DEBUG:FULL", "/INCREMENTAL:NO"]);
+        }
         cmd.arg("/NOLOGO")
             .arg("/SUBSYSTEM:CONSOLE")
             .arg(format!("/OUT:{}", output.display()))
@@ -399,6 +467,16 @@ pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<()
         cmd.arg(object).arg("-o").arg(output);
         cmd
     };
+    if needs_tasks {
+        cmd.arg(tasks);
+        if !windows {
+            cmd.arg("-pthread");
+        }
+    }
+    if needs_runtime {
+        cmd.arg(runtime);
+    }
+    cmd.args(inputs);
     let out = cmd.output().map_err(|e| CompileError::Link(format!("could not run the linker: {e}")))?;
     if !out.status.success() {
         let mut msg = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -447,6 +525,43 @@ pub fn build_executable_backend(
     work_dir: &Path,
     output: &Path,
 ) -> Result<(), CompileError> {
+    build_executable_configured(
+        checked,
+        BuildOptions { opt, target, debug_info, backend, native_inputs: &[] },
+        work_dir,
+        output,
+    )
+}
+
+/// Native executable configuration. Additional linker inputs are explicit
+/// object/archive paths, in order, and are never interpreted as linker flags.
+pub struct BuildOptions<'a> {
+    pub opt: OptLevel,
+    pub target: Option<&'a str>,
+    pub debug_info: bool,
+    pub backend: train_codegen::Backend,
+    pub native_inputs: &'a [PathBuf],
+}
+
+impl Default for BuildOptions<'_> {
+    fn default() -> Self {
+        Self {
+            opt: OptLevel::Debug,
+            target: None,
+            debug_info: false,
+            backend: train_codegen::Backend::default(),
+            native_inputs: &[],
+        }
+    }
+}
+
+pub fn build_executable_configured(
+    checked: &Checked,
+    options: BuildOptions<'_>,
+    work_dir: &Path,
+    output: &Path,
+) -> Result<(), CompileError> {
+    let BuildOptions { opt, target, debug_info, backend, native_inputs } = options;
     let object = emit_object_backend(checked, opt, target, debug_info, backend)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;
     let stem = output.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
@@ -456,5 +571,5 @@ pub fn build_executable_backend(
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|e| CompileError::Io(parent.to_path_buf(), e))?;
     }
-    link_for(&obj_path, output, target)
+    link_debug(&obj_path, output, target, debug_info, native_inputs)
 }

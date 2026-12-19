@@ -1,14 +1,41 @@
 # Known Issues and Limitations
 
-- **No ownership or borrow checker yet.** v0.1 is safe only because it has no
-  references or heap values (see [SPECIFICATION §9](docs/SPECIFICATION.md#9-ownership-and-memory-safety)).
-- **Structs and enums are copied, not moved or borrowed** (DECISIONS D-009). This is sound today but changes with v0.3.0.
-- **No `==` on values containing `str`.**
-- **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals. Growable collections need the heap.
+- **Loans are lexical and cover a whole named local.** Transfers use
+  explicit `move`. Projected loans, alias reborrowing, partial moves,
+  first-class references and user-defined destructors are unsupported.
+  Generic move checks run on concrete instantiations.
+- **Collection cleanup is conservative and uses thread-local allocation lists.** Integer cells
+  can retain buffers until later cleanup. Repeated copies and allocation
+  list scans can be expensive. Panic exits without unwinding.
+  Cross-linking a collection object requires compiling
+  `crates/locomotive/collections.c` for the target.
+- **No `==` on aggregates containing `str`.**
+- **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
 - **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
-- **No standard library yet:** programs declare their own `Option` and `Result`.
+- **Standard library breadth is limited.** `Option` and `Result` are now
+  prelude enums; Railway remains proposed.
+- **Closures are local expression expansions.** No escaping or first-class
+  values, mutable captures, block/control-flow bodies or qualified static
+  receivers. Unused bodies are not fully type-checked until called.
+- **Iterator and propagation lowering are contextual.** `iter(value)` is
+  reserved in a `for` iterable. Invalid `?` operands may report generated
+  names and cascading match diagnostics. No automatic error conversion.
+- **Concurrency is limited to scalar workers.** `track` and `await` require
+  module-local `fn(i64) -> i64` workers. Signals block without a timeout and
+  can deadlock; queues are unbounded. Concurrent output may interleave.
+  No futures, cancellation or heap/reference payloads. A blocking group
+  argument can prevent all sibling workers from starting. TIR does not yet
+  independently enforce exactly-once handle joins. The C runtime has targeted
+  ThreadSanitizer coverage and a static independent review; generated machine
+  code is not race-instrumented. See the memory-safety audit.
+- **C FFI is unsafe and scalar-only.** The actual signature and behavior
+  must match the declaration. No raw pointers, aggregates, callbacks,
+  variadics, exports or general library discovery. Explicit object and archive
+  paths are supported via `trainc --link` and `manifest.freight`'s `native`
+  section. The toolchain cannot verify the ABI of a linked file. Cross-linking task objects
+  requires the target build of `tasks.c` and POSIX thread support where applicable.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).
@@ -19,7 +46,10 @@
 - **Windows text-mode output** converts `\n` to `\r\n`.
 - **Float output uses C `%g` notation** (`1e+21`), not Rust's positional form, and needs `strfromd` (glibc 2.25+) on Unix; macOS lacks `strfromd`.
 - **Stack overflow from deep recursion** is not detected by Train.
-- **Debug info is Linux-only and line-level.** `trainc -g` emits DWARF line tables and function entries for ELF targets. Windows (CodeView/PDB) and macOS are rejected, and variables and types are not described.
+- **Debug information covers primitive scalar locals and parameters.** Register
+  locations depend on Cranelift. Spills, optimized-away values and aggregate
+  layouts are unavailable. Mach-O has object-level tests only. Windows ARM64
+  COFF relocations are unsupported by the current Cranelift backend.
 - **Runtime is behind optimised Rust** on loop- and array-heavy code (about 2x on `sieve`; see [BENCHMARKS.md](BENCHMARKS.md)). Cranelift does no loop optimisation, and bounds checks are not hoisted.
 - **`train test` has no timeout.** A ticket that loops forever hangs the run.
 - **Not implemented:** `repair`, `fmt`, `lint`, `speedtest`, `doc`, `repl`. These commands exit with code 3.

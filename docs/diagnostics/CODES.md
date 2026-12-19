@@ -16,7 +16,7 @@ codes are never reused.
 | T0010 | parser | Unexpected token (expected X, found Y), including chained comparisons |
 | T0011 | parser | Malformed string interpolation |
 | T0012 | checker | Missing or duplicate `depart` entry point |
-| T0013 | parser | Reserved feature not implemented yet |
+| T0013 | parser | Reserved feature or unsafe block missing a safety reason |
 | T0020 | checker | Unknown name |
 | T0021 | checker | Type mismatch |
 | T0022 | checker | Assignment to an immutable variable |
@@ -27,7 +27,7 @@ codes are never reused.
 | T0028 | checker | Operator not applicable to operand types |
 | T0029 | checker | `break`/`continue` outside a loop |
 | T0030 | checker | Invalid assignment target |
-| T0031 | checker | Interpolated string used outside `say` |
+| T0031 | checker | Interpolation needs `say` or an expected `String` type |
 | T0032 | loader/checker | Module or type path not found, not boarded, or not boardable |
 | T0033 | checker | Use of a private function, method or type from another module |
 | T0034 | loader | Missing, mismatched, misplaced or duplicate `carriage` declaration |
@@ -50,9 +50,15 @@ codes are never reused.
 | T0072 | checker | Wrong number of type arguments |
 | T0073 | checker | `impl Trait for Type` does not match the trait |
 | T0074 | checker | Type does not implement a required trait bound |
+| T0080 | TIR | Read or partial write after a possible transfer |
+| T0081 | checker | Conflicting loan, mutation or transfer |
+| T0082 | checker | Invalid alias binding, reborrow or transfer of an alias or receiver |
+| T0083 | checker | Unsafe call outside a reason-bearing unsafe block |
+| T0084 | parser | Unsupported advanced syntax, invalid closure arity or shadowing |
+| T0085 | checker | Invalid native declaration, worker or signal type, or conflicting C signature |
+| T0086 | checker | Direct async call or unresolved worker or signal |
 
-Reserved for the ownership checker (v0.3.0): T0040–T0059 (the README's
-`T0042` example, use after move, will land in this range).
+T0040-T0059 remain reserved; ownership diagnostics use T0080-T0083.
 
 ## Output formats
 

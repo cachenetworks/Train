@@ -1,0 +1,2 @@
+// error: T0081
+depart { let mut v = Vec.from([1]); let r = &v; v.push(2); }

@@ -8,12 +8,61 @@ use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module};
 use train_ast::{BinOp, Receiver};
+use train_tir::Intrinsic;
 use train_tir::{AggKind, Body, Const, Operand, Place as TPlace, Proj, Rvalue, StmtKind, Terminator};
-use train_types::{LocalId, Ty};
+use train_types::{BuiltinOp as Op, LocalId, Ty};
 
 use crate::{field_range, scalar_ty, FnGen, Gen, Place, Vals, R};
 
+// Each thunk has the same native signature, independent of its Train worker.
+// The runtime owns the packed argument array until the worker has joined.
 impl Gen<'_> {
+    pub(crate) fn define_worker_thunks(&mut self) -> R<()> {
+        use train_types::Native;
+        let mut workers: Vec<_> = self
+            .info
+            .native
+            .iter()
+            .filter_map(|(key, kind)| matches!(kind, Native::Worker).then_some(key.clone()))
+            .collect();
+        workers.sort();
+        for (i, key) in workers.into_iter().enumerate() {
+            let sig = self.sig(&[types::I64], &[types::I64]);
+            let id = self
+                .module
+                .declare_function(&format!("__train_worker_thunk_{i}"), Linkage::Local, &sig)
+                .map_err(|e| e.to_string())?;
+            let mut ctx = self.module.make_context();
+            ctx.func.signature = sig;
+            let mut fctx = FunctionBuilderContext::new();
+            let fc = self.module.isa().frontend_config();
+            {
+                let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                let entry = b.create_block();
+                b.append_block_params_for_function_params(entry);
+                b.switch_to_block(entry);
+                let addr = b.block_params(entry)[0];
+                let worker_sig = &self.info.fns[&key];
+                let mut args = vec![];
+                for (j, ty) in worker_sig.params.iter().copied().enumerate() {
+                    let bits =
+                        b.ins().load(types::I64, cranelift_codegen::ir::MemFlagsData::trusted(), addr, j as i32 * 8);
+                    args.push(unpack_scalar(&mut b, bits, ty)?);
+                }
+                let callee = self.module.declare_func_in_func(self.fns[&key], b.func);
+                let call = b.ins().call(callee, &args);
+                let result = b.inst_results(call)[0];
+                let bits = pack_scalar(&mut b, result, worker_sig.ret);
+                b.ins().return_(&[bits]);
+                b.seal_all_blocks();
+                b.finalize(fc);
+            }
+            self.finish_fn(id, &mut ctx)?;
+            self.worker_thunks.insert(key, id);
+        }
+        Ok(())
+    }
+
     pub(crate) fn define_tir_body(&mut self, body: &Body) -> Result<(), String> {
         let fc = self.module.isa().frontend_config();
         let (id, sig) = if body.is_main {
@@ -26,6 +75,21 @@ impl Gen<'_> {
         };
         let mut ctx: Context = self.module.make_context();
         ctx.func.signature = sig;
+        if let Some(debug) = &mut self.debug {
+            ctx.func.collect_debug_info();
+            let locals = body
+                .locals
+                .iter()
+                .enumerate()
+                .map(|(i, l)| crate::DebugLocal {
+                    name: l.name.clone().unwrap_or_default(),
+                    ty: l.ty,
+                    parameter: i > 0 && i <= body.arg_count,
+                    ranges: vec![],
+                })
+                .collect();
+            debug.locals.insert(id, locals);
+        }
         let mut fctx = FunctionBuilderContext::new();
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
@@ -46,23 +110,41 @@ impl Gen<'_> {
             if let Some(loc) = fg.g.srcloc(body.span) {
                 b.set_srcloc(loc);
             }
+            // The marker precedes all local allocations. Calls only pass
+            // snapshots, so a callee cannot mutate a caller-owned buffer.
+            let frame = if body.locals.iter().any(|l| fg.info().needs_drop(l.ty)) {
+                let zero = b.ins().iconst(types::I64, 0);
+                Some(fg.collection(&mut b, 14, [zero; 3], 0)?)
+            } else {
+                None
+            };
             let mut args = b.block_params(entry).to_vec().into_iter();
             for i in 1..=body.arg_count {
                 let n = fg.leaves(body.locals[i].ty).len();
                 let vals: Vals = args.by_ref().take(n).collect();
                 fg.write_local(&mut b, LocalId(i as u32), 0, &vals);
             }
+            let cleanups = frame.map(|_| train_tir::cleanup_points(body, fg.info()));
             let blocks: Vec<Block> = body.blocks.iter().map(|_| b.create_block()).collect();
             b.ins().jump(blocks[0], &[]);
             for (bi, block) in body.blocks.iter().enumerate() {
                 b.switch_to_block(blocks[bi]);
-                for s in &block.stmts {
+                let mut points = cleanups.as_ref().into_iter().flat_map(|p| p[bi].iter()).peekable();
+                for index in 0..=block.stmts.len() {
+                    if let Some((_, locals)) = points.next_if(|(at, _)| *at == index) {
+                        let mut roots = vec![];
+                        for local in locals {
+                            roots.extend(fg.read_local(&mut b, LocalId(local.0)));
+                        }
+                        fg.release(&mut b, frame.unwrap(), roots)?;
+                    }
+                    let Some(s) = block.stmts.get(index) else { break };
                     if let Some(loc) = fg.g.srcloc(s.span) {
                         b.set_srcloc(loc);
                     }
                     fg.tir_stmt(&mut b, body, &s.kind)?;
                 }
-                fg.tir_term(&mut b, body, &block.term, &blocks)?;
+                fg.tir_term(&mut b, body, &block.term, &blocks, frame)?;
             }
             b.seal_all_blocks();
             b.finalize(fc);
@@ -72,9 +154,129 @@ impl Gen<'_> {
     }
 }
 
+// Preserve float bit patterns, including f32 NaNs and signed zero, without
+// converting through another floating-point format.
+fn pack_scalar(b: &mut FunctionBuilder, v: Value, ty: Ty) -> Value {
+    let flags = cranelift_codegen::ir::MemFlagsData::new();
+    if ty == Ty::F32 {
+        let bits = b.ins().bitcast(types::I32, flags, v);
+        b.ins().uextend(types::I64, bits)
+    } else if ty == Ty::F64 {
+        b.ins().bitcast(types::I64, flags, v)
+    } else if b.func.dfg.value_type(v) == types::I64 {
+        v
+    } else {
+        b.ins().uextend(types::I64, v)
+    }
+}
+
+fn unpack_scalar(b: &mut FunctionBuilder, bits: Value, ty: Ty) -> R<Value> {
+    let flags = cranelift_codegen::ir::MemFlagsData::new();
+    Ok(if ty == Ty::F32 {
+        let low = b.ins().ireduce(types::I32, bits);
+        b.ins().bitcast(types::F32, flags, low)
+    } else if ty == Ty::F64 {
+        b.ins().bitcast(types::F64, flags, bits)
+    } else {
+        let t = scalar_ty(ty).ok_or("invalid native scalar type")?;
+        if t == types::I64 {
+            bits
+        } else {
+            b.ins().ireduce(t, bits)
+        }
+    })
+}
+
 impl FnGen<'_, '_> {
+    fn release(&mut self, b: &mut FunctionBuilder, marker: Value, mut roots: Vals) -> R<()> {
+        // All pointer leaves, including packed enum payloads, are 64-bit cells.
+        roots.retain(|&v| b.func.dfg.value_type(v) == types::I64);
+        let count = b.ins().iconst(types::I64, roots.len() as i64);
+        let address = if roots.is_empty() {
+            count
+        } else {
+            let slot = Self::new_slot(b, roots.len());
+            let addr = b.ins().stack_addr(types::I64, slot, 0);
+            Self::store_cells(b, addr, &roots);
+            addr
+        };
+        self.collection(b, 15, [marker, address, count], 0)?;
+        Ok(())
+    }
+    fn collection(&mut self, b: &mut FunctionBuilder, op: i64, args: [Value; 3], width: usize) -> R<Value> {
+        let sig = self.g.sig(&[types::I64; 5], &[types::I64]);
+        let id =
+            self.g.module.declare_function("train_collection", Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let f = self.func_ref(b, id);
+        let code = b.ins().iconst(types::I64, op);
+        let size = b.ins().iconst(types::I64, width as i64);
+        let call = b.ins().call(f, &[code, args[0], args[1], args[2], size]);
+        Ok(b.inst_results(call)[0])
+    }
+    fn width(&self, t: Ty) -> usize {
+        self.info().elem(t).map_or(1, |e| self.leaves(e).len() * 8)
+    }
+    fn wide(b: &mut FunctionBuilder, v: Value, t: Ty) -> Value {
+        if t.is_float() {
+            let x = if t == Ty::F32 { b.ins().fpromote(types::F64, v) } else { v };
+            b.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlagsData::new(), x)
+        } else if b.func.dfg.value_type(v) == types::I64 {
+            v
+        } else if t.is_signed() {
+            b.ins().sextend(types::I64, v)
+        } else {
+            b.ins().uextend(types::I64, v)
+        }
+    }
+    // The runtime scans full 8-byte cells when following nested buffers.
+    // Initialize padding as well as the narrow scalar in each cell.
+    fn store_buffer_cells(b: &mut FunctionBuilder, addr: Value, vals: &[Value]) {
+        let zero = b.ins().iconst(types::I64, 0);
+        for (i, &value) in vals.iter().enumerate() {
+            if b.func.dfg.value_type(value).bytes() < 8 {
+                b.ins().store(cranelift_codegen::ir::MemFlagsData::trusted(), zero, addr, i as i32 * 8);
+            }
+        }
+        Self::store_cells(b, addr, vals);
+    }
     fn tir_stmt(&mut self, b: &mut FunctionBuilder, body: &Body, s: &StmtKind) -> R<()> {
         match s {
+            StmtKind::MutIntrinsic { op, place, args, dest } => {
+                let ty = body.place_ty(self.info(), place);
+                let target = self.tir_place(b, body, place)?;
+                let ptr = self.read_place(b, &target)[0];
+                let z = b.ins().iconst(types::I64, 0);
+                let (code, arg) = if let Some(a) = args.first() {
+                    let at = body.operand_ty(self.info(), a);
+                    let vals = self.tir_operand(b, body, a, at)?;
+                    if matches!(op, Intrinsic::Op(Op::VecPush)) {
+                        let slot = Self::new_slot(b, vals.len());
+                        let addr = b.ins().stack_addr(types::I64, slot, 0);
+                        Self::store_buffer_cells(b, addr, &vals);
+                        (7, addr)
+                    } else {
+                        let code = match at {
+                            Ty::Str | Ty::String => 8,
+                            Ty::Char => 9,
+                            Ty::Bool => 10,
+                            t if t.is_signed() && !t.is_float() => 11,
+                            t if t.is_float() => 13,
+                            _ => 12,
+                        };
+                        (code, Self::wide(b, *vals.first().ok_or("missing display operand")?, at))
+                    }
+                } else {
+                    let slot = Self::new_slot(b, self.width(ty) / 8);
+                    (3, b.ins().stack_addr(types::I64, slot, 0))
+                };
+                let new = self.collection(b, code, [ptr, arg, z], self.width(ty))?;
+                self.write_place(b, &target, &[new]);
+                if let Some(dst) = dest {
+                    let vals = Self::load_cells(b, arg, &self.leaves(body.place_ty(self.info(), dst)));
+                    let out = self.tir_place(b, body, dst)?;
+                    self.write_place(b, &out, &vals);
+                }
+            }
             StmtKind::Assign(p, rv) => {
                 let ty = body.place_ty(self.info(), p);
                 let vals = self.tir_rvalue(b, body, rv, ty)?;
@@ -88,12 +290,79 @@ impl FnGen<'_, '_> {
                     self.print_value(b, ty, v[0])?;
                 }
             }
-            StmtKind::StorageLive(_) | StmtKind::StorageDead(_) => {}
+            StmtKind::Read(_) | StmtKind::Moved(_) | StmtKind::StorageLive(_) | StmtKind::StorageDead(_) => {}
         }
         Ok(())
     }
 
-    fn tir_term(&mut self, b: &mut FunctionBuilder, body: &Body, t: &Terminator, blocks: &[Block]) -> R<()> {
+    fn native_call(&mut self, b: &mut FunctionBuilder, key: &str, args: &[Value], ret: Ty) -> R<Vals> {
+        use train_types::Native;
+        let (symbol, params) = match self.info().native.get(key).cloned() {
+            Some(Native::Start(worker)) => {
+                let f = self.func_ref(b, self.g.worker_thunks[&worker]);
+                let addr = b.ins().func_addr(types::I64, f);
+                let count = b.ins().iconst(types::I64, args.len() as i64);
+                let input = if args.is_empty() {
+                    count
+                } else {
+                    let packed: Vec<_> = args
+                        .iter()
+                        .zip(&self.info().fns[&worker].params)
+                        .map(|(&v, &ty)| pack_scalar(b, v, ty))
+                        .collect();
+                    let slot = Self::new_slot(b, packed.len());
+                    let input = b.ins().stack_addr(types::I64, slot, 0);
+                    Self::store_cells(b, input, &packed);
+                    input
+                };
+                ("train_spawn", vec![addr, input, count])
+            }
+            Some(Native::Join(_)) => ("train_join", args.to_vec()),
+            Some(Native::Emit(id)) => {
+                let channel = b.ins().iconst(types::I64, id);
+                let ty = self.info().fns[key].params[0];
+                let payload = if ty == Ty::F32 {
+                    let bits = b.ins().bitcast(types::I32, cranelift_codegen::ir::MemFlagsData::new(), args[0]);
+                    b.ins().uextend(types::I64, bits)
+                } else {
+                    Self::wide(b, args[0], ty)
+                };
+                ("train_emit", vec![channel, payload])
+            }
+            Some(Native::Listen(id)) => ("train_listen", vec![b.ins().iconst(types::I64, id)]),
+            _ => return Ok(self.call_fn(b, key, args)),
+        };
+        let sig = self.g.sig(&vec![types::I64; params.len()], if ret == Ty::Unit { &[] } else { &[types::I64] });
+        let id = self.g.module.declare_function(symbol, Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let f = self.func_ref(b, id);
+        let call = b.ins().call(f, &params);
+        if ret == Ty::Unit {
+            return Ok(vec![]);
+        }
+        let v = b.inst_results(call)[0];
+        let v = if ret == Ty::F32 {
+            let bits = b.ins().ireduce(types::I32, v);
+            b.ins().bitcast(types::F32, cranelift_codegen::ir::MemFlagsData::new(), bits)
+        } else if ret == Ty::F64 {
+            b.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlagsData::new(), v)
+        } else {
+            let ty = scalar_ty(ret).ok_or("invalid native result type")?;
+            if ty == types::I64 {
+                v
+            } else {
+                b.ins().ireduce(ty, v)
+            }
+        };
+        Ok(vec![v])
+    }
+    fn tir_term(
+        &mut self,
+        b: &mut FunctionBuilder,
+        body: &Body,
+        t: &Terminator,
+        blocks: &[Block],
+        frame: Option<Value>,
+    ) -> R<()> {
         match t {
             Terminator::Goto(target) => {
                 b.ins().jump(blocks[target.0 as usize], &[]);
@@ -110,7 +379,7 @@ impl FnGen<'_, '_> {
                 for (a, &w) in args.iter().zip(&wants) {
                     vals.extend(self.tir_operand(b, body, a, w)?);
                 }
-                let mut results = self.call_fn(b, func, &vals);
+                let mut results = self.native_call(b, func, &vals, sig.ret)?;
                 if let (Some(w), Some((Receiver::RefMut, _))) = (writeback, sig.receiver) {
                     let n = self.leaves(sig.ret).len();
                     let updated = results.split_off(n);
@@ -129,6 +398,18 @@ impl FnGen<'_, '_> {
             }
             Terminator::Return => {
                 let vals = if self.is_main { Vec::new() } else { self.read_local(b, LocalId(0)) };
+                if let Some(marker) = frame {
+                    let mut roots = vec![];
+                    if self.info().needs_drop(self.ret_ty) {
+                        roots.extend_from_slice(&vals);
+                    }
+                    if let Some(id) = self.writeback {
+                        if self.info().needs_drop(self.local_ty(id)) {
+                            roots.extend(self.read_local(b, id));
+                        }
+                    }
+                    self.release(b, marker, roots)?;
+                }
                 self.emit_return(b, vals);
             }
             Terminator::Unreachable => {
@@ -140,6 +421,9 @@ impl FnGen<'_, '_> {
 
     /// The storage for a place whose projections are fields and indices.
     fn tir_place(&mut self, b: &mut FunctionBuilder, body: &Body, p: &TPlace) -> R<Place> {
+        self.project(b, body, p, true)
+    }
+    fn project(&mut self, b: &mut FunctionBuilder, body: &Body, p: &TPlace, writing: bool) -> R<Place> {
         let local = LocalId(p.local.0);
         let mut place = self.whole(local);
         let mut ty = body.local_ty(p.local);
@@ -149,6 +433,20 @@ impl FnGen<'_, '_> {
                     let (o, n) = field_range(self.info(), sid, *i);
                     place = Place { offset: place.offset + o, count: n, ..place };
                     ty = self.info().structs[sid as usize].fields[*i as usize].1;
+                }
+                (Proj::Index(il), t) if self.info().elem(t).is_some() => {
+                    let elem = self.info().elem(t).unwrap();
+                    let raw = self.read_local(b, LocalId(il.0))[0];
+                    let index = Self::wide(b, raw, body.local_ty(*il));
+                    let mut ptr = self.read_place(b, &place)[0];
+                    let width = self.width(t);
+                    if writing {
+                        ptr = self.collection(b, 6, [ptr, index, index], width)?;
+                        self.write_place(b, &place, &[ptr]);
+                    }
+                    let addr = self.collection(b, 4, [ptr, index, index], width)?;
+                    place = Place { heap: Some((addr, elem)), local, offset: 0, dynamic: None, count: width / 8 };
+                    ty = elem;
                 }
                 (Proj::Index(il), t) => {
                     let (elem, len) = self.info().array(t).ok_or("internal error: index of a non-array")?;
@@ -175,7 +473,7 @@ impl FnGen<'_, '_> {
         let split = p.proj.iter().position(|x| matches!(x, Proj::VariantField { .. })).unwrap_or(p.proj.len());
         let base = TPlace { local: p.local, proj: p.proj[..split].to_vec() };
         let mut ty = body.place_ty(self.info(), &base);
-        let place = self.tir_place(b, body, &base)?;
+        let place = self.project(b, body, &base, false)?;
         let mut vals = self.read_place(b, &place);
         for proj in &p.proj[split..] {
             match (proj, ty) {
@@ -225,6 +523,31 @@ impl FnGen<'_, '_> {
     fn tir_rvalue(&mut self, b: &mut FunctionBuilder, body: &Body, rv: &Rvalue, ty: Ty) -> R<Vals> {
         let undef = |o: &Operand| matches!(o, Operand::Const(Const::Undef));
         Ok(match rv {
+            Rvalue::Intrinsic(Intrinsic::PushDisplay, _) => return Err("display requires a receiver".into()),
+            Rvalue::Intrinsic(Intrinsic::Op(op), args) => {
+                let z = b.ins().iconst(types::I64, 0);
+                let mut params = [z; 3];
+                for (i, o) in args.iter().enumerate() {
+                    let at = body.operand_ty(self.info(), o);
+                    let vals = self.tir_operand(b, body, o, at)?;
+                    if let Some((_, len)) = self.info().array(at) {
+                        let slot = Self::new_slot(b, vals.len());
+                        params[1] = b.ins().stack_addr(types::I64, slot, 0);
+                        Self::store_buffer_cells(b, params[1], &vals);
+                        params[2] = b.ins().iconst(types::I64, len as i64);
+                    } else {
+                        params[i] = Self::wide(b, *vals.first().ok_or("missing collection operand")?, at);
+                    }
+                }
+                let code = match op {
+                    Op::StringNew | Op::VecNew | Op::VecFrom => 0,
+                    Op::StringFrom => 6,
+                    Op::StringLen | Op::VecLen | Op::SliceLen => 1,
+                    Op::StringSlice | Op::VecSlice => 2,
+                    _ => return Err("mutation requires a place".into()),
+                };
+                vec![self.collection(b, code, params, self.width(ty))?]
+            }
             Rvalue::Use(o) => self.tir_operand(b, body, o, ty)?,
             Rvalue::Binary(op, l, r) => {
                 if undef(l) || undef(r) {
@@ -302,6 +625,10 @@ impl FnGen<'_, '_> {
     fn tir_binary(&mut self, b: &mut FunctionBuilder, op: BinOp, ty: Ty, l: &[Value], r: &[Value]) -> R<Value> {
         if matches!(op, BinOp::And | BinOp::Or) {
             return Ok(if op == BinOp::And { b.ins().band(l[0], r[0]) } else { b.ins().bor(l[0], r[0]) });
+        }
+        if matches!(ty, Ty::Str | Ty::String) {
+            let eq = self.collection(b, 5, [l[0], r[0], r[0]], 1)?;
+            return Ok(b.ins().icmp_imm_s(if op == BinOp::Eq { IntCC::NotEqual } else { IntCC::Equal }, eq, 0));
         }
         if matches!(ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
             // Aggregate equality: every leaf equal (unused payload slots are zero).

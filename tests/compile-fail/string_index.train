@@ -1,0 +1,2 @@
+// error: T0066
+depart { let s = String.new(); let x = s[0]; }

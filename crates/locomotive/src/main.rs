@@ -12,7 +12,7 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--target <triple>] [--emit exe|obj|tir] [-g] [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
+[--target <triple>] [--emit exe|obj|tir] [-g] [--link <object-or-library>]... [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
 [--color auto|always|never]";
 
 fn main() -> ExitCode {
@@ -29,6 +29,7 @@ fn run() -> ExitCode {
     let mut emit_tir = false;
     let mut debug_info = false;
     let mut backend = train_codegen::Backend::default();
+    let mut native_inputs = Vec::new();
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
     let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -39,6 +40,10 @@ fn run() -> ExitCode {
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
             "-g" => debug_info = true,
+            "--link" => match args.next() {
+                Some(path) if !path.is_empty() => native_inputs.push(PathBuf::from(path)),
+                _ => return usage(),
+            },
             "--backend" => match args.next().as_deref() {
                 Some("ast") => backend = train_codegen::Backend::Ast,
                 Some("tir") => backend = train_codegen::Backend::Tir,
@@ -83,6 +88,10 @@ fn run() -> ExitCode {
         }
     }
     let Some(input) = input else { return usage() };
+    if !native_inputs.is_empty() && (check_only || emit_obj || emit_tir) {
+        eprintln!("trainc: --link requires executable output");
+        return ExitCode::from(64);
+    }
 
     let checked = match locomotive::check_file(&input) {
         Ok(c) => c,
@@ -129,8 +138,12 @@ fn run() -> ExitCode {
         };
     }
     let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
-    let result =
-        locomotive::build_executable_backend(&checked, opt, target.as_deref(), debug_info, backend, &work, &output);
+    let result = locomotive::build_executable_configured(
+        &checked,
+        locomotive::BuildOptions { opt, target: target.as_deref(), debug_info, backend, native_inputs: &native_inputs },
+        &work,
+        &output,
+    );
     let _ = std::fs::remove_dir_all(&work);
     match result {
         Ok(()) => ExitCode::SUCCESS,

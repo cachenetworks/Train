@@ -1,0 +1,2 @@
+// error: T0081
+depart { let x = 1; let a = &x; let y = move x; }

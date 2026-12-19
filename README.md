@@ -151,8 +151,14 @@ depart {
 }
 ```
 
-Reserved but not yet implemented (the compiler says so with `T0013`):
-`track`, async, references and `unsafe`.
+Train supports [explicit moves, scoped loans and unsafe call boundaries](docs/SPECIFICATION.md#9-ownership-and-memory-safety).
+The unreleased advanced language implementation includes local value-capturing
+closures, custom iterators, prelude `Option` and `Result`, `?` propagation,
+structured native worker groups, typed signals and unsafe scalar C imports.
+Native objects and static archives can be linked via `trainc --link PATH`
+or the `native` section of `manifest.freight`.
+See [RFC 0002](docs/rfcs/0002-advanced-language.md) for the supported subset.
+First-class references, escaping closures and general futures remain *Proposed*.
 
 ## Documentation
 

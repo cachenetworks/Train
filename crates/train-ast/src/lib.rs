@@ -68,8 +68,17 @@ pub enum Receiver {
     RefMut,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FunctionKind {
+    Train,
+    Async,
+    Foreign,
+    Signal,
+}
 #[derive(Clone, Debug)]
 pub struct FnDecl {
+    pub kind: FunctionKind,
+    pub unsafe_fn: bool,
     /// Declared `pub`: callable from other modules.
     pub public: bool,
     pub name: String,
@@ -198,15 +207,24 @@ pub enum ForIter {
 
 #[derive(Clone, Debug)]
 pub struct Block {
+    pub unsafe_reason: Option<String>,
     pub stmts: Vec<Stmt>,
     /// Final expression without a trailing `;`, which is the block's value.
     pub tail: Option<Box<Expr>>,
     pub span: Span,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Value,
+    Move,
+    Shared,
+    Exclusive,
+}
+
 #[derive(Clone, Debug)]
 pub enum Stmt {
-    Let { name: String, name_span: Span, mutable: bool, ty: Option<TypeExpr>, init: Expr, span: Span },
+    Let { binding: Binding, name: String, name_span: Span, mutable: bool, ty: Option<TypeExpr>, init: Expr, span: Span },
     Expr(Expr),
 }
 
@@ -450,7 +468,7 @@ fn renumber_pattern(p: &mut Pattern, next: &mut u32) {
     }
 }
 
-fn renumber_expr(e: &mut Expr, next: &mut u32) {
+pub fn renumber_expr(e: &mut Expr, next: &mut u32) {
     fresh(&mut e.id, next);
     match &mut e.kind {
         ExprKind::Int(_)

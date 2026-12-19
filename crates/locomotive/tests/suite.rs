@@ -113,7 +113,7 @@ fn compile_fail() {
     }
 }
 
-/// `-g` adds DWARF sections to ELF objects; other formats are rejected.
+/// Exercise both debug formats and the non-debug path.
 #[test]
 fn debug_info_for_elf_objects() {
     let path = root().join("run-pass/hello.train");
@@ -125,7 +125,26 @@ fn debug_info_for_elf_objects() {
     let has = |obj: &[u8], name: &[u8]| obj.windows(name.len()).any(|w| w == name);
     assert!(!has(&plain, b".debug_line"));
     assert!(has(&debug, b".debug_line") && has(&debug, b".debug_info"));
-    assert!(locomotive::emit_object_with(&checked, OptLevel::Debug, Some("x86_64-pc-windows-msvc"), true).is_err());
+    assert!(has(&debug, b".debug_loc"));
+    // Cranelift cannot emit the page relocations for ARM64 COFF.
+    let arm =
+        locomotive::emit_object_with(&checked, OptLevel::Debug, Some("aarch64-pc-windows-msvc"), true).unwrap_err();
+    assert!(format!("{arm:?}").contains("unsupported target"));
+    for (target, section) in [
+        ("aarch64-unknown-linux-gnu", ".debug_info"),
+        ("x86_64-pc-windows-msvc", ".debug$S"),
+        ("x86_64-apple-darwin", "__debug_line"),
+        ("aarch64-apple-darwin", "__debug_info"),
+    ] {
+        let obj = locomotive::emit_object_with(&checked, OptLevel::Debug, Some(target), true).unwrap();
+        assert!(has(&obj, section.as_bytes()));
+        assert!(has(&obj, b"hello.train"));
+        if target.contains("windows") {
+            assert!(has(&obj, b"depart\0"));
+            // S_LOCAL, signed 64-bit primitive type, flags, name.
+            assert!(has(&obj, b"\x3e\x11\x76\0\0\0\0\0a\0"));
+        }
+    }
 }
 
 /// Objects for every supported target start with the right file magic.

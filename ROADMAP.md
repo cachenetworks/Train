@@ -9,13 +9,13 @@ reflects the code in this repository.
 | v0.0.2 | Starting Engine | Lexer and parser | **Done** |
 | v0.0.3 | First Carriage | AST and module system | **Done** (shipped in v0.1.1) |
 | v0.1.0 | First Departure | Executable core language | **Done** (scalar subset, native executables) |
-| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5; generic types in v0.1.6 |
-| v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Not started |
-| v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | Not started |
+| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5; generic types in v0.1.6, collections unreleased |
+| v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Implemented for explicit moves and lexical loans, unreleased ([scope](docs/rfcs/0001-ownership.md)) |
+| v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | In progress (DWARF and CodeView scalar debug info) |
 | v0.5.0 | Freight Service | Package manager | Manifest reader only |
-| v0.6.0 | Switching Tracks | `track` structured concurrency, async | Not started |
+| v0.6.0 | Switching Tracks | `track` structured concurrency, async | Initial scalar worker subset implemented, unreleased ([RFC 0002](docs/rfcs/0002-advanced-language.md)) |
 | v0.7.0 | Green Signals | Signal LSP, Rail formatter, Inspector linter, VS Code | Not started |
-| v0.8.0 | Connecting Stations | C FFI, standard library breadth | Not started |
+| v0.8.0 | Connecting Stations | C FFI, standard library breadth | Unsafe numeric imports and explicit object/archive linking implemented; broader interoperability and library pending |
 | v0.9.0 | Final Inspection | Security, performance, stabilisation | Not started |
 | v1.0.0 | All Aboard | Stable release | — |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |

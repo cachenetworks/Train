@@ -249,6 +249,12 @@ struct Project {
     manifest: manifest::Manifest,
 }
 
+impl Project {
+    fn native_inputs(&self) -> Vec<PathBuf> {
+        self.manifest.native.values().map(|path| self.root.join(path)).collect()
+    }
+}
+
 fn find_project() -> Result<Project, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = cwd
@@ -353,7 +359,13 @@ fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
     let (opt, prof) = profile(o);
     let out_dir = p.root.join(BUILD_DIR).join(prof);
     let exe = out_dir.join(locomotive::exe_name(&p.manifest.name));
-    locomotive::build_executable(&checked, opt, &out_dir.join("obj"), &exe).map_err(tool_error)?;
+    locomotive::build_executable_configured(
+        &checked,
+        locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(), ..Default::default() },
+        &out_dir.join("obj"),
+        &exe,
+    )
+    .map_err(tool_error)?;
     progress.stage("Generating machine code", "Generated code");
     progress.stage("Coupling carriages (linking)", "Linked");
     progress.stage("All signals green", "Done");
@@ -443,7 +455,13 @@ fn cmd_test(o: &Opts) -> ExitCode {
         let result: Result<(), String> = (|| {
             let checked = check_entry(&quiet, &p, &progress, t).map_err(|_| "did not compile".to_string())?;
             let exe = work.join(locomotive::exe_name(&stem));
-            locomotive::build_executable(&checked, opt, &work.join("obj"), &exe).map_err(|e| e.to_string())?;
+            locomotive::build_executable_configured(
+                &checked,
+                locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(), ..Default::default() },
+                &work.join("obj"),
+                &exe,
+            )
+            .map_err(|e| e.to_string())?;
             let out = Command::new(&exe).output().map_err(|e| format!("could not run: {e}"))?;
             if out.status.success() {
                 Ok(())

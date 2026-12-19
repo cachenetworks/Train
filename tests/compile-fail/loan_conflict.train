@@ -1,0 +1,2 @@
+// error: T0081
+depart { let mut x = 0; let a = &mut x; let b = &x; }

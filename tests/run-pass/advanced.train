@@ -1,0 +1,46 @@
+struct Counter { i: i64 }
+impl Counter {
+    fn next(&mut self) -> Option<i64> {
+        if self.i == 3 { return Option.None; }
+        self.i += 1;
+        Option.Some(self.i)
+    }
+}
+
+fn check(n: i64) -> Result<i64, i64> {
+    if n < 0 { return Result.Err(99); }
+    Result.Ok(n)
+}
+
+fn twice(n: i64) -> Result<i64, i64> {
+    let value = check(n)?;
+    Result.Ok(value * 2)
+}
+
+depart {
+    let mut offset = 3;
+    let add = |x: i64| x + offset;
+    offset = 9;
+    let counter = Counter { i: 0 };
+    for x in iter(counter) {
+        say(add(x));
+    }
+    match twice(3) { Ok(x) => say(x), Err(e) => say(e) }
+    match twice(-1) { Ok(x) => say(x), Err(e) => say(e) }
+    let mut text = String.from("abc");
+    let length = || text.len();
+    text = String.from("abcd");
+    assert(length() == 3);
+    assert(text.len() == 4);
+    let mut count = 0;
+    for x in iter(counter) {
+        if x == 1 { continue; }
+        for _ in iter(counter) {
+            count += 1;
+            break;
+        }
+        if x == 2 { break; }
+    }
+    assert(count == 1);
+    assert(counter.i == 0);
+}

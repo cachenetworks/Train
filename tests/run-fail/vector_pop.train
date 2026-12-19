@@ -1,0 +1,2 @@
+// panic: pop from empty vector
+depart { let mut v: Vec<i64> = Vec.new(); say(v.pop()); }

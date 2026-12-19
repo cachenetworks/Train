@@ -17,6 +17,10 @@ train-types.workspace = true
 train-codegen.workspace = true
 train-tir.workspace = true
 cc.workspace = true
+object = { version = "0.40", default-features = false, features = ["read"] }
 
 [dev-dependencies]
 proptest.workspace = true
+
+[build-dependencies]
+cc.workspace = true

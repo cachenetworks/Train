@@ -360,6 +360,7 @@ name = "locomotive"
 version = "0.1.12"
 dependencies = [
  "cc",
+ "object",
  "proptest",
  "train-ast",
  "train-codegen",
@@ -588,6 +589,7 @@ dependencies = [
 name = "train-cli"
 version = "0.1.12"
 dependencies = [
+ "cc",
  "locomotive",
  "train-diagnostics",
 ]

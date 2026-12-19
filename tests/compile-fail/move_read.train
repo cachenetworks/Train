@@ -1,0 +1,2 @@
+// error: T0080
+depart { let s = String.new(); let t = move s; say(s); }

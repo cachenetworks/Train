@@ -1,0 +1,2 @@
+// error: T0086
+depart { await unknown(1); }

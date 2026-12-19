@@ -1,0 +1,52 @@
+signal messages: i64;
+signal ready: bool;
+signal single: f32;
+signal double: f64;
+signal signed: i32;
+signal unsigned: u64;
+async fn produce(n: i64) -> i64 {
+    let s = String.from("task");
+    assert(s.len() == 4);
+    emit messages(n);
+    emit messages(n + 1);
+    emit ready(true);
+    n
+}
+async fn receive(n: i64) -> i64 {
+    assert(listen ready());
+    let x = listen messages();
+    let y = listen messages();
+    assert(y == x + 1);
+    n + x + y
+}
+async fn square(n: i64) -> i64 { n * n }
+async fn nested(n: i64) -> i64 { await square(n) }
+depart {
+    track {
+        let total = receive(2);
+        let sent = produce(5);
+    }
+    say(total);
+    say(sent);
+    say(await square(7));
+    assert(await nested(6) == 36);
+    emit single(-0.25);
+    emit double(1.125);
+    emit signed(-42);
+    emit unsigned(18446744073709551615);
+    assert(listen signed() == -42);
+    assert(listen unsigned() == 18446744073709551615);
+    assert(listen single() == -0.25);
+    assert(listen double() == 1.125);
+    for i in 0..3 {
+        if i == 1 {
+            track {
+                let a = square(i);
+                let b = nested(i + 1);
+            }
+            assert(a + b == 5);
+        } else {
+            assert(await square(i) == i * i);
+        }
+    }
+}

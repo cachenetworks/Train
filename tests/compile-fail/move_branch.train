@@ -1,0 +1,2 @@
+// error: T0080
+depart { let x = 1; if true { let y = move x; } say(x); }

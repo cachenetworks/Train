@@ -223,3 +223,31 @@ fn generic_impls_and_methods() {
     assert_eq!(codes(&format!("{opt}depart {{ let a = Option.of(3); say(a.get(true)); }}")), vec!["T0021"]);
     assert_eq!(codes("struct W<T> { v: T }\nimpl<U> W<T> { }\ndepart {}"), vec!["T0013"]);
 }
+
+#[test]
+fn scoped_loans_use_local_identity() {
+    ok("depart { let mut x = 1; { let w = &mut x; let x = 4; w += x; } say(x); }");
+    assert_eq!(codes("depart { let mut x = 1; let a = &x; x += 1; }"), vec!["T0081"]);
+    assert_eq!(codes("depart { let mut x = 1; let a = &mut x; let b = move a; }"), vec!["T0082"]);
+}
+#[test]
+fn unsafe_does_not_propagate_to_callees() {
+    assert_eq!(codes("unsafe fn a() {} unsafe fn b() { a(); } depart {}"), vec!["T0083"]);
+}
+
+#[test]
+fn native_declarations_and_signals() {
+    ok(
+        r#"unsafe extern "C" fn narrow(a: i8, b: u8, c: i16, d: u16) -> i8; depart { let x = unsafe("matches C ABI") { narrow(-1, 255, -2, 65535) }; }"#,
+    );
+    ok("signal x: f32; async fn f(n: i64) -> i64 { emit x(1.5); n } depart { let n = await f(2); assert(listen x() == 1.5); }");
+    assert_eq!(codes("async fn f(n: i64) -> i64 { n } depart { f(1); }"), vec!["T0086"]);
+    assert_eq!(codes("signal x: String; depart {}"), vec!["T0085"]);
+    assert_eq!(codes(r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { abs(1); }"#), vec!["T0083"]);
+    assert_eq!(codes(r#"unsafe extern "C" fn _Exit(x: i32); depart {}"#), vec!["T0085"]);
+}
+
+#[test]
+fn advanced_value_lowering() {
+    ok("fn f(n: i64) -> Result<i64, i64> { let r: Result<i64, i64> = Result.Ok(n); Result.Ok(r?) } depart { let x = 2; let f = |n: i64| n + x; assert(f(3) == 5); }");
+}

@@ -1,0 +1,3 @@
+// error: T0086
+async fn square(n: i64) -> i64 { n*n }
+depart { square(1); }

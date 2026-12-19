@@ -155,3 +155,50 @@ compiled like an ordinary method. This is monomorphisation of `Self`,
 consistent with D-015/D-017: no vtables, and calls stay direct. Trait methods
 of built-in types are compiled from the checker's instance list, because
 their keys belong to the type rather than to the impl's module.
+
+## D-021: Collection lifetime and backend selection (2026-12-17)
+
+Use length-prefixed buffers with process lifetime and copy on mutation.
+Snapshots remain valid without exposing pointers or requiring drop analysis.
+This trades memory for simplicity and makes large growth loops expensive.
+Native builds embed a host C object. Cross builds can link the same source
+compiled for the target. Collection operations and debug metadata use TIR
+so mutable places and named locals have one representation. The original
+backend remains a differential reference for the shared language subset.
+
+## D-022: Explicit transfers and scoped aliases (2026-12-17)
+
+[RFC 0001](docs/rfcs/0001-ownership.md) preserves existing snapshot copies.
+Transfers are explicit. Loans resolve to owner IDs and end at lexical block
+boundaries. Alias reads in value contexts copy values, so no native reference
+escapes. Unsafe functions require a reason-bearing call boundary without
+disabling compiler checks.
+
+## D-023: Frame reclamation (2026-12-17)
+
+This supersedes D-021's process lifetime. Immutable buffer snapshots allow
+each callee to reclaim its own allocations and keep results or receiver
+updates in the caller. TIR supplies live roots for intermediate cleanup.
+Conservative scanning accepts delayed reclamation for colliding integer
+cells. Review this invariant before adding shared mutation or threads.
+
+## D-024: Restricted advanced language and scalar native task boundary (2026-12-17)
+
+[RFC 0002](docs/rfcs/0002-advanced-language.md) defines local snapshot
+closures and lowers iterator and propagation syntax to existing checked
+expressions. The prelude supplies generic Option and Result while retaining
+module-local declarations. Workers exchange only i64 inputs and results;
+all group arguments evaluate before spawn, then every private handle is
+joined. Signals carry typed scalar bits through synchronized queues.
+Thread-local allocation lists keep heap frames isolated. Unsafe C imports
+are explicit ABI contracts limited to supported numeric scalars. Reference
+escape, general futures and raw pointers remain outside the initial design.
+
+## D-025: Explicit native linker inputs and panic termination (2026-12-17)
+
+Accept target-compatible object and static archive paths in CLI order or in
+lexicographic manifest alias order. Linking stays explicit and foreign ABI
+contracts remain unsafe. Narrow signed and unsigned C integers use their
+respective ABI extension attributes. Use `_Exit(101)` on panic in both the
+generated code and C runtime to prevent concurrent execution of exit handlers.
+Normal process exit still releases queued signals.

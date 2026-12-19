@@ -52,7 +52,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Per-field visibility (`pub` fields)
 - [x] `for` loops over ranges and arrays
 - [x] Fixed-size arrays with bounds-checked indexing
-- [ ] Owned `String`, slices, growable collections
+- [x] Owned `String`, slices, growable collections
 - [x] Explicit, checked `as` conversions
 - [x] Generic functions (monomorphised)
 - [x] Generic structs and enums
@@ -62,38 +62,48 @@ Tick a task only when it is implemented **and** covered by passing tests.
 
 ## Phase 3 — Native compilation
 - [x] Design TIR ([docs/TIR.md](docs/TIR.md); implementation is a v0.3.0 prerequisite)
-- [ ] Implement TIR (`train-tir` crate, TIR backend, differential test)
+- [x] Implement TIR (`train-tir` crate, TIR backend, differential test)
 - [x] Cranelift backend integration
 - [x] Function calling convention (platform C ABI)
 - [x] Linking (MSVC `link.exe` on Windows, `cc` on Unix)
 - [x] Standalone executables
 - [x] Debug and release builds
 - [x] Debug info: DWARF line tables and functions for ELF (`trainc -g`), verified with binutils
-- [ ] Debug info: CodeView/PDB for Windows, DWARF for Mach-O, variables and types
-- [x] Cross-compilation targets (objects for x86_64/aarch64 Windows, Linux, macOS; Linux validated under WSL)
+- [x] Debug info: CodeView/PDB for Windows x64, DWARF for Mach-O, primitive scalar variables and types
+- [x] Cross-compilation targets (objects for Windows x64 and x86_64/aarch64 Linux and macOS; Linux validated under WSL)
 - [x] Performance benchmarks (see BENCHMARKS.md)
 
 ## Phase 4 — Memory safety
-- [ ] Specify ownership semantics (RFC)
-- [ ] Move analysis
-- [ ] Immutable and mutable borrowing
-- [ ] Lifetime analysis
-- [ ] Deterministic destruction
-- [ ] Borrow checker
-- [ ] Explicit `unsafe` boundaries
-- [ ] Positive and compile-fail ownership tests
-- [ ] Memory-safety audit
+- [x] Specify ownership semantics ([RFC 0001](docs/rfcs/0001-ownership.md))
+- [x] Move analysis (explicit whole-local transfers)
+- [x] Immutable and mutable borrowing (scoped aliases)
+- [x] Lifetime analysis (lexical loans and TIR liveness)
+- [x] Deterministic destruction (native buffer cleanup)
+- [x] Borrow checker
+- [x] Explicit `unsafe` boundaries
+- [x] Positive and compile-fail ownership tests
+- [x] [Memory-safety audit](docs/MEMORY_SAFETY_AUDIT.md)
 
 ## Phase 5 — Advanced language
 - [x] Generics (functions, types, methods; monomorphised)
 - [x] Traits (signatures, impls, bounds; see Phase 2 for follow-ups)
-- [ ] Closures
-- [ ] Iterators
-- [ ] `Result` and `?` propagation
-- [ ] `track` structured concurrency
-- [ ] async / await
-- [ ] Typed signals
-- [ ] C FFI
+- [x] Closures (local expression closures, snapshot captures)
+- [x] Iterators (custom `next()` protocol)
+- [x] `Result` and `?` propagation
+- [x] `track` structured concurrency (joined scalar workers)
+- [x] async / await (native scalar workers, immediate await)
+- [x] Typed signals (scalar FIFO queues)
+- [x] C FFI (unsafe scalar imports)
+
+See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
+[KNOWN_ISSUES](KNOWN_ISSUES.md) for the implemented scope. Follow-ups:
+- [ ] First-class closures and captures with richer ownership semantics
+- [ ] General futures, cancellation and expanded worker signatures
+- [ ] Broader C interoperability and library configuration
+  - [x] Narrow integer ABI and explicit native object/archive configuration
+- [ ] Race-detector coverage and independent concurrency review
+  - [x] Targeted C runtime ThreadSanitizer coverage and independent static review
+  - [ ] Independently validate task handle joins in TIR and broaden generated-code coverage
 
 ## Phase 6 — Ecosystem
 - [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help

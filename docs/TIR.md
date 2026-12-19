@@ -1,13 +1,16 @@
 # TIR: Train Intermediate Representation
 
-**Status:** *Proposed design.* Nothing in this document is implemented. The
-compiler still lowers the typed AST straight to Cranelift (DECISIONS D-003).
-TIR must exist before the ownership and borrow checker (ROADMAP v0.3.0), and
-this document is the plan for building it.
+**Status.** The `train-tir` crate builds, validates and prints typed control
+flow. Use `trainc --emit tir` to inspect it and `--backend tir` to compile it.
+Debug builds with `-g` and collection operations select TIR automatically.
+The suite checks both backend selections against the same output and panic
+fixtures. Collection cases share the TIR path. Ownership syntax also selects TIR. Section 5 describes the implemented
+analyses. First-class reference operands and explicit drop terminators in
+the original design remain *Proposed*.
 
 ## 1. Why a new IR
 
-Code generation today walks the typed AST. That works while every value is
+The original backend walks the typed AST. That works while every value is
 plain data copied by value (D-009), but the next stages need things the AST
 cannot express directly:
 
@@ -77,10 +80,9 @@ rvalue  = use operand
         | ref place | ref_mut place        -- v0.3.0, once references exist
 ```
 
-Before ownership lands, every operand on today's types is a `copy`. The TIR
-builder decides between `copy` and `move` using one type property, `is_copy`:
-scalars, `str` and aggregates made only of Copy types are Copy, and `String`
-and other owning types are not.
+Value operands carry snapshots. For explicit transfers the builder
+records a source read, assigns the destination, then emits a `moved`
+event. An alias shares the owner's local ID.
 
 ### 3.3 Statements
 
@@ -140,22 +142,18 @@ block, in the style of rustc's MIR builder:
 Short-circuiting, loops and `match` all produce real CFG edges, so the
 analyses that need them come for free.
 
-## 5. Analyses planned on TIR (v0.3.0)
+## 5. Ownership analyses
 
-1. **Move checking**: a forward dataflow of "maybe moved" bits per place. A
-   use of a maybe-moved place is the planned `T0042` error ("use after move",
-   in the reserved T0040–T0059 range).
-2. **Borrow checking**: liveness of references plus conflict detection
-   between `ref`/`ref_mut` and writes. This is a non-lexical-lifetimes
-   design, intentionally simpler than Polonius, with no two-phase borrows at
-   first.
-3. **Drop elaboration**: insert `drop` terminators at `storage_dead` points for
-   owning locals that are initialised, using drop flags where initialisation
-   is only partial or conditional. This is what makes an owned `String` and
-   growable collections sound.
-4. **Definite initialisation**: the same dataflow as moves. It replaces the
-   AST-level "binding must be initialised" rule once deferred initialisation
-   exists.
+Lexical loans are checked during name resolution by local identity.
+`ownership.rs` propagates the set of possibly moved locals forward over
+reachable CFG edges until stable. Whole assignments remove entries and
+joins take the union. Static `read` and `moved` events emit no machine code.
+
+`lifetime.rs` computes liveness backward. Projected writes keep the entire
+base alive. Call destinations, receiver writeback and returns are explicit
+in the transfer functions. The backend passes live heap cells to frame
+cleanup at scope ends and jumps. Returns retain results and writeback.
+See [the audit](MEMORY_SAFETY_AUDIT.md) for the runtime invariants.
 
 ## 6. Lowering TIR to Cranelift
 

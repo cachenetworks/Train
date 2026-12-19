@@ -1,0 +1,21 @@
+// panic: assertion failed at
+signal left: i64;
+signal right: i64;
+async fn first(n: i64) -> i64 {
+    emit left(n);
+    let ready = listen right();
+    assert(ready == 0);
+    n
+}
+async fn second(n: i64) -> i64 {
+    emit right(n);
+    let ready = listen left();
+    assert(ready == 0);
+    n
+}
+depart {
+    track {
+        let a = first(1);
+        let b = second(2);
+    }
+}

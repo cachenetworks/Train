@@ -161,6 +161,7 @@ pub enum TokenKind {
     StarEq,
     SlashEq,
     PercentEq,
+    Pipe,
     Question,
     Eof,
 }
@@ -217,6 +218,7 @@ impl TokenKind {
             TokenKind::StarEq => "*=",
             TokenKind::SlashEq => "/=",
             TokenKind::PercentEq => "%=",
+            TokenKind::Pipe => "|",
             TokenKind::Question => "?",
             _ => "",
         }
@@ -515,6 +517,7 @@ impl Lexer<'_> {
             (b'>', _) => (Gt, 1),
             (b'!', _) => (Bang, 1),
             (b'&', _) => (Amp, 1),
+            (b'|', _) => (Pipe, 1),
             (b'?', _) => (Question, 1),
             _ => {
                 let ch = self.src[start..].chars().next().unwrap();

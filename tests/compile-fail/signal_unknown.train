@@ -1,0 +1,2 @@
+// error: T0086
+depart { emit missing(1); }
