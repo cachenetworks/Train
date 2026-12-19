@@ -79,3 +79,6 @@
   output hidden, so latency grows with the session and earlier side effects
   (signals, workers, C calls) happen again. Boarding project modules is not
   supported.
+- **Manual renders documentation as plain text.** Doc comments are not parsed
+  as Markdown, there are no cross-links between items, `impl` methods are not
+  listed, and dependency packages are not documented.

@@ -12,6 +12,7 @@ path = "src/main.rs"
 locomotive.workspace = true
 train-diagnostics.workspace = true
 train-fmt.workspace = true
+train-ast.workspace = true
 
 [dev-dependencies]
 cc.workspace = true

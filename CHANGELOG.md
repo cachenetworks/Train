@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Manual (`train doc`): static HTML pages per module in `build/doc/` with
+  signatures, `///` item docs and `//!` module docs for public items.
 - Platform (`train repl`): interactive sessions that print bare expressions and
   keep accepted items and `let` bindings; `:show`, `:reset`, `:quit`.
 - Freight: local path dependencies (`geo { path: "../geo", version: "^1.2" }`)

@@ -118,7 +118,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] VS Code extension
 - [ ] Conductor debugger
 - [ ] Speedometer profiler
-- [ ] Manual documentation generator
+- [x] Manual documentation generator
 - [ ] Junction toolchain manager
 - [ ] Depot registry
 - [ ] Trainyard playground

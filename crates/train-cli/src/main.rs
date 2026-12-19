@@ -1,5 +1,6 @@
 //! `train`: the Train command-line interface.
 
+mod doc;
 mod freight;
 mod manifest;
 mod repl;
@@ -40,12 +41,13 @@ COMMANDS:
     lint                 Run the Inspector linter over the project
     repair               Apply the linter's safe fixes (--dry-run to preview)
     repl                 Platform: evaluate Train interactively
+    doc                  Manual: write HTML documentation to build/doc/
     clean                Remove build output
     version              Print version information
     help                 Print this message
 
 NOT YET IMPLEMENTED (see ROADMAP.md):
-    speedtest, doc
+    speedtest
 
 OPTIONS:
     --release                  Build with optimisations (assemble, depart, test)
@@ -116,7 +118,8 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         "repl" => cmd_repl(),
-        "speedtest" | "doc" => {
+        "doc" => cmd_doc(&opts),
+        "speedtest" => {
             eprintln!("train: `{cmd}` is not implemented yet. See ROADMAP.md for planned tooling.");
             ExitCode::from(exit::NOT_IMPLEMENTED)
         }
@@ -858,6 +861,34 @@ fn cmd_fmt(o: &Opts) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn cmd_doc(o: &Opts) -> ExitCode {
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let quiet = Opts { quiet: true, ..clone_opts(o) };
+    let progress = Progress { o: &quiet };
+    let checked = match check_entry(&quiet, &p, &progress, &p.root.join(ENTRY)) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let mut pages: Vec<doc::Page> = checked
+        .modules()
+        .iter()
+        .filter(|m| checked.sources.get(m.file).path.starts_with(&p.root))
+        .map(|m| doc::page(m, &checked.sources.get(m.file).text, m.name == locomotive::ENTRY_MODULE))
+        .collect();
+    pages.sort_by(|a, b| a.module.cmp(&b.module));
+    let out = p.root.join(BUILD_DIR).join("doc");
+    if let Err(e) = doc::write(&p.manifest.name, &pages, &out) {
+        return tool_error(format!("cannot write `{}`: {e}", out.display()));
+    }
+    if !o.quiet {
+        eprintln!("Documented {} module(s) in {}", pages.len(), out.join("index.html").display());
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_repl() -> ExitCode {

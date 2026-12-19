@@ -9,6 +9,7 @@ use std::process::Command;
 pub use train_codegen::OptLevel;
 use train_diagnostics::{render, render_json, Diagnostic, RenderOptions, Severity, SourceMap, Style};
 pub use train_lint::{Fix, Lint};
+pub use train_types::ENTRY_MODULE;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -62,6 +63,12 @@ impl Checked {
     pub fn lints(&self) -> Vec<Lint> {
         let Some((modules, _)) = &self.program else { return Vec::new() };
         modules.iter().flat_map(|m| train_lint::lint(&m.items, &self.sources.get(m.file).text)).collect()
+    }
+
+    /// Parsed modules (entry first is not guaranteed), if the frontend
+    /// produced a program.
+    pub fn modules(&self) -> &[train_ast::Module] {
+        self.program.as_ref().map_or(&[], |(m, _)| m.as_slice())
     }
 
     /// Named tests in the entry module: free, non-generic `fn test_*()` with

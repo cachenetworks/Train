@@ -592,6 +592,7 @@ version = "0.1.12"
 dependencies = [
  "cc",
  "locomotive",
+ "train-ast",
  "train-diagnostics",
  "train-fmt",
 ]
