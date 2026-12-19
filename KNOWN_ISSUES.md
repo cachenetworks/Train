@@ -51,6 +51,8 @@
   layouts are unavailable. Mach-O has object-level tests only. Windows ARM64
   COFF relocations are unsupported by the current Cranelift backend.
 - **Runtime is behind optimised Rust** on loop- and array-heavy code (about 2x on `sieve`; see [BENCHMARKS.md](BENCHMARKS.md)). Cranelift does no loop optimisation, and bounds checks are not hoisted.
-- **`train test` has no timeout.** A ticket that loops forever hangs the run.
+- **Ticket tests run one process each.** Every named `fn test_*()` is compiled
+  and linked as its own executable, so large tickets build slowly. Tests run
+  sequentially.
 - **Not implemented:** `repair`, `fmt`, `lint`, `speedtest`, `doc`, `repl`. These commands exit with code 3.
 - **Fuzzing has not been run.** The `fuzz/` harness compiles (`cargo check` on stable), but it has not been run locally or in CI because it needs nightly Rust and `cargo-fuzz`.

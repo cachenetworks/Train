@@ -33,7 +33,7 @@ COMMANDS:
     depart  (run)        Build and run the project
     assemble (build)     Build a standalone executable
     inspect (check)      Check the project for errors without building
-    test                 Compile and run every .ticket file under tests/
+    test [FILTER...]     Run tickets under tests/; each `fn test_*()` runs separately
     clean                Remove build output
     version              Print version information
     help                 Print this message
@@ -50,6 +50,7 @@ OPTIONS:
     --message-format <fmt>     human (default) or json
     --color <when>             auto (default), always or never
     --strict                   Treat warnings as errors (inspect)
+    --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
     0 success, 1 compile errors or failed tests, 2 tool or environment error,
@@ -63,6 +64,7 @@ struct Opts {
     strict: bool,
     report: ReportOptions,
     target: Option<String>,
+    timeout: u64,
     positional: Vec<String>,
 }
 
@@ -122,6 +124,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         },
         target: None,
+        timeout: DEFAULT_TIMEOUT,
         positional: Vec::new(),
     };
     let mut it = args.iter();
@@ -131,8 +134,13 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
             "--strict" => o.strict = true,
-            "--all" => {} // `train test` already runs every ticket.
+            "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
+            "--timeout" => {
+                let v = it.next().ok_or("--timeout needs a number of seconds")?;
+                o.timeout =
+                    v.parse().ok().filter(|&n: &u64| n > 0).ok_or("--timeout must be a positive number of seconds")?;
+            }
             "--target" => o.target = Some(it.next().ok_or("--target needs a value")?.clone()),
             "--message-format" => match it.next().map(String::as_str) {
                 Some("human") => o.report.format = MessageFormat::Human,
@@ -427,6 +435,79 @@ fn find_tickets(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Default wall-clock limit for one test run, in seconds.
+const DEFAULT_TIMEOUT: u64 = 60;
+
+/// One runnable test: a whole ticket (its `depart` block) or one named
+/// `fn test_*()` inside it.
+struct Case {
+    ticket: PathBuf,
+    rel: String,
+    name: Option<String>,
+}
+
+impl Case {
+    fn id(&self) -> String {
+        match &self.name {
+            Some(n) => format!("{}::{n}", self.rel),
+            None => self.rel.clone(),
+        }
+    }
+}
+
+/// Ticket text with its `depart` block replaced by a call to `name`.
+fn named_entry(text: &str, depart: Option<(usize, usize)>, name: &str) -> String {
+    let call = format!("depart {{ {name}(); }}");
+    match depart {
+        Some((a, b)) if a <= b && b <= text.len() && text.is_char_boundary(a) && text.is_char_boundary(b) => {
+            format!("{}{call}{}", &text[..a], &text[b..])
+        }
+        _ => format!("{text}\n{call}\n"),
+    }
+}
+
+/// Run `exe`, killing it once `timeout` seconds have passed.
+fn run_with_timeout(exe: &Path, timeout: u64) -> Result<(), String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(exe)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run: {e}"))?;
+    // Drain stderr on a thread so a chatty test cannot block on a full pipe.
+    let mut pipe = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = pipe.as_mut() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {timeout}s"));
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let stderr = reader.join().unwrap_or_default();
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "exited with {}\n{}",
+            status.code().map_or("a signal".into(), |c| c.to_string()),
+            String::from_utf8_lossy(&stderr).trim_end()
+        ))
+    }
+}
+
 fn cmd_test(o: &Opts) -> ExitCode {
     let p = match find_project() {
         Ok(p) => p,
@@ -445,15 +526,54 @@ fn cmd_test(o: &Opts) -> ExitCode {
     let work = p.root.join(BUILD_DIR).join(prof).join("tickets");
     let quiet = Opts { quiet: true, ..clone_opts(o) };
     let progress = Progress { o: &quiet };
+    let src = [p.root.join("src")];
     let (mut passed, mut failed) = (0, 0);
-    if !json {
-        eprintln!("Checking {} ticket(s)\n", tickets.len());
-    }
+
+    // A ticket with named tests runs each in its own executable; otherwise
+    // its `depart` block is the single case.
+    let mut cases = Vec::new();
+    let mut texts = std::collections::HashMap::new();
     for t in &tickets {
         let rel = t.strip_prefix(&p.root).unwrap_or(t).to_string_lossy().replace('\\', "/");
-        let stem = rel.trim_end_matches(".ticket").replace(['/', '\\'], "_");
+        let Ok(checked) = check_entry(&quiet, &p, &progress, t) else {
+            if o.positional.is_empty() || o.positional.iter().any(|f| rel.contains(f.as_str())) {
+                failed += 1;
+                report_case(json, &rel, &Err("did not compile".into()));
+            }
+            continue;
+        };
+        let (names, depart) = checked.named_tests();
+        if names.is_empty() {
+            cases.push(Case { ticket: t.clone(), rel, name: None });
+        } else {
+            texts.insert(t.clone(), (std::fs::read_to_string(t).unwrap_or_default(), depart));
+            cases.extend(names.into_iter().map(|n| Case { ticket: t.clone(), rel: rel.clone(), name: Some(n) }));
+        }
+    }
+    let total = cases.len();
+    cases.retain(|c| o.positional.is_empty() || o.positional.iter().any(|f| c.id().contains(f.as_str())));
+    let filtered = total - cases.len();
+    if !json {
+        eprintln!("Checking {} test(s)\n", cases.len());
+    }
+    for c in &cases {
+        let id = c.id();
+        let stem = id.trim_end_matches(".ticket").replace(['/', '\\', ':', '.'], "_");
         let result: Result<(), String> = (|| {
-            let checked = check_entry(&quiet, &p, &progress, t).map_err(|_| "did not compile".to_string())?;
+            let checked = match &c.name {
+                None => check_entry(&quiet, &p, &progress, &c.ticket).map_err(|_| "did not compile".to_string())?,
+                Some(n) => {
+                    let (text, depart) = &texts[&c.ticket];
+                    let entry = named_entry(text, *depart, n);
+                    let checked =
+                        locomotive::check_program(&c.ticket, entry, &src, &mut |f| std::fs::read_to_string(f).ok());
+                    if checked.error_count() > 0 {
+                        eprint!("{}", checked.render(o.report));
+                        return Err("did not compile".into());
+                    }
+                    checked
+                }
+            };
             let exe = work.join(locomotive::exe_name(&stem));
             locomotive::build_executable_configured(
                 &checked,
@@ -462,42 +582,33 @@ fn cmd_test(o: &Opts) -> ExitCode {
                 &exe,
             )
             .map_err(|e| e.to_string())?;
-            let out = Command::new(&exe).output().map_err(|e| format!("could not run: {e}"))?;
-            if out.status.success() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "exited with {}\n{}",
-                    out.status.code().map_or("a signal".into(), |c| c.to_string()),
-                    String::from_utf8_lossy(&out.stderr).trim_end()
-                ))
-            }
+            run_with_timeout(&exe, o.timeout)
         })();
-        if json {
-            println!("{}", serde_like_json(&rel, &result));
-        }
         match result {
-            Ok(()) => {
-                passed += 1;
-                if !json {
-                    eprintln!("ticket {rel} ... punched");
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                if !json {
-                    eprintln!("ticket {rel} ... REJECTED: {e}");
-                }
-            }
+            Ok(()) => passed += 1,
+            Err(_) => failed += 1,
         }
+        report_case(json, &id, &result);
     }
     if !json {
-        eprintln!("\nresult: {passed} passed, {failed} failed");
+        let skipped = if filtered > 0 { format!(", {filtered} filtered out") } else { String::new() };
+        eprintln!("\nresult: {passed} passed, {failed} failed{skipped}");
     }
     if failed > 0 {
         ExitCode::from(exit::COMPILE_FAILED)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn report_case(json: bool, id: &str, result: &Result<(), String>) {
+    if json {
+        println!("{}", serde_like_json(id, result));
+    } else {
+        match result {
+            Ok(()) => eprintln!("ticket {id} ... punched"),
+            Err(e) => eprintln!("ticket {id} ... REJECTED: {e}"),
+        }
     }
 }
 

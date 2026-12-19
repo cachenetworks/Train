@@ -113,7 +113,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Rail formatter
 - [ ] Inspector linter
 - [ ] `train repair`
-- [ ] Ticket: named test functions, filtering, timeouts
+- [x] Ticket: named test functions, filtering, timeouts
 - [ ] Signal language server
 - [ ] VS Code extension
 - [ ] Conductor debugger

@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Ticket: `train test` runs each `fn test_*()` in a ticket as a separate test,
+  accepts substring filters and kills tests after `--timeout` seconds (default 60).
 - Local snapshot-capturing expression closures and custom `iter(value)` loops.
 - Prelude `Option<T>` and `Result<T, E>` and checked `?` propagation.
 - Structured native `track` groups, scalar async workers and immediate `await`.

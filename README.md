@@ -60,7 +60,7 @@ The answer is 42
 | `train depart` | `run` | Build and run |
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
 | `train inspect [--strict]` | `check` | Type-check without building |
-| `train test` | | Compile and run each `tests/**/*.ticket` |
+| `train test [FILTER...]` | | Run each `tests/**/*.ticket`, or each `fn test_*()` in it; `--timeout <secs>` |
 | `train clean` | | Remove `build/` |
 
 Diagnostics support `--professional` (no theme), `--message-format json`

@@ -56,6 +56,34 @@ impl Checked {
         self.diagnostics.len() - self.error_count()
     }
 
+    /// Named tests in the entry module: free, non-generic `fn test_*()` with
+    /// no parameters and no result. Also returns the byte range of the entry
+    /// module's `depart` block, if any, so a runner can replace it.
+    pub fn named_tests(&self) -> (Vec<String>, Option<(usize, usize)>) {
+        let Some((modules, _)) = &self.program else { return (Vec::new(), None) };
+        let Some(m) = modules.iter().find(|m| m.name == train_types::ENTRY_MODULE) else {
+            return (Vec::new(), None);
+        };
+        let (mut tests, mut depart) = (Vec::new(), None);
+        for item in &m.items {
+            match item {
+                train_ast::Item::Fn(f)
+                    if f.name.starts_with("test_")
+                        && f.kind == train_ast::FunctionKind::Train
+                        && f.generics.is_empty()
+                        && f.receiver.is_none()
+                        && f.params.is_empty()
+                        && f.ret.is_none() =>
+                {
+                    tests.push(f.name.clone())
+                }
+                train_ast::Item::Depart { span, .. } => depart = Some((span.start as usize, span.end as usize)),
+                _ => {}
+            }
+        }
+        (tests, depart)
+    }
+
     pub fn render(&self, opts: ReportOptions) -> String {
         let mut out = String::new();
         for d in &self.diagnostics {

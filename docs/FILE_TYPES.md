@@ -7,7 +7,7 @@ language. Configuration formats use small, restricted declarative grammars.
 | Extension | Role | Status in v0.1 |
 |---|---|---|
 | `.train` | Application entry point (`src/main.train`) | **Implemented.** Compiled by `train`/`trainc` |
-| `.ticket` | Tests. Each file is a program with a `depart` block. It passes if it exits with status 0 | **Implemented.** Discovered recursively under `tests/` by `train test` |
+| `.ticket` | Tests. Each free `fn test_*()` (no parameters, no result) runs as its own program; a ticket without one runs its `depart` block. A test passes if it exits with status 0 within the time limit | **Implemented.** Discovered recursively under `tests/` by `train test` |
 | `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, dependencies). Declaring a dependency is an error until Freight ships |
 | `.carriage` | Modules | **Implemented.** Declared with `carriage NAME;` and imported with `board NAME;` |
 | `.engine` | Core logic modules | Proposed. Same grammar as `.carriage` |
@@ -28,5 +28,8 @@ language. Configuration formats use small, restricted declarative grammars.
 2. The entry point is `src/main.train`.
    Each `board NAME;` loads `NAME.carriage` from the boarding file's directory
    (and, for tickets, from `src/`).
-3. `train test` compiles and runs every `tests/**/*.ticket` in sorted order.
+3. `train test [FILTER...]` compiles and runs every `tests/**/*.ticket` in sorted order.
+   Named tests are reported as `tests/x.ticket::test_name`; a filter keeps
+   tests whose name contains it. `--timeout <secs>` (default 60) kills a test
+   that runs too long and counts it as failed.
 4. Build output goes to `build/<debug|release>/`.
