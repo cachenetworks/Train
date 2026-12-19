@@ -32,7 +32,7 @@ depart {
 
 ## Quick start
 
-Requirements: a Rust toolchain (1.80 or newer), plus a system linker. On
+Requirements: a Rust toolchain (1.97 or newer; required by Cranelift), plus a system linker. On
 Windows that is Visual Studio Build Tools with "Desktop development with C++".
 On Linux and macOS, `cc` must be on `PATH`.
 

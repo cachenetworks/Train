@@ -117,6 +117,10 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- The declared minimum Rust version was 1.80 but Cranelift requires 1.97;
+  the workspace now declares 1.97 and CI builds with it. Clippy issues found
+  only by newer Rust versions were fixed.
+
 - Security: `trainc` and `train repl` used predictable temp directories that
   another local user could pre-create; they now use private, randomly named
   directories (mode 0700 on Unix).

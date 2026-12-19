@@ -31,7 +31,7 @@ impl Sha256 {
         self.buffer.extend_from_slice(data);
         let full = self.buffer.len() / 64 * 64;
         let blocks: Vec<u8> = self.buffer.drain(..full).collect();
-        for block in blocks.chunks_exact(64) {
+        for block in blocks.as_chunks::<64>().0 {
             self.compress(block);
         }
     }
@@ -45,16 +45,16 @@ impl Sha256 {
         pad.extend_from_slice(&bits.to_be_bytes());
         let buffered = std::mem::take(&mut self.buffer);
         let tail: Vec<u8> = buffered.into_iter().chain(pad).collect();
-        for block in tail.chunks_exact(64) {
+        for block in tail.as_chunks::<64>().0 {
             self.compress(block);
         }
         self.state.iter().map(|w| format!("{w:08x}")).collect()
     }
 
-    fn compress(&mut self, block: &[u8]) {
+    fn compress(&mut self, block: &[u8; 64]) {
         let mut w = [0u32; 64];
-        for (i, c) in block.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+        for (i, c) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*c);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

@@ -130,7 +130,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Memory-safety review
 - [x] Compatibility test suite ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); documentation examples are now tested)
 - [ ] Compile-time and runtime performance work
-- [ ] Platform validation
+- [x] Platform validation ([docs/PLATFORMS.md](docs/PLATFORMS.md): Windows and Linux; macOS not yet supported)
 - [ ] Installers
 - [ ] Published documentation and tutorials
 - [ ] Stable release

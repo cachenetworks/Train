@@ -37,6 +37,13 @@ jobs:
           "$TRAIN" test
           "$TRAIN" assemble --release
 
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97
+      - run: cargo build --locked --workspace
+
   vscode:
     runs-on: ubuntu-latest
     defaults:

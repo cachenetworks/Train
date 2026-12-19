@@ -119,8 +119,8 @@ impl Gen<'_> {
                 None
             };
             let mut args = b.block_params(entry).to_vec().into_iter();
-            for i in 1..=body.arg_count {
-                let n = fg.leaves(body.locals[i].ty).len();
+            for (i, local) in body.locals.iter().enumerate().take(body.arg_count + 1).skip(1) {
+                let n = fg.leaves(local.ty).len();
                 let vals: Vals = args.by_ref().take(n).collect();
                 fg.write_local(&mut b, LocalId(i as u32), 0, &vals);
             }
