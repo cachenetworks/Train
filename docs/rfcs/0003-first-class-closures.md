@@ -1,6 +1,6 @@
 # RFC 0003: First-class closures
 
-- Status: Draft (*Proposed*; not implemented)
+- Status: Implemented (initial subset; see "Implemented scope")
 - Author(s): Train maintainers
 
 ## Summary
@@ -100,3 +100,26 @@ creates, so no unsafety is exposed to users.
 2. Should closure values be comparable or printable? This draft says neither.
 3. Do function values need a stable C ABI for callbacks into C (paired with
    RFC 0002's FFI), or is that a separate RFC?
+
+## Decisions
+
+1. **Copy capture is the default and the only mode in the first version.**
+   It matches existing closures, and heap captures are cheap
+   (reference-counted, copy-on-write). `move` captures are deferred until
+   there is a need that copying cannot meet.
+2. **Function values are neither comparable nor printable.** Identity
+   comparison of closures is rarely meaningful and depends on the compiler's
+   implementation.
+3. **C callbacks are a separate RFC.** They need a stable ABI and lifetime
+   rules for environments passed to C.
+
+## Implemented scope
+
+Function types, named functions as values (through generated thunks),
+closure literals in value position, copy captures stored in a heap
+environment managed by the frame collector, and indirect calls through
+locals are implemented and covered by run-pass, compile-fail and Valgrind
+memcheck tests. Not implemented: `move` captures, calls on arbitrary
+callee expressions, module-qualified function values, and generic function
+values. The earlier untyped `let f = |x| ...` local-expansion form keeps its
+RFC 0002 behaviour.

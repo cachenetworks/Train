@@ -586,8 +586,47 @@ first-class values (`T0084`). Scope ends at the declaring block.
 Bodies support literals, identifiers, arithmetic, comparisons, casts,
 fields, indexing, array literals, calls and value-receiver method calls.
 Block/control-flow bodies, struct literals, qualified static receivers,
-nested closure calls and `?` in closure bodies are unsupported. Escaping
-closures, mutable captures and function-valued parameters are *Proposed*.
+nested closure calls and `?` in closure bodies are unsupported. Closures that
+escape their block are written as function values (below); mutable captures
+are *Proposed*.
+
+#### Function values
+
+```train
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
+fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n }
+fn double(x: i64) -> i64 { x * 2 }
+depart {
+    let add5 = adder(5);
+    say(apply(add5, 10));        // 15
+    say(apply(double, 4));       // 8
+}
+```
+
+`fn(T1, ..., Tn) -> R` is the type of function values (`-> R` is omitted for
+`()`). A function value is created by:
+
+- naming a concrete, safe, free function of the current module (not a method,
+  generic, `async`, signal or C import); or
+- a closure literal in value position: a function argument, a returned value,
+  a `let` with a type annotation, a struct field or any other expression
+  that is not the initializer of an unannotated `let`.
+
+Closure parameter types come from annotations or from the expected function
+type; a parameter with neither is T0088. The body is checked as its own
+function: `break` and `continue` cannot leave it, `unsafe` blocks around it
+do not apply inside it, and `return` (including `?`) needs a known result
+type. Calling a local of function type, `f(args)`, calls the value; such a
+local shadows a function of the same name. Other callee expressions (for
+example `fs[0](1)`) must be bound to a local first.
+
+A closure captures, by copy, every outer local it reads, at the moment it is
+created. Heap values (`String`, `Vec`) are shared copy-on-write, so later
+changes to the original are not seen by the closure. Captured variables are
+read-only inside the closure (T0088), and borrowed `&`/`&mut` aliases cannot
+be captured (T0088). Function values cannot be compared or displayed, and
+cannot cross worker, signal or C boundaries. The capture environment is
+reclaimed by the same deterministic frame cleanup as other heap values.
 
 ### 11.2 Custom iterators
 

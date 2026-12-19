@@ -3,7 +3,7 @@
 //! stack slots for locals that contain arrays.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, Block, InstBuilder, Value};
+use cranelift_codegen::ir::{types, Block, InstBuilder, MemFlagsData, Type, Value};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module};
@@ -373,6 +373,28 @@ impl FnGen<'_, '_> {
                 let c = self.tir_operand(b, body, cond, Ty::Bool)?[0];
                 b.ins().brif(c, blocks[then.0 as usize], &[], blocks[else_.0 as usize], &[]);
             }
+            Terminator::Call { args, dest, indirect: Some(callee), next, .. } => {
+                let Ty::Fn(id) = body.place_ty(self.info(), callee) else {
+                    return Err("internal error: indirect call of a non-function".into());
+                };
+                let (params, ret) = self.info().fn_types[id as usize].clone();
+                let f = self.tir_read(b, body, callee)?;
+                let mut vals = vec![f[1]];
+                for (a, &p) in args.iter().zip(&params) {
+                    vals.extend(self.tir_operand(b, body, a, p)?);
+                }
+                let mut param_tys = vec![types::I64];
+                for &p in &params {
+                    param_tys.extend(self.leaves(p));
+                }
+                let sig = self.g.sig(&param_tys, &self.leaves(ret));
+                let sig = b.import_signature(sig);
+                let call = b.ins().call_indirect(sig, f[0], &vals);
+                let results = b.inst_results(call).to_vec();
+                let place = self.tir_place(b, body, dest)?;
+                self.write_place(b, &place, &results);
+                b.ins().jump(blocks[next.0 as usize], &[]);
+            }
             Terminator::Call { func, args, dest, writeback, next, .. } => {
                 let sig = self.info().fns[func].clone();
                 let mut wants: Vec<Ty> = sig.receiver.iter().map(|r| r.1).collect();
@@ -632,6 +654,43 @@ impl FnGen<'_, '_> {
                 v.repeat(*n as usize)
             }
             Rvalue::Discriminant(p) => vec![self.tir_read(b, body, p)?[0]],
+            Rvalue::Closure(key, ops) => {
+                // Captured leaves are widened to 64-bit cells in a heap
+                // buffer, which the frame collector scans and frees.
+                let mut cells = Vec::new();
+                for o in ops {
+                    let ty = body.operand_ty(self.info(), o);
+                    for v in self.tir_operand(b, body, o, ty)? {
+                        cells.push(to_cell(b, v));
+                    }
+                }
+                let env = if cells.is_empty() {
+                    b.ins().iconst(types::I64, 0)
+                } else {
+                    let slot = Self::new_slot(b, cells.len());
+                    let addr = b.ins().stack_addr(types::I64, slot, 0);
+                    Self::store_cells(b, addr, &cells);
+                    let none = b.ins().iconst(types::I64, 0);
+                    let count = b.ins().iconst(types::I64, cells.len() as i64);
+                    self.collection(b, 0, [none, addr, count], 8)?
+                };
+                let f = self.func_ref(b, self.g.fns[key]);
+                let code = b.ins().func_addr(types::I64, f);
+                vec![code, env]
+            }
+            Rvalue::Capture(leaf) => {
+                // Environment layout: `[len: u64][cells...]`.
+                let env = self.read_local(b, LocalId(1))[0];
+                let tys = self.leaves(ty);
+                tys.iter()
+                    .enumerate()
+                    .map(|(i, &t)| {
+                        let at = 8 + 8 * (*leaf as i32 + i as i32);
+                        let cell = b.ins().load(types::I64, MemFlagsData::trusted(), env, at);
+                        from_cell(b, t, cell)
+                    })
+                    .collect()
+            }
         })
     }
 
@@ -684,5 +743,31 @@ impl FnGen<'_, '_> {
             _ => IntCC::UnsignedGreaterThanOrEqual,
         };
         Ok(b.ins().icmp(cc, l[0], r[0]))
+    }
+}
+
+/// A leaf widened to a 64-bit cell.
+fn to_cell(b: &mut FunctionBuilder, x: Value) -> Value {
+    match b.func.dfg.value_type(x) {
+        types::I64 => x,
+        types::F64 => b.ins().bitcast(types::I64, MemFlagsData::new(), x),
+        types::F32 => {
+            let bits = b.ins().bitcast(types::I32, MemFlagsData::new(), x);
+            b.ins().uextend(types::I64, bits)
+        }
+        _ => b.ins().uextend(types::I64, x),
+    }
+}
+
+/// A 64-bit cell narrowed back to leaf type `t`.
+fn from_cell(b: &mut FunctionBuilder, t: Type, cell: Value) -> Value {
+    match t {
+        types::I64 => cell,
+        types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), cell),
+        types::F32 => {
+            let bits = b.ins().ireduce(types::I32, cell);
+            b.ins().bitcast(types::F32, MemFlagsData::new(), bits)
+        }
+        _ => b.ins().ireduce(t, cell),
     }
 }

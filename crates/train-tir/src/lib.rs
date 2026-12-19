@@ -181,6 +181,12 @@ pub enum Rvalue {
     Discriminant(Place),
     /// A built-in operation producing a value (receiver first, if any).
     Intrinsic(Intrinsic, Vec<Operand>),
+    /// A function value for the body `key` (whose first parameter is the
+    /// environment), capturing copies of the operands.
+    Closure(String, Vec<Operand>),
+    /// In a closure body: the captured value starting at this leaf of the
+    /// environment (local `_1`), with the destination's type.
+    Capture(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,6 +222,9 @@ pub enum Terminator {
         args: Vec<Operand>,
         dest: Place,
         writeback: Option<Place>,
+        /// A call through a function value at this place. `func` is then
+        /// empty; the environment is passed before `args`.
+        indirect: Option<Place>,
         next: BlockId,
         span: Span,
     },
@@ -316,6 +325,9 @@ pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
                         | Rvalue::Repeat(o, _, _) => check_op(o),
                         Rvalue::Binary(_, a, b) => check_op(a).and_then(|_| check_op(b)),
                         Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => ops.iter().try_for_each(check_op),
+                        Rvalue::Closure(key, ops) if info.fns.contains_key(key) => ops.iter().try_for_each(check_op),
+                        Rvalue::Closure(key, _) => Err(format!("closure of unknown `{key}`")),
+                        Rvalue::Capture(_) => Ok(()),
                         Rvalue::Discriminant(p) => check_place(p, false),
                     }),
                     StmtKind::Print(o) => check_op(o),
@@ -335,9 +347,18 @@ pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
                 }
             }
             match &block.term {
-                Terminator::Call { func, args, dest, writeback, .. } => {
-                    if !info.fns.contains_key(func) {
-                        return err(format!("bb{bi} calls unknown `{func}`"));
+                Terminator::Call { func, args, dest, writeback, indirect, .. } => {
+                    match indirect {
+                        Some(callee) => {
+                            if !matches!(body.place_ty(info, callee), Ty::Fn(_)) {
+                                return err(format!("bb{bi} calls a value that is not a function"));
+                            }
+                            if let Err(m) = check_place(callee, false) {
+                                return err(format!("bb{bi}: {m}"));
+                            }
+                        }
+                        None if !info.fns.contains_key(func) => return err(format!("bb{bi} calls unknown `{func}`")),
+                        None => {}
                     }
                     let r = args
                         .iter()
@@ -426,10 +447,11 @@ pub fn print(program: &Program) -> String {
             let t = match &b.term {
                 Terminator::Goto(t) => format!("goto bb{};", t.0),
                 Terminator::If { cond, then, else_ } => format!("if {cond} -> [bb{}, bb{}];", then.0, else_.0),
-                Terminator::Call { func, args, dest, writeback, next, .. } => {
+                Terminator::Call { func, args, dest, writeback, next, indirect, .. } => {
                     let a: Vec<String> = args.iter().map(|a| a.to_string()).collect();
                     let wb = writeback.as_ref().map(|w| format!(" writeback {}", show_place(w))).unwrap_or_default();
-                    format!("{} = {func}({}){wb} -> bb{};", show_place(dest), a.join(", "), next.0)
+                    let callee = indirect.as_ref().map_or(func.clone(), |p| format!("(*{})", show_place(p)));
+                    format!("{} = {callee}({}){wb} -> bb{};", show_place(dest), a.join(", "), next.0)
                 }
                 Terminator::Assert { cond, message, next, .. } => {
                     format!("assert({cond}, {message:?}) -> bb{};", next.0)
@@ -462,6 +484,11 @@ fn show_rvalue(rv: &Rvalue) -> String {
         }
         Rvalue::Repeat(o, n, _) => format!("[{o}; {n}]"),
         Rvalue::Discriminant(p) => format!("discriminant({})", show_place(p)),
+        Rvalue::Closure(key, ops) => {
+            let a: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
+            format!("closure {key}[{}]", a.join(", "))
+        }
+        Rvalue::Capture(leaf) => format!("capture({leaf})"),
         Rvalue::Intrinsic(op, ops) => {
             let a: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
             format!("{op:?}({})", a.join(", "))

@@ -64,3 +64,8 @@ fn bool_comparisons() {
     assert_eq!(codes(src), vec!["L0005", "L0005"]);
     assert_eq!(fixed(src), "fn ok() -> bool { true }\ndepart { let b = ok(); if b { say(1); } if !ok() { say(2); } }");
 }
+
+#[test]
+fn calling_a_function_value_is_a_use() {
+    assert_eq!(codes("depart { let f: fn(i64) -> i64 = |x| x + 1; say(f(2)); }"), Vec::<&str>::new());
+}

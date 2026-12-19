@@ -41,7 +41,10 @@ fn ordinary_rvalue(private: &Handles, rv: &Rvalue) -> Result<(), String> {
     match rv {
         Rvalue::Use(o) | Rvalue::Neg(o) | Rvalue::Not(o) | Rvalue::Cast(o, _) | Rvalue::Repeat(o, _, _) => op(o),
         Rvalue::Binary(_, a, b) => op(a).and_then(|_| op(b)),
-        Rvalue::Aggregate(_, args) | Rvalue::Intrinsic(_, args) => args.iter().try_for_each(op),
+        Rvalue::Aggregate(_, args) | Rvalue::Intrinsic(_, args) | Rvalue::Closure(_, args) => {
+            args.iter().try_for_each(op)
+        }
+        Rvalue::Capture(_) => Ok(()),
         Rvalue::Discriminant(p) => ordinary_place(private, p),
     }
 }

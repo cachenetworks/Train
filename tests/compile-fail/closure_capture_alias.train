@@ -1,0 +1,2 @@
+// error: T0088
+depart { let v = 5; let r = &v; let f: fn(i64) -> i64 = |x| x + r; say(f(1)); }

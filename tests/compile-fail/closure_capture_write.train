@@ -1,0 +1,2 @@
+// error: T0088
+depart { let mut c = 0; let f: fn(i64) -> i64 = |x| { c = x; x }; say(f(1)); }

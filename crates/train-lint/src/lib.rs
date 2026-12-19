@@ -315,7 +315,14 @@ impl Linter<'_> {
                 self.mark_written(target);
                 self.expr(target);
             }
-            ExprKind::Call { args, .. } | ExprKind::ArrayLit(args) => args.iter().for_each(|a| self.expr(a)),
+            ExprKind::Call { callee, args, .. } => {
+                // Calling a local function value reads it.
+                if let Some(v) = self.lookup(callee) {
+                    v.used = true;
+                }
+                args.iter().for_each(|a| self.expr(a));
+            }
+            ExprKind::ArrayLit(args) => args.iter().for_each(|a| self.expr(a)),
             ExprKind::MethodCall { receiver, args, .. } => {
                 // Methods may take `mut self`; treat every call as a write.
                 self.mark_written(receiver);
@@ -356,6 +363,14 @@ impl Linter<'_> {
                 self.scoped_block(body, &bound);
             }
             ExprKind::ArrayRepeat { value, .. } => self.expr(value),
+            ExprKind::Closure { params, body } => {
+                self.scopes.push(Vec::new());
+                for p in params {
+                    self.bind_quiet(&p.name, p.span);
+                }
+                self.expr(body);
+                self.pop_scope();
+            }
             ExprKind::Index { base, index } => {
                 self.expr(base);
                 self.expr(index);

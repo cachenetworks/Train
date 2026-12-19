@@ -16,9 +16,12 @@
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
 - **Standard library breadth is limited.** `Option` and `Result` are now
   prelude enums; Railway remains proposed.
-- **Closures are local expression expansions.** No escaping or first-class
-  values, mutable captures, block/control-flow bodies or qualified static
-  receivers. Unused bodies are not fully type-checked until called.
+- **Closures.** First-class function values (`fn(A) -> R`) capture by copy
+  only: no move captures, no mutable captures and no borrowed captures. Only a
+  local can be called (`fs[0](1)` needs a `let` first), and module-qualified
+  functions (`math.add`) cannot be used as values. An unannotated
+  `let f = |x| ...` keeps the older local-expansion form, whose unused bodies
+  are not fully type-checked until called.
 - **Iterator and propagation lowering are contextual.** `iter(value)` is
   reserved in a `for` iterable. Invalid `?` operands may report generated
   names and cascading match diagnostics. No automatic error conversion.

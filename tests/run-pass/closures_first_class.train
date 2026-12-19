@@ -1,0 +1,51 @@
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    f(x)
+}
+
+fn adder(n: i64) -> fn(i64) -> i64 {
+    |x| x + n
+}
+
+fn double(x: i64) -> i64 { x * 2 }
+
+fn compose(f: fn(i64) -> i64, g: fn(i64) -> i64) -> fn(i64) -> i64 {
+    |x| g(f(x))
+}
+
+fn greet(name: String) -> fn(str) -> String {
+    |greeting: str| {
+        let mut s = String.from(greeting);
+        s.push_str(", ");
+        s.push_str(name);
+        s
+    }
+}
+
+fn count_if(v: Vec<i64>, keep: fn(i64) -> bool) -> i64 {
+    let mut n = 0;
+    for x in v {
+        if keep(x) { n += 1; }
+    }
+    n
+}
+
+depart {
+    let add5 = adder(5);
+    say(apply(add5, 10));
+    say(apply(double, 4));
+    let limit = 3;
+    say(count_if(Vec.from([1, 5, 2, 8, 3]), |x| x > limit));
+    let inc_then_double = compose(adder(1), double);
+    say(inc_then_double(20));
+    let hello = greet(String.from("Train"));
+    say(hello("Hello"));
+    let scale: fn(f64) -> f64 = |x| x * 1.5;
+    say(scale(2.0));
+    let mut fs: Vec<fn(i64) -> i64> = Vec.new();
+    fs.push(adder(100));
+    fs.push(double);
+    let first = fs[0];
+    say(first(1));
+    let second = fs[1];
+    say(second(1));
+}

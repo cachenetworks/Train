@@ -37,12 +37,13 @@ fn transfer(live: &mut Live, stmt: &StmtKind) {
                     read(live, x);
                     read(live, y);
                 }
-                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
+                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) | Rvalue::Closure(_, ops) => {
                     for o in ops {
                         read(live, o);
                     }
                 }
                 Rvalue::Discriminant(p) => use_place(live, p),
+                Rvalue::Capture(_) => {}
             }
         }
         StmtKind::MutIntrinsic { place, args, dest, .. } => {
@@ -65,10 +66,13 @@ fn before_term(body: &Body, term: &Terminator, entries: &[Live]) -> Live {
     }
     match term {
         Terminator::If { cond, .. } | Terminator::Assert { cond, .. } => read(&mut live, cond),
-        Terminator::Call { args, dest, writeback, .. } => {
+        Terminator::Call { args, dest, writeback, indirect, .. } => {
             write(&mut live, dest);
             if let Some(p) = writeback {
                 write(&mut live, p);
+            }
+            if let Some(p) = indirect {
+                read(&mut live, &Operand::Copy(p.clone()));
             }
             for a in args {
                 read(&mut live, a);

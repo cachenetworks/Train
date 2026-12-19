@@ -428,8 +428,21 @@ pub enum ExprKind {
     Continue,
     Return(Option<Box<Expr>>),
     Block(Block),
+    /// A closure value: `|x: i64| x + n`. Captures are copied when the
+    /// closure is created (RFC 0003).
+    Closure {
+        params: Vec<ClosureParam>,
+        body: Box<Expr>,
+    },
     /// Placeholder produced by parser error recovery.
     Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureParam {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
+    pub span: Span,
 }
 
 impl FnDecl {
@@ -479,6 +492,7 @@ pub fn renumber_expr(e: &mut Expr, next: &mut u32) {
         | ExprKind::Break
         | ExprKind::Continue
         | ExprKind::Error => {}
+        ExprKind::Closure { body, .. } => renumber_expr(body, next),
         ExprKind::Str(parts) => {
             for p in parts {
                 if let StrPart::Expr(x) = p {

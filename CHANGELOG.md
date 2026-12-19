@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- First-class functions (RFC 0003): `fn(A, B) -> R` types, named functions and
+  closure literals as values, copy captures (heap values shared
+  copy-on-write) in a frame-managed environment, and calls through local
+  function values. Writes to captures and alias captures are rejected (T0088).
 - Task handles: `let h = spawn worker(args);`, `await h` and `cancel h;`,
   checked at compile time to be awaited or cancelled exactly once on every
   path (T0087). Workers observe cooperative cancellation with `cancelled()`.

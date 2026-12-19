@@ -55,16 +55,19 @@ pub fn build_program(modules: &[Module], info: &TypeInfo, locate: LocateFn) -> P
         if !info.fns.contains_key(&key) {
             continue;
         }
-        program.bodies.push(Builder::new(info, locate, key, symbol, false, f.span).function(f));
+        program.bodies.extend(Builder::new(info, locate, key, symbol, false, f.span).function(f));
     }
     for m in modules {
         for item in &m.items {
             if let Item::Depart { body, span } = item {
                 let b = Builder::new(info, locate, "depart".into(), "main".into(), true, *span);
-                program.bodies.push(b.main(body));
+                program.bodies.extend(b.main(body));
             }
         }
     }
+    // A named function used as a value in several places has one thunk.
+    let mut seen = std::collections::HashSet::new();
+    program.bodies.retain(|b| seen.insert(b.key.clone()));
     program
 }
 
@@ -77,6 +80,8 @@ struct Builder<'a> {
     map: HashMap<LocalId, Local>,
     /// (continue target, break target) per enclosing loop.
     loops: Vec<(BlockId, BlockId)>,
+    /// Closure and function-value thunk bodies created while building.
+    extra: Vec<Body>,
 }
 
 impl<'a> Builder<'a> {
@@ -91,10 +96,64 @@ impl<'a> Builder<'a> {
             writeback: false,
             span,
         };
-        Builder { info, locate, body, cur: BlockId(0), map: HashMap::new(), loops: Vec::new() }
+        Builder { info, locate, body, cur: BlockId(0), map: HashMap::new(), loops: Vec::new(), extra: Vec::new() }
     }
 
-    fn function(mut self, f: &FnDecl) -> Body {
+    /// The finished body followed by the bodies it created.
+    fn finish(mut self) -> Vec<Body> {
+        let mut out = vec![self.body];
+        out.append(&mut self.extra);
+        out
+    }
+
+    /// Body of a closure literal: `_1` is the environment, then the
+    /// parameters; captures are loaded from the environment on entry.
+    fn closure_body(&mut self, c: &train_types::ClosureInfo, body: &Expr, span: Span) {
+        let symbol = format!("train_closure_{}", c.key.replace(['.', '@'], "_"));
+        let mut b = Builder::new(self.info, self.locate, c.key.clone(), symbol, false, span);
+        b.new_local(c.ret, None);
+        b.new_local(Ty::I64, Some("env".into()));
+        b.body.arg_count = 1;
+        for &p in &c.params {
+            b.local_for(p, None);
+            b.body.arg_count += 1;
+        }
+        let mut leaf = 0u64;
+        for &cap in &c.captures {
+            let l = b.local_for(cap, None);
+            let ty = b.body.local_ty(l);
+            b.assign(Place::local(l), Rvalue::Capture(leaf as u32), span);
+            leaf += self.info.leaf_count(ty);
+        }
+        let v = b.expr(body);
+        if c.ret != Ty::Unit {
+            b.assign(Place::local(Local(0)), Rvalue::Use(v), span);
+        }
+        b.terminate(Terminator::Return);
+        self.extra.extend(b.finish());
+    }
+
+    /// Thunk `@fnref.<key>`: a function value that ignores its environment
+    /// and calls the named function.
+    fn fn_thunk(&mut self, key: &str, span: Span) -> String {
+        let thunk = format!("@fnref.{key}");
+        let sig = self.info.fns[&thunk].clone();
+        let symbol = format!("train_fnref_{}", key.replace(['.', '@'], "_"));
+        let mut b = Builder::new(self.info, self.locate, thunk.clone(), symbol, false, span);
+        b.new_local(sig.ret, None);
+        let args: Vec<Operand> =
+            sig.params.iter().map(|&t| Operand::Copy(Place::local(b.new_local(t, None)))).skip(1).collect();
+        b.body.arg_count = sig.params.len();
+        let v = b.call(key.to_string(), args, None, span);
+        if sig.ret != Ty::Unit {
+            b.assign(Place::local(Local(0)), Rvalue::Use(v), span);
+        }
+        b.terminate(Terminator::Return);
+        self.extra.extend(b.finish());
+        thunk
+    }
+
+    fn function(mut self, f: &FnDecl) -> Vec<Body> {
         let sig = self.info.fns[&self.body.key].clone();
         self.new_local(sig.ret, None);
         for &id in &self.info.param_locals[&self.body.key] {
@@ -114,14 +173,14 @@ impl<'a> Builder<'a> {
             self.assign(Place::local(Local(0)), Rvalue::Use(v), f.body.span);
         }
         self.terminate(Terminator::Return);
-        self.body
+        self.finish()
     }
 
-    fn main(mut self, body: &AstBlock) -> Body {
+    fn main(mut self, body: &AstBlock) -> Vec<Body> {
         self.new_local(Ty::Unit, None);
         self.block(body);
         self.terminate(Terminator::Return);
-        self.body
+        self.finish()
     }
 
     // ---- helpers ---------------------------------------------------------
@@ -341,7 +400,18 @@ impl<'a> Builder<'a> {
                     .collect();
                 Operand::Const(Const::Str(text))
             }
+            ExprKind::Ident(_) if self.info.fn_values.contains_key(&e.id) => {
+                let thunk = self.fn_thunk(&self.info.fn_values[&e.id].clone(), e.span);
+                self.eval_temp(ty, Rvalue::Closure(thunk, Vec::new()), e.span)
+            }
             ExprKind::Ident(_) => Operand::Copy(self.place_of(e).expect("identifier of a local")),
+            ExprKind::Closure { body, .. } => {
+                let c = self.info.closures[&e.id].clone();
+                self.closure_body(&c, body, e.span);
+                let captured =
+                    c.captures.iter().map(|&id| Operand::Copy(Place::local(self.local_for(id, None)))).collect();
+                self.eval_temp(ty, Rvalue::Closure(c.key, captured), e.span)
+            }
             ExprKind::Unary(UnOp::Neg, inner) => {
                 if let ExprKind::Int(v) = inner.kind {
                     return Operand::Const(Const::Int(ty, -(v as i128)));
@@ -392,6 +462,23 @@ impl<'a> Builder<'a> {
                     None => self.assign(p, Rvalue::Use(v), span),
                 }
                 Operand::Const(Const::Unit)
+            }
+            ExprKind::Call { args, .. } if self.info.indirect_calls.contains_key(&e.id) => {
+                let callee = self.local_for(self.info.indirect_calls[&e.id], None);
+                let ops = args.iter().map(|a| self.expr(a)).collect();
+                let dest = self.temp(ty);
+                let next = self.new_block();
+                self.terminate(Terminator::Call {
+                    func: String::new(),
+                    args: ops,
+                    dest: Place::local(dest),
+                    writeback: None,
+                    indirect: Some(Place::local(callee)),
+                    next,
+                    span: e.span,
+                });
+                self.switch_to(next);
+                Operand::Copy(Place::local(dest))
             }
             ExprKind::Call { callee, args, .. } => {
                 if let Some(b) = Builtin::from_name(callee).filter(|_| !self.info.resolved.contains_key(&e.id)) {
@@ -595,7 +682,15 @@ impl<'a> Builder<'a> {
         let ret = self.info.fns[&key].ret;
         let dest = self.temp(ret);
         let next = self.new_block();
-        self.terminate(Terminator::Call { func: key, args, dest: Place::local(dest), writeback, next, span });
+        self.terminate(Terminator::Call {
+            func: key,
+            args,
+            dest: Place::local(dest),
+            writeback,
+            indirect: None,
+            next,
+            span,
+        });
         self.switch_to(next);
         Operand::Copy(Place::local(dest))
     }

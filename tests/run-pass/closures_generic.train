@@ -1,0 +1,44 @@
+struct Button {
+    label: str,
+    on_click: fn(i64) -> i64,
+}
+
+fn map<T>(v: Vec<T>, f: fn(T) -> T) -> Vec<T> {
+    let mut out: Vec<T> = Vec.new();
+    for x in v {
+        out.push(f(x));
+    }
+    out
+}
+
+fn fact(n: u64) -> u64 { if n == 0 { 1 } else { n * fact(n - 1) } }
+
+fn twice(f: fn(u64) -> u64, x: u64) -> u64 { f(f(x)) }
+
+fn make_counter_step(step: i64) -> fn(i64) -> fn(i64) -> i64 {
+    |base| |x| base + x * step
+}
+
+depart {
+    let b = Button { label: "ok", on_click: |n| n * 10 };
+    let click = b.on_click;
+    say("{b.label} {click(4)}");
+    let squares = map(Vec.from([1, 2, 3]), |x| x * x);
+    say(squares[2]);
+    let names = map(Vec.from([String.from("a"), String.from("b")]), |s: String| {
+        let mut t = s;
+        t.push('!');
+        t
+    });
+    say(names[1]);
+    say(twice(fact, 3));
+    let mut total = 0;
+    for i in 0..1000 {
+        let add_i = |x: i64| x + i;
+        total = add_i(total);
+    }
+    say(total);
+    let make = make_counter_step(3);
+    let from_ten = make(10);
+    say(from_ten(2));
+}

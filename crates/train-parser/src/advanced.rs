@@ -178,6 +178,29 @@ impl Parser<'_> {
         let (name, _) = self.ident("as an async function name")?;
         Ok((name, self.args()?))
     }
+    /// A closure literal in value position: `|a: i64, b| body`.
+    pub(super) fn closure_value(&mut self) -> PResult<Expr> {
+        let start = self.span();
+        let mut params = Vec::new();
+        if !self.eat(&T::OrOr) {
+            self.expect(&T::Pipe, "to start closure parameters")?;
+            while !self.at(&T::Pipe) {
+                let (name, span) = self.ident("as a closure parameter")?;
+                if params.iter().any(|p: &ClosureParam| p.name == name) {
+                    return self.advanced_error(span, "duplicate closure parameter");
+                }
+                let ty = if self.eat(&T::Colon) { Some(self.type_expr()?) } else { None };
+                params.push(ClosureParam { name, ty, span });
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            self.expect(&T::Pipe, "to end closure parameters")?;
+        }
+        let body = self.expr()?;
+        let span = start.to(body.span);
+        Ok(self.new_expr(ExprKind::Closure { params, body: Box::new(body) }, span))
+    }
     pub(super) fn at_spawn(&self) -> bool {
         matches!(self.peek(), T::Ident(n) if n == "spawn")
             && matches!(self.peek_at(1), T::Ident(_))

@@ -1,0 +1,2 @@
+// error: T0028
+depart { let f: fn(i64) -> i64 = |x| x; say(f == f); }

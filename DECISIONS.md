@@ -294,3 +294,16 @@ Cancellation is cooperative: a mutex-guarded per-task flag that workers poll
 with `cancelled()`. Killing a thread can leave locks, queues and heap frames
 inconsistent, so preemptive cancellation is not offered. The flag is guarded
 by a mutex rather than atomics so that Helgrind and DRD can verify it.
+
+## D-034: Function values are code pointer plus collected environment (2026-12-19)
+
+A function value is two leaves: a code pointer and a pointer to a heap buffer
+of 64-bit cells holding the captured leaves. The buffer is allocated through
+the collections runtime, so the existing per-frame collector keeps it alive
+while reachable (it scans the cells, which also keeps captured `String` and
+`Vec` buffers alive) and frees it deterministically when its frame ends.
+Named functions become values through generated thunks that ignore the
+environment, so every function value has the same calling convention:
+environment first, then the arguments' leaves. Captures are copies, which keeps
+closures free of aliasing and lets the frame collector stay the only
+lifetime mechanism.

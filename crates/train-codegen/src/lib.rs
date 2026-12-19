@@ -168,6 +168,8 @@ pub fn compile_object(
         || opts.backend == Backend::Tir
         || info.expr_types.iter().flatten().any(|&t| matches!(t, Ty::String | Ty::Vec(_) | Ty::Slice(_)))
         || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_)))
+        || !info.closures.is_empty()
+        || !info.fn_values.is_empty()
     {
         let tir = train_tir::build_program(modules, info, locate);
         train_tir::validate(&tir, info)?;
@@ -272,6 +274,8 @@ fn leaves(info: &TypeInfo, ty: Ty) -> Vec<Type> {
             let (elem, len) = info.arrays[i as usize];
             leaves(info, elem).repeat(len as usize)
         }
+        // Code pointer and capture environment.
+        Ty::Fn(_) => vec![types::I64, types::I64],
         _ => scalar_ty(ty).into_iter().collect(),
     }
 }
@@ -1202,6 +1206,7 @@ impl FnGen<'_, '_> {
     fn expr_code(&mut self, b: &mut FunctionBuilder, e: &Expr) -> R<Vals> {
         let ty = self.info().ty(e);
         Ok(match &e.kind {
+            ExprKind::Closure { .. } => return Err("internal error: closures require the TIR backend".into()),
             ExprKind::Error => return Err("internal error: code generation reached an error node".into()),
             ExprKind::Int(v) => vec![b.ins().iconst(scalar_ty(ty).unwrap(), *v as u64 as i64)],
             ExprKind::Bool(v) => vec![b.ins().iconst(types::I8, *v as i64)],

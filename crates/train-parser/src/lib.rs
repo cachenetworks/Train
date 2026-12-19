@@ -626,6 +626,26 @@ impl Parser<'_> {
             );
             return Err(Bail);
         }
+        if self.at_kw(Kw::Fn) {
+            let start = self.bump().span;
+            self.expect(&T::LParen, "after `fn` in a function type")?;
+            let mut args = Vec::new();
+            while !self.at(&T::RParen) {
+                args.push(self.type_expr()?);
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+            }
+            let close = self.expect(&T::RParen, "to close the parameter types")?;
+            let ret = if self.eat(&T::Arrow) {
+                self.type_expr()?
+            } else {
+                TypeExpr { module: None, name: "()".into(), array: None, args: Vec::new(), span: close }
+            };
+            let span = start.to(ret.span);
+            args.push(ret);
+            return Ok(TypeExpr { module: None, name: "fn".into(), array: None, args, span });
+        }
         if self.at(&T::LBracket) {
             let start = self.bump().span;
             let elem = self.type_expr()?;
@@ -772,10 +792,7 @@ impl Parser<'_> {
                 }
                 return self.spawn(name, start);
             }
-            if self.at(&T::Pipe) || self.at(&T::OrOr) {
-                if mutable || ty.is_some() {
-                    return self.advanced_error(start, "closure bindings use let without a type or mut");
-                }
+            if (self.at(&T::Pipe) || self.at(&T::OrOr)) && !mutable && ty.is_none() {
                 return self.closure(name, start);
             }
             let binding = if self.eat(&T::Amp) {
@@ -1062,6 +1079,7 @@ impl Parser<'_> {
         let span = self.span();
         match tok {
             T::Keyword(Kw::Await) => self.await_job(),
+            T::Pipe | T::OrOr => self.closure_value(),
             T::Ident(ref n)
                 if n == "cancelled"
                     && self.in_async

@@ -87,7 +87,7 @@ fn walk<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             }
             block(body, f);
         }
-        ExprKind::Return(Some(x)) => walk(x, f),
+        ExprKind::Return(Some(x)) | ExprKind::Closure { body: x, .. } => walk(x, f),
         _ => {}
     }
 }

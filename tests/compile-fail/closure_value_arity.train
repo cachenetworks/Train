@@ -1,0 +1,2 @@
+// error: T0023
+depart { let f: fn(i64) -> i64 = |a, b| a; }

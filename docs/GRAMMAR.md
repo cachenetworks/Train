@@ -29,7 +29,8 @@ params      = ( receiver [ "," param { "," param } ] | param { "," param } ) [ "
 receiver    = "self" | "&" "self" | "&" "mut" "self" ;
 param       = [ "mut" ] IDENT ":" type ;
 type        = IDENT [ "." IDENT ] [ type_args ]   (* builtin, Type, module.Type, Type<A, B> *)
-            | "[" type ";" INT "]" ;          (* array *)
+            | "[" type ";" INT "]"            (* array *)
+            | "fn" "(" [ type { "," type } [ "," ] ] ")" [ "->" type ] ;  (* function value *)
 type_args   = "<" [ type { "," type } [ "," ] ] ">" ;  (* a closing ">=" splits into ">" "=" *)
 
 block       = "{" { stmt } [ expr ] "}" ;
@@ -71,6 +72,7 @@ primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | "await" IDENT args
             | "await" IDENT                    (* a spawn handle *)
             | "cancelled" "(" ")"              (* inside async fn only *)
+            | closure                          (* a function value *)
             | "emit" IDENT "(" expr ")"
             | "listen" IDENT "(" ")" ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;
