@@ -7,6 +7,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- C imports accept `bool` arguments and results and `str` arguments (passed
+  as NUL-terminated `const char*`). System libraries link by name with
+  `trainc --link-lib <name>` or `native { m: "lib:m" }` in the manifest.
 - `scripts/race_check.sh`: runs concurrency fixtures under Valgrind Helgrind
   and DRD (generated code included) after a positive control; runs in CI.
 - Depot: `train publish` copies a checked package into a directory registry

@@ -5,6 +5,7 @@ unsafe extern "C" fn fixture_u8() -> u8;
 unsafe extern "C" fn fixture_i16() -> i16;
 unsafe extern "C" fn fixture_u16() -> u16;
 unsafe extern "C" fn fixture_void();
+unsafe extern "C" fn fixture_bool(flag: bool, text: str) -> bool;
 depart {
     assert(unsafe("matches the native fixture signature") { fixture_mix(-7, 4000000000, 9.0) } == 4000000002);
     assert(unsafe("matches the native fixture signature") { fixture_scale(2.0, 3.5) } == 7.0);
@@ -13,5 +14,8 @@ depart {
     assert(unsafe("matches the native fixture signature") { fixture_i16() } == -31001);
     assert(unsafe("matches the native fixture signature") { fixture_u16() } == 65123);
     unsafe("matches the native fixture signature") { fixture_void(); };
+    assert(unsafe("matches the native fixture signature") { fixture_bool(true, "signal") });
+    assert(!unsafe("matches the native fixture signature") { fixture_bool(true, "signals") });
+    assert(!unsafe("matches the native fixture signature") { fixture_bool(false, "signal") });
     say(42);
 }

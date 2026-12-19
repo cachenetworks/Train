@@ -19,7 +19,8 @@ An async function is a native scalar worker. Structured track groups
 evaluate inputs first, start siblings and join all before exposing results.
 Immediate await starts and joins one worker. Signals are typed FIFO queues.
 Unsafe C imports require the existing reason-bearing call boundary.
-Fixed-width numeric imports include narrow integers. Explicit object and static
+Fixed-width numeric imports include narrow integers; `bool` crosses as C
+`_Bool` and `str` arguments as NUL-terminated `const char*`. Explicit object and static
 archive paths may be configured in the CLI or project manifest; the linker
 resolves the symbols. No automatic library discovery or ABI verification is
 performed.

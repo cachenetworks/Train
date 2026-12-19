@@ -12,7 +12,7 @@ use locomotive::{MessageFormat, OptLevel, ReportOptions};
 use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
-[--target <triple>] [--emit exe|obj|tir] [-g] [--link <object-or-library>]... [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
+[--target <triple>] [--emit exe|obj|tir] [-g] [--link <object-or-library>]... [--link-lib <name>]... [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
 [--color auto|always|never]";
 
 fn main() -> ExitCode {
@@ -40,6 +40,10 @@ fn run() -> ExitCode {
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
             "-g" => debug_info = true,
+            "--link-lib" => match args.next() {
+                Some(name) if !name.is_empty() => native_inputs.push(PathBuf::from(format!("lib:{name}"))),
+                _ => return usage(),
+            },
             "--link" => match args.next() {
                 Some(path) if !path.is_empty() => native_inputs.push(PathBuf::from(path)),
                 _ => return usage(),

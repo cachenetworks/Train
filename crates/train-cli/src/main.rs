@@ -293,7 +293,8 @@ struct Project {
 
 impl Project {
     fn native_inputs(&self) -> Vec<PathBuf> {
-        self.manifest.native.values().map(|path| self.root.join(path)).collect()
+        let lib = |v: &String| v.starts_with(locomotive::SYSTEM_LIBRARY);
+        self.manifest.native.values().map(|v| if lib(v) { PathBuf::from(v) } else { self.root.join(v) }).collect()
     }
 
     /// Check `path` (whose text is `text`) with the project's `src/` and

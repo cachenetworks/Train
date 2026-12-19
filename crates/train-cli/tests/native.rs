@@ -23,10 +23,12 @@ fn manifest_native_libraries_are_used_for_projects_and_tickets() {
         .file(fixture.join("scalar.c"))
         .compile("fixture");
     let library = if cfg!(windows) { "fixture.lib" } else { "libfixture.a" };
+    // A system library by name: `-lm` or `kernel32.lib`.
+    let system = if cfg!(windows) { "kernel32" } else { "m" };
     fs::write(
         project.join("manifest.freight"),
         format!(
-        "freight {{ name: \"native-fixture\", version: \"0.1.0\", native {{ fixture: \"native code/{library}\" }} }}"
+        "freight {{ name: \"native-fixture\", version: \"0.1.0\", native {{ fixture: \"native code/{library}\", system: \"lib:{system}\" }} }}"
     ),
     )
     .unwrap();

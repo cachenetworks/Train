@@ -16,3 +16,10 @@ uint8_t fixture_u8(void) { return 251; }
 int16_t fixture_i16(void) { return -31001; }
 uint16_t fixture_u16(void) { return 65123; }
 void fixture_void(void) {}
+
+#include <stdbool.h>
+#include <string.h>
+
+bool fixture_bool(bool flag, const char *text) {
+    return flag && strcmp(text, "signal") == 0;
+}

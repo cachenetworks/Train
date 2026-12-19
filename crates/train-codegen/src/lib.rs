@@ -351,7 +351,7 @@ impl Gen<'_> {
             let abi = AbiParam::new(scalar_ty(ty).expect("checked foreign scalar"));
             match ty {
                 Ty::I8 | Ty::I16 => abi.sext(),
-                Ty::U8 | Ty::U16 => abi.uext(),
+                Ty::U8 | Ty::U16 | Ty::Bool => abi.uext(),
                 _ => abi,
             }
         };
@@ -375,6 +375,9 @@ impl Gen<'_> {
         let id = self.module.declare_data(&name, Linkage::Local, false, false).map_err(|e| e.to_string())?;
         let mut bytes = (s.len() as u64).to_le_bytes().to_vec();
         bytes.extend_from_slice(s.as_bytes());
+        // NUL terminator (not counted in the length) so C sees `ptr + 8` as
+        // a `const char*`.
+        bytes.push(0);
         let mut desc = DataDescription::new();
         desc.define(bytes.into_boxed_slice());
         desc.set_align(8);

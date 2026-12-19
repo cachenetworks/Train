@@ -486,10 +486,25 @@ pub fn link(object: &Path, output: &Path) -> Result<(), CompileError> {
 pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<(), CompileError> {
     link_debug(object, output, target, false, &[])
 }
-fn native_inputs(inputs: &[PathBuf], windows: bool) -> Result<Vec<PathBuf>, CompileError> {
+/// Prefix of a native input naming a system library (`lib:m` links `-lm`
+/// or `m.lib`) rather than a file.
+pub const SYSTEM_LIBRARY: &str = "lib:";
+
+/// Linker arguments for native inputs: files are checked and made absolute;
+/// `lib:<name>` becomes `-l<name>` (Unix) or `<name>.lib` (MSVC).
+fn native_inputs(inputs: &[PathBuf], windows: bool) -> Result<Vec<std::ffi::OsString>, CompileError> {
     inputs
         .iter()
         .map(|path| {
+            if let Some(name) = path.to_str().and_then(|p| p.strip_prefix(SYSTEM_LIBRARY)) {
+                let valid = !name.is_empty()
+                    && !name.starts_with('-')
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'));
+                if !valid {
+                    return Err(CompileError::Link(format!("invalid system library name `{name}`")));
+                }
+                return Ok(if windows { format!("{name}.lib") } else { format!("-l{name}") }.into());
+            }
             let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
             if !(if windows {
                 matches!(extension.as_str(), "obj" | "o" | "lib")
@@ -505,7 +520,7 @@ fn native_inputs(inputs: &[PathBuf], windows: bool) -> Result<Vec<PathBuf>, Comp
             if !absolute.is_file() {
                 return Err(CompileError::Link(format!("native input `{}` is not a file", path.display())));
             }
-            Ok(absolute)
+            Ok(absolute.into_os_string())
         })
         .collect()
 }

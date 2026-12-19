@@ -1,0 +1,23 @@
+// C imports taking `str` (passed as `const char*`) and `bool`.
+unsafe extern "C" fn strlen(s: str) -> u64;
+unsafe extern "C" fn atoi(s: str) -> i32;
+unsafe extern "C" fn strcmp(a: str, b: str) -> i32;
+unsafe extern "C" fn isdigit(c: i32) -> i32;
+
+fn digits(s: str) -> u64 {
+    unsafe("strlen reads a NUL-terminated literal") { strlen(s) }
+}
+
+depart {
+    say(digits("12345"));
+    say(digits(""));
+    let n = unsafe("atoi parses a terminated literal") { atoi("  -42 apples") };
+    say(n);
+    let same = unsafe("strcmp compares two terminated literals") { strcmp("train", "train") };
+    let before = unsafe("strcmp compares two terminated literals") { strcmp("bus", "train") };
+    assert(same == 0);
+    assert(before < 0);
+    let d = unsafe("isdigit accepts an unsigned char value") { isdigit(55) };
+    assert(d != 0);
+    say("ok");
+}

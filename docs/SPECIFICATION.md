@@ -658,7 +658,10 @@ depart {
 
 Imports are concrete module-local free-function declarations ending in a
 semicolon. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
-`i64`, `u64`, `f32` and `f64` arguments and results, or no result. The narrow
+`i64`, `u64`, `f32`, `f64` and `bool` (C `_Bool`) arguments and results, or no
+result. A `str` argument is passed as a NUL-terminated `const char*` to the
+literal's bytes; an embedded ` ` ends the C string early, and the callee must
+not write through or keep the pointer. `str` results are rejected. The narrow
 integer ABI uses signed or unsigned extension as appropriate. Calls require a reason-bearing
 unsafe block. Reserved runtime symbols and conflicting declarations of the
 same imported symbol are rejected. The programmer must ensure the linked
@@ -666,7 +669,9 @@ symbol has the declared ABI and obeys its contract. Imports resolve through
 the platform linker. `trainc --link PATH` may be repeated when building an
 executable. Paths are supplied to the linker in argument order after Train's
 objects. Windows accepts `.obj`, `.o` and `.lib`; Unix accepts `.o` and `.a`.
-Inputs must exist and be built for the target. The compiler cannot verify the
+Inputs must exist and be built for the target. `trainc --link-lib NAME`
+links a system library by name (`-lNAME` on Unix, `NAME.lib` with MSVC);
+names use letters, digits, `_`, `-`, `.` and `+`. The compiler cannot verify the
 foreign ABI. This option is incompatible with `--check` and object or TIR output.
 
 Projects and tickets can supply the same inputs in `manifest.freight`:

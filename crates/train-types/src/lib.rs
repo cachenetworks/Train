@@ -1315,10 +1315,10 @@ impl Checker {
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().copied().all(numeric)
-                    || !(numeric(sig.ret) || sig.ret == Ty::Unit)
+                    || !sig.params.iter().all(|&t| numeric(t) || matches!(t, Ty::Bool | Ty::Str))
+                    || !(numeric(sig.ret) || matches!(sig.ret, Ty::Unit | Ty::Bool))
                 {
-                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol and fixed-width numeric arguments and results or a void return",f.span));
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result",f.span));
                     return;
                 }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {
