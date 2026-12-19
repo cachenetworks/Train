@@ -6,7 +6,13 @@ fn write(path: &Path, text: &str) {
 }
 
 fn train(dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_train")).current_dir(dir).args(args).output().unwrap();
+    // Never reach the public registry from tests: an unreachable local port.
+    let out = Command::new(env!("CARGO_BIN_EXE_train"))
+        .current_dir(dir)
+        .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+        .args(args)
+        .output()
+        .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
     (out.status.success(), text(&out.stdout), text(&out.stderr))
 }
@@ -117,6 +123,7 @@ fn depot_publish_resolve_and_lock() {
         let out = Command::new(env!("CARGO_BIN_EXE_train"))
             .current_dir(dir)
             .env("TRAIN_DEPOT", &depot)
+            .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
             .args(args)
             .output()
             .unwrap();
@@ -127,12 +134,12 @@ fn depot_publish_resolve_and_lock() {
         )
     };
     // units has no dependencies: publish 0.3.1, then 0.3.2.
-    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    let (ok, _, err) = run(&ws.join("units"), &["publish", "--local"]);
     assert!(ok, "{err}");
-    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    let (ok, _, err) = run(&ws.join("units"), &["publish", "--local"]);
     assert!(!ok && err.contains("already published"), "{err}");
     // geo depends on units by path, so it cannot be published as is.
-    let (ok, _, err) = run(&ws.join("geo"), &["publish"]);
+    let (ok, _, err) = run(&ws.join("geo"), &["publish", "--local"]);
     assert!(!ok && err.contains("path dependency"), "{err}");
 
     let app = ws.join("app");
@@ -149,7 +156,7 @@ fn depot_publish_resolve_and_lock() {
 
     // A newer release does not move a locked build.
     write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.2\" }");
-    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    let (ok, _, err) = run(&ws.join("units"), &["publish", "--local"]);
     assert!(ok, "{err}");
     let (ok, _, err) = run(&app, &["inspect", "--locked", "-q"]);
     assert!(ok, "{err}");

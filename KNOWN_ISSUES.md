@@ -90,11 +90,18 @@
   and `Vec<i64>` helpers. Generic collection helpers, string search,
   character iteration, files, time and environment access are missing because
   the language lacks the traits and runtime support they need.
-- **Depot is a directory registry.** There is no HTTP server, authentication,
-  yanking or search; share a Depot through a shared directory. Dependencies
-  cannot declare native inputs. One version of each package name per build.
-  Checksums are SHA-256 but unsigned: a first resolution trusts whatever
-  the Depot holds at that moment.
+- **The hosted Depot is not deployed.** `train publish` and fetch-on-resolve
+  use `https://trainlang.xyz` by default, but that site does not serve the
+  registry protocol yet. The reference server in `scripts/depot_server.py` is
+  not deployed. Use `--local` or `--registry <url>` until it is.
+- **Depot registry limits.** There is no yanking, deletion, search, token
+  revocation UI or token expiry. Ownership cannot be transferred. Archives and
+  index checksums are unsigned, and the first fetch of a version is trusted
+  (trust on first use). Dependencies cannot declare native inputs. One version
+  of each package name per build. Rate limits use the TCP peer address and do
+  not read proxy headers. The reference server has no TLS and must run as one
+  process per data directory. Windows does not restrict the credentials file to
+  the owner.
 - **Platform recompiles the whole session for every input.** Each input
   compiles and links a fresh program that re-runs earlier statements with their
   output hidden, so latency grows with the session and earlier side effects

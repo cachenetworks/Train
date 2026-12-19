@@ -15,6 +15,11 @@ locomotive.workspace = true
 train-diagnostics.workspace = true
 train-fmt.workspace = true
 train-ast.workspace = true
+# Depot HTTPS client. The TLS provider is aws-lc-rs, chosen explicitly in
+# registry.rs (ureq panics on TLS use without a provider); certificates come from the OS.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 cc.workspace = true

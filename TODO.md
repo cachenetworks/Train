@@ -121,6 +121,9 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Manual documentation generator
 - [x] Junction toolchain manager (local installs, default, per-directory pins; no downloads)
 - [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
+- [x] Remote Depot: protocol, `train login`, publish and fetch over HTTPS, reference server (`scripts/depot_server.py`), tests
+  - [ ] Deploy the registry at trainlang.xyz (not done; the site is outside this repository)
+  - [ ] *Proposed* Package signing for Depot
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
 

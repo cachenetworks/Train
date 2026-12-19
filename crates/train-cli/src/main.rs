@@ -4,8 +4,10 @@
 mod doc;
 mod freight;
 mod manifest;
+mod registry;
 mod repl;
 mod sha256;
+mod tar;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -45,7 +47,8 @@ COMMANDS:
     doc                  Manual: write HTML documentation to build/doc/
     speedtest            Speedometer: time compile stages and release runs
     debug [ARGS...]      Conductor: build with debug info and start a debugger
-    publish              Depot: publish this package to the registry ($TRAIN_DEPOT)
+    publish              Depot: publish this package to the registry (--registry, $TRAIN_REGISTRY)
+    login <token>        Depot: store a registry token in ~/.train/credentials
     clean                Remove build output
     version              Print version information
     help                 Print this message
@@ -65,6 +68,8 @@ OPTIONS:
     --runs <n>                 Program runs for `speedtest` (default 10)
     --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)
     --timeout <secs>           Per-test time limit for `test` (default 60)
+    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)
+    --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry
 
 EXIT CODES:
     0 success, 1 compile errors, failed tests or lint/format checks,
@@ -83,6 +88,8 @@ struct Opts {
     report: ReportOptions,
     target: Option<String>,
     timeout: u64,
+    registry: Option<String>,
+    local: bool,
     positional: Vec<String>,
 }
 
@@ -127,6 +134,7 @@ fn run() -> ExitCode {
         "speedtest" => cmd_speedtest(&opts),
         "debug" => cmd_debug(&opts),
         "publish" => cmd_publish(&opts),
+        "login" => cmd_login(&opts),
         other => {
             eprintln!("train: unknown command `{other}`\nRun `train help` for usage.");
             ExitCode::from(exit::USAGE)
@@ -151,6 +159,8 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         },
         target: None,
         timeout: DEFAULT_TIMEOUT,
+        registry: None,
+        local: false,
         positional: Vec::new(),
     };
     let mut it = args.iter();
@@ -177,6 +187,8 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                     v.parse().ok().filter(|&n: &u64| n > 0).ok_or("--timeout must be a positive number of seconds")?;
             }
             "--target" => o.target = Some(it.next().ok_or("--target needs a value")?.clone()),
+            "--registry" => o.registry = Some(it.next().ok_or("--registry needs a URL")?.clone()),
+            "--local" => o.local = true,
             "--message-format" => match it.next().map(String::as_str) {
                 Some("human") => o.report.format = MessageFormat::Human,
                 Some("json") => o.report.format = MessageFormat::Json,
@@ -466,7 +478,13 @@ fn cmd_depart(o: &Opts) -> ExitCode {
 }
 
 fn clone_opts(o: &Opts) -> Opts {
-    Opts { positional: o.positional.clone(), target: o.target.clone(), debugger: o.debugger.clone(), ..*o }
+    Opts {
+        positional: o.positional.clone(),
+        target: o.target.clone(),
+        debugger: o.debugger.clone(),
+        registry: o.registry.clone(),
+        ..*o
+    }
 }
 
 fn cmd_inspect(o: &Opts) -> ExitCode {
@@ -1082,12 +1100,47 @@ fn cmd_publish(o: &Opts) -> ExitCode {
             return ExitCode::from(exit::COMPILE_FAILED);
         }
     }
-    match freight::publish(&p.root, &p.manifest) {
-        Ok(dir) => {
-            eprintln!("Published {} {} to {}", p.manifest.name, p.manifest.version, dir.display());
+    if o.local {
+        if o.registry.is_some() {
+            return tool_error("train publish: --local and --registry cannot be combined");
+        }
+        return match freight::publish(&p.root, &p.manifest) {
+            Ok(dir) => {
+                eprintln!("Published {} {} to {}", p.manifest.name, p.manifest.version, dir.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => tool_error(format!("train publish: {e}")),
+        };
+    }
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train publish: {e}")),
+    };
+    match registry::publish_package(&base, &p.root, &p.manifest) {
+        Ok(sha) => {
+            eprintln!("Published {} {} to {base} (sha256 {sha})", p.manifest.name, p.manifest.version);
             ExitCode::SUCCESS
         }
         Err(e) => tool_error(format!("train publish: {e}")),
+    }
+}
+
+/// `train login <token> [--registry <url>]`: store the token for a registry.
+fn cmd_login(o: &Opts) -> ExitCode {
+    let [token] = o.positional.as_slice() else {
+        eprintln!("usage: train login <token> [--registry <url>]");
+        return ExitCode::from(exit::USAGE);
+    };
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train login: {e}")),
+    };
+    match registry::login(&base, token) {
+        Ok(path) => {
+            eprintln!("Token saved for {base} in {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train login: {e}")),
     }
 }
 
