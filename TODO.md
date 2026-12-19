@@ -148,3 +148,11 @@ Scope: [native bootstrap subset](bootstrap/README.md).
 ## Beyond the bootstrap subset
 
 - [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.
+  - [ ] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
+  - [ ] *Proposed* Owned strings and growable arrays (requires the collections runtime)
+  - [ ] *Proposed* Structs, enums and match
+  - [ ] *Proposed* Multiple carriages and the full Freight module resolver
+  - [ ] *Proposed* Generics, traits and closures
+  - [ ] *Proposed* Ownership and borrow checking (parity with train-types)
+  - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
+  - [ ] *Proposed* Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case
