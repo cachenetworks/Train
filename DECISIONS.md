@@ -251,3 +251,11 @@ A package's modules are boarded under its name, with `-` read as `_`:
 `freight.lock` is generated, sorted text listing each package's version,
 root-relative path and an FNV-1a checksum of its manifest and sources. It is
 rewritten whenever it differs, and `--locked` turns that into an error for CI.
+
+## D-030: Platform replays the session as one program (2026-12-19)
+
+The REPL does not interpret Train. It builds a program from the accepted
+items and statements plus the new input, compiles it with the normal
+pipeline, runs it, and shows only the output after a marker line. This keeps
+one semantics and one set of safety checks. The cost is latency and repeated
+side effects. A rejected input is never kept.

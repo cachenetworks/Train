@@ -74,3 +74,8 @@
   (`name: "1.0"`) are rejected until the Depot registry exists. Dependencies
   cannot declare native inputs. One version of each package name per build.
   Lockfile checksums use FNV-1a and detect edits, not deliberate tampering.
+- **Platform recompiles the whole session for every input.** Each input
+  compiles and links a fresh program that re-runs earlier statements with their
+  output hidden, so latency grows with the session and earlier side effects
+  (signals, workers, C calls) happen again. Boarding project modules is not
+  supported.

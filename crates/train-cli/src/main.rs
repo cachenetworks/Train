@@ -2,6 +2,7 @@
 
 mod freight;
 mod manifest;
+mod repl;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -38,12 +39,13 @@ COMMANDS:
     fmt                  Format sources with Rail (--check to only report)
     lint                 Run the Inspector linter over the project
     repair               Apply the linter's safe fixes (--dry-run to preview)
+    repl                 Platform: evaluate Train interactively
     clean                Remove build output
     version              Print version information
     help                 Print this message
 
 NOT YET IMPLEMENTED (see ROADMAP.md):
-    speedtest, doc, repl
+    speedtest, doc
 
 OPTIONS:
     --release                  Build with optimisations (assemble, depart, test)
@@ -113,7 +115,8 @@ fn run() -> ExitCode {
             println!("{HELP}");
             ExitCode::SUCCESS
         }
-        "speedtest" | "doc" | "repl" => {
+        "repl" => cmd_repl(),
+        "speedtest" | "doc" => {
             eprintln!("train: `{cmd}` is not implemented yet. See ROADMAP.md for planned tooling.");
             ExitCode::from(exit::NOT_IMPLEMENTED)
         }
@@ -854,6 +857,19 @@ fn cmd_fmt(o: &Opts) -> ExitCode {
         ExitCode::from(exit::COMPILE_FAILED)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn cmd_repl() -> ExitCode {
+    let work = std::env::temp_dir().join(format!("train-platform-{}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(&work) {
+        return tool_error(format!("cannot create `{}`: {e}", work.display()));
+    }
+    let result = repl::main_loop(&work);
+    let _ = std::fs::remove_dir_all(&work);
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => tool_error(e.to_string()),
     }
 }
 

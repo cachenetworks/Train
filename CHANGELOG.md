@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Platform (`train repl`): interactive sessions that print bare expressions and
+  keep accepted items and `let` bindings; `:show`, `:reset`, `:quit`.
 - Freight: local path dependencies (`geo { path: "../geo", version: "^1.2" }`)
   resolved transitively with cycle, name and version checks. Packages are
   boarded as `board geo;` (`src/lib.carriage`) and `board geo.shapes;`.

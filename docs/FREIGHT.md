@@ -32,8 +32,8 @@ package, with `-` written as `_`:
 | `board geo.shapes;` | `src/shapes.carriage` (declares `carriage geo.shapes;`) |
 
 Calls go through the last segment: `geo.double(3)`, `shapes.square(4)`.
-Dependencies of a dependency are resolved too, but a program can only board
-packages that its own manifest or a dependency's manifest lists.
+Dependencies of a dependency are resolved too. Every package in the resolved
+graph, including transitive ones, can be boarded from any module.
 
 ## Resolution rules
 

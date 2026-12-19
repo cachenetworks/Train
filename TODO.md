@@ -122,7 +122,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Junction toolchain manager
 - [ ] Depot registry
 - [ ] Trainyard playground
-- [ ] Platform REPL
+- [x] Platform REPL
 
 ## Phase 7 — Production readiness
 - [ ] Compiler fuzzing
