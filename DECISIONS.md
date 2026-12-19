@@ -442,3 +442,33 @@ application can mount it. Rate limits are per IP in a sliding window, counted
 before authentication, and the limits are configurable. Storage is plain files
 under one directory, written atomically within one process. A database or
 multiple workers would need a different design, which is out of scope here.
+
+## D-047: Owned String and Vec in the self-hosted subset
+
+Owned values are handles into a runtime table in bootstrap/self/rt.h, so
+every value in generated C stays an `I`. The compiler tags them as String
+(3) and Vec<T> (1100 + the tag of T). Tags at or above 1000 are owned, and
+the helpers `isheap` and `isvec` test them.
+
+Reads copy. Trainc copies ordinary bindings and arguments, so a shared
+handle would be observable after `let mut b = a; b.push_str(...)`. The copy
+happens in `expr`, unless the caller only borrows the value. Interpolation,
+`say`, `==`, and `push_str` arguments borrow. They set a flag that the next
+`expr` consumes (`expr_borrow`). Method receivers and indexes read the
+symbol directly and never copy.
+
+Nothing is freed before exit. A copy has exactly one owner, so freeing at
+scope end would be safe. The subset cannot yet know where scope ends are
+reached by `return`, `break` and `continue` without the drop bookkeeping,
+and a missed path would be a use after free. So values leak until exit
+and the process panics with `allocation failed` (101) when the heap cannot
+grow. This is recorded in KNOWN_ISSUES.
+
+Vec elements are scalars stored as `I`, so every width fits and `bool`
+elements are 0 or 1. Owned values are rejected as array elements and as
+Vec elements, because copies of shared-storage elements would have to be
+deep copies. Interpolated literals are Strings only where a String is
+expected, matching trainc's `T0031` rule. Plain literals stay `str`.
+
+The move keyword and ownership checks are not implemented, so `move` is an
+undefined name. Each unsupported form is a diagnostic, not a miscompile.

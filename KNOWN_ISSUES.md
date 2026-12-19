@@ -1,12 +1,20 @@
 # Known Issues and Limitations
 
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
-  It supports one explicit carriage, fixed scalar arrays and functions over
-  `bool` and the integer types `i8` to `i64` and `u8` to `u64`. General
-  strings, structs, generics,
-  ownership, task support and full trainc compatibility remain *Proposed*.
-  Large recursive calls can exhaust native stack space. The fixed point
-  assumes the same C runtime and tools.
+  It supports one explicit carriage, fixed scalar arrays, functions over
+  `bool` and the integer types `i8` to `i64` and `u8` to `u64`, and owned
+  `String` and `Vec<T>` values within the limits in the specification.
+  Structs, generics, ownership checking, task support and full trainc
+  compatibility remain *Proposed*. Large recursive calls can exhaust native
+  stack space. The fixed point assumes the same C runtime and tools.
+- Self-hosted owned values are never freed before the process exits. Loops
+  that copy or push owned values grow the heap until allocation fails with
+  `train: panic: allocation failed` (status 101), where trainc frees them.
+  Freeing waits for scope-based drops, which depend on the ownership checks.
+- Self-hosted owned values have no `slice` views, no `for` iteration, no
+  character `push`, no owned array elements, and no ownership or move
+  checks. `move` is an undefined name. Reads copy owned values, so every read
+  of a String costs time proportional to its length.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.

@@ -117,9 +117,173 @@ overflow:
     fprintf(stderr,"train: panic: attempt to %s with overflow\n", action);
     exit(101);
 }
+// Owned String and Vec values. A value is a handle into heap_table. Generated
+// code copies an owned value when it reads a place, so each handle has one
+// owner. Objects are not released before exit; ownership checking will
+// enable freeing later. Allocation failure and bounds failures exit 101.
+typedef struct { I len; I cap; unsigned char *bytes; I *items; } Owned;
+static Owned *heap_table;
+static I heap_count, heap_cap;
+
+static void heap_fail(void) {
+    fputs("train: panic: allocation failed\n",stderr);
+    exit(101);
+}
+
+static void *heap_grow(void *data, I *cap, I need, size_t size) {
+    I next = *cap < 16 ? 16 : *cap;
+    while (next < need) {
+        if (next > INT64_MAX / 2) heap_fail();
+        next *= 2;
+    }
+    if ((size_t)next > SIZE_MAX / size) heap_fail();
+    void *grown = realloc(data, (size_t)next * size);
+    if (!grown) heap_fail();
+    *cap = next;
+    return grown;
+}
+
+static I heap_new(void) {
+    if (heap_count == heap_cap) {
+        if (heap_cap > INT64_MAX / 2) heap_fail();
+        I next = heap_cap < 16 ? 16 : heap_cap * 2;
+        if ((size_t)next > SIZE_MAX / sizeof(Owned)) heap_fail();
+        Owned *grown = realloc(heap_table, (size_t)next * sizeof(Owned));
+        if (!grown) heap_fail();
+        heap_table = grown;
+        heap_cap = next;
+    }
+    Owned *o = &heap_table[heap_count];
+    o->len = 0; o->cap = 0; o->bytes = NULL; o->items = NULL;
+    return heap_count++;
+}
+
+static Owned *heap_obj(I h) { return &heap_table[bounds(h,heap_count)]; }
+
+static I str_new(void) { return heap_new(); }
+
+static I str_from(const char *text) {
+    I h = heap_new();
+    I n = (I)strlen(text);
+    Owned *o = heap_obj(h);
+    if (n > 0) { o->bytes = heap_grow(NULL, &o->cap, n, 1); memcpy(o->bytes, text, (size_t)n); }
+    o->len = n;
+    return h;
+}
+
+static I str_clone(I src) {
+    I h = heap_new();
+    Owned *s = heap_obj(src), *d = heap_obj(h);
+    I n = s->len;
+    if (n > 0) { d->bytes = heap_grow(NULL, &d->cap, n, 1); memcpy(d->bytes, s->bytes, (size_t)n); }
+    d->len = n;
+    return h;
+}
+
+static I str_len(I h) { return heap_obj(h)->len; }
+
+static I str_push_text(I h, const char *text) {
+    I n = (I)strlen(text);
+    Owned *o = heap_obj(h);
+    if (n > 0) {
+        if (o->len > INT64_MAX - n) heap_fail();
+        if (o->len + n > o->cap) o->bytes = heap_grow(o->bytes, &o->cap, o->len + n, 1);
+        memcpy(o->bytes + o->len, text, (size_t)n);
+    }
+    o->len += n;
+    return 0;
+}
+
+static I str_push_byte(I h, I c) {
+    Owned *o = heap_obj(h);
+    if (o->len + 1 > o->cap) o->bytes = heap_grow(o->bytes, &o->cap, o->len + 1, 1);
+    o->bytes[o->len++] = (unsigned char)c;
+    return 0;
+}
+
+// The source may be the destination; its bytes are read after any growth.
+static I str_push_handle(I h, I src) {
+    I n = heap_obj(src)->len;
+    Owned *o = heap_obj(h);
+    if (n > 0) {
+        if (o->len + n > o->cap) o->bytes = heap_grow(o->bytes, &o->cap, o->len + n, 1);
+        memcpy(o->bytes + o->len, heap_obj(src)->bytes, (size_t)n);
+    }
+    o->len += n;
+    return 0;
+}
+
+// Append a value formatted the way say prints it.
+static I str_push_value(I h, I type, I x) {
+    if (type == 2) return str_push_text(h, text_at(x));
+    if (type == 3) return str_push_handle(h, x);
+    if (type == 1) return str_push_text(h, x ? "true" : "false");
+    char digits[32];
+    if (type < 0) snprintf(digits, sizeof digits, "%llu", (unsigned long long)x);
+    else snprintf(digits, sizeof digits, "%lld", (long long)x);
+    return str_push_text(h, digits);
+}
+
+static I str_show(I h) {
+    Owned *o = heap_obj(h);
+    if (o->len > 0 && fwrite(o->bytes, 1, (size_t)o->len, stdout) != (size_t)o->len) exit(102);
+    return 0;
+}
+
+static I str_equal(I a, I b) {
+    Owned *x = heap_obj(a), *y = heap_obj(b);
+    return x->len == y->len && (x->len == 0 || memcmp(x->bytes, y->bytes, (size_t)x->len) == 0);
+}
+
+static I vec_new(void) { return heap_new(); }
+
+static I vec_clone(I src) {
+    I h = heap_new();
+    Owned *s = heap_obj(src), *d = heap_obj(h);
+    I n = s->len;
+    if (n > 0) { d->items = heap_grow(NULL, &d->cap, n, sizeof(I)); memcpy(d->items, s->items, (size_t)n * sizeof(I)); }
+    d->len = n;
+    return h;
+}
+
+static I vec_from(const I *items, I n) {
+    I h = heap_new();
+    Owned *o = heap_obj(h);
+    if (n > 0) { o->items = heap_grow(NULL, &o->cap, n, sizeof(I)); memcpy(o->items, items, (size_t)n * sizeof(I)); }
+    o->len = n;
+    return h;
+}
+
+static I vec_len(I h) { return heap_obj(h)->len; }
+
+static I vec_get(I h, I i) {
+    Owned *o = heap_obj(h);
+    return o->items[bounds(i,o->len)];
+}
+
+static I vec_set(I h, I i, I v) {
+    Owned *o = heap_obj(h);
+    o->items[bounds(i,o->len)] = v;
+    return 0;
+}
+
+static I vec_push(I h, I v) {
+    Owned *o = heap_obj(h);
+    if (o->len == o->cap) o->items = heap_grow(o->items, &o->cap, o->len + 1, sizeof(I));
+    o->items[o->len++] = v;
+    return 0;
+}
+
+static I vec_pop(I h) {
+    Owned *o = heap_obj(h);
+    if (o->len == 0) { fputs("train: panic: pop from empty vector\n",stderr); exit(101); }
+    return o->items[--o->len];
+}
+
 static void show(I type,I x) {
     if(type==2) bt_text(text_at(x));
     else if(type==1) bt_text(x ? "true" : "false");
+    else if(type==3) str_show(x);
     else if(type<0) printf("%llu",(unsigned long long)x);
     else bt_num(x);
 }

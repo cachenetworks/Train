@@ -143,13 +143,15 @@ underscores or digits. Train keywords, rt and say are reserved bindings.
 ```ebnf
 entry = [ "board" name ";" ] { function } "depart" block EOF ;
 module = "carriage" name ";" { "pub" function } EOF ;
-function = "fn" name "(" [ param { "," param } ] ")" "-" ">" scalar block ;
-param = name ":" scalar ;
+function = "fn" name "(" [ param { "," param } ] ")" "-" ">" type block ;
+param = name ":" type ;
+type = scalar | "String" | "Vec" "<" scalar ">" ;
 scalar = "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" ;
 block = "{" { statement } "}" ;
-statement = "let" [ "mut" ] name [ ":" ( scalar | "[" scalar ";" decimal "]" ) ]
+statement = "let" [ "mut" ] name [ ":" ( type | "[" scalar ";" decimal "]" ) ]
             "=" ( expr | array ) ";"
           | name [ "[" expr "]" ] "=" expr ";"
+          | name "." ( "push" | "push_str" ) "(" expr ")" ";"
           | "if" expr block [ "else" block ] | "while" expr block
           | "return" expr ";" | "say" "(" expr ")" ";" | expr ";" ;
 array = "[" expr ( ";" decimal | { "," expr } ) "]" ;
@@ -161,6 +163,9 @@ product = prefix { ( "*" | "/" | "%" ) prefix } ;
 prefix = ( "-" | "!" ) prefix | atom { "as" scalar } ;
 atom = decimal | "true" | "false" | "(" expr ")" | name [ "[" expr "]" ]
      | "if" expr "{" expr "}" "else" "{" expr "}"
+     | "String" "." ( "new" "(" ")" | "from" "(" expr ")" )
+     | "Vec" "." ( "new" "(" ")" | "from" "(" ( array | name ) ")" )
+     | name "." ( "len" "(" ")" | "pop" "(" ")" ) | name "[" expr "]"
      | name [ "." name ] "(" [ arg { "," arg } ] ")" ;
 arg = expr | runtime_literal ;
 ```
@@ -170,4 +175,6 @@ against the type its context expects, and i64 when none is expected. A
 literal left operand of a binary operator takes i64. Runtime literals
 contain printable ASCII between double quotes, excluding double quotes,
 backslashes and question marks.
+A string literal containing `{` or `}` is an interpolated String value when
+a String is expected. Method calls other than the forms above are rejected.
 The type and scope restrictions are in the specification.

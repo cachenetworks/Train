@@ -1,6 +1,7 @@
 """Exercise the Train compiler, then use its successor for every test."""
 from pathlib import Path
 import os
+import resource
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,8 @@ class Bootstrap(unittest.TestCase):
     def test_native_parity(self):
         for name in ("self/main", "math", "overflow", "zero",
                      "self/scalars_bool", "self/scalars_integers", "self/scalars_widths",
-                     "self/scalars_overflow"):
+                     "self/scalars_overflow", "self/strings", "self/vectors",
+                     "self/owned_calls", "self/owned_flow", "self/vector_pop", "self/vector_index"):
             with self.subTest(name=name):
                 src = FIXTURES / (name + ".train")
                 module = src.with_name("arithmetic.carriage") if name == "self/main" else None
@@ -92,6 +94,33 @@ class Bootstrap(unittest.TestCase):
             ("depart { let b: bool = true; say(b < false); }", "invalid operand type"),
             ("depart { let b: bool = true; say(b + 1); }", "invalid operand type"),
             ("depart { let x: i32 = 1; if x { say(1); } }", "condition requires a comparison"),
+            # Owned String and Vec: unsupported forms are diagnosed, never miscompiled.
+            ("depart { let v: Vec<i64> = Vec.new(); say(v); }", "cannot display a Vec"),
+            ("depart { let v = Vec.new(); say(v.len()); }", "cannot infer the element type"),
+            ("depart { let s = String.from(\"a\"); say(s[0]); }", "unsupported String or Vec operation"),
+            ("depart { let s = String.new(); say(s.slice(0, 0)); }", "unsupported String or Vec operation"),
+            ("depart { let mut s = String.new(); s.push('a'); }", "unsupported String or Vec operation"),
+            ("depart { let s = String.new(); let t = s.push_str(\"x\"); }", "unsupported String or Vec operation"),
+            ("depart { let v: Vec<i64> = Vec.new(); let t = v.push(1); }", "unsupported String or Vec operation"),
+            ("depart { let s = String.new(); let x = Vec.from(s); }", "unsupported String or Vec operation"),
+            ("depart { let v: Vec<i64> = Vec.new(); for x in v { say(x); } }", "owned value is not scalar"),
+            ("depart { let s = String.new(); let n: i64 = s.len(); }", "type mismatch"),
+            ("depart { let s = String.new(); say(s == \"a\"); }", "type mismatch"),
+            ("depart { let s = String.new(); say(s < s); }", "invalid operand type"),
+            ("depart { let v: Vec<i64> = Vec.new(); say(v == v); }", "invalid operand type"),
+            ("depart { let s = String.new(); say(-s); }", "invalid operand type"),
+            ("depart { let s = String.from(\"a\"); say(s as i64); }", "invalid operand type"),
+            ("depart { let s: String = \"abc\"; say(s); }", "type mismatch"),
+            ("depart { let s: str = \"x{1}\"; say(s); }", "stored interpolation needs an explicit String type"),
+            ("depart { let v: Vec<str> = Vec.new(); say(v.len()); }", "owned value is not scalar"),
+            ("depart { let s = String.new(); let a = [s]; }", "owned values cannot be array elements"),
+            ("depart { let s = String.new(); s.push_str(\"x\"); }", "cannot assign immutable binding"),
+            ("depart { let v: Vec<i64> = Vec.new(); v.push(1); }", "cannot assign immutable binding"),
+            ("depart { let v: Vec<i64> = Vec.new(); v[0] = 2; }", "cannot assign immutable binding"),
+            ("depart { let mut s = String.new(); s += String.from(\"a\"); }", "unsupported String or Vec operation"),
+            ("depart { let mut s = String.new(); s.push_str(5); }", "expected i64 expression"),
+            ("fn f(v: Vec<String>) -> i64 { return 1; } depart { say(1); }", "owned value is not scalar"),
+            ("depart { let v: Vec<i64> = Vec.new(); say(\"{v}\"); }", "cannot display a Vec"),
         ]
         env = dict(os.environ, TRAIN_BOOT_MODULE=str(FIXTURES / "self/arithmetic.carriage"))
         for src, diagnostic in cases:
@@ -105,6 +134,19 @@ class Bootstrap(unittest.TestCase):
         result = self.run_source("depart { let mut a = [0; 2]; say(a[2]); }")
         self.assertEqual(result.returncode, 101)
         self.assertIn(b"index out of bounds", result.stderr)
+
+    def test_allocation_failure(self):
+        # Growing a Vec past the address-space limit must panic with status 101.
+        self.run_source("depart { let mut v: Vec<i64> = Vec.new(); let mut i: i64 = 0; "
+                        "while i < 10000000 { v.push(i); i = i + 1; } say(v.len()); }")
+
+        def limit():
+            resource.setrlimit(resource.RLIMIT_AS, (64 << 20, 64 << 20))
+
+        result = subprocess.run([self.work / "program"], capture_output=True, timeout=60,
+                                preexec_fn=limit)
+        self.assertEqual(result.returncode, 101, result.stderr)
+        self.assertIn(b"train: panic: allocation failed", result.stderr)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted subset: owned `String` and `Vec<T>` (scalar `T`) with
+  `String.new`, `String.from`, `Vec.new`, `Vec.from`, `len`, `push_str`,
+  `push`, `pop`, indexing, element assignment, `==` on strings, `say` and
+  interpolated literals. Values copy on read and are not freed before exit.
+  The runtime heap and allocation failure (status 101) are in bootstrap/self/rt.h.
+  Unsupported forms are rejected with diagnostics.
 - Self-hosted subset: `bool`, `i8` to `i64` and `u8` to `u64` in parameters,
   returns, annotated locals, arrays and `as` conversions, with checked
   arithmetic at each width. Type mismatches report `type mismatch [T0021]`.

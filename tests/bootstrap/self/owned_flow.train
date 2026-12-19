@@ -1,0 +1,23 @@
+depart {
+    let flag: bool = true;
+    let a = String.from("left");
+    let b = String.from("right");
+    let picked = if flag { a } else { b };
+    say(picked);
+    let mut total: u64 = 0;
+    let mut i: i64 = 0;
+    let mut acc = String.new();
+    while i < 3 {
+        let piece = String.from("ab");
+        acc.push_str(piece);
+        total = total + acc.len();
+        i = i + 1;
+    }
+    say(total);
+    say(acc);
+    let mut v: Vec<bool> = Vec.new();
+    v.push(flag);
+    v.len();
+    say("{v.len()} {flag} {total}");
+    say(acc == String.from("ababab"));
+}
