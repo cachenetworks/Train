@@ -7,6 +7,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Task handles: `let h = spawn worker(args);`, `await h` and `cancel h;`,
+  checked at compile time to be awaited or cancelled exactly once on every
+  path (T0087). Workers observe cooperative cancellation with `cancelled()`.
 - C imports accept `bool` arguments and results and `str` arguments (passed
   as NUL-terminated `const char*`). System libraries link by name with
   `trainc --link-lib <name>` or `native { m: "lib:m" }` in the manifest.

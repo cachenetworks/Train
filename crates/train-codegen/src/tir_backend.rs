@@ -318,6 +318,8 @@ impl FnGen<'_, '_> {
                 ("train_spawn", vec![addr, input, count])
             }
             Some(Native::Join(_)) => ("train_join", args.to_vec()),
+            Some(Native::Cancel(_)) => ("train_cancel", args.to_vec()),
+            Some(Native::Cancelled) => ("train_cancelled", Vec::new()),
             Some(Native::Emit(id)) => {
                 let channel = b.ins().iconst(types::I64, id);
                 let ty = self.info().fns[key].params[0];

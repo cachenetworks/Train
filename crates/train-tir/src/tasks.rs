@@ -56,7 +56,7 @@ pub(super) fn validate_handles(body: &Body, info: &TypeInfo) -> Result<(), Strin
                 Some(Native::Start(_)) => {
                     private.insert(whole(dest)?);
                 }
-                Some(Native::Join(_)) => has_join = true,
+                Some(Native::Join(_) | Native::Cancel(_)) => has_join = true,
                 _ => {}
             }
         }
@@ -136,12 +136,16 @@ pub(super) fn validate_handles(body: &Body, info: &TypeInfo) -> Result<(), Strin
                         args.iter().try_for_each(op)?;
                         ev.push(Event::Start(whole(dest)?));
                     }
-                    Some(Native::Join(worker)) => {
+                    Some(native @ (Native::Join(worker) | Native::Cancel(worker))) => {
                         let [Operand::Copy(src)] = args.as_slice() else {
                             return Err("join requires one private handle".into());
                         };
                         let src = whole(src)?;
-                        let ret = info.fns.get(worker).map(|f| f.ret);
+                        // A join yields the worker's result; a cancel yields nothing.
+                        let ret = match native {
+                            Native::Cancel(_) => Some(Ty::Unit),
+                            _ => info.fns.get(worker).map(|f| f.ret),
+                        };
                         if writeback.is_some() || !private.contains(&src) || Some(body.place_ty(info, dest)) != ret {
                             return Err("invalid task join signature".into());
                         }

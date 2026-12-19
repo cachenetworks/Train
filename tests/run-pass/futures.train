@@ -1,0 +1,46 @@
+// Spawned task handles, out-of-order awaits and cooperative cancellation.
+async fn slow_sum(n: i64) -> i64 {
+    let mut t = 0;
+    for i in 0..n {
+        t += i;
+    }
+    t
+}
+async fn spin(limit: i64) -> i64 {
+    let mut n = 0;
+    while n < limit {
+        if cancelled() {
+            return -1;
+        }
+        n += 1;
+    }
+    n
+}
+async fn square(n: i64) -> i64 { n * n }
+async fn not_cancelled(x: i64) -> bool { !cancelled() }
+async fn pair(n: i64) -> i64 {
+    // Workers can spawn and await their own tasks.
+    let a = spawn square(n);
+    let b = spawn square(n + 1);
+    await a + await b
+}
+depart {
+    let a = spawn slow_sum(1000);
+    let b = spawn square(12);
+    let x = await b;
+    say(x);
+    say("sum {await a}");
+    let forever = spawn spin(9223372036854775807);
+    cancel forever;
+    say("cancelled a running worker");
+    assert(await not_cancelled(0));
+    say(await pair(3));
+    for i in 0..4 {
+        let t = spawn square(i);
+        if i % 2 == 0 {
+            say(await t);
+        } else {
+            cancel t;
+        }
+    }
+}

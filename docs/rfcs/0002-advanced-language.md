@@ -35,6 +35,8 @@ handlers concurrently from different workers.
 
 ## Alternatives and unresolved questions
 
-Escaping closures, general future objects, cancellation and aggregate C
-layout remain *Proposed*. See [specification section 11](../SPECIFICATION.md#11-advanced-language-unreleased)
+Task handles (`spawn`, `await h`, `cancel h`) with exactly-once checking and
+cooperative cancellation are implemented. Escaping closures, handles stored
+in data structures, preemptive cancellation and aggregate C layout remain
+*Proposed*. See [specification section 11](../SPECIFICATION.md#11-advanced-language-unreleased)
 for exact restrictions and [known issues](../../KNOWN_ISSUES.md) for follow-ups.

@@ -297,6 +297,10 @@ pub enum Native {
     Worker,
     Start(String),
     Join(String),
+    /// Request cooperative cancellation of a worker's handle and wait for it.
+    Cancel(String),
+    /// `cancelled()` inside a worker.
+    Cancelled,
     Emit(i64),
     Listen(i64),
 }
@@ -1287,6 +1291,12 @@ impl Checker {
                 self.info.native.insert(join.clone(), Native::Join(key.clone()));
                 self.info.fns.insert(start, FnSig { ret: Ty::I64, ..sig.clone() });
                 self.info.fns.insert(join, FnSig { params: vec![Ty::I64], ..sig.clone() });
+                let cancel = qualified(&self.module, &format!("@cancel_{}", f.name));
+                self.info.native.insert(cancel.clone(), Native::Cancel(key.clone()));
+                self.info.fns.insert(cancel, FnSig { params: vec![Ty::I64], ret: Ty::Unit, ..sig.clone() });
+                let probe = qualified(&self.module, "@cancelled");
+                self.info.native.insert(probe.clone(), Native::Cancelled);
+                self.info.fns.insert(probe, FnSig { params: Vec::new(), ret: Ty::Bool, ..sig.clone() });
                 self.add_fn(key, sig, &f.name, f.span);
             }
             FunctionKind::Signal => {

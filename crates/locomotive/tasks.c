@@ -20,7 +20,23 @@ typedef struct Task {
     Worker run;
     uint64_t result;
     uint64_t *input;
+    // Set by train_cancel; read by the worker through train_cancelled.
+    // Guarded by flag_mutex so race detectors can see the synchronisation.
+    int cancelled;
 } Task;
+
+// The task the current thread is running (NULL on the main thread).
+#ifdef _MSC_VER
+static __declspec(thread) Task *current;
+static SRWLOCK flag_mutex = SRWLOCK_INIT;
+static void lock_flags(void) { AcquireSRWLockExclusive(&flag_mutex); }
+static void unlock_flags(void) { ReleaseSRWLockExclusive(&flag_mutex); }
+#else
+static _Thread_local Task *current;
+static pthread_mutex_t flag_mutex = PTHREAD_MUTEX_INITIALIZER;
+static void lock_flags(void) { pthread_mutex_lock(&flag_mutex); }
+static void unlock_flags(void) { pthread_mutex_unlock(&flag_mutex); }
+#endif
 
 static void fail_task(const char *message) {
     fprintf(stderr, "train: panic: %s\n", message);
@@ -36,6 +52,7 @@ static void *execute(void *opaque)
 #endif
 {
     Task *task = opaque;
+    current = task;
     task->result = task->run(task->input);
     return 0;
 }
@@ -147,4 +164,23 @@ uint64_t train_listen(uint64_t channel) {
             fail_task("signal wait failed");
         }
     }
+}
+
+// Cooperative cancellation: request that the task stop, then wait for it.
+// The worker decides when to observe the request; its result is discarded.
+void train_cancel(Task *task) {
+    lock_flags();
+    task->cancelled = 1;
+    unlock_flags();
+    (void)train_join(task);
+}
+
+// Whether the running worker has been asked to stop. Always 0 on the main
+// thread.
+uint64_t train_cancelled(void) {
+    if (!current) return 0;
+    lock_flags();
+    int flag = current->cancelled;
+    unlock_flags();
+    return flag ? 1 : 0;
 }

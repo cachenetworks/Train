@@ -19,6 +19,28 @@ mod tasks;
 pub use lifetime::cleanup_points;
 pub use ownership::check_moves;
 
+/// Task-handle diagnostics for user code: every `spawn` handle must be
+/// awaited or cancelled exactly once on every path and used for nothing else.
+pub fn check_tasks(program: &Program, info: &TypeInfo) -> Vec<train_diagnostics::Diagnostic> {
+    program
+        .bodies
+        .iter()
+        .filter_map(|body| {
+            let message = tasks::validate_handles(body, info).err()?;
+            // Drop the internal block label (`bb3: ...`).
+            let message = match message.split_once(": ") {
+                Some((label, rest)) if label.starts_with("bb") => rest.to_string(),
+                _ => message,
+            };
+            let name = if body.is_main { "depart".to_string() } else { format!("`{}`", body.key) };
+            Some(
+                train_diagnostics::Diagnostic::error("T0087", format!("task handle misuse in {name}: {message}"), body.span)
+                    .help("Every `spawn` handle must be awaited or cancelled exactly once on every path, and used only with `await` or `cancel`."),
+            )
+        })
+        .collect()
+}
+
 pub use build::{build_program, LocateFn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

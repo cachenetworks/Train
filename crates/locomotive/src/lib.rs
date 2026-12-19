@@ -405,9 +405,15 @@ pub fn check_program_with(
         let (info, type_diags) = train_types::check_modules(&modules, next_id);
         diagnostics.extend(type_diags);
         if diagnostics.is_empty() {
-            if info.explicit_moves {
+            let tasks = info.native.values().any(|n| matches!(n, train_types::Native::Start(_)));
+            if info.explicit_moves || tasks {
                 let tir = train_tir::build_program(&modules, &info, &|s| ("".into(), 1, s.start + 1));
-                diagnostics.extend(train_tir::check_moves(&tir));
+                if info.explicit_moves {
+                    diagnostics.extend(train_tir::check_moves(&tir));
+                }
+                if tasks {
+                    diagnostics.extend(train_tir::check_tasks(&tir, &info));
+                }
             }
             if diagnostics.is_empty() {
                 program = Some((modules, info));
@@ -548,11 +554,12 @@ fn link_debug(
     let needs_runtime =
         file.symbols().any(|s| s.is_undefined() && matches!(s.name(), Ok("train_collection" | "_train_collection")));
     let tasks = object.with_extension("tasks.o");
-    let needs_tasks = file
-        .symbols()
-        .filter(|s| s.is_undefined())
-        .filter_map(|s| s.name().ok())
-        .any(|s| matches!(s.trim_start_matches('_'), "train_spawn" | "train_join" | "train_emit" | "train_listen"));
+    let needs_tasks = file.symbols().filter(|s| s.is_undefined()).filter_map(|s| s.name().ok()).any(|s| {
+        matches!(
+            s.trim_start_matches('_'),
+            "train_spawn" | "train_join" | "train_cancel" | "train_cancelled" | "train_emit" | "train_listen"
+        )
+    });
     if (needs_runtime || needs_tasks) && target.is_some_and(|t| t != env!("TRAIN_HOST")) {
         return Err(CompileError::Link(
             "compile the required collections.c or tasks.c runtime for the target and link it with the emitted object"

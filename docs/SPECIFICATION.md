@@ -628,14 +628,49 @@ depart {
 }
 ```
 
-Workers are module-local concrete free functions with exactly one `i64`
-parameter and an `i64` return. All task arguments in a nonempty `track`
+Workers are module-local concrete free functions with at most 64 parameters
+and a result, each of a scalar type (integers, floats, `bool` or `char`). All
+task arguments in a nonempty `track`
 group are evaluated before any worker starts. All workers start on native
 OS threads before the first join. Results are joined in declaration order
 and become immutable locals in the enclosing block. `await worker(arg)`
 starts and joins one worker. Ordinary calls to workers are rejected
 (`T0086`). Heap values, references and native handles cannot cross this
-ABI. General futures, cancellation and other signatures are *Proposed*.
+ABI.
+
+#### Task handles and cancellation
+
+```train
+async fn spin(limit: i64) -> i64 {
+    let mut n = 0;
+    while n < limit {
+        if cancelled() { return -1; }
+        n += 1;
+    }
+    n
+}
+depart {
+    let a = spawn spin(10);
+    let b = spawn spin(9223372036854775807);
+    cancel b;
+    say(await a);
+}
+```
+
+`let h = spawn worker(args);` evaluates the arguments, starts the worker and
+binds a task handle. The handle is used only by `await h`, which joins the
+worker and yields its result, or by `cancel h;`, which sets the worker's
+cancellation flag, waits for it to finish and discards its result. On every
+path through the function, each handle must be awaited or cancelled exactly
+once, and it must not be read, copied into other values, passed, returned or
+overwritten. Violations are T0087. `await` or `cancel` of a name that is not
+a `spawn` handle in the same function is T0084.
+
+Cancellation is cooperative. Inside an `async fn`, `cancelled()` returns
+whether the running worker has been asked to stop; it is always `false` on the
+main thread. A worker that never checks keeps running until it returns, and
+`cancel` waits for it. Cancelling a worker does not cancel tasks that worker
+spawned.
 
 ### 11.5 Typed signals
 
@@ -660,7 +695,7 @@ Imports are concrete module-local free-function declarations ending in a
 semicolon. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
 `i64`, `u64`, `f32`, `f64` and `bool` (C `_Bool`) arguments and results, or no
 result. A `str` argument is passed as a NUL-terminated `const char*` to the
-literal's bytes; an embedded ` ` ends the C string early, and the callee must
+literal's bytes; an embedded `\0` ends the C string early, and the callee must
 not write through or keep the pointer. `str` results are rejected. The narrow
 integer ABI uses signed or unsigned extension as appropriate. Calls require a reason-bearing
 unsafe block. Reserved runtime symbols and conflicting declarations of the

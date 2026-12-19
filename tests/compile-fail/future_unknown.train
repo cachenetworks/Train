@@ -1,0 +1,3 @@
+// error: T0084
+async fn sq(n: i64) -> i64 { n * n }
+depart { let x = 1; say(await x); }

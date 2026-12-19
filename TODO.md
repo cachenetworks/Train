@@ -98,7 +98,7 @@ Tick a task only when it is implemented **and** covered by passing tests.
 See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 [KNOWN_ISSUES](KNOWN_ISSUES.md) for the implemented scope. Follow-ups:
 - [ ] First-class closures and captures with richer ownership semantics
-- [ ] General futures, cancellation and expanded worker signatures
+- [x] General futures, cancellation and expanded worker signatures (`spawn`/`await h`/`cancel h`, cooperative `cancelled()`)
 - [x] Broader C interoperability and library configuration (`str`/`bool` arguments, system libraries by name)
   - [x] Narrow integer ABI and explicit native object/archive configuration
 - [x] Race-detector coverage and independent concurrency review

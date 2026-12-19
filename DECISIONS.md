@@ -278,3 +278,19 @@ it finds on PATH. In VS Code, the `train` debug type rewrites itself into a
 `cppvsdbg`, `lldb` or `cppdbg` launch. A Train-specific Debug Adapter
 Protocol server would duplicate those engines and is deferred until Train
 needs views they cannot give (for example aggregate values).
+
+## D-033: Task handles reuse structured-task validation (2026-12-19)
+
+`let h = spawn f(...)` binds the same private handle that `track` uses
+internally. `await h` and `cancel h` desugar to that worker's join and cancel
+calls; the parser knows which worker from the `spawn` binding. The TIR
+flow analysis that already proves `track` handles are joined exactly once now
+also runs at check time for every program with workers, so misuse is a
+diagnostic (T0087), not a code generation failure. Handles stay out of data
+structures, parameters and results. That keeps the analysis local to a
+function body.
+
+Cancellation is cooperative: a mutex-guarded per-task flag that workers poll
+with `cancelled()`. Killing a thread can leave locks, queues and heap frames
+inconsistent, so preemptive cancellation is not offered. The flag is guarded
+by a mutex rather than atomics so that Helgrind and DRD can verify it.

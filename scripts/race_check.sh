@@ -26,7 +26,7 @@ for tool in helgrind drd; do
     echo "control: $tool detects races"
 done
 
-for t in tasks tasks_wide; do
+for t in tasks tasks_wide futures; do
     "$TRAINC" "tests/run-pass/$t.train" -o "$OUT/$t" -g
     for tool in helgrind drd; do
         if valgrind --tool=$tool --suppressions="$SUPP" --error-exitcode=9 -q "$OUT/$t" >"$OUT/$t.out" 2>"$OUT/$t.$tool.log" \

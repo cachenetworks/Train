@@ -36,12 +36,14 @@ block       = "{" { stmt } [ expr ] "}" ;
 stmt        = let_stmt
             | expr ";"
             | block_like                     (* block-like expressions: ";" optional *)
-            | track_stmt ;
+            | track_stmt
+            | "cancel" IDENT ";" ;              (* contextual; IDENT is a spawn handle *)
 track_stmt  = "track" "{" task { task } "}" ;
-task        = "let" IDENT "=" IDENT "(" expr ")" ";" ;
+task        = "let" IDENT "=" IDENT args ";" ;
 let_stmt    = "let" [ "mut" ] IDENT [ ":" type ] "=" ( expr | "move" IDENT ) ";"
             | "let" IDENT "=" "&" [ "mut" ] IDENT ";"
-            | "let" IDENT "=" closure ";" ;
+            | "let" IDENT "=" closure ";"
+            | "let" IDENT "=" "spawn" IDENT args ";" ;   (* contextual `spawn` *)
 closure     = ( "||" | "|" closure_param { "," closure_param } "|" ) expr ;
 closure_param = IDENT [ ":" type ] ;
 
@@ -66,7 +68,9 @@ primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | block_like
             | "break" | "continue"
             | "return" [ expr ]
-            | "await" IDENT "(" expr ")"
+            | "await" IDENT args
+            | "await" IDENT                    (* a spawn handle *)
+            | "cancelled" "(" ")"              (* inside async fn only *)
             | "emit" IDENT "(" expr ")"
             | "listen" IDENT "(" ")" ;
 args        = "(" [ expr { "," expr } [ "," ] ] ")" ;

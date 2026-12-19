@@ -57,6 +57,7 @@ codes are never reused.
 | T0084 | parser | Unsupported advanced syntax, invalid closure arity or shadowing |
 | T0085 | checker | Invalid native declaration, worker or signal type, or conflicting C signature |
 | T0086 | checker | Direct async call or unresolved worker or signal |
+| T0087 | checker | Task handle not awaited or cancelled exactly once on every path, or used as a value |
 
 T0040-T0059 remain reserved; ownership diagnostics use T0080-T0083.
 

@@ -178,8 +178,46 @@ impl Parser<'_> {
         let (name, _) = self.ident("as an async function name")?;
         Ok((name, self.args()?))
     }
+    pub(super) fn at_spawn(&self) -> bool {
+        matches!(self.peek(), T::Ident(n) if n == "spawn")
+            && matches!(self.peek_at(1), T::Ident(_))
+            && matches!(self.peek_at(2), T::LParen)
+    }
+    /// `let handle = spawn worker(args);` starts a worker and keeps its handle.
+    pub(super) fn spawn(&mut self, handle: String, start: Span) -> PResult<StmtOrTail> {
+        self.bump();
+        let (worker, args) = self.job()?;
+        self.expect(&T::Semi, "after `spawn`")?;
+        let span = start.to(self.prev_span());
+        let launch = self.internal_call(format!("@start_{worker}"), args, span);
+        self.tasks.push((handle.clone(), worker));
+        Ok(StmtOrTail::Stmt(binding(handle, None, launch, false, span)))
+    }
+    fn task_of(&mut self, handle: &str, at: Span) -> PResult<String> {
+        match self.tasks.iter().rev().find(|(h, _)| h == handle) {
+            Some((_, worker)) => Ok(worker.clone()),
+            None => self.advanced_error(at, "not a task handle from `spawn`"),
+        }
+    }
+    /// `cancel handle;` requests cooperative cancellation and waits.
+    pub(super) fn cancel(&mut self) -> PResult<StmtOrTail> {
+        let start = self.bump().span;
+        let (handle, at) = self.ident("as the task to cancel")?;
+        let worker = self.task_of(&handle, at)?;
+        self.expect(&T::Semi, "after `cancel`")?;
+        let span = start.to(self.prev_span());
+        let task = self.local(&handle, at);
+        Ok(StmtOrTail::Stmt(Stmt::Expr(self.internal_call(format!("@cancel_{worker}"), vec![task], span))))
+    }
     pub(super) fn await_job(&mut self) -> PResult<Expr> {
         let start = self.bump().span;
+        // `await handle` joins a spawned task; `await worker(args)` runs one.
+        if matches!(self.peek(), T::Ident(_)) && !matches!(self.peek_at(1), T::LParen) {
+            let (handle, at) = self.ident("as the task to await")?;
+            let worker = self.task_of(&handle, at)?;
+            let task = self.local(&handle, at);
+            return Ok(self.internal_call(format!("@join_{worker}"), vec![task], start.to(at)));
+        }
         let (name, args) = self.job()?;
         let span = start.to(self.prev_span());
         let handle = self.internal_call(format!("@start_{name}"), args, span);

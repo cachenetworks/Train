@@ -46,6 +46,8 @@ pub fn parse_source_from(file: FileId, src: &str, first_id: u32) -> Parsed {
         bounds: Vec::new(),
         in_trait: false,
         closures: vec![],
+        tasks: vec![],
+        in_async: false,
     };
     let program = p.program();
     diagnostics.append(&mut p.diags);
@@ -70,6 +72,10 @@ struct Parser<'a> {
     /// Inside a `trait` body, where methods are signatures ending in `;`.
     in_trait: bool,
     closures: Vec<Closure>,
+    /// `spawn` handles in the current function: (handle, worker), in order.
+    tasks: Vec<(String, String)>,
+    /// Inside an `async fn` body, where `cancelled()` is the runtime query.
+    in_async: bool,
 }
 
 /// Marker for "an error was already reported; unwind to a recovery point".
@@ -259,10 +265,15 @@ impl Parser<'_> {
     }
 
     fn item(&mut self) -> PResult<Option<Item>> {
+        // `spawn` handles are function-local.
+        self.tasks.clear();
         match self.peek().clone() {
             T::Keyword(Kw::Async) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
                 self.bump();
-                let mut f = self.fn_decl(false)?;
+                self.in_async = true;
+                let f = self.fn_decl(false);
+                self.in_async = false;
+                let mut f = f?;
                 f.kind = FunctionKind::Async;
                 Ok(Some(Item::Fn(f)))
             }
@@ -737,6 +748,12 @@ impl Parser<'_> {
         if self.at_kw(Kw::Track) {
             return self.track();
         }
+        if matches!(self.peek(), T::Ident(n) if n == "cancel")
+            && matches!(self.peek_at(1), T::Ident(_))
+            && matches!(self.peek_at(2), T::Semi)
+        {
+            return self.cancel();
+        }
         if self.at_kw(Kw::Let) {
             let start = self.bump().span;
             let mutable = self.eat(&T::Keyword(Kw::Mut));
@@ -745,6 +762,15 @@ impl Parser<'_> {
             self.expect(&T::Eq, "in a `let` binding")?;
             if self.closures.iter().any(|c| c.name == name) {
                 return self.advanced_error(name_span, "cannot shadow an active closure");
+            }
+            if self.at_spawn() {
+                if mutable || ty.is_some() {
+                    return self.advanced_error(
+                        start,
+                        "task handles use `let name = spawn worker(...)` without a type or mut",
+                    );
+                }
+                return self.spawn(name, start);
             }
             if self.at(&T::Pipe) || self.at(&T::OrOr) {
                 if mutable || ty.is_some() {
@@ -1036,6 +1062,18 @@ impl Parser<'_> {
         let span = self.span();
         match tok {
             T::Keyword(Kw::Await) => self.await_job(),
+            T::Ident(ref n)
+                if n == "cancelled"
+                    && self.in_async
+                    && matches!(self.peek_at(1), T::LParen)
+                    && matches!(self.peek_at(2), T::RParen) =>
+            {
+                self.bump();
+                self.bump();
+                self.bump();
+                let s = span.to(self.prev_span());
+                Ok(self.internal_call("@cancelled".into(), Vec::new(), s))
+            }
             T::Ident(ref n) if (n == "emit" || n == "listen") && matches!(self.peek_at(1), T::Ident(_)) => {
                 self.bump();
                 let (channel, _) = self.ident("as a signal name")?;
@@ -1463,6 +1501,8 @@ impl Parser<'_> {
             bounds: Vec::new(),
             in_trait: false,
             closures: self.closures.clone(),
+            tasks: self.tasks.clone(),
+            in_async: self.in_async,
         };
         let result = sub.expr();
         if result.is_ok() && !sub.at(&T::Eof) {
