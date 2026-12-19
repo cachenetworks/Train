@@ -5,6 +5,7 @@
 //! Every type in TIR is concrete. Operations that can panic (checked integer
 //! arithmetic, conversions, array indexing) are marked as such and checked by
 //! code generation; `assert` is an explicit terminator.
+#![forbid(unsafe_code)]
 
 use std::fmt::{self, Write as _};
 

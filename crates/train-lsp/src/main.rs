@@ -5,6 +5,7 @@
 //! project (a directory with `manifest.freight`) is checked through the
 //! project's `src/main.train`, with unsaved editor buffers taking precedence
 //! over files on disk.
+#![forbid(unsafe_code)]
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};

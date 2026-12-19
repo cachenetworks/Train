@@ -2,6 +2,7 @@
 //!
 //! The parser reports every error it finds and recovers at statement and item
 //! boundaries, so one typo does not hide the rest of a file's problems.
+#![forbid(unsafe_code)]
 
 use train_ast::*;
 mod advanced;

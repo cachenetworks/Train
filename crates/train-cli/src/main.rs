@@ -1,9 +1,11 @@
 //! `train`: the Train command-line interface.
+#![forbid(unsafe_code)]
 
 mod doc;
 mod freight;
 mod manifest;
 mod repl;
+mod sha256;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -1090,10 +1092,10 @@ fn cmd_publish(o: &Opts) -> ExitCode {
 }
 
 fn cmd_repl() -> ExitCode {
-    let work = std::env::temp_dir().join(format!("train-platform-{}", std::process::id()));
-    if let Err(e) = std::fs::create_dir_all(&work) {
-        return tool_error(format!("cannot create `{}`: {e}", work.display()));
-    }
+    let work = match locomotive::private_temp_dir("train-platform") {
+        Ok(w) => w,
+        Err(e) => return tool_error(format!("cannot create a work directory: {e}")),
+    };
     let result = repl::main_loop(&work);
     let _ = std::fs::remove_dir_all(&work);
     match result {

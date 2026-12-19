@@ -126,7 +126,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 
 ## Phase 7 — Production readiness
 - [ ] Compiler fuzzing
-- [ ] Security review
+- [x] Security review ([docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md); internal, two findings fixed)
 - [ ] Memory-safety review
 - [x] Compatibility test suite ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); documentation examples are now tested)
 - [ ] Compile-time and runtime performance work

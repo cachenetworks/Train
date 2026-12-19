@@ -2,6 +2,7 @@
 //!
 //! Runs the pipeline source → tokens → AST → typed AST → object file →
 //! linked executable, and renders diagnostics.
+#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -172,6 +173,31 @@ const RAILWAY_PREFIX: &str = "<railway>/";
 fn railway_source(path: &Path) -> Option<&'static str> {
     let module = path.to_str()?.strip_prefix(RAILWAY_PREFIX)?.strip_suffix(".carriage")?.replace('/', ".");
     RAILWAY.iter().find(|(name, _)| *name == module).map(|(_, text)| *text)
+}
+
+/// A new, empty, private directory under the system temp directory.
+///
+/// The name is unpredictable and the directory is created atomically (it
+/// must not already exist), with owner-only permissions on Unix, so other
+/// users of a shared temp directory cannot pre-create it or plant symlinks.
+pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    for _ in 0..64 {
+        // `RandomState` is seeded from the OS random source.
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let dir = std::env::temp_dir().join(format!("{prefix}-{:016x}", h.finish()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not create a unique temp directory"))
 }
 
 /// Upper bound on modules in one program, protecting against runaway inputs.

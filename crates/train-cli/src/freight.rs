@@ -44,24 +44,30 @@ pub fn depot() -> Result<PathBuf, String> {
     Ok(PathBuf::from(user).join(".train").join("depot"))
 }
 
-/// Versions of Depot packages recorded in an existing lockfile.
-pub fn locked_versions(lock: &str) -> BTreeMap<String, String> {
+/// A Depot package recorded in an existing lockfile: version and checksum.
+pub type Locked = BTreeMap<String, (String, String)>;
+
+/// Depot packages recorded in an existing lockfile.
+pub fn locked_versions(lock: &str) -> Locked {
     let mut out = BTreeMap::new();
-    let (mut name, mut version, mut source) = (None, None, None);
+    let (mut name, mut version, mut source, mut sum) = (None, None, None, None);
     let field = |line: &str, key: &str| {
         line.strip_prefix(key).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string())
     };
     for line in lock.lines().chain(["[[package]]"]) {
         if line.trim() == "[[package]]" {
             if let (Some(n), Some(v), Some("depot")) = (name.take(), version.take(), source.take().as_deref()) {
-                out.insert(n, v);
+                out.insert(n, (v, sum.take().unwrap_or_default()));
             }
+            sum = None;
         } else if let Some(v) = field(line, "name") {
             name = Some(v);
         } else if let Some(v) = field(line, "version") {
             version = Some(v);
         } else if let Some(v) = field(line, "source") {
             source = Some(v);
+        } else if let Some(v) = field(line, "checksum") {
+            sum = Some(v);
         }
     }
     out
@@ -98,7 +104,7 @@ pub fn satisfies(version: &str, req: &str) -> Result<bool, String> {
 /// Resolve every dependency of the project at `root`, in name order.
 /// `locked` holds Depot versions from the existing lockfile, which are kept
 /// while they still satisfy the requirements.
-pub fn resolve(root: &Path, m: &Manifest, locked: &BTreeMap<String, String>) -> Result<Vec<Resolved>, String> {
+pub fn resolve(root: &Path, m: &Manifest, locked: &Locked) -> Result<Vec<Resolved>, String> {
     let root = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
     let mut done: BTreeMap<String, Resolved> = BTreeMap::new();
     let mut chain = vec![m.name.clone()];
@@ -107,7 +113,7 @@ pub fn resolve(root: &Path, m: &Manifest, locked: &BTreeMap<String, String>) -> 
 }
 
 /// The published version of `name` to use for requirement `req`.
-fn pick(name: &str, req: &str, locked: &BTreeMap<String, String>) -> Result<PathBuf, String> {
+fn pick(name: &str, req: &str, locked: &Locked) -> Result<PathBuf, String> {
     let dir = depot()?.join(name);
     let entries =
         std::fs::read_dir(&dir).map_err(|_| format!("package `{name}` is not in the Depot at {}", dir.display()))?;
@@ -120,8 +126,9 @@ fn pick(name: &str, req: &str, locked: &BTreeMap<String, String>) -> Result<Path
             }
         }
     }
-    let chosen = match locked.get(name).filter(|l| versions.iter().any(|v| &v.1 == *l)) {
-        Some(l) => l.clone(),
+    let pinned = locked.get(name).filter(|(l, _)| versions.iter().any(|v| &v.1 == l));
+    let chosen = match pinned {
+        Some((l, _)) => l.clone(),
         None => versions
             .into_iter()
             .max()
@@ -129,8 +136,19 @@ fn pick(name: &str, req: &str, locked: &BTreeMap<String, String>) -> Result<Path
             .ok_or(format!("no published version of `{name}` matches `{req}`"))?,
     };
     let pkg = dir.join(&chosen);
+    let actual = checksum(&pkg)?;
+    // Published versions are immutable: a locked version whose contents
+    // changed was tampered with, whatever its `.checksum` file now says.
+    if let Some((_, sum)) = pinned.filter(|(_, sum)| !sum.is_empty()) {
+        if *sum != actual {
+            return Err(format!(
+                "Depot package `{name}` {chosen} differs from the version recorded in freight.lock; \
+                 published versions cannot change, so the Depot copy was modified"
+            ));
+        }
+    }
     let recorded = std::fs::read_to_string(pkg.join(CHECKSUM_FILE)).unwrap_or_default();
-    if recorded.trim() != checksum(&pkg)? {
+    if recorded.trim() != actual {
         return Err(format!(
             "Depot package `{name}` {chosen} does not match its published checksum; it was modified or corrupted"
         ));
@@ -141,7 +159,7 @@ fn pick(name: &str, req: &str, locked: &BTreeMap<String, String>) -> Result<Path
 fn visit(
     dir: &Path,
     m: &Manifest,
-    locked: &BTreeMap<String, String>,
+    locked: &Locked,
     chain: &mut Vec<String>,
     done: &mut BTreeMap<String, Resolved>,
 ) -> Result<(), String> {
@@ -203,21 +221,26 @@ fn visit(
     Ok(())
 }
 
-/// FNV-1a (64-bit) over the manifest and every source under `src/`, in
-/// sorted order. Detects edits; it is not a cryptographic hash.
+/// SHA-256 over the manifest and every source under `src/`, in sorted order.
+/// Each file contributes its length-prefixed relative path and contents
+/// (carriage returns removed), so the encoding is unambiguous.
 fn checksum(pkg: &Path) -> Result<String, String> {
     let mut files = vec![pkg.join(crate::MANIFEST)];
     collect(&pkg.join("src"), &mut files);
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h = crate::sha256::Sha256::new();
     for f in &files {
         let rel = f.strip_prefix(pkg).unwrap_or(f).to_string_lossy().replace('\\', "/");
-        let body = std::fs::read(f).map_err(|e| format!("cannot read `{}`: {e}", f.display()))?;
-        for b in rel.bytes().chain([0]).chain(body.iter().copied().filter(|&b| b != b'\r')).chain([0]) {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
+        let body: Vec<u8> = std::fs::read(f)
+            .map_err(|e| format!("cannot read `{}`: {e}", f.display()))?
+            .into_iter()
+            .filter(|&b| b != b'\r')
+            .collect();
+        h.update(&(rel.len() as u64).to_le_bytes());
+        h.update(rel.as_bytes());
+        h.update(&(body.len() as u64).to_le_bytes());
+        h.update(&body);
     }
-    Ok(format!("fnv1a64:{h:016x}"))
+    Ok(format!("sha256:{}", h.hex()))
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -250,7 +273,7 @@ fn relative(from: &Path, to: &Path) -> String {
 /// The lockfile text for `pkgs`, with paths relative to the project root.
 pub fn lockfile(root: &Path, pkgs: &[Resolved]) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let mut s = String::from("# Generated by `train`. Do not edit by hand.\nlock-version = 1\n");
+    let mut s = String::from("# Generated by `train`. Do not edit by hand.\nlock-version = 2\n");
     for p in pkgs {
         let location = match p.source {
             Source::Path => format!("path = \"{}\"", relative(&root, &p.root)),
@@ -320,7 +343,7 @@ mod tests {
         let lock = "lock-version = 1\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\npath = \"../a\"\n\n[[package]]\nname = \"b\"\nversion = \"2.1.0\"\nsource = \"depot\"\n";
         let v = locked_versions(lock);
         assert_eq!(v.len(), 1);
-        assert_eq!(v["b"], "2.1.0");
+        assert_eq!(v["b"].0, "2.1.0");
     }
 
     #[test]

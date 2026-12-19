@@ -3,6 +3,7 @@
 //! Every expression and pattern carries a unique [`ExprId`] so later passes
 //! (type checking, code generation) can attach information without mutating
 //! the tree.
+#![forbid(unsafe_code)]
 
 use train_diagnostics::Span;
 

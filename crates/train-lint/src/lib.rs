@@ -3,6 +3,7 @@
 //! Lints are warnings, never errors. Some carry a [`Fix`] that `train repair`
 //! may apply; the driver re-checks the program after applying fixes and keeps
 //! them only if the result still compiles.
+#![forbid(unsafe_code)]
 use train_ast::{BinOp, Binding, Block, Expr, ExprKind, FnDecl, ForIter, Item, PatKind, Pattern, Stmt, StrPart};
 use train_diagnostics::{Diagnostic, Span};
 

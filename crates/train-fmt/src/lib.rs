@@ -7,6 +7,7 @@
 //!
 //! Every result is verified: it must lex to the same tokens and the same
 //! comments as the input, or [`format`] returns an error instead.
+#![forbid(unsafe_code)]
 use train_diagnostics::FileId;
 use train_lexer::{lex, Kw, Token, TokenKind as K};
 

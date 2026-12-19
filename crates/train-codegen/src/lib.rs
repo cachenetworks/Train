@@ -22,6 +22,7 @@
 //! lives in a stack slot instead of SSA variables, one 8-byte cell per leaf,
 //! so that elements can be selected by a run-time index. Every index is
 //! bounds-checked before the address is formed.
+#![forbid(unsafe_code)]
 
 use std::collections::HashMap;
 

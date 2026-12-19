@@ -79,7 +79,8 @@
 - **Depot is a directory registry.** There is no HTTP server, authentication,
   yanking or search; share a Depot through a shared directory. Dependencies
   cannot declare native inputs. One version of each package name per build.
-  Lockfile checksums use FNV-1a and detect edits, not deliberate tampering.
+  Checksums are SHA-256 but unsigned: a first resolution trusts whatever
+  the Depot holds at that moment.
 - **Platform recompiles the whole session for every input.** Each input
   compiles and links a fresh program that re-runs earlier statements with their
   output hidden, so latency grows with the session and earlier side effects

@@ -23,4 +23,6 @@ recovers from errors without panicking. Fuzzing is planned but not yet in place.
 
 `train` never runs package scripts. Dependencies are local directories only;
 their code is compiled into your program with the same checks as your own.
-`freight.lock` checksums (FNV-1a) detect accidental edits, not tampering.
+`freight.lock` records a SHA-256 checksum of each package. A Depot package whose
+contents differ from its locked checksum is rejected even without `--locked`,
+because published versions never change.

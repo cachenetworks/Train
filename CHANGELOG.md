@@ -5,8 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Breaking
+
+- `freight.lock` is now `lock-version = 2` with SHA-256 checksums; existing
+  lockfiles are rewritten on the next build (`--locked` builds fail until
+  then).
+
 ### Added
 
+- `#![forbid(unsafe_code)]` in every crate.
 - Compatibility suite: every `train` example in the specification, README,
   Railway, Freight and RFC 0003 documents is compiled and run by `cargo test`.
   Four specification examples that referenced undeclared types were completed.
@@ -109,6 +116,12 @@ minor versions may contain breaking changes.
   results in BENCHMARKS.md.
 
 ### Fixed
+
+- Security: `trainc` and `train repl` used predictable temp directories that
+  another local user could pre-create; they now use private, randomly named
+  directories (mode 0700 on Unix).
+- Security: Freight checksums are SHA-256, and a locked Depot version whose
+  contents changed is rejected (lockfile `lock-version = 2`).
 
 - TIR validation rejected workers with non-`i64` parameters or results that
   the type checker accepts; launches and joins are now checked against the

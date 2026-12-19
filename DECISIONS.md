@@ -249,7 +249,8 @@ A package's modules are boarded under its name, with `-` read as `_`:
 `src/a.carriage`. A package prefix takes precedence over local lookup.
 
 `freight.lock` is generated, sorted text listing each package's version,
-root-relative path and an FNV-1a checksum of its manifest and sources. It is
+root-relative path and a checksum of its manifest and sources (SHA-256 since
+D-035; FNV-1a before). It is
 rewritten whenever it differs, and `--locked` turns that into an error for CI.
 
 ## D-030: Platform replays the session as one program (2026-12-19)
@@ -307,3 +308,13 @@ environment, so every function value has the same calling convention:
 environment first, then the arguments' leaves. Captures are copies, which keeps
 closures free of aliasing and lets the frame collector stay the only
 lifetime mechanism.
+
+## D-035: SHA-256 lock checksums and immutable locked versions (2026-12-19)
+
+FNV-1a was replaced by SHA-256 (implemented in-crate and checked against the
+NIST test vectors, to avoid a cryptography dependency). The encoding is
+length-prefixed so file boundaries are unambiguous. A Depot package
+version recorded in `freight.lock` must match its locked checksum. A
+mismatch means tampering, because published versions are immutable, so it
+is an error, not a silent lockfile update. The lockfile format is
+`lock-version = 2`; older lockfiles are rewritten on the next resolution.

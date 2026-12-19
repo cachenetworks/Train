@@ -4,6 +4,7 @@
 //! `~/.train`). The active toolchain is, in order: `$TRAIN_TOOLCHAIN`, the
 //! nearest `train-toolchain` file in the current directory or its parents,
 //! then the default set with `junction default`.
+#![forbid(unsafe_code)]
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 

@@ -53,7 +53,7 @@ fn path_dependencies_resolve_and_lock() {
     let lock = fs::read_to_string(app.join("freight.lock")).unwrap();
     assert!(lock.contains("name = \"geo\"\nversion = \"1.4.0\"\npath = \"../geo\""), "{lock}");
     assert!(lock.contains("name = \"units\"\nversion = \"0.3.1\"\npath = \"../units\""), "{lock}");
-    assert!(lock.contains("checksum = \"fnv1a64:"), "{lock}");
+    assert!(lock.contains("checksum = \"sha256:"), "{lock}");
 
     // Unchanged sources keep the lockfile valid under --locked.
     let (ok, _, err) = train(&app, &["inspect", "--locked", "-q"]);
@@ -156,6 +156,10 @@ fn depot_publish_resolve_and_lock() {
     // Tampering with a published package is detected.
     write(&depot.join("units/0.3.1/src/lib.carriage"), "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { 0 }\n");
     let (ok, _, err) = run(&app, &["inspect", "-q"]);
-    assert!(!ok && err.contains("does not match its published checksum"), "{err}");
+    assert!(!ok && err.contains("differs from the version recorded in freight.lock"), "{err}");
+    // Rewriting the Depot's own checksum file does not hide it from the lock.
+    fs::remove_file(depot.join("units/0.3.1/.checksum")).unwrap();
+    let (ok, _, err) = run(&app, &["inspect", "-q"]);
+    assert!(!ok && err.contains("differs from the version recorded in freight.lock"), "{err}");
     fs::remove_dir_all(ws).unwrap();
 }

@@ -2,6 +2,7 @@
 //!
 //! Produces a [`TypeInfo`] side table keyed by [`ExprId`] that code
 //! generation consumes. Checking never stops at the first error.
+#![forbid(unsafe_code)]
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

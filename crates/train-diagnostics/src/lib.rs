@@ -3,6 +3,7 @@
 //! Owns source files, byte-offset spans, stable diagnostic codes, and the
 //! renderers for human-readable (themed or professional, colour or plain)
 //! and machine-readable (JSON) output.
+#![forbid(unsafe_code)]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

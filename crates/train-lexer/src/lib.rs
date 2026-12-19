@@ -3,6 +3,7 @@
 //! The lexer turns source text into a flat token stream. It never stops at
 //! the first error: invalid input becomes a diagnostic plus a best-effort
 //! token so the parser can keep going.
+#![forbid(unsafe_code)]
 
 use train_diagnostics::{Diagnostic, FileId, Span};
 

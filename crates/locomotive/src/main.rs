@@ -3,6 +3,7 @@
 //! Usage: trainc <file.train> [-o <output>] [--release] [--check]
 //!               [--message-format human|json] [--style themed|professional]
 //!               [--color auto|always|never]
+#![forbid(unsafe_code)]
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -141,7 +142,13 @@ fn run() -> ExitCode {
             }
         };
     }
-    let work = std::env::temp_dir().join(format!("trainc-{}", std::process::id()));
+    let work = match locomotive::private_temp_dir("trainc") {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("trainc: cannot create a work directory: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let result = locomotive::build_executable_configured(
         &checked,
         locomotive::BuildOptions { opt, target: target.as_deref(), debug_info, backend, native_inputs: &native_inputs },
