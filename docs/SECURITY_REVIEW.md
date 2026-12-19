@@ -10,6 +10,8 @@ not an independent third-party audit.
 |-----------|-----------------|---------|
 | `trainc`, `train` frontend | Source text of any program being checked or built | The user's own toolchain and file system |
 | Freight / Depot | Contents of a shared Depot directory | The project's own manifest |
+| Remote Depot client | Archives and index entries from the registry; network peers | The token file and the project's manifest |
+| Remote Depot server (`scripts/depot_server.py`) | Uploads and token requests from anyone | The data directory and the process owner |
 | `train repl`, `trainc` work files | Other local users of a shared temp directory | — |
 | `signal` (LSP) | Documents opened in the editor | The editor process |
 | Generated programs | — (memory safety is covered by [MEMORY_SAFETY_AUDIT.md](MEMORY_SAFETY_AUDIT.md)) | `unsafe` blocks and C imports, by contract |
@@ -79,3 +81,56 @@ package trusts the Depot's contents at that moment.
 
 - Package signing for Depot.
 - An independent external audit before 1.0.
+
+## Remote registry threat notes (2026-12-19)
+
+These notes cover the remote Depot added in this release. They come from the
+design review and the tests in `crates/train-cli/tests/registry.rs`. They are
+not an independent review.
+
+### Threats and mitigations
+
+- **Malicious archive from the registry or the network.** The client accepts
+  only regular files with safe paths, checks the archive SHA-256 from the index
+  before unpacking, verifies the manifest name and version, and refuses path
+  dependencies and native inputs. Tests cover traversal, absolute paths,
+  symlinks and directories. Unpacking never writes outside
+  `<depot>/<name>/.<version>.partial`.
+- **Upload of a hostile archive.** The server applies the same path, type,
+  size and manifest checks, and it parses the archive as data. It never
+  extracts to disk. Tests cover traversal, symlinks, manifest mismatch,
+  missing manifest and non-tar bodies.
+- **Tampered stored archive.** A changed archive fails the checksum against the
+  index, so it is not installed and nothing is cached.
+- **Token theft or leakage.** The server stores only SHA-256 hashes of tokens.
+  The client sends a token only to the registry named by the user, and only over
+  https (or to localhost). Redirects are not followed. Error messages never print
+  the token.
+- **Credentials file exposure.** Unix permissions are 0600. Windows relies on
+  profile ACLs, which is weaker than 0600 on a shared machine.
+- **Name squatting and ownership.** First publisher wins. Ownership cannot be
+  transferred or recovered through the protocol.
+- **Brute force and flooding.** Per-IP sliding-window limits apply to token
+  requests and publish attempts. The limits count before authentication. Size
+  limits are applied before the body is read, so a large declared length is
+  refused without buffering it.
+- **Malicious server content, lock pinning.** A locked version is fetched
+  exactly. A mismatch with the lock is an error, as it is for the local Depot.
+  The first fetch is trust on first use, because the index is not signed.
+
+### Residual risks
+
+- Checksums come from the same server as the archive. They detect corruption
+  and tampering in transit or at rest, but a compromised server can serve a
+  consistent malicious package. Package signing is still a follow-up.
+- No token revocation, token expiry, or account recovery is implemented. An
+  operator can revoke a token by editing `tokens.json`.
+- `DEPOT_RATE_*` limits use the TCP peer address. Behind a proxy, every client
+  shares one bucket until proxy-address handling is added.
+- The reference server has no TLS. It must be served behind an HTTPS reverse
+  proxy.
+- `tokens.json` and `index.json` are rewritten under a process-local lock, so
+  the server must run as one process per data directory.
+- `train publish` uploads to the default registry unless `--local` is given.
+  Published versions cannot be deleted, so the first publish of a mistaken
+  version is permanent.

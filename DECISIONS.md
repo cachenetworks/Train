@@ -357,3 +357,88 @@ side is typed; this rejects `0 - x` with a narrower `x` instead of guessing.
 Bool locals need an explicit annotation to keep the existing rejection of
 `let x = 1 < 2;` (tests/bootstrap/self/verify.py) unchanged. Both limits are
 *Proposed* to lift later and are listed in KNOWN_ISSUES.
+
+## D-040: Remote Depot protocol: JSON over HTTPS, ustar archives (2026-12-19)
+
+Packages are published and installed over a small HTTP API under
+`/depot/api/v1`: an index per name, an archive per version, an authenticated
+`PUT` for publishing and `POST /tokens` for issuing tokens. Index entries carry
+the SHA-256 of the archive. The client checks that hash before unpacking, so
+the index is the trust anchor for transport and storage integrity. Published
+versions are immutable (`409`). Ownership is per name and belongs to the token
+that first published it.
+Alternatives rejected: a git-based index (needs a git client and clones on each
+install), an OCI registry (heavier than needed, with a different auth model),
+and a binary format (no benefit for source packages of a few kilobytes).
+
+## D-041: Uncompressed, deterministic ustar archives (2026-12-19)
+
+A package is a plain ustar file with sorted entries, zero mtimes and fixed
+modes and owners. The same package therefore always has the same bytes and the
+same SHA-256. There is no compression, so there is no zlib or gzip dependency,
+and the 10 MiB limit applies to the actual content. Only regular files are
+accepted, which excludes links, devices and directories. The reader and writer
+are small and live in `tar.rs`. The reference server validates the same rules
+with Python's `tarfile`, and the Rust tests check both sides.
+
+## D-042: HTTP client is ureq 3 with rustls (2026-12-19)
+
+The standard library cannot do TLS, and the registry is https, so a crate is
+needed. `ureq` is a blocking, synchronous client with a small dependency tree.
+It runs on rustls, so there is no OpenSSL or other system TLS library to
+install. The feature set is `default-features = false`, `rustls-no-provider`
+and `platform-verifier`. ureq does not pick a crypto provider by itself and
+panics on the first https request if none is set, so `registry.rs` passes the
+provider explicitly, with `rustls` as a direct dependency. A regression test
+reaches the TLS layer to keep this from breaking. The provider is aws-lc-rs,
+rustls's current default. The ring provider was tried first, but rustls 0.23.48
+deprecates it because it has no post-quantum key exchange. The cost of aws-lc-rs
+is a C build of AWS-LC through CMake and `cc`. It took about 85 seconds here, and
+it needs a C compiler and CMake wherever `train` is built from source. Certificates
+come from the operating system's store, so no CA list is bundled and corporate
+certificate authorities work. Redirects are off and timeouts are set, so
+credentials are never forwarded and requests cannot hang. `serde_json`, already a
+workspace dependency, parses index and token replies. The lockfile gained only new
+packages and dependency-list entries. No existing package version changed.
+`#![forbid(unsafe_code)]` still holds for `train-cli`.
+
+## D-043: `train publish` uploads by default; `--local` keeps the old behaviour (2026-12-19)
+
+The default registry is `https://trainlang.xyz`, so `train publish` uploads
+unless `--local` or a different `--registry` is given. `--local` copies into
+the directory Depot, which keeps the earlier workflow and its tests working.
+Publishing is irreversible, so the risk of a mistaken upload is real. It is
+limited in three ways: the upload needs a token that `train login` stored for
+that registry, nothing is sent without one, and the package is fully checked
+first. Choosing a default that uploads was a deliberate trade-off against
+requiring `--registry` on every publish. The `--local` flag is the documented
+way to avoid it.
+
+## D-044: Installing fetches only what the local Depot lacks, and honours the lock (2026-12-19)
+
+Resolution contacts the registry only when no local version satisfies a
+requirement. A version pinned in `freight.lock` is fetched exactly, so a newer
+release does not change a locked build, and the lock is checked as before.
+Otherwise the newest matching version is fetched. Fetched packages are cached in
+the Depot as if they had been published locally. That keeps `Source::Depot`,
+`--locked` and the tamper checks unchanged. The remaining trust-on-first-use
+gap is documented in SECURITY_REVIEW.md.
+
+## D-045: Token storage: a per-registry credentials file, hashed on the server (2026-12-19)
+
+The client keeps `[registry URL]` sections with `token = "..."` in
+`~/.train/credentials` (or `$TRAIN_HOME/credentials`), with mode 0600 on Unix.
+Tokens are keyed by URL, so a token for one registry is never sent to another.
+The OS keychain was rejected because it would add a platform-specific
+dependency to a language toolchain. The server stores only SHA-256 hashes of
+tokens, and each token has an owner id that is not derived from the token.
+
+## D-046: Reference server in Python stdlib, outside the website (2026-12-19)
+
+`scripts/depot_server.py` is standard-library Python. It is separate from the
+website, which is deployed independently. It exposes `handle(method, path,
+headers, body_reader, client_ip=..., depot=...)`, so another `http.server`
+application can mount it. Rate limits are per IP in a sliding window, counted
+before authentication, and the limits are configurable. Storage is plain files
+under one directory, written atomically within one process. A database or
+multiple workers would need a different design, which is out of scope here.

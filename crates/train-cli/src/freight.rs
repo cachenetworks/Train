@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::manifest::{self, Manifest};
+use crate::registry;
 
 pub const LOCKFILE: &str = "freight.lock";
 
@@ -28,7 +29,7 @@ pub enum Source {
 }
 
 /// File in a published package holding the checksum recorded at publish time.
-const CHECKSUM_FILE: &str = ".checksum";
+pub const CHECKSUM_FILE: &str = ".checksum";
 
 /// The Depot directory: `$TRAIN_DEPOT`, else `$TRAIN_HOME/depot`, else
 /// `~/.train/depot`.
@@ -112,12 +113,15 @@ pub fn resolve(root: &Path, m: &Manifest, locked: &Locked) -> Result<Vec<Resolve
     Ok(done.into_values().collect())
 }
 
-/// The published version of `name` to use for requirement `req`.
-fn pick(name: &str, req: &str, locked: &Locked) -> Result<PathBuf, String> {
+/// A parsed version number and the directory name it came from.
+type Versions = Vec<((u64, u64, u64), String)>;
+
+/// Depot versions of `name` that satisfy `req`, with their parsed numbers.
+/// A missing package directory gives an empty list.
+fn local_versions(name: &str, req: &str) -> Result<Versions, String> {
     let dir = depot()?.join(name);
-    let entries =
-        std::fs::read_dir(&dir).map_err(|_| format!("package `{name}` is not in the Depot at {}", dir.display()))?;
-    let mut versions: Vec<((u64, u64, u64), String)> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+    let mut versions = Vec::new();
     for e in entries.flatten() {
         let v = e.file_name().to_string_lossy().into_owned();
         if let Some(parsed) = parse_version(&v) {
@@ -126,14 +130,66 @@ fn pick(name: &str, req: &str, locked: &Locked) -> Result<PathBuf, String> {
             }
         }
     }
+    Ok(versions)
+}
+
+/// Make sure the Depot holds a version of `name` that satisfies `req`,
+/// fetching it from the registry when it does not. A version pinned in
+/// `freight.lock` is fetched exactly; otherwise the newest matching version
+/// is fetched. Nothing is fetched when a matching local copy exists.
+fn ensure_cached(name: &str, req: &str, locked: &Locked) -> Result<(), String> {
+    let local = local_versions(name, req).unwrap_or_default();
+    let pinned = locked.get(name).map(|(v, _)| v.clone()).filter(|v| satisfies(v, req).unwrap_or(false));
+    match &pinned {
+        Some(v) if local.iter().any(|(_, l)| l == v) => return Ok(()),
+        None if !local.is_empty() => return Ok(()),
+        _ => {}
+    }
+    if !registry::valid_name(name) {
+        return Ok(()); // `pick` reports the missing package
+    }
+    let dir = depot()?.join(name);
+    let base = registry::registry_url(None)?;
+    let remote = registry::index(&base, name).map_err(|e| {
+        format!(
+            "package `{name}` is not in the Depot at {} and the registry {base} could not be used: {e}",
+            dir.display()
+        )
+    })?;
+    let wanted = match &pinned {
+        Some(v) => match remote.iter().find(|r| &r.version == v) {
+            Some(r) => r.clone(),
+            None => return Err(format!("`{name}` {v}, pinned in freight.lock, is not published at {base}")),
+        },
+        None => {
+            let best = remote
+                .iter()
+                .filter(|r| satisfies(&r.version, req).unwrap_or(false))
+                .filter_map(|r| parse_version(&r.version).map(|p| (p, r)))
+                .max_by_key(|(p, _)| *p);
+            match best {
+                Some((_, r)) => r.clone(),
+                None => return Ok(()), // `pick` reports the unmatched requirement
+            }
+        }
+    };
+    registry::install(&base, name, &wanted, &depot()?)
+}
+
+/// The published version of `name` to use for requirement `req`.
+fn pick(name: &str, req: &str, locked: &Locked) -> Result<PathBuf, String> {
+    ensure_cached(name, req, locked)?;
+    let dir = depot()?.join(name);
+    if !dir.is_dir() {
+        return Err(format!("package `{name}` is not in the Depot at {}", dir.display()));
+    }
+    let mut versions = local_versions(name, req)?;
     let pinned = locked.get(name).filter(|(l, _)| versions.iter().any(|v| &v.1 == l));
     let chosen = match pinned {
         Some((l, _)) => l.clone(),
-        None => versions
-            .into_iter()
-            .max()
-            .map(|v| v.1)
-            .ok_or(format!("no published version of `{name}` matches `{req}`"))?,
+        None => {
+            versions.drain(..).max().map(|v| v.1).ok_or(format!("no published version of `{name}` matches `{req}`"))?
+        }
     };
     let pkg = dir.join(&chosen);
     let actual = checksum(&pkg)?;
@@ -224,7 +280,7 @@ fn visit(
 /// SHA-256 over the manifest and every source under `src/`, in sorted order.
 /// Each file contributes its length-prefixed relative path and contents
 /// (carriage returns removed), so the encoding is unambiguous.
-fn checksum(pkg: &Path) -> Result<String, String> {
+pub(crate) fn checksum(pkg: &Path) -> Result<String, String> {
     let mut files = vec![pkg.join(crate::MANIFEST)];
     collect(&pkg.join("src"), &mut files);
     let mut h = crate::sha256::Sha256::new();
@@ -287,9 +343,10 @@ pub fn lockfile(root: &Path, pkgs: &[Resolved]) -> String {
     s
 }
 
-/// Copy the package at `root` into the Depot. Published versions are
-/// immutable, and a published package may only depend on Depot packages.
-pub fn publish(root: &Path, m: &Manifest) -> Result<PathBuf, String> {
+/// Whether `m` may be published: a `major.minor.patch` version, no path
+/// dependencies (a published package depends only on published versions),
+/// and no native inputs.
+pub fn check_publishable(m: &Manifest) -> Result<(), String> {
     if parse_version(&m.version).is_none() {
         return Err(format!("version `{}` is not `major.minor.patch`", m.version));
     }
@@ -299,6 +356,28 @@ pub fn publish(root: &Path, m: &Manifest) -> Result<PathBuf, String> {
     if !m.native.is_empty() {
         return Err("cannot publish a package with native inputs".into());
     }
+    Ok(())
+}
+
+/// The files of a package: its manifest and every source under `src/`, as
+/// `/`-separated relative paths with their contents.
+pub fn package_files(root: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut files = vec![root.join(crate::MANIFEST)];
+    collect(&root.join("src"), &mut files);
+    files
+        .iter()
+        .map(|f| {
+            let rel = f.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+            let data = std::fs::read(f).map_err(|e| format!("reading {}: {e}", f.display()))?;
+            Ok((rel, data))
+        })
+        .collect()
+}
+
+/// Copy the package at `root` into the local Depot. Published versions are
+/// immutable, and a published package may only depend on Depot packages.
+pub fn publish(root: &Path, m: &Manifest) -> Result<PathBuf, String> {
+    check_publishable(m)?;
     let dir = depot()?.join(&m.name);
     let target = dir.join(&m.version);
     if target.exists() {

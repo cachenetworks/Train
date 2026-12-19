@@ -20,9 +20,11 @@ manifest must declare the same `name`.
 
 Registry dependencies (`geo: "^1.2"`) resolve against the Depot: a
 directory (`$TRAIN_DEPOT`, else `$TRAIN_HOME/depot`, else `~/.train/depot`)
-holding packages published with `train publish` at `<name>/<version>/`.
-The newest matching version is chosen unless `freight.lock` already pins one
-that still matches. Published versions are immutable and checksum-verified.
+holding packages at `<name>/<version>/`. The newest matching version is chosen
+unless `freight.lock` already pins one that still matches. Published versions
+are immutable and checksum-verified. When the local Depot has no matching
+version, it is fetched from the remote registry first (see
+[Remote registry](#remote-registry)).
 
 ## Using a package
 
@@ -37,6 +39,15 @@ package, with `-` written as `_`:
 Calls go through the last segment: `geo.double(3)`, `shapes.square(4)`.
 Dependencies of a dependency are resolved too. Every package in the resolved
 graph, including transitive ones, can be boarded from any module.
+
+## Publishing
+
+`train publish` checks the package (as `train inspect` does) and then uploads
+it to the remote registry. The registry is `--registry <url>`, else
+`$TRAIN_REGISTRY`, else `https://trainlang.xyz`. `train publish --local` copies
+the package into the local Depot instead, as before. A package with path
+dependencies or native inputs cannot be published, and its version must be
+`major.minor.patch`.
 
 ## Resolution rules
 
@@ -64,3 +75,114 @@ The checksum covers the package manifest and every `.carriage`/`.train` file
 under `src/`, ignoring carriage returns. Pass `--locked` (for example in CI)
 to fail rather than update the lockfile. Commit `freight.lock` with your
 project.
+
+## Remote registry
+
+Registry dependencies that are not in the local Depot are fetched from a
+remote registry and cached in the local Depot. The default registry is
+`https://trainlang.xyz`. Set `--registry <url>` or `TRAIN_REGISTRY` to use
+another one. Plain `http://` is accepted only for `localhost` and
+`127.0.0.1`. Redirects are not followed, so a token is never sent to a host
+the registry did not name.
+
+> **Status:** the client and the reference server described here are
+> implemented and tested. The hosted registry at trainlang.xyz does not serve
+> this protocol yet, so the default registry cannot be used for publishing or
+> installing until it is deployed.
+
+### Accounts and tokens
+
+Issue a token, then store it for the registry:
+
+```text
+curl --request POST https://trainlang.xyz/depot/api/v1/tokens \
+     --header "Content-Type: application/json" --data '{"name": "my laptop"}'
+train login <token>                        # or: train login <token> --registry <url>
+```
+
+The token is saved in `~/.train/credentials` (or `$TRAIN_HOME/credentials`).
+The file holds one `[registry URL]` section with `token = "..."` per registry.
+On Unix it is created with mode 0600. Windows relies on the profile's ACLs.
+
+The first token to publish a name owns that package. Later versions must be
+published with the same owner's token. Other tokens get `403`.
+
+### Protocol (version 1)
+
+All paths are under `/depot/api/v1`. Bodies and replies are JSON unless noted.
+An error reply is `{"error": "..."}`.
+
+| Request | Meaning | Replies |
+|---------|---------|---------|
+| `POST /tokens` with `{"name": "..."}` | Issue a token (1 to 64 printable ASCII characters). The token is returned once. | `201` `{"name", "token"}`; `400`; `413`; `429` |
+| `GET /<name>/index` | Published versions and archive checksums | `200` `{"name", "versions": [{"version", "sha256"}]}` (sorted by version); `404` if the package is unknown |
+| `GET /<name>/<version>.tar` | The archive, uncompressed ustar | `200` `application/x-tar`; `404` |
+| `PUT /<name>/<version>` with `Authorization: Bearer <token>` and a tar body | Publish a new version (`Content-Length` required) | `201` `{"name", "version", "sha256"}`; `400` bad name, version or archive; `401` missing or unknown token; `403` another owner; `409` already published; `411`; `413` over 10 MiB; `429` rate limited |
+
+Names are 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit.
+Versions are exactly `major.minor.patch` with no leading zeros. Published
+versions cannot change or be deleted through the protocol.
+
+### Archive format
+
+A package archive is an uncompressed POSIX ustar file. It holds
+`manifest.freight` and the `.carriage`/`.train` files under `src/`. The client
+writes the same bytes for the same package: entries are sorted, mtimes are 0,
+modes are 0644, and owners are 0. Every archive is limited to 10 MiB of content.
+
+Entries must be regular files with relative paths. Each `/`-separated
+component starts with a letter, digit or `_`, and contains only letters,
+digits, `_`, `-` and `.`. Symlinks, hard links, directories, devices, absolute
+paths, `..` components and backslashes are rejected, both by the server on
+publish and by the client on install.
+
+### Installing
+
+1. Read the registry index for the requirement.
+2. Choose the newest matching version. A version pinned in `freight.lock` is
+   fetched exactly, so a newer release never changes a locked build.
+3. Download the archive. Its SHA-256 must equal the index entry, or the install
+   fails with `checksum mismatch`. Nothing is unpacked before this check.
+4. Unpack into `<depot>/<name>/<version>`, check that the manifest declares the
+   same name and version, and record the package checksum that `freight.lock`
+   uses.
+
+Packages already in the local Depot are used without contacting the registry.
+
+## Reference server
+
+`scripts/depot_server.py` implements the protocol with the Python 3 standard
+library. It is not part of the website and it is not deployed. Run it with:
+
+```text
+python scripts/depot_server.py --host 127.0.0.1 --port 8080 --data-dir ./depot-data
+```
+
+Configuration (environment variables; `--data-dir` overrides the storage
+directory):
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `DEPOT_DATA_DIR` | `./depot-data` | Storage directory |
+| `DEPOT_RATE_TOKENS_PER_MINUTE` | `5` | Token requests per client IP per minute |
+| `DEPOT_RATE_PUBLISH_PER_MINUTE` | `20` | Publish attempts per client IP per minute, counted before authentication |
+
+Storage: `tokens.json` maps the SHA-256 of each token to its owner id, label and
+creation time, so plain tokens are never stored. `packages/<name>/index.json`
+holds the owner and the versions. `packages/<name>/<version>.tar` holds each
+archive exactly as accepted.
+
+To mount it in another `http.server` handler:
+
+```python
+from depot_server import handle
+
+status, headers, body = handle(self.command, self.path, self.headers,
+                               self.rfile, client_ip=self.client_address[0])
+```
+
+`handle` returns `(status: int, headers: dict, body: bytes)`. It accepts an
+optional `depot=` argument, a `Depot` instance, for a custom data directory or
+limits. The server is designed for one process per data directory. Serve it
+over HTTPS behind a reverse proxy, which must also set the client address that
+rate limiting uses.

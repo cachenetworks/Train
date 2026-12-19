@@ -10,11 +10,29 @@ minor versions may contain breaking changes.
   arithmetic at each width. Type mismatches report `type mismatch [T0021]`.
   Differential programs live in tests/bootstrap/self and run in verify.py.
 
+- Depot: a remote registry protocol (`/depot/api/v1`) with tokens, immutable
+  versions, per-name ownership, SHA-256 checked archives and size limits. See
+  [docs/FREIGHT.md](docs/FREIGHT.md#remote-registry).
+- CLI: `train login <token> [--registry <url>]` stores a token in
+  `~/.train/credentials`. `train publish` uploads to the registry (`--registry`,
+  `$TRAIN_REGISTRY`, default `https://trainlang.xyz`).
+- Freight: a dependency missing from the local Depot is fetched from the
+  registry, verified against its index checksum, and cached. Locked versions are
+  fetched exactly.
+- `scripts/depot_server.py`: a standard-library reference server with per-IP
+  rate limits. It is not deployed, and the hosted registry does not serve the
+  protocol yet.
+
 - Added a Train-written native subset compiler, C runtime and Linux rebuild
   driver. Two successive generations must match in C and executable bytes.
 
 - Experimental Train-written compiler and bytecode VM for a small integer
   subset in bootstrap/main.train. The default compiler remains unchanged.
+
+### Breaking
+
+- `train publish` now uploads to the registry by default. Use `train publish
+  --local` for the previous behaviour of writing into the local Depot.
 
 ## [1.0.0] All Aboard - 2026-12-19
 

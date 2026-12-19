@@ -21,6 +21,18 @@ into bytecode and executes it in Train. Stage 0 still builds the compiler.
 The math fixture produced 14, 6, 4, -3 and 7 on Windows and Debian WSL.
 See the [bootstrap instructions](bootstrap/README.md).
 
+## Remote Depot (unreleased)
+
+- Depot protocol, client and reference server are implemented:
+  `train login`, `train publish` (uploads by default; `--local` for the local
+  Depot), and fetch-on-resolve with checksum verification. The tests in
+  `crates/train-cli/tests/registry.rs` run `scripts/depot_server.py` on a random
+  localhost port. They cover publish, duplicate publish (409), wrong owner
+  (403), install through a dependent project, checksum mismatch, hostile
+  archives, auth, size limits and rate limits.
+- Not done: deploying the server at trainlang.xyz, and package signing.
+  See [docs/FREIGHT.md](docs/FREIGHT.md#remote-registry).
+
 ## Work included in 1.0
 
 - Phase 7 adds a per-profile cache of native compiler settings and buffered
