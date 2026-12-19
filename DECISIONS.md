@@ -216,3 +216,12 @@ always warnings with `L` codes. `train repair` applies only fixes that the
 linter marks as machine-applicable, re-checks the whole program in memory
 and writes nothing if the result has errors. The re-check makes repair safe
 even where a lint's analysis is approximate.
+
+## D-027: Rail formats tokens, not the AST (2026-12-19)
+
+The AST drops comments, so Rail formats the lexer's token stream and reads
+comments from the gaps between tokens. It changes only whitespace: it fixes
+indentation and spacing, collapses blank lines, and expands brace blocks
+that already span lines. It never reorders or rewrites tokens. Each output is
+re-lexed and must equal the input token for token, with the same comments,
+or the file is left alone. That check stands in for a semantic guarantee.

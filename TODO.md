@@ -110,7 +110,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `manifest.freight` reader
 - [ ] Freight dependency resolution and lockfiles
 - [ ] Railway standard library
-- [ ] Rail formatter
+- [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`
 - [x] Ticket: named test functions, filtering, timeouts

@@ -19,6 +19,7 @@ train-types = { path = "crates/train-types" }
 train-codegen = { path = "crates/train-codegen" }
 train-tir = { path = "crates/train-tir" }
 train-lint = { path = "crates/train-lint" }
+train-fmt = { path = "crates/train-fmt" }
 locomotive = { path = "crates/locomotive" }
 cranelift-codegen = { version = "0.138.1", features = ["x86", "arm64"] }
 cranelift-frontend = "0.138.1"

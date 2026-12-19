@@ -60,6 +60,7 @@ The answer is 42
 | `train depart` | `run` | Build and run |
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
 | `train inspect [--strict]` | `check` | Type-check without building |
+| `train fmt` | | Rail: format sources in `src/` and `tests/` (`--check` to only report) |
 | `train lint` | | Inspector: style and correctness warnings (`--strict` fails on any) |
 | `train repair` | | Apply the Inspector's safe fixes after re-checking (`--dry-run`) |
 | `train test [FILTER...]` | | Run each `tests/**/*.ticket`, or each `fn test_*()` in it; `--timeout <secs>` |

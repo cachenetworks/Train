@@ -70,3 +70,19 @@ fn repair_refuses_programs_with_errors() {
     assert!(!ok && err.contains("nothing was changed"), "{err}");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn fmt_rewrites_and_check_reports() {
+    let root = project("fmt", "// keep me\ndepart{let x=1+2;\nsay(x);}\n");
+    let (ok, err) = train(&root, &["fmt", "--check"]);
+    assert!(!ok && err.contains("would reformat src/main.train"), "{err}");
+    let (ok, err) = train(&root, &["fmt"]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        fs::read_to_string(root.join("src/main.train")).unwrap(),
+        "// keep me\ndepart {\n    let x = 1 + 2;\n    say(x);\n}\n"
+    );
+    let (ok, err) = train(&root, &["fmt", "--check"]);
+    assert!(ok && err.contains("1 file(s) checked, 0 need formatting."), "{err}");
+    fs::remove_dir_all(root).unwrap();
+}

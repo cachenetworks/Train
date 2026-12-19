@@ -34,6 +34,7 @@ COMMANDS:
     assemble (build)     Build a standalone executable
     inspect (check)      Check the project for errors without building
     test [FILTER...]     Run tickets under tests/; each `fn test_*()` runs separately
+    fmt                  Format sources with Rail (--check to only report)
     lint                 Run the Inspector linter over the project
     repair               Apply the linter's safe fixes (--dry-run to preview)
     clean                Remove build output
@@ -41,7 +42,7 @@ COMMANDS:
     help                 Print this message
 
 NOT YET IMPLEMENTED (see ROADMAP.md):
-    fmt, speedtest, doc, repl
+    speedtest, doc, repl
 
 OPTIONS:
     --release                  Build with optimisations (assemble, depart, test)
@@ -53,6 +54,7 @@ OPTIONS:
     --color <when>             auto (default), always or never
     --strict                   Treat warnings as errors (inspect, lint)
     --dry-run                  Show what `repair` would change without writing
+    --check                    Report unformatted files without changing them (fmt)
     --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
@@ -66,6 +68,7 @@ struct Opts {
     quiet: bool,
     strict: bool,
     dry_run: bool,
+    check: bool,
     report: ReportOptions,
     target: Option<String>,
     timeout: u64,
@@ -97,6 +100,7 @@ fn run() -> ExitCode {
         "inspect" | "check" => cmd_inspect(&opts),
         "test" => cmd_test(&opts),
         "lint" => cmd_lint(&opts),
+        "fmt" => cmd_fmt(&opts),
         "repair" => cmd_repair(&opts),
         "clean" => cmd_clean(),
         "version" | "--version" | "-V" => {
@@ -107,7 +111,7 @@ fn run() -> ExitCode {
             println!("{HELP}");
             ExitCode::SUCCESS
         }
-        "fmt" | "speedtest" | "doc" | "repl" => {
+        "speedtest" | "doc" | "repl" => {
             eprintln!("train: `{cmd}` is not implemented yet. See ROADMAP.md for planned tooling.");
             ExitCode::from(exit::NOT_IMPLEMENTED)
         }
@@ -125,6 +129,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         quiet: false,
         strict: false,
         dry_run: false,
+        check: false,
         report: ReportOptions {
             format: MessageFormat::Human,
             style: Style::Themed,
@@ -142,6 +147,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--quiet" | "-q" => o.quiet = true,
             "--strict" => o.strict = true,
             "--dry-run" => o.dry_run = true,
+            "--check" => o.check = true,
             "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
             "--timeout" => {
@@ -768,6 +774,66 @@ fn cmd_repair(o: &Opts) -> ExitCode {
     let verb = if dry { "Would apply" } else { "Applied" };
     eprintln!("{verb} {total} repair(s) in {} file(s).", edited.len());
     ExitCode::SUCCESS
+}
+
+/// Train sources under `dir`, recursively and in sorted order.
+fn find_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            find_sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "train" || e == "carriage" || e == "ticket") {
+            out.push(path);
+        }
+    }
+}
+
+fn cmd_fmt(o: &Opts) -> ExitCode {
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let mut files = Vec::new();
+    find_sources(&p.root.join("src"), &mut files);
+    find_sources(&p.root.join("tests"), &mut files);
+    let (mut changed, mut failed) = (0, 0);
+    for path in &files {
+        let rel = path.strip_prefix(&p.root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => return tool_error(format!("cannot read `{rel}`: {e}")),
+        };
+        let formatted = match train_fmt::format(&text) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("train fmt: skipped {rel}: {e}");
+                failed += 1;
+                continue;
+            }
+        };
+        if formatted == text.replace("\r\n", "\n") {
+            continue;
+        }
+        changed += 1;
+        if o.check {
+            eprintln!("would reformat {rel}");
+        } else if let Err(e) = std::fs::write(path, formatted) {
+            return tool_error(format!("cannot write `{rel}`: {e}"));
+        } else if !o.quiet {
+            eprintln!("formatted {rel}");
+        }
+    }
+    if !o.quiet {
+        let verb = if o.check { "need formatting" } else { "reformatted" };
+        eprintln!("{} file(s) checked, {changed} {verb}.", files.len());
+    }
+    if failed > 0 || (o.check && changed > 0) {
+        ExitCode::from(exit::COMPILE_FAILED)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn cmd_clean() -> ExitCode {

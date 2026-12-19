@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Rail (`train fmt`): token-based formatter for `src/` and `tests/` that keeps
+  comments, normalises indentation, spacing and blank lines, and expands brace
+  blocks written across lines. Every result is re-lexed and must match the
+  input token for token. `--check` reports without writing.
 - Inspector (`train lint`): warnings for unused variables (L0001), unneeded
   `mut` (L0002), naming (L0003, L0004) and comparisons with `true`/`false`
   (L0005). `--strict` makes any lint fail the command.

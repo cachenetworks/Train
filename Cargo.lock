@@ -593,6 +593,7 @@ dependencies = [
  "cc",
  "locomotive",
  "train-diagnostics",
+ "train-fmt",
 ]
 
 [[package]]
@@ -617,6 +618,14 @@ name = "train-diagnostics"
 version = "0.1.12"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "train-fmt"
+version = "0.1.12"
+dependencies = [
+ "train-diagnostics",
+ "train-lexer",
 ]
 
 [[package]]

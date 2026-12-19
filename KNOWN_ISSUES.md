@@ -61,3 +61,8 @@
   called is not reported. Unused parameters, unused closures and dead code are
   not linted yet. Naming lints (L0003, L0004) have no automatic fix because
   renaming needs every reference updated.
+- **Rail does not wrap long lines.** It keeps the author's line breaks inside
+  parentheses and brackets and never joins or splits expressions, so long
+  lines stay long. Spacing around `<`, `>` and `|` follows the source, because
+  the formatter cannot tell generic brackets or closure pipes from operators
+  without parsing.
