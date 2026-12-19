@@ -239,7 +239,7 @@ and first-class closures.
 
 ## 4. Variables
 
-```train
+```text
 let name = expr;          // immutable
 let mut name = expr;      // mutable
 let name: T = expr;       // with annotation
@@ -253,7 +253,7 @@ of type `()` is an error.
 
 ## 5. Functions
 
-```train
+```text
 fn name(p1: T1, p2: T2) -> R { body }
 ```
 
@@ -297,6 +297,9 @@ used anywhere a type can, including inside array types (`[T; 3]`).
 ### 5.0a Traits
 
 ```train
+struct Wagon { id: u32, cargo: u64 }
+trait Refuel { fn refuel(&mut self, amount: u64); }
+
 pub trait Describe {
     fn code(&self) -> u32;
     fn weight(&self, loaded: bool) -> u64;
@@ -340,6 +343,8 @@ methods, associated types, and bounds on the parameters of structs, enums and
 ### 5.1 Methods and associated functions
 
 ```train
+struct Locomotive { name: str, speed: u32 }
+
 impl Locomotive {
     fn new(name: str) -> Locomotive { Locomotive { name: name, speed: 0 } }  // associated
     fn get_speed(&self) -> u32 { self.speed }                               // method
@@ -441,11 +446,19 @@ interpolation is rejected (`T0031`).
 ### 6.5 `match`
 
 ```train
-match cargo {
-    Cargo.Empty => 0,
-    Coal(tons) => tons,
-    Passengers(n, true) => n,
-    _ => 1,
+enum Cargo {
+    Empty,
+    Coal(u32),
+    Passengers(u32, bool),
+}
+
+fn load(cargo: Cargo) -> u32 {
+    match cargo {
+        Cargo.Empty => 0,
+        Coal(tons) => tons,
+        Passengers(n, true) => n,
+        _ => 1,
+    }
 }
 ```
 

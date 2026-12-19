@@ -13,6 +13,9 @@ train-diagnostics = { path = "../crates/train-diagnostics" }
 train-lexer = { path = "../crates/train-lexer" }
 train-parser = { path = "../crates/train-parser" }
 train-types = { path = "../crates/train-types" }
+train-fmt = { path = "../crates/train-fmt" }
+train-lint = { path = "../crates/train-lint" }
+locomotive = { path = "../crates/locomotive" }
 
 # Not part of the main workspace.
 [workspace]
@@ -35,6 +38,27 @@ bench = false
 [[bin]]
 name = "check"
 path = "fuzz_targets/check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compile"
+path = "fuzz_targets/compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fmt"
+path = "fuzz_targets/fmt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lint"
+path = "fuzz_targets/lint.rs"
 test = false
 doc = false
 bench = false

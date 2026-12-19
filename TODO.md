@@ -121,14 +121,14 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Manual documentation generator
 - [x] Junction toolchain manager (local installs, default, per-directory pins; no downloads)
 - [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
-- [ ] Trainyard playground
+- [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
 
 ## Phase 7 — Production readiness
 - [ ] Compiler fuzzing
 - [ ] Security review
 - [ ] Memory-safety review
-- [ ] Compatibility test suite
+- [x] Compatibility test suite ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); documentation examples are now tested)
 - [ ] Compile-time and runtime performance work
 - [ ] Platform validation
 - [ ] Installers

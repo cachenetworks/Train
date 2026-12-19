@@ -7,6 +7,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Compatibility suite: every `train` example in the specification, README,
+  Railway, Freight and RFC 0003 documents is compiled and run by `cargo test`.
+  Four specification examples that referenced undeclared types were completed.
 - First-class functions (RFC 0003): `fn(A, B) -> R` types, named functions and
   closure literals as values, copy captures (heap values shared
   copy-on-write) in a frame-managed environment, and calls through local
