@@ -43,6 +43,14 @@ that module's `f`. Another module's function is called as `NAME.f(...)`, which
 requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 `pub fn` (`T0033`). Built-ins (`say`, `assert`) are only reachable unqualified.
 
+
+### Standard library modules
+
+`board railway.<name>;` boards a module of the Railway standard library,
+which is embedded in the compiler. Names beginning with `railway.` never
+resolve to project files. An unknown Railway module is error T0032. The
+available modules and functions are listed in [RAILWAY.md](RAILWAY.md).
+
 ## 2. Lexical structure
 
 - Source text is UTF-8. Files larger than 64 MiB are rejected (`T0006`).

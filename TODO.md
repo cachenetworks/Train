@@ -109,7 +109,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help
 - [x] `manifest.freight` reader
 - [ ] Freight dependency resolution and lockfiles
-- [ ] Railway standard library
+- [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`

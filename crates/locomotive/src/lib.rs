@@ -149,6 +149,22 @@ pub fn check_source(path: &Path, text: String) -> Checked {
     check_program(path, text, &[], &mut |p| std::fs::read_to_string(p).ok())
 }
 
+/// The Railway standard library: modules embedded in the compiler and
+/// boarded as `railway.<name>`. Project files cannot shadow them.
+pub const RAILWAY: &[(&str, &str)] = &[
+    ("railway.math", include_str!("../railway/math.carriage")),
+    ("railway.text", include_str!("../railway/text.carriage")),
+    ("railway.vec", include_str!("../railway/vec.carriage")),
+];
+
+/// Virtual path prefix for Railway sources in diagnostics.
+const RAILWAY_PREFIX: &str = "<railway>/";
+
+fn railway_source(path: &Path) -> Option<&'static str> {
+    let module = path.to_str()?.strip_prefix(RAILWAY_PREFIX)?.strip_suffix(".carriage")?.replace('/', ".");
+    RAILWAY.iter().find(|(name, _)| *name == module).map(|(_, text)| *text)
+}
+
 /// Upper bound on modules in one program, protecting against runaway inputs.
 const MAX_MODULES: usize = 4096;
 
@@ -175,7 +191,7 @@ pub fn check_program(
     while let Some((name, path, boarded_at)) = pending.pop() {
         let text = match entry_text.take() {
             Some(t) => t,
-            None => match read(&path) {
+            None => match railway_source(&path).map(str::to_string).or_else(|| read(&path)) {
                 Some(t) => t,
                 None => {
                     // Callers only queue paths they found, so this is a read error.
@@ -279,6 +295,19 @@ pub fn check_program(
             // `engine.boiler` lives in `engine/boiler.carriage`, looked up next to the
             // boarding file, then next to the entry file, then in `extra_dirs`.
             let file_name = format!("{}.carriage", target.replace('.', "/"));
+            if target.starts_with("railway.") {
+                if RAILWAY.iter().any(|(n, _)| n == target) {
+                    pending.push((target.clone(), PathBuf::from(format!("{RAILWAY_PREFIX}{file_name}")), Some(*span)));
+                } else {
+                    let names: Vec<&str> = RAILWAY.iter().map(|(n, _)| *n).collect();
+                    diagnostics.push(
+                        Diagnostic::error("T0032", format!("no Railway module `{target}`"), *span)
+                            .label("not in the standard library")
+                            .note(format!("available: {}", names.join(", "))),
+                    );
+                }
+                continue;
+            }
             let mut candidates: Vec<PathBuf> = Vec::new();
             for c in std::iter::once(dir.join(&file_name))
                 .chain(std::iter::once(root.join(&file_name)))

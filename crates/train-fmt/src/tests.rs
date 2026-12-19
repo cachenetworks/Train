@@ -77,3 +77,13 @@ fn repository_files_are_idempotent() {
     }
     assert!(seen > 50, "only {seen} files formatted");
 }
+
+/// The embedded standard library is already in Rail style.
+#[test]
+fn railway_sources_are_formatted() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../locomotive/railway");
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let src = std::fs::read_to_string(e.path()).unwrap().replace("\r\n", "\n");
+        assert_eq!(format(&src).unwrap(), src, "{}", e.path().display());
+    }
+}

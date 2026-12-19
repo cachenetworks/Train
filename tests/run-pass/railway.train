@@ -1,0 +1,39 @@
+board railway.math;
+board railway.text;
+board railway.vec;
+
+depart {
+    say(math.gcd(84, -36));
+    say(math.lcm(4, 6));
+    say(math.pow(3, 13));
+    say(math.isqrt(1000000007));
+    say(math.clamp(15, 0, 10));
+    say(math.fmax(1.5, -2.0));
+    say(text.repeat(String.from("ab"), 3));
+    say(text.pad_left(text.from_i64(42), 6, '0'));
+    say(text.join(Vec.from([String.from("a"), String.from("b"), String.from("c")]), String.from(", ")));
+    let v = Vec.from([5, 3, 9, 1, 3]);
+    say(vec.sum(v));
+    say(vec.sorted(v)[0]);
+    say(vec.reverse(v)[0]);
+    match vec.max(v) { Option.Some(m) => say(m), Option.None => say("none") }
+    match vec.index_of(v, 9) { Option.Some(i) => say(i), Option.None => say("none") }
+    say(vec.contains(vec.range(0, 5), 4));
+    say(v[0]);
+    edge_cases();
+}
+
+fn edge_cases() {
+    assert(math.gcd(0, 0) == 0);
+    assert(math.lcm(0, 7) == 0);
+    assert(math.pow(-2, 0) == 1);
+    assert(math.isqrt(0) == 0);
+    assert(math.isqrt(18446744073709551615) == 4294967295);
+    assert(text.is_empty(String.new()));
+    assert(text.pad_right(String.from("ab"), 1, '.') == String.from("ab"));
+    let empty: Vec<i64> = Vec.new();
+    match vec.min(empty) { Option.Some(_) => assert(false), Option.None => {} }
+    assert(vec.sum(empty) == 0);
+    assert(vec.product(vec.filled(3, 2)) == 8);
+    say("edge cases ok");
+}

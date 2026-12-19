@@ -1,0 +1,116 @@
+carriage railway.vec;
+
+// Helpers for `Vec<i64>`. Vectors are values: functions return new vectors
+// and never change their arguments.
+
+pub fn sum(v: Vec<i64>) -> i64 {
+    let mut total = 0;
+    for x in v {
+        total += x;
+    }
+    total
+}
+
+pub fn product(v: Vec<i64>) -> i64 {
+    let mut total = 1;
+    for x in v {
+        total *= x;
+    }
+    total
+}
+
+pub fn min(v: Vec<i64>) -> Option<i64> {
+    if v.len() == 0 {
+        return Option.None;
+    }
+    let mut m = v[0];
+    for x in v {
+        if x < m {
+            m = x;
+        }
+    }
+    Option.Some(m)
+}
+
+pub fn max(v: Vec<i64>) -> Option<i64> {
+    if v.len() == 0 {
+        return Option.None;
+    }
+    let mut m = v[0];
+    for x in v {
+        if x > m {
+            m = x;
+        }
+    }
+    Option.Some(m)
+}
+
+pub fn contains(v: Vec<i64>, value: i64) -> bool {
+    for x in v {
+        if x == value {
+            return true;
+        }
+    }
+    false
+}
+
+// Position of the first element equal to `value`.
+pub fn index_of(v: Vec<i64>, value: i64) -> Option<u64> {
+    let mut i: u64 = 0;
+    while i < v.len() {
+        if v[i] == value {
+            return Option.Some(i);
+        }
+        i += 1;
+    }
+    Option.None
+}
+
+pub fn reverse(v: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = v.len();
+    while i > 0 {
+        i -= 1;
+        out.push(v[i]);
+    }
+    out
+}
+
+// `n` copies of `value`.
+pub fn filled(n: u64, value: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < n {
+        out.push(value);
+        i += 1;
+    }
+    out
+}
+
+// `start`, `start + 1`, ... up to but not including `end`.
+pub fn range(start: i64, end: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut x = start;
+    while x < end {
+        out.push(x);
+        x += 1;
+    }
+    out
+}
+
+// Ascending order. Insertion sort: stable, O(n^2) comparisons.
+pub fn sorted(v: Vec<i64>) -> Vec<i64> {
+    let mut out = v;
+    let mut i: u64 = 1;
+    while i < out.len() {
+        let key = out[i];
+        let mut j = i;
+        while j > 0 && out[j - 1] > key {
+            out[j] = out[j - 1];
+            j -= 1;
+        }
+        out[j] = key;
+        i += 1;
+    }
+    out
+}

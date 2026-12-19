@@ -38,3 +38,14 @@ fn lint_fixes_preserve_run_pass_programs() {
     }
     eprintln!("re-checked {checked_files} repaired program(s)");
 }
+
+/// The Railway standard library compiles and has no Inspector lints.
+#[test]
+fn railway_is_lint_clean() {
+    let names: Vec<String> = locomotive::RAILWAY.iter().map(|(n, _)| format!("board {n};\n")).collect();
+    let src = format!("{}depart {{}}\n", names.concat());
+    let checked = locomotive::check_source(Path::new("railway_probe.train"), src);
+    assert_eq!(checked.error_count(), 0);
+    let lints: Vec<_> = checked.lints().into_iter().map(|l| l.diagnostic.message).collect();
+    assert!(lints.is_empty(), "{lints:?}");
+}

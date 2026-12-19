@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Railway standard library, embedded in the compiler and written in Train:
+  `board railway.math;`, `railway.text` and `railway.vec`. See docs/RAILWAY.md.
 - Rail (`train fmt`): token-based formatter for `src/` and `tests/` that keeps
   comments, normalises indentation, spacing and blank lines, and expands brace
   blocks written across lines. Every result is re-lexed and must match the

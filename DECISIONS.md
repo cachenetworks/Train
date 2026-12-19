@@ -225,3 +225,12 @@ indentation and spacing, collapses blank lines, and expands brace blocks
 that already span lines. It never reorders or rewrites tokens. Each output is
 re-lexed and must equal the input token for token, with the same comments,
 or the file is left alone. That check stands in for a semantic guarantee.
+
+## D-028: Railway is embedded Train source under a reserved prefix (2026-12-19)
+
+The standard library is written in Train and compiled with each program, like
+any boarded carriage. The sources are embedded with `include_str!`, so a
+compiler binary always carries the matching library and no install paths
+are involved. `board railway.<name>;` resolves only to embedded modules;
+project files cannot shadow them, and an unknown name is T0032. Diagnostics
+show the virtual path `<railway>/<name>.carriage`.

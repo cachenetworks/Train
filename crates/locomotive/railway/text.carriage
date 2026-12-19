@@ -1,0 +1,59 @@
+carriage railway.text;
+
+// String helpers. Lengths and widths count bytes of UTF-8, matching
+// `String.len()`.
+
+pub fn is_empty(s: String) -> bool {
+    s.len() == 0
+}
+
+// `s` repeated `n` times.
+pub fn repeat(s: String, n: u64) -> String {
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < n {
+        out.push_str(s);
+        i += 1;
+    }
+    out
+}
+
+// `s` preceded by `fill` until it is at least `width` bytes long.
+pub fn pad_left(s: String, width: u64, fill: char) -> String {
+    let mut out = String.new();
+    let mut n = s.len();
+    while n < width {
+        out.push(fill);
+        n = n + 1;
+    }
+    out.push_str(s);
+    out
+}
+
+// `s` followed by `fill` until it is at least `width` bytes long.
+pub fn pad_right(s: String, width: u64, fill: char) -> String {
+    let mut out = s;
+    while out.len() < width {
+        out.push(fill);
+    }
+    out
+}
+
+// The parts separated by `sep`.
+pub fn join(parts: Vec<String>, sep: String) -> String {
+    let mut out = String.new();
+    let mut first = true;
+    for p in parts {
+        if !first {
+            out.push_str(sep);
+        }
+        out.push_str(p);
+        first = false;
+    }
+    out
+}
+
+// Decimal text of `x`.
+pub fn from_i64(x: i64) -> String {
+    "{x}"
+}

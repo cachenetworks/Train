@@ -66,3 +66,7 @@
   lines stay long. Spacing around `<`, `>` and `|` follows the source, because
   the formatter cannot tell generic brackets or closure pipes from operators
   without parsing.
+- **Railway is small.** It covers integer/float math, basic `String` building
+  and `Vec<i64>` helpers. Generic collection helpers, string search,
+  character iteration, files, time and environment access are missing because
+  the language lacks the traits and runtime support they need.
