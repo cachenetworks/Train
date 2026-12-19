@@ -514,3 +514,12 @@ Stage 2a parses items (`fn`, `depart`, `board`, `carriage`), types, blocks and
 the expression grammar; declarations, `match`, `for`, closures, struct and
 array literals and interpolation decoding are Stage 2b and are reported rather
 than miscompiled where they appear.
+
+## D-050 Checked scalar construction and streamed parser input
+
+Use checked u32-to-char conversion so the Train lexer can reconstruct
+non-ASCII text without an unchecked native escape hatch. The runtime shim
+sets binary stdin on Windows to preserve byte offsets, distinguishes I/O
+errors from EOF and provides process failure status. Train handles decoding,
+input size limits and diagnostics. Binding modes survive into the AST for
+future ownership analysis.

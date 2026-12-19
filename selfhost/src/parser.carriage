@@ -5,12 +5,8 @@ carriage parser;
 // the lexer, it never stops at the first error: an unexpected token becomes a
 // diagnostic plus a best-effort node so parsing can continue.
 //
-// Stage 2a covers items (`fn`, `depart`, `board`, `carriage`), types, blocks
-// and statements (`let`, expression statements), and the full expression
-// grammar with precedence. Declarations (`struct`, `enum`, `trait`, `impl`),
-// `match`, `for`, closures, struct and array literals, and interpolation
-// decoding are later increments; where one appears it is reported, not
-// miscompiled.
+// The parser records binding modes for later semantic analysis. String
+// interpolation and escape decoding are still pending.
 
 board token;
 board ast;
@@ -637,9 +633,24 @@ impl Parser {
             has_ty = true;
         }
         self.expect(30, String.from("expected `=` in a `let` binding"));
-        let init = self.expr();
+        let mut binding = ast.Binding.Value;
+        let mut explicit = false;
+        if self.eat(40) {
+            explicit = true;
+            binding = if self.eat(102) { ast.Binding.Exclusive } else { ast.Binding.Shared };
+        } else if self.at(1) && self.peek_tag_at(1) == 1 && self.ident_at(self.pos) == String.from("move") {
+            self.bump();
+            explicit = true;
+            binding = ast.Binding.Move;
+        }
+        let init = if explicit {
+            let span = self.cur_span();
+            let source = self.expect_ident(String.from("expected a move or borrow source"));
+            self.ast.add_expr(ast.EKind.Ident(source), span)
+        } else { self.expr() };
         self.expect(17, String.from("expected `;` after a `let` binding"));
         let l = self.ast.add_let(ast.LetNode {
+            binding: binding,
             mutable: mutable,
             name: name,
             has_ty: has_ty,

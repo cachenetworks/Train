@@ -5,6 +5,9 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
+- The experimental parser reads stdin and preserves explicit binding modes.
+
 - Self-hosted port (`selfhost/`): the active self-hosting approach (D-048)
   ports `trainc` into the full Train language as a Freight project built by
   `trainc`. Stage 1 is the lexer: `token.carriage` defines the token kinds and

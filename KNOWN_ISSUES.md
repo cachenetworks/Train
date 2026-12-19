@@ -11,20 +11,13 @@
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
   Freeing waits for scope-based drops, which depend on the ownership checks.
-- The self-hosted port (`selfhost/`) currently implements the lexer and a
-  parser subset (Stages 2a and 2b). The parser handles items (`fn`, `struct`,
-  `enum`, `depart`, `board`, `carriage`), types, blocks, `let`/expression
-  statements, the full expression grammar, struct and array literals, `match`
-  with patterns, and `for` loops. `trait`/`impl` declarations, closures,
-  binding modifiers (`move`, `&`, `&mut` in a `let` init) and
-  string-interpolation decoding are not parsed yet and are reported, not
-  miscompiled. Unlike `trainc`, a chained comparison
-  (`a < b < c`) is reported but still parsed left-associatively rather than
-  abandoned. The lexer consumes a `Vec<i64>` byte buffer, not a file: the full language has no
-  file I/O or per-byte `String` access yet. Token text for identifiers and
-  strings is reconstructed one byte per `char`, so a multi-byte UTF-8 byte
-  inside a string or identifier is not reassembled as `trainc` does (token
-  boundaries are still correct); source is assumed ASCII outside comments.
+- The active selfhost parser handles traits, impls, closures and explicit
+  move and borrow initializers. It does not check ownership or types.
+  String escapes and interpolation are still raw. Identifiers are ASCII.
+  Chained comparisons are diagnosed but retained in the recovery tree.
+  Input is a byte stream on stdin. Named files, module loading and code
+  generation are pending.
+
   Integer literals are held as `u64` rather than `u128`, so a literal above
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit

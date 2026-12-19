@@ -36,6 +36,10 @@ jobs:
           "$TRAIN" inspect
           "$TRAIN" test
           "$TRAIN" assemble --release
+      - name: Train frontend tickets
+        shell: bash
+        working-directory: selfhost
+        run: ../target/debug/train test
 
   msrv:
     runs-on: ubuntu-latest

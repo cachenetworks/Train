@@ -6,37 +6,11 @@
 
 ### Self-hosted port (`selfhost/`, in progress)
 
-The active self-hosting approach (D-048) ports the Rust `trainc` into the full
-Train language as a Freight project in [selfhost/](selfhost/), built by
-`trainc`. Stage 1, the lexer, is implemented: [token.carriage](selfhost/src/token.carriage)
-defines the token kinds and [lexer.carriage](selfhost/src/lexer.carriage) turns
-a byte buffer into a token stream with best-effort recovery, mirroring
-`crates/train-lexer`. `trainc selfhost/src/main.train` builds a native demo
-that lexes a sample program and prints its tokens, and
-[tests/lexer.ticket](selfhost/tests/lexer.ticket) checks keywords, punctuation,
-integer underscores, and unterminated-string and bad-character recovery (five
-named tests, all passing under `train test`). The lexer consumes a `Vec<i64>`
-of bytes because the full language has no file I/O yet; the Stage 1 limits
-(ASCII source, `u64` integers, undecoded float text) are in KNOWN_ISSUES. This
-supersedes growing the `bootstrap/self` subset, which is kept as a reference.
-
-Stage 2a (parser/AST) is implemented: [ast.carriage](selfhost/src/ast.carriage)
-holds an arena AST (nodes reference children by index, since the language has
-no `Box`) with an S-expression pretty printer, and
-[parser.carriage](selfhost/src/parser.carriage) is a recursive-descent/Pratt
-parser with best-effort recovery. It covers items (`fn`, `depart`, `board`,
-`carriage`), types (including `module.Name<...>` and `[T; N]`), blocks,
-`let` and expression statements, and the full expression grammar with
-precedence (binary/unary/cast/assignment, calls, method and field chains,
-indexing, `if`/`else`, `while`, `loop`, `return`/`break`/`continue`, blocks).
-`trainc selfhost/src/main.train` now lexes and parses a sample program and
-prints its items. Stage 2b adds `struct` and `enum` declarations, struct and
-array literals, `match` with patterns (wildcards, literals, binding and variant
-patterns) and `for` loops over ranges and iterables, using a `no_struct` flag
-to resolve the `Name {` / block ambiguity in `if`/`while`/`for`/`match` heads.
-[tests/parser.ticket](selfhost/tests/parser.ticket) holds eleven parser tests;
-sixteen self-hosted ticket tests pass in total. Remaining Stage 2b work:
-`trait`/`impl` declarations, closures, and string-interpolation decoding.
+The active Freight project parses source from stdin into an arena AST and
+prints S-expressions. The Train lexer decodes UTF-8 and tracks byte offsets.
+The parser includes structs, enums, match, loops, traits, impls, closures and
+explicit move and borrow bindings. Interpolation decoding, semantic passes,
+code generation and self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

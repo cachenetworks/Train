@@ -45,7 +45,7 @@ pub enum TokKind {
     Char(u32),
     // Float literal: the cleaned source text (value decoding is pending).
     Float(String),
-    // String literal: the raw bytes between the quotes, ASCII reconstructed.
+    // String literal: the UTF-8 text between the quotes, escapes preserved.
     Str(String),
     LParen,
     RParen,

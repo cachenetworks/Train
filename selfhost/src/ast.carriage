@@ -241,7 +241,10 @@ pub struct Stmt {
     pub span: token.Span,
 }
 
+pub enum Binding { Value, Move, Shared, Exclusive }
+
 pub struct LetNode {
+    pub binding: Binding,
     pub mutable: bool,
     pub name: String,
     pub has_ty: bool,
@@ -704,6 +707,13 @@ impl Ast {
             out.push_str(self.show_type(l.ty));
         }
         out.push_str(" = ");
+        let prefix = match l.binding {
+            Binding.Value => String.new(),
+            Binding.Move => String.from("move "),
+            Binding.Shared => String.from("&"),
+            Binding.Exclusive => String.from("&mut "),
+        };
+        out.push_str(prefix);
         out.push_str(self.show_expr(l.init));
         out.push_str(")");
         out

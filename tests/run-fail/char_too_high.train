@@ -1,0 +1,2 @@
+// panic: invalid Unicode scalar in `as` conversion
+depart { say(1114112 as u32 as char); }

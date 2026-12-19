@@ -174,6 +174,8 @@ fn arrays_and_for_loops() {
 
 #[test]
 fn casts_and_aggregate_equality() {
+    ok("depart { let n: u32 = 128642; let c: char = n as char; say(c); }");
+    assert_eq!(codes("depart { let n: i32 = 65; let c = n as char; }"), vec!["T0069"]);
     ok("depart { let a: u8 = 1; let b = a as i64 + 2; let c = true as u32; say(b); say(c); }");
     ok("struct P { x: i32 }\nenum E { A, B(P) }\ndepart { let t = E.B(P { x: 1 }) == E.A; let u = [P { x: 1 }] != [P { x: 2 }]; }");
     assert_eq!(codes("depart { let a = 1 as str; }"), vec!["T0069"]);

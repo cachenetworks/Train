@@ -1,0 +1,8 @@
+depart {
+    for n in [0 as u32, 55295 as u32, 57344 as u32, 1114111 as u32] {
+        assert((n as char) as u32 == n);
+    }
+    let mut s = String.new();
+    s.push(128642 as u32 as char);
+    say(s);
+}

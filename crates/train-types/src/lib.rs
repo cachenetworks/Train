@@ -2601,7 +2601,7 @@ impl Checker {
                     return target;
                 }
                 let to_int = target.is_int() && (source.is_numeric() || matches!(source, Ty::Bool | Ty::Char));
-                let to_char = target == Ty::Char && matches!(source, Ty::U8 | Ty::Char);
+                let to_char = target == Ty::Char && matches!(source, Ty::U8 | Ty::U32 | Ty::Char);
                 let to_float = target.is_float() && source.is_numeric();
                 if !to_int && !to_char && !to_float {
                     self.err(
@@ -2611,7 +2611,7 @@ impl Checker {
                             e.span,
                         )
                         .label("unsupported conversion")
-                        .note("`as` converts between integer types, from `bool` or `char` to an integer, and from `u8` to `char`"),
+                        .note("`as` converts between integer types, from `bool` or `char` to an integer, and from `u8` or `u32` to `char`"),
                     );
                     return Ty::Error;
                 }

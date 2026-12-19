@@ -493,7 +493,7 @@ not fit or the value is NaN. An integer or float converts to `f32` or `f64`,
 rounding to the nearest representable value. `f32` and `f64` convert to each
 other.
 `bool` converts to `0` or `1`, and `char` to its scalar value. A `u8`
-converts to `char` (`65 as char` is `'A'`). No other type converts to `char`. Integer conversions are **checked**: if the value does
+converts to `char` (`65 as char` is `'A'`). A `u32` converts to `char` if it is a Unicode scalar. Surrogates and values above U+10FFFF panic. No other type converts to `char`. Integer conversions are **checked**: if the value does
 not fit in `T` (for example `256 as u8` or `-1 as u64`), the program panics
 with ``value out of range for `T` in `as` conversion``. A literal that cannot
 fit is a compile-time error (`T0027`). Other conversions are `T0069`. `as`

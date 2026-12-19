@@ -20,7 +20,7 @@ reflects the code in this repository.
 | v1.0.0 | All Aboard | Stable release | Local archives verified, public upload pending |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |
 | v1.5.0 | Transcontinental | Expanded platform support | — |
-| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64, full language parity pending |
+| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64, active port parses stdin, full language parity pending |
 
 The pre-1.0 rows record historical milestones. For current support and
 limitations see [Progress](PROGRESS.md) and [Known issues](KNOWN_ISSUES.md).

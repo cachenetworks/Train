@@ -1712,7 +1712,16 @@ impl FnGen<'_, '_> {
             return Ok(if to.is_signed() { b.ins().fcvt_to_sint_sat(t, x) } else { b.ins().fcvt_to_uint_sat(t, x) });
         }
         if to == Ty::Char {
-            return Ok(if from == Ty::U32 { v } else { b.ins().uextend(types::I32, v) });
+            if from == Ty::U8 {
+                return Ok(b.ins().uextend(types::I32, v));
+            }
+            // A Unicode scalar excludes the surrogate range, even within the BMP.
+            let high = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, v, 0x10ffff);
+            let offset = b.ins().iadd_imm_s(v, -0xd800);
+            let surrogate = b.ins().icmp_imm_u(IntCC::UnsignedLessThan, offset, 0x800);
+            let invalid = b.ins().bor(high, surrogate);
+            self.panic_if(b, invalid, "invalid Unicode scalar in `as` conversion")?;
+            return Ok(v);
         }
         let src_signed = from.is_signed();
         let w = match (b.func.dfg.value_type(v), src_signed) {

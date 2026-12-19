@@ -158,7 +158,7 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
 - [x] Lexer: token kinds and a byte-buffer lexer with recovery, ported from
   `crates/train-lexer` ([selfhost/src/token.carriage](selfhost/src/token.carriage),
   [selfhost/src/lexer.carriage](selfhost/src/lexer.carriage)), with a ticket of
-  lexer tests and a token-printing demo
+  lexer tests and UTF-8 scalar decoding
 - [~] Parser and AST: an arena AST
   ([selfhost/src/ast.carriage](selfhost/src/ast.carriage)) and a
   recursive-descent/Pratt parser
@@ -167,13 +167,14 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   `carriage`), types, blocks, `let`/expression statements, and the full
   expression grammar with precedence. Stage 2b: `struct` and `enum`
   declarations, struct and array literals, `match` with patterns, and `for`
-  loops (ranges and iterables). Eleven parser tests. Remaining: `trait`/`impl`
-  declarations, closures, and string-interpolation decoding.
+  loops (ranges and iterables). Also parses traits, impls, closures and move/borrow initializers.
+  Remaining work includes string-interpolation decoding and FFI syntax.
 - [ ] Type checker and literal inference
 - [ ] Ownership and borrow checking
 - [ ] Lowering and a C emitter
 - [ ] Self-compile fixed point and full differential test against `trainc`
-- [ ] Runtime shim to read a real source file (file I/O, per-byte source access)
+- [x] Read redirected source bytes from stdin and report frontend errors
+- [ ] Named source paths and module file loading
 
 ## Beyond the bootstrap subset
 
