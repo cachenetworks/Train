@@ -366,6 +366,7 @@ dependencies = [
  "train-codegen",
  "train-diagnostics",
  "train-lexer",
+ "train-lint",
  "train-parser",
  "train-tir",
  "train-types",
@@ -624,6 +625,15 @@ version = "0.1.12"
 dependencies = [
  "proptest",
  "train-diagnostics",
+]
+
+[[package]]
+name = "train-lint"
+version = "0.1.12"
+dependencies = [
+ "train-ast",
+ "train-diagnostics",
+ "train-parser",
 ]
 
 [[package]]

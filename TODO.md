@@ -111,8 +111,8 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Freight dependency resolution and lockfiles
 - [ ] Railway standard library
 - [ ] Rail formatter
-- [ ] Inspector linter
-- [ ] `train repair`
+- [x] Inspector linter
+- [x] `train repair`
 - [x] Ticket: named test functions, filtering, timeouts
 - [ ] Signal language server
 - [ ] VS Code extension

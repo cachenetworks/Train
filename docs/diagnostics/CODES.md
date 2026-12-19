@@ -67,3 +67,16 @@ T0040-T0059 remain reserved; ownership diagnostics use T0080-T0083.
 - JSON (`--message-format json`): one object per line, with the fields
   `severity code message file span{start,end} line column end_line end_column label notes help`.
 - Colour is enabled for terminals and disabled by `--color never` or `NO_COLOR`.
+
+## Inspector lints (warnings)
+
+Reported by `train lint`. Fixes marked *yes* are applied by `train repair`.
+Names starting with `_` are exempt from L0001.
+
+| Code | Lint | Fix |
+|------|------|-----|
+| L0001 | `let` binding is never read | yes: prefix the name with `_` |
+| L0002 | `let mut` binding is never assigned, borrowed `&mut` or method-called | yes: remove `mut` |
+| L0003 | Function or variable name is not snake_case | no |
+| L0004 | Struct, enum, variant or trait name is not UpperCamelCase | no |
+| L0005 | `==`/`!=` comparison against `true` or `false` | yes, for simple operands: `x` or `!x` |

@@ -56,3 +56,8 @@
   sequentially.
 - **Not implemented:** `repair`, `fmt`, `lint`, `speedtest`, `doc`, `repl`. These commands exit with code 3.
 - **Fuzzing has not been run.** The `fuzz/` harness compiles (`cargo check` on stable), but it has not been run locally or in CI because it needs nightly Rust and `cargo-fuzz`.
+- **Inspector is conservative about mutation.** Any method call on a variable
+  counts as a write, so `let mut` on a value that only has read-only methods
+  called is not reported. Unused parameters, unused closures and dead code are
+  not linted yet. Naming lints (L0003, L0004) have no automatic fix because
+  renaming needs every reference updated.

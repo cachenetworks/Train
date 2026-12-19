@@ -34,12 +34,14 @@ COMMANDS:
     assemble (build)     Build a standalone executable
     inspect (check)      Check the project for errors without building
     test [FILTER...]     Run tickets under tests/; each `fn test_*()` runs separately
+    lint                 Run the Inspector linter over the project
+    repair               Apply the linter's safe fixes (--dry-run to preview)
     clean                Remove build output
     version              Print version information
     help                 Print this message
 
 NOT YET IMPLEMENTED (see ROADMAP.md):
-    repair, fmt, lint, speedtest, doc, repl
+    fmt, speedtest, doc, repl
 
 OPTIONS:
     --release                  Build with optimisations (assemble, depart, test)
@@ -49,7 +51,8 @@ OPTIONS:
     --professional             Plain diagnostic headings, no railway theme
     --message-format <fmt>     human (default) or json
     --color <when>             auto (default), always or never
-    --strict                   Treat warnings as errors (inspect)
+    --strict                   Treat warnings as errors (inspect, lint)
+    --dry-run                  Show what `repair` would change without writing
     --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
@@ -62,6 +65,7 @@ struct Opts {
     verbose: bool,
     quiet: bool,
     strict: bool,
+    dry_run: bool,
     report: ReportOptions,
     target: Option<String>,
     timeout: u64,
@@ -92,6 +96,8 @@ fn run() -> ExitCode {
         "assemble" | "build" => cmd_assemble(&opts).map_or_else(|c| c, |_| ExitCode::SUCCESS),
         "inspect" | "check" => cmd_inspect(&opts),
         "test" => cmd_test(&opts),
+        "lint" => cmd_lint(&opts),
+        "repair" => cmd_repair(&opts),
         "clean" => cmd_clean(),
         "version" | "--version" | "-V" => {
             println!("train {v}\nLocomotive compiler {v}", v = locomotive::VERSION);
@@ -101,7 +107,7 @@ fn run() -> ExitCode {
             println!("{HELP}");
             ExitCode::SUCCESS
         }
-        "repair" | "fmt" | "lint" | "speedtest" | "doc" | "repl" => {
+        "fmt" | "speedtest" | "doc" | "repl" => {
             eprintln!("train: `{cmd}` is not implemented yet. See ROADMAP.md for planned tooling.");
             ExitCode::from(exit::NOT_IMPLEMENTED)
         }
@@ -118,6 +124,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         verbose: false,
         quiet: false,
         strict: false,
+        dry_run: false,
         report: ReportOptions {
             format: MessageFormat::Human,
             style: Style::Themed,
@@ -134,6 +141,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
             "--strict" => o.strict = true,
+            "--dry-run" => o.dry_run = true,
             "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
             "--timeout" => {
@@ -637,6 +645,129 @@ fn serde_like_json(ticket: &str, r: &Result<(), String>) -> String {
             json_escape(e)
         ),
     }
+}
+
+/// Lints whose file lies inside the project, in source order.
+fn project_lints(p: &Project, checked: &Checked) -> Vec<locomotive::Lint> {
+    checked
+        .lints()
+        .into_iter()
+        .filter(|l| checked.sources.get(l.diagnostic.span.file).path.starts_with(&p.root))
+        .collect()
+}
+
+fn cmd_lint(o: &Opts) -> ExitCode {
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let progress = Progress { o };
+    progress.header();
+    let mut checked = match check_entry(o, &p, &progress, &p.root.join(ENTRY)) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let lints = project_lints(&p, &checked);
+    let fixable = lints.iter().filter(|l| l.fix.is_some()).count();
+    checked.diagnostics = lints.into_iter().map(|l| l.diagnostic).collect();
+    let rendered = checked.render(o.report).replace(&p.root.to_string_lossy().replace('\\', "/"), ".");
+    eprint!("{rendered}");
+    let count = checked.diagnostics.len();
+    if o.report.format == MessageFormat::Human && !o.quiet {
+        match count {
+            0 => eprintln!("Inspector found nothing to report."),
+            _ => eprintln!("Inspector found {count} issue(s); `train repair` can fix {fixable}."),
+        }
+    }
+    if count > 0 && o.strict {
+        ExitCode::from(exit::COMPILE_FAILED)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Apply non-overlapping fixes to `text`, last first. Returns how many applied.
+fn apply_fixes(text: &mut String, fixes: &mut [locomotive::Fix]) -> usize {
+    fixes.sort_by_key(|f| std::cmp::Reverse((f.span.start, f.span.end)));
+    let mut applied = 0;
+    let mut limit = usize::MAX;
+    for f in fixes.iter() {
+        let (a, b) = (f.span.start as usize, f.span.end as usize);
+        if b > limit || b > text.len() || !text.is_char_boundary(a) || !text.is_char_boundary(b) {
+            continue;
+        }
+        text.replace_range(a..b, &f.replacement);
+        limit = a;
+        applied += 1;
+    }
+    applied
+}
+
+fn cmd_repair(o: &Opts) -> ExitCode {
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let quiet = Opts { quiet: true, ..clone_opts(o) };
+    let progress = Progress { o: &quiet };
+    let entry = p.root.join(ENTRY);
+    let checked = match check_entry(&quiet, &p, &progress, &entry) {
+        Ok(c) => c,
+        Err(code) => {
+            eprintln!("train repair: fix the compile errors above first; nothing was changed.");
+            return code;
+        }
+    };
+    let mut by_file: std::collections::BTreeMap<PathBuf, Vec<locomotive::Fix>> = Default::default();
+    for l in project_lints(&p, &checked) {
+        if let Some(f) = l.fix {
+            by_file.entry(checked.sources.get(f.span.file).path.clone()).or_default().push(f);
+        }
+    }
+    let mut edited = std::collections::HashMap::new();
+    let mut total = 0;
+    for (path, mut fixes) in by_file {
+        let mut text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => return tool_error(format!("cannot read `{}`: {e}", path.display())),
+        };
+        let n = apply_fixes(&mut text, &mut fixes);
+        if n > 0 {
+            total += n;
+            edited.insert(path, text);
+        }
+    }
+    if edited.is_empty() {
+        eprintln!("Nothing to repair.");
+        return ExitCode::SUCCESS;
+    }
+    // Re-check the repaired program before touching any file.
+    let entry_text = match edited.get(&entry) {
+        Some(t) => t.clone(),
+        None => std::fs::read_to_string(&entry).unwrap_or_default(),
+    };
+    let recheck = locomotive::check_program(&entry, entry_text, &[p.root.join("src")], &mut |f| {
+        edited.get(f).cloned().or_else(|| std::fs::read_to_string(f).ok())
+    });
+    if recheck.error_count() > 0 {
+        eprint!("{}", recheck.render(o.report));
+        eprintln!("train repair: the repairs would break the build, so nothing was changed. Please report this.");
+        return ExitCode::from(exit::TOOL_ERROR);
+    }
+    let dry = o.dry_run;
+    for (path, text) in &edited {
+        let rel = path.strip_prefix(&p.root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        if dry {
+            eprintln!("would repair {rel}");
+        } else if let Err(e) = std::fs::write(path, text) {
+            return tool_error(format!("cannot write `{}`: {e}", path.display()));
+        } else {
+            eprintln!("repaired {rel}");
+        }
+    }
+    let verb = if dry { "Would apply" } else { "Applied" };
+    eprintln!("{verb} {total} repair(s) in {} file(s).", edited.len());
+    ExitCode::SUCCESS
 }
 
 fn cmd_clean() -> ExitCode {

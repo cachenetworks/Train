@@ -202,3 +202,17 @@ contracts remain unsafe. Narrow signed and unsigned C integers use their
 respective ABI extension attributes. Use `_Exit(101)` on panic in both the
 generated code and C runtime to prevent concurrent execution of exit handlers.
 Normal process exit still releases queued signals.
+
+## D-026: Tickets, Inspector lints and verified repairs (2026-12-19)
+
+A ticket's free `fn test_*()` functions (no parameters, no result) are its
+named tests. Each runs as its own executable, built by replacing the ticket's
+`depart` block, so one failing or hanging test cannot hide another. A ticket
+without named tests keeps the old behaviour. Tests are killed after
+`--timeout` seconds (default 60).
+
+Lints live in a separate `train-lint` crate, work on the AST only, and are
+always warnings with `L` codes. `train repair` applies only fixes that the
+linter marks as machine-applicable, re-checks the whole program in memory
+and writes nothing if the result has errors. The re-check makes repair safe
+even where a lint's analysis is approximate.

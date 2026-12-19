@@ -7,6 +7,12 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Inspector (`train lint`): warnings for unused variables (L0001), unneeded
+  `mut` (L0002), naming (L0003, L0004) and comparisons with `true`/`false`
+  (L0005). `--strict` makes any lint fail the command.
+- `train repair` applies the linter's machine-applicable fixes, re-checks the
+  whole program in memory and writes nothing if the result would not compile.
+  `--dry-run` previews.
 - Ticket: `train test` runs each `fn test_*()` in a ticket as a separate test,
   accepts substring filters and kills tests after `--timeout` seconds (default 60).
 - Local snapshot-capturing expression closures and custom `iter(value)` loops.

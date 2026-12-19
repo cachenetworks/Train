@@ -8,6 +8,7 @@ use std::process::Command;
 
 pub use train_codegen::OptLevel;
 use train_diagnostics::{render, render_json, Diagnostic, RenderOptions, Severity, SourceMap, Style};
+pub use train_lint::{Fix, Lint};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -54,6 +55,13 @@ impl Checked {
 
     pub fn warning_count(&self) -> usize {
         self.diagnostics.len() - self.error_count()
+    }
+
+    /// Inspector lints for every module in the program. Diagnostic spans
+    /// identify the file through [`Checked::sources`].
+    pub fn lints(&self) -> Vec<Lint> {
+        let Some((modules, _)) = &self.program else { return Vec::new() };
+        modules.iter().flat_map(|m| train_lint::lint(&m.items, &self.sources.get(m.file).text)).collect()
     }
 
     /// Named tests in the entry module: free, non-generic `fn test_*()` with

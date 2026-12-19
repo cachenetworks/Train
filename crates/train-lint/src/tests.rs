@@ -1,0 +1,66 @@
+use super::*;
+use train_diagnostics::FileId;
+
+fn run(src: &str) -> Vec<Lint> {
+    let p = train_parser::parse_source(FileId(0), src);
+    assert!(p.diagnostics.is_empty(), "parse errors: {:#?}", p.diagnostics);
+    lint(&p.program.items, src)
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    run(src).iter().map(|l| l.diagnostic.code).collect()
+}
+
+/// Apply every fix (they never overlap in these tests).
+fn fixed(src: &str) -> String {
+    let mut fixes: Vec<_> = run(src).into_iter().filter_map(|l| l.fix).collect();
+    fixes.sort_by_key(|f| std::cmp::Reverse(f.span.start));
+    let mut out = src.to_string();
+    for f in fixes {
+        out.replace_range(f.span.start as usize..f.span.end as usize, &f.replacement);
+    }
+    out
+}
+
+#[test]
+fn clean_programs_have_no_lints() {
+    assert_eq!(
+        codes("fn add(a: i32, b: i32) -> i32 { a + b }\ndepart { let r = add(1, 2); say(r); }"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(codes("depart { let mut n = 0; while n < 3 { n += 1; } say(n); }"), Vec::<&str>::new());
+    assert_eq!(codes("depart { let _unused = 4; }"), Vec::<&str>::new());
+    assert_eq!(codes("depart { let x = 2; say(\"{x}\"); }"), Vec::<&str>::new());
+}
+
+#[test]
+fn unused_variables() {
+    assert_eq!(codes("depart { let x = 4; }"), vec!["L0001"]);
+    assert_eq!(fixed("depart { let x = 4; }"), "depart { let _x = 4; }");
+    // The inner `x` shadows the outer one, so the outer is unused.
+    assert_eq!(codes("depart { let x = 1; let x = 2; say(x); }"), vec!["L0001"]);
+    // Parameters are not reported.
+    assert_eq!(codes("fn f(a: i32) {}\ndepart { f(1); }"), Vec::<&str>::new());
+}
+
+#[test]
+fn unused_mut() {
+    assert_eq!(codes("depart { let mut x = 4; say(x); }"), vec!["L0002"]);
+    assert_eq!(fixed("depart { let mut x = 4; say(x); }"), "depart { let x = 4; say(x); }");
+    assert_eq!(codes("depart { let mut a = [1, 2]; a[0] = 3; say(a[0]); }"), Vec::<&str>::new());
+    assert_eq!(codes("depart { let mut v = Vec.new(); v.push(1); say(v.len()); }"), Vec::<&str>::new());
+}
+
+#[test]
+fn naming() {
+    assert_eq!(codes("fn DoIt() {}\ndepart { DoIt(); }"), vec!["L0003"]);
+    assert_eq!(codes("struct point { x: i32 }\ndepart {}"), vec!["L0004"]);
+    assert_eq!(codes("depart { let myValue = 1; say(myValue); }"), vec!["L0003"]);
+}
+
+#[test]
+fn bool_comparisons() {
+    let src = "fn ok() -> bool { true }\ndepart { let b = ok(); if b == true { say(1); } if ok() != true { say(2); } }";
+    assert_eq!(codes(src), vec!["L0005", "L0005"]);
+    assert_eq!(fixed(src), "fn ok() -> bool { true }\ndepart { let b = ok(); if b { say(1); } if !ok() { say(2); } }");
+}

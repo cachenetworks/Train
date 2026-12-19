@@ -1,0 +1,12 @@
+[package]
+name = "train-lint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+train-diagnostics.workspace = true
+train-ast.workspace = true
+
+[dev-dependencies]
+train-parser.workspace = true
