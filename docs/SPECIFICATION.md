@@ -837,6 +837,29 @@ It emits C for Linux x86-64. The default trainc remains unchanged.
   entry file require qualification. Runtime calls use the signatures in
   bootstrap/self/rt.carriage. Only designated parameters accept literal
   strings. The runtime includes bounded word storage and stream I/O.
+- Owned values use the value semantics of the owned sequences section, with
+  the limits below. `String` and `Vec<T>` (`T` a scalar, including `bool`)
+  can be locals, parameters and returns. A plain literal is `str`. A literal
+  with `{expr}` interpolation is a `String` where a `String` is expected, as in
+  `let s: String = "n = {n}";`, and is rejected elsewhere (`T0031`).
+  `String.new()`, `String.from(text)`, `Vec.new()` (which needs a `Vec<T>`
+  expected type) and `Vec.from(a)` for a fixed array local or `Vec.from([a, b])`
+  create values. The element type of a literal list comes from the expected
+  type or the first element. `len()` returns a `u64` on both types. On a
+  mutable String, `push_str(text)` appends a `str` or `String`. On a mutable
+  Vec, `push(x)` appends an element and `pop()` returns the last one. Popping
+  an empty Vec panics with `pop from empty vector`. `v[i]` reads an element,
+  and `v[i] = x` or `v[i] += x` writes one. Indexes of any integer type are
+  checked and out of range panics with `index out of bounds`. Writes need
+  `mut`. `say` prints a String and `==` and `!=` compare two Strings.
+  Bindings, arguments, returns and assignments copy owned values.
+  Unsupported and rejected with a diagnostic: `slice`, `for` over a String or
+  Vec, `push` of a character, indexing a String, method calls on a call result,
+  compound assignment to a String, owned array elements, `say` of a Vec, and
+  the `move` keyword, which is an undefined name.
+- Owned values are never freed before the process exits, and the subset does
+  not implement the ownership and borrow checks of §9. Allocation failure
+  terminates with status 101 and `train: panic: allocation failed`.
 - Combined input occupies at most 199900 bytes including an EOF slot per
   file. Block and expression parsing share a nesting budget of 64. Runtime
   recursion and local arrays use the native stack. Unsupported constructs

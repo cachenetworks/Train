@@ -1,0 +1,26 @@
+depart {
+    let mut s = String.from("abc");
+    s.push_str("def");
+    say(s);
+    say(s.len());
+    let t = s;
+    s.push_str("!");
+    say(s);
+    say(t);
+    say(s == t);
+    say(t == String.from("abcdef"));
+    say(s != t);
+    let mut e = String.new();
+    say(e.len());
+    e.push_str(e);
+    e.push_str(s);
+    say(e);
+    let msg: String = "len {s.len()} and {t}";
+    say(msg);
+    say("braces {{ok}} and {s}");
+    let mut copy = String.from("x");
+    copy.push_str(copy);
+    say(copy);
+    assert(copy == String.from("xx"));
+    assert(s.len() == 7);
+}

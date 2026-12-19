@@ -16,6 +16,13 @@ The subset now covers `bool` and the integer types `i8` to `i64` and `u8` to
 tests/bootstrap/self. Known limits (bool locals need an annotation; a literal
 left operand takes i64) are in [KNOWN_ISSUES](KNOWN_ISSUES.md).
 
+The subset also covers owned `String` and `Vec<T>` values for scalar `T`,
+including string interpolation into a `String`. Their differential programs
+(`strings`, `vectors`, `owned_calls`, `owned_flow`, `vector_pop`,
+`vector_index`) and negative cases run in verify.py, with an allocation
+failure check. Owned values are not freed before exit, and the ownership
+checks are not implemented; see [KNOWN_ISSUES](KNOWN_ISSUES.md).
+
 The [first stage](bootstrap/main.train) compiles the arithmetic subset
 into bytecode and executes it in Train. Stage 0 still builds the compiler.
 The math fixture produced 14, 6, 4, -3 and 7 on Windows and Debian WSL.

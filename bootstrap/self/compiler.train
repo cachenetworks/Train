@@ -1,7 +1,8 @@
 // Train to C bootstrap. State words:
 // 0..3 token start, exclusive end, kind and line, 4 next symbol, 5 temporary,
 // 6 parse depth, 7 entry flag, 8 runtime import, 9 current scanning line,
-// 11..12 module spelling, 13 first local symbol, 14 source base.
+// 11..12 module spelling, 13 first local symbol, 14 source base,
+// 19 borrow flag consumed by the next expression.
 // Token kinds are ASCII, 0 EOF, 256..259 comparisons, 300..302 name/number/text.
 // The source occupies 100..199999. Symbols start at 200000.
 board rt;
@@ -42,6 +43,12 @@ fn error(code: i64) -> i64 {
     if code == 34 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "missing safety reason [T0013]"); }
     if code == 31 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "loop control outside loop [T0029]"); }
     if code == 35 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "type mismatch [T0021]"); }
+    if code == 36 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "owned value is not scalar [T0021]"); }
+    if code == 37 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unsupported String or Vec operation"); }
+    if code == 38 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "cannot display a Vec [T0021]"); }
+    if code == 39 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "cannot infer the element type of Vec.new() [T0070]"); }
+    if code == 40 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "owned values cannot be array elements"); }
+    if code == 41 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "stored interpolation needs an explicit String type [T0031]"); }
     rt.fail(rt.get(3), rt.get(0) - 100, rt.get(1) - 100, "invalid bootstrap source");
     return code;
 }
@@ -204,6 +211,8 @@ fn define(kind: i64, size: i64) -> i64 {
     if rt.equal(word(), endpos(), "async") == 1 { error(27); }
     if rt.equal(word(), endpos(), "await") == 1 { error(27); }
     if rt.equal(word(), endpos(), "track") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "String") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "Vec") == 1 { error(27); }
     if rt.equal(word(), endpos(), "say") == 1 { error(27); }
     let s = rt.get(4);
     if s >= 399996 { error(6); }
@@ -249,9 +258,58 @@ fn temp() -> i64 {
 
 fn finish() -> i64 { rt.text(";"); return rt.byte(10); }
 
+// Owned values. String has tag 3 and Vec<T> has tag 1100 + the tag of T.
+// A value is a handle into the runtime heap table (rt.h). Reads copy owned
+// values unless the context only borrows them (see expr_borrow).
+fn isheap(ty: i64) -> i64 {
+    if ty == 3 { return 1; }
+    if ty >= 1000 { return 1; }
+    return 0;
+}
+
+fn isvec(ty: i64) -> i64 {
+    if ty >= 1000 { return 1; }
+    return 0;
+}
+
+fn elemof(ty: i64) -> i64 { return ty - 1100; }
+
+// True for a let binding (kind 2 or 3) that holds a String or Vec.
+fn heapsym(s: i64) -> i64 {
+    if s == 0 { return 0; }
+    let kind = rt.get(s + 2);
+    if kind != 2 { if kind != 3 { return 0; } }
+    return isheap(rt.get(200000 + s));
+}
+
+// Interpolation braces occur between the quotes of a literal token.
+fn hasbraces(a: i64, b: i64) -> i64 {
+    let mut i = a + 1;
+    while i < b - 1 {
+        if rt.get(i) == 123 { return 1; }
+        if rt.get(i) == 125 { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Restore the token that began at a and ended at b, on line.
+fn rewind(a: i64, b: i64, line: i64) -> i64 {
+    rt.set(0, a); rt.set(1, b); rt.set(2, 300); rt.set(3, line); rt.set(9, line);
+    return 0;
+}
+
 // Symbol types live at 400000..599999, parameter types at 600000..999999.
 // Temporary type tags occupy the remaining bank. Negative widths are unsigned.
 fn typeword() -> i64 {
+    if rt.equal(word(), endpos(), "Vec") == 1 {
+        next(); need(60);
+        let element = typeword();
+        if element == 2 { error(36); }
+        if isheap(element) == 1 { error(36); }
+        need(62);
+        return 1100 + element;
+    }
     let mut ty = 0;
     if rt.equal(word(), endpos(), "i8") == 1 { ty = 8; }
     if rt.equal(word(), endpos(), "i16") == 1 { ty = 16; }
@@ -263,6 +321,7 @@ fn typeword() -> i64 {
     if rt.equal(word(), endpos(), "u64") == 1 { ty = -64; }
     if rt.equal(word(), endpos(), "bool") == 1 { ty = 1; }
     if rt.equal(word(), endpos(), "str") == 1 { ty = 2; }
+    if rt.equal(word(), endpos(), "String") == 1 { ty = 3; }
     if ty == 0 { if rt.get(18) == 1 { error(33); } error(15); }
     next();
     return ty;
@@ -274,6 +333,13 @@ fn mark(t: i64, ty: i64) -> i64 {
 }
 
 fn tyof(t: i64) -> i64 { return rt.get(1000000 + t); }
+
+// Append a scalar, str or String value to the String held in temporary h.
+fn pushvalue(h: i64, t: i64) -> i64 {
+    if isvec(tyof(t)) == 1 { error(38); }
+    rt.text("str_push_value(t"); rt.num(h); rt.text(","); rt.num(tyof(t)); rt.text(",t"); rt.num(t); rt.text(")");
+    return finish();
+}
 
 fn requiretype(t: i64, ty: i64) -> i64 {
     if ty != 0 { if tyof(t) != ty { error(35); } }
@@ -291,6 +357,7 @@ fn literalvalue(want: i64, negative: i64) -> i64 {
     if ty == 0 { ty = 64; }
     if ty == 1 { ty = 64; }
     if ty == 2 { error(9); }
+    if isheap(ty) == 1 { error(9); }
     if ty < 0 { if negative == 1 { error(28); } }
     let mut bits = ty - 1;
     if ty < 0 { bits = -ty; }
@@ -350,6 +417,7 @@ fn binding(op: i64) -> i64 {
 fn scalar(t: i64) -> i64 {
     if tyof(t) == 1 { error(9); }
     if tyof(t) == 2 { error(9); }
+    if isheap(tyof(t)) == 1 { error(36); }
     return t;
 }
 
@@ -364,15 +432,144 @@ fn leave() -> i64 { return rt.set(6, rt.get(6) - 1); }
 // Emit each operand before its consumer to preserve evaluation order in C.
 fn expr(minimum: i64, want: i64) -> i64 {
     enter();
+    let borrow = rt.get(19);
+    rt.set(19, 0);
     let mut left = 0;
     let mut special = 0;
     if rt.get(2) == 302 { special = 1; }
     if rt.get(2) == 33 { special = 2; }
     if rt.equal(word(), endpos(), "if") == 1 { special = 3; }
     if rt.equal(word(), endpos(), "unsafe") == 1 { special = 4; }
+    if rt.get(2) == 300 {
+        if rt.equal(word(), endpos(), "String") == 1 { special = 5; }
+        if rt.equal(word(), endpos(), "Vec") == 1 { special = 5; }
+        if heapsym(lookup()) == 1 { special = 6; }
+    }
     if special == 1 {
-        left = mark(temp(), 2);
-        rt.text("text_id("); copybytes(word(), endpos()); rt.text(")"); finish(); next();
+        if hasbraces(word(), endpos()) == 0 {
+            left = mark(temp(), 2);
+            rt.text("text_id("); copybytes(word(), endpos()); rt.text(")"); finish(); next();
+        } else {
+            // An interpolated literal is a String built piece by piece.
+            if want != 3 { error(41); }
+            let stop = endpos() - 1;
+            let h = mark(temp(), 3);
+            rt.text("str_new()"); finish();
+            let mut p = word() + 1;
+            while p < stop {
+                let c = rt.get(p);
+                let mut plain = 1;
+                if c == 123 {
+                    if rt.get(p + 1) == 123 { p = p + 1; }
+                    else {
+                        rt.set(1, p + 1); next();
+                        rt.set(19, 1);
+                        pushvalue(h, expr(1, 0));
+                        if rt.get(2) != 125 { error(29); }
+                        p = endpos();
+                        if p > stop { error(29); }
+                        plain = 0;
+                    }
+                } else {
+                    if c == 125 {
+                        if rt.get(p + 1) != 125 { error(29); }
+                        p = p + 1;
+                    }
+                }
+                if plain == 1 {
+                    rt.text("str_push_byte(t"); rt.num(h); rt.text(","); rt.num(c); rt.text(")"); finish();
+                    p = p + 1;
+                }
+            }
+            rt.set(1, stop + 1); next();
+            left = h;
+        }
+    }
+    if special == 5 {
+        let is_string = rt.equal(word(), endpos(), "String");
+        next(); need(46);
+        if rt.equal(word(), endpos(), "new") == 1 {
+            next(); need(40); need(41);
+            if is_string == 1 { left = mark(temp(), 3); rt.text("str_new()"); finish(); }
+            else {
+                if isvec(want) == 0 { error(39); }
+                left = mark(temp(), want); rt.text("vec_new()"); finish();
+            }
+        } else {
+            if rt.equal(word(), endpos(), "from") == 0 { error(37); }
+            next(); need(40);
+            if is_string == 1 {
+                let text = requiretype(expr(1, 2), 2);
+                need(41);
+                left = mark(temp(), 3); rt.text("str_from(text_at(t"); rt.num(text); rt.text("))"); finish();
+            } else {
+                if rt.get(2) == 91 {
+                    // Vec.from([a, b, ...]) pushes each element in order.
+                    next();
+                    let mut element = 0;
+                    if isvec(want) == 1 { element = elemof(want); }
+                    let mut acc = mark(temp(), 1100);
+                    rt.text("vec_new()"); finish();
+                    let mut more = 1;
+                    while more == 1 {
+                        let item = requiretype(expr(1, element), element);
+                        if element == 0 { element = tyof(item); }
+                        if element == 2 { error(36); }
+                        if isheap(element) == 1 { error(36); }
+                        rt.text("vec_push(t"); rt.num(acc); rt.text(",t"); rt.num(item); rt.text(")"); finish();
+                        if rt.get(2) == 44 { next(); } else { more = 0; }
+                    }
+                    need(93); need(41);
+                    left = mark(acc, 1100 + element);
+                } else {
+                    // Vec.from(a) copies a fixed array local.
+                    if rt.get(2) != 300 { error(37); }
+                    let arr = lookup();
+                    if arr == 0 { error(14); }
+                    if rt.get(arr + 2) < 4 { error(37); }
+                    next(); need(41);
+                    left = mark(temp(), 1100 + rt.get(200000 + arr));
+                    rt.text("vec_from(v"); rt.num(arr); rt.text(","); rt.num(rt.get(arr + 3)); rt.text(")"); finish();
+                }
+            }
+        }
+    }
+    if special == 6 {
+        let s = lookup();
+        let ty = rt.get(200000 + s);
+        next();
+        if rt.get(2) == 46 {
+            need(46);
+            if rt.equal(word(), endpos(), "len") == 1 {
+                next(); need(40); need(41);
+                left = mark(temp(), -64);
+                if isvec(ty) == 1 { rt.text("vec_len(v"); } else { rt.text("str_len(v"); }
+                rt.num(s); rt.text(")"); finish();
+            } else {
+                if isvec(ty) == 0 { error(37); }
+                if rt.equal(word(), endpos(), "pop") == 0 { error(37); }
+                next(); need(40); need(41);
+                left = mark(temp(), elemof(ty));
+                rt.text("vec_pop(v"); rt.num(s); rt.text(")"); finish();
+            }
+        } else {
+            if rt.get(2) == 91 {
+                if isvec(ty) == 0 { error(37); }
+                need(91);
+                let index = scalar(expr(1, 0));
+                need(93);
+                left = mark(temp(), elemof(ty));
+                rt.text("vec_get(v"); rt.num(s); rt.text(",t"); rt.num(index); rt.text(")"); finish();
+            } else {
+                left = mark(temp(), ty);
+                if borrow == 1 { rt.text("v"); rt.num(s); }
+                else {
+                    if isvec(ty) == 1 { rt.text("vec_clone(v"); } else { rt.text("str_clone(v"); }
+                    rt.num(s); rt.text(")");
+                }
+                finish();
+            }
+        }
     }
     if special == 2 {
         next();
@@ -428,6 +625,7 @@ fn expr(minimum: i64, want: i64) -> i64 {
                 else {
                     let neg = expr(6, want);
                     if tyof(neg) <= 2 { error(28); }
+                    if isheap(tyof(neg)) == 1 { error(28); }
                     left = mark(temp(), tyof(neg)); rt.text("calc("); rt.num(tyof(neg));
                     rt.text(",260,0,t"); rt.num(neg); rt.text(")"); finish();
                 }
@@ -528,7 +726,9 @@ fn expr(minimum: i64, want: i64) -> i64 {
         let target = typeword();
         if target == 1 { error(28); }
         if target == 2 { error(28); }
+        if isheap(target) == 1 { error(28); }
         if tyof(left) == 2 { error(28); }
+        if isheap(tyof(left)) == 1 { error(28); }
         let casted = mark(temp(), target);
         rt.text("convert("); rt.num(tyof(left)); rt.text(","); rt.num(target);
         rt.text(",t"); rt.num(left); rt.text(")"); finish();
@@ -549,6 +749,17 @@ fn expr(minimum: i64, want: i64) -> i64 {
             rt.text("t"); rt.num(result); rt.text("=t"); rt.num(rhs); finish(); rt.byte(125);
             left = result;
         } else {
+        if isheap(ty) == 1 {
+            // Only String compares, with == and !=, and only with a String.
+            if ty != 3 { error(28); }
+            if op != 256 { if op != 257 { error(28); } }
+            rt.set(19, 1);
+            let other = requiretype(expr(rank + 1, ty), ty);
+            let eq = temp();
+            if op == 257 { rt.text("!"); }
+            rt.text("str_equal(t"); rt.num(left); rt.text(",t"); rt.num(other); rt.text(")"); finish();
+            left = mark(eq, 1);
+        } else {
         if ty == 2 { error(28); }
         if ty == 1 { if op != 256 { if op != 257 { error(28); } } }
         let right = requiretype(expr(rank + 1, ty), ty);
@@ -557,19 +768,27 @@ fn expr(minimum: i64, want: i64) -> i64 {
         left = mark(dest, ty);
         if rank == 3 { mark(left, 1); }
         }
+        }
     }
     leave();
     return left;
 }
 
+// Parse an expression whose owned value is only borrowed by its consumer.
+fn expr_borrow(minimum: i64, want: i64) -> i64 {
+    rt.set(19, 1);
+    return expr(minimum, want);
+}
+
 // Print interpolation expressions using the same parser as ordinary code.
 fn display(t: i64) -> i64 {
+    if isvec(tyof(t)) == 1 { error(38); }
     rt.text("show("); rt.num(tyof(t)); rt.text(",t"); rt.num(t); rt.text(")");
     return finish();
 }
 
 fn output() -> i64 {
-    if rt.get(2) != 302 { return display(expr(1, 0)); }
+    if rt.get(2) != 302 { return display(expr_borrow(1, 0)); }
     let mut p = word() + 1;
     let stop = endpos() - 1;
     while p < stop {
@@ -579,7 +798,7 @@ fn output() -> i64 {
             if rt.get(p + 1) == 123 { p = p + 1; }
             else {
                 rt.set(1, p + 1); next();
-                display(expr(1, 0));
+                display(expr_borrow(1, 0));
                 if rt.get(2) != 125 { error(29); }
                 p = endpos();
                 if p > stop { error(29); }
@@ -644,12 +863,33 @@ fn store(s: i64) -> i64 {
     if kind == 5 { error(20); }
     next();
     let mut idx = 0;
-    if kind == 4 { need(91); idx = scalar(expr(1, 0)); need(93); }
+    let ty = rt.get(200000 + s);
+    let mut indexed = 0;
+    if kind == 4 { need(91); idx = scalar(expr(1, 0)); need(93); indexed = 1; }
+    if isvec(ty) == 1 {
+        if rt.get(2) == 91 { need(91); idx = scalar(expr(1, 0)); need(93); indexed = 1; }
+    }
     let mut op = 0;
     if arithmetic(rt.get(2)) == 1 { op = rt.get(2); next(); }
     need(61);
-    let ty = rt.get(200000 + s);
-    let val = requiretype(expr(1, ty), ty);
+    let mut want = ty;
+    if indexed == 1 { if isvec(ty) == 1 { want = elemof(ty); } }
+    if isheap(want) == 1 { if isvec(want) == 0 { if op > 0 { error(37); } } }
+    let val = requiretype(expr(1, want), want);
+    if indexed == 1 {
+        if isvec(ty) == 1 {
+            rt.text("vec_set(v"); rt.num(s); rt.text(",t"); rt.num(idx); rt.text(",");
+            if op > 0 {
+                if want == 1 { error(28); }
+                rt.text("calc("); rt.num(want); rt.text(","); rt.num(op); rt.text(",vec_get(v"); rt.num(s);
+                rt.text(",t"); rt.num(idx); rt.text("),");
+            }
+            rt.text("t"); rt.num(val);
+            if op > 0 { rt.text(")"); }
+            rt.text(")");
+            return finish();
+        }
+    }
     lvalue(s, idx); rt.text("=");
     if op > 0 {
         if ty == 1 { error(28); }
@@ -666,6 +906,7 @@ fn arrays(s: i64, kind: i64, expected: i64, count: i64) -> i64 {
     need(91);
     let first = requiretype(expr(1, expected), expected);
     let ty = tyof(first);
+    if isheap(ty) == 1 { error(40); }
     let mut size = 1;
     let mut repeat = 0;
     let mut items = [0; 4096];
@@ -699,6 +940,45 @@ fn arrays(s: i64, kind: i64, expected: i64, count: i64) -> i64 {
         rt.byte(125);
     }
     return finish();
+}
+
+// Statement forms: name.push_str(text) and name.push(value) on owned locals.
+// Other owned operations (len, pop, indexing) are expressions and rewind here.
+fn heapstmt() -> i64 {
+    if rt.get(2) != 300 { return 0; }
+    let s = lookup();
+    if heapsym(s) == 0 { return 0; }
+    let a = word();
+    let b = endpos();
+    let line = rt.get(3);
+    next();
+    if rt.get(2) != 46 { return rewind(a, b, line); }
+    next();
+    let ty = rt.get(200000 + s);
+    if rt.equal(word(), endpos(), "push_str") == 1 {
+        if isvec(ty) == 1 { error(37); }
+        if rt.get(s + 2) != 3 { error(20); }
+        next(); need(40);
+        let arg = expr_borrow(1, 3);
+        let at = tyof(arg);
+        if at != 2 { if at != 3 { error(35); } }
+        need(41);
+        if at == 2 { rt.text("str_push_text(v"); rt.num(s); rt.text(",text_at(t"); rt.num(arg); rt.text("))"); }
+        else { rt.text("str_push_handle(v"); rt.num(s); rt.text(",t"); rt.num(arg); rt.text(")"); }
+        finish();
+        return 1;
+    }
+    if rt.equal(word(), endpos(), "push") == 1 {
+        if isvec(ty) == 0 { error(37); }
+        if rt.get(s + 2) != 3 { error(20); }
+        next(); need(40);
+        let element = elemof(ty);
+        let value = requiretype(expr(1, element), element);
+        need(41);
+        rt.text("vec_push(v"); rt.num(s); rt.text(",t"); rt.num(value); rt.text(")"); finish();
+        return 1;
+    }
+    return rewind(a, b, line);
 }
 
 fn block(tail: i64) -> i64 {
@@ -828,7 +1108,7 @@ fn block(tail: i64) -> i64 {
                 if action == 0 {
                     let sym = assignment();
                     if sym > 0 { store(sym); }
-                    else {
+                    else { if heapstmt() == 0 {
                         let mut expected = 0;
                         if tail == 1 { expected = rt.get(15); }
                         if tail > 1 { expected = rt.get(200000 + tail); }
@@ -843,7 +1123,7 @@ fn block(tail: i64) -> i64 {
                             }
                             rt.num(val); finish(); returned = 1; semi = 0;
                         }
-                    }
+                    } }
                 }
             }
             if semi == 1 { need(59); }

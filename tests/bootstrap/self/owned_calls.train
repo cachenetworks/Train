@@ -1,0 +1,33 @@
+fn describe(s: String) -> String {
+    return "<{s}>";
+}
+
+fn sum(v: Vec<i64>) -> i64 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < v.len() as i64 {
+        total = total + v[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn make(n: i64) -> Vec<i64> {
+    let mut v: Vec<i64> = Vec.new();
+    let mut i = 0;
+    while i < n {
+        v.push(i * i);
+        i = i + 1;
+    }
+    return v;
+}
+
+depart {
+    let s = String.from("in");
+    say(describe(s));
+    say(describe(s));
+    let v = make(4);
+    say(sum(v));
+    say(sum(make(3)));
+    say(v.len());
+}

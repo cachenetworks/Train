@@ -149,7 +149,8 @@ Scope: [native bootstrap subset](bootstrap/README.md).
 
 - [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.
   - [x] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
-  - [ ] *Proposed* Owned strings and growable arrays (requires the collections runtime)
+  - [x] *Proposed* Owned strings and growable arrays in the self-hosted subset: `String` and `Vec<scalar>` with construction, `len`, `push_str`, `push`, `pop`, indexing, element assignment, `==` on strings, `say` and interpolation, checked against trainc by differential tests
+  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, iteration, owned elements, character `push`, freeing, and move and ownership checks in the self-hosted subset
   - [ ] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
   - [ ] *Proposed* Generics, traits and closures
