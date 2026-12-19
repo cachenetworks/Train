@@ -1,0 +1,11 @@
+# glibc reuses cached thread stacks and clears the TLS descriptor table
+# with memset inside pthread_create. Helgrind cannot see glibc's internal
+# synchronisation for the stack cache and reports it as a race; DRD does
+# not. No Train or runtime frames are involved.
+{
+   glibc-pthread-create-cached-stack
+   Helgrind:Race
+   ...
+   fun:get_cached_stack
+   fun:allocate_stack
+}

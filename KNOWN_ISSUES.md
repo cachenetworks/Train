@@ -28,8 +28,8 @@
   No futures, cancellation or heap/reference payloads. A blocking group
   argument can prevent all sibling workers from starting. TIR independently checks
   that each handle is joined exactly once with the worker's signature. The C runtime has targeted
-  ThreadSanitizer coverage and a static independent review; generated machine
-  code is not race-instrumented. See the memory-safety audit.
+  ThreadSanitizer coverage and a static independent review; generated code is
+  checked with Helgrind and DRD on two fixtures, not exhaustively. See the memory-safety audit.
 - **C FFI is unsafe and scalar-only.** The actual signature and behavior
   must match the declaration. No raw pointers, aggregates, callbacks,
   variadics, exports or general library discovery. Explicit object and archive

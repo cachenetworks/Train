@@ -70,7 +70,14 @@ LeakSanitizer or UndefinedBehaviorSanitizer diagnostic was observed.
   parent/worker allocation isolation and exit cleanup. Six compiled Train
   fixtures (ownership, lifetimes, collections, advanced, tasks, foreign)
   matched expected outputs in both debug and release modes.
-- The C runtime is instrumented; generated machine-code accesses are not.
+- The C runtime is instrumented with ThreadSanitizer. Generated machine code
+  is covered by Valgrind's Helgrind and DRD, which instrument whole binaries
+  at run time: `scripts/race_check.sh` runs the `tasks` and `tasks_wide`
+  fixtures (nested groups, workers in loops, mixed scalar signatures) under
+  both tools after a positive control that each tool must flag. Both were
+  clean under Debian WSL across five repeated rounds and run in CI. One
+  Helgrind report inside glibc's cached-stack reuse in `pthread_create` (no
+  Train frames; DRD silent) is suppressed in `scripts/valgrind-glibc.supp`.
   `python scripts/check_concurrency.py --disable-aslr` passed with GCC
   ThreadSanitizer under Debian WSL, including 20 additional rounds with nested
   producers, multiple consumers and exactly-once message delivery. Default
@@ -82,6 +89,6 @@ LeakSanitizer or UndefinedBehaviorSanitizer diagnostic was observed.
   `_Exit` throughout; generated messages are written in one operation.
   A simultaneous-worker panic regression exercises both native workers.
 - Blocking signals can deadlock, including before a group starts, and queues
-  have no capacity limit. TIR lacks independent exactly-once task-handle
-  validation. Generated-code race instrumentation, general future semantics,
+  have no capacity limit. TIR independently validates exactly-once task-handle
+  joins against worker signatures. General future semantics,
   foreign pointer contracts and formal verification remain outstanding.

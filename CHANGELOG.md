@@ -7,6 +7,8 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- `scripts/race_check.sh`: runs concurrency fixtures under Valgrind Helgrind
+  and DRD (generated code included) after a positive control; runs in CI.
 - Depot: `train publish` copies a checked package into a directory registry
   (`$TRAIN_DEPOT`, default `~/.train/depot`); `name: "^1.2"` dependencies resolve
   to the newest matching version, locked versions are kept, and checksums are

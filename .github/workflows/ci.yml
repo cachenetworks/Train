@@ -52,3 +52,12 @@ jobs:
         working-directory: .
       - run: npm ci
       - run: npm test
+
+  races:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: cargo build --locked --release -p locomotive
+      - run: sh scripts/race_check.sh target/release/trainc

@@ -101,7 +101,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] General futures, cancellation and expanded worker signatures
 - [ ] Broader C interoperability and library configuration
   - [x] Narrow integer ABI and explicit native object/archive configuration
-- [ ] Race-detector coverage and independent concurrency review
+- [x] Race-detector coverage and independent concurrency review
   - [x] Targeted C runtime ThreadSanitizer coverage and independent static review
   - [x] Independently validate task handle joins in TIR and broaden generated-code coverage
 
