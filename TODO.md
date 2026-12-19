@@ -132,5 +132,5 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Compile-time and runtime performance work
 - [x] Platform validation ([docs/PLATFORMS.md](docs/PLATFORMS.md): Windows and Linux; macOS not yet supported)
 - [x] Installers (`scripts/install.sh`, `scripts/install.ps1`, `scripts/package.py` release archives)
-- [ ] Published documentation and tutorials
+- [x] Published documentation and tutorials (https://trainlang.xyz/learn.html and /docs/, rendered from this repository)
 - [ ] Stable release
