@@ -381,7 +381,7 @@ impl FnGen<'_, '_> {
                     let v = self.tir_operand(b, body, a, w)?;
                     // A `str` points at `[len: u64][bytes][0]`; C gets the bytes.
                     if foreign && w == Ty::Str {
-                        vals.push(b.ins().iadd_imm(v[0], 8));
+                        vals.push(b.ins().iadd_imm_s(v[0], 8));
                     } else {
                         vals.extend(v);
                     }
@@ -389,7 +389,7 @@ impl FnGen<'_, '_> {
                 let mut results = self.native_call(b, func, &vals, sig.ret)?;
                 if foreign && sig.ret == Ty::Bool {
                     // C `_Bool` is 0 or 1 in the low byte; normalise defensively.
-                    results[0] = b.ins().icmp_imm(IntCC::NotEqual, results[0], 0);
+                    results[0] = b.ins().icmp_imm_s(IntCC::NotEqual, results[0], 0);
                 }
                 if let (Some(w), Some((Receiver::RefMut, _))) = (writeback, sig.receiver) {
                     let n = self.leaves(sig.ret).len();
