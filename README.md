@@ -34,13 +34,16 @@ depart {
 
 Requirements: a Rust toolchain (1.97 or newer; required by Cranelift), plus a system linker. On
 Windows that is Visual Studio Build Tools with "Desktop development with C++".
-On Linux and macOS, `cc` must be on `PATH`.
+On Linux, `cc` must be on `PATH`. macOS is not supported yet
+([docs/PLATFORMS.md](docs/PLATFORMS.md)). The installers build from source and
+register the result with Junction; `python scripts/package.py` makes a release
+archive with a SHA-256 file.
 
 ```bash
 git clone https://github.com/cachenetworks/Train
 cd Train
-cargo install --path crates/train-cli      # installs `train`
-cargo install --path crates/locomotive     # installs `trainc` (optional)
+scripts/install.sh --modify-path           # Linux: train, trainc, signal, junction in ~/.train/bin
+# Windows (PowerShell): powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -ModifyPath
 
 train new hello-world
 cd hello-world

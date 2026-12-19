@@ -13,6 +13,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Installers: `scripts/install.sh` (Linux) and `scripts/install.ps1` (Windows)
+  build from source, install through Junction and add launchers to
+  `~/.train/bin`; `scripts/package.py` builds release archives with SHA-256.
 - `#![forbid(unsafe_code)]` in every crate.
 - Compatibility suite: every `train` example in the specification, README,
   Railway, Freight and RFC 0003 documents is compiled and run by `cargo test`.
