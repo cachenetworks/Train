@@ -7,6 +7,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Signal language server (`signal` binary, LSP over stdio): live diagnostics
+  for unsaved buffers, hover types, go to definition for functions, methods
+  and locals, document symbols and Rail formatting.
 - Speedometer (`train speedtest`): times the frontend and the release build,
   then runs the program `--runs` times (default 10) and reports min, median,
   mean and max wall-clock time; JSON with `--message-format json`.

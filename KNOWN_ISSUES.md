@@ -85,3 +85,7 @@
 - **Speedometer measures whole runs, not functions.** It reports wall-clock
   time for compile stages and complete program runs, including process
   start-up. It does not sample stacks or attribute time to functions.
+- **Signal re-checks the whole program on every change** and has no completion,
+  rename, references or workspace symbols. It does not load Freight
+  dependencies, so `board` of a package reports T0032 in the editor. Go to
+  definition covers functions, methods and `let` locals, not types or fields.

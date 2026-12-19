@@ -1,0 +1,15 @@
+[package]
+name = "train-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "signal"
+path = "src/main.rs"
+
+[dependencies]
+locomotive.workspace = true
+train-diagnostics.workspace = true
+train-fmt.workspace = true
+serde_json.workspace = true

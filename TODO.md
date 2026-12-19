@@ -114,7 +114,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Inspector linter
 - [x] `train repair`
 - [x] Ticket: named test functions, filtering, timeouts
-- [ ] Signal language server
+- [x] Signal language server (`signal`: diagnostics, hover, definition, symbols, formatting)
 - [ ] VS Code extension
 - [ ] Conductor debugger
 - [x] Speedometer profiler (stage timings and repeated release runs; no sampling yet)

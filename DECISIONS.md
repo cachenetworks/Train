@@ -259,3 +259,12 @@ items and statements plus the new input, compiles it with the normal
 pipeline, runs it, and shows only the output after a marker line. This keeps
 one semantics and one set of safety checks. The cost is latency and repeated
 side effects. A rejected input is never kept.
+
+## D-031: Signal reuses the compiler frontend synchronously (2026-12-19)
+
+The language server checks the project entry on every open, change and save,
+with editor buffers overlaid on the file system through `check_program`'s
+read hook. Hover and definition queries live in `locomotive::ide` and run on
+the server's single thread, because type names render through the checker's
+thread-local tables. No incremental computation yet; whole-program checks
+are fast enough for current project sizes.

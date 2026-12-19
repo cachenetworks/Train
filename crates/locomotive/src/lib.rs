@@ -11,6 +11,8 @@ use train_diagnostics::{render, render_json, Diagnostic, RenderOptions, Severity
 pub use train_lint::{Fix, Lint};
 pub use train_types::ENTRY_MODULE;
 
+pub mod ide;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack size for the compiler thread. The parser bounds nesting depth, but

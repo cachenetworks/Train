@@ -647,6 +647,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "train-lsp"
+version = "0.1.12"
+dependencies = [
+ "locomotive",
+ "serde_json",
+ "train-diagnostics",
+ "train-fmt",
+]
+
+[[package]]
 name = "train-parser"
 version = "0.1.12"
 dependencies = [
