@@ -70,3 +70,7 @@
   and `Vec<i64>` helpers. Generic collection helpers, string search,
   character iteration, files, time and environment access are missing because
   the language lacks the traits and runtime support they need.
+- **Freight supports local path dependencies only.** Registry dependencies
+  (`name: "1.0"`) are rejected until the Depot registry exists. Dependencies
+  cannot declare native inputs. One version of each package name per build.
+  Lockfile checksums use FNV-1a and detect edits, not deliberate tampering.

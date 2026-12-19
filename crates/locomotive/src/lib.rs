@@ -175,6 +175,26 @@ pub fn check_program(
     extra_dirs: &[PathBuf],
     read: &mut dyn FnMut(&Path) -> Option<String>,
 ) -> Checked {
+    check_program_with(entry, text, extra_dirs, &[], read)
+}
+
+/// A dependency package: `board name;` loads `src/lib.carriage` and
+/// `board name.a.b;` loads `src/a/b.carriage` under its source directory.
+#[derive(Clone, Debug)]
+pub struct Package {
+    /// Module prefix (the package name with `-` replaced by `_`).
+    pub name: String,
+    pub src: PathBuf,
+}
+
+/// [`check_program`] with dependency packages available to `board`.
+pub fn check_program_with(
+    entry: &Path,
+    text: String,
+    extra_dirs: &[PathBuf],
+    packages: &[Package],
+    read: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Checked {
     use train_ast::{Item, Module};
     use train_diagnostics::Span;
 
@@ -295,6 +315,22 @@ pub fn check_program(
             // `engine.boiler` lives in `engine/boiler.carriage`, looked up next to the
             // boarding file, then next to the entry file, then in `extra_dirs`.
             let file_name = format!("{}.carriage", target.replace('.', "/"));
+            let (head, rest) = target.split_once('.').map_or((target.as_str(), None), |(h, r)| (h, Some(r)));
+            if let Some(pkg) = packages.iter().find(|p| p.name == head) {
+                let file = match rest {
+                    None => pkg.src.join("lib.carriage"),
+                    Some(r) => pkg.src.join(format!("{}.carriage", r.replace('.', "/"))),
+                };
+                if file.is_file() {
+                    pending.push((target.clone(), file, Some(*span)));
+                } else {
+                    diagnostics.push(
+                        Diagnostic::error("T0032", format!("package `{head}` has no carriage `{target}`"), *span)
+                            .note(format!("looked for `{}`", file.display())),
+                    );
+                }
+                continue;
+            }
             if target.starts_with("railway.") {
                 if RAILWAY.iter().any(|(n, _)| n == target) {
                     pending.push((target.clone(), PathBuf::from(format!("{RAILWAY_PREFIX}{file_name}")), Some(*span)));

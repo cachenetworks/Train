@@ -7,6 +7,11 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Freight: local path dependencies (`geo { path: "../geo", version: "^1.2" }`)
+  resolved transitively with cycle, name and version checks. Packages are
+  boarded as `board geo;` (`src/lib.carriage`) and `board geo.shapes;`.
+  `freight.lock` records versions, paths and checksums; `--locked` fails if it
+  would change.
 - Railway standard library, embedded in the compiler and written in Train:
   `board railway.math;`, `railway.text` and `railway.vec`. See docs/RAILWAY.md.
 - Rail (`train fmt`): token-based formatter for `src/` and `tests/` that keeps

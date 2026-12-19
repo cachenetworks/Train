@@ -8,7 +8,8 @@ language. Configuration formats use small, restricted declarative grammars.
 |---|---|---|
 | `.train` | Application entry point (`src/main.train`) | **Implemented.** Compiled by `train`/`trainc` |
 | `.ticket` | Tests. Each free `fn test_*()` (no parameters, no result) runs as its own program; a ticket without one runs its `depart` block. A test passes if it exits with status 0 within the time limit | **Implemented.** Discovered recursively under `tests/` by `train test` |
-| `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, dependencies). Declaring a dependency is an error until Freight ships |
+| `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, native inputs, local path dependencies; see [FREIGHT.md](FREIGHT.md)) |
+| `freight.lock` | Resolved dependency versions, paths and checksums | **Implemented.** Written by `train` when dependencies change; `--locked` fails instead |
 | `.carriage` | Modules | **Implemented.** Declared with `carriage NAME;` and imported with `board NAME;` |
 | `.engine` | Core logic modules | Proposed. Same grammar as `.carriage` |
 | `.coupling` | Interfaces and contracts | Proposed (needs traits) |

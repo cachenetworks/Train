@@ -6,6 +6,9 @@
 //! manifest  := "freight" "{" entry* "}"
 //! entry     := IDENT ":" STRING ","?  |  IDENT "{" entry* "}"
 //! ```
+//!
+//! Dependencies are written `name: "version"` (registry; not available until
+//! Depot exists) or `name { path: "dir", version: "req" }` (local package).
 
 use std::collections::BTreeMap;
 
@@ -15,8 +18,17 @@ pub struct Manifest {
     pub version: String,
     pub edition: Option<String>,
     pub license: Option<String>,
-    pub dependencies: BTreeMap<String, String>,
+    pub dependencies: BTreeMap<String, Dependency>,
     pub native: BTreeMap<String, String>,
+}
+
+/// One `dependencies` entry.
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct Dependency {
+    /// Local package directory, relative to the declaring manifest.
+    pub path: Option<String>,
+    /// Version requirement: `1.2.3` (exact) or `^1.2` (compatible).
+    pub version: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -153,7 +165,20 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
             "license" => m.license = Some(v),
             _ => match k.strip_prefix("dependencies.") {
                 Some(dep) => {
-                    m.dependencies.insert(dep.to_string(), v);
+                    let (name, field) = match dep.split_once('.') {
+                        None => (dep, "version"),
+                        Some((name, field @ ("path" | "version"))) => (name, field),
+                        Some(_) => return Err(format!("unknown dependency key `{k}`: use `path` or `version`")),
+                    };
+                    if !valid_name(name) {
+                        return Err(format!("invalid dependency name `{name}`"));
+                    }
+                    let d = m.dependencies.entry(name.to_string()).or_default();
+                    if field == "path" {
+                        d.path = Some(v);
+                    } else {
+                        d.version = Some(v);
+                    }
                 }
                 None if k.starts_with("native.") => {
                     let alias = &k[7..];
@@ -169,13 +194,17 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
     if m.name.is_empty() {
         return Err("the manifest is missing `name`".into());
     }
-    if !m.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if !valid_name(&m.name) {
         return Err(format!("invalid package name `{}`: use letters, digits, `-` and `_`", m.name));
     }
     if m.version.is_empty() {
         return Err("the manifest is missing `version`".into());
     }
     Ok(m)
+}
+
+fn valid_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn template(name: &str) -> String {
@@ -195,6 +224,17 @@ mod tests {
         assert_eq!(m.name, "my-application");
         assert_eq!(m.license.as_deref(), Some("MIT"));
         assert_eq!(m.dependencies.len(), 2);
+    }
+
+    #[test]
+    fn parses_path_dependencies() {
+        let m = parse(
+            "freight { name: \"a\", version: \"1\", dependencies { geo { path: \"../geo\", version: \"^1.2\" } } }",
+        )
+        .unwrap();
+        let geo = &m.dependencies["geo"];
+        assert_eq!((geo.path.as_deref(), geo.version.as_deref()), (Some("../geo"), Some("^1.2")));
+        assert!(parse("freight { name: \"a\", version: \"1\", dependencies { geo { git: \"x\" } } }").is_err());
     }
 
     #[test]

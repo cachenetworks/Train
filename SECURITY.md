@@ -21,4 +21,6 @@ not "unhackable" and makes no claim of freedom from all undefined behaviour. The
 compiler bounds input size (64 MiB) and nesting depth (128), and its frontend
 recovers from errors without panicking. Fuzzing is planned but not yet in place.
 
-`train` never runs package scripts. Package dependencies are not supported yet.
+`train` never runs package scripts. Dependencies are local directories only;
+their code is compiled into your program with the same checks as your own.
+`freight.lock` checksums (FNV-1a) detect accidental edits, not tampering.

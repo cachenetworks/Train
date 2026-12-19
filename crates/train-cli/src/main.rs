@@ -1,5 +1,6 @@
 //! `train`: the Train command-line interface.
 
+mod freight;
 mod manifest;
 
 use std::io::IsTerminal;
@@ -55,6 +56,7 @@ OPTIONS:
     --strict                   Treat warnings as errors (inspect, lint)
     --dry-run                  Show what `repair` would change without writing
     --check                    Report unformatted files without changing them (fmt)
+    --locked                   Fail if freight.lock would change
     --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
@@ -147,6 +149,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--quiet" | "-q" => o.quiet = true,
             "--strict" => o.strict = true,
             "--dry-run" => o.dry_run = true,
+            "--locked" => LOCKED.store(true, std::sync::atomic::Ordering::Relaxed),
             "--check" => o.check = true,
             "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
@@ -269,13 +272,23 @@ fn cmd_init() -> ExitCode {
 struct Project {
     root: PathBuf,
     manifest: manifest::Manifest,
+    packages: Vec<locomotive::Package>,
 }
 
 impl Project {
     fn native_inputs(&self) -> Vec<PathBuf> {
         self.manifest.native.values().map(|path| self.root.join(path)).collect()
     }
+
+    /// Check `path` (whose text is `text`) with the project's `src/` and
+    /// dependency packages available to `board`.
+    fn check(&self, path: &Path, text: String, read: &mut dyn FnMut(&Path) -> Option<String>) -> Checked {
+        locomotive::check_program_with(path, text, &[self.root.join("src")], &self.packages, read)
+    }
 }
+
+/// Set by `--locked`: fail instead of updating `freight.lock`.
+static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn find_project() -> Result<Project, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -288,12 +301,22 @@ fn find_project() -> Result<Project, String> {
         .to_path_buf();
     let text = std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("cannot read {MANIFEST}: {e}"))?;
     let manifest = manifest::parse(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if let Some(dep) = manifest.dependencies.keys().next() {
-        return Err(format!(
-            "{MANIFEST}: dependency `{dep}` cannot be loaded: dependencies are not supported yet (Freight arrives in v0.5.0)"
-        ));
+    let resolved = freight::resolve(&root, &manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    let lock_path = root.join(freight::LOCKFILE);
+    let lock = freight::lockfile(&root, &resolved);
+    let current = std::fs::read_to_string(&lock_path).ok().map(|t| t.replace("\r\n", "\n"));
+    // A project without dependencies needs no lockfile, but keeps one it has.
+    if current.as_deref() != Some(lock.as_str()) && (current.is_some() || !resolved.is_empty()) {
+        if LOCKED.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(format!("{} is out of date and --locked was given", freight::LOCKFILE));
+        }
+        std::fs::write(&lock_path, &lock).map_err(|e| format!("cannot write {}: {e}", freight::LOCKFILE))?;
     }
-    Ok(Project { root, manifest })
+    let packages = resolved
+        .iter()
+        .map(|r| locomotive::Package { name: r.name.replace('-', "_"), src: r.root.join("src") })
+        .collect();
+    Ok(Project { root, manifest, packages })
 }
 
 /// Progress output in the railway theme (or plain in professional mode).
@@ -336,10 +359,11 @@ impl Progress<'_> {
 
 fn check_entry(o: &Opts, p: &Project, progress: &Progress, path: &Path) -> Result<Checked, ExitCode> {
     progress.stage("Starting locomotive", "Reading sources");
-    let checked = match locomotive::check_file_with(path, &[p.root.join("src")]) {
-        Ok(c) => c,
-        Err(e) => return Err(tool_error(e)),
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Err(tool_error(format!("cannot read `{}`: {e}", path.display()))),
     };
+    let checked = p.check(path, text, &mut |f| std::fs::read_to_string(f).ok());
     let rendered = checked.render(o.report);
     let rendered = rendered.replace(&p.root.to_string_lossy().replace('\\', "/"), ".");
     eprint!("{rendered}");
@@ -540,7 +564,6 @@ fn cmd_test(o: &Opts) -> ExitCode {
     let work = p.root.join(BUILD_DIR).join(prof).join("tickets");
     let quiet = Opts { quiet: true, ..clone_opts(o) };
     let progress = Progress { o: &quiet };
-    let src = [p.root.join("src")];
     let (mut passed, mut failed) = (0, 0);
 
     // A ticket with named tests runs each in its own executable; otherwise
@@ -579,8 +602,7 @@ fn cmd_test(o: &Opts) -> ExitCode {
                 Some(n) => {
                     let (text, depart) = &texts[&c.ticket];
                     let entry = named_entry(text, *depart, n);
-                    let checked =
-                        locomotive::check_program(&c.ticket, entry, &src, &mut |f| std::fs::read_to_string(f).ok());
+                    let checked = p.check(&c.ticket, entry, &mut |f| std::fs::read_to_string(f).ok());
                     if checked.error_count() > 0 {
                         eprint!("{}", checked.render(o.report));
                         return Err("did not compile".into());
@@ -752,9 +774,8 @@ fn cmd_repair(o: &Opts) -> ExitCode {
         Some(t) => t.clone(),
         None => std::fs::read_to_string(&entry).unwrap_or_default(),
     };
-    let recheck = locomotive::check_program(&entry, entry_text, &[p.root.join("src")], &mut |f| {
-        edited.get(f).cloned().or_else(|| std::fs::read_to_string(f).ok())
-    });
+    let recheck =
+        p.check(&entry, entry_text, &mut |f| edited.get(f).cloned().or_else(|| std::fs::read_to_string(f).ok()));
     if recheck.error_count() > 0 {
         eprint!("{}", recheck.render(o.report));
         eprintln!("train repair: the repairs would break the build, so nothing was changed. Please report this.");

@@ -234,3 +234,20 @@ compiler binary always carries the matching library and no install paths
 are involved. `board railway.<name>;` resolves only to embedded modules;
 project files cannot shadow them, and an unknown name is T0032. Diagnostics
 show the virtual path `<railway>/<name>.carriage`.
+
+## D-029: Freight path dependencies and lockfile (2026-12-19)
+
+Until Depot exists, dependencies are local directories:
+`name { path: "...", version: "req" }`. A requirement is exact (`1.2.3`) or
+caret (`^1.2`). Resolution is depth-first in name order. It rejects cycles,
+a key that differs from the target's package name, unmet requirements, and
+one name reached at two directories. Each build has one version of each
+package.
+
+A package's modules are boarded under its name, with `-` read as `_`:
+`board geo;` loads `src/lib.carriage` and `board geo.a;` loads
+`src/a.carriage`. A package prefix takes precedence over local lookup.
+
+`freight.lock` is generated, sorted text listing each package's version,
+root-relative path and an FNV-1a checksum of its manifest and sources. It is
+rewritten whenever it differs, and `--locked` turns that into an error for CI.
