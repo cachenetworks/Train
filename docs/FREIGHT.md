@@ -18,8 +18,11 @@ either an exact version (`1.2.3`) or a caret requirement (`^1.2` accepts
 `>= 1.2.0, < 2.0.0`; `^0.2.1` accepts `>= 0.2.1, < 0.3.0`). The directory's
 manifest must declare the same `name`.
 
-Registry dependencies (`geo: "1.2"`) are rejected until the Depot registry
-exists.
+Registry dependencies (`geo: "^1.2"`) resolve against the Depot: a
+directory (`$TRAIN_DEPOT`, else `$TRAIN_HOME/depot`, else `~/.train/depot`)
+holding packages published with `train publish` at `<name>/<version>/`.
+The newest matching version is chosen unless `freight.lock` already pins one
+that still matches. Published versions are immutable and checksum-verified.
 
 ## Using a package
 

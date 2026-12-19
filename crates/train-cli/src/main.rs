@@ -43,6 +43,7 @@ COMMANDS:
     doc                  Manual: write HTML documentation to build/doc/
     speedtest            Speedometer: time compile stages and release runs
     debug [ARGS...]      Conductor: build with debug info and start a debugger
+    publish              Depot: publish this package to the registry ($TRAIN_DEPOT)
     clean                Remove build output
     version              Print version information
     help                 Print this message
@@ -123,6 +124,7 @@ fn run() -> ExitCode {
         "doc" => cmd_doc(&opts),
         "speedtest" => cmd_speedtest(&opts),
         "debug" => cmd_debug(&opts),
+        "publish" => cmd_publish(&opts),
         other => {
             eprintln!("train: unknown command `{other}`\nRun `train help` for usage.");
             ExitCode::from(exit::USAGE)
@@ -315,10 +317,11 @@ fn find_project() -> Result<Project, String> {
         .to_path_buf();
     let text = std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("cannot read {MANIFEST}: {e}"))?;
     let manifest = manifest::parse(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let resolved = freight::resolve(&root, &manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
     let lock_path = root.join(freight::LOCKFILE);
-    let lock = freight::lockfile(&root, &resolved);
     let current = std::fs::read_to_string(&lock_path).ok().map(|t| t.replace("\r\n", "\n"));
+    let locked = freight::locked_versions(current.as_deref().unwrap_or(""));
+    let resolved = freight::resolve(&root, &manifest, &locked).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    let lock = freight::lockfile(&root, &resolved);
     // A project without dependencies needs no lockfile, but keeps one it has.
     if current.as_deref() != Some(lock.as_str()) && (current.is_some() || !resolved.is_empty()) {
         if LOCKED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1041,6 +1044,47 @@ fn cmd_debug(o: &Opts) -> ExitCode {
     match Command::new(&program).args(&args).status() {
         Ok(s) => ExitCode::from(s.code().unwrap_or(1).clamp(0, 255) as u8),
         Err(e) => tool_error(format!("could not start `{}`: {e}", program.display())),
+    }
+}
+
+/// Depot: check the package, then copy it into the registry.
+fn cmd_publish(o: &Opts) -> ExitCode {
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    // A library is checked by boarding it from a throwaway entry point.
+    let lib = p.root.join("src/lib.carriage");
+    let module = p.manifest.name.replace('-', "_");
+    let mut entries = Vec::new();
+    if lib.is_file() {
+        entries.push((p.root.join("src/publish-check.train"), format!("board {module};\ndepart {{}}\n")));
+    }
+    if p.root.join(ENTRY).is_file() {
+        entries.push((p.root.join(ENTRY), String::new()));
+    }
+    if entries.is_empty() {
+        return tool_error("nothing to publish: add src/lib.carriage (a library) or src/main.train");
+    }
+    let mut packages = p.packages.clone();
+    packages.push(locomotive::Package { name: module, src: p.root.join("src") });
+    for (path, text) in entries {
+        let text = if text.is_empty() { std::fs::read_to_string(&path).unwrap_or_default() } else { text };
+        let checked = locomotive::check_program_with(&path, text, &[p.root.join("src")], &packages, &mut |f| {
+            std::fs::read_to_string(f).ok()
+        });
+        if checked.error_count() > 0 {
+            eprint!("{}", checked.render(o.report));
+            eprintln!("train publish: fix the errors above first; nothing was published.");
+            return ExitCode::from(exit::COMPILE_FAILED);
+        }
+    }
+    match freight::publish(&p.root, &p.manifest) {
+        Ok(dir) => {
+            eprintln!("Published {} {} to {}", p.manifest.name, p.manifest.version, dir.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train publish: {e}")),
     }
 }
 

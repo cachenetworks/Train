@@ -120,7 +120,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Speedometer profiler (stage timings and repeated release runs; no sampling yet)
 - [x] Manual documentation generator
 - [x] Junction toolchain manager (local installs, default, per-directory pins; no downloads)
-- [ ] Depot registry
+- [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
 - [ ] Trainyard playground
 - [x] Platform REPL
 

@@ -1,8 +1,9 @@
-//! Freight: dependency resolution and `freight.lock`.
+//! Freight: dependency resolution, `freight.lock` and the Depot registry.
 //!
-//! Only local path dependencies exist until the Depot registry does. The
-//! dependency graph must be acyclic, and each package name must resolve to a
-//! single directory.
+//! A dependency is a local directory (`path`) or a version requirement
+//! resolved against a Depot: a directory registry holding immutable published
+//! packages at `<depot>/<name>/<version>/`. The dependency graph must be
+//! acyclic, and each package name must resolve to a single directory.
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -17,6 +18,53 @@ pub struct Resolved {
     /// Canonical package directory.
     pub root: PathBuf,
     pub checksum: String,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    Path,
+    Depot,
+}
+
+/// File in a published package holding the checksum recorded at publish time.
+const CHECKSUM_FILE: &str = ".checksum";
+
+/// The Depot directory: `$TRAIN_DEPOT`, else `$TRAIN_HOME/depot`, else
+/// `~/.train/depot`.
+pub fn depot() -> Result<PathBuf, String> {
+    if let Some(d) = std::env::var_os("TRAIN_DEPOT") {
+        return Ok(PathBuf::from(d));
+    }
+    if let Some(h) = std::env::var_os("TRAIN_HOME") {
+        return Ok(PathBuf::from(h).join("depot"));
+    }
+    let user = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .ok_or("cannot find the home directory; set TRAIN_DEPOT")?;
+    Ok(PathBuf::from(user).join(".train").join("depot"))
+}
+
+/// Versions of Depot packages recorded in an existing lockfile.
+pub fn locked_versions(lock: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let (mut name, mut version, mut source) = (None, None, None);
+    let field = |line: &str, key: &str| {
+        line.strip_prefix(key).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string())
+    };
+    for line in lock.lines().chain(["[[package]]"]) {
+        if line.trim() == "[[package]]" {
+            if let (Some(n), Some(v), Some("depot")) = (name.take(), version.take(), source.take().as_deref()) {
+                out.insert(n, v);
+            }
+        } else if let Some(v) = field(line, "name") {
+            name = Some(v);
+        } else if let Some(v) = field(line, "version") {
+            version = Some(v);
+        } else if let Some(v) = field(line, "source") {
+            source = Some(v);
+        }
+    }
+    out
 }
 
 /// `major.minor.patch`; missing parts are 0.
@@ -48,33 +96,70 @@ pub fn satisfies(version: &str, req: &str) -> Result<bool, String> {
 }
 
 /// Resolve every dependency of the project at `root`, in name order.
-pub fn resolve(root: &Path, m: &Manifest) -> Result<Vec<Resolved>, String> {
+/// `locked` holds Depot versions from the existing lockfile, which are kept
+/// while they still satisfy the requirements.
+pub fn resolve(root: &Path, m: &Manifest, locked: &BTreeMap<String, String>) -> Result<Vec<Resolved>, String> {
     let root = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
     let mut done: BTreeMap<String, Resolved> = BTreeMap::new();
     let mut chain = vec![m.name.clone()];
-    visit(&root, m, &mut chain, &mut done)?;
+    visit(&root, m, locked, &mut chain, &mut done)?;
     Ok(done.into_values().collect())
+}
+
+/// The published version of `name` to use for requirement `req`.
+fn pick(name: &str, req: &str, locked: &BTreeMap<String, String>) -> Result<PathBuf, String> {
+    let dir = depot()?.join(name);
+    let entries =
+        std::fs::read_dir(&dir).map_err(|_| format!("package `{name}` is not in the Depot at {}", dir.display()))?;
+    let mut versions: Vec<((u64, u64, u64), String)> = Vec::new();
+    for e in entries.flatten() {
+        let v = e.file_name().to_string_lossy().into_owned();
+        if let Some(parsed) = parse_version(&v) {
+            if satisfies(&v, req)? {
+                versions.push((parsed, v));
+            }
+        }
+    }
+    let chosen = match locked.get(name).filter(|l| versions.iter().any(|v| &v.1 == *l)) {
+        Some(l) => l.clone(),
+        None => versions
+            .into_iter()
+            .max()
+            .map(|v| v.1)
+            .ok_or(format!("no published version of `{name}` matches `{req}`"))?,
+    };
+    let pkg = dir.join(&chosen);
+    let recorded = std::fs::read_to_string(pkg.join(CHECKSUM_FILE)).unwrap_or_default();
+    if recorded.trim() != checksum(&pkg)? {
+        return Err(format!(
+            "Depot package `{name}` {chosen} does not match its published checksum; it was modified or corrupted"
+        ));
+    }
+    Ok(pkg)
 }
 
 fn visit(
     dir: &Path,
     m: &Manifest,
+    locked: &BTreeMap<String, String>,
     chain: &mut Vec<String>,
     done: &mut BTreeMap<String, Resolved>,
 ) -> Result<(), String> {
     for (name, dep) in &m.dependencies {
-        let Some(path) = &dep.path else {
-            return Err(format!(
-                "dependency `{name}` of `{}` has no `path`; registry dependencies need Depot, which is not available yet. Write `{name} {{ path: \"...\" }}`",
-                m.name
-            ));
-        };
         if chain.contains(name) {
             return Err(format!("dependency cycle: {} -> {name}", chain.join(" -> ")));
         }
-        let pkg = dir.join(path);
-        let pkg =
-            pkg.canonicalize().map_err(|e| format!("dependency `{name}`: cannot open `{}`: {e}", pkg.display()))?;
+        let (pkg, source) = match (&dep.path, &dep.version) {
+            (Some(path), _) => {
+                let pkg = dir.join(path);
+                let pkg = pkg
+                    .canonicalize()
+                    .map_err(|e| format!("dependency `{name}`: cannot open `{}`: {e}", pkg.display()))?;
+                (pkg, Source::Path)
+            }
+            (None, Some(req)) => (pick(name, req, locked)?, Source::Depot),
+            (None, None) => return Err(format!("dependency `{name}` needs a `path` or a version")),
+        };
         let text = std::fs::read_to_string(pkg.join(crate::MANIFEST))
             .map_err(|e| format!("dependency `{name}`: cannot read `{}`: {e}", pkg.join(crate::MANIFEST).display()))?;
         let dm = manifest::parse(&text).map_err(|e| format!("dependency `{name}`: {e}"))?;
@@ -94,6 +179,9 @@ fn visit(
             return Err(format!("dependency `{name}`: native inputs in dependencies are not supported yet"));
         }
         if let Some(prev) = done.get(name) {
+            if prev.source != source {
+                return Err(format!("package `{name}` is used both from the Depot and from a path"));
+            }
             if prev.root != pkg {
                 return Err(format!(
                     "package `{name}` resolves to two directories: `{}` and `{}`",
@@ -106,10 +194,10 @@ fn visit(
         let checksum = checksum(&pkg)?;
         done.insert(
             name.clone(),
-            Resolved { name: name.clone(), version: dm.version.clone(), root: pkg.clone(), checksum },
+            Resolved { name: name.clone(), version: dm.version.clone(), root: pkg.clone(), checksum, source },
         );
         chain.push(name.clone());
-        visit(&pkg, &dm, chain, done)?;
+        visit(&pkg, &dm, locked, chain, done)?;
         chain.pop();
     }
     Ok(())
@@ -164,15 +252,48 @@ pub fn lockfile(root: &Path, pkgs: &[Resolved]) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut s = String::from("# Generated by `train`. Do not edit by hand.\nlock-version = 1\n");
     for p in pkgs {
+        let location = match p.source {
+            Source::Path => format!("path = \"{}\"", relative(&root, &p.root)),
+            Source::Depot => "source = \"depot\"".to_string(),
+        };
         s.push_str(&format!(
-            "\n[[package]]\nname = \"{}\"\nversion = \"{}\"\npath = \"{}\"\nchecksum = \"{}\"\n",
-            p.name,
-            p.version,
-            relative(&root, &p.root),
-            p.checksum
+            "\n[[package]]\nname = \"{}\"\nversion = \"{}\"\n{location}\nchecksum = \"{}\"\n",
+            p.name, p.version, p.checksum
         ));
     }
     s
+}
+
+/// Copy the package at `root` into the Depot. Published versions are
+/// immutable, and a published package may only depend on Depot packages.
+pub fn publish(root: &Path, m: &Manifest) -> Result<PathBuf, String> {
+    if parse_version(&m.version).is_none() {
+        return Err(format!("version `{}` is not `major.minor.patch`", m.version));
+    }
+    if let Some((name, _)) = m.dependencies.iter().find(|(_, d)| d.path.is_some()) {
+        return Err(format!("cannot publish with path dependency `{name}`; depend on a published version instead"));
+    }
+    if !m.native.is_empty() {
+        return Err("cannot publish a package with native inputs".into());
+    }
+    let dir = depot()?.join(&m.name);
+    let target = dir.join(&m.version);
+    if target.exists() {
+        return Err(format!("`{}` {} is already published; published versions cannot change", m.name, m.version));
+    }
+    let staging = dir.join(format!(".{}.partial", m.version));
+    let _ = std::fs::remove_dir_all(&staging);
+    let mut files = vec![root.join(crate::MANIFEST)];
+    collect(&root.join("src"), &mut files);
+    for f in &files {
+        let rel = f.strip_prefix(root).map_err(|e| e.to_string())?;
+        let to = staging.join(rel);
+        std::fs::create_dir_all(to.parent().expect("file has a parent")).map_err(|e| e.to_string())?;
+        std::fs::copy(f, &to).map_err(|e| format!("copying {}: {e}", f.display()))?;
+    }
+    std::fs::write(staging.join(CHECKSUM_FILE), checksum(&staging)?).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -192,6 +313,14 @@ mod tests {
         assert!(!satisfies("0.0.4", "^0.0.3").unwrap());
         assert!(satisfies("1", "1.0.0").unwrap());
         assert!(satisfies("x", "1").is_err());
+    }
+
+    #[test]
+    fn reads_locked_depot_versions() {
+        let lock = "lock-version = 1\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\npath = \"../a\"\n\n[[package]]\nname = \"b\"\nversion = \"2.1.0\"\nsource = \"depot\"\n";
+        let v = locked_versions(lock);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v["b"], "2.1.0");
     }
 
     #[test]

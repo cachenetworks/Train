@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Depot: `train publish` copies a checked package into a directory registry
+  (`$TRAIN_DEPOT`, default `~/.train/depot`); `name: "^1.2"` dependencies resolve
+  to the newest matching version, locked versions are kept, and checksums are
+  verified on every resolve.
 - Junction (`junction` binary): installs toolchains from build directories
   into `~/.train/toolchains` (`TRAIN_HOME`), selects one by `TRAIN_TOOLCHAIN`,
   a `train-toolchain` pin file or the default, and runs `train`, `trainc` or

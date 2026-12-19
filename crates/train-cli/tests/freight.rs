@@ -83,7 +83,7 @@ fn resolution_errors_are_reported() {
 
     write(&app.join("manifest.freight"), &manifest("geo: \"1.0\""));
     let (ok, _, err) = train(&app, &["inspect"]);
-    assert!(!ok && err.contains("registry dependencies need Depot"), "{err}");
+    assert!(!ok && err.contains("is not in the Depot"), "{err}");
 
     write(&app.join("manifest.freight"), &manifest("shapes { path: \"../geo\" }"));
     let (ok, _, err) = train(&app, &["inspect"]);
@@ -106,5 +106,56 @@ fn missing_package_carriage_is_t0032() {
     write(&app.join("src/main.train"), "board geo.nothing;\n\ndepart {}\n");
     let (ok, _, err) = train(&app, &["inspect", "--color", "never"]);
     assert!(!ok && err.contains("T0032") && err.contains("package `geo` has no carriage `geo.nothing`"), "{err}");
+    fs::remove_dir_all(ws).unwrap();
+}
+
+#[test]
+fn depot_publish_resolve_and_lock() {
+    let ws = workspace("depot");
+    let depot = ws.join("depot");
+    let run = |dir: &Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_train"))
+            .current_dir(dir)
+            .env("TRAIN_DEPOT", &depot)
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    // units has no dependencies: publish 0.3.1, then 0.3.2.
+    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    assert!(ok, "{err}");
+    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    assert!(!ok && err.contains("already published"), "{err}");
+    // geo depends on units by path, so it cannot be published as is.
+    let (ok, _, err) = run(&ws.join("geo"), &["publish"]);
+    assert!(!ok && err.contains("path dependency"), "{err}");
+
+    let app = ws.join("app");
+    write(
+        &app.join("manifest.freight"),
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+    );
+    write(&app.join("src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+    let (ok, out, err) = run(&app, &["depart", "-q"]);
+    assert!(ok, "{err}");
+    assert_eq!(out, "15\n");
+    let lock = fs::read_to_string(app.join("freight.lock")).unwrap();
+    assert!(lock.contains("name = \"units\"\nversion = \"0.3.1\"\nsource = \"depot\""), "{lock}");
+
+    // A newer release does not move a locked build.
+    write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.2\" }");
+    let (ok, _, err) = run(&ws.join("units"), &["publish"]);
+    assert!(ok, "{err}");
+    let (ok, _, err) = run(&app, &["inspect", "--locked", "-q"]);
+    assert!(ok, "{err}");
+    // Tampering with a published package is detected.
+    write(&depot.join("units/0.3.1/src/lib.carriage"), "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { 0 }\n");
+    let (ok, _, err) = run(&app, &["inspect", "-q"]);
+    assert!(!ok && err.contains("does not match its published checksum"), "{err}");
     fs::remove_dir_all(ws).unwrap();
 }
