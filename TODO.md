@@ -119,7 +119,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Conductor debugger (`train debug` and the VS Code `train` debug type, delegating to native debuggers)
 - [x] Speedometer profiler (stage timings and repeated release runs; no sampling yet)
 - [x] Manual documentation generator
-- [ ] Junction toolchain manager
+- [x] Junction toolchain manager (local installs, default, per-directory pins; no downloads)
 - [ ] Depot registry
 - [ ] Trainyard playground
 - [x] Platform REPL

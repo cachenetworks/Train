@@ -99,3 +99,7 @@
   the development machine to step through a program. Conductor has no
   adapter of its own and relies on cdb/WinDbg, LLDB, GDB or the VS Code C/C++
   and CodeLLDB extensions.
+- **Junction cannot download toolchains.** There are no published release
+  artifacts yet, so `junction install` copies binaries from a local build
+  directory (for example `target/release`). There is no self-update and no
+  `train` proxy on PATH; use `junction run train ...`.

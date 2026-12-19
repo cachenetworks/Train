@@ -7,6 +7,10 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Junction (`junction` binary): installs toolchains from build directories
+  into `~/.train/toolchains` (`TRAIN_HOME`), selects one by `TRAIN_TOOLCHAIN`,
+  a `train-toolchain` pin file or the default, and runs `train`, `trainc` or
+  `signal` from it.
 - Conductor (`train debug`): builds with debug information and starts cdb,
   LLDB or GDB (or `--debugger <command>`). Debug-profile builds now always
   carry debug information. The VS Code extension adds a `train` debug type
