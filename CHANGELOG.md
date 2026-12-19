@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted subset: `bool`, `i8` to `i64` and `u8` to `u64` in parameters,
+  returns, annotated locals, arrays and `as` conversions, with checked
+  arithmetic at each width. Type mismatches report `type mismatch [T0021]`.
+  Differential programs live in tests/bootstrap/self and run in verify.py.
+
 - Added a Train-written native subset compiler, C runtime and Linux rebuild
   driver. Two successive generations must match in C and executable bytes.
 

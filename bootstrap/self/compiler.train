@@ -41,6 +41,7 @@ fn error(code: i64) -> i64 {
     if code == 33 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unsupported foreign declaration [T0085]"); }
     if code == 34 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "missing safety reason [T0013]"); }
     if code == 31 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "loop control outside loop [T0029]"); }
+    if code == 35 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "type mismatch [T0021]"); }
     rt.fail(rt.get(3), rt.get(0) - 100, rt.get(1) - 100, "invalid bootstrap source");
     return code;
 }
@@ -275,7 +276,7 @@ fn mark(t: i64, ty: i64) -> i64 {
 fn tyof(t: i64) -> i64 { return rt.get(1000000 + t); }
 
 fn requiretype(t: i64, ty: i64) -> i64 {
-    if ty != 0 { if tyof(t) != ty { error(9); } }
+    if ty != 0 { if tyof(t) != ty { error(35); } }
     return t;
 }
 

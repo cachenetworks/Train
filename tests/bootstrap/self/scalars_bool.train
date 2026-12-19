@@ -1,0 +1,44 @@
+// bool parameters, returns, annotated locals, operators and conditions.
+fn both(a: bool, b: bool) -> bool { return a && b; }
+fn either(a: bool, b: bool) -> bool { return a || b; }
+fn invert(a: bool) -> bool { return !a; }
+fn identity(a: bool) -> bool { a }
+fn pick(a: bool, n: i64) -> i64 {
+    if a { return n; } else { return 0 - n; }
+}
+fn mixed(x: i64, y: bool) -> bool {
+    return x > 3 && !y || x == 0;
+}
+fn gate(flag: bool) -> bool {
+    if flag { return true; }
+    return false;
+}
+fn noisy(v: bool) -> bool {
+    say(7);
+    return v;
+}
+
+depart {
+    let t: bool = true;
+    let f: bool = false;
+    say(both(t, f)); say(either(t, f)); say(invert(f)); say(identity(t));
+    say(pick(t, 5)); say(pick(f, 5));
+    say(mixed(4, false)); say(mixed(4, true)); say(mixed(0, true));
+    say(t == f); say(t != f); say(t == true);
+    say(gate(f)); say(gate(t));
+    say(f && noisy(true));
+    say(t || noisy(false));
+    say(t && noisy(false));
+    say(true || false && false);
+    let mut n = 0;
+    let mut go: bool = true;
+    while go && n < 3 { n = n + 1; go = n < 10; }
+    say(n);
+    let v: bool = if n == 3 { true } else { false };
+    say(v);
+    let arr: [bool; 3] = [true, false, t];
+    say(arr[2] && !arr[1]);
+    say(t as i64 + 1);
+    say(!(t && f) && (f || t));
+    if !f { say("ok"); }
+}

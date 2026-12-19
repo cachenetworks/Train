@@ -1,10 +1,18 @@
 # Known Issues and Limitations
 
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
-  It supports one explicit carriage, fixed i64 arrays and scalar functions.
-  General strings, structs, generics, ownership, task support and full
-  trainc compatibility remain *Proposed*. Large recursive calls can exhaust
-  native stack space. The fixed point assumes the same C runtime and tools.
+  It supports one explicit carriage, fixed scalar arrays and functions over
+  `bool` and the integer types `i8` to `i64` and `u8` to `u64`. General
+  strings, structs, generics,
+  ownership, task support and full trainc compatibility remain *Proposed*.
+  Large recursive calls can exhaust native stack space. The fixed point
+  assumes the same C runtime and tools.
+- Self-hosted scalar limits: a bool local needs an explicit `: bool`
+  annotation, and a literal left operand of a binary operator takes i64, so
+  `0 - x` with an i32 `x` is rejected with `type mismatch`.
+- Differential coverage uses fixed programs under tests/bootstrap/self, not
+  the full trainc test suite. Negative cases check diagnostics, not every
+  rejection trainc makes.
 - The earlier bootstrap/main.train interpreter cannot compile itself. It accepts
   only a single depart block with one-letter lowercase locals and integer
   arithmetic. Comments, strings, functions, control flow and native output

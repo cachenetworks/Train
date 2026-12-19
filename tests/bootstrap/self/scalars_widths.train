@@ -1,0 +1,24 @@
+// The remaining integer tags: i8, i16, u8, u16 and u32.
+fn bump8(x: i8) -> i8 { return x + 1; }
+fn mix(a: i16, b: u32) -> i64 { return a as i64 + b as i64; }
+
+depart {
+    let a: i8 = -128;
+    let b: u8 = 255;
+    let c: i16 = -32768;
+    let d: u16 = 65535;
+    let e: u32 = 4294967295;
+    say(a); say(b); say(c); say(d); say(e);
+    say(bump8(-5));
+    say(a + 127);
+    say(b - 1);
+    say(c / 2);
+    say(d % 1000);
+    say(b as u32 + 1);
+    say(mix(c, e));
+    let f: u32 = 7;
+    say(f * f);
+    let g: i8 = 127;
+    say(g as i16 + 1);
+    say(g == 127);
+}

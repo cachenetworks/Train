@@ -45,7 +45,9 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(out.stdout.splitlines(), b"105 111 300 2 258 1 42 0".split())
 
     def test_native_parity(self):
-        for name in ("self/main", "math", "overflow", "zero"):
+        for name in ("self/main", "math", "overflow", "zero",
+                     "self/scalars_bool", "self/scalars_integers", "self/scalars_widths",
+                     "self/scalars_overflow"):
             with self.subTest(name=name):
                 src = FIXTURES / (name + ".train")
                 module = src.with_name("arithmetic.carriage") if name == "self/main" else None
@@ -74,6 +76,22 @@ class Bootstrap(unittest.TestCase):
             ("board rt; depart {rt.unknown();}", "unknown runtime function"),
             ("board other; depart {}", "module name mismatch"),
             ("depart { say(" + "-" * 70 + "1); }", "nesting limit"),
+            ("fn f(x: i32) -> i32 { return x; } depart { let u: u64 = 1; say(f(u)); }", "type mismatch"),
+            ("depart { let x: i32 = 1; let y: i64 = 2; say(x + y); }", "type mismatch"),
+            ("depart { let x: i32 = 3; say(!x); }", "type mismatch"),
+            ("depart { let x: bool = 5; say(x); }", "type mismatch"),
+            ("fn f() -> bool { return 1; } depart { say(f()); }", "type mismatch"),
+            ("depart { let u: u64 = 1; let i: i32 = 2; say(u == i); }", "type mismatch"),
+            ("depart { let mut x: i32 = 1; let y: i64 = 2; x = y; }", "type mismatch"),
+            ("depart { let a: [bool; 2] = [true, 1]; say(a[0]); }", "type mismatch"),
+            ("depart { let x: i32 = 0; say(0 - x); }", "type mismatch"),
+            ("depart { let x: i32 = 3000000000; say(x); }", "integer out of range"),
+            ("depart { let u: u64 = -1; say(u); }", "invalid operand type"),
+            ("depart { let u: u64 = 1; say(-u); }", "invalid operand type"),
+            ("depart { let x: i32 = 1; say(x as bool); }", "invalid operand type"),
+            ("depart { let b: bool = true; say(b < false); }", "invalid operand type"),
+            ("depart { let b: bool = true; say(b + 1); }", "invalid operand type"),
+            ("depart { let x: i32 = 1; if x { say(1); } }", "condition requires a comparison"),
         ]
         env = dict(os.environ, TRAIN_BOOT_MODULE=str(FIXTURES / "self/arithmetic.carriage"))
         for src, diagnostic in cases:

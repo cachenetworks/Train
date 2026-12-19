@@ -344,3 +344,16 @@ implements checked arithmetic, bounded memory and stream operations.
 The host driver selects input files and handles cc. Keeping the generated
 filename stable removes incidental ELF filename differences from the
 two-generation comparison. Compare actual bytes before installing output.
+
+## D-039: Scalar types in the self-hosted subset
+
+The self-hosted compiler tags each value with its scalar type and checks
+operands, arguments, returns and assignments against it. Integer operations
+use the runtime `calc` at the type's width, so overflow matches trainc.
+Mismatches report `type mismatch [T0021]` rather than an i64-specific
+message. Literals take the expected type and are range checked. A literal
+left operand takes i64 because the left side is emitted before the right
+side is typed; this rejects `0 - x` with a narrower `x` instead of guessing.
+Bool locals need an explicit annotation to keep the existing rejection of
+`let x = 1 < 2;` (tests/bootstrap/self/verify.py) unchanged. Both limits are
+*Proposed* to lift later and are listed in KNOWN_ISSUES.

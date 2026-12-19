@@ -148,7 +148,7 @@ Scope: [native bootstrap subset](bootstrap/README.md).
 ## Beyond the bootstrap subset
 
 - [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.
-  - [ ] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
+  - [x] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
   - [ ] *Proposed* Owned strings and growable arrays (requires the collections runtime)
   - [ ] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver

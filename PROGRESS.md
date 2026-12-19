@@ -11,6 +11,11 @@ fixture, printing 48 and 14. An ASan/UBSan build of the generated compiler
 reproduced the same C without sanitizer diagnostics. See the
 [rebuild procedure](bootstrap/README.md) for scope and dependencies.
 
+The subset now covers `bool` and the integer types `i8` to `i64` and `u8` to
+`u64`, checked against trainc by differential programs in
+tests/bootstrap/self. Known limits (bool locals need an annotation; a literal
+left operand takes i64) are in [KNOWN_ISSUES](KNOWN_ISSUES.md).
+
 The [first stage](bootstrap/main.train) compiles the arithmetic subset
 into bytecode and executes it in Train. Stage 0 still builds the compiler.
 The math fixture produced 14, 6, 4, -3 and 7 on Windows and Debian WSL.

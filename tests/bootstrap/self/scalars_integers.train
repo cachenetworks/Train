@@ -1,0 +1,36 @@
+// i32 and u64 parameters, returns, annotated locals, arrays, loops and `as`.
+fn add32(a: i32, b: i32) -> i32 { return a + b; }
+fn half(x: i32) -> i32 { x / 2 }
+fn mul64(a: u64, b: u64) -> u64 { return a * b; }
+fn sum(n: u64) -> u64 {
+    let mut total: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n { total = total + i; i = i + 1; }
+    return total;
+}
+
+depart {
+    let lo: i32 = -2147483648;
+    let hi: i32 = 2147483647;
+    say(lo); say(hi); say(add32(lo, 1)); say(half(hi)); say(hi % 1000);
+    say(hi - hi - 7); say(-5 % 3); say(lo == -2147483648);
+    let big: u64 = 18446744073709551615;
+    say(big); say(big / 3); say(big % 1000); say(big > 1); say(big == 18446744073709551615);
+    say(mul64(4294967296, 4294967295));
+    say(sum(100));
+    let mut arr: [i32; 4] = [1, 2, 3, 4];
+    arr[2] = arr[2] * 1000;
+    say(arr[2] + arr[3]);
+    let mut ua: [u64; 3] = [0; 3];
+    ua[1] = 7;
+    let ui: u64 = 1;
+    say(ua[1] + ui);
+    let mut j: i32 = 0;
+    for k in 0..3 { j = j + k as i32; }
+    say(j);
+    say(9223372036854775807 as u64 + 1);
+    say(3000000000 as u64 * 2);
+    say(-2147483648 as i32);
+    say(lo as i64 - 1);
+    say(ui as i32 + 1);
+}

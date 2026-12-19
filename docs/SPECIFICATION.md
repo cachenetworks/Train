@@ -804,15 +804,33 @@ It emits C for Linux x86-64. The default trainc remains unchanged.
 - ASCII names are case-sensitive. Comments can nest inside block comments.
   Diagnostics use one-based lines and zero-based half-open byte spans
   relative to the current file. A span identifies the token at detection.
-- Functions take up to eight i64 values, return i64 and end with an explicit
-  return. Calls can target the current function or earlier declarations.
+- Scalar types are `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32` and
+  `u64`. Functions take up to eight scalar parameters, return one scalar and
+  end with an explicit return.
+  Calls can target the current function or earlier declarations.
   Arguments and binary operands evaluate left to right. Checked arithmetic,
-  including division and remainder, terminates with status 101 on failure.
+  including division and remainder, terminates with status 101 on failure at
+  the type's width. Unsigned underflow is an overflow.
   Comparisons produce conditions. Conditions and integers cannot substitute
   for one another. Branches and loops introduce lexical scopes.
-- Locals infer i64 or mutable fixed i64 arrays initialized with zeros.
-  Lengths are decimal constants from 1 to 4096. Indexing checks both bounds.
-  Assignment requires mutability. Arrays cannot be passed or returned.
+- `bool` has the literals `true` and `false`, the operators `&&`, `||`, `!`,
+  `==` and `!=`, and can be a condition, parameter, return value or local.
+  `&&` and `||` short-circuit.
+- Integers and bools never convert implicitly. `as` converts between integer
+  types, and casting a `bool` to an integer type yields 0 or 1. An
+  out-of-range `as` terminates with status 101. Casting to `bool` is rejected.
+  Unsigned negation is rejected. Mismatched operand, argument, return and
+  assignment types are rejected with `type mismatch [T0021]`.
+- A literal takes the type expected by its context and is range checked
+  against that type. A literal written as the left operand of a binary operator
+  takes i64, so `0 - x` with an i32 `x` is rejected. Bind the left operand to
+  a local of the right type first, such as `let zero: i32 = 0;`.
+- Locals infer their type from the initializer, so `let x = y;` takes the type
+  of `y`. A bool local needs an explicit `: bool` annotation, and `let x = 1 < 2;`
+  is rejected. Fixed arrays of scalars can be mutable and are initialized with
+  a repeated value or a list. Lengths are decimal constants from 1 to 4096. Indexing checks
+  both bounds. Assignment requires mutability. Arrays cannot be passed or
+  returned.
 - A single board declaration selects either the rt runtime or one explicit
   carriage file. A carriage declares its name and exports pub functions.
   The driver supplies the module path explicitly. Module calls in the

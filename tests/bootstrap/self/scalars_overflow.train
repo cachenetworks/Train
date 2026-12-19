@@ -1,0 +1,7 @@
+// Prints a value, then fails the unsigned subtraction check with status 101.
+depart {
+    let small: u64 = 3;
+    say(small + 1);
+    say(small - 4);
+    say(0);
+}
