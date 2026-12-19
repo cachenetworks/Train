@@ -121,22 +121,28 @@ pub(super) fn validate_handles(body: &Body, info: &TypeInfo) -> Result<(), Strin
                     place(p)?;
                 }
                 match info.native.get(func) {
-                    Some(Native::Start(_)) => {
+                    Some(Native::Start(worker)) => {
+                        // Arguments must match the worker's declared parameters.
+                        let params = info.fns.get(worker).map(|f| f.params.as_slice()).unwrap_or(&[]);
+                        let fits = |(a, p): (&Operand, &Ty)| matches!(body.operand_ty(info, a), t if t == *p || t == Ty::Never);
                         if writeback.is_some()
-                            || args.len() != 1
-                            || !matches!(body.operand_ty(info, &args[0]), Ty::I64 | Ty::Never)
+                            || !info.fns.contains_key(worker)
+                            || args.len() != params.len()
+                            || !args.iter().zip(params).all(fits)
+                            || body.place_ty(info, dest) != Ty::I64
                         {
                             return Err("invalid task launch signature".into());
                         }
                         args.iter().try_for_each(op)?;
                         ev.push(Event::Start(whole(dest)?));
                     }
-                    Some(Native::Join(_)) => {
+                    Some(Native::Join(worker)) => {
                         let [Operand::Copy(src)] = args.as_slice() else {
                             return Err("join requires one private handle".into());
                         };
                         let src = whole(src)?;
-                        if writeback.is_some() || !private.contains(&src) || body.place_ty(info, dest) != Ty::I64 {
+                        let ret = info.fns.get(worker).map(|f| f.ret);
+                        if writeback.is_some() || !private.contains(&src) || Some(body.place_ty(info, dest)) != ret {
                             return Err("invalid task join signature".into());
                         }
                         place(dest)?;

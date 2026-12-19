@@ -94,6 +94,10 @@ minor versions may contain breaking changes.
   results in BENCHMARKS.md.
 
 ### Fixed
+
+- TIR validation rejected workers with non-`i64` parameters or results that
+  the type checker accepts; launches and joins are now checked against the
+  worker's declared signature.
 - Programs with a stack frame larger than one page (for example a local
   `[u64; 4096]`) crashed on Windows with an access violation. Cranelift
   inline stack probes are now enabled.

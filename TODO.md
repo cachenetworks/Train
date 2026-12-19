@@ -103,7 +103,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
   - [x] Narrow integer ABI and explicit native object/archive configuration
 - [ ] Race-detector coverage and independent concurrency review
   - [x] Targeted C runtime ThreadSanitizer coverage and independent static review
-  - [ ] Independently validate task handle joins in TIR and broaden generated-code coverage
+  - [x] Independently validate task handle joins in TIR and broaden generated-code coverage
 
 ## Phase 6 — Ecosystem
 - [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help

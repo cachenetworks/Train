@@ -1,0 +1,46 @@
+// Workers with mixed scalar signatures, nested groups and workers in loops.
+async fn mix(a: i8, b: u8, c: i16, d: u16, e: i32, f: u32, g: i64, h: u64, flag: bool, ch: char) -> i64 {
+    let mut t = a as i64 + b as i64 + c as i64 + d as i64 + e as i64 + f as i64 + g + h as i64;
+    if flag { t += 1000; }
+    if ch == 'z' { t += 1; }
+    t
+}
+async fn halve(x: f64) -> f64 { x / 2.0 }
+async fn small(x: f32) -> f32 { x * 4.0 }
+async fn is_even(n: u32) -> bool { n % 2 == 0 }
+async fn letter(n: u8) -> char { if n == 0 { 'a' } else { 'b' } }
+async fn sum_to(n: i64) -> i64 {
+    let mut t = 0;
+    for i in 0..n { t += i; }
+    t
+}
+async fn fan(n: i64) -> i64 {
+    track {
+        let a = sum_to(n);
+        let b = sum_to(n + 1);
+    }
+    a + b
+}
+depart {
+    say(await mix(-1, 2, -3, 4, -5, 6, -7, 8, true, 'z'));
+    track {
+        let h = halve(5.0);
+        let s = small(0.5);
+        let even = is_even(10);
+        let odd = is_even(7);
+        let c = letter(1);
+    }
+    say(h);
+    say(s);
+    assert(even && !odd);
+    assert(c == 'b');
+    let mut total = 0;
+    for i in 0..20 {
+        track {
+            let x = fan(i);
+            let y = sum_to(i);
+        }
+        total += x - y;
+    }
+    say(total);
+}

@@ -23,11 +23,11 @@
   reserved in a `for` iterable. Invalid `?` operands may report generated
   names and cascading match diagnostics. No automatic error conversion.
 - **Concurrency is limited to scalar workers.** `track` and `await` require
-  module-local `fn(i64) -> i64` workers. Signals block without a timeout and
+  module-local workers with up to 64 scalar parameters and a scalar result. Signals block without a timeout and
   can deadlock; queues are unbounded. Concurrent output may interleave.
   No futures, cancellation or heap/reference payloads. A blocking group
-  argument can prevent all sibling workers from starting. TIR does not yet
-  independently enforce exactly-once handle joins. The C runtime has targeted
+  argument can prevent all sibling workers from starting. TIR independently checks
+  that each handle is joined exactly once with the worker's signature. The C runtime has targeted
   ThreadSanitizer coverage and a static independent review; generated machine
   code is not race-instrumented. See the memory-safety audit.
 - **C FFI is unsafe and scalar-only.** The actual signature and behavior

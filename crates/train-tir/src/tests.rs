@@ -117,6 +117,23 @@ fn structured_tasks_validate_across_branch_and_loop_backedges() {
 }
 
 #[test]
+fn task_launches_match_mixed_worker_signatures() {
+    let src = "async fn f(a: bool, b: f64, c: u8) -> char { if a { 'y' } else { 'n' } } depart { track { let x = f(true, 1.5, 2); } say(x); }";
+    let (mut p, info) = build(src);
+    validate(&p, &info).unwrap();
+    // Swapping two arguments breaks the launch signature.
+    let main = p.bodies.iter_mut().find(|b| b.is_main).unwrap();
+    for b in &mut main.blocks {
+        if let Terminator::Call { func, args, .. } = &mut b.term {
+            if matches!(info.native.get(func.as_str()), Some(train_types::Native::Start(_))) {
+                args.swap(0, 1);
+            }
+        }
+    }
+    assert!(validate(&p, &info).unwrap_err().contains("invalid task launch signature"));
+}
+
+#[test]
 fn vector_mutation_has_a_write_target() {
     let (p, _) = build("depart { let mut v: Vec<i64> = Vec.new(); v.push(5); say(v.pop()); }");
     assert_eq!(
