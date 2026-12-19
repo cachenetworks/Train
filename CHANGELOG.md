@@ -7,6 +7,11 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Conductor (`train debug`): builds with debug information and starts cdb,
+  LLDB or GDB (or `--debugger <command>`). Debug-profile builds now always
+  carry debug information. The VS Code extension adds a `train` debug type
+  that builds the project and hands it to the C/C++ or CodeLLDB debugger, and
+  allows breakpoints in Train files.
 - VS Code extension in `editors/vscode`: TextMate grammar (tested with the
   real TextMate engine in CI), language configuration and a Signal client.
 - Signal language server (`signal` binary, LSP over stdio): live diagnostics

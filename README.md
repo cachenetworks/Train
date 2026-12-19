@@ -61,6 +61,7 @@ The answer is 42
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
 | `train inspect [--strict]` | `check` | Type-check without building |
 | `train speedtest` | | Speedometer: compile-stage and run timings (`--runs <n>`) |
+| `train debug` | | Conductor: build with debug info and start a native debugger |
 | `train doc` | | Manual: HTML documentation in `build/doc/` |
 | `train repl` | | Platform: evaluate Train interactively |
 | `train fmt` | | Rail: format sources in `src/` and `tests/` (`--check` to only report) |

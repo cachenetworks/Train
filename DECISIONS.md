@@ -268,3 +268,13 @@ read hook. Hover and definition queries live in `locomotive::ide` and run on
 the server's single thread, because type names render through the checker's
 thread-local tables. No incremental computation yet; whole-program checks
 are fast enough for current project sizes.
+
+## D-032: Conductor delegates to native debuggers (2026-12-19)
+
+Train emits standard debug information (CodeView/PDB, DWARF), so existing
+debuggers can step through Train source. Conductor builds with debug
+information and starts the first of cdb, WinDbg, LLDB, GDB or Visual Studio
+it finds on PATH. In VS Code, the `train` debug type rewrites itself into a
+`cppvsdbg`, `lldb` or `cppdbg` launch. A Train-specific Debug Adapter
+Protocol server would duplicate those engines and is deferred until Train
+needs views they cannot give (for example aggregate values).

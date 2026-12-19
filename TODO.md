@@ -116,7 +116,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Ticket: named test functions, filtering, timeouts
 - [x] Signal language server (`signal`: diagnostics, hover, definition, symbols, formatting)
 - [x] VS Code extension ([editors/vscode](editors/vscode))
-- [ ] Conductor debugger
+- [x] Conductor debugger (`train debug` and the VS Code `train` debug type, delegating to native debuggers)
 - [x] Speedometer profiler (stage timings and repeated release runs; no sampling yet)
 - [x] Manual documentation generator
 - [ ] Junction toolchain manager

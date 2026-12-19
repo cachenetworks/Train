@@ -47,5 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked -p train-cli
+        working-directory: .
       - run: npm ci
       - run: npm test

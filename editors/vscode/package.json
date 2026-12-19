@@ -15,7 +15,8 @@
   "categories": [
     "Programming Languages",
     "Formatters",
-    "Linters"
+    "Linters",
+    "Debuggers"
   ],
   "main": "./extension.js",
   "activationEvents": [],
@@ -62,6 +63,63 @@
         "command": "train.restartServer",
         "title": "Train: Restart Signal Language Server"
       }
+    ],
+    "breakpoints": [
+      {
+        "language": "train"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "train",
+        "label": "Train (Conductor)",
+        "languages": [
+          "train"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Arguments for the program."
+              },
+              "cwd": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "description": "Project directory (contains manifest.freight)."
+              },
+              "train": {
+                "type": "string",
+                "default": "train",
+                "description": "Path to the `train` command."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "train",
+            "request": "launch",
+            "name": "Debug Train project",
+            "cwd": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Train: Debug project",
+            "body": {
+              "type": "train",
+              "request": "launch",
+              "name": "Debug Train project",
+              "cwd": "^\"${workspaceFolder}\""
+            }
+          }
+        ]
+      }
     ]
   },
   "dependencies": {
@@ -72,6 +130,6 @@
     "vscode-textmate": "9.2.0"
   },
   "scripts": {
-    "test": "node test/grammar.test.js"
+    "test": "node test/grammar.test.js && node test/conductor.test.js"
   }
 }

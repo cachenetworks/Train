@@ -42,6 +42,7 @@ COMMANDS:
     repl                 Platform: evaluate Train interactively
     doc                  Manual: write HTML documentation to build/doc/
     speedtest            Speedometer: time compile stages and release runs
+    debug [ARGS...]      Conductor: build with debug info and start a debugger
     clean                Remove build output
     version              Print version information
     help                 Print this message
@@ -59,6 +60,7 @@ OPTIONS:
     --check                    Report unformatted files without changing them (fmt)
     --locked                   Fail if freight.lock would change
     --runs <n>                 Program runs for `speedtest` (default 10)
+    --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)
     --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
@@ -74,6 +76,7 @@ struct Opts {
     dry_run: bool,
     check: bool,
     runs: u32,
+    debugger: Option<String>,
     report: ReportOptions,
     target: Option<String>,
     timeout: u64,
@@ -119,6 +122,7 @@ fn run() -> ExitCode {
         "repl" => cmd_repl(),
         "doc" => cmd_doc(&opts),
         "speedtest" => cmd_speedtest(&opts),
+        "debug" => cmd_debug(&opts),
         other => {
             eprintln!("train: unknown command `{other}`\nRun `train help` for usage.");
             ExitCode::from(exit::USAGE)
@@ -135,6 +139,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         dry_run: false,
         check: false,
         runs: 10,
+        debugger: None,
         report: ReportOptions {
             format: MessageFormat::Human,
             style: Style::Themed,
@@ -156,6 +161,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--check" => o.check = true,
             "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
+            "--debugger" => o.debugger = Some(it.next().ok_or("--debugger needs a command")?.clone()),
             "--runs" => {
                 let v = it.next().ok_or("--runs needs a number")?;
                 o.runs =
@@ -415,7 +421,12 @@ fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
     let exe = out_dir.join(locomotive::exe_name(&p.manifest.name));
     locomotive::build_executable_configured(
         &checked,
-        locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(), ..Default::default() },
+        locomotive::BuildOptions {
+            opt,
+            debug_info: !o.release,
+            native_inputs: &p.native_inputs(),
+            ..Default::default()
+        },
         &out_dir.join("obj"),
         &exe,
     )
@@ -449,7 +460,7 @@ fn cmd_depart(o: &Opts) -> ExitCode {
 }
 
 fn clone_opts(o: &Opts) -> Opts {
-    Opts { positional: o.positional.clone(), target: o.target.clone(), ..*o }
+    Opts { positional: o.positional.clone(), target: o.target.clone(), debugger: o.debugger.clone(), ..*o }
 }
 
 fn cmd_inspect(o: &Opts) -> ExitCode {
@@ -974,6 +985,63 @@ fn cmd_speedtest(o: &Opts) -> ExitCode {
         println!("Wall-clock times on this machine, including process start-up.");
     }
     ExitCode::SUCCESS
+}
+
+/// The first debugger found on `PATH`, with the arguments that precede the
+/// program to debug.
+fn find_debugger() -> Option<(PathBuf, Vec<String>)> {
+    let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+        &[("cdb", &["-o"]), ("windbgx", &[]), ("lldb", &["--"]), ("gdb", &["--args"]), ("devenv", &["/DebugExe"])]
+    } else {
+        &[("lldb", &["--"]), ("gdb", &["--args"])]
+    };
+    let path = std::env::var_os("PATH")?;
+    for (name, args) in candidates {
+        for dir in std::env::split_paths(&path) {
+            let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if file.is_file() {
+                return Some((file, args.iter().map(|s| s.to_string()).collect()));
+            }
+        }
+    }
+    None
+}
+
+/// Conductor: build with debug information and start a native debugger.
+fn cmd_debug(o: &Opts) -> ExitCode {
+    let quiet_build = Opts { release: false, quiet: o.quiet || !o.verbose, ..clone_opts(o) };
+    let exe = match cmd_assemble(&quiet_build) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let (program, mut args) = match &o.debugger {
+        Some(cmd) => {
+            let mut parts = cmd.split_whitespace().map(str::to_string);
+            let Some(program) = parts.next() else { return tool_error("--debugger is empty") };
+            (PathBuf::from(program), parts.collect())
+        }
+        None => match find_debugger() {
+            Some(found) => found,
+            None => {
+                eprintln!(
+                    "Built {} with debug information, but no debugger was found on PATH.\n\
+                     Install {} or pass --debugger <command>.",
+                    exe.display(),
+                    if cfg!(windows) { "the Windows debuggers (cdb/WinDbg), LLDB or GDB" } else { "LLDB or GDB" }
+                );
+                return ExitCode::from(exit::TOOL_ERROR);
+            }
+        },
+    };
+    args.push(exe.display().to_string());
+    args.extend(o.positional.iter().cloned());
+    if !o.quiet {
+        eprintln!("Conductor: {} {}", program.display(), args.join(" "));
+    }
+    match Command::new(&program).args(&args).status() {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1).clamp(0, 255) as u8),
+        Err(e) => tool_error(format!("could not start `{}`: {e}", program.display())),
+    }
 }
 
 fn cmd_repl() -> ExitCode {

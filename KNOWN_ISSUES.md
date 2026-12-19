@@ -54,7 +54,6 @@
 - **Ticket tests run one process each.** Every named `fn test_*()` is compiled
   and linked as its own executable, so large tickets build slowly. Tests run
   sequentially.
-- **Not implemented:** `repair`, `fmt`, `lint`, `speedtest`, `doc`, `repl`. These commands exit with code 3.
 - **Fuzzing has not been run.** The `fuzz/` harness compiles (`cargo check` on stable), but it has not been run locally or in CI because it needs nightly Rust and `cargo-fuzz`.
 - **Inspector is conservative about mutation.** Any method call on a variable
   counts as a write, so `let mut` on a value that only has read-only methods
@@ -94,3 +93,9 @@
   `cargo install --path crates/train-lsp`. The grammar highlights `move`,
   `extern` and `signal` as keywords wherever they appear, although the
   lexer treats them as identifiers.
+- **Conductor has not been exercised in a live debugging session here.** The
+  launch path and generated configurations are tested, and debug builds emit
+  PDB/DWARF line tables and scalar locals, but no debugger was installed on
+  the development machine to step through a program. Conductor has no
+  adapter of its own and relies on cdb/WinDbg, LLDB, GDB or the VS Code C/C++
+  and CodeLLDB extensions.
