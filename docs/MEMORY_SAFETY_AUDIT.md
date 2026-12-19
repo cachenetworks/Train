@@ -92,3 +92,35 @@ LeakSanitizer or UndefinedBehaviorSanitizer diagnostic was observed.
   have no capacity limit. TIR independently validates exactly-once task-handle
   joins against worker signatures. General future semantics,
   foreign pointer contracts and formal verification remain outstanding.
+
+## Phase 7
+
+Internal review, 2026-12-19, Windows x86-64 and Debian WSL x86-64.
+
+- The compiler shares immutable native ISA objects by profile. Explicit
+  target requests bypass the cache. No source, function context or mutable
+  program data is shared between compilations.
+- The generated stdout buffer has 65536 bytes and a separate length and
+  mode. Before copying, the unsigned incoming length is compared with
+  remaining capacity. Overflow flushes and resets the offset. A single
+  oversized write bypasses the copy. Worker programs never append to the
+  buffer. Terminal output is direct. Foreign calls and panic paths have
+  explicit flush tests. Short writes remain a data-loss risk.
+- The C ownership and task harnesses and six fixtures in both compilation
+  profiles passed ASan, leak detection and UBSan using the release compiler
+  with the procedure in scripts/check_ownership.py. These sanitizers
+  instrument C code, not the generated machine instructions.
+- Running sh scripts/fuzz.sh 10 with an existing corpus completed lex
+  (17161), parse (5164), check (2559), compile (2372), fmt (19436) and lint
+  (5571) without a crash. Counts include corpus replay. The check and
+  compile targets spent their budgets replaying seeds. Additional runs with a smaller starting
+  corpus completed 4360 checker and 1501 compiler executions including
+  mutations. A separate probe
+  with a three-second per-input timeout timed out on generic_recursion.train.
+  The normal run completed and the rejection suite verified T0071. These
+  bounded checks provide no proof of memory safety.
+- Valgrind Memcheck passed all 47 programs on Debian WSL using the
+  release trainc and scripts/memcheck.sh. The final run used Git-exported
+  fixtures plus output_buffer after Windows line endings and a conversion
+  error in the temporary copy caused output mismatches. Panic exits skip
+  leak checking by design. No repository expectations were changed.

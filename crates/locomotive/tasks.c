@@ -38,7 +38,18 @@ static void lock_flags(void) { pthread_mutex_lock(&flag_mutex); }
 static void unlock_flags(void) { pthread_mutex_unlock(&flag_mutex); }
 #endif
 
+
+// Generated programs export train_flush_stdout; standalone builds of this
+// runtime (tests) fall back to a no-op.
+#ifdef _MSC_VER
+void train_flush_stdout_none_tasks(void) {}
+#pragma comment(linker, "/alternatename:train_flush_stdout=train_flush_stdout_none_tasks")
+void train_flush_stdout(void);
+#else
+__attribute__((weak)) void train_flush_stdout(void) {}
+#endif
 static void fail_task(const char *message) {
+    train_flush_stdout();
     fprintf(stderr, "train: panic: %s\n", message);
     // Other workers may still be running or panicking. Do not run atexit
     // handlers concurrently with them.

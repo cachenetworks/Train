@@ -68,3 +68,30 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: cargo build --locked --release -p locomotive
       - run: sh scripts/race_check.sh target/release/trainc
+
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: python3 scripts/package.py
+      - run: python3 scripts/verify_package.py dist/*.tar.gz
+      - name: Check redirected write count
+        run: |
+          target/release/trainc tests/run-pass/output_buffer.train --release --emit obj -o target/out.o
+          cc target/out.o tests/output_writes.c -Wl,--wrap=write -o target/out
+          target/out > target/actual
+          cmp target/actual tests/run-pass/output_buffer.out
+      - run: sh scripts/memcheck.sh
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo +nightly install cargo-fuzz --locked
+      - run: sh scripts/fuzz.sh 15
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: |
+            fuzz/*.log
+            fuzz/artifacts/

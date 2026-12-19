@@ -151,6 +151,7 @@ pub fn compile_object(
         .map_err(|e| e.to_string())?;
     let module = ObjectModule::new(builder);
     let debug = opts.debug_info.then(DebugState::default);
+    let buffer_stdout = !info.native.values().any(|n| matches!(n, train_types::Native::Worker));
     let mut g = Gen {
         module,
         info,
@@ -159,6 +160,7 @@ pub fn compile_object(
         fns: HashMap::new(),
         worker_thunks: HashMap::new(),
         windows,
+        buffer_stdout,
         locate,
         debug,
     };
@@ -223,6 +225,31 @@ fn target_isa(opt: OptLevel, target: Option<&str>) -> Result<OwnedTargetIsa, Str
     if target.is_none() && cfg!(all(windows, target_arch = "aarch64")) {
         return Err("unsupported host: ARM64 Windows COFF relocations are unavailable".into());
     }
+    if target.is_some() {
+        return build_isa(opt, target);
+    }
+    // Repeated compilations in one process share immutable host settings.
+    type Cached = std::sync::OnceLock<Result<OwnedTargetIsa, String>>;
+    static DEBUG: Cached = Cached::new();
+    static RELEASE: Cached = Cached::new();
+    let cache = match opt {
+        OptLevel::Debug => &DEBUG,
+        OptLevel::Release => &RELEASE,
+    };
+    cache.get_or_init(|| build_isa(opt, None)).clone()
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn host_settings_are_reused_per_profile() {
+    use std::sync::Arc;
+    let debug = target_isa(OptLevel::Debug, None).unwrap();
+    assert!(Arc::ptr_eq(&debug, &target_isa(OptLevel::Debug, None).unwrap()));
+    assert!(!Arc::ptr_eq(&debug, &target_isa(OptLevel::Release, None).unwrap()));
+    assert!(target_isa(OptLevel::Debug, Some("invalid")).is_err());
+}
+
+fn build_isa(opt: OptLevel, target: Option<&str>) -> Result<OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     let level = match opt {
         OptLevel::Debug => "none",
@@ -322,7 +349,22 @@ struct Runtime {
     /// `strtod`, and the C formatter used for floats (see `define_print_f64`).
     strtod: FuncId,
     format_f64: FuncId,
+    /// `__train_out(ptr, len)`: buffered standard output.
+    out: FuncId,
+    /// `train_flush_stdout()`: write out the stdout buffer (exported for the
+    /// C runtimes' panic paths).
+    flush: FuncId,
+    isatty: FuncId,
+    /// C `fflush`, called with NULL after C imports so their stdio output
+    /// keeps its place relative to Train's.
+    fflush: FuncId,
+    out_buf: DataId,
+    /// `[len: u64, mode: u64]`; mode 0 = not decided, 1 = buffer, 2 = direct.
+    out_state: DataId,
 }
+
+/// Size of the standard output buffer.
+const OUT_CAP: i64 = 64 * 1024;
 
 struct Gen<'a> {
     module: ObjectModule,
@@ -332,6 +374,9 @@ struct Gen<'a> {
     fns: HashMap<String, FuncId>,
     worker_thunks: HashMap<String, FuncId>,
     windows: bool,
+    /// Buffer standard output. Off when the program has workers, which could
+    /// print concurrently.
+    buffer_stdout: bool,
     locate: LocateFn<'a>,
     debug: Option<DebugState>,
 }
@@ -420,7 +465,43 @@ impl Gen<'_> {
         let print_f64 = m.declare_function("__train_print_f64", Linkage::Local, &s_f64).map_err(e)?;
         let strtod = m.declare_function("strtod", Linkage::Import, &strtod_sig).map_err(e)?;
         let format_f64 = m.declare_function(format_name, Linkage::Import, &format_sig).map_err(e)?;
-        self.rt = Some(Runtime { write, exit, print_u64, print_i64, print_str, panic, print_f64, strtod, format_f64 });
+        let s_out = self.sig(&[ptr, ptr], &[]);
+        let isatty_sig = self.sig(&[types::I32], &[types::I32]);
+        let fflush_sig = self.sig(&[ptr], &[types::I32]);
+        let m = &mut self.module;
+        let out = m.declare_function("__train_out", Linkage::Local, &s_out).map_err(e)?;
+        let flush = m
+            .declare_function("train_flush_stdout", Linkage::Export, &Signature::new(m.isa().default_call_conv()))
+            .map_err(e)?;
+        let isatty = m
+            .declare_function(if self.windows { "_isatty" } else { "isatty" }, Linkage::Import, &isatty_sig)
+            .map_err(e)?;
+        let fflush = m.declare_function("fflush", Linkage::Import, &fflush_sig).map_err(e)?;
+        let out_buf = m.declare_data("__train_out_buf", Linkage::Local, true, false).map_err(e)?;
+        let out_state = m.declare_data("__train_out_state", Linkage::Local, true, false).map_err(e)?;
+        for (id, size) in [(out_buf, OUT_CAP as usize), (out_state, 16)] {
+            let mut desc = DataDescription::new();
+            desc.define_zeroinit(size);
+            desc.set_align(8);
+            self.module.define_data(id, &desc).map_err(e)?;
+        }
+        self.rt = Some(Runtime {
+            write,
+            exit,
+            print_u64,
+            print_i64,
+            print_str,
+            panic,
+            print_f64,
+            strtod,
+            format_f64,
+            out,
+            flush,
+            isatty,
+            fflush,
+            out_buf,
+            out_state,
+        });
         Ok(())
     }
 
@@ -500,8 +581,27 @@ impl Gen<'_> {
         Some(cranelift_codegen::ir::SourceLoc::new(d.locs.len() as u32))
     }
 
-    /// Emit a call to `write(fd, ptr, len)`.
+    /// Write `len` bytes at `ptr` to `fd`; standard output goes through the
+    /// buffer when it is enabled.
     fn emit_write(&mut self, b: &mut FunctionBuilder, fd: i64, ptr: Value, len: Value) {
+        if fd == 1 && self.buffer_stdout {
+            let out = self.module.declare_func_in_func(self.rt().out, b.func);
+            b.ins().call(out, &[ptr, len]);
+            return;
+        }
+        self.raw_write(b, fd, ptr, len);
+    }
+
+    /// Flush buffered standard output.
+    fn emit_flush(&mut self, b: &mut FunctionBuilder) {
+        if self.buffer_stdout {
+            let flush = self.module.declare_func_in_func(self.rt().flush, b.func);
+            b.ins().call(flush, &[]);
+        }
+    }
+
+    /// Emit a call to `write(fd, ptr, len)`.
+    fn raw_write(&mut self, b: &mut FunctionBuilder, fd: i64, ptr: Value, len: Value) {
         let write = self.module.declare_func_in_func(self.rt().write, b.func);
         let fd = b.ins().iconst(types::I32, fd);
         let len = if self.windows { b.ins().ireduce(types::I32, len) } else { len };
@@ -512,6 +612,7 @@ impl Gen<'_> {
         let fc = self.module.isa().frontend_config();
         let mut ctx = self.module.make_context();
         let mut fctx = FunctionBuilderContext::new();
+        self.define_output(&mut ctx, &mut fctx)?;
         let rt_print_u64 = self.rt().print_u64;
 
         // __train_print_u64(n): decimal digits into a stack buffer, one write.
@@ -601,6 +702,9 @@ impl Gen<'_> {
                     let ptr = b.ins().iadd_imm_s(s, 8);
                     g.emit_write(b, fd, ptr, len);
                 };
+                if is_panic {
+                    self.emit_flush(&mut b);
+                }
                 emit(self, &mut b, s);
                 if is_panic {
                     let exit = self.module.declare_func_in_func(self.rt().exit, b.func);
@@ -616,6 +720,117 @@ impl Gen<'_> {
             self.finish_fn(id, &mut ctx)?;
         }
         self.define_print_f64(&mut ctx, &mut fctx)
+    }
+
+    /// `train_flush_stdout()` and `__train_out(ptr, len)`. Output is buffered
+    /// up to `OUT_CAP` bytes unless standard output is a terminal, which is
+    /// checked once.
+    fn define_output(&mut self, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), String> {
+        let fc = self.module.isa().frontend_config();
+        let flags = MemFlagsData::trusted();
+
+        ctx.func.signature = Signature::new(self.call_conv());
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+            let entry = b.create_block();
+            let write = b.create_block();
+            let done = b.create_block();
+            b.switch_to_block(entry);
+            let state_gv = self.module.declare_data_in_func(self.rt().out_state, b.func);
+            let state = b.ins().symbol_value(types::I64, state_gv);
+            let len = b.ins().load(types::I64, flags, state, 0);
+            b.ins().brif(len, write, &[], done, &[]);
+            b.switch_to_block(write);
+            let buf_gv = self.module.declare_data_in_func(self.rt().out_buf, b.func);
+            let buf = b.ins().symbol_value(types::I64, buf_gv);
+            self.raw_write(&mut b, 1, buf, len);
+            let zero = b.ins().iconst(types::I64, 0);
+            b.ins().store(flags, zero, state, 0);
+            b.ins().jump(done, &[]);
+            b.switch_to_block(done);
+            b.ins().return_(&[]);
+            b.seal_all_blocks();
+            b.finalize(fc);
+        }
+        let flush_id = self.rt().flush;
+        self.finish_fn(flush_id, ctx)?;
+
+        ctx.func.signature = self.sig(&[types::I64, types::I64], &[]);
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+            let entry = b.create_block();
+            let decide = b.create_block();
+            let decided = b.create_block();
+            let direct = b.create_block();
+            let buffered = b.create_block();
+            let full = b.create_block();
+            let fits = b.create_block();
+            let copy = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            let (ptr, len) = (b.block_params(entry)[0], b.block_params(entry)[1]);
+            let state_gv = self.module.declare_data_in_func(self.rt().out_state, b.func);
+            let state = b.ins().symbol_value(types::I64, state_gv);
+            let mode = b.ins().load(types::I64, flags, state, 8);
+            b.ins().brif(mode, decided, &[mode.into()], decide, &[]);
+
+            // First output: a terminal gets every write immediately.
+            b.switch_to_block(decide);
+            let isatty = self.module.declare_func_in_func(self.rt().isatty, b.func);
+            let one = b.ins().iconst(types::I32, 1);
+            let call = b.ins().call(isatty, &[one]);
+            let tty = b.inst_results(call)[0];
+            let is_tty = b.ins().icmp_imm_s(IntCC::NotEqual, tty, 0);
+            let two = b.ins().iconst(types::I64, 2);
+            let one64 = b.ins().iconst(types::I64, 1);
+            let chosen = b.ins().select(is_tty, two, one64);
+            b.ins().store(flags, chosen, state, 8);
+            b.ins().jump(decided, &[chosen.into()]);
+
+            b.switch_to_block(decided);
+            b.append_block_param(decided, types::I64);
+            let mode = b.block_params(decided)[0];
+            let is_direct = b.ins().icmp_imm_s(IntCC::Equal, mode, 2);
+            b.ins().brif(is_direct, direct, &[], buffered, &[]);
+
+            b.switch_to_block(direct);
+            self.raw_write(&mut b, 1, ptr, len);
+            b.ins().return_(&[]);
+
+            // Flush first if the new bytes do not fit after what is buffered.
+            b.switch_to_block(buffered);
+            let cur = b.ins().load(types::I64, flags, state, 0);
+            let room = b.ins().iconst(types::I64, OUT_CAP);
+            let room = b.ins().isub(room, cur);
+            let overflow = b.ins().icmp(IntCC::UnsignedGreaterThan, len, room);
+            b.ins().brif(overflow, full, &[], fits, &[cur.into()]);
+
+            b.switch_to_block(full);
+            let flush = self.module.declare_func_in_func(self.rt().flush, b.func);
+            b.ins().call(flush, &[]);
+            let big = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, len, OUT_CAP);
+            let zero = b.ins().iconst(types::I64, 0);
+            b.ins().brif(big, direct, &[], fits, &[zero.into()]);
+
+            b.switch_to_block(fits);
+            b.append_block_param(fits, types::I64);
+            let cur = b.block_params(fits)[0];
+            b.ins().jump(copy, &[]);
+
+            b.switch_to_block(copy);
+            let buf_gv = self.module.declare_data_in_func(self.rt().out_buf, b.func);
+            let buf = b.ins().symbol_value(types::I64, buf_gv);
+            let dest = b.ins().iadd(buf, cur);
+            let config = self.module.target_config();
+            b.call_memcpy(config, dest, ptr, len);
+            let new_len = b.ins().iadd(cur, len);
+            b.ins().store(flags, new_len, state, 0);
+            b.ins().return_(&[]);
+            b.seal_all_blocks();
+            b.finalize(fc);
+        }
+        let out_id = self.rt().out;
+        self.finish_fn(out_id, ctx)
     }
 
     /// `__train_print_f64(x, single)`: the shortest `%.Ng` (N = 1..17) that
@@ -1017,6 +1232,7 @@ impl FnGen<'_, '_> {
 
     fn emit_return(&mut self, b: &mut FunctionBuilder, mut vals: Vals) {
         if self.is_main {
+            self.g.emit_flush(b);
             let zero = b.ins().iconst(types::I32, 0);
             b.ins().return_(&[zero]);
             return;

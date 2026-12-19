@@ -1,0 +1,1 @@
+depart { for i in 0..10000 { say("abcdefgh"); } say("done"); }

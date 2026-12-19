@@ -1,5 +1,15 @@
 # Known Issues and Limitations
 
+- The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
+  It supports one explicit carriage, fixed i64 arrays and scalar functions.
+  General strings, structs, generics, ownership, task support and full
+  trainc compatibility remain *Proposed*. Large recursive calls can exhaust
+  native stack space. The fixed point assumes the same C runtime and tools.
+- The earlier bootstrap/main.train interpreter cannot compile itself. It accepts
+  only a single depart block with one-letter lowercase locals and integer
+  arithmetic. Comments, strings, functions, control flow and native output
+  are unsupported. C getchar cannot distinguish EOF from a read failure.
+
 - **Loans are lexical and cover a whole named local.** Transfers use
   explicit `move`. Projected loans, alias reborrowing, partial moves,
   first-class references and user-defined destructors are unsupported.
@@ -15,7 +25,7 @@
 - **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
 - **Standard library breadth is limited.** `Option` and `Result` are now
-  prelude enums; Railway remains proposed.
+  prelude enums; Railway provides a subset of standard library functions.
 - **Closures.** First-class function values (`fn(A) -> R`) capture by copy
   only: no move captures, no mutable captures and no borrowed captures. Only a
   local can be called (`fs[0](1)` needs a `let` first), and module-qualified
@@ -61,7 +71,11 @@
 - **Ticket tests run one process each.** Every named `fn test_*()` is compiled
   and linked as its own executable, so large tickets build slowly. Tests run
   sequentially.
-- **Fuzzing has not been run.** The `fuzz/` harness compiles (`cargo check` on stable), but it has not been run locally or in CI because it needs nightly Rust and `cargo-fuzz`.
+- Fuzzing uses bounded input lengths and time budgets. It cannot exclude
+  deep recursion failures or guarantee safety of arbitrary foreign code.
+  The T0071 growing generic recursion fixture can exceed three seconds
+  under fuzz instrumentation while reaching the 1000-instance limit.
+- Redirected output can be delayed. The runtime does not retry short writes.
 - **Inspector is conservative about mutation.** Any method call on a variable
   counts as a write, so `let mut` on a value that only has read-only methods
   called is not reported. Unused parameters, unused closures and dead code are

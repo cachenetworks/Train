@@ -1,4 +1,4 @@
-# Train Grammar (v0.1.12)
+# Train Grammar (v1.0.0)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are
@@ -107,7 +107,7 @@ slices use the same indexing and `for` syntax as arrays.
 
 ## Advanced syntax restrictions
 
-See [specification section 11](SPECIFICATION.md#11-advanced-language-unreleased)
+See [specification section 11](SPECIFICATION.md#11-advanced-language)
 for closure body restrictions, contextual iterator and signal syntax,
 worker signatures and the scalar-only C ABI.
 
@@ -115,3 +115,50 @@ worker signatures and the scalar-only C ABI.
 
 - Nesting depth of blocks and expressions: 128 (`T0007`).
 - Source file size: 64 MiB (`T0006`).
+
+## Experimental bootstrap subset
+
+Only bootstrap/main.train uses these productions. Whitespace is ASCII space,
+tab, CR or LF and can separate tokens. A separator after let is required.
+
+```ebnf
+program = "depart" "{" { statement } "}" EOF ;
+statement = "let" SPACE name "=" sum ";" | "say" "(" sum ")" ";" ;
+sum = product { ("+" | "-") product } ;
+product = atom { ("*" | "/" | "%") atom } ;
+atom = digits | name | "-" atom | "(" sum ")" ;
+digits = digit { digit } ;
+digit = "0" ... "9" ;
+name = "a" ... "z" ;
+SPACE = (" " | TAB | CR | LF) { " " | TAB | CR | LF } ;
+```
+
+## Self-hosting native subset
+
+These productions describe bootstrap/self/compiler.train only. The scanner
+skips spaces, tabs, CR, LF, line comments and nested block comments.
+A name starts with ASCII letter or underscore, followed by letters,
+underscores or digits. Train keywords, rt and say are reserved bindings.
+
+```ebnf
+entry = [ "board" name ";" ] { function } "depart" block EOF ;
+module = "carriage" name ";" { "pub" function } EOF ;
+function = "fn" name "(" [ param { "," param } ] ")" "-" ">" "i64" block ;
+param = name ":" "i64" ;
+block = "{" { statement } "}" ;
+statement = "let" [ "mut" ] name "=" ( expr | "[" zero ";" decimal "]" ) ";"
+          | name [ "[" expr "]" ] "=" expr ";"
+          | "if" expr block [ "else" block ] | "while" expr block
+          | "return" expr ";" | "say" "(" expr ")" ";" | expr ";" ;
+expr = sum [ ( "==" | "!=" | "<" | ">" | "<=" | ">=" ) sum ] ;
+sum = product { ( "+" | "-" ) product } ;
+product = atom { ( "*" | "/" | "%" ) atom } ;
+atom = decimal | "-" atom | "(" expr ")" | name [ "[" expr "]" ]
+     | name [ "." name ] "(" [ arg { "," arg } ] ")" ;
+arg = expr | runtime_literal ;
+```
+
+Decimal tokens contain one or more digits up to i64::MAX. A zero token
+has numeric value zero. Runtime literals contain printable ASCII between
+double quotes, excluding double quotes, backslashes and question marks.
+The type and scope restrictions are in the specification.

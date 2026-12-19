@@ -1,10 +1,14 @@
 # Train Language Specification
 
-**Status:** draft, tracking compiler v0.1.12. This document describes what is
+**Status:** compiler v1.0.0. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
 The concrete syntax is in [GRAMMAR.md](GRAMMAR.md).
+
+Redirected standard output may be buffered up to 64 KiB. Train flushes
+pending output before foreign calls, on normal exit and on Train panic.
+Terminal output and programs with native workers use direct writes.
 
 ## 1. Programs and modules
 
@@ -576,7 +580,7 @@ See [RFC 0001](rfcs/0001-ownership.md) and the
 - Stack overflow from deep recursion is not detected by Train. The operating
   system terminates the process.
 
-## 11. Advanced language (unreleased)
+## 11. Advanced language
 
 ### 11.1 Local expression closures
 
@@ -775,3 +779,47 @@ Relative paths resolve from the project root, and aliases determine link order
 lexicographically. Absolute paths are also allowed. Pointers, callbacks,
 variadics, aggregate layouts, automatic library discovery and exports remain
 *Proposed*.
+
+## Experimental bootstrap interpreter
+
+The separate [Train compiler prototype](../bootstrap/main.train) accepts
+the [bootstrap subset](GRAMMAR.md#experimental-bootstrap-subset). It
+reads one program from standard input and compiles the entire stream to
+in-memory postfix bytecode before executing it. Integer literals range from
+0 through 9223372036854775807. All operations use checked i64 semantics.
+Division truncates toward zero. A binding becomes visible after its
+initializer and can shadow an earlier binding. Each say prints one number.
+Syntax errors go to stdout followed by an assertion panic (exit 101).
+Positions count bytes from zero after the C runtime's input translation.
+The input limit is 4096 bytes and recursive expression depth is limited to
+48, counting nested operands as well as parentheses. This prototype is
+outside the stable language compatibility guarantee.
+
+## Self-hosting native subset
+
+The experimental compiler in bootstrap/self accepts the
+[native subset grammar](GRAMMAR.md#self-hosting-native-subset).
+It emits C for Linux x86-64. The default trainc remains unchanged.
+
+- ASCII names are case-sensitive. Comments can nest inside block comments.
+  Diagnostics use one-based lines and zero-based half-open byte spans
+  relative to the current file. A span identifies the token at detection.
+- Functions take up to eight i64 values, return i64 and end with an explicit
+  return. Calls can target the current function or earlier declarations.
+  Arguments and binary operands evaluate left to right. Checked arithmetic,
+  including division and remainder, terminates with status 101 on failure.
+  Comparisons produce conditions. Conditions and integers cannot substitute
+  for one another. Branches and loops introduce lexical scopes.
+- Locals infer i64 or mutable fixed i64 arrays initialized with zeros.
+  Lengths are decimal constants from 1 to 4096. Indexing checks both bounds.
+  Assignment requires mutability. Arrays cannot be passed or returned.
+- A single board declaration selects either the rt runtime or one explicit
+  carriage file. A carriage declares its name and exports pub functions.
+  The driver supplies the module path explicitly. Module calls in the
+  entry file require qualification. Runtime calls use the signatures in
+  bootstrap/self/rt.carriage. Only designated parameters accept literal
+  strings. The runtime includes bounded word storage and stream I/O.
+- Combined input occupies at most 199900 bytes including an EOF slot per
+  file. Block and expression parsing share a nesting budget of 64. Runtime
+  recursion and local arrays use the native stack. Unsupported constructs
+  are outside the subset and the 1.x compatibility guarantee.

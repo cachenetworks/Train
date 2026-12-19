@@ -125,12 +125,26 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Platform REPL
 
 ## Phase 7 — Production readiness
-- [ ] Compiler fuzzing
+- [x] Compiler fuzzing (six cargo-fuzz targets, Debian WSL)
 - [x] Security review ([docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md); internal, two findings fixed)
-- [ ] Memory-safety review
+- [x] Memory-safety review (internal, [audit](docs/MEMORY_SAFETY_AUDIT.md#phase-7))
 - [x] Compatibility test suite ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); documentation examples are now tested)
-- [ ] Compile-time and runtime performance work
+- [x] Compile-time and runtime performance work (host ISA reuse and redirected output batching)
 - [x] Platform validation ([docs/PLATFORMS.md](docs/PLATFORMS.md): Windows and Linux; macOS not yet supported)
 - [x] Installers (`scripts/install.sh`, `scripts/install.ps1`, `scripts/package.py` release archives)
 - [x] Published documentation and tutorials (https://trainlang.xyz/learn.html and /docs/, rendered from this repository)
-- [ ] Stable release
+- [x] Stable release (1.0.0 local Windows and Linux x86-64 archives, public upload pending)
+
+## Phase 8 - Self-hosting (v2.0)
+
+Scope: [native bootstrap subset](bootstrap/README.md).
+
+- [x] Build a Train-written arithmetic subset compiler and bytecode VM with native differential tests
+- [x] Token spans, comments, identifiers and source diagnostics
+- [x] Functions, control flow, type checking and aggregate values (fixed i64 arrays)
+- [x] Compiler runtime, modules, file I/O and executable emission (one carriage, Python driver and C runtime)
+- [x] Compile the compiler with itself and verify a fixed-point rebuild (identical C and ELF on Linux x86-64)
+
+## Beyond the bootstrap subset
+
+- [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.

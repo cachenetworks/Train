@@ -16,11 +16,14 @@ reflects the code in this repository.
 | v0.6.0 | Switching Tracks | `track` structured concurrency, async | Initial scalar worker subset implemented, unreleased ([RFC 0002](docs/rfcs/0002-advanced-language.md)) |
 | v0.7.0 | Green Signals | Signal LSP, Rail formatter, Inspector linter, VS Code | Not started |
 | v0.8.0 | Connecting Stations | C FFI, standard library breadth | Unsafe numeric imports and explicit object/archive linking implemented; broader interoperability and library pending |
-| v0.9.0 | Final Inspection | Security, performance, stabilisation | Not started |
-| v1.0.0 | All Aboard | Stable release | — |
+| v0.9.0 | Final Inspection | Security, performance, stabilisation | Implemented in 1.0.0 (internal review) |
+| v1.0.0 | All Aboard | Stable release | Local archives verified, public upload pending |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |
 | v1.5.0 | Transcontinental | Expanded platform support | — |
-| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | — |
+| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64, full language parity pending |
+
+The pre-1.0 rows record historical milestones. For current support and
+limitations see [Progress](PROGRESS.md) and [Known issues](KNOWN_ISSUES.md).
 
 ## Why v0.1.0 came before the v0.0.3 module system
 

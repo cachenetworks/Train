@@ -1,0 +1,19 @@
+carriage rt;
+unsafe extern "C" fn bt_get(a0: i64) -> i64;
+pub fn get(a0: i64) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_get(a0) } }
+unsafe extern "C" fn bt_set(a0: i64, a1: i64) -> i64;
+pub fn set(a0: i64, a1: i64) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_set(a0, a1) } }
+unsafe extern "C" fn bt_read() -> i64;
+pub fn read() -> i64 { unsafe("bounded bootstrap runtime operation") { bt_read() } }
+unsafe extern "C" fn bt_text(a0: str) -> i64;
+pub fn text(a0: str) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_text(a0) } }
+unsafe extern "C" fn bt_num(a0: i64) -> i64;
+pub fn num(a0: i64) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_num(a0) } }
+unsafe extern "C" fn bt_byte(a0: i64) -> i64;
+pub fn byte(a0: i64) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_byte(a0) } }
+unsafe extern "C" fn bt_equal(a0: i64, a1: i64, a2: str) -> i64;
+pub fn equal(a0: i64, a1: i64, a2: str) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_equal(a0, a1, a2) } }
+unsafe extern "C" fn bt_fail(a0: i64, a1: i64, a2: i64, a3: str) -> i64;
+pub fn fail(a0: i64, a1: i64, a2: i64, a3: str) -> i64 { unsafe("bounded bootstrap runtime operation") { bt_fail(a0, a1, a2, a3) } }
+unsafe extern "C" fn bt_module() -> i64;
+pub fn module() -> i64 { unsafe("reads only the explicitly supplied module stream") { bt_module() } }

@@ -400,6 +400,9 @@ impl FnGen<'_, '_> {
                 let mut wants: Vec<Ty> = sig.receiver.iter().map(|r| r.1).collect();
                 wants.extend(&sig.params);
                 let foreign = matches!(self.info().native.get(func), Some(train_types::Native::Import(_)));
+                if foreign {
+                    self.g.emit_flush(b);
+                }
                 let mut vals = Vec::new();
                 for (a, &w) in args.iter().zip(&wants) {
                     let v = self.tir_operand(b, body, a, w)?;
@@ -411,6 +414,11 @@ impl FnGen<'_, '_> {
                     }
                 }
                 let mut results = self.native_call(b, func, &vals, sig.ret)?;
+                if foreign {
+                    let fflush = self.g.module.declare_func_in_func(self.g.rt().fflush, b.func);
+                    let all = b.ins().iconst(types::I64, 0);
+                    b.ins().call(fflush, &[all]);
+                }
                 if foreign && sig.ret == Ty::Bool {
                     // C `_Bool` is 0 or 1 in the low byte; normalise defensively.
                     results[0] = b.ins().icmp_imm_s(IntCC::NotEqual, results[0], 0);

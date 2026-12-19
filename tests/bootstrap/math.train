@@ -1,0 +1,9 @@
+depart {
+    let a = 2 + 3 * 4;
+    let b = -(a - 20);
+    say(a);
+    say(b);
+    say(24 / 3 / 2);
+    say(-13 % 5);
+    say(a - b - 1);
+}

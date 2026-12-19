@@ -79,3 +79,12 @@ Environment:
   runtime.
 - No C reference was run: no C compiler (`cl`, `gcc`, `clang`) is on this
   machine's PATH.
+
+## Train 1.0 redirected output
+
+On Debian WSL x86-64, the release output_buffer fixture emitted 10001 lines
+(90005 bytes) with two stdout write calls. The Linux readiness job links
+tests/output_writes.c with --wrap=write and checks both call count and
+exact output. This measures calls, not elapsed time. The codegen unit test
+checks native ISA reuse by pointer identity within a profile. No compile
+time speedup percentage has been measured.

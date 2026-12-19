@@ -318,3 +318,29 @@ version recorded in `freight.lock` must match its locked checksum. A
 mismatch means tampering, because published versions are immutable, so it
 is an error, not a silent lockfile update. The lockfile format is
 `lock-version = 2`; older lockfiles are rewritten on the next resolution.
+
+## D-036: Train 1.x compatibility and performance (2026-12-19)
+
+Stability covers documented source behaviour on the two validated x86-64
+platforms. Rebuild objects when upgrading. Cache immutable host ISA settings
+per profile, keeping explicit cross-target requests independent. Only batch
+redirected output in programs without workers to avoid shared buffer writes.
+
+## D-037: Bootstrap through a Train bytecode compiler
+
+Keep the Rust toolchain as stage 0 and a differential reference. Stage 1
+uses scalar getchar for input, a precedence parser, numeric local slots
+and a checked stack interpreter. Buffering the bytecode prevents invalid
+trailing input from executing earlier statements. The initial bounds limit
+native recursion and repeated value copies. Native code generation and a
+fixed-point rebuild remain *Proposed*.
+
+## D-038: Self-host the native subset through C
+
+Keep the earlier bytecode experiment and the production Rust compiler.
+Use a separate compiler written in the syntax it accepts. Numbered C
+temporaries preserve source evaluation order. The trusted C runtime
+implements checked arithmetic, bounded memory and stream operations.
+The host driver selects input files and handles cc. Keeping the generated
+filename stable removes incidental ELF filename differences from the
+two-generation comparison. Compare actual bytes before installing output.

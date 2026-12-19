@@ -1,5 +1,7 @@
 # Train
 
+The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64. The release toolchain still uses Rust.
+
 **Write safe code. Stay on track. Never derail.**
 *Serious performance. Ridiculous branding.*
 
@@ -7,11 +9,10 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v0.1.12 "Interlocking, part 2"** is an early compiler for a
+> **Status: v1.0.0 "All Aboard"** is the first stable toolchain for a
 > growing language subset (integers, floats, booleans, characters, functions, control flow, modules,
 > structs, enums, methods, `match`, arrays, `for` loops, generics and traits). It compiles
-> to **native standalone executables** through Cranelift. Ownership,
-> collections, strings and most tooling are not built yet. See
+> to **native standalone executables** through Cranelift. See the [compatibility policy](docs/COMPATIBILITY.md) for the stable scope. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ```train
@@ -162,7 +163,7 @@ depart {
 ```
 
 Train supports [explicit moves, scoped loans and unsafe call boundaries](docs/SPECIFICATION.md#9-ownership-and-memory-safety).
-The unreleased advanced language implementation includes local value-capturing
+The advanced language implementation includes local value-capturing
 closures, custom iterators, prelude `Option` and `Result`, `?` propagation,
 structured native worker groups, typed signals and unsafe scalar C imports.
 Native objects and static archives can be linked via `trainc --link PATH`

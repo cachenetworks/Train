@@ -1,0 +1,996 @@
+// Train to C bootstrap. State words:
+// 0..3 token start, exclusive end, kind and line, 4 next symbol, 5 temporary,
+// 6 parse depth, 7 entry flag, 8 runtime import, 9 current scanning line,
+// 11..12 module spelling, 13 first local symbol, 14 source base.
+// Token kinds are ASCII, 0 EOF, 256..259 comparisons, 300..302 name/number/text.
+// The source occupies 100..199999. Symbols start at 200000.
+board rt;
+
+fn error(code: i64) -> i64 {
+    if code == 1 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unterminated block comment [T0003]"); }
+    if code == 2 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unsupported string byte or escape"); }
+    if code == 3 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unexpected control byte"); }
+    if code == 4 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unexpected token [T0010]"); }
+    if code == 5 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected identifier"); }
+    if code == 6 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "symbol limit exceeded"); }
+    if code == 7 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected decimal literal"); }
+    if code == 8 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "integer out of range [T0027]"); }
+    if code == 9 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected i64 expression [T0021]"); }
+    if code == 10 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "nesting limit exceeded [T0007]"); }
+    if code == 11 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected expression"); }
+    if code == 12 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unknown module [T0032]"); }
+    if code == 13 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unknown runtime function"); }
+    if code == 14 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "undefined name [T0020]"); }
+    if code == 15 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected type i64 [T0024]"); }
+    if code == 16 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unreachable statement"); }
+    if code == 17 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "condition requires a comparison [T0021]"); }
+    if code == 18 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected mutable zero array of length 1..4096"); }
+    if code == 19 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "return outside function"); }
+    if code == 20 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "cannot assign immutable binding [T0022]"); }
+    if code == 21 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "duplicate declaration [T0025]"); }
+    if code == 22 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "maximum eight parameters"); }
+    if code == 23 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "missing final return"); }
+    if code == 24 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected depart [T0012]"); }
+    if code == 25 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "module name mismatch [T0034]"); }
+    if code == 26 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "expected pub fn"); }
+    if code == 27 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "reserved identifier"); }
+    if code == 28 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "invalid operand type [T0028]"); }
+    if code == 29 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "invalid interpolation [T0011]"); }
+    if code == 30 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "wrong argument count: expected expression [T0023]"); }
+    if code == 32 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unsafe call requires a reason [T0083]"); }
+    if code == 33 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "unsupported foreign declaration [T0085]"); }
+    if code == 34 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "missing safety reason [T0013]"); }
+    if code == 31 { rt.fail(rt.get(3), rt.get(0) - rt.get(14), rt.get(1) - rt.get(14), "loop control outside loop [T0029]"); }
+    rt.fail(rt.get(3), rt.get(0) - 100, rt.get(1) - 100, "invalid bootstrap source");
+    return code;
+}
+
+fn digit(c: i64) -> i64 {
+    if c < 48 { return 0; }
+    if c > 57 { return 0; }
+    return 1;
+}
+
+fn letter(c: i64) -> i64 {
+    if c == 95 { return 1; }
+    if c < 65 { return 0; }
+    if c <= 90 { return 1; }
+    if c < 97 { return 0; }
+    if c <= 122 { return 1; }
+    return 0;
+}
+
+fn bump() -> i64 {
+    let p = rt.get(1);
+    if rt.get(p) == 10 { rt.set(9, rt.get(9) + 1); }
+    rt.set(1, p + 1);
+    return rt.get(p);
+}
+
+fn next() -> i64 {
+    let mut more = 1;
+    while more == 1 {
+        let p = rt.get(1);
+        let c = rt.get(p);
+        rt.set(0, p);
+        rt.set(3, rt.get(9));
+        more = 0;
+        if c == 32 { more = 1; }
+        if c == 9 { more = 1; }
+        if c == 10 { more = 1; }
+        if c == 13 { more = 1; }
+        if more == 1 { bump(); }
+        if c == 47 {
+            if rt.get(p + 1) == 47 {
+                let mut line = 1;
+                while line == 1 {
+                    if rt.get(rt.get(1)) < 0 { line = 0; }
+                    else {
+                        if rt.get(rt.get(1)) == 10 { line = 0; }
+                        bump();
+                    }
+                }
+                more = 1;
+            }
+            if rt.get(p + 1) == 42 {
+                bump(); bump();
+                let mut nesting = 1;
+                while nesting > 0 {
+                    let a = bump();
+                    if a < 0 { error(1); }
+                    if a == 47 {
+                        if rt.get(rt.get(1)) == 42 { bump(); nesting = nesting + 1; }
+                    } else {
+                        if a == 42 {
+                            if rt.get(rt.get(1)) == 47 { bump(); nesting = nesting - 1; }
+                        }
+                    }
+                }
+                more = 1;
+            }
+        }
+    }
+    let c = rt.get(rt.get(1));
+    if c < 0 { return rt.set(2, 0); }
+    bump();
+    if letter(c) == 1 {
+        while letter(rt.get(rt.get(1))) + digit(rt.get(rt.get(1))) > 0 { bump(); }
+        return rt.set(2, 300);
+    }
+    if digit(c) == 1 {
+        while digit(rt.get(rt.get(1))) == 1 { bump(); }
+        return rt.set(2, 301);
+    }
+    if c == 34 {
+        while rt.get(rt.get(1)) != 34 {
+            let b = bump();
+            if b < 32 { error(2); }
+            if b > 126 { error(2); }
+            if b == 92 { error(2); }
+            if b == 63 { error(2); }
+        }
+        bump();
+        return rt.set(2, 302);
+    }
+    if c == 38 { if rt.get(rt.get(1)) == 38 { bump(); return rt.set(2, 261); } }
+    if c == 124 { if rt.get(rt.get(1)) == 124 { bump(); return rt.set(2, 262); } }
+    if rt.get(rt.get(1)) == 61 {
+        if c == 61 { bump(); return rt.set(2, 256); }
+        if c == 33 { bump(); return rt.set(2, 257); }
+        if c == 60 { bump(); return rt.set(2, 258); }
+        if c == 62 { bump(); return rt.set(2, 259); }
+    }
+    if c < 32 { error(3); }
+    return rt.set(2, c);
+}
+
+fn need(k: i64) -> i64 {
+    if rt.get(2) != k { error(4); }
+    return next();
+}
+
+fn word() -> i64 { return rt.get(0); }
+fn endpos() -> i64 { return rt.get(1); }
+
+fn copybytes(a: i64, b: i64) -> i64 {
+    let mut i = a;
+    while i < b { rt.byte(rt.get(i)); i = i + 1; }
+    return 0;
+}
+
+fn same(a: i64, b: i64) -> i64 {
+    if b - a != endpos() - word() { return 0; }
+    let mut i = 0;
+    while i < b - a {
+        if rt.get(a + i) != rt.get(word() + i) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Symbol records hold spelling, kind and arity or array length.
+fn define(kind: i64, size: i64) -> i64 {
+    if rt.get(2) != 300 { error(5); }
+    if rt.get(13) > 200000 {
+        if same(rt.get(11), rt.get(12)) == 1 { error(27); }
+    }
+    if rt.equal(word(), endpos(), "rt") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "let") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "mut") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "fn") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "if") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "else") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "return") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "while") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "depart") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "board") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "carriage") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "pub") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "true") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "false") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "for") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "in") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "loop") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "break") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "continue") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "struct") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "enum") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "impl") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "trait") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "match") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "as") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "unsafe") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "async") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "await") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "track") == 1 { error(27); }
+    if rt.equal(word(), endpos(), "say") == 1 { error(27); }
+    let s = rt.get(4);
+    if s >= 399996 { error(6); }
+    rt.set(200000 + s, 64);
+    rt.set(s, word()); rt.set(s + 1, endpos());
+    rt.set(s + 2, kind); rt.set(s + 3, size);
+    rt.set(4, s + 4);
+    next();
+    return s;
+}
+
+fn find(low: i64, high: i64) -> i64 {
+    let mut s = high;
+    while s > low {
+        s = s - 4;
+        if same(rt.get(s), rt.get(s + 1)) == 1 { return s; }
+    }
+    return 0;
+}
+
+fn lookup() -> i64 { return find(rt.get(13), rt.get(4)); }
+
+fn number() -> i64 {
+    if rt.get(2) != 301 { error(7); }
+    let mut i = word();
+    let mut n = 0;
+    while i < endpos() {
+        let d = rt.get(i) - 48;
+        if n > (9223372036854775807 - d) / 10 { error(8); }
+        n = n * 10 + d;
+        i = i + 1;
+    }
+    next();
+    return n;
+}
+
+fn temp() -> i64 {
+    let t = rt.get(5) + 1;
+    rt.set(5, t);
+    rt.text("I t"); rt.num(t); rt.text("=");
+    return t;
+}
+
+fn finish() -> i64 { rt.text(";"); return rt.byte(10); }
+
+// Symbol types live at 400000..599999, parameter types at 600000..999999.
+// Temporary type tags occupy the remaining bank. Negative widths are unsigned.
+fn typeword() -> i64 {
+    let mut ty = 0;
+    if rt.equal(word(), endpos(), "i8") == 1 { ty = 8; }
+    if rt.equal(word(), endpos(), "i16") == 1 { ty = 16; }
+    if rt.equal(word(), endpos(), "i32") == 1 { ty = 32; }
+    if rt.equal(word(), endpos(), "i64") == 1 { ty = 64; }
+    if rt.equal(word(), endpos(), "u8") == 1 { ty = -8; }
+    if rt.equal(word(), endpos(), "u16") == 1 { ty = -16; }
+    if rt.equal(word(), endpos(), "u32") == 1 { ty = -32; }
+    if rt.equal(word(), endpos(), "u64") == 1 { ty = -64; }
+    if rt.equal(word(), endpos(), "bool") == 1 { ty = 1; }
+    if rt.equal(word(), endpos(), "str") == 1 { ty = 2; }
+    if ty == 0 { if rt.get(18) == 1 { error(33); } error(15); }
+    next();
+    return ty;
+}
+
+fn mark(t: i64, ty: i64) -> i64 {
+    rt.set(1000000 + t, ty);
+    return t;
+}
+
+fn tyof(t: i64) -> i64 { return rt.get(1000000 + t); }
+
+fn requiretype(t: i64, ty: i64) -> i64 {
+    if ty != 0 { if tyof(t) != ty { error(9); } }
+    return t;
+}
+
+fn paramtype(f: i64, i: i64) -> i64 {
+    return 600000 + (f - 200000) * 2 + i;
+}
+
+// Accumulate the prefix and check the final digit separately so both
+// i64::MIN and u64::MAX can be written without overflowing the compiler.
+fn literalvalue(want: i64, negative: i64) -> i64 {
+    let mut ty = want;
+    if ty == 0 { ty = 64; }
+    if ty == 1 { ty = 64; }
+    if ty == 2 { error(9); }
+    if ty < 0 { if negative == 1 { error(28); } }
+    let mut bits = ty - 1;
+    if ty < 0 { bits = -ty; }
+    let mut limit = 0;
+    let mut i = 0;
+    while i < bits {
+        if i < 63 { limit = limit * 2 + 1; }
+        i = i + 1;
+    }
+    let mut prefix = limit / 10;
+    let mut last = limit % 10 + negative;
+    if bits == 64 { prefix = 1844674407370955161; last = 5; }
+    let mut n = 0;
+    let mut pos = word();
+    while pos < endpos() {
+        let d = rt.get(pos) - 48;
+        if n > prefix { error(8); }
+        if n == prefix { if d > last { error(8); } }
+        if pos + 1 < endpos() {
+            if n > prefix / 10 { error(8); }
+            n = n * 10 + d;
+        }
+        pos = pos + 1;
+    }
+    let t = temp();
+    rt.text("(I)(");
+    if negative == 1 { rt.text("0ULL-"); }
+    pos = word();
+    while rt.get(pos) == 48 { pos = pos + 1; }
+    if pos == endpos() { rt.text("0"); }
+    else { copybytes(pos, endpos()); }
+    rt.text("ULL)"); finish();
+    next();
+    return mark(t, ty);
+}
+
+fn priority(op: i64) -> i64 {
+    if op == 60 { return 1; }
+    if op == 62 { return 1; }
+    if op >= 256 { if op <= 259 { return 1; } }
+    if op == 43 { return 2; }
+    if op == 45 { return 2; }
+    if op == 42 { return 3; }
+    if op == 47 { return 3; }
+    if op == 37 { return 3; }
+    return 0;
+}
+
+fn binding(op: i64) -> i64 {
+    if op == 262 { return 1; }
+    if op == 261 { return 2; }
+    let rank = priority(op);
+    if rank == 0 { return 0; }
+    return rank + 2;
+}
+
+fn scalar(t: i64) -> i64 {
+    if tyof(t) == 1 { error(9); }
+    if tyof(t) == 2 { error(9); }
+    return t;
+}
+
+fn enter() -> i64 {
+    if rt.get(6) >= 64 { error(10); }
+    return rt.set(6, rt.get(6) + 1);
+}
+
+fn leave() -> i64 { return rt.set(6, rt.get(6) - 1); }
+
+// Each operand carries a checked scalar type.
+// Emit each operand before its consumer to preserve evaluation order in C.
+fn expr(minimum: i64, want: i64) -> i64 {
+    enter();
+    let mut left = 0;
+    let mut special = 0;
+    if rt.get(2) == 302 { special = 1; }
+    if rt.get(2) == 33 { special = 2; }
+    if rt.equal(word(), endpos(), "if") == 1 { special = 3; }
+    if rt.equal(word(), endpos(), "unsafe") == 1 { special = 4; }
+    if special == 1 {
+        left = mark(temp(), 2);
+        rt.text("text_id("); copybytes(word(), endpos()); rt.text(")"); finish(); next();
+    }
+    if special == 2 {
+        next();
+        let rhs = requiretype(expr(6, 1), 1);
+        left = mark(temp(), 1); rt.text("!t"); rt.num(rhs); finish();
+    }
+    if special == 3 {
+        next();
+        let test = requiretype(expr(1, 0), 1);
+        left = temp(); rt.text("0"); finish();
+        rt.text("if(t"); rt.num(test); rt.text(")"); rt.byte(123);
+        need(123);
+        let yes = expr(1, want);
+        mark(left, tyof(yes));
+        rt.text("t"); rt.num(left); rt.text("=t"); rt.num(yes); finish();
+        need(125);
+        if rt.equal(word(), endpos(), "else") == 0 { error(4); }
+        next(); need(123);
+        rt.byte(125); rt.text("else "); rt.byte(123);
+        let no = requiretype(expr(1, tyof(yes)), tyof(yes));
+        rt.text("t"); rt.num(left); rt.text("=t"); rt.num(no); finish();
+        rt.byte(125); need(125);
+    }
+    if special == 4 {
+        next();
+        if rt.get(2) != 40 { error(34); }
+        next();
+        if endpos() - word() <= 2 { error(4); }
+        let mut j = word() + 1;
+        let mut reason = 0;
+        while j < endpos() - 1 {
+            if rt.get(j) == 123 { error(34); }
+            if rt.get(j) == 125 { error(34); }
+            if rt.get(j) > 32 { reason = 1; }
+            j = j + 1;
+        }
+        if reason == 0 { error(34); }
+        need(302); need(41); need(123);
+        rt.set(17, rt.get(17) + 1);
+        left = expr(1, want);
+        rt.set(17, rt.get(17) - 1); need(125);
+    }
+    if special == 0 {
+    if rt.get(2) == 301 {
+        left = literalvalue(want, 0);
+    } else {
+        if rt.get(2) == 40 {
+            next(); left = expr(1, want); need(41);
+        } else {
+            if rt.get(2) == 45 {
+                next();
+                if rt.get(2) == 301 { left = literalvalue(want, 1); }
+                else {
+                    let neg = expr(6, want);
+                    if tyof(neg) <= 2 { error(28); }
+                    left = mark(temp(), tyof(neg)); rt.text("calc("); rt.num(tyof(neg));
+                    rt.text(",260,0,t"); rt.num(neg); rt.text(")"); finish();
+                }
+            } else {
+                if rt.get(2) != 300 { error(11); }
+                let mut truth = -1;
+                if rt.equal(word(), endpos(), "true") == 1 { truth = 1; }
+                if rt.equal(word(), endpos(), "false") == 1 { truth = 0; }
+                if truth >= 0 {
+                    left = mark(temp(), 1); rt.num(truth); finish(); next();
+                } else {
+                let mut symbol = lookup();
+                let mut arity = 0;
+                let mut literal = 0;
+                let mut start = 0;
+                let mut stop = 0;
+                if rt.equal(word(), endpos(), "rt") == 1 {
+                    if rt.get(8) == 0 { error(12); }
+                    next(); need(46);
+                    start = word(); stop = endpos();
+                    arity = -1;
+                    if rt.equal(start, stop, "module") == 1 { arity = 0; }
+                    if rt.equal(start, stop, "read") == 1 { arity = 0; }
+                    if rt.equal(start, stop, "get") == 1 { arity = 1; }
+                    if rt.equal(start, stop, "set") == 1 { arity = 2; }
+                    if rt.equal(start, stop, "byte") == 1 { arity = 1; }
+                    if rt.equal(start, stop, "num") == 1 { arity = 1; }
+                    if rt.equal(start, stop, "text") == 1 { arity = 1; literal = 1; }
+                    if rt.equal(start, stop, "equal") == 1 { arity = 3; literal = 3; }
+                    if rt.equal(start, stop, "fail") == 1 { arity = 4; literal = 4; }
+                    if arity < 0 { error(13); }
+                    symbol = 0;
+                } else {
+                    if rt.get(13) > 200000 {
+                        if same(rt.get(11), rt.get(12)) == 1 {
+                            next(); need(46);
+                            symbol = find(200000, rt.get(13));
+                        }
+                    }
+                    if symbol == 0 { error(14); }
+                    arity = rt.get(symbol + 3);
+                }
+                next();
+                let mut kind = 1;
+                if symbol != 0 { kind = rt.get(symbol + 2); }
+                if kind == 0 {
+                    if rt.get(17) == 0 { error(32); }
+                    kind = 1;
+                }
+                if kind == 1 {
+                    need(40);
+                    let mut args = [0; 8];
+                    let mut i = 0;
+                    let mut a = 0;
+                    let mut b = 0;
+                    while i < arity {
+                        if i > 0 { need(44); }
+                        if rt.get(2) == 41 { error(30); }
+                        if i + 1 == literal {
+                            a = word(); b = endpos(); need(302);
+                        } else {
+                            let mut expected = 64;
+                            if symbol > 0 { expected = rt.get(paramtype(symbol, i)); }
+                            args[i] = requiretype(expr(1, expected), expected);
+                        }
+                        i = i + 1;
+                    }
+                    if rt.get(2) == 44 { error(30); }
+                    need(41);
+                    left = temp();
+                    if symbol == 0 { rt.text("bt_"); copybytes(start, stop); }
+                    else { rt.text("f"); rt.num(symbol); }
+                    rt.text("(");
+                    i = 0;
+                    while i < arity {
+                        if i > 0 { rt.text(","); }
+                        if i + 1 == literal { copybytes(a, b); }
+                        else { rt.text("t"); rt.num(args[i]); }
+                        i = i + 1;
+                    }
+                    rt.text(")"); finish();
+                } else {
+                    let mut index = 0;
+                    if kind >= 4 { need(91); index = scalar(expr(1, 0)); need(93); }
+                    left = temp(); rt.text("v"); rt.num(symbol);
+                    if kind >= 4 { rt.text("[bounds(t"); rt.num(index); rt.text(","); rt.num(arity); rt.text(")]"); }
+                    finish();
+                }
+                if symbol == 0 { mark(left, 64); }
+                else { mark(left, rt.get(200000 + symbol)); }
+                }
+            }
+        }
+    }
+    }
+    while rt.equal(word(), endpos(), "as") == 1 {
+        next();
+        let target = typeword();
+        if target == 1 { error(28); }
+        if target == 2 { error(28); }
+        if tyof(left) == 2 { error(28); }
+        let casted = mark(temp(), target);
+        rt.text("convert("); rt.num(tyof(left)); rt.text(","); rt.num(target);
+        rt.text(",t"); rt.num(left); rt.text(")"); finish();
+        left = casted;
+    }
+    while binding(rt.get(2)) >= minimum {
+        let ty = tyof(left);
+        let op = rt.get(2);
+        let rank = binding(op);
+        next();
+        if rank < 3 {
+            requiretype(left, 1);
+            let result = mark(temp(), 1);
+            rt.text("t"); rt.num(left); finish();
+            rt.text("if("); if rank == 1 { rt.text("!"); }
+            rt.text("t"); rt.num(result); rt.text(")"); rt.byte(123);
+            let rhs = requiretype(expr(rank + 1, 0), 1);
+            rt.text("t"); rt.num(result); rt.text("=t"); rt.num(rhs); finish(); rt.byte(125);
+            left = result;
+        } else {
+        if ty == 2 { error(28); }
+        if ty == 1 { if op != 256 { if op != 257 { error(28); } } }
+        let right = requiretype(expr(rank + 1, ty), ty);
+        let dest = temp();
+        rt.text("calc("); rt.num(ty); rt.text(","); rt.num(op); rt.text(",t"); rt.num(left); rt.text(",t"); rt.num(right); rt.text(")"); finish();
+        left = mark(dest, ty);
+        if rank == 3 { mark(left, 1); }
+        }
+    }
+    leave();
+    return left;
+}
+
+// Print interpolation expressions using the same parser as ordinary code.
+fn display(t: i64) -> i64 {
+    rt.text("show("); rt.num(tyof(t)); rt.text(",t"); rt.num(t); rt.text(")");
+    return finish();
+}
+
+fn output() -> i64 {
+    if rt.get(2) != 302 { return display(expr(1, 0)); }
+    let mut p = word() + 1;
+    let stop = endpos() - 1;
+    while p < stop {
+        let c = rt.get(p);
+        let mut plain = 1;
+        if c == 123 {
+            if rt.get(p + 1) == 123 { p = p + 1; }
+            else {
+                rt.set(1, p + 1); next();
+                display(expr(1, 0));
+                if rt.get(2) != 125 { error(29); }
+                p = endpos();
+                if p > stop { error(29); }
+                plain = 0;
+            }
+        } else {
+            if c == 125 {
+                if rt.get(p + 1) != 125 { error(29); }
+                p = p + 1;
+            }
+        }
+        if plain == 1 {
+            rt.text("bt_byte("); rt.num(c); rt.text(")"); finish();
+            p = p + 1;
+        }
+    }
+    rt.set(1, stop + 1);
+    return next();
+}
+
+fn arithmetic(op: i64) -> i64 {
+    if priority(op) >= 2 { return 1; }
+    return 0;
+}
+
+fn assignment() -> i64 {
+    let s = lookup();
+    if s == 0 { return 0; }
+    if rt.get(s + 2) < 2 { return 0; }
+    let a = word();
+    let b = endpos();
+    let line = rt.get(3);
+    next();
+    if rt.get(2) == 91 {
+        let mut depth = 1;
+        while depth > 0 {
+            next();
+            if rt.get(2) == 0 { error(4); }
+            if rt.get(2) == 91 { depth = depth + 1; }
+            if rt.get(2) == 93 { depth = depth - 1; }
+        }
+        next();
+    }
+    if arithmetic(rt.get(2)) == 1 { next(); }
+    let token = rt.get(2);
+    rt.set(0, a); rt.set(1, b); rt.set(2, 300); rt.set(3, line); rt.set(9, line);
+    if token == 61 { return s; }
+    return 0;
+}
+
+fn lvalue(s: i64, idx: i64) -> i64 {
+    rt.text("v"); rt.num(s);
+    if idx > 0 {
+        rt.text("[bounds(t"); rt.num(idx); rt.text(","); rt.num(rt.get(s + 3)); rt.text(")]");
+    }
+    return 0;
+}
+
+fn store(s: i64) -> i64 {
+    let kind = rt.get(s + 2);
+    if kind == 2 { error(20); }
+    if kind == 5 { error(20); }
+    next();
+    let mut idx = 0;
+    if kind == 4 { need(91); idx = scalar(expr(1, 0)); need(93); }
+    let mut op = 0;
+    if arithmetic(rt.get(2)) == 1 { op = rt.get(2); next(); }
+    need(61);
+    let ty = rt.get(200000 + s);
+    let val = requiretype(expr(1, ty), ty);
+    lvalue(s, idx); rt.text("=");
+    if op > 0 {
+        if ty == 1 { error(28); }
+        if ty == 2 { error(28); }
+        rt.text("calc("); rt.num(ty); rt.text(","); rt.num(op); rt.text(",");
+        lvalue(s, idx); rt.text(",");
+    }
+    rt.text("t"); rt.num(val);
+    if op > 0 { rt.text(")"); }
+    return finish();
+}
+
+fn arrays(s: i64, kind: i64, expected: i64, count: i64) -> i64 {
+    need(91);
+    let first = requiretype(expr(1, expected), expected);
+    let ty = tyof(first);
+    let mut size = 1;
+    let mut repeat = 0;
+    let mut items = [0; 4096];
+    items[0] = first;
+    if rt.get(2) == 59 {
+        next(); size = number(); repeat = 1;
+    } else {
+        while rt.get(2) == 44 {
+            next();
+            if size >= 4096 { error(18); }
+            items[size] = requiretype(expr(1, ty), ty);
+            size = size + 1;
+        }
+    }
+    need(93);
+    if size < 1 { error(18); }
+    if size > 4096 { error(18); }
+    if count > 0 { if count != size { error(18); } }
+    rt.set(s + 2, 4);
+    if kind == 2 { rt.set(s + 2, 5); }
+    rt.set(s + 3, size); rt.set(200000 + s, ty);
+    rt.text("I v"); rt.num(s); rt.text("["); rt.num(size); rt.text("]");
+    if repeat == 1 {
+        finish();
+        rt.text("for(I j=0;j<"); rt.num(size); rt.text(";j++)v"); rt.num(s);
+        rt.text("[j]=t"); rt.num(first);
+    } else {
+        rt.text("="); rt.byte(123);
+        let mut j = 0;
+        while j < size { rt.text("t"); rt.num(items[j]); rt.text(","); j = j + 1; }
+        rt.byte(125);
+    }
+    return finish();
+}
+
+fn block(tail: i64) -> i64 {
+    enter();
+    let base = rt.get(4);
+    need(123);
+    rt.byte(123); rt.byte(10);
+    let mut returned = 0;
+    while rt.get(2) != 125 {
+        if returned == 1 { error(16); }
+        let mut control = 0;
+        if rt.equal(word(), endpos(), "if") == 1 { control = 1; }
+        if rt.equal(word(), endpos(), "while") == 1 { control = 2; }
+        if rt.equal(word(), endpos(), "loop") == 1 { control = 3; }
+        if rt.equal(word(), endpos(), "for") == 1 { control = 4; }
+        if control > 0 {
+            next();
+            let saved = rt.get(4);
+            if control == 4 {
+                let s = define(2, 0);
+                rt.set(4, s);
+                if rt.equal(word(), endpos(), "in") == 0 { error(4); }
+                next();
+                let lo = scalar(expr(1, 0));
+                let ty = tyof(lo);
+                need(46); need(46);
+                let hi = requiretype(expr(1, ty), ty);
+                rt.set(200000 + s, ty); rt.set(4, s + 4);
+                rt.byte(123);
+                rt.text("for(I v"); rt.num(s); rt.text("=t"); rt.num(lo);
+                rt.text(";calc("); rt.num(ty); rt.text(",60,v"); rt.num(s); rt.text(",t"); rt.num(hi);
+                rt.text(");v"); rt.num(s); rt.text("=calc("); rt.num(ty); rt.text(",43,v"); rt.num(s); rt.text(",1))");
+            } else {
+                if control > 1 { rt.text("for(;;)"); rt.byte(123); }
+                if control < 3 {
+                    let condition = expr(1, 0);
+                    if tyof(condition) != 1 { error(17); }
+                    if control == 1 { rt.text("if(t"); rt.num(condition); rt.text(")"); }
+                    else { rt.text("if(!t"); rt.num(condition); rt.text(")break;"); }
+                }
+            }
+            if control > 1 {
+                rt.set(16, rt.get(16) + 1);
+                block(0);
+                rt.set(16, rt.get(16) - 1);
+                rt.byte(125);
+                if control == 3 { if rt.get(2) == 125 { if tail == 1 { returned = 1; } } }
+            } else {
+                let yes = block(tail);
+                if rt.equal(word(), endpos(), "else") == 1 {
+                    next(); rt.text("else ");
+                    let no = block(tail);
+                    if yes + no == 2 { returned = 1; }
+                }
+            }
+            rt.set(4, saved);
+        } else {
+            let mut semi = 1;
+            if rt.equal(word(), endpos(), "let") == 1 {
+                next();
+                let mut kind = 2;
+                if rt.equal(word(), endpos(), "mut") == 1 { kind = 3; next(); }
+                let s = define(kind, 0);
+                rt.set(4, s);
+                let mut expected = 0;
+                let mut count = 0;
+                if rt.get(2) == 58 {
+                    next();
+                    if rt.get(2) == 91 {
+                        next(); expected = typeword(); need(59); count = number(); need(93);
+                        if count == 0 { error(18); }
+                    } else { expected = typeword(); count = -1; }
+                }
+                need(61);
+                if rt.get(2) == 91 {
+                    if count < 0 { error(18); }
+                    arrays(s, kind, expected, count);
+                } else {
+                    if count > 0 { error(18); }
+                    if rt.get(2) == 123 {
+                        rt.text("I v"); rt.num(s); finish();
+                        let savedName = rt.get(s + 1);
+                        rt.set(s + 1, 0);
+                        rt.set(4, s + 4);
+                        rt.set(200000 + s, expected);
+                        if block(s) == 0 { error(23); }
+                        rt.set(s + 1, savedName);
+                    } else {
+                        let val = requiretype(expr(1, expected), expected);
+                        if expected == 0 { if tyof(val) == 1 { error(9); } }
+                        rt.set(200000 + s, tyof(val));
+                        rt.text("I v"); rt.num(s); rt.text("=t"); rt.num(val); finish();
+                    }
+                }
+                rt.set(4, s + 4);
+            } else {
+                let mut action = 0;
+                if rt.equal(word(), endpos(), "say") == 1 { action = 1; }
+                if rt.equal(word(), endpos(), "assert") == 1 { action = 2; }
+                if rt.equal(word(), endpos(), "return") == 1 { action = 3; }
+                if rt.equal(word(), endpos(), "break") == 1 { action = 4; }
+                if rt.equal(word(), endpos(), "continue") == 1 { action = 5; }
+                if action == 1 {
+                    next(); need(40); output(); need(41); rt.text("bt_byte(10)"); finish();
+                }
+                if action == 2 {
+                    let line = rt.get(3);
+                    next(); need(40);
+                    let test = requiretype(expr(1, 0), 1);
+                    need(41); rt.text("check_assert(t"); rt.num(test); rt.text(","); rt.num(line); rt.text(")"); finish();
+                }
+                if action == 3 {
+                    next();
+                    if rt.get(7) == 1 { rt.text("return 0"); }
+                    else {
+                        let val = requiretype(expr(1, rt.get(15)), rt.get(15));
+                        rt.text("return t"); rt.num(val);
+                    }
+                    finish(); returned = 1;
+                }
+                if action >= 4 {
+                    next();
+                    if rt.get(16) == 0 { error(31); }
+                    if action == 4 { rt.text("break"); } else { rt.text("continue"); }
+                    finish();
+                }
+                if action == 0 {
+                    let sym = assignment();
+                    if sym > 0 { store(sym); }
+                    else {
+                        let mut expected = 0;
+                        if tail == 1 { expected = rt.get(15); }
+                        if tail > 1 { expected = rt.get(200000 + tail); }
+                        let val = expr(1, expected);
+                        if rt.get(2) == 125 {
+                            if tail == 0 { error(4); }
+                            requiretype(val, expected);
+                            if tail == 1 { rt.text("return t"); }
+                            else {
+                                rt.set(200000 + tail, tyof(val));
+                                rt.text("v"); rt.num(tail); rt.text("=t");
+                            }
+                            rt.num(val); finish(); returned = 1; semi = 0;
+                        }
+                    }
+                }
+            }
+            if semi == 1 { need(59); }
+        }
+    }
+    next(); rt.byte(125); rt.byte(10);
+    rt.set(4, base);
+    leave();
+    return returned;
+}
+
+// Emit only fixed, checked ABI wrappers. Source identifiers are never C symbols.
+fn foreign(f: i64, count: i64, result: i64) -> i64 {
+    let a = rt.get(f);
+    let b = rt.get(f + 1);
+    let first = rt.get(paramtype(f, 0));
+    let mut id = 0;
+    if count == 1 {
+        if first == 32 {
+            if result == 32 {
+                if rt.equal(a, b, "abs") == 1 { id = 1; }
+                if rt.equal(a, b, "isdigit") == 1 { id = 2; }
+            }
+        }
+        if first == 2 {
+            if result == -64 { if rt.equal(a, b, "strlen") == 1 { id = 3; } }
+            if result == 32 { if rt.equal(a, b, "atoi") == 1 { id = 4; } }
+        }
+    }
+    if count == 2 {
+        if first == 2 {
+            if rt.get(paramtype(f, 1)) == 2 {
+                if result == 32 { if rt.equal(a, b, "strcmp") == 1 { id = 5; } }
+            }
+        }
+    }
+    if id == 0 { error(33); }
+    rt.byte(123); rt.text("return imported("); rt.num(id); rt.text(",v"); rt.num(f + 4);
+    if count == 2 { rt.text(",v"); rt.num(f + 8); }
+    else { rt.text(",0"); }
+    rt.text(")"); finish(); rt.byte(125);
+    return need(59);
+}
+
+fn declarations(public: i64) -> i64 {
+    while rt.get(2) != 0 {
+        if public == 1 {
+            if rt.equal(word(), endpos(), "pub") == 0 { error(26); }
+            next();
+        }
+        rt.set(18, 0);
+        if rt.equal(word(), endpos(), "unsafe") == 1 {
+            next();
+            if rt.equal(word(), endpos(), "extern") == 0 { error(33); }
+            next();
+            if endpos() - word() != 3 { error(33); }
+            if rt.get(word() + 1) != 67 { error(33); }
+            need(302); rt.set(18, 1);
+        }
+        if rt.equal(word(), endpos(), "fn") == 0 {
+            if public == 1 { error(26); }
+            return 0;
+        }
+        next();
+        if lookup() != 0 { error(21); }
+        let f = define(1, 0);
+        rt.text("I f"); rt.num(f); rt.text("(");
+        need(40);
+        let mut count = 0;
+        while rt.get(2) != 41 {
+            if count > 0 { need(44); rt.text(","); }
+            if count >= 8 { error(22); }
+            if lookup() > f { error(21); }
+            let param = define(2, 0);
+            rt.text("I v"); rt.num(param);
+            need(58);
+            let ty = typeword();
+            rt.set(200000 + param, ty);
+            rt.set(paramtype(f, count), ty);
+            count = count + 1;
+        }
+        if count == 0 { rt.text("void"); }
+        rt.text(")");
+        rt.set(f + 3, count);
+        next(); need(45); need(62);
+        let result = typeword(); rt.set(15, result); rt.set(200000 + f, result);
+        if rt.get(18) == 1 {
+            rt.set(f + 2, 0);
+            foreign(f, count, result);
+        } else { if block(1) == 0 { error(23); } }
+        rt.set(4, f + 4);
+    }
+    return 0;
+}
+
+// Read the explicitly selected carriage into a disjoint source range.
+// Restore the main cursor after the module has been compiled.
+fn carriagefile(offset: i64) -> i64 {
+    rt.set(11, word()); rt.set(12, endpos());
+    let mut pos = offset;
+    let mut ch = rt.module();
+    while ch >= 0 {
+        if pos >= 199999 { rt.fail(1, 0, 0, "module too long"); }
+        rt.set(pos, ch); pos = pos + 1; ch = rt.module();
+    }
+    if pos >= 200000 { error(12); }
+    rt.set(pos, -1);
+    let resume = endpos();
+    let line = rt.get(9);
+    rt.set(1, offset); rt.set(14, offset); rt.set(9, 1);
+    next();
+    if rt.equal(word(), endpos(), "carriage") == 0 { error(12); }
+    next();
+    if same(rt.get(11), rt.get(12)) == 0 { error(25); }
+    next(); need(59);
+    declarations(1);
+    rt.set(13, rt.get(4));
+    rt.set(1, resume); rt.set(14, 100); rt.set(9, line);
+    return 0;
+}
+
+fn program() -> i64 {
+    let mut end = 100;
+    let mut c = rt.read();
+    while c >= 0 {
+        if end >= 199999 { rt.fail(1, 0, 0, "source too long"); }
+        rt.set(end, c);
+        end = end + 1;
+        c = rt.read();
+    }
+    rt.set(end, -1);
+    rt.set(13, 200000); rt.set(14, 100);
+    rt.set(1, 100); rt.set(9, 1); rt.set(4, 200000);
+    next();
+    if rt.equal(word(), endpos(), "board") == 1 {
+        next();
+        if rt.get(2) != 300 { error(12); }
+        if rt.equal(word(), endpos(), "rt") == 1 { rt.set(8, 1); }
+        else { carriagefile(end + 1); }
+        next(); need(59);
+    }
+    declarations(0);
+    if rt.equal(word(), endpos(), "depart") == 0 { error(24); }
+    next(); rt.set(7, 1); rt.text("int main(void)");
+    block(0); need(0);
+    return 0;
+}
+
+depart {
+    program();
+}

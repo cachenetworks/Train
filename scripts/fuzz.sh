@@ -16,6 +16,6 @@ for target in lex parse check compile fmt lint; do
         status=1
         echo "$target: FAILED (see fuzz/$target.log and fuzz/artifacts/$target/)"
     fi
-    grep -E "^#[0-9]+ *DONE" "$target.log" | tail -1 || tail -2 "$target.log"
+    grep -E "^#[0-9]+[[:space:]]+DONE" "$target.log" | tail -1 || tail -2 "$target.log"
 done
 exit $status

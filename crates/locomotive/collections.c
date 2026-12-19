@@ -6,7 +6,18 @@
 #include <string.h>
 typedef uint64_t U;
 typedef struct { U len; unsigned char data[]; } Buffer;
+
+// Generated programs export train_flush_stdout; standalone builds of this
+// runtime (tests) fall back to a no-op.
+#ifdef _MSC_VER
+void train_flush_stdout_none(void) {}
+#pragma comment(linker, "/alternatename:train_flush_stdout=train_flush_stdout_none")
+void train_flush_stdout(void);
+#else
+__attribute__((weak)) void train_flush_stdout(void) {}
+#endif
 static void fail(const char *msg) {
+    train_flush_stdout();
     fprintf(stderr,"train: panic: %s\n",msg);
     _Exit(101);
 }

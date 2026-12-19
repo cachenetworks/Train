@@ -5,6 +5,23 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Added a Train-written native subset compiler, C runtime and Linux rebuild
+  driver. Two successive generations must match in C and executable bytes.
+
+- Experimental Train-written compiler and bytecode VM for a small integer
+  subset in bootstrap/main.train. The default compiler remains unchanged.
+
+## [1.0.0] All Aboard - 2026-12-19
+
+Train 1.x compatibility covers documented source behaviour on Windows and
+Linux x86-64. See [compatibility](docs/COMPATIBILITY.md) for exclusions.
+
+### Performance
+
+- Reuse host ISA settings across compilations in one process per profile.
+- Batch redirected output for programs without workers. Flush around foreign
+  calls and before termination. Piped readers may see output later.
+
 ### Breaking
 
 - `freight.lock` is now `lock-version = 2` with SHA-256 checksums; existing

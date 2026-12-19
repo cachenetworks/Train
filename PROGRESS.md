@@ -1,8 +1,27 @@
 # Progress
 
-**Current version:** 0.1.12 "Interlocking, part 2" (2026-12-16)
+**Current version:** 1.0.0 "All Aboard" (2026-12-19)
 
-## Unreleased work
+## Self-hosting work
+
+The [native subset compiler](bootstrap/self/compiler.train) rebuilt itself
+on Debian WSL x86-64. Two generations emitted identical C and identical
+ELF executables. The resulting compiler built the two-file recursive array
+fixture, printing 48 and 14. An ASan/UBSan build of the generated compiler
+reproduced the same C without sanitizer diagnostics. See the
+[rebuild procedure](bootstrap/README.md) for scope and dependencies.
+
+The [first stage](bootstrap/main.train) compiles the arithmetic subset
+into bytecode and executes it in Train. Stage 0 still builds the compiler.
+The math fixture produced 14, 6, 4, -3 and 7 on Windows and Debian WSL.
+See the [bootstrap instructions](bootstrap/README.md).
+
+## Work included in 1.0
+
+- Phase 7 adds a per-profile cache of native compiler settings and buffered
+  redirected output. Both x86-64 archives passed checksum, unpack, version,
+  compilation and exact-output checks with `scripts/verify_package.py`.
+  These are local builds. No public release or hosted CI result is implied.
 
 - [Phase 5](docs/rfcs/0002-advanced-language.md) adds local closures,
   custom iterators, prelude enums and error propagation, native worker groups,
@@ -70,12 +89,12 @@ Four runtime benchmarks in `benches/` with Rust references and a runner
 
 ## Tests
 
-Unit tests in each crate, plus an end-to-end suite over `tests/`: 26 run-pass, 13 run-fail and 62 compile-fail programs. The run tests are built in both the
+Unit tests in each crate, plus an end-to-end suite over `tests/`: run-pass, run-fail and compile-fail programs. The run tests are built in both the
 debug and release profiles.
 
-A cargo-fuzz harness lives in `fuzz/` (targets `lex`, `parse`, `check`). It
-type-checks on stable Rust, but it has **not been run yet**: the development
-machine has no nightly toolchain or `cargo-fuzz`. No fuzzing results exist.
+The six cargo-fuzz targets cover lexing, parsing, checking, compilation,
+formatting and linting. See [Phase 7](docs/MEMORY_SAFETY_AUDIT.md#phase-7)
+for the scope and limitations of the Linux runs.
 
 Property-based tests (proptest) in `crates/train-lexer/tests/props.rs`,
 `crates/train-parser/tests/props.rs` and `crates/locomotive/tests/props.rs`:

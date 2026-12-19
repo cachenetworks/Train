@@ -1,0 +1,1 @@
+depart { let a = 0; say(10 / a); }
