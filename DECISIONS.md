@@ -472,3 +472,45 @@ expected, matching trainc's `T0031` rule. Plain literals stay `str`.
 
 The move keyword and ownership checks are not implemented, so `move` is an
 undefined name. Each unsupported form is a diagnostic, not a miscompile.
+
+## D-048: Self-host by porting trainc into Train in `selfhost/` (2026-12-19)
+
+Instead of growing the `bootstrap/self` subset, the self-hosting compiler is a
+port of the Rust `trainc` into the full Train language: an ordinary Freight
+project in `selfhost/`, compiled by `trainc`, that will emit C and grow to
+language and tooling parity before it compiles itself. The subset in
+`bootstrap/self` is kept as a reference and for the verified fixed point.
+
+The order follows the Rust compiler: lexer, parser/AST, type checker,
+ownership, lowering, C emitter, then a self-compile fixed point and a full
+differential test against `trainc`. Each stage is validated against `trainc`
+before it is relied upon.
+
+Stage 1 (the lexer) consumes a `Vec<i64>` byte buffer rather than a file,
+because the full language does not yet expose file I/O or per-byte `String`
+access; a later runtime shim adds real file reading. Integer literals are held
+as `u64` (not `u128`), float literals keep their cleaned source text (no bit
+decoding yet), and source is assumed ASCII outside comments. These Stage 1
+limits are in KNOWN_ISSUES.
+
+## D-049: Arena AST for the self-hosted compiler (2026-12-19)
+
+The full Train language has no `Box` or other pointer indirection, so the
+self-hosted AST (`selfhost/src/ast.carriage`) cannot use directly recursive
+enum or struct types. Instead it is an arena: `Ast` holds parallel `Vec`s of
+nodes (`exprs`, `stmts`, `lets`, `blocks`, `types`, `params`, `fns`, `items`),
+and every node refers to its children by `u32` index into those `Vec`s. A
+missing optional child is the sentinel `none_id()` (`u32::MAX`). This keeps
+every node a fixed-size value the language already supports (scalars, `String`
+and `Vec<u32>` payloads), and makes later passes able to attach side tables
+keyed by node index, as the Rust compiler attaches information by `ExprId`.
+
+The parser (`selfhost/src/parser.carriage`) is recursive-descent with a Pratt
+loop for binary precedence, matching the operator table in
+`crates/train-parser`. It never stops at the first error: an unexpected token
+becomes a diagnostic plus a best-effort node, and the statement and item loops
+bump the cursor if a sub-parse made no progress, so parsing always terminates.
+Stage 2a parses items (`fn`, `depart`, `board`, `carriage`), types, blocks and
+the expression grammar; declarations, `match`, `for`, closures, struct and
+array literals and interpolation decoding are Stage 2b and are reported rather
+than miscompiled where they appear.

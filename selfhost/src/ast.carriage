@@ -1,0 +1,883 @@
+carriage ast;
+
+// Arena-based abstract syntax tree for the self-hosted Train compiler.
+//
+// The language has no `Box`, so recursive nodes reference their children by
+// index into per-kind arenas held in `Ast`. A missing optional child is
+// `none_id()`. This mirrors the shape of `crates/train-ast`, flattened into
+// arenas. Spans reuse `token.Span`.
+
+board token;
+
+// Sentinel index meaning "no node".
+pub fn none_id() -> u32 {
+    4294967295
+}
+
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+pub fn unop_sym(op: UnOp) -> String {
+    match op {
+        UnOp.Neg => String.from("-"),
+        UnOp.Not => String.from("!"),
+    }
+}
+
+pub fn binop_sym(op: BinOp) -> String {
+    match op {
+        BinOp.Add => String.from("+"),
+        BinOp.Sub => String.from("-"),
+        BinOp.Mul => String.from("*"),
+        BinOp.Div => String.from("/"),
+        BinOp.Rem => String.from("%"),
+        BinOp.Eq => String.from("=="),
+        BinOp.Ne => String.from("!="),
+        BinOp.Lt => String.from("<"),
+        BinOp.Le => String.from("<="),
+        BinOp.Gt => String.from(">"),
+        BinOp.Ge => String.from(">="),
+        BinOp.And => String.from("&&"),
+        BinOp.Or => String.from("||"),
+    }
+}
+
+pub fn is_comparison(op: BinOp) -> bool {
+    match op {
+        BinOp.Eq => true,
+        BinOp.Ne => true,
+        BinOp.Lt => true,
+        BinOp.Le => true,
+        BinOp.Gt => true,
+        BinOp.Ge => true,
+        BinOp.Add => false,
+        BinOp.Sub => false,
+        BinOp.Mul => false,
+        BinOp.Div => false,
+        BinOp.Rem => false,
+        BinOp.And => false,
+        BinOp.Or => false,
+    }
+}
+
+pub enum EKind {
+    Int(u64),
+    Float(String),
+    Char(u32),
+    Bool(bool),
+    // Raw string text between the quotes; interpolation decoding is pending.
+    Str(String),
+    Ident(String),
+    Unary(UnOp, u32),
+    Binary(BinOp, u32, u32),
+    // `target = value`
+    Assign(u32, u32),
+    // `target op= value`
+    AssignOp(BinOp, u32, u32),
+    // `name(args)`
+    Call(String, Vec<u32>),
+    // `receiver.method(args)`
+    MethodCall(u32, String, Vec<u32>),
+    // `base.name`
+    Field(u32, String),
+    // `base[index]`
+    Index(u32, u32),
+    // `expr as type`
+    Cast(u32, u32),
+    // `cond`, then-block, else-expr (`none_id()` if absent)
+    If(u32, u32, u32),
+    While(u32, u32),
+    Loop(u32),
+    Block(u32),
+    // value expr or `none_id()`
+    Return(u32),
+    Break,
+    Continue,
+    // module (empty = none), name, field-init ids
+    StructLit(String, String, Vec<u32>),
+    // `[a, b, c]`
+    ArrayLit(Vec<u32>),
+    // `[value; count]`
+    ArrayRepeat(u32, u64),
+    // scrutinee, arm ids
+    Match(u32, Vec<u32>),
+    // for-node id
+    For(u32),
+    // closure-param ids, body expr
+    Closure(Vec<u32>, u32),
+    // Parser error recovery placeholder.
+    Bad,
+}
+
+pub struct ClosureParam {
+    pub name: String,
+    pub has_ty: bool,
+    pub ty: u32,
+    pub span: token.Span,
+}
+
+pub struct TraitDecl {
+    pub public: bool,
+    pub name: String,
+    // method function ids
+    pub methods: Vec<u32>,
+    // whether each method has a default body
+    pub defaults: Vec<bool>,
+    pub span: token.Span,
+}
+
+pub struct ImplBlock {
+    pub generics: Vec<String>,
+    pub has_trait: bool,
+    pub trait_ty: u32,
+    pub ty: u32,
+    pub methods: Vec<u32>,
+    pub span: token.Span,
+}
+
+pub struct FieldInit {
+    pub name: String,
+    pub value: u32,
+    pub span: token.Span,
+}
+
+pub struct ForNode {
+    // empty name means `_`
+    pub name: String,
+    pub is_range: bool,
+    pub inclusive: bool,
+    // range bounds (when is_range)
+    pub start: u32,
+    pub end: u32,
+    // array/collection expression (when not is_range)
+    pub iterable: u32,
+    pub body: u32,
+    pub span: token.Span,
+}
+
+pub enum PatKind {
+    Wild,
+    // a bare name: a unit variant or a binding (decided later)
+    Ident(String),
+    Int(bool, u64),
+    Bool(bool),
+    Char(u32),
+    // dotted path segments; `has_args` with `args` for `V(..)`
+    Variant(Vec<String>, bool, Vec<u32>),
+}
+
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: token.Span,
+}
+
+pub struct Arm {
+    pub pat: u32,
+    pub body: u32,
+    pub span: token.Span,
+}
+
+pub struct FieldDecl {
+    pub public: bool,
+    pub name: String,
+    pub ty: u32,
+    pub span: token.Span,
+}
+
+pub struct StructDecl {
+    pub public: bool,
+    pub name: String,
+    pub generics: Vec<String>,
+    pub fields: Vec<u32>,
+    pub span: token.Span,
+}
+
+pub struct VariantDecl {
+    pub name: String,
+    pub fields: Vec<u32>,
+    pub span: token.Span,
+}
+
+pub struct EnumDecl {
+    pub public: bool,
+    pub name: String,
+    pub generics: Vec<String>,
+    pub variants: Vec<u32>,
+    pub span: token.Span,
+}
+
+pub struct Expr {
+    pub kind: EKind,
+    pub span: token.Span,
+}
+
+pub enum SKind {
+    // index into `lets`
+    Let(u32),
+    // index into `exprs`
+    ExprStmt(u32),
+}
+
+pub struct Stmt {
+    pub kind: SKind,
+    pub span: token.Span,
+}
+
+pub struct LetNode {
+    pub mutable: bool,
+    pub name: String,
+    pub has_ty: bool,
+    pub ty: u32,
+    pub init: u32,
+    pub span: token.Span,
+}
+
+pub struct BlockNode {
+    pub stmts: Vec<u32>,
+    pub has_tail: bool,
+    pub tail: u32,
+    pub span: token.Span,
+}
+
+pub struct TypeNode {
+    // empty when there is no module qualifier
+    pub module: String,
+    // empty when this is an array type
+    pub name: String,
+    pub args: Vec<u32>,
+    pub is_array: bool,
+    pub elem: u32,
+    pub arr_len: u64,
+    pub span: token.Span,
+}
+
+pub struct ParamNode {
+    pub name: String,
+    pub mutable: bool,
+    pub ty: u32,
+    pub span: token.Span,
+}
+
+pub struct FnNode {
+    pub public: bool,
+    pub is_unsafe: bool,
+    pub name: String,
+    pub generics: Vec<String>,
+    // 0 none, 1 self, 2 &self, 3 &mut self
+    pub receiver: u32,
+    pub params: Vec<u32>,
+    pub has_ret: bool,
+    pub ret: u32,
+    pub body: u32,
+    pub span: token.Span,
+}
+
+pub enum IKind {
+    FnItem(u32),
+    DepartItem(u32),
+    BoardItem(String),
+    CarriageItem(String),
+    StructItem(u32),
+    EnumItem(u32),
+    TraitItem(u32),
+    ImplItem(u32),
+}
+
+pub struct Item {
+    pub kind: IKind,
+    pub span: token.Span,
+}
+
+pub struct Ast {
+    pub exprs: Vec<Expr>,
+    pub stmts: Vec<Stmt>,
+    pub lets: Vec<LetNode>,
+    pub blocks: Vec<BlockNode>,
+    pub types: Vec<TypeNode>,
+    pub params: Vec<ParamNode>,
+    pub fns: Vec<FnNode>,
+    pub items: Vec<Item>,
+    pub field_inits: Vec<FieldInit>,
+    pub fors: Vec<ForNode>,
+    pub pats: Vec<Pat>,
+    pub arms: Vec<Arm>,
+    pub field_decls: Vec<FieldDecl>,
+    pub structs: Vec<StructDecl>,
+    pub variants: Vec<VariantDecl>,
+    pub enums: Vec<EnumDecl>,
+    pub closure_params: Vec<ClosureParam>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplBlock>,
+}
+
+pub fn new_ast() -> Ast {
+    Ast {
+        exprs: Vec.new(),
+        stmts: Vec.new(),
+        lets: Vec.new(),
+        blocks: Vec.new(),
+        types: Vec.new(),
+        params: Vec.new(),
+        fns: Vec.new(),
+        items: Vec.new(),
+        field_inits: Vec.new(),
+        fors: Vec.new(),
+        pats: Vec.new(),
+        arms: Vec.new(),
+        field_decls: Vec.new(),
+        structs: Vec.new(),
+        variants: Vec.new(),
+        enums: Vec.new(),
+        closure_params: Vec.new(),
+        traits: Vec.new(),
+        impls: Vec.new(),
+    }
+}
+
+impl Ast {
+    pub fn add_expr(&mut self, kind: EKind, span: token.Span) -> u32 {
+        let id = self.exprs.len() as u32;
+        self.exprs.push(Expr { kind: kind, span: span });
+        id
+    }
+
+    pub fn add_let(&mut self, n: LetNode) -> u32 {
+        let id = self.lets.len() as u32;
+        self.lets.push(n);
+        id
+    }
+
+    pub fn add_stmt(&mut self, kind: SKind, span: token.Span) -> u32 {
+        let id = self.stmts.len() as u32;
+        self.stmts.push(Stmt { kind: kind, span: span });
+        id
+    }
+
+    pub fn add_block(&mut self, n: BlockNode) -> u32 {
+        let id = self.blocks.len() as u32;
+        self.blocks.push(n);
+        id
+    }
+
+    pub fn add_type(&mut self, n: TypeNode) -> u32 {
+        let id = self.types.len() as u32;
+        self.types.push(n);
+        id
+    }
+
+    pub fn add_param(&mut self, n: ParamNode) -> u32 {
+        let id = self.params.len() as u32;
+        self.params.push(n);
+        id
+    }
+
+    pub fn add_fn(&mut self, n: FnNode) -> u32 {
+        let id = self.fns.len() as u32;
+        self.fns.push(n);
+        id
+    }
+
+    pub fn add_item(&mut self, kind: IKind, span: token.Span) -> u32 {
+        let id = self.items.len() as u32;
+        self.items.push(Item { kind: kind, span: span });
+        id
+    }
+
+    pub fn add_field_init(&mut self, n: FieldInit) -> u32 {
+        let id = self.field_inits.len() as u32;
+        self.field_inits.push(n);
+        id
+    }
+
+    pub fn add_for(&mut self, n: ForNode) -> u32 {
+        let id = self.fors.len() as u32;
+        self.fors.push(n);
+        id
+    }
+
+    pub fn add_pat(&mut self, n: Pat) -> u32 {
+        let id = self.pats.len() as u32;
+        self.pats.push(n);
+        id
+    }
+
+    pub fn add_arm(&mut self, n: Arm) -> u32 {
+        let id = self.arms.len() as u32;
+        self.arms.push(n);
+        id
+    }
+
+    pub fn add_field_decl(&mut self, n: FieldDecl) -> u32 {
+        let id = self.field_decls.len() as u32;
+        self.field_decls.push(n);
+        id
+    }
+
+    pub fn add_struct(&mut self, n: StructDecl) -> u32 {
+        let id = self.structs.len() as u32;
+        self.structs.push(n);
+        id
+    }
+
+    pub fn add_variant(&mut self, n: VariantDecl) -> u32 {
+        let id = self.variants.len() as u32;
+        self.variants.push(n);
+        id
+    }
+
+    pub fn add_enum(&mut self, n: EnumDecl) -> u32 {
+        let id = self.enums.len() as u32;
+        self.enums.push(n);
+        id
+    }
+
+    pub fn add_closure_param(&mut self, n: ClosureParam) -> u32 {
+        let id = self.closure_params.len() as u32;
+        self.closure_params.push(n);
+        id
+    }
+
+    pub fn add_trait(&mut self, n: TraitDecl) -> u32 {
+        let id = self.traits.len() as u32;
+        self.traits.push(n);
+        id
+    }
+
+    pub fn add_impl(&mut self, n: ImplBlock) -> u32 {
+        let id = self.impls.len() as u32;
+        self.impls.push(n);
+        id
+    }
+
+    // --- pretty printer: a deterministic S-expression form, for tests ---
+
+    pub fn show_expr(&self, id: u32) -> String {
+        if id == none_id() {
+            return String.from("none");
+        }
+        let e = self.exprs[id as u64];
+        match e.kind {
+            EKind.Int(v) => "{v}",
+            EKind.Float(t) => "{t}",
+            EKind.Char(v) => "char:{v}",
+            EKind.Bool(b) => "{b}",
+            EKind.Str(s) => "\"{s}\"",
+            EKind.Ident(n) => n,
+            EKind.Unary(op, x) => "({unop_sym(op)} {self.show_expr(x)})",
+            EKind.Binary(op, l, r) => "({binop_sym(op)} {self.show_expr(l)} {self.show_expr(r)})",
+            EKind.Assign(t, v) => "(= {self.show_expr(t)} {self.show_expr(v)})",
+            EKind.AssignOp(op, t, v) => "({binop_sym(op)}= {self.show_expr(t)} {self.show_expr(v)})",
+            EKind.Call(name, args) => "(call {name}{self.show_ids(args)})",
+            EKind.MethodCall(recv, m, args) => "(. {self.show_expr(recv)} {m}{self.show_ids(args)})",
+            EKind.Field(base, name) => "(field {self.show_expr(base)} {name})",
+            EKind.Index(base, ix) => "(index {self.show_expr(base)} {self.show_expr(ix)})",
+            EKind.Cast(x, ty) => "(as {self.show_expr(x)} {self.show_type(ty)})",
+            EKind.If(c, t, e) => "(if {self.show_expr(c)} {self.show_block(t)} {self.show_expr(e)})",
+            EKind.While(c, b) => "(while {self.show_expr(c)} {self.show_block(b)})",
+            EKind.Loop(b) => "(loop {self.show_block(b)})",
+            EKind.Block(b) => self.show_block(b),
+            EKind.Return(v) => "(return {self.show_expr(v)})",
+            EKind.Break => String.from("break"),
+            EKind.Continue => String.from("continue"),
+            EKind.StructLit(m, name, fields) => self.show_struct_lit(m, name, fields),
+            EKind.ArrayLit(items) => "(array{self.show_ids(items)})",
+            EKind.ArrayRepeat(v, count) => "(repeat {self.show_expr(v)} {count})",
+            EKind.Match(scrut, arms) => self.show_match(scrut, arms),
+            EKind.For(fi) => self.show_for(fi),
+            EKind.Closure(ps, body) => self.show_closure(ps, body),
+            EKind.Bad => String.from("<error>"),
+        }
+    }
+
+    fn show_closure(&self, ps: Vec<u32>, body: u32) -> String {
+        let mut out = String.from("(closure (");
+        let mut first = true;
+        for p in ps.slice(0, ps.len()) {
+            let cp = self.closure_params[p as u64];
+            if !first {
+                out.push_str(" ");
+            }
+            out.push_str(cp.name);
+            if cp.has_ty {
+                out.push_str(":");
+                out.push_str(self.show_type(cp.ty));
+            }
+            first = false;
+        }
+        out.push_str(") ");
+        out.push_str(self.show_expr(body));
+        out.push_str(")");
+        out
+    }
+
+    fn show_struct_lit(&self, m: String, name: String, fields: Vec<u32>) -> String {
+        let mut out = String.from("(struct ");
+        if m.len() > 0 {
+            out.push_str(m);
+            out.push_str(".");
+        }
+        out.push_str(name);
+        for f in fields.slice(0, fields.len()) {
+            let fi = self.field_inits[f as u64];
+            out.push_str(" ");
+            out.push_str(fi.name);
+            out.push_str("=");
+            out.push_str(self.show_expr(fi.value));
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_match(&self, scrut: u32, arms: Vec<u32>) -> String {
+        let mut out = String.from("(match ");
+        out.push_str(self.show_expr(scrut));
+        for a in arms.slice(0, arms.len()) {
+            let arm = self.arms[a as u64];
+            out.push_str(" [");
+            out.push_str(self.show_pat(arm.pat));
+            out.push_str(" => ");
+            out.push_str(self.show_expr(arm.body));
+            out.push_str("]");
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_pat(&self, id: u32) -> String {
+        let p = self.pats[id as u64];
+        match p.kind {
+            PatKind.Wild => String.from("_"),
+            PatKind.Ident(n) => n,
+            PatKind.Int(neg, v) => {
+                if neg {
+                    return "-{v}";
+                }
+                "{v}"
+            }
+            PatKind.Bool(b) => "{b}",
+            PatKind.Char(v) => "char:{v}",
+            PatKind.Variant(path, has_args, args) => {
+                let mut out = String.new();
+                let mut first = true;
+                for seg in path.slice(0, path.len()) {
+                    if !first {
+                        out.push_str(".");
+                    }
+                    out.push_str(seg);
+                    first = false;
+                }
+                if has_args {
+                    out.push_str("(");
+                    let mut f2 = true;
+                    for a in args.slice(0, args.len()) {
+                        if !f2 {
+                            out.push_str(", ");
+                        }
+                        out.push_str(self.show_pat(a));
+                        f2 = false;
+                    }
+                    out.push_str(")");
+                }
+                out
+            }
+        }
+    }
+
+    fn show_for(&self, id: u32) -> String {
+        let f = self.fors[id as u64];
+        let mut out = String.from("(for ");
+        if f.name.len() > 0 {
+            out.push_str(f.name);
+        } else {
+            out.push_str("_");
+        }
+        out.push_str(" in ");
+        if f.is_range {
+            out.push_str(self.show_expr(f.start));
+            if f.inclusive {
+                out.push_str("..=");
+            } else {
+                out.push_str("..");
+            }
+            out.push_str(self.show_expr(f.end));
+        } else {
+            out.push_str(self.show_expr(f.iterable));
+        }
+        out.push_str(" ");
+        out.push_str(self.show_block(f.body));
+        out.push_str(")");
+        out
+    }
+
+    fn show_ids(&self, ids: Vec<u32>) -> String {
+        let mut out = String.new();
+        for a in ids.slice(0, ids.len()) {
+            out.push_str(" ");
+            out.push_str(self.show_expr(a));
+        }
+        out
+    }
+
+    pub fn show_type(&self, id: u32) -> String {
+        if id == none_id() {
+            return String.from("none");
+        }
+        let t = self.types[id as u64];
+        if t.is_array {
+            return "[{self.show_type(t.elem)}; {t.arr_len}]";
+        }
+        let mut out = String.new();
+        if t.module.len() > 0 {
+            out.push_str(t.module);
+            out.push_str(".");
+        }
+        out.push_str(t.name);
+        if t.args.len() > 0 {
+            out.push_str("<");
+            let mut first = true;
+            for a in t.args.slice(0, t.args.len()) {
+                if !first {
+                    out.push_str(", ");
+                }
+                out.push_str(self.show_type(a));
+                first = false;
+            }
+            out.push_str(">");
+        }
+        out
+    }
+
+    pub fn show_block(&self, id: u32) -> String {
+        if id == none_id() {
+            return String.from("{{}}");
+        }
+        let b = self.blocks[id as u64];
+        let mut out = String.from("{{ ");
+        for s in b.stmts.slice(0, b.stmts.len()) {
+            out.push_str(self.show_stmt(s));
+            out.push_str("; ");
+        }
+        if b.has_tail {
+            out.push_str("tail ");
+            out.push_str(self.show_expr(b.tail));
+            out.push_str(" ");
+        }
+        out.push_str("}}");
+        out
+    }
+
+    fn show_stmt(&self, id: u32) -> String {
+        let s = self.stmts[id as u64];
+        match s.kind {
+            SKind.Let(li) => self.show_let(li),
+            SKind.ExprStmt(ei) => self.show_expr(ei),
+        }
+    }
+
+    fn show_let(&self, id: u32) -> String {
+        let l = self.lets[id as u64];
+        let mut out = String.from("(let ");
+        if l.mutable {
+            out.push_str("mut ");
+        }
+        out.push_str(l.name);
+        if l.has_ty {
+            out.push_str(": ");
+            out.push_str(self.show_type(l.ty));
+        }
+        out.push_str(" = ");
+        out.push_str(self.show_expr(l.init));
+        out.push_str(")");
+        out
+    }
+
+    pub fn show_item(&self, id: u32) -> String {
+        let it = self.items[id as u64];
+        match it.kind {
+            IKind.FnItem(fi) => self.show_fn(fi),
+            IKind.DepartItem(b) => "(depart {self.show_block(b)})",
+            IKind.BoardItem(name) => "(board {name})",
+            IKind.CarriageItem(name) => "(carriage {name})",
+            IKind.StructItem(si) => self.show_struct(si),
+            IKind.EnumItem(ei) => self.show_enum(ei),
+            IKind.TraitItem(ti) => self.show_trait(ti),
+            IKind.ImplItem(ii) => self.show_impl(ii),
+        }
+    }
+
+    fn show_trait(&self, id: u32) -> String {
+        let t = self.traits[id as u64];
+        let mut out = String.from("(trait-decl ");
+        if t.public {
+            out.push_str("pub ");
+        }
+        out.push_str(t.name);
+        for m in t.methods.slice(0, t.methods.len()) {
+            out.push_str(" ");
+            out.push_str(self.show_fn(m));
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_impl(&self, id: u32) -> String {
+        let im = self.impls[id as u64];
+        let mut out = String.from("(impl");
+        out.push_str(self.show_generics(im.generics));
+        out.push_str(" ");
+        if im.has_trait {
+            out.push_str(self.show_type(im.trait_ty));
+            out.push_str(" for ");
+        }
+        out.push_str(self.show_type(im.ty));
+        for m in im.methods.slice(0, im.methods.len()) {
+            out.push_str(" ");
+            out.push_str(self.show_fn(m));
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_generics(&self, generics: Vec<String>) -> String {
+        if generics.len() == 0 {
+            return String.new();
+        }
+        let mut out = String.from("<");
+        let mut first = true;
+        for g in generics.slice(0, generics.len()) {
+            if !first {
+                out.push_str(", ");
+            }
+            out.push_str(g);
+            first = false;
+        }
+        out.push_str(">");
+        out
+    }
+
+    fn show_struct(&self, id: u32) -> String {
+        let s = self.structs[id as u64];
+        let mut out = String.from("(struct-decl ");
+        if s.public {
+            out.push_str("pub ");
+        }
+        out.push_str(s.name);
+        out.push_str(self.show_generics(s.generics));
+        for f in s.fields.slice(0, s.fields.len()) {
+            let fd = self.field_decls[f as u64];
+            out.push_str(" ");
+            if fd.public {
+                out.push_str("pub ");
+            }
+            out.push_str(fd.name);
+            out.push_str(":");
+            out.push_str(self.show_type(fd.ty));
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_enum(&self, id: u32) -> String {
+        let e = self.enums[id as u64];
+        let mut out = String.from("(enum-decl ");
+        if e.public {
+            out.push_str("pub ");
+        }
+        out.push_str(e.name);
+        out.push_str(self.show_generics(e.generics));
+        for v in e.variants.slice(0, e.variants.len()) {
+            let vd = self.variants[v as u64];
+            out.push_str(" ");
+            out.push_str(vd.name);
+            if vd.fields.len() > 0 {
+                out.push_str("(");
+                let mut first = true;
+                for t in vd.fields.slice(0, vd.fields.len()) {
+                    if !first {
+                        out.push_str(", ");
+                    }
+                    out.push_str(self.show_type(t));
+                    first = false;
+                }
+                out.push_str(")");
+            }
+        }
+        out.push_str(")");
+        out
+    }
+
+    fn show_fn(&self, id: u32) -> String {
+        let f = self.fns[id as u64];
+        let mut out = String.from("(fn ");
+        if f.public {
+            out.push_str("pub ");
+        }
+        if f.is_unsafe {
+            out.push_str("unsafe ");
+        }
+        out.push_str(f.name);
+        if f.generics.len() > 0 {
+            out.push_str("<");
+            let mut first = true;
+            for g in f.generics.slice(0, f.generics.len()) {
+                if !first {
+                    out.push_str(", ");
+                }
+                out.push_str(g);
+                first = false;
+            }
+            out.push_str(">");
+        }
+        out.push_str("(");
+        if f.receiver == 1 { out.push_str("self"); }
+        if f.receiver == 2 { out.push_str("&self"); }
+        if f.receiver == 3 { out.push_str("&mut self"); }
+        let mut first = f.receiver == 0;
+        for p in f.params.slice(0, f.params.len()) {
+            if !first {
+                out.push_str(", ");
+            }
+            out.push_str(self.show_param(p));
+            first = false;
+        }
+        out.push_str(")");
+        if f.has_ret {
+            out.push_str(" -> ");
+            out.push_str(self.show_type(f.ret));
+        }
+        out.push_str(" ");
+        out.push_str(self.show_block(f.body));
+        out.push_str(")");
+        out
+    }
+
+    fn show_param(&self, id: u32) -> String {
+        let p = self.params[id as u64];
+        let mut out = String.new();
+        if p.mutable {
+            out.push_str("mut ");
+        }
+        out.push_str(p.name);
+        out.push_str(": ");
+        out.push_str(self.show_type(p.ty));
+        out
+    }
+}

@@ -1,0 +1,103 @@
+// Tests for the self-hosted lexer. Each `fn test_*` runs as its own program.
+// Token kinds are checked through `token.describe`, since `==` is not yet
+// available on aggregates that hold a `String`. A fresh source buffer is built
+// for each query because reading a `Vec` into the lexer consumes it.
+
+board token;
+board lexer;
+
+fn b(c: char) -> i64 {
+    c as u32 as i64
+}
+
+fn describe_at(src: Vec<i64>, i: u64) -> String {
+    let out = lexer.lex(src);
+    let tok = out.tokens[i];
+    token.describe(tok.kind)
+}
+
+fn count(src: Vec<i64>) -> u64 {
+    let out = lexer.lex(src);
+    out.tokens.len()
+}
+
+fn diag_count(src: Vec<i64>) -> u64 {
+    let out = lexer.lex(src);
+    out.diags.len()
+}
+
+fn src_depart() -> Vec<i64> {
+    let mut v: Vec<i64> = Vec.new();
+    v.push(b('d')); v.push(b('e')); v.push(b('p')); v.push(b('a'));
+    v.push(b('r')); v.push(b('t')); v.push(b('{')); v.push(b('}'));
+    v
+}
+
+fn test_keyword_brace_eof() {
+    // depart { } -> Keyword, LBrace, RBrace, Eof
+    assert(count(src_depart()) == 4);
+    assert(describe_at(src_depart(), 0) == String.from("keyword `depart`"));
+    assert(describe_at(src_depart(), 1) == String.from("`{{`"));
+    assert(describe_at(src_depart(), 2) == String.from("`}}`"));
+    assert(describe_at(src_depart(), 3) == String.from("end of file"));
+}
+
+fn src_int() -> Vec<i64> {
+    let mut v: Vec<i64> = Vec.new();
+    v.push(b('1')); v.push(b('_')); v.push(b('0')); v.push(b('0')); v.push(b('0'));
+    v
+}
+
+fn test_integer_underscores() {
+    assert(describe_at(src_int(), 0) == String.from("integer literal `1000`"));
+    assert(diag_count(src_int()) == 0);
+}
+
+fn src_ops() -> Vec<i64> {
+    // ==  !=  ->  ..=  +=  &&
+    let mut v: Vec<i64> = Vec.new();
+    v.push(b('=')); v.push(b('='));
+    v.push(b('!')); v.push(b('='));
+    v.push(b('-')); v.push(b('>'));
+    v.push(b('.')); v.push(b('.')); v.push(b('='));
+    v.push(b('+')); v.push(b('='));
+    v.push(b('&')); v.push(b('&'));
+    v
+}
+
+fn test_operators() {
+    assert(describe_at(src_ops(), 0) == String.from("`==`"));
+    assert(describe_at(src_ops(), 1) == String.from("`!=`"));
+    assert(describe_at(src_ops(), 2) == String.from("`->`"));
+    assert(describe_at(src_ops(), 3) == String.from("`..=`"));
+    assert(describe_at(src_ops(), 4) == String.from("`+=`"));
+    assert(describe_at(src_ops(), 5) == String.from("`&&`"));
+    assert(count(src_ops()) == 7);
+}
+
+fn src_unterminated() -> Vec<i64> {
+    // "ab  (no closing quote)
+    let mut v: Vec<i64> = Vec.new();
+    v.push(b('"')); v.push(b('a')); v.push(b('b'));
+    v
+}
+
+fn test_unterminated_string_reports() {
+    assert(diag_count(src_unterminated()) == 1);
+}
+
+fn src_bad_char() -> Vec<i64> {
+    // 'ab'  (more than one character)
+    let mut v: Vec<i64> = Vec.new();
+    v.push(b('\'')); v.push(b('a')); v.push(b('b')); v.push(b('\''));
+    v
+}
+
+fn test_bad_char_reports() {
+    assert(diag_count(src_bad_char()) == 1);
+}
+
+// Present so the ticket compiles; `train test` replaces it with each test.
+depart {
+    say("lexer ticket");
+}

@@ -148,6 +148,33 @@ Scope: [native bootstrap subset](bootstrap/README.md).
 - [x] Compiler runtime, modules, file I/O and executable emission (one carriage, Python driver and C runtime)
 - [x] Compile the compiler with itself and verify a fixed-point rebuild (identical C and ELF on Linux x86-64)
 
+## Self-hosted port (`selfhost/`)
+
+The active self-hosting approach (D-048): port the Rust `trainc` into the full
+Train language as an ordinary Freight project in [selfhost/](selfhost/), built
+by `trainc`, growing to parity and then compiling itself. This supersedes
+growing the `bootstrap/self` subset below; that subset is kept as a reference.
+
+- [x] Lexer: token kinds and a byte-buffer lexer with recovery, ported from
+  `crates/train-lexer` ([selfhost/src/token.carriage](selfhost/src/token.carriage),
+  [selfhost/src/lexer.carriage](selfhost/src/lexer.carriage)), with a ticket of
+  lexer tests and a token-printing demo
+- [~] Parser and AST: an arena AST
+  ([selfhost/src/ast.carriage](selfhost/src/ast.carriage)) and a
+  recursive-descent/Pratt parser
+  ([selfhost/src/parser.carriage](selfhost/src/parser.carriage)) with recovery,
+  and an S-expression pretty printer. Stage 2a: items (`fn`, `depart`, `board`,
+  `carriage`), types, blocks, `let`/expression statements, and the full
+  expression grammar with precedence. Stage 2b: `struct` and `enum`
+  declarations, struct and array literals, `match` with patterns, and `for`
+  loops (ranges and iterables). Eleven parser tests. Remaining: `trait`/`impl`
+  declarations, closures, and string-interpolation decoding.
+- [ ] Type checker and literal inference
+- [ ] Ownership and borrow checking
+- [ ] Lowering and a C emitter
+- [ ] Self-compile fixed point and full differential test against `trainc`
+- [ ] Runtime shim to read a real source file (file I/O, per-byte source access)
+
 ## Beyond the bootstrap subset
 
 - [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.

@@ -1,0 +1,318 @@
+carriage token;
+
+// Token definitions for the self-hosted Train lexer. These mirror the kinds in
+// `crates/train-lexer/src/lib.rs`. Spans are byte offsets into the source
+// buffer.
+
+pub enum Kw {
+    Fn,
+    Let,
+    Mut,
+    If,
+    Else,
+    While,
+    For,
+    In,
+    Loop,
+    Break,
+    Continue,
+    Return,
+    True,
+    False,
+    Struct,
+    Enum,
+    Impl,
+    Trait,
+    Match,
+    Pub,
+    As,
+    Unsafe,
+    Async,
+    Await,
+    Depart,
+    Board,
+    Carriage,
+    Track,
+}
+
+pub enum TokKind {
+    Ident(String),
+    Keyword(Kw),
+    // Integer literal, underscores removed. `trainc` keeps a `u128`; here the
+    // value is a `u64` and an out-of-range literal is reported at lex time.
+    Int(u64),
+    // Character literal: a Unicode scalar value, escapes decoded.
+    Char(u32),
+    // Float literal: the cleaned source text (value decoding is pending).
+    Float(String),
+    // String literal: the raw bytes between the quotes, ASCII reconstructed.
+    Str(String),
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Semi,
+    Colon,
+    ColonColon,
+    Dot,
+    DotDot,
+    DotDotEq,
+    Arrow,
+    FatArrow,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Eq,
+    EqEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    AndAnd,
+    OrOr,
+    Bang,
+    Amp,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    Pipe,
+    Question,
+    Eof,
+}
+
+// A byte span: `start..end`, half-open.
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
+
+pub struct Token {
+    pub kind: TokKind,
+    pub span: Span,
+}
+
+// A lexer diagnostic. `code` is a stable `T####` string matching `trainc`.
+pub struct Diag {
+    pub code: String,
+    pub msg: String,
+    pub start: u64,
+    pub end: u64,
+}
+
+pub struct LexOut {
+    pub tokens: Vec<Token>,
+    pub diags: Vec<Diag>,
+}
+
+// The spelling of a keyword.
+pub fn kw_str(k: Kw) -> String {
+    match k {
+        Kw.Fn => String.from("fn"),
+        Kw.Let => String.from("let"),
+        Kw.Mut => String.from("mut"),
+        Kw.If => String.from("if"),
+        Kw.Else => String.from("else"),
+        Kw.While => String.from("while"),
+        Kw.For => String.from("for"),
+        Kw.In => String.from("in"),
+        Kw.Loop => String.from("loop"),
+        Kw.Break => String.from("break"),
+        Kw.Continue => String.from("continue"),
+        Kw.Return => String.from("return"),
+        Kw.True => String.from("true"),
+        Kw.False => String.from("false"),
+        Kw.Struct => String.from("struct"),
+        Kw.Enum => String.from("enum"),
+        Kw.Impl => String.from("impl"),
+        Kw.Trait => String.from("trait"),
+        Kw.Match => String.from("match"),
+        Kw.Pub => String.from("pub"),
+        Kw.As => String.from("as"),
+        Kw.Unsafe => String.from("unsafe"),
+        Kw.Async => String.from("async"),
+        Kw.Await => String.from("await"),
+        Kw.Depart => String.from("depart"),
+        Kw.Board => String.from("board"),
+        Kw.Carriage => String.from("carriage"),
+        Kw.Track => String.from("track"),
+    }
+}
+
+// A numeric tag for a token kind, so the parser can test the current token
+// without `==` on an aggregate. Literals and punctuation use 0..47; keywords
+// use 100 + the keyword's index.
+pub fn tag(k: TokKind) -> u32 {
+    match k {
+        TokKind.Eof => 0,
+        TokKind.Ident(n) => 1,
+        TokKind.Int(v) => 3,
+        TokKind.Char(v) => 4,
+        TokKind.Float(t) => 5,
+        TokKind.Str(s) => 6,
+        TokKind.LParen => 10,
+        TokKind.RParen => 11,
+        TokKind.LBrace => 12,
+        TokKind.RBrace => 13,
+        TokKind.LBracket => 14,
+        TokKind.RBracket => 15,
+        TokKind.Comma => 16,
+        TokKind.Semi => 17,
+        TokKind.Colon => 18,
+        TokKind.ColonColon => 19,
+        TokKind.Dot => 20,
+        TokKind.DotDot => 21,
+        TokKind.DotDotEq => 22,
+        TokKind.Arrow => 23,
+        TokKind.FatArrow => 24,
+        TokKind.Plus => 25,
+        TokKind.Minus => 26,
+        TokKind.Star => 27,
+        TokKind.Slash => 28,
+        TokKind.Percent => 29,
+        TokKind.Eq => 30,
+        TokKind.EqEq => 31,
+        TokKind.Ne => 32,
+        TokKind.Lt => 33,
+        TokKind.Le => 34,
+        TokKind.Gt => 35,
+        TokKind.Ge => 36,
+        TokKind.AndAnd => 37,
+        TokKind.OrOr => 38,
+        TokKind.Bang => 39,
+        TokKind.Amp => 40,
+        TokKind.PlusEq => 41,
+        TokKind.MinusEq => 42,
+        TokKind.StarEq => 43,
+        TokKind.SlashEq => 44,
+        TokKind.PercentEq => 45,
+        TokKind.Pipe => 46,
+        TokKind.Question => 47,
+        TokKind.Keyword(kw) => 100 + kw_id(kw),
+    }
+}
+
+// The index of a keyword, used by `tag`.
+pub fn kw_id(k: Kw) -> u32 {
+    match k {
+        Kw.Fn => 0,
+        Kw.Let => 1,
+        Kw.Mut => 2,
+        Kw.If => 3,
+        Kw.Else => 4,
+        Kw.While => 5,
+        Kw.For => 6,
+        Kw.In => 7,
+        Kw.Loop => 8,
+        Kw.Break => 9,
+        Kw.Continue => 10,
+        Kw.Return => 11,
+        Kw.True => 12,
+        Kw.False => 13,
+        Kw.Struct => 14,
+        Kw.Enum => 15,
+        Kw.Impl => 16,
+        Kw.Trait => 17,
+        Kw.Match => 18,
+        Kw.Pub => 19,
+        Kw.As => 20,
+        Kw.Unsafe => 21,
+        Kw.Async => 22,
+        Kw.Await => 23,
+        Kw.Depart => 24,
+        Kw.Board => 25,
+        Kw.Carriage => 26,
+        Kw.Track => 27,
+    }
+}
+
+// A human description of a token kind, for the demo and for diagnostics.
+pub fn describe(k: TokKind) -> String {
+    match k {
+        TokKind.Ident(n) => "identifier `{n}`",
+        TokKind.Keyword(kw) => "keyword `{kw_str(kw)}`",
+        TokKind.Int(v) => "integer literal `{v}`",
+        TokKind.Char(v) => "character literal `{v}`",
+        TokKind.Float(t) => "float literal `{t}`",
+        TokKind.Str(s) => "string literal \"{s}\"",
+        TokKind.LParen => String.from("`(`"),
+        TokKind.RParen => String.from("`)`"),
+        TokKind.LBrace => String.from("`{{`"),
+        TokKind.RBrace => String.from("`}}`"),
+        TokKind.LBracket => String.from("`[`"),
+        TokKind.RBracket => String.from("`]`"),
+        TokKind.Comma => String.from("`,`"),
+        TokKind.Semi => String.from("`;`"),
+        TokKind.Colon => String.from("`:`"),
+        TokKind.ColonColon => String.from("`::`"),
+        TokKind.Dot => String.from("`.`"),
+        TokKind.DotDot => String.from("`..`"),
+        TokKind.DotDotEq => String.from("`..=`"),
+        TokKind.Arrow => String.from("`->`"),
+        TokKind.FatArrow => String.from("`=>`"),
+        TokKind.Plus => String.from("`+`"),
+        TokKind.Minus => String.from("`-`"),
+        TokKind.Star => String.from("`*`"),
+        TokKind.Slash => String.from("`/`"),
+        TokKind.Percent => String.from("`%`"),
+        TokKind.Eq => String.from("`=`"),
+        TokKind.EqEq => String.from("`==`"),
+        TokKind.Ne => String.from("`!=`"),
+        TokKind.Lt => String.from("`<`"),
+        TokKind.Le => String.from("`<=`"),
+        TokKind.Gt => String.from("`>`"),
+        TokKind.Ge => String.from("`>=`"),
+        TokKind.AndAnd => String.from("`&&`"),
+        TokKind.OrOr => String.from("`||`"),
+        TokKind.Bang => String.from("`!`"),
+        TokKind.Amp => String.from("`&`"),
+        TokKind.PlusEq => String.from("`+=`"),
+        TokKind.MinusEq => String.from("`-=`"),
+        TokKind.StarEq => String.from("`*=`"),
+        TokKind.SlashEq => String.from("`/=`"),
+        TokKind.PercentEq => String.from("`%=`"),
+        TokKind.Pipe => String.from("`|`"),
+        TokKind.Question => String.from("`?`"),
+        TokKind.Eof => String.from("end of file"),
+    }
+}
+
+// Map an identifier spelling to a keyword, if it is one.
+pub fn kw_lookup(name: String) -> Option<Kw> {
+    if name == String.from("fn") { return Option.Some(Kw.Fn); }
+    if name == String.from("let") { return Option.Some(Kw.Let); }
+    if name == String.from("mut") { return Option.Some(Kw.Mut); }
+    if name == String.from("if") { return Option.Some(Kw.If); }
+    if name == String.from("else") { return Option.Some(Kw.Else); }
+    if name == String.from("while") { return Option.Some(Kw.While); }
+    if name == String.from("for") { return Option.Some(Kw.For); }
+    if name == String.from("in") { return Option.Some(Kw.In); }
+    if name == String.from("loop") { return Option.Some(Kw.Loop); }
+    if name == String.from("break") { return Option.Some(Kw.Break); }
+    if name == String.from("continue") { return Option.Some(Kw.Continue); }
+    if name == String.from("return") { return Option.Some(Kw.Return); }
+    if name == String.from("true") { return Option.Some(Kw.True); }
+    if name == String.from("false") { return Option.Some(Kw.False); }
+    if name == String.from("struct") { return Option.Some(Kw.Struct); }
+    if name == String.from("enum") { return Option.Some(Kw.Enum); }
+    if name == String.from("impl") { return Option.Some(Kw.Impl); }
+    if name == String.from("trait") { return Option.Some(Kw.Trait); }
+    if name == String.from("match") { return Option.Some(Kw.Match); }
+    if name == String.from("pub") { return Option.Some(Kw.Pub); }
+    if name == String.from("as") { return Option.Some(Kw.As); }
+    if name == String.from("unsafe") { return Option.Some(Kw.Unsafe); }
+    if name == String.from("async") { return Option.Some(Kw.Async); }
+    if name == String.from("await") { return Option.Some(Kw.Await); }
+    if name == String.from("depart") { return Option.Some(Kw.Depart); }
+    if name == String.from("board") { return Option.Some(Kw.Board); }
+    if name == String.from("carriage") { return Option.Some(Kw.Carriage); }
+    if name == String.from("track") { return Option.Some(Kw.Track); }
+    Option.None
+}

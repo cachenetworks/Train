@@ -5,6 +5,28 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted port (`selfhost/`): the active self-hosting approach (D-048)
+  ports `trainc` into the full Train language as a Freight project built by
+  `trainc`. Stage 1 is the lexer: `token.carriage` defines the token kinds and
+  `lexer.carriage` turns a byte buffer into a token stream with recovery,
+  mirroring `crates/train-lexer`. `trainc selfhost/src/main.train` builds a
+  demo that prints a sample program's tokens, and `tests/lexer.ticket` holds
+  five passing lexer tests. Stage 1 limits (byte buffer not a file, ASCII
+  source, `u64` integers, undecoded float text) are in KNOWN_ISSUES. This
+  supersedes growing the `bootstrap/self` subset, which stays as a reference.
+- Self-hosted port (`selfhost/`) Stage 2a: an arena AST (`ast.carriage`, nodes
+  referenced by index since the language has no `Box`) with an S-expression
+  pretty printer, and a recursive-descent/Pratt parser (`parser.carriage`) with
+  recovery, covering items (`fn`, `depart`, `board`, `carriage`), types, blocks,
+  `let`/expression statements and the full expression grammar with precedence.
+  The demo now lexes and parses a sample program; `tests/parser.ticket` adds
+  tests (D-049).
+- Self-hosted port (`selfhost/`) Stage 2b: `struct` and `enum` declarations,
+  struct and array literals (`[a, b]`, `[v; n]`), `match` with patterns, and
+  `for` loops over ranges and iterables, with a `no_struct` flag resolving the
+  `Name {`/block ambiguity. Eleven parser tests; sixteen self-hosted ticket
+  tests pass. `trait`/`impl` declarations, closures and interpolation decoding
+  remain.
 - Self-hosted subset: owned `String` and `Vec<T>` (scalar `T`) with
   `String.new`, `String.from`, `Vec.new`, `Vec.from`, `len`, `push_str`,
   `push`, `pop`, indexing, element assignment, `==` on strings, `say` and

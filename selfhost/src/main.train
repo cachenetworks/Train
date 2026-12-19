@@ -1,0 +1,50 @@
+// Self-hosted Train compiler — Stage 2a demo.
+//
+// Lexes and parses a sample program, then prints the parsed items as
+// S-expressions. Source is a byte buffer because the language does not yet
+// expose file I/O (see README).
+
+board token;
+board lexer;
+board ast;
+board parser;
+
+// A single source byte from a character literal.
+fn b(c: char) -> i64 {
+    c as u32 as i64
+}
+
+// fn twice(n: i64) -> i64 { n * 2 }
+// depart { let x = twice(21); say(x); }
+fn sample() -> Vec<i64> {
+    Vec.from([
+        b('f'), b('n'), b(' '), b('t'), b('w'), b('i'), b('c'), b('e'),
+        b('('), b('n'), b(':'), b(' '), b('i'), b('6'), b('4'), b(')'),
+        b(' '), b('-'), b('>'), b(' '), b('i'), b('6'), b('4'), b(' '),
+        b('{'), b(' '), b('n'), b(' '), b('*'), b(' '), b('2'), b(' '), b('}'),
+        b('\n'),
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b('\n'),
+        b(' '), b(' '), b('l'), b('e'), b('t'), b(' '), b('x'), b(' '), b('='),
+        b(' '), b('t'), b('w'), b('i'), b('c'), b('e'), b('('), b('2'), b('1'),
+        b(')'), b(';'), b('\n'),
+        b(' '), b(' '), b('s'), b('a'), b('y'), b('('), b('x'), b(')'), b(';'),
+        b('\n'), b('}'), b('\n'),
+    ])
+}
+
+depart {
+    let lexed = lexer.lex(sample());
+    say("lex diagnostics: {lexed.diags.len()}");
+    let out = parser.parse(lexed.tokens);
+    say("parse diagnostics: {out.diags.len()}");
+    for d in out.diags.slice(0, out.diags.len()) {
+        say("  {d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    let a = out.ast;
+    say("items:");
+    let mut i: u64 = 0;
+    while i < a.items.len() {
+        say("  {a.show_item(i as u32)}");
+        i += 1;
+    }
+}

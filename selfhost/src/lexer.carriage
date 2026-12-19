@@ -1,0 +1,405 @@
+carriage lexer;
+
+// The self-hosted Train lexer. It turns a byte buffer into a flat token
+// stream, never stopping at the first error: invalid input becomes a
+// diagnostic plus a best-effort token so a later parser can keep going. This
+// mirrors `crates/train-lexer/src/lib.rs`.
+
+board token;
+
+// Maximum source size accepted, to bound memory on hostile input.
+pub fn max_source_bytes() -> u64 {
+    67108864
+}
+
+// --- byte classification (ASCII) ---
+
+fn is_digit(b: i64) -> bool {
+    b >= 48 && b <= 57
+}
+
+fn is_alpha(b: i64) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+fn is_alnum(b: i64) -> bool {
+    is_alpha(b) || is_digit(b)
+}
+
+fn hex_val(b: i64) -> i64 {
+    if b >= 48 && b <= 57 { return b - 48; }
+    if b >= 97 && b <= 102 { return b - 97 + 10; }
+    if b >= 65 && b <= 70 { return b - 65 + 10; }
+    return -1;
+}
+
+struct Lexer {
+    src: Vec<i64>,
+    len: u64,
+    pos: u64,
+    tokens: Vec<token.Token>,
+    diags: Vec<token.Diag>,
+}
+
+impl Lexer {
+    // The byte `ahead` positions past the cursor, or 0 past the end.
+    fn peek(&self, ahead: u64) -> i64 {
+        let i = self.pos + ahead;
+        if i >= self.len { return 0; }
+        self.src[i]
+    }
+
+    // The ASCII text of `start..end` (bytes reconstructed one per `char`).
+    fn text(&self, start: u64, end: u64) -> String {
+        let mut out = String.new();
+        let mut i = start;
+        while i < end {
+            out.push((self.src[i] as u8) as char);
+            i += 1;
+        }
+        out
+    }
+
+    // The ASCII text of `start..end` with `_` removed.
+    fn clean(&self, start: u64, end: u64) -> String {
+        let mut out = String.new();
+        let mut i = start;
+        while i < end {
+            let b = self.src[i];
+            if b != 95 {
+                out.push((b as u8) as char);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn emit(&mut self, kind: token.TokKind, start: u64) {
+        let span = token.Span { start: start, end: self.pos };
+        self.tokens.push(token.Token { kind: kind, span: span });
+    }
+
+    fn diag(&mut self, code: String, msg: String, start: u64) {
+        self.diags.push(token.Diag { code: code, msg: msg, start: start, end: self.pos });
+    }
+
+    fn eat_digits(&mut self) {
+        loop {
+            let b = self.peek(0);
+            if is_digit(b) || b == 95 {
+                self.pos += 1;
+            } else {
+                return;
+            }
+        }
+    }
+
+    fn run(&mut self) {
+        while self.pos < self.len {
+            let start = self.pos;
+            let c = self.src[self.pos];
+            if c == 32 || c == 9 || c == 13 || c == 10 {
+                // whitespace
+                self.pos += 1;
+            } else if c == 47 && self.peek(1) == 47 {
+                // line comment
+                while self.pos < self.len && self.src[self.pos] != 10 {
+                    self.pos += 1;
+                }
+            } else if c == 47 && self.peek(1) == 42 {
+                self.block_comment();
+            } else if c == 34 {
+                self.string();
+            } else if c == 39 {
+                self.char_lit();
+            } else if is_digit(c) {
+                self.number();
+            } else if is_alpha(c) {
+                while is_alnum(self.peek(0)) {
+                    self.pos += 1;
+                }
+                let txt = self.text(start, self.pos);
+                let found = token.kw_lookup(txt.slice(0, txt.len()));
+                match found {
+                    Option.Some(kw) => self.emit(token.TokKind.Keyword(kw), start),
+                    Option.None => self.emit(token.TokKind.Ident(txt), start),
+                }
+            } else {
+                self.punct();
+            }
+        }
+        let end = self.len;
+        self.tokens.push(token.Token {
+            kind: token.TokKind.Eof,
+            span: token.Span { start: end, end: end },
+        });
+    }
+
+    fn block_comment(&mut self) {
+        let start = self.pos;
+        self.pos += 2;
+        let mut depth: i64 = 1;
+        while self.pos < self.len {
+            if self.peek(0) == 47 && self.peek(1) == 42 {
+                depth += 1;
+                self.pos += 2;
+            } else if self.peek(0) == 42 && self.peek(1) == 47 {
+                depth -= 1;
+                self.pos += 2;
+                if depth == 0 {
+                    return;
+                }
+            } else {
+                self.pos += 1;
+            }
+        }
+        self.diag(String.from("T0003"), String.from("unterminated block comment"), start);
+    }
+
+    // `u{...}`: called with the cursor on `u`. Returns the scalar value, or -1.
+    fn unicode_escape(&mut self) -> i64 {
+        self.pos += 1;
+        if self.peek(0) != 123 {
+            return -1;
+        }
+        self.pos += 1;
+        let mut v: i64 = 0;
+        let mut n: i64 = 0;
+        loop {
+            let d = hex_val(self.peek(0));
+            if d < 0 || n >= 6 {
+                return -1;
+            }
+            v = v * 16 + d;
+            self.pos += 1;
+            n += 1;
+            if self.peek(0) == 125 {
+                self.pos += 1;
+                if v > 1114111 || (v >= 55296 && v <= 57343) {
+                    return -1;
+                }
+                if n < 1 {
+                    return -1;
+                }
+                return v;
+            }
+        }
+    }
+
+    fn char_lit(&mut self) {
+        let start = self.pos;
+        self.pos += 1;
+        let c = self.peek(0);
+        let mut value: i64 = -1;
+        if c == 92 {
+            self.pos += 1;
+            let e = self.peek(0);
+            if e == 110 { value = 10; self.pos += 1; }
+            else if e == 116 { value = 9; self.pos += 1; }
+            else if e == 114 { value = 13; self.pos += 1; }
+            else if e == 48 { value = 0; self.pos += 1; }
+            else if e == 92 { value = 92; self.pos += 1; }
+            else if e == 39 { value = 39; self.pos += 1; }
+            else if e == 34 { value = 34; self.pos += 1; }
+            else if e == 117 { value = self.unicode_escape(); }
+            else { value = -1; }
+        } else if c == 39 || c == 10 || c == 0 {
+            value = -1;
+        } else {
+            value = c;
+            self.pos += 1;
+        }
+        if value >= 0 && self.peek(0) == 39 {
+            self.pos += 1;
+            self.emit(token.TokKind.Char(value as u32), start);
+            return;
+        }
+        while self.peek(0) != 39 && self.peek(0) != 10 && self.peek(0) != 0 {
+            self.pos += 1;
+        }
+        if self.peek(0) == 39 {
+            self.pos += 1;
+        }
+        self.diag(String.from("T0008"), String.from("invalid character literal"), start);
+        self.emit(token.TokKind.Char(0), start);
+    }
+
+    fn string(&mut self) {
+        let start = self.pos;
+        self.pos += 1;
+        loop {
+            if self.pos >= self.len {
+                self.diag(String.from("T0002"), String.from("unterminated string literal"), start);
+                let raw = self.text(start + 1, self.pos);
+                self.emit(token.TokKind.Str(raw), start);
+                return;
+            }
+            let c = self.src[self.pos];
+            if c == 92 {
+                if self.pos + 2 > self.len {
+                    self.pos = self.len;
+                } else {
+                    self.pos += 2;
+                }
+            } else if c == 34 {
+                let raw = self.text(start + 1, self.pos);
+                self.pos += 1;
+                self.emit(token.TokKind.Str(raw), start);
+                return;
+            } else {
+                self.pos += 1;
+            }
+        }
+    }
+
+    fn number(&mut self) {
+        let start = self.pos;
+        self.eat_digits();
+        let mut isfloat = false;
+        if self.peek(0) == 46 && is_digit(self.peek(1)) {
+            self.pos += 1;
+            self.eat_digits();
+            isfloat = true;
+        }
+        let p0 = self.peek(0);
+        if p0 == 101 || p0 == 69 {
+            let p1 = self.peek(1);
+            if is_digit(p1) {
+                self.pos += 1;
+                self.eat_digits();
+                isfloat = true;
+            } else if (p1 == 43 || p1 == 45) && is_digit(self.peek(2)) {
+                self.pos += 2;
+                self.eat_digits();
+                isfloat = true;
+            }
+        }
+        // Trailing identifier bytes keep a malformed literal in one token.
+        while is_alnum(self.peek(0)) {
+            self.pos += 1;
+        }
+        if isfloat {
+            let t = self.clean(start, self.pos);
+            self.emit(token.TokKind.Float(t), start);
+            return;
+        }
+        let mut val: u64 = 0;
+        let mut overflow = false;
+        let mut nondigit = false;
+        let max: u64 = 18446744073709551615;
+        let mut i = start;
+        while i < self.pos {
+            let b = self.src[i];
+            if b == 95 {
+                i += 1;
+            } else if b >= 48 && b <= 57 {
+                let dd = (b - 48) as u64;
+                if val > (max - dd) / 10 {
+                    overflow = true;
+                } else {
+                    val = val * 10 + dd;
+                }
+                i += 1;
+            } else {
+                nondigit = true;
+                i += 1;
+            }
+        }
+        if nondigit {
+            self.diag(String.from("T0004"), String.from("invalid integer literal"), start);
+            self.emit(token.TokKind.Int(0), start);
+        } else if overflow {
+            self.diag(String.from("T0004"), String.from("integer literal is too large"), start);
+            self.emit(token.TokKind.Int(0), start);
+        } else {
+            self.emit(token.TokKind.Int(val), start);
+        }
+    }
+
+    fn punct(&mut self) {
+        let start = self.pos;
+        let a = self.peek(0);
+        let b = self.peek(1);
+        let c = self.peek(2);
+        // Three-byte operator.
+        if a == 46 && b == 46 && c == 61 {
+            self.pos += 3;
+            self.emit(token.TokKind.DotDotEq, start);
+            return;
+        }
+        // Two-byte operators.
+        if a == 46 && b == 46 { self.two(token.TokKind.DotDot, start); return; }
+        if a == 58 && b == 58 { self.two(token.TokKind.ColonColon, start); return; }
+        if a == 45 && b == 62 { self.two(token.TokKind.Arrow, start); return; }
+        if a == 61 && b == 62 { self.two(token.TokKind.FatArrow, start); return; }
+        if a == 61 && b == 61 { self.two(token.TokKind.EqEq, start); return; }
+        if a == 33 && b == 61 { self.two(token.TokKind.Ne, start); return; }
+        if a == 60 && b == 61 { self.two(token.TokKind.Le, start); return; }
+        if a == 62 && b == 61 { self.two(token.TokKind.Ge, start); return; }
+        if a == 38 && b == 38 { self.two(token.TokKind.AndAnd, start); return; }
+        if a == 124 && b == 124 { self.two(token.TokKind.OrOr, start); return; }
+        if a == 43 && b == 61 { self.two(token.TokKind.PlusEq, start); return; }
+        if a == 45 && b == 61 { self.two(token.TokKind.MinusEq, start); return; }
+        if a == 42 && b == 61 { self.two(token.TokKind.StarEq, start); return; }
+        if a == 47 && b == 61 { self.two(token.TokKind.SlashEq, start); return; }
+        if a == 37 && b == 61 { self.two(token.TokKind.PercentEq, start); return; }
+        // One-byte tokens.
+        if a == 40 { self.one(token.TokKind.LParen, start); return; }
+        if a == 41 { self.one(token.TokKind.RParen, start); return; }
+        if a == 123 { self.one(token.TokKind.LBrace, start); return; }
+        if a == 125 { self.one(token.TokKind.RBrace, start); return; }
+        if a == 91 { self.one(token.TokKind.LBracket, start); return; }
+        if a == 93 { self.one(token.TokKind.RBracket, start); return; }
+        if a == 44 { self.one(token.TokKind.Comma, start); return; }
+        if a == 59 { self.one(token.TokKind.Semi, start); return; }
+        if a == 58 { self.one(token.TokKind.Colon, start); return; }
+        if a == 46 { self.one(token.TokKind.Dot, start); return; }
+        if a == 43 { self.one(token.TokKind.Plus, start); return; }
+        if a == 45 { self.one(token.TokKind.Minus, start); return; }
+        if a == 42 { self.one(token.TokKind.Star, start); return; }
+        if a == 47 { self.one(token.TokKind.Slash, start); return; }
+        if a == 37 { self.one(token.TokKind.Percent, start); return; }
+        if a == 61 { self.one(token.TokKind.Eq, start); return; }
+        if a == 60 { self.one(token.TokKind.Lt, start); return; }
+        if a == 62 { self.one(token.TokKind.Gt, start); return; }
+        if a == 33 { self.one(token.TokKind.Bang, start); return; }
+        if a == 38 { self.one(token.TokKind.Amp, start); return; }
+        if a == 124 { self.one(token.TokKind.Pipe, start); return; }
+        if a == 63 { self.one(token.TokKind.Question, start); return; }
+        // Anything else: one byte, reported and skipped.
+        self.pos += 1;
+        self.diag(String.from("T0001"), String.from("unexpected character"), start);
+    }
+
+    fn one(&mut self, kind: token.TokKind, start: u64) {
+        self.pos += 1;
+        self.emit(kind, start);
+    }
+
+    fn two(&mut self, kind: token.TokKind, start: u64) {
+        self.pos += 2;
+        self.emit(kind, start);
+    }
+
+    fn finish(self) -> token.LexOut {
+        token.LexOut { tokens: self.tokens, diags: self.diags }
+    }
+}
+
+// Lex a byte buffer into tokens and diagnostics.
+pub fn lex(src: Vec<i64>) -> token.LexOut {
+    let n = src.len();
+    if n > max_source_bytes() {
+        let mut toks: Vec<token.Token> = Vec.new();
+        toks.push(token.Token {
+            kind: token.TokKind.Eof,
+            span: token.Span { start: 0, end: 0 },
+        });
+        let mut ds: Vec<token.Diag> = Vec.new();
+        ds.push(token.Diag { code: String.from("T0006"), msg: String.from("source file is too large"), start: 0, end: 0 });
+        return token.LexOut { tokens: toks, diags: ds };
+    }
+    let mut lx = Lexer { src: src, len: n, pos: 0, tokens: Vec.new(), diags: Vec.new() };
+    lx.run();
+    lx.finish()
+}
