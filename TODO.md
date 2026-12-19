@@ -117,7 +117,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Signal language server
 - [ ] VS Code extension
 - [ ] Conductor debugger
-- [ ] Speedometer profiler
+- [x] Speedometer profiler (stage timings and repeated release runs; no sampling yet)
 - [x] Manual documentation generator
 - [ ] Junction toolchain manager
 - [ ] Depot registry

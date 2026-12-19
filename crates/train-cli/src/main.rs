@@ -20,7 +20,6 @@ const BUILD_DIR: &str = "build";
 mod exit {
     pub const COMPILE_FAILED: u8 = 1;
     pub const TOOL_ERROR: u8 = 2;
-    pub const NOT_IMPLEMENTED: u8 = 3;
     pub const USAGE: u8 = 64;
 }
 
@@ -42,12 +41,10 @@ COMMANDS:
     repair               Apply the linter's safe fixes (--dry-run to preview)
     repl                 Platform: evaluate Train interactively
     doc                  Manual: write HTML documentation to build/doc/
+    speedtest            Speedometer: time compile stages and release runs
     clean                Remove build output
     version              Print version information
     help                 Print this message
-
-NOT YET IMPLEMENTED (see ROADMAP.md):
-    speedtest
 
 OPTIONS:
     --release                  Build with optimisations (assemble, depart, test)
@@ -61,11 +58,12 @@ OPTIONS:
     --dry-run                  Show what `repair` would change without writing
     --check                    Report unformatted files without changing them (fmt)
     --locked                   Fail if freight.lock would change
+    --runs <n>                 Program runs for `speedtest` (default 10)
     --timeout <secs>           Per-test time limit for `test` (default 60)
 
 EXIT CODES:
-    0 success, 1 compile errors or failed tests, 2 tool or environment error,
-    3 command not implemented yet, 64 usage error. `depart` exits with the
+    0 success, 1 compile errors, failed tests or lint/format checks,
+    2 tool or environment error, 64 usage error. `depart` exits with the
     program's own exit code.";
 
 struct Opts {
@@ -75,6 +73,7 @@ struct Opts {
     strict: bool,
     dry_run: bool,
     check: bool,
+    runs: u32,
     report: ReportOptions,
     target: Option<String>,
     timeout: u64,
@@ -119,10 +118,7 @@ fn run() -> ExitCode {
         }
         "repl" => cmd_repl(),
         "doc" => cmd_doc(&opts),
-        "speedtest" => {
-            eprintln!("train: `{cmd}` is not implemented yet. See ROADMAP.md for planned tooling.");
-            ExitCode::from(exit::NOT_IMPLEMENTED)
-        }
+        "speedtest" => cmd_speedtest(&opts),
         other => {
             eprintln!("train: unknown command `{other}`\nRun `train help` for usage.");
             ExitCode::from(exit::USAGE)
@@ -138,6 +134,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         strict: false,
         dry_run: false,
         check: false,
+        runs: 10,
         report: ReportOptions {
             format: MessageFormat::Human,
             style: Style::Themed,
@@ -159,6 +156,11 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--check" => o.check = true,
             "--all" => {} // `train test` runs every ticket unless filtered.
             "--professional" => o.report.style = Style::Professional,
+            "--runs" => {
+                let v = it.next().ok_or("--runs needs a number")?;
+                o.runs =
+                    v.parse().ok().filter(|&n: &u32| (1..=10_000).contains(&n)).ok_or("--runs must be 1 to 10000")?;
+            }
             "--timeout" => {
                 let v = it.next().ok_or("--timeout needs a number of seconds")?;
                 o.timeout =
@@ -887,6 +889,89 @@ fn cmd_doc(o: &Opts) -> ExitCode {
     }
     if !o.quiet {
         eprintln!("Documented {} module(s) in {}", pages.len(), out.join("index.html").display());
+    }
+    ExitCode::SUCCESS
+}
+
+/// Summary statistics of `samples`, which must be non-empty.
+fn stats(samples: &mut [std::time::Duration]) -> [std::time::Duration; 4] {
+    samples.sort();
+    let n = samples.len();
+    let median = if n % 2 == 1 { samples[n / 2] } else { (samples[n / 2 - 1] + samples[n / 2]) / 2 };
+    let mean = samples.iter().sum::<std::time::Duration>() / n as u32;
+    [samples[0], median, mean, samples[n - 1]]
+}
+
+fn ms(d: std::time::Duration) -> String {
+    format!("{:.3}", d.as_secs_f64() * 1000.0)
+}
+
+fn cmd_speedtest(o: &Opts) -> ExitCode {
+    use std::time::Instant;
+    let p = match find_project() {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let quiet = Opts { quiet: true, ..clone_opts(o) };
+    let progress = Progress { o: &quiet };
+    let t0 = Instant::now();
+    let checked = match check_entry(&quiet, &p, &progress, &p.root.join(ENTRY)) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let frontend = t0.elapsed();
+    let out_dir = p.root.join(BUILD_DIR).join("speedtest");
+    let exe = out_dir.join(locomotive::exe_name(&p.manifest.name));
+    let t1 = Instant::now();
+    if let Err(e) = locomotive::build_executable_configured(
+        &checked,
+        locomotive::BuildOptions { opt: OptLevel::Release, native_inputs: &p.native_inputs(), ..Default::default() },
+        &out_dir.join("obj"),
+        &exe,
+    ) {
+        return tool_error(e);
+    }
+    let backend = t1.elapsed();
+    let mut runs = Vec::with_capacity(o.runs as usize);
+    for i in 0..o.runs {
+        let t = Instant::now();
+        let status =
+            Command::new(&exe).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let took = t.elapsed();
+        match status {
+            Ok(s) if s.success() => runs.push(took),
+            Ok(s) => {
+                let code = s.code().map_or("a signal".into(), |c| c.to_string());
+                return tool_error(format!("run {} of the program exited with {code}", i + 1));
+            }
+            Err(e) => return tool_error(format!("could not start `{}`: {e}", exe.display())),
+        }
+    }
+    let [min, median, mean, max] = stats(&mut runs);
+    if o.report.format == MessageFormat::Json {
+        println!(
+            "{{\"frontend_ms\":{},\"build_ms\":{},\"runs\":{},\"min_ms\":{},\"median_ms\":{},\"mean_ms\":{},\"max_ms\":{}}}",
+            ms(frontend),
+            ms(backend),
+            o.runs,
+            ms(min),
+            ms(median),
+            ms(mean),
+            ms(max)
+        );
+    } else {
+        println!("Speedometer: {} [release]", p.manifest.name);
+        println!("  check (parse, types, ownership)  {:>10} ms", ms(frontend));
+        println!("  build (codegen, link)            {:>10} ms", ms(backend));
+        println!(
+            "  run x{:<4}  min {} ms, median {} ms, mean {} ms, max {} ms",
+            o.runs,
+            ms(min),
+            ms(median),
+            ms(mean),
+            ms(max)
+        );
+        println!("Wall-clock times on this machine, including process start-up.");
     }
     ExitCode::SUCCESS
 }

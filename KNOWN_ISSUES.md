@@ -82,3 +82,6 @@
 - **Manual renders documentation as plain text.** Doc comments are not parsed
   as Markdown, there are no cross-links between items, `impl` methods are not
   listed, and dependency packages are not documented.
+- **Speedometer measures whole runs, not functions.** It reports wall-clock
+  time for compile stages and complete program runs, including process
+  start-up. It does not sample stacks or attribute time to functions.

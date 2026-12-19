@@ -7,6 +7,9 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Speedometer (`train speedtest`): times the frontend and the release build,
+  then runs the program `--runs` times (default 10) and reports min, median,
+  mean and max wall-clock time; JSON with `--message-format json`.
 - Manual (`train doc`): static HTML pages per module in `build/doc/` with
   signatures, `///` item docs and `//!` module docs for public items.
 - Platform (`train repl`): interactive sessions that print bare expressions and
