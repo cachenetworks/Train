@@ -30,7 +30,7 @@ See the [bootstrap instructions](bootstrap/README.md).
   localhost port. They cover publish, duplicate publish (409), wrong owner
   (403), install through a dependent project, checksum mismatch, hostile
   archives, auth, size limits and rate limits.
-- Not done: deploying the server at trainlang.xyz, and package signing.
+- The registry is live at https://trainlang.xyz. Not done: package signing.
   See [docs/FREIGHT.md](docs/FREIGHT.md#remote-registry).
 
 ## Work included in 1.0

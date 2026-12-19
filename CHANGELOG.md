@@ -20,8 +20,7 @@ minor versions may contain breaking changes.
   registry, verified against its index checksum, and cached. Locked versions are
   fetched exactly.
 - `scripts/depot_server.py`: a standard-library reference server with per-IP
-  rate limits. It is not deployed, and the hosted registry does not serve the
-  protocol yet.
+  rate limits. It serves the hosted registry at https://trainlang.xyz.
 
 - Added a Train-written native subset compiler, C runtime and Linux rebuild
   driver. Two successive generations must match in C and executable bytes.

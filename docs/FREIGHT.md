@@ -85,10 +85,8 @@ another one. Plain `http://` is accepted only for `localhost` and
 `127.0.0.1`. Redirects are not followed, so a token is never sent to a host
 the registry did not name.
 
-> **Status:** the client and the reference server described here are
-> implemented and tested. The hosted registry at trainlang.xyz does not serve
-> this protocol yet, so the default registry cannot be used for publishing or
-> installing until it is deployed.
+> **Status:** the hosted registry at https://trainlang.xyz serves this
+> protocol. Get a token with `POST /depot/api/v1/tokens`, then `train login`.
 
 ### Accounts and tokens
 
@@ -152,7 +150,7 @@ Packages already in the local Depot are used without contacting the registry.
 ## Reference server
 
 `scripts/depot_server.py` implements the protocol with the Python 3 standard
-library. It is not part of the website and it is not deployed. Run it with:
+library. It is not part of the website; trainlang.xyz runs it as a separate service. Run it with:
 
 ```text
 python scripts/depot_server.py --host 127.0.0.1 --port 8080 --data-dir ./depot-data

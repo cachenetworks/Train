@@ -98,10 +98,6 @@
   and `Vec<i64>` helpers. Generic collection helpers, string search,
   character iteration, files, time and environment access are missing because
   the language lacks the traits and runtime support they need.
-- **The hosted Depot is not deployed.** `train publish` and fetch-on-resolve
-  use `https://trainlang.xyz` by default, but that site does not serve the
-  registry protocol yet. The reference server in `scripts/depot_server.py` is
-  not deployed. Use `--local` or `--registry <url>` until it is.
 - **Depot registry limits.** There is no yanking, deletion, search, token
   revocation UI or token expiry. Ownership cannot be transferred. Archives and
   index checksums are unsigned, and the first fetch of a version is trusted
