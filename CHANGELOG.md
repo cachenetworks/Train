@@ -8,7 +8,8 @@ minor versions may contain breaking changes.
 - Runtime in Train: `selfhost/rt/rt.carriage` ports the string, vector and box
   runtime from C to Train, over raw-memory primitives written in LLVM IR
   (`mem.ll` and a per-platform file). Tested by `selfhost_rt` (needs clang).
-  No backend uses it yet (D-066).
+  Checked arithmetic is ported to LLVM IR with overflow intrinsics
+  (`arith.ll`). No backend uses either yet (D-066).
 - Self-hosted compiler: Railway is loaded from a directory (second input line
   or `TRAIN_RAILWAY`) instead of byte arrays compiled into the compiler;
   `selfhost/src/railway.carriage` is removed. Boarding `railway.*` with no

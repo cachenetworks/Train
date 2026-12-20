@@ -21,9 +21,10 @@ language cannot express:
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.
 
-Checked arithmetic (`wadd`, `wconvert` and so on in `checked.h`) is not
-ported: it needs wrapping and unsigned operations that Train does not have,
-so it belongs in the compiler as LLVM overflow intrinsics.
+Checked arithmetic (`wadd`, `wconvert` and so on in `checked.h`) needs
+wrapping and unsigned operations that Train does not have, so it is written
+in LLVM IR with the overflow intrinsics: `arith.ll`. All its parameters are
+`i64`, including width codes.
 
 ## Testing
 
@@ -32,3 +33,8 @@ selfhost_rt` builds it with `trainc`, links the IR files with clang and
 compares the result with `check.out` and `check.err` (exit status 101: the
 last line indexes an empty vec on purpose). The test is skipped with a notice
 when clang is not installed.
+
+`arith_check.train` compares `arith.ll` with Train's own operators (36
+results), and the same test file runs 23 overflow and conversion cases, each
+of which must exit with status 101 and trainc's panic message.
+`check_panic.ll` is test support only.

@@ -1,0 +1,67 @@
+// Exercises the checked arithmetic in arith.ll against Train's own operators.
+// Every line prints `true`. With an argument-free build this file checks the
+// results that fit; the overflow panics are checked case by case in
+// crates/locomotive/tests/selfhost_rt.rs.
+unsafe extern "C" fn wadd(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wsub(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wmul(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wquotient(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wremainder(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wless(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wless_eq(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn wconvert(v: i64, from: i64, to: i64) -> i64;
+
+fn add(a: i64, b: i64, w: i64) -> i64 { unsafe("checked add") { wadd(a, b, w) } }
+fn sub(a: i64, b: i64, w: i64) -> i64 { unsafe("checked subtract") { wsub(a, b, w) } }
+fn mul(a: i64, b: i64, w: i64) -> i64 { unsafe("checked multiply") { wmul(a, b, w) } }
+fn div(a: i64, b: i64, w: i64) -> i64 { unsafe("checked divide") { wquotient(a, b, w) } }
+fn rem(a: i64, b: i64, w: i64) -> i64 { unsafe("checked remainder") { wremainder(a, b, w) } }
+fn less(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { wless(a, b, w) } }
+fn less_eq(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { wless_eq(a, b, w) } }
+fn conv(v: i64, from: i64, to: i64) -> i64 { unsafe("checked conversion") { wconvert(v, from, to) } }
+
+depart {
+    let big = 9223372036854775807;
+    let small = -9223372036854775807 - 1;
+    // i64
+    say(add(big - 1, 1, 7) == big);
+    say(sub(small + 1, 1, 7) == small);
+    say(mul(-3037000499, 3037000499, 7) == -3037000499 * 3037000499);
+    say(div(small, 2, 7) == small / 2);
+    say(rem(-7, 3, 7) == -7 % 3);
+    // i8, i16, i32 limits
+    say(add(100, 27, 4) == 127);
+    say(sub(-100, 28, 4) == -128);
+    say(mul(-16, 8, 4) == -128);
+    say(add(32000, 767, 5) == 32767);
+    say(mul(46340, 46340, 6) == 2147395600);
+    say(div(-128, 2, 4) == -64);
+    say(rem(-128, 3, 4) == -2);
+    // u8, u16, u32
+    say(add(200, 55, 8) == 255);
+    say(sub(1, 1, 8) == 0);
+    say(mul(255, 257, 9) == 65535);
+    say(mul(65535, 65537, 10) == 4294967295);
+    say(div(4294967295, 2, 10) == 2147483647);
+    // u64 as a bit pattern: -1 is the maximum
+    say(add(big, big, 11) == -2);
+    say(add(-2, 1, 11) == -1);
+    say(sub(-1, big, 11) == small);
+    say(mul(big, 2, 11) == -2);
+    say(div(-1, 2, 11) == big);
+    say(rem(-1, 10, 11) == 5);
+    say(less(1, -1, 11) == 1);
+    say(less(-1, 1, 11) == 0);
+    say(less(-1, 1, 7) == 1);
+    say(less_eq(-1, -1, 11) == 1);
+    say(less_eq(2, 1, 6) == 0);
+    // conversions
+    say(conv(255, 7, 8) == 255);
+    say(conv(-128, 7, 4) == -128);
+    say(conv(-1, 11, 11) == -1);
+    say(conv(65, 7, 2) == 65);
+    say(conv(1114111, 10, 2) == 1114111);
+    say(conv(200, 8, 2) == 200);
+    say(conv(big, 7, 11) == big);
+    say(conv(4294967295, 11, 10) == 4294967295);
+}

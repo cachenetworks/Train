@@ -60,3 +60,97 @@ fn train_runtime_matches_expected_output() {
     assert_eq!(ran.status.code(), Some(101));
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// Compile each IR file in `selfhost/rt` named in `sources` to an object.
+fn objects(clang: &Path, work: &Path, sources: &[&str]) -> Vec<PathBuf> {
+    let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost/rt");
+    let mut objects = Vec::new();
+    for source in sources {
+        let object = work.join(source).with_extension("o");
+        let built = Command::new(clang)
+            .arg("-c")
+            .arg("-O1")
+            .arg("-Wno-override-module")
+            .arg(rt.join(source))
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "clang rejected {source}: {}", String::from_utf8_lossy(&built.stderr));
+        objects.push(object);
+    }
+    objects
+}
+
+/// `arith.ll` (checked arithmetic as LLVM overflow intrinsics) agrees with
+/// Train's own operators where the result fits, and panics with trainc's
+/// messages where it does not.
+#[test]
+fn llvm_checked_arithmetic_matches_train() {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return;
+    };
+    let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost/rt");
+    let work = std::env::temp_dir().join(format!("train-arith-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let objects = objects(&clang, &work, &["arith.ll", "check_panic.ll"]);
+    let build = |source: &Path, exe: &Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
+        command.arg(source);
+        for object in &objects {
+            command.arg("--link").arg(object);
+        }
+        let built = command.arg("-o").arg(exe).output().unwrap();
+        assert!(built.status.success(), "{}: {}", source.display(), String::from_utf8_lossy(&built.stderr));
+    };
+    let exe = work.join(locomotive::exe_name("arith_check"));
+    build(&rt.join("arith_check.train"), &exe);
+    let ran = Command::new(&exe).output().unwrap();
+    let text = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+    assert_eq!(ran.status.code(), Some(0), "{text}");
+    assert_eq!(text.lines().count(), 36);
+    assert!(text.lines().all(|line| line == "true"), "{text}");
+
+    // (function, a, b, third argument, message)
+    let min = "-9223372036854775807 - 1";
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("wadd", "9223372036854775807", "1", "7", "attempt to add with overflow"),
+        ("wadd", "127", "1", "4", "attempt to add with overflow"),
+        ("wadd", "255", "1", "8", "attempt to add with overflow"),
+        ("wadd", "-1", "1", "11", "attempt to add with overflow"),
+        ("wsub", min, "1", "7", "attempt to subtract with overflow"),
+        ("wsub", "0", "1", "8", "attempt to subtract with overflow"),
+        ("wsub", "0", "1", "11", "attempt to subtract with overflow"),
+        ("wsub", "-32768", "1", "5", "attempt to subtract with overflow"),
+        ("wmul", "3037000500", "3037000500", "7", "attempt to multiply with overflow"),
+        ("wmul", "65536", "65536", "10", "attempt to multiply with overflow"),
+        ("wmul", "-1", "2", "11", "attempt to multiply with overflow"),
+        ("wmul", "-65536", "32769", "6", "attempt to multiply with overflow"),
+        ("wquotient", "1", "0", "7", "attempt to divide by zero"),
+        ("wquotient", "1", "0", "11", "attempt to divide by zero"),
+        ("wquotient", min, "-1", "7", "attempt to divide with overflow"),
+        ("wquotient", "-128", "-1", "4", "attempt to divide with overflow"),
+        ("wremainder", "1", "0", "9", "attempt to calculate the remainder with a divisor of zero"),
+        ("wremainder", "-2147483648", "-1", "6", "attempt to calculate the remainder with overflow"),
+        ("wconvert", "256", "7", "8", "value out of range in `as` conversion"),
+        ("wconvert", "-1", "7", "11", "value out of range for `u64` in `as` conversion"),
+        ("wconvert", "-1", "11", "10", "value out of range in `as` conversion"),
+        ("wconvert", "55296", "10", "2", "invalid Unicode scalar in `as` conversion"),
+        ("wconvert", "1114112", "10", "2", "invalid Unicode scalar in `as` conversion"),
+    ];
+    let source = work.join("case.train");
+    let exe = work.join(locomotive::exe_name("arith_case"));
+    for (function, a, b, c, message) in cases {
+        let program = format!(
+            "unsafe extern \"C\" fn {function}(a: i64, b: i64, c: i64) -> i64;\ndepart {{\n    say(unsafe(\"checked operation\") {{ {function}({a}, {b}, {c}) }});\n}}\n"
+        );
+        std::fs::write(&source, program).unwrap();
+        build(&source, &exe);
+        let ran = Command::new(&exe).output().unwrap();
+        let text = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+        assert_eq!(ran.status.code(), Some(101), "{function}({a}, {b}, {c}): {text}");
+        assert_eq!(text.trim_end(), *message, "{function}({a}, {b}, {c})");
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
