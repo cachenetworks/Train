@@ -7,7 +7,7 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32) }
 
 fn name(ty: Ty) -> String {
     match ty {
@@ -17,6 +17,7 @@ fn name(ty: Ty) -> String {
         Ty.Unit => String.from("()"),
         Ty.Bool => String.from("bool"),
         Ty.Char => String.from("char"),
+        Ty.Str => String.from("String"),
         Ty.I8 => String.from("i8"),
         Ty.I16 => String.from("i16"),
         Ty.I32 => String.from("i32"),
@@ -65,7 +66,7 @@ struct Local {
 }
 
 fn displayable(ty: Ty) -> bool {
-    int_type(ty) || ty == Ty.Bool || ty == Ty.Char
+    int_type(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
 }
 
 struct Signature {
@@ -151,7 +152,8 @@ impl Checker {
         if text == String.from("u16") { return Ty.U16; }
         if text == String.from("u32") { return Ty.U32; }
         if text == String.from("u64") { return Ty.U64; }
-        if text == String.from("str") || text == String.from("String")
+        if text == String.from("String") { return Ty.Str; }
+        if text == String.from("str")
             || text == String.from("f32") || text == String.from("f64") {
             return self.unsupported("type `{text}`", n.span);
         }
@@ -474,7 +476,7 @@ impl Checker {
             },
             ast.EKind.Cast(_, _) => self.unsupported(String.from("casts"), span),
             ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
-            ast.EKind.Str(_) => self.unsupported(String.from("string literals"), span),
+            ast.EKind.Str(parts) => self.string_literal(parts),
             ast.EKind.Bad => self.unsupported(String.from("parser recovery nodes"), span),
             _ => self.unsupported(String.from("this expression"), span),
         }
@@ -531,7 +533,7 @@ impl Checker {
         if lt == Ty.Never { operand = rt; }
         if operand == Ty.Never { return Ty.Never; }
         let equality = op == ast.BinOp.Eq || op == ast.BinOp.Ne;
-        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && operand == Ty.Bool);
+        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && operand == Ty.Bool) || (equality && operand == Ty.Str);
         if !allowed || !fits(rt, operand) {
             self.diag(String.from("T0028"), "cannot apply `{ast.binop_sym(op)}` to `{name(lt)}` and `{name(rt)}`", span);
             return Ty.Error;
@@ -722,15 +724,89 @@ impl Checker {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.local(n) == ast.none_id() {
-                    let eidx = self.enum_index(n);
-                    if eidx != ast.none_id() { return self.enum_payload(eidx, n, mname, margs, span); }
+                    if n == String.from("String") { return self.string_ctor(mname, margs, span); }
+                    let vidx = self.enum_index(n);
+                    if vidx != ast.none_id() { return self.enum_payload(vidx, n, mname, margs, span); }
                 }
             },
             _ => {},
         }
+        let rt = self.expr(recv, Ty.Infer);
+        if rt == Ty.Str { return self.string_method(recv, mname, margs, span); }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        if rt == Ty.Error { return Ty.Error; }
         self.unsupported(String.from("method calls"), span)
+    }
+
+    fn string_literal(&mut self, parts: Vec<ast.StrPart>) -> Ty {
+        let mut i: u64 = 0;
+        while i < parts.len() {
+            match parts[i] {
+                ast.StrPart.Lit(_, _) => {},
+                ast.StrPart.Hole(id) => {
+                    let ht = self.expr(id, Ty.Infer);
+                    if ht != Ty.Error && ht != Ty.Never && !displayable(ht) {
+                        self.diag(String.from("T0021"), "cannot interpolate a value of type `{name(ht)}`", self.tree.exprs[id as u64].span);
+                    }
+                },
+            }
+            i += 1;
+        }
+        Ty.Str
+    }
+
+    fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        if mname == String.from("new") {
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`String.new` takes no arguments"), span); }
+            return Ty.Str;
+        }
+        if mname == String.from("from") {
+            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`String.from` takes one argument"), span); }
+            if margs.len() > 0 { self.check_expr(margs[0], Ty.Str); }
+            return Ty.Str;
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.unsupported("`String.{mname}`", span)
+    }
+
+    // Require a mutable receiver place for a method that mutates the string.
+    fn require_mut_receiver(&mut self, recv: u32, span: token.Span) {
+        let re = self.tree.exprs[recv as u64];
+        match re.kind {
+            ast.EKind.Ident(n) => {
+                let idx = self.local(n);
+                if idx != ast.none_id() {
+                    if !self.locals[idx as u64].mutable {
+                        self.diag(String.from("T0022"), "cannot mutate immutable `{n}`", span);
+                    }
+                }
+            },
+            _ => { self.diag(String.from("T0022"), String.from("cannot mutate this place"), span); },
+        }
+    }
+
+    fn string_method(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        if mname == String.from("len") {
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            return Ty.U64;
+        }
+        if mname == String.from("push") {
+            self.require_mut_receiver(recv, span);
+            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push` takes one argument"), span); }
+            if margs.len() > 0 { self.check_expr(margs[0], Ty.Char); }
+            return Ty.Unit;
+        }
+        if mname == String.from("push_str") {
+            self.require_mut_receiver(recv, span);
+            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push_str` takes one argument"), span); }
+            if margs.len() > 0 { self.check_expr(margs[0], Ty.Str); }
+            return Ty.Unit;
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.unsupported("`String.{mname}`", span)
     }
 
     fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span) -> Ty {

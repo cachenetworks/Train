@@ -66,3 +66,5 @@ static inline I display(I a, int kind) {
 static inline I demand(I a) {
     return a ? 0 : panic_train("assertion failed");
 }
+
+#include "strvec.h"

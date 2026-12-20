@@ -128,6 +128,7 @@ impl Emitter {
         let ty = self.tree.types[id as u64];
         if ty.name == String.from("bool") { return 1; }
         if ty.name == String.from("char") { return 2; }
+        if ty.name == String.from("String") { return 3; }
         if ty.name == String.from("i64") { return 0; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
         if self.eenum_index(ty.name) != ast.none_id() { return 0; }
@@ -141,6 +142,10 @@ impl Emitter {
         if op == ast.BinOp.Mul { return self.temp("mul({l.code},{r.code})", 0); }
         if op == ast.BinOp.Div { return self.temp("quotient({l.code},{r.code})", 0); }
         if op == ast.BinOp.Rem { return self.temp("remainder_train({l.code},{r.code})", 0); }
+        if l.kind == 3 {
+            if op == ast.BinOp.Eq { return self.temp("str_equal({l.code},{r.code})", 1); }
+            if op == ast.BinOp.Ne { return self.temp("!str_equal({l.code},{r.code})", 1); }
+        }
         self.temp("{l.code} {ast.binop_sym(op)} {r.code}", 1)
     }
 
@@ -235,13 +240,60 @@ impl Emitter {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.find_local(n) == ast.none_id() {
+                    if n == String.from("String") { return self.string_ctor(mname, margs, span); }
                     let eidx = self.eenum_index(n);
                     if eidx != ast.none_id() { return self.enum_value(eidx, mname, margs, span); }
                 }
             },
             _ => {},
         }
+        let rv = self.expr(recv);
+        if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
         self.reject(span)
+    }
+
+    fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
+        if mname == String.from("new") { return self.temp(String.from("str_new()"), 3); }
+        // `String.from(lit)` reuses the handle built for the string literal.
+        if mname == String.from("from") && margs.len() == 1 { return self.expr(margs[0]); }
+        self.reject(span)
+    }
+
+    fn string_method(&mut self, rv: Value, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
+        if mname == String.from("len") { return self.temp("str_len({rv.code})", 0); }
+        if mname == String.from("push") && margs.len() == 1 {
+            let a = self.expr(margs[0]);
+            self.line("str_push_char({rv.code},{a.code});");
+            return zero();
+        }
+        if mname == String.from("push_str") && margs.len() == 1 {
+            let a = self.expr(margs[0]);
+            self.line("str_push_handle({rv.code},{a.code});");
+            return zero();
+        }
+        self.reject(span)
+    }
+
+    fn string_literal(&mut self, parts: Vec<ast.StrPart>) -> Value {
+        let h = self.temp(String.from("str_new()"), 3);
+        let mut i: u64 = 0;
+        while i < parts.len() {
+            match parts[i] {
+                ast.StrPart.Lit(_, cps) => {
+                    let mut k: u64 = 0;
+                    while k < cps.len() {
+                        self.line("str_push_char({h.code},INT64_C({cps[k]}));");
+                        k += 1;
+                    }
+                },
+                ast.StrPart.Hole(id) => {
+                    let v = self.expr(id);
+                    self.line("str_push_value({h.code},{v.kind},{v.code});");
+                },
+            }
+            i += 1;
+        }
+        h
     }
 
     fn emit_pattern(&mut self, pid: u32, sv: Value) -> String {
@@ -325,6 +377,7 @@ impl Emitter {
             kind = v.kind;
         }
         if name == String.from("say") {
+            if kind == 3 { return self.temp("str_say({list})", 0); }
             return self.temp("display({list},{kind})", 0);
         }
         if name == String.from("assert") { return self.temp("demand({list})", 0); }
@@ -421,6 +474,7 @@ impl Emitter {
             ast.EKind.Binary(op, l, r) => self.binary(op, l, r),
             ast.EKind.Assign(t, v) => self.store(t, v, false, ast.BinOp.Add),
             ast.EKind.AssignOp(op, t, v) => self.store(t, v, true, op),
+            ast.EKind.Str(parts) => self.string_literal(parts),
             ast.EKind.Call(n, args) => self.call(n, args),
             ast.EKind.MethodCall(recv, mname, margs) => self.method_or_variant(recv, mname, margs, e.span),
             ast.EKind.Match(scrut, arms) => self.match_emit(scrut, arms, e.span),

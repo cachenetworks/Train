@@ -943,6 +943,7 @@ impl Parser {
         let n = bytes.len();
         let mut parts: Vec<ast.StrPart> = Vec.new();
         let mut lit = String.new();
+        let mut cps: Vec<u32> = Vec.new();
         let mut i: u64 = 0;
         while i < n {
             let start = i;
@@ -954,17 +955,18 @@ impl Parser {
                     e = bytes[i];
                     i += 1;
                 }
-                if e == 110 { lit.push('\n'); }
-                else if e == 114 { lit.push('\r'); }
-                else if e == 116 { lit.push('\t'); }
-                else if e == 48 { lit.push('\0'); }
-                else if e == 92 || e == 34 || e == 123 || e == 125 { lit.push(e as u8 as char); }
+                if e == 110 { lit.push('\n'); cps.push(10); }
+                else if e == 114 { lit.push('\r'); cps.push(13); }
+                else if e == 116 { lit.push('\t'); cps.push(9); }
+                else if e == 48 { lit.push('\0'); cps.push(0); }
+                else if e == 92 || e == 34 || e == 123 || e == 125 { lit.push(e as u8 as char); cps.push(e as u32); }
                 else {
                     while i < n && bytes[i] >= 128 && bytes[i] < 192 { i += 1; }
                     self.string_error(String.from("T0005"), String.from("unknown escape sequence"), base + start, base + i);
                 }
             } else if (c == 123 || c == 125) && i < n && bytes[i] == c {
                 lit.push(c as u8 as char);
+                cps.push(c as u32);
                 i += 1;
             } else if c == 125 {
                 self.string_error(String.from("T0011"), String.from("unmatched closing brace"), base + start, base + i);
@@ -984,13 +986,15 @@ impl Parser {
                     break;
                 }
                 if lit.len() > 0 {
-                    parts.push(ast.StrPart.Lit(lit));
+                    parts.push(ast.StrPart.Lit(lit, cps));
                     lit = String.new();
+                    cps = Vec.new();
                 }
                 let id = self.hole(src, base + start + 1);
                 if id != ast.none_id() { parts.push(ast.StrPart.Hole(id)); }
             } else if c >= 0 && c < 128 {
                 lit.push(c as u8 as char);
+                cps.push(c as u32);
             } else {
                 let mut b: i64 = -1;
                 let mut d: i64 = -1;
@@ -999,14 +1003,15 @@ impl Parser {
                 if i + 1 < n { d = bytes[i + 1]; }
                 if i + 2 < n { e = bytes[i + 2]; }
                 let v = lexer.decode_utf8(c, b, d, e);
-                if v < 0 { lit.push(65533 as u32 as char); }
+                if v < 0 { lit.push(65533 as u32 as char); cps.push(65533); }
                 else {
                     lit.push(v as u32 as char);
+                    cps.push(v as u32);
                     i = start + lexer.utf8_width(c);
                 }
             }
         }
-        if lit.len() > 0 || parts.len() == 0 { parts.push(ast.StrPart.Lit(lit)); }
+        if lit.len() > 0 || parts.len() == 0 { parts.push(ast.StrPart.Lit(lit, cps)); }
         self.ast.add_expr(ast.EKind.Str(parts), span)
     }
 

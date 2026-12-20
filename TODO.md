@@ -172,11 +172,12 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   includes FFI syntax.
 - [~] Type checker and literal inference
   ([selfhost/src/check.carriage](selfhost/src/check.carriage)): scalar subset
-  (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, non-generic `struct`s, non-generic
-  `enum`s and `match` with exhaustiveness checking, functions, `if`/`else`,
-  `while`, `loop`/`break`/`continue`, blocks, `let`, assignment, `say`/`assert`)
-  with literal inference. Strings, floats, generics, traits and non-scalar enum
-  payloads (in codegen) are rejected with a diagnostic (T0099).
+  (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
+  non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
+  checking, functions, `if`/`else`, `while`, `loop`/`break`/`continue`, blocks,
+  `let`, assignment, `say`/`assert`) with literal inference. `Vec`, floats,
+  generics, traits and non-scalar enum payloads (in codegen) are rejected with a
+  diagnostic (T0099).
 - [~] Ownership and borrow checking: moves and shared/exclusive borrows in the
   scalar subset (T0080/T0081/T0082), including cross-iteration move detection
   in `while` bodies.

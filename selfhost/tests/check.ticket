@@ -249,6 +249,33 @@ fn test_match_non_exhaustive_rejects() {
     assert(diags[0].code == String.from("T0060"));
 }
 
+// depart { let mut s = String.new(); s.push_str("ab"); say(s); say(s.len()); }
+fn test_string_build_and_len_accepts() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('m'), b('u'), b('t'), b(' '), b('s'), b(' '), b('='), b(' '), b('S'), b('t'), b('r'),
+        b('i'), b('n'), b('g'), b('.'), b('n'), b('e'), b('w'), b('('), b(')'), b(';'), b(' '), b('s'),
+        b('.'), b('p'), b('u'), b('s'), b('h'), b('_'), b('s'), b('t'), b('r'), b('('), b('"'), b('a'),
+        b('b'), b('"'), b(')'), b(';'), b(' '), b('s'), b('a'), b('y'), b('('), b('s'), b(')'), b(';'),
+        b(' '), b('s'), b('a'), b('y'), b('('), b('s'), b('.'), b('l'), b('e'), b('n'), b('('), b(')'),
+        b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { let s = String.new(); s.push_str("x"); }
+fn test_string_immutable_push_rejects() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('s'), b(' '), b('='), b(' '), b('S'), b('t'), b('r'), b('i'), b('n'), b('g'), b('.'),
+        b('n'), b('e'), b('w'), b('('), b(')'), b(';'), b(' '), b('s'), b('.'), b('p'), b('u'), b('s'),
+        b('h'), b('_'), b('s'), b('t'), b('r'), b('('), b('"'), b('x'), b('"'), b(')'), b(';'), b(' '),
+        b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0022"));
+}
+
 depart {
     say("checker ticket");
 }

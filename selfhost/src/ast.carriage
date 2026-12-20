@@ -79,7 +79,9 @@ pub fn is_comparison(op: BinOp) -> bool {
 }
 
 pub enum StrPart {
-    Lit(String),
+    // decoded text (for the pretty printer) and its Unicode scalars (for the
+    // emitter, which cannot read a String's bytes back out)
+    Lit(String, Vec<u32>),
     Hole(u32),
 }
 
@@ -487,7 +489,7 @@ impl Ast {
         let mut out = String.from("\"");
         for part in parts.slice(0, parts.len()) {
             match part {
-                StrPart.Lit(text) => out.push_str(text),
+                StrPart.Lit(text, _) => out.push_str(text),
                 StrPart.Hole(id) => {
                     out.push_str("{{");
                     out.push_str(self.show_expr(id));

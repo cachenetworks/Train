@@ -39,11 +39,14 @@ minor versions may contain breaking changes.
   parameters and returns), non-generic `enum`s with scalar payloads
   (unit and payload variants) and `match` with exhaustiveness checking
   (T0060), variant/literal/binding/wildcard patterns and payload bindings,
-  functions and recursion, `if`/`else`, `while`, `loop`/`break`/`continue`,
-  blocks, `let`, assignment, `say`/`assert` and checked arithmetic.
+  owned `String` (`String.new`/`String.from`, `len`, `push`, `push_str`, `==`,
+  `say` and interpolation; a handle into a small heap runtime,
+  `runtime/strvec.h`), functions and recursion, `if`/`else`, `while`,
+  `loop`/`break`/`continue`, blocks, `let`, assignment, `say`/`assert` and
+  checked arithmetic.
   `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
   checker and codegen against `trainc` (diagnostics, exit status and program
-  output); 38 self-hosted ticket tests pass. Constructs outside the
+  output); 40 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
 - Self-hosted subset: owned `String` and `Vec<T>` (scalar `T`) with

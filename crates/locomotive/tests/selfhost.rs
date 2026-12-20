@@ -110,6 +110,12 @@ fn parse_piped_source() {
         ("enum E { A, B } depart { let e = E.A; let n = match e { E.A => 1, E.B => true }; }", "T0021"),
         ("depart { let x = 5; let n = match x { v => v + 1 }; say(n); }", ""),
         ("enum E { A } depart { let e = E.A; say(e); }", "T0021"),
+        (r#"depart { let s = String.from("hi"); say(s); }"#, ""),
+        (r#"depart { let mut s = String.new(); s.push_str("ab"); say(s); say(s.len()); }"#, ""),
+        (r#"depart { let s = String.new(); s.push_str("x"); }"#, "T0022"),
+        (r#"depart { let s = String.from("x"); say(s == String.from("x")); }"#, ""),
+        (r#"depart { let x = 7; say("n={x}"); }"#, ""),
+        (r#"depart { let mut s = String.from("a"); s.push('z'); say(s); }"#, ""),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -158,6 +164,13 @@ fn parse_piped_source() {
         "depart { let x = 3; let n = match x { 1 => 100, _ => 200 }; say(n); }",
         "depart { let b = false; let n = match b { true => 1, false => 0 }; say(n); }",
         "enum E { P(i64, bool) } depart { let e = E.P(5, true); let n = match e { E.P(a, flag) => { if flag { a } else { 0 } } }; say(n); }",
+        r#"depart { say("hello"); }"#,
+        r#"depart { let x = 7; let b = true; say("x={x} b={b}"); }"#,
+        r#"depart { let mut s = String.new(); s.push_str("ab"); s.push_str("cd"); say(s); say(s.len()); }"#,
+        r#"depart { let mut s = String.from("a"); s.push('z'); s.push('!'); say(s); }"#,
+        r#"depart { let a = String.from("x"); say(a == String.from("x")); say(a == String.from("y")); }"#,
+        r#"depart { let c = 'Q'; let s = String.from("hi"); say("c={c} s={s}"); }"#,
+        "depart { say(\"caf\u{e9} \u{2615}\"); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
