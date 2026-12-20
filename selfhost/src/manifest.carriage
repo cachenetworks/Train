@@ -1,0 +1,343 @@
+carriage manifest;
+
+// Reader for `manifest.freight` project manifests: a port of
+// crates/train-cli/src/manifest.rs with the same grammar and error messages.
+//
+//     manifest := "freight" "{" entry* "}"
+//     entry    := IDENT ":" STRING ","?  |  IDENT "{" entry* "}"
+//
+// Dependencies are `name: "version"` (Depot) or
+// `name { path: "dir", version: "req" }` (local package). Text is byte vectors
+// (see sys.carriage); messages show non-ASCII bytes as `?`.
+board sys;
+
+pub struct Dep {
+    pub name: Vec<i64>,
+    pub has_path: bool,
+    pub path: Vec<i64>,
+    pub has_version: bool,
+    pub version: Vec<i64>,
+}
+
+pub struct Pair {
+    pub key: Vec<i64>,
+    pub value: Vec<i64>,
+}
+
+pub struct Manifest {
+    pub name: Vec<i64>,
+    pub version: Vec<i64>,
+    pub has_edition: bool,
+    pub edition: Vec<i64>,
+    pub has_license: bool,
+    pub license: Vec<i64>,
+    // Sorted by name.
+    pub deps: Vec<Dep>,
+    // Sorted by alias.
+    pub native: Vec<Pair>,
+}
+
+pub struct Parsed {
+    pub ok: bool,
+    pub err: String,
+    pub m: Manifest,
+}
+
+fn empty() -> Manifest {
+    Manifest {
+        name: Vec.new(),
+        version: Vec.new(),
+        has_edition: false,
+        edition: Vec.new(),
+        has_license: false,
+        license: Vec.new(),
+        deps: Vec.new(),
+        native: Vec.new(),
+    }
+}
+
+fn failure(msg: String) -> Parsed {
+    Parsed { ok: false, err: msg, m: empty() }
+}
+
+// A token: kind 0 identifier, 1 string, 2 punctuation (text is the character).
+struct Tok {
+    kind: i64,
+    text: Vec<i64>,
+    line: u64,
+}
+
+struct Lexed {
+    ok: bool,
+    err: String,
+    toks: Vec<Tok>,
+}
+
+fn is_name_byte(c: i64) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45
+}
+
+fn is_space(c: i64) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 11 || c == 12 || c == 13
+}
+
+pub fn valid_name(s: Vec<i64>) -> bool {
+    if s.len() == 0 { return false; }
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if !is_name_byte(s[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn lex_fail(msg: String) -> Lexed {
+    Lexed { ok: false, err: msg, toks: Vec.new() }
+}
+
+fn tokenize(src: Vec<i64>) -> Lexed {
+    let mut toks: Vec<Tok> = Vec.new();
+    let mut line: u64 = 1;
+    let mut i: u64 = 0;
+    while i < src.len() {
+        let c = src[i];
+        if c == 10 {
+            line += 1;
+            i += 1;
+        } else if is_space(c) {
+            i += 1;
+        } else if c == 47 && i + 1 < src.len() && src[i + 1] == 47 {
+            while i < src.len() && src[i] != 10 { i += 1; }
+        } else if c == 123 || c == 125 || c == 58 || c == 44 {
+            toks.push(Tok { kind: 2, text: Vec.from([c]), line: line });
+            i += 1;
+        } else if c == 34 {
+            i += 1;
+            let mut s: Vec<i64> = Vec.new();
+            loop {
+                if i >= src.len() || src[i] == 10 {
+                    return lex_fail("line {line}: unterminated string");
+                }
+                let d = src[i];
+                i += 1;
+                if d == 34 { break; }
+                if d == 92 {
+                    if i < src.len() && src[i] == 34 { s.push(34); i += 1; }
+                    else if i < src.len() && src[i] == 92 { s.push(92); i += 1; }
+                    else { return lex_fail("line {line}: unsupported escape in string"); }
+                } else {
+                    s.push(d);
+                }
+            }
+            toks.push(Tok { kind: 1, text: s, line: line });
+        } else if is_name_byte(c) {
+            let mut s: Vec<i64> = Vec.new();
+            while i < src.len() && is_name_byte(src[i]) {
+                s.push(src[i]);
+                i += 1;
+            }
+            toks.push(Tok { kind: 0, text: s, line: line });
+        } else {
+            // Report the whole UTF-8 character, shown with `?` when not ASCII.
+            let shown = sys.t(Vec.from([c]));
+            return lex_fail("line {line}: unexpected character `{shown}`");
+        }
+    }
+    Lexed { ok: true, err: String.new(), toks: toks }
+}
+
+struct P {
+    toks: Vec<Tok>,
+    pos: u64,
+    // Flat `table.key` entries, kept sorted by key.
+    entries: Vec<Pair>,
+    err: String,
+}
+
+impl P {
+    // The line of the current token, else of the last, else 1.
+    fn line(&self) -> u64 {
+        if self.pos < self.toks.len() { return self.toks[self.pos].line; }
+        if self.toks.len() > 0 { return self.toks[self.toks.len() - 1].line; }
+        1
+    }
+
+    fn punct_at(&self, c: i64) -> bool {
+        self.pos < self.toks.len() && self.toks[self.pos].kind == 2 && self.toks[self.pos].text[0] == c
+    }
+
+    fn expect(&mut self, c: i64) -> bool {
+        let line = self.line();
+        let ok = self.punct_at(c);
+        self.pos += 1;
+        if !ok {
+            let shown = sys.t(Vec.from([c]));
+            self.err = "line {line}: expected `{shown}`";
+        }
+        ok
+    }
+
+    // The index where `key` belongs, and whether it is already there.
+    fn find(&self, key: Vec<i64>) -> u64 {
+        let mut lo: u64 = 0;
+        while lo < self.entries.len() && sys.less(self.entries[lo].key, key) { lo += 1; }
+        lo
+    }
+
+    fn table(&mut self, prefix: Vec<i64>) -> bool {
+        if !self.expect(123) { return false; }
+        loop {
+            let line = self.line();
+            if self.pos < self.toks.len() && self.toks[self.pos].kind == 2 && self.toks[self.pos].text[0] == 125 {
+                self.pos += 1;
+                return true;
+            }
+            if !(self.pos < self.toks.len() && self.toks[self.pos].kind == 0) {
+                self.pos += 1;
+                self.err = "line {line}: expected a key or `}}`";
+                return false;
+            }
+            let key = self.toks[self.pos].text;
+            self.pos += 1;
+            let mut full = key;
+            if prefix.len() > 0 { full = sys.cat(sys.cat(prefix, sys.b(".")), key); }
+            let shown = sys.t(full);
+            if self.punct_at(123) {
+                if !self.table(full) { return false; }
+            } else if self.punct_at(58) {
+                self.pos += 1;
+                let vline = self.line();
+                if self.pos < self.toks.len() && self.toks[self.pos].kind == 1 {
+                    let value = self.toks[self.pos].text;
+                    self.pos += 1;
+                    let at = self.find(full);
+                    if at < self.entries.len() && sys.eq(self.entries[at].key, full) {
+                        self.err = "line {vline}: duplicate key `{shown}`";
+                        return false;
+                    }
+                    // Insert at `at`, shifting the rest up.
+                    self.entries.push(Pair { key: full, value: value });
+                    let mut j = self.entries.len() - 1;
+                    while j > at {
+                        let tmp = self.entries[j];
+                        self.entries[j] = self.entries[j - 1];
+                        self.entries[j - 1] = tmp;
+                        j -= 1;
+                    }
+                } else {
+                    self.pos += 1;
+                    self.err = "line {vline}: expected a string value for `{shown}`";
+                    return false;
+                }
+            } else {
+                self.err = "line {line}: expected `:` or `{{` after `{shown}`";
+                return false;
+            }
+            if self.punct_at(44) { self.pos += 1; }
+        }
+        true
+    }
+}
+
+// Index of the first `.` in `s`, or -1.
+fn dot(s: Vec<i64>) -> i64 {
+    sys.index_of(s, 46)
+}
+
+// The dependency named `name`, created if it is new, as an index into `deps`.
+fn dep_slot(m: Manifest, name: Vec<i64>) -> u64 {
+    let mut i: u64 = 0;
+    while i < m.deps.len() {
+        if sys.eq(m.deps[i].name, name) { return i; }
+        i += 1;
+    }
+    m.deps.len()
+}
+
+pub fn parse(src: Vec<i64>) -> Parsed {
+    let lexed = tokenize(src);
+    if !lexed.ok { return failure(lexed.err); }
+    let mut p = P { toks: lexed.toks, pos: 0, entries: Vec.new(), err: String.new() };
+    let first_ok = p.pos < p.toks.len() && p.toks[0].kind == 0 && sys.eq(p.toks[0].text, sys.b("freight"));
+    p.pos += 1;
+    if !first_ok { return failure(String.from("line 1: a manifest starts with `freight {{`")); }
+    if !p.table(Vec.new()) { return failure(p.err); }
+    if p.pos < p.toks.len() {
+        let line = p.line();
+        return failure("line {line}: unexpected content after the closing `}}`");
+    }
+    let mut m = empty();
+    let mut i: u64 = 0;
+    while i < p.entries.len() {
+        let k = p.entries[i].key;
+        let v = p.entries[i].value;
+        let shown = sys.t(k);
+        i += 1;
+        if sys.eq(k, sys.b("name")) { m.name = v; }
+        else if sys.eq(k, sys.b("version")) { m.version = v; }
+        else if sys.eq(k, sys.b("edition")) { m.has_edition = true; m.edition = v; }
+        else if sys.eq(k, sys.b("license")) { m.has_license = true; m.license = v; }
+        else if sys.starts_with(k, sys.b("dependencies.")) {
+            let rest = sys.sub(k, 13, k.len());
+            let at = dot(rest);
+            let mut name = rest;
+            let mut field = sys.b("version");
+            if at >= 0 {
+                name = sys.sub(rest, 0, at as u64);
+                field = sys.sub(rest, (at as u64) + 1, rest.len());
+                if !sys.eq(field, sys.b("path")) && !sys.eq(field, sys.b("version")) {
+                    return failure("unknown dependency key `{shown}`: use `path` or `version`");
+                }
+            }
+            if !valid_name(name) {
+                let n = sys.t(name);
+                return failure("invalid dependency name `{n}`");
+            }
+            let slot = dep_slot(m, name);
+            if slot == m.deps.len() {
+                // Insert keeping the names sorted.
+                let mut at2: u64 = 0;
+                while at2 < m.deps.len() && sys.less(m.deps[at2].name, name) { at2 += 1; }
+                m.deps.push(Dep { name: name, has_path: false, path: Vec.new(), has_version: false, version: Vec.new() });
+                let mut j = m.deps.len() - 1;
+                while j > at2 {
+                    let tmp = m.deps[j];
+                    m.deps[j] = m.deps[j - 1];
+                    m.deps[j - 1] = tmp;
+                    j -= 1;
+                }
+            }
+            let idx = dep_slot(m, name);
+            if sys.eq(field, sys.b("path")) {
+                m.deps[idx].has_path = true;
+                m.deps[idx].path = v;
+            } else {
+                m.deps[idx].has_version = true;
+                m.deps[idx].version = v;
+            }
+        } else if sys.starts_with(k, sys.b("native.")) {
+            let alias = sys.sub(k, 7, k.len());
+            if sys.has(alias, 46) || v.len() == 0 {
+                return failure("invalid native input `{shown}`: expected a nonempty file path");
+            }
+            // `entries` is sorted, so aliases arrive in order.
+            m.native.push(Pair { key: alias, value: v });
+        } else {
+            return failure("unknown manifest key `{shown}`");
+        }
+    }
+    if m.name.len() == 0 { return failure(String.from("the manifest is missing `name`")); }
+    if !valid_name(m.name) {
+        let n = sys.t(m.name);
+        return failure("invalid package name `{n}`: use letters, digits, `-` and `_`");
+    }
+    if m.version.len() == 0 { return failure(String.from("the manifest is missing `version`")); }
+    Parsed { ok: true, err: String.new(), m: m }
+}
+
+// The manifest `train new` writes.
+pub fn template(name: Vec<i64>) -> Vec<i64> {
+    let mut out = sys.b("freight {{\n    name: \"");
+    out = sys.cat(out, name);
+    sys.cat(out, sys.b("\",\n    version: \"0.1.0\",\n    edition: \"2026\",\n\n    dependencies {{\n    }}\n}}\n"))
+}
