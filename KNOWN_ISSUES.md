@@ -313,9 +313,11 @@
   module names that differ only by `.` versus `_` can collide after mangling.
   Resolver and checker diagnostics name their file in `trainself` (D-076); in
   the frozen C drivers and `trainlsp` they carry byte spans without a file name.
-- **`trainlint` (linter in Train, D-074)**: files that use tasks, `spawn`/`await`, `track` or signals are reported `unsupported` (trainc lowers
-  those before linting; the Train linter does not model them), as is a comparison with a boolean literal inside a string interpolation. It prints a
-  line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).
+- **`trainlint` (linter in Train, D-074)** matches the Rust linter on every
+  Train file of the repository, tasks, `track`, signals and interpolations
+  included (`selfhost_lint`: 0 unsupported). As a command it prints a
+  line-oriented format rather than the Rust renderer's snippets and does not
+  apply fixes; `train lint` and `train repair` of the Train-written tool do.
 - **The Train-written `train` tool lacks `debug`** (D-072, D-078, D-081).
   Conductor is not ported because the Train-written compiler emits no debug
   information. `speedtest`'s build time includes a second front-end pass.
@@ -332,9 +334,9 @@
   tool). With `--message-format json` the objects have the Rust tool's shape,
   but `label` is always empty, `notes` is always `[]`, some spans end a few
   bytes later than trainc's, and code-generator diagnostics have an empty
-  `file`. `lint` exits with status 2 after reporting, and `repair` refuses to
-  change anything, when a project file uses a construct the Train-written
-  linter does not model as trainc does (D-074: `track`, tasks, signals). `repair` lists repaired files in path order (the
+  `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
+  changed) for a file the Train-written linter cannot model; no known input
+  reaches it. `repair` lists repaired files in path order (the
   Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.
   The tool needs a core library beside it (or `--core`/`TRAIN_CORE`); there is
   no repository fallback. `--color auto` is `never`. The Windows paths of the

@@ -1120,6 +1120,12 @@ Consequences: 14 of the repository's files are unsupported until the Train
 front end lowers or models those constructs. Exit status: 0, or 1 with
 `--strict` and warnings, or on any read or parse error.
 
+*Addendum (2026-12-21): the Train linter treats every `@`-prefixed binding as
+generated (tracked, never linted), mirroring `user_name` in train-lint, and
+lexes interpolation holes on demand for extents instead of storing hole tokens
+in the parser. Generated task bindings carry their own name span in trainc
+(spawn handle, track result). No repository file is unsupported any more.*
+
 ## D-072: The project tool `train` in Train
 
 Status: accepted, implemented (the compiling commands, Freight and the Depot);

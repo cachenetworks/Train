@@ -191,7 +191,7 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`, 19 tests)
   - [ ] Left in Rust: `train debug` (needs debug information from the LLVM backend)
   - [ ] Draw the tool's compiler diagnostics with source snippets (`render.human`) once the self-hosted compiler carries labels and notes
-  - [ ] `train lint`/`train repair` on files with constructs `lint.carriage` reports as unsupported (`track`, tasks, signals)
+  - [x] `train lint`/`train repair` on files with `track`, tasks and signals
 - [x] File names on resolver and checker diagnostics in `trainself` (D-076)
 - [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
 - [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)
@@ -213,10 +213,10 @@ frozen. It is checked against `trainc` by differential tests in
   - [ ] Retire the C emitter and its seed (it rejects floats, arrays, `str` and tasks with T0099; the LLVM path is validated on Linux, D-075)
 - [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
-  - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on the repository corpus except files using tasks or `track`, which are reported unsupported (D-074)
+  - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on every Train file of the repository, tasks, `track`, signals and interpolations included (D-074)
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
   - [ ] `trainfmt` over a project (`src/` and `tests/`) and from standard input
-  - [ ] `trainlint` on files with tasks, `track` and signals; applying fixes (`train repair`)
+  - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [ ] `trainlsp`: file names on resolver and checker diagnostics (placed in the entry file today), the core prelude from disk, and the other differences from Signal in D-077
 
 ## Architecture: separate compiler, core, Railway and runtime

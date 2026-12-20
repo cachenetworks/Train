@@ -87,8 +87,8 @@ compiler needs 3 seconds.
 test compares its diagnostics (code, message, span, help, fix, order) with
 `train_lint` over the repository corpus and the Rust linter's own unit-test
 inputs. Counts are printed by `cargo test -p locomotive --test selfhost_lint
--- --nocapture`; files that need trainc's lowering of tasks or `track`
-are skipped and listed as unsupported.
+-- --nocapture` (2026-12-21: 304 repository files and 43 snippets, 326
+compared, 143 lints, 0 unsupported, 21 rejected by trainc's parser).
 
 ## Self-hosting work
 

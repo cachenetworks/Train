@@ -5,6 +5,10 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- `trainlint` and the Train-written `train lint`/`train repair` handle tasks,
+  `track`, `cancel`, signals and boolean-literal comparisons inside string
+  interpolations exactly like the Rust linter; no repository file is
+  unsupported.
 - Self-hosted compiler: methods with their own type parameters (`fn map<U>(&self,
   f: fn(i64) -> U) -> U`, `impl<T> Box<T> { fn with<U>(self, u: U) -> Pair<T, U> }`),
   with trait bounds and inference from arguments and the expected type,
@@ -426,6 +430,9 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- `trainc` gave the result binding of a `track` group the whole statement as
+  its name span, so the fix of lint L0001 replaced the statement. The result
+  keeps its own span.
 - `trainc`: an associated function of a generic impl whose impl parameter
   cannot be inferred (`Pair.mk()`) panicked in the type checker; it reports
   T0070.
