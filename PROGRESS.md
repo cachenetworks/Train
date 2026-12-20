@@ -24,6 +24,8 @@ types are still T0099, so the two run-pass trait cases remain UNSUPPORTED in
 the parity harness; the two trait compile-fail cases MATCH (49 of 134 overall
 on this branch, with the same 10 unrelated MISMATCHes).
 
+The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
+
 The active Freight project reads source from stdin, lexes (UTF-8 with byte
 offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and
@@ -50,7 +52,8 @@ file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c
 shim), validated against `trainc` on multi-file projects; the `check_paths.train`/`compile_paths.train` drivers check and
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
 T0099. Generic functions, structs and enums without bounds are monomorphized
-(D-054). Trait-bounded generics, traits, closures, the full semantic pass over them, and
+(D-054). Closures and `fn` values (copy captures, T0088 capture rules,
+indirect calls) are checked and emitted (D-059). Trait-bounded generics, traits, the full semantic pass over them, and
 self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)

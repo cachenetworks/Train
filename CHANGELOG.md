@@ -51,6 +51,23 @@ minor versions may contain breaking changes.
   first-use order). Result values of `if` and `match` now carry their struct
   or enum type in the C backend. Differential tests in
   `crates/locomotive/tests/selfhost_generics.rs` (D-054).
+- Self-hosted port: owned `String`/`Vec` values now have value semantics and
+  are freed. The C emitter deep-copies at every copy point (`let`, struct
+  fields, arguments, element reads and writes, nested values), transfers on
+  `move`, and frees owners at scope end, on early exit and on overwrite;
+  freed runtime handles are reused, so allocating loops use bounded memory.
+  New `selfhost_ownership.rs` differential test (output matches trainc, zero
+  live objects at exit). See D-058.
+- Self-hosted port: closures and function values in the checker and C backend.
+  `fn(A, B) -> R` types for parameters, locals and results, closure literals
+  with annotated or contextually inferred parameters, named functions used as
+  values, indirect calls through a local, and copy captures. T0088 (borrowed
+  alias capture, write to a captured variable, untyped parameter, `return`
+  without a known result type), T0023 arity, T0084 (older local-expansion form,
+  duplicate parameters) and `==` on function values (T0028) match `trainc`.
+  Function values in `Vec`, struct fields and enum payloads, unannotated
+  parameters of `let f = |x| ...`, and `move` closures remain T0099 or
+  unsupported. Differential tests against `trainc`; design in D-059.
 - Self-hosted checker: ownership and borrow parity with `trainc` for the
   supported subset. `match` arms are checked independently and merged
   exactly, `break` and `continue` carry their move state to the loop exit and

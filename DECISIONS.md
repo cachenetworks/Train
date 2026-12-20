@@ -649,3 +649,72 @@ for its methods and for defaults it inherits. Checker diagnostics are sorted
 by position because trainc sorts them. Impls on enums, built-in types and
 generic types, generic trait methods and bounds on type declarations are
 rejected with T0099 until the method machinery supports them.
+
+## D-058: Self-hosted C emitter copies owned values at every copy point and frees them at scope end
+
+Date: 2026-12-20. Scope: `selfhost/src/emit.carriage`, `selfhost/runtime/strvec.h`.
+
+Value semantics. Train copies on `let b = a`, so the emitter does too. Every
+expression yields either an alias of an existing owner (a variable, field or
+element read) or a fresh object. A consumer that keeps a value (`let`, struct
+and enum literal fields, call and method arguments, `push`, element and field
+stores, `return`, block and branch results) calls `own`: a fresh temporary is
+taken over and an alias is deep-copied (`str_copy`, `vec_copy`, generated
+`cp_St`/`cp_En`). Only `let b = move a;` transfers without copying; the source
+is then marked dead (`-1` for a handle, `kl_St` for a struct, `tag = -1` for an
+enum). Reference bindings (`&`, `&mut`), pattern bindings and `&self` are
+non-owning aliases, so `move` of one copies.
+
+Freeing. Owning locals, parameters, `self` by value, loop variables and the
+hidden `for` snapshot are freed when their scope ends, and on `return`,
+`break` and `continue` for the scopes they leave. Fresh temporaries nobody
+consumed (for example an argument to `say`) are tracked in a `pending` list
+and freed when their statement ends. Assignment frees the old value after the
+new one is computed. Dead markers make the scope-end free of a moved-from owner
+a no-op, which handles conditional moves without drop flags.
+
+Runtime. `str_free`/`vec_free`/`box_free` return slots to an intrusive free
+list (a dead slot has `cap == -1` and its `len` links the next free slot), so
+handles are reused and a loop that allocates uses bounded memory. Freeing
+twice, or using a freed handle, panics (status 101) instead of corrupting the
+heap. A `Vec` records its element kind on `push` (`vec_pushk`), which lets
+`vec_free`, `vec_copy` and `vec_slice` drop or deep-copy String and boxed
+struct/enum elements; the emitter installs hooks (`cp_elem`, `dr_elem`) for the
+generated types. `vec_slice` now deep-copies, so `for x in v` snapshots no
+longer share objects. Building the generated C with `-DTRAIN_STATS` prints live
+and high-water counts at exit; `selfhost_ownership.rs` asserts zero live
+objects after every program, which is the leak and double-free check used in
+place of a sanitizer (none is available in this environment's toolchain).
+
+Limits unchanged: `if`/`match` cannot yield a struct or enum value, and a `Vec`
+inside a struct still cannot be mutated in place (the checker rejects it).
+
+## D-059: Self-hosted closures use environment blocks and a contextual `fn` type
+
+A function type is `Ty.Fn(i)`, an index into a table in the checker, so `Ty`
+stays `==`-able (`ty_code` 3000 + i). A closure is checked as its own
+function: no enclosing loops or result type, and a stack of local-count marks
+identifies outer locals, which are copy-captured. Reads of an outer alias,
+writes rooted at an outer local and `return` without a known result type
+report T0088 as in train-types; parameters take their types from annotations
+or the expected `fn` type, otherwise T0088. A moved captured local moves the
+closure's own copy. `let name = |..| body;` (no `mut`, no type) is trainc's
+older local-expansion form, so its T0084 rules (value expressions only, call
+directly, no shadowing, arity) are reproduced; its parameters must be
+annotated (T0099 otherwise) because the self-host does not infer them from
+call sites.
+
+The emitter represents a function value as an `I` handle to a heap block
+`[code pointer, captured words...]`. A closure body is lifted to
+`static R cloN(I env, params...)`, which reloads its captures (structs and
+enums boxed with `box_mem`); a named function used as a value gets a thunk
+`frN`. Both are placed before the function bodies. A call casts the code
+pointer to the signature recorded in a per-type shape table (`EFn`). The
+emitter has no types, so the checker's contextual `fn` type is re-derived by
+passing the expected shape to call arguments, annotated `let`s, function
+tails and `return`s; a closure with unannotated parameters and no such
+context is rejected with T0099 rather than guessed. Owned captures (`String`, `Vec`, structs and enums holding them) are deep-copied
+into the environment at closure creation (D-058 helpers), as trainc snapshots
+them; the body reads them as non-owning aliases and copies on use. A closure
+body frees its own parameters and temporaries. Environment blocks and the
+copies they hold are never freed.

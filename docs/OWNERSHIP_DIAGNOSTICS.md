@@ -55,7 +55,7 @@ self-host rejects as unsupported (methods, closures, tasks, slices).
 
 | Code | Rule | Reason |
 | --- | --- | --- |
-| T0088 | closure captures an alias; closure writes a captured variable | closures unsupported |
+| T0088 | closure captures an alias; closure writes a captured variable | implemented (closure checking, D-054) |
 | T0087 | task handle misuse | tasks unsupported |
 | T0030 | write through a `Slice` | slices unsupported |
 
