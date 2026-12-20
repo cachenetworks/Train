@@ -534,7 +534,13 @@ depart {
     }
     if fatal { stop(); }
     let program = prelude.add_from(resolved.ast, core);
-    let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+    let mut module_names: Vec<String> = Vec.new();
+    let mut mn: u64 = 0;
+    while mn < out.names.size() {
+        module_names.push(loader.text(out.names.get(mn)));
+        mn += 1;
+    }
+    let checked = check.check_program_named(program, resolved.marks, resolved.owners, module_names);
     let errors = checked.diags;
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }

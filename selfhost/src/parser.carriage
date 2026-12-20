@@ -1451,7 +1451,7 @@ impl Parser {
             let fname = self.expect_ident(String.from("expected a field name"));
             self.expect(18, String.from("expected `:` after a field name"));
             let val = self.expr_fresh();
-            let fi = self.ast.add_field_init(ast.FieldInit { name: fname, value: val, span: self.span_to(fstart) });
+            let fi = self.ast.add_field_init(ast.FieldInit { name: fname, value: val, span: fstart });
             fields.push(fi);
             if !self.eat(16) {
                 break;
