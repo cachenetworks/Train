@@ -3888,7 +3888,25 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         let flow = task_flow(checker.tree);
         for d in flow.slice(0, flow.len()) { checker.diags.push(d); }
     }
-    Typed { diags: sort_diags(checker.diags), types: checker.types }
+    Typed { diags: sort_diags(unique_diags(checker.diags)), types: checker.types }
+}
+
+// trainc drops a diagnostic that repeats an earlier one's code, span and message.
+fn unique_diags(all: Vec<token.Diag>) -> Vec<token.Diag> {
+    let mut out: Vec<token.Diag> = Vec.new();
+    let mut i: u64 = 0;
+    while i < all.len() {
+        let d = all[i];
+        let mut seen = false;
+        let mut j: u64 = 0;
+        while j < out.len() {
+            if out[j].code == d.code && out[j].start == d.start && out[j].end == d.end && out[j].msg == d.msg { seen = true; }
+            j += 1;
+        }
+        if !seen { out.push(d); }
+        i += 1;
+    }
+    out
 }
 
 // trainc reports diagnostics ordered by source position (stable).
