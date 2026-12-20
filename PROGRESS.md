@@ -16,6 +16,8 @@ at 87a6bc1 (2026-12-20), before the generics and integer-width merges, over
 
 ### Self-hosted port (`selfhost/`, in progress)
 
+The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
+
 The active Freight project reads source from stdin, lexes (UTF-8 with byte
 offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and

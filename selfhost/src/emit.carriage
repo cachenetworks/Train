@@ -11,7 +11,9 @@ board token;
 // kind of a `Vec`'s element (`none_id()` for a non-`Vec`). The C type is `I`,
 // `StN` or `EnN` accordingly (a `String` and a `Vec` are both `I` handles).
 struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
-struct Local { name: String, value: Value }
+// `owned` marks a local that holds its own storage and frees it when its scope
+// ends; reference bindings and pattern bindings alias another owner.
+struct Local { name: String, value: Value, owned: bool }
 
 // A struct's generated layout: field names with their display kinds and struct
 // or enum indices (`none_id()` for a scalar field), in declaration order.
@@ -63,6 +65,11 @@ struct Emitter {
     hint_vals: Vec<Value>,
     ret_hint: Value,
     has_ret_hint: bool,
+    pending: Vec<Value>,
+    st_owned: Vec<bool>,
+    en_owned: Vec<bool>,
+    loop_lbase: Vec<u64>,
+    loop_pmark: Vec<u64>,
 }
 
 fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
@@ -72,6 +79,324 @@ fn shape(v: Value) -> Value { Value { code: String.new(), kind: v.kind, sidx: v.
 fn no_hint() -> Value { Value { code: String.new(), kind: 0 - 1, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
 
 impl Emitter {
+    // Ownership. A value holding a `String`, a `Vec` or a struct or enum that
+    // contains one is `owning`. An expression yields either an alias of an
+    // existing owner (a variable, field or element read) or a fresh object,
+    // which sits in `pending` until a consumer takes it (`own`) or the
+    // statement ends and it is freed. Taking an alias copies it deeply.
+    fn owning(&self, v: Value) -> bool {
+        if v.sidx != ast.none_id() { return self.st_owned[v.sidx as u64]; }
+        if v.eidx != ast.none_id() { return self.en_owned[v.eidx as u64]; }
+        v.kind == 3 || v.kind == 4
+    }
+
+    fn drop_line(&self, v: Value) -> String {
+        if v.sidx != ast.none_id() { return "dr_St{v.sidx}(&{v.code});"; }
+        if v.eidx != ast.none_id() { return "dr_En{v.eidx}(&{v.code});"; }
+        if v.kind == 3 { return "str_free({v.code});"; }
+        "vec_free({v.code});"
+    }
+
+    // Mark a moved-from owner dead so its scope-end drop does nothing.
+    fn kill_line(&self, v: Value) -> String {
+        if v.sidx != ast.none_id() { return "kl_St{v.sidx}(&{v.code});"; }
+        if v.eidx != ast.none_id() { return "{v.code}.tag = -1;"; }
+        "{v.code} = -1;"
+    }
+
+    fn copy_rhs(&self, v: Value) -> String {
+        if v.sidx != ast.none_id() { return "cp_St{v.sidx}({v.code})"; }
+        if v.eidx != ast.none_id() { return "cp_En{v.eidx}({v.code})"; }
+        if v.kind == 3 { return "str_copy({v.code})"; }
+        "vec_copy({v.code})"
+    }
+
+    fn pend(&mut self, v: Value) -> Value {
+        if self.owning(v) { self.pending.push(v); }
+        v
+    }
+
+    fn take_pending(&mut self, code: String) -> bool {
+        let mut keep: Vec<Value> = Vec.new();
+        let mut found = false;
+        let mut i: u64 = 0;
+        while i < self.pending.len() {
+            let p = self.pending[i];
+            if !found && p.code == code { found = true; } else { keep.push(p); }
+            i += 1;
+        }
+        if found { self.pending = keep; }
+        found
+    }
+
+    // The value as an owned object the caller may store: a fresh temporary is
+    // taken over, an alias is deep-copied.
+    fn own(&mut self, v: Value) -> Value {
+        if !self.owning(v) { return v; }
+        if self.take_pending(v.code) { return v; }
+        let rhs = self.copy_rhs(v);
+        let mut r = self.emit_temp(rhs, v.kind, v.sidx, v.eidx);
+        r.ecode = v.ecode;
+        r
+    }
+
+    // Free the fresh temporaries created since `mark`.
+    fn flush_to(&mut self, mark: u64) {
+        while self.pending.len() > mark {
+            let v = self.pending.pop();
+            let dl = self.drop_line(v); self.line(dl);
+        }
+    }
+
+    // Emit (without popping) the frees for pending temporaries from `mark` on.
+    fn drop_pending_from(&mut self, mark: u64) {
+        let mut i = self.pending.len();
+        while i > mark {
+            i -= 1;
+            let v = self.pending[i];
+            let dl = self.drop_line(v); self.line(dl);
+        }
+    }
+
+    // Emit (without popping) the frees for owned locals from index `base` on.
+    fn drop_locals(&mut self, base: u64) {
+        let mut i = self.locals.len();
+        while i > base {
+            i -= 1;
+            let l = self.locals[i];
+            if l.owned && self.owning(l.value) { let dl = self.drop_line(l.value); self.line(dl); }
+        }
+    }
+
+    // `break` and `continue` leave the innermost loop's locals and temporaries.
+    fn loop_exit(&mut self) {
+        let n = self.loop_lbase.len();
+        if n > 0 {
+            let lb = self.loop_lbase[n - 1];
+            let pm = self.loop_pmark[n - 1];
+            self.drop_locals(lb);
+            self.drop_pending_from(pm);
+        }
+    }
+
+    fn layout_owned(&self, info: ESt) -> bool {
+        let mut k: u64 = 0;
+        while k < info.fnames.len() {
+            if info.fsidx[k] != ast.none_id() { if self.st_owned[info.fsidx[k] as u64] { return true; } }
+            else if info.feidx[k] != ast.none_id() { if self.en_owned[info.feidx[k] as u64] { return true; } }
+            else if info.fkinds[k] == 3 || info.fkinds[k] == 4 { return true; }
+            k += 1;
+        }
+        false
+    }
+
+    fn enum_layout_owned(&self, info: EEnum) -> bool {
+        let mut v: u64 = 0;
+        while v < info.vpkinds.len() {
+            let mut j: u64 = 0;
+            while j < info.vpkinds[v].len() {
+                let k = info.vpkinds[v][j];
+                if k == 3 || k == 4 { return true; }
+                j += 1;
+            }
+            v += 1;
+        }
+        false
+    }
+
+    fn compute_owned(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.estructs.len() { self.st_owned.push(false); i += 1; }
+        i = 0;
+        while i < self.eenums.len() {
+            let info = self.eenums[i];
+            let mut yes = false;
+            let mut v: u64 = 0;
+            while v < info.vpkinds.len() {
+                let mut j: u64 = 0;
+                while j < info.vpkinds[v].len() {
+                    let k = info.vpkinds[v][j];
+                    if k == 3 || k == 4 { yes = true; }
+                    j += 1;
+                }
+                v += 1;
+            }
+            self.en_owned.push(yes);
+            i += 1;
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            i = 0;
+            while i < self.estructs.len() {
+                if !self.st_owned[i] && self.estructs[i].ntp == 0 {
+                    let info = self.estructs[i];
+                    let mut yes = false;
+                    let mut k: u64 = 0;
+                    while k < info.fnames.len() {
+                        if info.fsidx[k] != ast.none_id() { if self.st_owned[info.fsidx[k] as u64] { yes = true; } }
+                        else if info.feidx[k] != ast.none_id() { if self.en_owned[info.feidx[k] as u64] { yes = true; } }
+                        else if info.fkinds[k] == 3 || info.fkinds[k] == 4 { yes = true; }
+                        k += 1;
+                    }
+                    if yes { self.st_owned[i] = true; changed = true; }
+                }
+                i += 1;
+            }
+        }
+    }
+
+    // The drop, copy and kill helpers for owning structs and enums, plus the
+    // element hooks a `Vec` uses to copy and drop boxed elements.
+    fn emit_ownership(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.eenums.len() {
+            if self.en_owned[i] {
+                self.line("static inline void dr_En{i}(En{i} *e);");
+                self.line("static inline En{i} cp_En{i}(En{i} e);");
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.estructs.len() {
+            if self.st_owned[i] {
+                self.line("static inline void dr_St{i}(St{i} *s);");
+                self.line("static inline St{i} cp_St{i}(St{i} s);");
+                self.line("static inline void kl_St{i}(St{i} *s);");
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.eenums.len() {
+            if self.en_owned[i] {
+                let info = self.eenums[i];
+                let mut drops = String.new();
+                let mut copies = String.new();
+                let mut v: u64 = 0;
+                while v < info.vpkinds.len() {
+                    let mut dv = String.new();
+                    let mut cv = String.new();
+                    let mut j: u64 = 0;
+                    while j < info.vpkinds[v].len() {
+                        let k = info.vpkinds[v][j];
+                        if k == 3 {
+                            let a: String = "str_free(e->p{j}); ";
+                            let b: String = "r.p{j} = str_copy(e.p{j}); ";
+                            dv.push_str(a);
+                            cv.push_str(b);
+                        }
+                        if k == 4 {
+                            let a: String = "vec_free(e->p{j}); ";
+                            let b: String = "r.p{j} = vec_copy(e.p{j}); ";
+                            dv.push_str(a);
+                            cv.push_str(b);
+                        }
+                        j += 1;
+                    }
+                    if dv.len() > 0 {
+                        let a: String = "case {v}: {dv}break; ";
+                        let b: String = "case {v}: {cv}break; ";
+                        drops.push_str(a);
+                        copies.push_str(b);
+                    }
+                    v += 1;
+                }
+                self.line("static inline void dr_En{i}(En{i} *e) {{ switch (e->tag) {{ {drops}default: break; }} }}");
+                self.line("static inline En{i} cp_En{i}(En{i} e) {{ En{i} r = e; switch (e.tag) {{ {copies}default: break; }} return r; }}");
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.estructs.len() {
+            if self.st_owned[i] {
+                let info = self.estructs[i];
+                let mut drops = String.new();
+                let mut copies = String.new();
+                let mut kills = String.new();
+                let mut k: u64 = 0;
+                while k < info.fnames.len() {
+                    let fs = info.fsidx[k];
+                    let fe = info.feidx[k];
+                    if fs != ast.none_id() {
+                        if self.st_owned[fs as u64] {
+                            let a: String = "dr_St{fs}(&s->f{k}); ";
+                            let b: String = "r.f{k} = cp_St{fs}(s.f{k}); ";
+                            let c: String = "kl_St{fs}(&s->f{k}); ";
+                            drops.push_str(a);
+                            copies.push_str(b);
+                            kills.push_str(c);
+                        }
+                    } else if fe != ast.none_id() {
+                        if self.en_owned[fe as u64] {
+                            let a: String = "dr_En{fe}(&s->f{k}); ";
+                            let b: String = "r.f{k} = cp_En{fe}(s.f{k}); ";
+                            let c: String = "s->f{k}.tag = -1; ";
+                            drops.push_str(a);
+                            copies.push_str(b);
+                            kills.push_str(c);
+                        }
+                    } else if info.fkinds[k] == 3 {
+                        let a: String = "str_free(s->f{k}); ";
+                        let b: String = "r.f{k} = str_copy(s.f{k}); ";
+                        let c: String = "s->f{k} = -1; ";
+                        drops.push_str(a);
+                        copies.push_str(b);
+                        kills.push_str(c);
+                    } else if info.fkinds[k] == 4 {
+                        let a: String = "vec_free(s->f{k}); ";
+                        let b: String = "r.f{k} = vec_copy(s.f{k}); ";
+                        let c: String = "s->f{k} = -1; ";
+                        drops.push_str(a);
+                        copies.push_str(b);
+                        kills.push_str(c);
+                    }
+                    k += 1;
+                }
+                self.line("static inline void dr_St{i}(St{i} *s) {{ {drops}}}");
+                self.line("static inline St{i} cp_St{i}(St{i} s) {{ St{i} r = s; {copies}return r; }}");
+                self.line("static inline void kl_St{i}(St{i} *s) {{ {kills}}}");
+            }
+            i += 1;
+        }
+        // Boxed Vec elements: codes 1000+n are structs and 2000+n enums.
+        let mut cp = String.new();
+        let mut dr = String.new();
+        i = 0;
+        while i < self.estructs.len() {
+            let code = 1000 + i;
+            if self.st_owned[i] {
+                let a: String = "case {code}: {{ St{i} c = cp_St{i}(*(St{i} *)(intptr_t)w); return box_mem(&c, sizeof c); }} ";
+                let b: String = "case {code}: dr_St{i}((St{i} *)(intptr_t)w); box_free(w); return; ";
+                cp.push_str(a);
+                dr.push_str(b);
+            } else if self.estructs[i].ntp == 0 {
+                let a: String = "case {code}: return box_mem((const void *)(intptr_t)w, sizeof(St{i})); ";
+                let b: String = "case {code}: box_free(w); return; ";
+                cp.push_str(a);
+                dr.push_str(b);
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.eenums.len() {
+            let code = 2000 + i;
+            if self.en_owned[i] {
+                let a: String = "case {code}: {{ En{i} c = cp_En{i}(*(En{i} *)(intptr_t)w); return box_mem(&c, sizeof c); }} ";
+                let b: String = "case {code}: dr_En{i}((En{i} *)(intptr_t)w); box_free(w); return; ";
+                cp.push_str(a);
+                dr.push_str(b);
+            } else if self.eenums[i].ntp == 0 {
+                let a: String = "case {code}: return box_mem((const void *)(intptr_t)w, sizeof(En{i})); ";
+                let b: String = "case {code}: box_free(w); return; ";
+                cp.push_str(a);
+                dr.push_str(b);
+            }
+            i += 1;
+        }
+        self.line("static I cp_elem(I ek, I w) {{ switch (ek) {{ {cp}default: break; }} return w; }}");
+        self.line("static void dr_elem(I ek, I w) {{ switch (ek) {{ {dr}default: break; }} }}");
+    }
+
     fn reject(&mut self, s: token.Span) -> Value {
         self.diags.push(token.Diag {
             code: String.from("T0099"), msg: String.from("unsupported by scalar C backend"),
@@ -181,12 +506,14 @@ impl Emitter {
             let addr: String = "&{lv.code}";
             list.push_str(addr);
         } else if f.receiver != 0 {
-            let rv = self.expr(recv);
+            let mut rv = self.expr(recv);
+            if f.receiver == 2 { rv = self.own(rv); }
             list.push_str(rv.code);
         }
         let mut i: u64 = 0;
         while i < margs.len() {
-            let v = self.expr(margs[i]);
+            let ov = self.expr(margs[i]);
+            let v = self.own(ov);
             if list.len() > 0 { list.push(','); }
             list.push_str(v.code);
             i += 1;
@@ -206,7 +533,7 @@ impl Emitter {
         self.cur_self = saved;
         let mut v = self.emit_temp("mt_{m.sidx}_{m.name}({list})", kind, rs, re);
         v.ecode = rec;
-        v
+        self.pend(v)
     }
 
     fn type_eidx(&mut self, id: u32) -> u32 {
@@ -458,7 +785,9 @@ impl Emitter {
         let layout = self.struct_layout(decl, "{decl.name}#{self.serial}", t, args);
         self.tnames = saved_names;
         self.tvals = saved_vals;
+        let fresh = self.st_owned.len() == self.estructs.len();
         self.estructs.push(layout);
+        if fresh { let yes = self.layout_owned(layout); self.st_owned.push(yes); }
         (self.estructs.len() - 1) as u32
     }
 
@@ -477,7 +806,9 @@ impl Emitter {
         let layout = self.enum_layout(decl, "{decl.name}#{self.serial}", t, args);
         self.tnames = saved_names;
         self.tvals = saved_vals;
+        let fresh = self.en_owned.len() == self.eenums.len();
         self.eenums.push(layout);
+        if fresh { let yes = self.enum_layout_owned(layout); self.en_owned.push(yes); }
         (self.eenums.len() - 1) as u32
     }
 
@@ -663,8 +994,10 @@ impl Emitter {
             let dst = self.temp(l.code, 1);
             if op == ast.BinOp.And { self.line("if ({l.code}) {{"); }
             else { self.line("if (!{l.code}) {{"); }
+            let mark = self.pending.len();
             let r = self.expr(right);
             self.line("{dst.code} = {r.code};");
+            self.flush_to(mark);
             self.line(String.from("}}"));
             return dst;
         }
@@ -683,7 +1016,8 @@ impl Emitter {
         let mut i: u64 = 0;
         while i < inits.len() {
             let fi = self.tree.field_inits[inits[i] as u64];
-            vals.push(self.expr(fi.value));
+            let ov = self.expr(fi.value);
+            vals.push(self.own(ov));
             ks.push(self.efield_index(tidx, fi.name));
             i += 1;
         }
@@ -718,7 +1052,8 @@ impl Emitter {
             body.push_str(codes[k]);
             k += 1;
         }
-        self.emit_temp("(St{idx}){{ {body} }}", 0, idx, ast.none_id())
+        let r = self.emit_temp("(St{idx}){{ {body} }}", 0, idx, ast.none_id());
+        self.pend(r)
     }
 
     fn field(&mut self, base: u32, fname: String, span: token.Span, id: u32) -> Value {
@@ -779,13 +1114,15 @@ impl Emitter {
         let mut body: String = "{vidx}";
         let mut i: u64 = 0;
         while i < args.len() {
-            let mut v = zero();
-            if generic { v = vals[i]; } else { v = self.expr(args[i]); }
+            let mut ov = zero();
+            if generic { ov = vals[i]; } else { ov = self.expr(args[i]); }
+            let v = self.own(ov);
             body.push(',');
             body.push_str(v.code);
             i += 1;
         }
-        self.emit_temp("(En{target}){{ {body} }}", 0, ast.none_id(), target)
+        let r = self.emit_temp("(En{target}){{ {body} }}", 0, ast.none_id(), target);
+        self.pend(r)
     }
 
     fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span, id: u32) -> Value {
@@ -845,20 +1182,26 @@ impl Emitter {
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
         // `Vec.new()` yields an empty handle; its element kind is unknown here
         // and is filled in by a `let` annotation.
-        if mname == String.from("new") { return self.emit_temp(String.from("vec_new()"), 4, ast.none_id(), ast.none_id()); }
+        if mname == String.from("new") {
+            let nv = self.emit_temp(String.from("vec_new()"), 4, ast.none_id(), ast.none_id());
+            return self.pend(nv);
+        }
         // `Vec.from([e0, e1, ...])` builds a handle and pushes each element.
         if mname == String.from("from") && margs.len() == 1 {
             let arr = self.tree.exprs[margs[0] as u64];
             match arr.kind {
                 ast.EKind.ArrayLit(items) => {
                     let mut h = self.emit_temp(String.from("vec_new()"), 4, ast.none_id(), ast.none_id());
+                    self.pend(h);
                     let mut j: u64 = 0;
                     while j < items.len() {
-                        let v = self.expr(items[j]);
+                        let ov = self.expr(items[j]);
+                        let v = self.own(ov);
                         if v.kind == 4 { self.reject(span); }
                         if j == 0 { h.ecode = self.value_ecode(v); }
                         let w = self.store_word(v);
-                        self.line("vec_push({h.code},{w});");
+                        let ek = self.value_ecode(v);
+                        self.line("vec_pushk({h.code},{w},{ek});");
                         j += 1;
                     }
                     return h;
@@ -872,21 +1215,39 @@ impl Emitter {
     fn vec_method(&mut self, rv: Value, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
         if mname == String.from("len") { return self.temp("vec_len({rv.code})", 0); }
         if mname == String.from("push") && margs.len() == 1 {
-            let a = self.expr(margs[0]);
+            let ov = self.expr(margs[0]);
+            let a = self.own(ov);
             if a.kind == 4 { return self.reject(span); }
             let w = self.store_word(a);
-            self.line("vec_push({rv.code},{w});");
+            let ek = self.value_ecode(a);
+            self.line("vec_pushk({rv.code},{w},{ek});");
             return zero();
         }
         if mname == String.from("pop") && margs.len() == 0 {
-            return self.elem_value("vec_pop({rv.code})", rv.ecode);
+            // The popped element leaves the Vec, so the result owns it; a boxed
+            // aggregate is unboxed and its box released.
+            let w = self.temp("vec_pop({rv.code})", 0);
+            let ps = self.ecode_sidx(rv.ecode);
+            let pe = self.ecode_eidx(rv.ecode);
+            if ps != ast.none_id() {
+                let r = self.emit_temp("*(St{ps}*)(intptr_t){w.code}", 0, ps, ast.none_id());
+                self.line("box_free({w.code});");
+                return self.pend(r);
+            }
+            if pe != ast.none_id() {
+                let r = self.emit_temp("*(En{pe}*)(intptr_t){w.code}", 0, ast.none_id(), pe);
+                self.line("box_free({w.code});");
+                return self.pend(r);
+            }
+            let r = self.elem_value(w.code, rv.ecode);
+            return self.pend(r);
         }
         if mname == String.from("slice") && margs.len() == 2 {
             let a = self.expr(margs[0]);
             let b = self.expr(margs[1]);
             let mut r = self.temp("vec_slice({rv.code},{a.code},{b.code})", 4);
             r.ecode = rv.ecode;
-            return r;
+            return self.pend(r);
         }
         self.reject(span)
     }
@@ -905,9 +1266,13 @@ impl Emitter {
         self.line("for (I {iv} = {s.code}; {iv} {cmp} {en.code}; {iv} += 1) {{");
         let base = self.locals.len();
         if f.name.len() > 0 {
-            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
+            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
         }
+        self.loop_lbase.push(self.locals.len());
+        self.loop_pmark.push(self.pending.len());
         self.block(f.body);
+        self.loop_lbase.pop();
+        self.loop_pmark.pop();
         while self.locals.len() > base { self.locals.pop(); }
         self.line(String.from("}}"));
         zero()
@@ -918,16 +1283,30 @@ impl Emitter {
     fn for_collection(&mut self, f: ast.ForNode, span: token.Span) -> Value {
         let it = self.expr(f.iterable);
         if it.kind != 4 { return self.reject(span); }
-        let snap = self.temp("vec_slice({it.code},0,vec_len({it.code}))", 4);
+        let mut snap = self.temp("vec_slice({it.code},0,vec_len({it.code}))", 4);
+        snap.ecode = it.ecode;
+        // The snapshot is a hidden owned local so `return` frees it too; each
+        // element is deep-copied into the loop variable for the iteration.
+        self.locals.push(Local { name: String.new(), value: snap, owned: true });
+        let snap_base = self.locals.len() - 1;
         self.serial += 1;
         let iv: String = "t{self.serial}";
         self.line("for (I {iv} = 0; {iv} < vec_len({snap.code}); {iv} += 1) {{");
         let base = self.locals.len();
-        let elem = self.elem_value("vec_get({snap.code},{iv})", it.ecode);
-        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem }); }
+        self.loop_lbase.push(base);
+        self.loop_pmark.push(self.pending.len());
+        let mut elem = self.elem_value("vec_get({snap.code},{iv})", it.ecode);
+        elem = self.own(elem);
+        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem, owned: true }); }
+        else if self.owning(elem) { self.locals.push(Local { name: String.new(), value: elem, owned: true }); }
         self.block(f.body);
+        self.drop_locals(base);
+        self.loop_lbase.pop();
+        self.loop_pmark.pop();
         while self.locals.len() > base { self.locals.pop(); }
         self.line(String.from("}}"));
+        self.drop_locals(snap_base);
+        while self.locals.len() > snap_base { self.locals.pop(); }
         zero()
     }
 
@@ -939,7 +1318,10 @@ impl Emitter {
     }
 
     fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
-        if mname == String.from("new") { return self.temp(String.from("str_new()"), 3); }
+        if mname == String.from("new") {
+            let ns = self.temp(String.from("str_new()"), 3);
+            return self.pend(ns);
+        }
         // `String.from(lit)` reuses the handle built for the string literal.
         if mname == String.from("from") && margs.len() == 1 { return self.expr(margs[0]); }
         self.reject(span)
@@ -950,7 +1332,8 @@ impl Emitter {
         if mname == String.from("slice") && margs.len() == 2 {
             let a = self.expr(margs[0]);
             let b = self.expr(margs[1]);
-            return self.temp("str_slice({rv.code},{a.code},{b.code})", 3);
+            let sl = self.temp("str_slice({rv.code},{a.code},{b.code})", 3);
+            return self.pend(sl);
         }
         if mname == String.from("push") && margs.len() == 1 {
             let a = self.expr(margs[0]);
@@ -984,7 +1367,7 @@ impl Emitter {
             }
             i += 1;
         }
-        h
+        self.pend(h)
     }
 
     fn emit_pattern(&mut self, pid: u32, sv: Value) -> String {
@@ -996,7 +1379,7 @@ impl Emitter {
                     let v = self.evariant_index(sv.eidx, nm);
                     if v != ast.none_id() { return "{sv.code}.tag == {v}"; }
                 }
-                self.locals.push(Local { name: nm, value: sv });
+                self.locals.push(Local { name: nm, value: sv, owned: false });
                 String.from("1")
             },
             ast.PatKind.Int(neg, val) => {
@@ -1019,7 +1402,7 @@ impl Emitter {
                             ast.PatKind.Ident(bn) => {
                                 let mut pk: i64 = 0;
                                 if vidx != ast.none_id() && j < info.vpkinds[vidx as u64].len() { pk = info.vpkinds[vidx as u64][j]; }
-                                self.locals.push(Local { name: bn, value: Value { code: "{sv.code}.p{j}", kind: pk, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
+                                self.locals.push(Local { name: bn, value: Value { code: "{sv.code}.p{j}", kind: pk, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
                             },
                             ast.PatKind.Wild => {},
                             _ => { self.reject(sp.span); },
@@ -1056,13 +1439,16 @@ impl Emitter {
             self.line("if ({cond}) {{");
             self.line("{done.code} = 1;");
             self.inherit_hint(id, arm.body);
-            let b = self.expr(arm.body);
+            let mark = self.pending.len();
+            let ov = self.expr(arm.body);
+            let b = self.own(ov);
             self.line("{rname} = {b.code};");
             kind = b.kind;
             if !have_shape && (b.sidx != ast.none_id() || b.eidx != ast.none_id() || b.ecode != ast.none_id()) {
                 result = b;
                 have_shape = true;
             }
+            self.flush_to(mark);
             while self.locals.len() > base { self.locals.pop(); }
             self.line(String.from("}}"));
             self.line(String.from("}}"));
@@ -1073,15 +1459,18 @@ impl Emitter {
         let ct = self.ctype(result.sidx, result.eidx);
         if ct == String.from("I") { self.line("{ct} {rname} = 0;"); } else { self.line("{ct} {rname} = {{0}};"); }
         self.code.push_str(inner);
-        Value { code: rname, kind: kind, sidx: result.sidx, eidx: result.eidx, ecode: result.ecode }
+        let rv = Value { code: rname, kind: kind, sidx: result.sidx, eidx: result.eidx, ecode: result.ecode };
+        self.pend(rv)
     }
 
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
         let mut list = String.new();
         let mut kind: i64 = 0;
         let mut vals: Vec<Value> = Vec.new();
+        let builtin = name == String.from("say") || name == String.from("assert");
         for id in args.slice(0, args.len()) {
-            let v = self.expr(id);
+            let mut v = self.expr(id);
+            if !builtin { v = self.own(v); }
             if list.len() > 0 { list.push(','); }
             list.push_str(v.code);
             kind = v.kind;
@@ -1128,7 +1517,7 @@ impl Emitter {
         }
         let mut out = self.emit_temp("fn_{name}({list})", result, sidx, eidx);
         out.ecode = ecode;
-        out
+        self.pend(out)
     }
 
     // A call to a generic function: infer the type arguments from the argument
@@ -1152,7 +1541,7 @@ impl Emitter {
         let g = self.ginst[at];
         let mut out = self.emit_temp("{g.cname}({list})", g.ret.kind, g.ret.sidx, g.ret.eidx);
         out.ecode = g.ret.ecode;
-        out
+        self.pend(out)
     }
 
     // Emit (once) the instance of generic function `fi` for these argument
@@ -1215,17 +1604,22 @@ impl Emitter {
         self.line("if ({c.code}) {{");
         let ytail = self.block_tail(yes);
         self.inherit_hint(id, ytail);
-        let y = self.block(yes);
+        let yo = self.block(yes);
+        let y = self.own(yo);
         self.line("{rname} = {y.code};");
         let mut result = y;
         if no != ast.none_id() {
             self.line(String.from("}} else {{"));
             self.inherit_hint(id, no);
-            let n = self.expr(no);
+            let mark = self.pending.len();
+            let no_v = self.expr(no);
+            let n = self.own(no_v);
             self.line("{rname} = {n.code};");
             let y_plain = y.sidx == ast.none_id() && y.eidx == ast.none_id() && y.ecode == ast.none_id();
             if y_plain { result = n; }
             result.kind = n.kind;
+            result.ecode = n.ecode;
+            self.flush_to(mark);
         }
         self.line(String.from("}}"));
         let inner = self.code;
@@ -1233,7 +1627,8 @@ impl Emitter {
         let ct = self.ctype(result.sidx, result.eidx);
         if ct == String.from("I") { self.line("{ct} {rname} = 0;"); } else { self.line("{ct} {rname} = {{0}};"); }
         self.code.push_str(inner);
-        Value { code: rname, kind: result.kind, sidx: result.sidx, eidx: result.eidx, ecode: result.ecode }
+        let rv = Value { code: rname, kind: result.kind, sidx: result.sidx, eidx: result.eidx, ecode: result.ecode };
+        self.pend(rv)
     }
 
     fn store(&mut self, target: u32, rhs: u32, compound: bool, op: ast.BinOp) -> Value {
@@ -1242,7 +1637,8 @@ impl Emitter {
             ast.EKind.Ident(n) => {
                 let dst = self.lookup(n, t.span);
                 let mut v = self.expr(rhs);
-                if compound { v = self.operation(op, dst, v); }
+                if compound { v = self.operation(op, dst, v); } else { v = self.own(v); }
+                if self.owning(dst) { let dl = self.drop_line(dst); self.line(dl); }
                 self.line("{dst.code} = {v.code};");
                 zero()
             }
@@ -1259,7 +1655,10 @@ impl Emitter {
                         if compound {
                             let cur = self.temp(target, 0);
                             v = self.operation(op, cur, v);
-                        }
+                        } else { v = self.own(v); }
+                        let finfo = self.estructs[dst.sidx as u64];
+                        let fv = Value { code: target, kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: ast.none_id() };
+                        if self.owning(fv) { let dl = self.drop_line(fv); self.line(dl); }
                         self.line("{target} = {v.code};");
                         zero()
                     }
@@ -1274,9 +1673,10 @@ impl Emitter {
                 if compound {
                     let cur = self.elem_value("vec_get({b.code},{iv.code})", b.ecode);
                     v = self.operation(op, cur, v);
-                }
+                } else { v = self.own(v); }
                 let w = self.store_word(v);
-                self.line("vec_set({b.code},{iv.code},{w});");
+                let ek = self.value_ecode(v);
+                self.line("vec_set_own({b.code},{iv.code},{w},{ek});");
                 zero()
             }
             _ => self.reject(t.span),
@@ -1327,21 +1727,32 @@ impl Emitter {
             ast.EKind.If(c, y, n) => self.conditional(c, y, n, id),
             ast.EKind.While(c, b) => {
                 self.line(String.from("while (1) {{"));
-                let cv = self.expr(c);
+                let cmark = self.pending.len();
+                let cv0 = self.expr(c);
+                let cv = self.temp(cv0.code, 1);
+                self.flush_to(cmark);
                 self.line("if (!{cv.code}) break;");
+                self.loop_lbase.push(self.locals.len());
+                self.loop_pmark.push(self.pending.len());
                 self.block(b);
+                self.loop_lbase.pop();
+                self.loop_pmark.pop();
                 self.line(String.from("}}"));
                 zero()
             }
             ast.EKind.Loop(b) => {
                 self.line(String.from("while (1) {{"));
+                self.loop_lbase.push(self.locals.len());
+                self.loop_pmark.push(self.pending.len());
                 self.block(b);
+                self.loop_lbase.pop();
+                self.loop_pmark.pop();
                 self.line(String.from("}}"));
                 zero()
             }
             ast.EKind.For(fi) => self.for_emit(fi, e.span),
-            ast.EKind.Break => { self.line(String.from("break;")); zero() }
-            ast.EKind.Continue => { self.line(String.from("continue;")); zero() }
+            ast.EKind.Break => { self.loop_exit(); self.line(String.from("break;")); zero() }
+            ast.EKind.Continue => { self.loop_exit(); self.line(String.from("continue;")); zero() }
             ast.EKind.Block(b) => {
                 let tail = self.block_tail(b);
                 self.inherit_hint(id, tail);
@@ -1351,8 +1762,11 @@ impl Emitter {
                 let mut result = zero();
                 if v != ast.none_id() {
                     if self.has_ret_hint { self.set_hint(v, self.ret_hint); }
-                    result = self.expr(v);
+                    let ov = self.expr(v);
+                    result = self.own(ov);
                 }
+                self.drop_pending_from(0);
+                self.drop_locals(0);
                 self.line("return {result.code};");
                 zero()
             }
@@ -1365,12 +1779,14 @@ impl Emitter {
         let base = self.locals.len();
         for sid in b.stmts.slice(0, b.stmts.len()) {
             let stmt = self.tree.stmts[sid as u64];
+            let smark = self.pending.len();
             match stmt.kind {
                 ast.SKind.ExprStmt(e) => { self.expr(e); }
                 ast.SKind.Let(i) => {
                     let l = self.tree.lets[i as u64];
                     if l.has_ty { self.kind_of(l.ty); }
                     let mut v = zero();
+                    let mut owned = false;
                     if l.binding == ast.Binding.Shared || l.binding == ast.Binding.Exclusive {
                         let init = self.tree.exprs[l.init as u64];
                         match init.kind {
@@ -1378,26 +1794,57 @@ impl Emitter {
                             _ => { self.reject(init.span); }
                         }
                     } else {
-                        if l.has_ty {
-                            let wanted = self.type_value(l.ty, false);
-                            self.set_hint(l.init, wanted);
+                        owned = true;
+                        let init = self.tree.exprs[l.init as u64];
+                        let mut moved = false;
+                        if l.binding == ast.Binding.Move {
+                            match init.kind {
+                                ast.EKind.Ident(n) => {
+                                    let li = self.find_local(n);
+                                    if li != ast.none_id() {
+                                        let src = self.locals[li as u64];
+                                        if src.owned && self.owning(src.value) {
+                                            // Ownership transfers: no copy, and the
+                                            // source is marked dead for its scope-end drop.
+                                            v = self.emit_copy(src.value);
+                                            let dl = self.kill_line(src.value); self.line(dl);
+                                            moved = true;
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
-                        let init = self.expr(l.init);
-                        v = self.emit_copy(init);
+                        if !moved {
+                            if l.has_ty {
+                                let wanted = self.type_value(l.ty, false);
+                                self.set_hint(l.init, wanted);
+                            }
+                            let ov = self.expr(l.init);
+                            let init_v = self.own(ov);
+                            v = self.emit_copy(init_v);
+                        }
                     }
                     // A `let v: Vec<T> = Vec.new()` annotation names the element
                     // kind the constructor could not know on its own.
                     if l.has_ty && v.kind == 4 && v.ecode == ast.none_id() {
                         v.ecode = self.type_ecode(l.ty);
                     }
-                    self.locals.push(Local { name: l.name, value: v });
+                    self.locals.push(Local { name: l.name, value: v, owned: owned });
                 }
             }
+            self.flush_to(smark);
         }
         let mut result = zero();
-        if b.has_tail { result = self.expr(b.tail); }
+        if b.has_tail {
+            let tmark = self.pending.len();
+            let ov = self.expr(b.tail);
+            result = self.own(ov);
+            self.flush_to(tmark);
+        }
+        self.drop_locals(base);
         while self.locals.len() > base { self.locals.pop(); }
-        result
+        self.pend(result)
     }
 
     fn function_c(&mut self, f: ast.FnNode, cname: String, prototype: bool, msidx: u32) {
@@ -1410,12 +1857,12 @@ impl Emitter {
         self.cur_self = msidx;
         let mut params = String.new();
         if f.receiver == 1 || f.receiver == 2 {
-            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("self"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() } });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("self"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() }, owned: f.receiver == 2 });
             let rp: String = "St{msidx} self";
             params.push_str(rp);
         }
         if f.receiver == 3 {
-            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("(*self)"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() } });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("(*self)"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
             let rp: String = "St{msidx} *self";
             params.push_str(rp);
         }
@@ -1423,7 +1870,7 @@ impl Emitter {
             let p = self.tree.params[id as u64];
             let code: String = "p{id}";
             let pv = self.type_value(p.ty, true);
-            self.locals.push(Local { name: p.name, value: Value { code: code, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode } });
+            self.locals.push(Local { name: p.name, value: Value { code: code, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
             if params.len() > 0 { params.push(','); }
             let pct = self.ctype(pv.sidx, pv.eidx);
             let decl: String = "{pct} {code}";
@@ -1443,6 +1890,8 @@ impl Emitter {
         else {
             self.line("static {ret} {cname}({params}) {{");
             let result = self.block(f.body);
+            self.take_pending(result.code);
+            self.drop_locals(0);
             self.line("return {result.code}; }}");
         }
         self.cur_self = ast.none_id();
@@ -1623,6 +2072,7 @@ impl Emitter {
 
     fn run(&mut self) {
         self.build_types();
+        self.compute_owned();
         self.collect_methods();
         // Generic instances appear while the plain functions and `depart` are
         // emitted, and typedefs for their types are needed up front, so each
@@ -1656,6 +2106,7 @@ impl Emitter {
         self.hint_vals = Vec.new();
         self.has_ret_hint = false;
         self.line(String.from("int main(void) {{"));
+        self.line(String.from("train_copy_hook = cp_elem; train_drop_hook = dr_elem; train_runtime_init();"));
         for item in self.tree.items.slice(0, self.tree.items.len()) {
             match item.kind {
                 ast.IKind.DepartItem(id) => { self.block(id); }
@@ -1667,6 +2118,7 @@ impl Emitter {
         self.code = String.new();
         self.line(String.from("#include \"checked.h\""));
         self.emit_typedefs();
+        self.emit_ownership();
         self.code.push_str(protos);
         let gprotos = self.gprotos;
         self.code.push_str(gprotos);
@@ -1683,6 +2135,7 @@ pub fn generate(tree: ast.Ast) -> Output {
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false,
+        pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }
