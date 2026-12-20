@@ -1,8 +1,8 @@
 carriage rt;
 
 // The Train runtime for owned strings, vectors and boxes, written in Train.
-// It replaces selfhost/runtime/strvec.h and the printing half of checked.h
-// for the LLVM backend. A String or Vec is an `i64` handle into a heap table;
+// It began as a port of the retired C backend's string, vector and printing
+// runtime. A String or Vec is an `i64` handle into a heap table;
 // a freed slot joins an intrusive free list (its `len` holds the next free
 // index, its `cap` is -1) and is reused. Freeing the handle -1 is a no-op;
 // freeing or using a dead slot panics. Allocation failure exits with 101.

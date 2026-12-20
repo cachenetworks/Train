@@ -77,11 +77,11 @@ The checker resolves lexical aliases and unsafe call boundaries. The
 live collection roots for the native runtime. The [audit](MEMORY_SAFETY_AUDIT.md)
 describes validation and remaining limits.
 
-## Self-hosted backends
+## Self-hosted backend
 
-`selfhost/` has two backends over the same checked tree. `emit.carriage` emits
-C over `runtime/checked.h` and `strvec.h`. `llvm.carriage` (D-065) emits
-textual LLVM IR with the same value model (`i64` scalars, `%StN`/`%EnN`
+`selfhost/` has one backend over the checked tree (an older C backend was
+retired). `llvm.carriage` (D-065) emits textual LLVM IR with a single value
+model (`i64` scalars, `%StN`/`%EnN`
 aggregates passed by value, a `Value` naming the memory slot that holds it) and
 calls its runtime through `rt_*` symbols. That runtime is not C (D-067):
 `selfhost/rt/rt.carriage` is Train, compiled to IR by the backend's library

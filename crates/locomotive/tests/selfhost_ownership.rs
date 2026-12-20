@@ -1,10 +1,13 @@
-//! Value semantics and freeing in the self-hosted C emitter. Every program is
-//! compiled by the self-hosted compiler and by trainc; their output must match.
-//! The self-hosted C is built with `TRAIN_STATS`, which makes the runtime print
-//! live object counts at exit, so a leak or a double free fails the test.
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
+//! Value semantics and freeing in the self-hosted LLVM backend. Every program
+//! is compiled by the self-hosted compiler and by trainc; their output must
+//! match. The self-hosted program runs with `TRAIN_STATS` set, which makes the
+//! runtime print live object counts at exit, so a leak or a double free fails
+//! the test.
+use std::process::Command;
+
+#[path = "support/llvm_backend.rs"]
+mod llvm_backend;
+use llvm_backend::Backend;
 
 const COPY_PROGRAMS: &[&str] = &[
     // let b = a copies.
@@ -68,44 +71,12 @@ const LEAK_FREE_PROGRAMS: &[&str] = &[
     r#"struct P { n: String, v: Vec<i64> } depart { let mut i = 0; let mut t = 0; while i < 5000 { let mut p = P { n: String.from("k"), v: Vec.new() }; { let mut t = p.v; t.push(i); p.v = t; } let q = p; let mut w: Vec<P> = Vec.new(); w.push(q); w.push(P { n: String.new(), v: Vec.from([1]) }); t += 1; i += 1; } say(t); }"#,
 ];
 
-fn exe_for(root: &Path, dir: &Path) -> std::path::PathBuf {
-    let objects = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .static_crt(true)
-        .cargo_metadata(false)
-        .out_dir(dir)
-        .file(root.join("runtime/input.c"))
-        .compile_intermediates();
-    let exe = dir.join(locomotive::exe_name("compile"));
-    assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
-        .arg(root.join("src/compile.train"))
-        .arg("--link")
-        .arg(&objects[0])
-        .arg("-o")
-        .arg(&exe)
-        .status()
-        .unwrap()
-        .success());
-    exe
-}
-
 #[test]
 fn owned_values_copy_and_free() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
-    let dir = std::env::temp_dir().join(format!("train-own-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let compile = exe_for(&root, &dir);
-    let tool = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .get_compiler();
+    let Some(llvm) = Backend::new("ownership") else {
+        return;
+    };
+    let dir = llvm.dir.clone();
     let program = dir.join(locomotive::exe_name("generated"));
     let native = dir.join(locomotive::exe_name("reference"));
     let fixture = dir.join("compare.train");
@@ -119,27 +90,17 @@ fn owned_values_copy_and_free() {
         };
     }
     for source in COPY_PROGRAMS.iter().chain(LEAK_FREE_PROGRAMS) {
-        let mut child = Command::new(&compile).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(source.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        ck!(out.status.code() == Some(0), "{source}: {}", String::from_utf8_lossy(&out.stdout));
-        let code = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
-        std::fs::write(dir.join("program.c"), &code).unwrap();
-        let mut cc = tool.to_command();
-        cc.current_dir(&dir).arg("program.c");
-        if tool.is_like_msvc() {
-            cc.arg("/DTRAIN_STATS").arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
-        } else {
-            cc.arg("-DTRAIN_STATS").arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-        }
-        ck!(cc.status().unwrap().success(), "C compile failed: {source}\n{code}");
+        let (status, code) = llvm.compile(source.as_bytes());
+        ck!(status == Some(0), "{source}: {code}");
+        let built = llvm.build(&code, &program);
+        ck!(built.is_ok(), "{source}: {built:?}");
         std::fs::write(&fixture, source).unwrap();
         ck!(
             Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("-o").arg(&native).status().unwrap().success(),
             "trainc rejects: {source}"
         );
         let expected = Command::new(&native).output().unwrap();
-        let actual = Command::new(&program).output().unwrap();
+        let actual = Command::new(&program).env("TRAIN_STATS", "1").output().unwrap();
         ck!(
             actual.status.code() == expected.status.code(),
             "status {:?} vs {:?}: {source}\n{}",

@@ -46,8 +46,8 @@ pthreads, `fs_unix.ll` and the `train` tool written in Train:
 
 - `scripts/trainself_bootstrap.py`: fixed point with the checked-in seeds
   (compiler 10308100 bytes, runtime 351507 bytes of IR).
-  `scripts/selfhost_bootstrap.py --update`: C seed fixed point (generations 1
-  and 2 identical, 2040965 bytes).
+  The C seed fixed point (generations 1 and 2 identical, 2040965 bytes) also
+  held; the C backend and its seed have since been retired.
 - `selfhost_llvm`: 457 programs pass through LLVM, 0 rejected with T0099
   (tasks 17, task panics 4, scalar 189, panic 8, ownership 42, leak-free 2,
   generics 24, traits 15, floats 51, casts 46, `tests/` cases 59), and

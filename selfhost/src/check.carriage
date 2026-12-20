@@ -4970,7 +4970,7 @@ impl Checker {
 }
 
 // The diagnostics plus, for every expression id, the `ty_code` of the type the
-// checker settled on (0 for unit, never or an unencoded `Vec`). The C emitter
+// checker settled on (0 for unit, never or an unencoded `Vec`). The backend
 // reads these to pick integer widths.
 pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32>, pub files: Vec<u64> }
 

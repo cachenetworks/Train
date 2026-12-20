@@ -2,7 +2,7 @@ carriage modules;
 
 // Cross-carriage name resolution. The loader parses every module into one
 // shared arena (D-055); this pass then rewrites each module's nodes in place so
-// the single-file checker and C emitter see one flat program:
+// the single-file checker and the backend see one flat program:
 //   * a non-entry module's own functions, structs and enums are renamed to
 //     `<module>__<name>` (dots in the module name become `_`);
 //   * `alias.f(..)`, `alias.S { .. }`, `alias.Type` and `alias.E.V` become the
