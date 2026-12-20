@@ -1,0 +1,2 @@
+// error: T0020
+depart { let f = |x| x + nope; }

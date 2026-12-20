@@ -5,6 +5,13 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- The Train-written `train` tool gains `fmt` (`--check`), `lint`, `repair`
+  (`--dry-run`), `--message-format json`, `--no-railway` and a working
+  `--core` (D-078). It finds and version-checks the core library and Railway
+  on disk exactly as `trainself` does; the tool no longer uses the embedded
+  prelude. `fmt`, `lint` and `repair` output, exit codes and resulting files
+  match the Rust tool. New `selfhost/src/render.carriage` ports the Rust
+  diagnostic renderers (human snippets and JSON).
 - Self-hosted parity after the merges of D-068 to D-077 (2026-12-20, Linux
   x86-64, clang 23): 165 match, 0 mismatch, 3 unsupported of 168 cases
   (`run-pass/generic_methods`, `closures_first_class` and `closures_generic`

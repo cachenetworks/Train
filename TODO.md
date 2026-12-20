@@ -187,7 +187,10 @@ frozen. It is checked against `trainc` by differential tests in
   - [ ] Async functions as values and a `spawn` handle used inside a closure
 - [x] Dependency packages in the module loader: `trainself --package NAME=DIR` (D-070)
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
-  - [ ] Left in Rust: the `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug` and `login` commands of `train` (the formatter and linter exist in Train as the separate commands `trainfmt` and `trainlint`, not yet as subcommands), the HTTP registry client, `--message-format json` and `--no-railway`
+  - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`, 13 tests)
+  - [ ] Left in Rust: the `repl`, `doc`, `speedtest`, `debug` and `login` commands of `train` and the HTTP registry client
+  - [ ] Draw the tool's compiler diagnostics with source snippets (`render.human`) once the self-hosted compiler carries labels and notes
+  - [ ] `train lint`/`train repair` on files with constructs `lint.carriage` reports as unsupported (closures bound with `let`, `track`, tasks, signals)
 - [x] File names on resolver and checker diagnostics in `trainself` (D-076)
 - [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
 - [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)

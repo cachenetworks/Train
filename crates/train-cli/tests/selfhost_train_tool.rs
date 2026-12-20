@@ -8,7 +8,10 @@
 //! checksums, `freight.lock` bytes, the Depot, `new`/`init`/`clean`, tickets
 //! and the exit codes must agree. Compiler diagnostics are rendered
 //! differently (the Rust tool draws source snippets), so for those only the
-//! exit status and the diagnostic code are compared.
+//! exit status and the diagnostic code are compared. With `--message-format
+//! json` both write the same objects, except that the Train-written compiler
+//! has no labels or notes and some of its spans end elsewhere. `fmt`, `lint`
+//! and `repair` must give the same bytes: messages, exit codes and files.
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
 //! `CARGO_BIN_EXE_train` binary. Without clang it prints a notice and passes.
@@ -62,6 +65,15 @@ fn build_tool() -> Option<Tool> {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
+    // The core library sits beside the tool, where it looks without a flag
+    // or TRAIN_CORE (the Rust tool falls back to the repository's copy).
+    std::fs::create_dir_all(home.join("core")).unwrap();
+    for entry in std::fs::read_dir(root.join("core")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::copy(&path, home.join("core").join(path.file_name().unwrap())).unwrap();
+        }
+    }
     for entry in std::fs::read_dir(root.join("railway")).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() {
@@ -137,6 +149,7 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         .env("TRAIN_RAILWAY", repo().join("railway"))
         .env("TRAIN_CLANG", &tool.clang)
         .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+        .env_remove("TRAIN_CORE")
         .env("NO_COLOR", "1");
     if let Some(depot) = depot {
         command.env("TRAIN_DEPOT", depot);
@@ -742,5 +755,578 @@ fn dependency_names_with_dashes_are_boarded_with_underscores() {
     assert_eq!(r.out.replace("\r\n", "\n"), "42\n", "{}", r.err);
     let lock = std::fs::read_to_string(base.join("app/freight.lock")).unwrap();
     assert!(lock.contains("name = \"unit-kit\"\nversion = \"2.0.0\"\npath = \"../unit-kit\""), "{lock}");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Every file under `dir` (but not `build/`), as `path\ncontents\n`, sorted.
+fn tree(dir: &Path) -> String {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if rel == "build" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files.iter().map(|(rel, bytes)| format!("{rel}\n{}\n", String::from_utf8_lossy(bytes).escape_debug())).collect()
+}
+
+/// Runs each of `steps` in two copies of a project (`make` writes one), with
+/// the Rust tool and the Train tool, and requires the same output, exit
+/// status and files after every step. Returns the Train tool's runs.
+fn same_steps(tool: &Tool, name: &str, make: &dyn Fn(&Path), steps: &[&[&str]]) -> Vec<Run> {
+    let base = scratch(name);
+    let (a, b) = (base.join("rust"), base.join("train"));
+    make(&a);
+    make(&b);
+    let mut runs = Vec::new();
+    for args in steps {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, rb.code, "{args:?}: exit status\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(norm(&ra.err, &[&a]), norm(&rb.err, &[&b]), "{args:?}: messages differ");
+        assert_eq!(norm(&ra.out, &[&a]), norm(&rb.out, &[&b]), "{args:?}: output differs");
+        assert_eq!(tree(&a), tree(&b), "{args:?}: files differ");
+        runs.push(rb);
+    }
+    let _ = std::fs::remove_dir_all(base);
+    runs
+}
+
+#[test]
+fn fmt_rewrites_and_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\nsay( 1 );\n   let v=[1,2 , 3];\n}\n");
+        // Formatted already but with CRLF line ends: left alone.
+        write(&dir.join("src/deep/a.carriage"), "carriage deep.a;\r\npub fn f() -> i64 {\r\n    1\r\n}\r\n");
+        write(&dir.join("src/b.carriage"), "carriage b;\r\npub fn f()->i64{\r\n 1\r\n}\r\n");
+        // Files that do not lex are skipped with the lexer's message.
+        write(&dir.join("src/bad.train"), "depart { say(\"unterminated); }\n");
+        write(&dir.join("tests/more/odd.ticket"), "depart { let x = 1 $ 2; }\n");
+        // Not sources: no extension (a dot file), another extension.
+        write(&dir.join("src/.train"), "depart {say(2);}\n");
+        write(&dir.join("src/notes.txt"), "depart {say(2);}\n");
+        write(&dir.join("src/x.train.bak"), "depart {say(2);}\n");
+        write(&dir.join("src/.hidden/h.train"), "depart {say(2);}\n");
+        write(&dir.join("tests/uni.ticket"), "// caf\u{e9} \u{2713}\ndepart {say(\"h\u{e9}\");}\n");
+        write(&dir.join("tests/empty.ticket"), "");
+        // Outside src/ and tests/: never touched.
+        write(&dir.join("other/skip.train"), "depart {say(2);}\n");
+    };
+    for steps in [
+        &[&["fmt", "--check"][..], &["fmt", "--check", "-q"], &["fmt"], &["fmt"], &["fmt", "--check"]][..],
+        &[&["fmt", "-q"][..], &["fmt", "--check", "--quiet"]],
+    ] {
+        let runs = same_steps(tool, "fmt", &project, steps);
+        assert_eq!(runs[0].code, 1, "{}", runs[0].err);
+    }
+    let runs = same_steps(tool, "fmt-once", &project, &[&["fmt", "--check"], &["fmt"], &["fmt", "--check"]]);
+    assert!(runs[0].err.contains("would reformat src/main.train"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("8 file(s) checked, 5 need formatting."), "{}", runs[0].err);
+    assert!(runs[1].err.contains("train fmt: skipped src/bad.train: T0002"), "{}", runs[1].err);
+    assert!(runs[1].err.contains("8 file(s) checked, 5 reformatted."), "{}", runs[1].err);
+    assert!(runs[2].err.contains("8 file(s) checked, 0 need formatting."), "{}", runs[2].err);
+
+    // A clean project: status 0. No sources at all: nothing checked.
+    let clean = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\n    say(1);\n}\n");
+    };
+    let runs = same_steps(tool, "fmt-clean", &clean, &[&["fmt", "--check"], &["fmt"]]);
+    assert_eq!((runs[0].code, runs[1].code), (0, 0));
+    let bare = |dir: &Path| write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+    let runs = same_steps(tool, "fmt-bare", &bare, &[&["fmt"]]);
+    assert!(runs[0].err.contains("0 file(s) checked, 0 reformatted."), "{}", runs[0].err);
+
+    // A file that is not UTF-8 stops the run with a tool error; the files
+    // before it were already rewritten, as by the Rust tool.
+    let binary = |dir: &Path| {
+        clean(dir);
+        write(&dir.join("src/a.train"), "depart {say(2);}\n");
+        std::fs::write(dir.join("src/zz.train"), b"// bad \xff\xfe\ndepart {}\n").unwrap();
+    };
+    let runs = same_steps(tool, "fmt-binary", &binary, &[&["fmt"]]);
+    assert_eq!(runs[0].code, 2);
+    assert!(runs[0].err.contains("cannot read `src/zz.train`: stream did not contain valid UTF-8"), "{}", runs[0].err);
+    // No project.
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let base = scratch("fmt-none");
+    nothing(&base);
+    let (ra, rb) =
+        (run_in(Which::Rust, tool, &base, None, &["fmt"]), run_in(Which::Train, tool, &base, None, &["fmt"]));
+    assert_eq!((ra.code, rb.code), (2, 2));
+    assert_eq!(ra.err, rb.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A project whose two carriages have every kind of lint.
+fn linty(dir: &Path) {
+    write(&dir.join("manifest.freight"), "freight { name: \"linty\", version: \"0.1.0\" }");
+    write(
+        &dir.join("src/main.train"),
+        "board util;\n\nstruct point { x: i64 }\n\nfn BadName(a: i64) -> i64 {\n    let unused = 3;\n    let mut never = 4;\n    let mut both = 5;\n    if (a == 1) == true { return never; }\n    if (a != 2) == false { return 0; }\n    // caf\u{e9}: a comment with wide characters before the next finding\n    let s = \"h\u{e9}\"; let gone = 1;\n    say(s);\n    a\n}\n\ndepart {\n    let p = point { x: 1 };\n    say(BadName(p.x));\n    say(util.three());\n}\n",
+    );
+    write(
+        &dir.join("src/util.carriage"),
+        "carriage util;\npub fn three() -> i32 {\n    let mut y: i32 = 3;\n    y\n}\n",
+    );
+    // Not boarded by the program: never inspected.
+    write(&dir.join("src/stray.carriage"), "carriage stray;\npub fn f() -> i64 {\n    let mut z = 1;\n    z\n}\n");
+}
+
+#[test]
+fn lint_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let runs = same_steps(
+        tool,
+        "lint",
+        &linty,
+        &[
+            &["lint"],
+            &["lint", "-q"],
+            &["lint", "--verbose"],
+            &["lint", "--professional"],
+            &["lint", "--professional", "--strict", "-q"],
+            &["lint", "--strict"],
+            &["lint", "--color", "always"],
+            &["lint", "--color", "always", "--professional"],
+            &["lint", "--message-format", "json"],
+            &["lint", "--message-format", "json", "--strict"],
+        ],
+    );
+    assert_eq!(runs[0].code, 0);
+    assert!(runs[0].err.contains("CAUTION [L0001]: variable `unused` is never used"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("  --> ./src/util.carriage:3:13"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("`train repair` can fix"), "{}", runs[0].err);
+    assert!(!runs[0].err.contains("stray"), "{}", runs[0].err);
+    assert_eq!(runs[5].code, 1);
+    assert!(runs[8].err.lines().all(|l| l.starts_with("{\"code\":\"L000")), "{}", runs[8].err);
+
+    // Nothing to report, with and without --strict.
+    let clean = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"clean\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\n    say(1);\n}\n");
+    };
+    let runs = same_steps(tool, "lint-clean", &clean, &[&["lint"], &["lint", "--strict", "--professional"]]);
+    assert!(runs[0].err.contains("Inspector found nothing to report."), "{}", runs[0].err);
+    assert_eq!(runs[1].code, 0);
+
+    // Lints in a path dependency are not this project's: only `app` is
+    // inspected, in both tools.
+    let (a, b, ra, rb) = both(
+        tool,
+        "lint-deps",
+        &|ws| {
+            write(
+                &ws.join("geo/src/lib.carriage"),
+                "carriage geo;\n\nboard units;\n\npub fn double(x: i64) -> i64 {\n    let mut twice = units.scale(x, 2);\n    twice\n}\n",
+            );
+            write(
+                &ws.join("app/src/main.train"),
+                "board geo;\nboard geo.shapes;\n\ndepart {\n    let mut side = geo.double(3);\n    say(shapes.square(side));\n}\n",
+            );
+        },
+        &["lint", "-q"],
+    );
+    assert_same_failure("lint with dependencies", &a, &b, &ra.join("app"), &rb.join("app"));
+    assert!(b.err.contains("variable `side`") && !b.err.contains("twice"), "{}", b.err);
+    let _ = std::fs::remove_dir_all(ra.parent().unwrap());
+
+    // A program that does not compile: status 1 and the compiler's code from
+    // both, no Inspector summary.
+    let broken = |dir: &Path| {
+        linty(dir);
+        write(&dir.join("src/util.carriage"), "carriage util;\npub fn three() -> i32 {\n    true\n}\n");
+    };
+    let base = scratch("lint-broken");
+    broken(&base);
+    for which in [Which::Rust, Which::Train] {
+        let r = run_in(which, tool, &base, None, &["lint"]);
+        assert_eq!(r.code, 1, "{}", r.err);
+        assert!(r.err.contains("T0021") && r.err.contains("Departure cancelled."), "{}", r.err);
+        assert!(!r.err.contains("Inspector") && !r.err.contains("L000"), "{}", r.err);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn repair_applies_the_same_fixes_as_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    // The Rust tool lists the repaired files in hash order, so the lines are
+    // compared sorted; the files themselves must be the same bytes.
+    let base = scratch("repair");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    linty(&a);
+    linty(&b);
+    let before = tree(&b);
+    for (args, changes) in [
+        (&["repair", "--dry-run"][..], false),
+        (&["repair"], true),
+        (&["repair"], false),
+        (&["repair", "--dry-run"], false),
+        (&["lint", "--strict", "-q"], false),
+    ] {
+        let was = tree(&b);
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, rb.code, "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        let sorted = |r: &Run, root: &Path| {
+            let text = norm(&r.err, &[root]);
+            let mut lines: Vec<&str> = text.lines().collect();
+            if args[0] == "repair" {
+                lines.sort();
+            }
+            lines.join("\n")
+        };
+        assert_eq!(sorted(&ra, &a), sorted(&rb, &b), "{args:?}");
+        assert_eq!(tree(&a), tree(&b), "{args:?}: files differ");
+        assert_eq!(tree(&b) != was, changes, "{args:?}");
+    }
+    let after = tree(&b);
+    assert_ne!(before, after);
+    assert!(after.contains("let _unused = 3;") && after.contains("let never = 4;"), "{after}");
+    assert!(after.contains("let _both = 5;") && after.contains("let y: i32 = 3;"), "{after}");
+    // The file the program does not board is not repaired.
+    assert!(after.contains("let mut z = 1;"), "{after}");
+    let again = run_in(Which::Train, tool, &b, None, &["repair"]);
+    assert_eq!(again.err.replace("\r\n", "\n"), "Nothing to repair.\n");
+
+    // A program that does not compile is left alone, with the same message.
+    for dir in [&a, &b] {
+        write(
+            &dir.join("src/util.carriage"),
+            "carriage util;\npub fn three() -> i32 {\n    let mut y = true;\n    y\n}\n",
+        );
+    }
+    let was = tree(&b);
+    let ra = run_in(Which::Rust, tool, &a, None, &["repair"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["repair"]);
+    assert_eq!((ra.code, rb.code), (1, 1), "{}{}", ra.err, rb.err);
+    let last = |r: &Run| r.err.replace('\r', "").lines().last().unwrap_or_default().to_string();
+    assert_eq!(last(&ra), "train repair: fix the compile errors above first; nothing was changed.");
+    assert_eq!(last(&ra), last(&rb));
+    assert!(rb.err.contains("T0021"), "{}", rb.err);
+    assert_eq!(tree(&b), was);
+
+    // A construct the Train-written linter does not model as trainc does (a
+    // closure bound with `let`, which trainc inlines): the Rust tool repairs
+    // the file; the Train tool refuses the whole run instead of applying
+    // repairs that could differ, and `lint` reports the file and fails.
+    let closure = base.join("closure");
+    write(&closure.join("manifest.freight"), "freight { name: \"closure\", version: \"0.1.0\" }");
+    write(
+        &closure.join("src/main.train"),
+        "board other;\ndepart {\n    let f = |x: i64| x + 1;\n    let mut unused = 2;\n    say(f(2) + other.one());\n}\n",
+    );
+    write(
+        &closure.join("src/other.carriage"),
+        "carriage other;\npub fn one() -> i64 {\n    let mut k = 1;\n    k\n}\n",
+    );
+    let was = tree(&closure);
+    let refused = run_in(Which::Train, tool, &closure, None, &["repair"]);
+    assert_eq!(refused.code, 2, "{}", refused.err);
+    assert!(refused.err.contains("cannot inspect `src/main.train`"), "{}", refused.err);
+    assert!(refused.err.contains("nothing was changed"), "{}", refused.err);
+    assert_eq!(tree(&closure), was);
+    let lint = run_in(Which::Train, tool, &closure, None, &["lint"]);
+    assert_eq!(lint.code, 2, "{}", lint.err);
+    assert!(lint.err.contains("train lint: cannot inspect `src/main.train`"), "{}", lint.err);
+    assert!(lint.err.contains("variable `k` is declared `mut` but never changed"), "{}", lint.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The JSON diagnostics on standard error, with the fields the Train-written
+/// compiler does not have (`label`, `notes`) and the span's end removed.
+fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
+    // The lines are parsed as they are: files are relative to the project
+    // (`./src/...`), so the two workspaces already agree.
+    r.err
+        .replace('\r', "")
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+            let o = v.as_object_mut().unwrap();
+            let keys: Vec<&str> = o.keys().map(String::as_str).collect();
+            assert_eq!(
+                keys,
+                [
+                    "code",
+                    "column",
+                    "end_column",
+                    "end_line",
+                    "file",
+                    "help",
+                    "label",
+                    "line",
+                    "message",
+                    "notes",
+                    "severity",
+                    "span"
+                ],
+                "{line}"
+            );
+            assert!(line.starts_with("{\"code\":") && line.ends_with("}}"), "{line}");
+            o.remove("label");
+            o.remove("notes");
+            v
+        })
+        .collect()
+}
+
+#[test]
+fn json_messages_have_the_rust_tools_shape() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"jsonish\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "board util;\n\ndepart {\n    let x: i64 = \"a \\\"quoted\\\" caf\u{e9}\";\n    say(util.three() + nope);\n}\n",
+        );
+        write(
+            &dir.join("src/util.carriage"),
+            "carriage util;\npub fn three() -> i32 {\n    let y: bool = 3;\n    3\n}\n",
+        );
+        write(
+            &dir.join("tests/good.ticket"),
+            "fn test_one() { assert(1 == 1); }\nfn test_two() { assert(1 == 2); }\ndepart {}\n",
+        );
+        write(&dir.join("tests/bad.ticket"), "depart { let b: bool = 1; }\n");
+    };
+    let base = scratch("json");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    // Type errors in two files: the same objects, in the same order, on
+    // standard error and nothing else (no progress, no summary).
+    for args in [
+        &["inspect", "--message-format", "json"][..],
+        &["assemble", "--message-format", "json"],
+        &["depart", "--message-format", "json"],
+        &["lint", "--message-format", "json"],
+        &["inspect", "--message-format", "json", "--professional", "--verbose"],
+    ] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (1, 1), "{args:?}: {}{}", ra.err, rb.err);
+        assert_eq!(json_diagnostics(&ra, &a), json_diagnostics(&rb, &b), "{args:?}");
+        assert_eq!(json_diagnostics(&rb, &b).len(), 3);
+        assert_eq!((ra.out.as_str(), rb.out.as_str()), ("", ""));
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["inspect", "--message-format", "json"]);
+    assert!(rb.err.contains("\"file\":\"./src/util.carriage\""), "{}", rb.err);
+    assert!(rb.err.contains("\"severity\":\"error\"") && rb.err.contains("\"help\":null"), "{}", rb.err);
+    // `repair` on a program with errors: the diagnostics, then its message.
+    let ra = run_in(Which::Rust, tool, &a, None, &["repair", "--message-format", "json"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["repair", "--message-format", "json"]);
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert_eq!(ra.err.lines().last(), rb.err.lines().last());
+    assert_eq!(ra.err.lines().count(), rb.err.lines().count());
+
+    // Tickets: one object per case on standard output; the diagnostics of a
+    // ticket that does not compile on standard error; no summary.
+    for dir in [&a, &b] {
+        write(&dir.join("src/main.train"), "depart { say(1); }\n");
+        std::fs::remove_file(dir.join("src/util.carriage")).unwrap();
+    }
+    let ra = run_in(Which::Rust, tool, &a, None, &["test", "--message-format", "json"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["test", "--message-format", "json"]);
+    assert_eq!((ra.code, rb.code), (1, 1), "{}{}", ra.err, rb.err);
+    assert_eq!(json_diagnostics(&ra, &a), json_diagnostics(&rb, &b));
+    assert_eq!(json_diagnostics(&rb, &b)[0]["file"], "./tests/bad.ticket");
+    let cases = |r: &Run| -> Vec<String> {
+        r.out
+            .replace('\r', "")
+            .lines()
+            // The reason of a failed run quotes the panic message, which the
+            // two compilers' programs word alike but locate differently.
+            .map(|l| l.split(",\"reason\":\"exited").next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(cases(&ra), cases(&rb));
+    assert_eq!(
+        cases(&rb),
+        [
+            "{\"ticket\":\"tests/bad.ticket\",\"status\":\"failed\",\"reason\":\"did not compile\"}",
+            "{\"ticket\":\"tests/good.ticket::test_one\",\"status\":\"passed\"}",
+            "{\"ticket\":\"tests/good.ticket::test_two\",\"status\":\"failed\"",
+        ]
+    );
+    // A clean program: no output at all.
+    for which in [Which::Rust, Which::Train] {
+        let dir = if which == Which::Rust { &a } else { &b };
+        let r = run_in(which, tool, dir, None, &["inspect", "--message-format", "json"]);
+        assert_eq!((r.code, r.err.as_str(), r.out.as_str()), (0, "", ""));
+        std::fs::remove_dir_all(dir.join("tests")).unwrap();
+        let r = run_in(which, tool, dir, None, &["test", "--message-format", "json"]);
+        assert_eq!((r.code, r.err.as_str(), r.out.as_str()), (0, "", ""));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn libraries_are_found_and_checked_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("libs");
+    let core = repo().join("core");
+    let project = |dir: &Path, railway: bool| {
+        write(&dir.join("manifest.freight"), "freight { name: \"libs\", version: \"0.1.0\" }");
+        let board = if railway { "board railway.math;\n" } else { "" };
+        let call = if railway { "math.abs(0 - 2)" } else { "2" };
+        write(
+            &dir.join("src/main.train"),
+            &format!("{board}fn half(x: i64) -> Result<i64, String> {{\n    if x % 2 == 0 {{ return Result.Ok(x / 2); }}\n    Result.Err(String.from(\"odd\"))\n}}\n\ndepart {{\n    match half({call}) {{\n        Result.Ok(v) => say(v),\n        Result.Err(e) => say(e),\n    }}\n}}\n"),
+        );
+        // Library directories that cannot be used.
+        write(&dir.join("oldcore/core.toml"), "name = \"core\"\nversion = \"9.0.0\"\ncompiler = \"9\"\n");
+        std::fs::copy(core.join("prelude.carriage"), dir.join("oldcore/prelude.carriage")).unwrap();
+        write(&dir.join("named/core.toml"), "name = \"kernel\"\nversion = \"1.0.0\"\ncompiler = \"1\"\n");
+        write(
+            &dir.join("keyed/core.toml"),
+            "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \"1\"\ncolour = \"red\"\n",
+        );
+        write(&dir.join("unlisted/core.toml"), "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \" , \"\n");
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        write(&dir.join("oldrail/railway.toml"), "name = \"railway\"\nversion = \"0.1.0\"\ncompiler = \"0.9, 0.8\"\n");
+    };
+    let (a, b) = (base.join("rust"), base.join("train"));
+    let run = |railway: bool, args: &[&str], env: &[(&str, &str)]| -> (Run, Run) {
+        let mut out = Vec::new();
+        for (which, dir) in [(Which::Rust, &a), (Which::Train, &b)] {
+            let _ = std::fs::remove_dir_all(dir);
+            project(dir, railway);
+            let exe =
+                if which == Which::Rust { PathBuf::from(env!("CARGO_BIN_EXE_train")) } else { tool.train.clone() };
+            let mut command = Command::new(exe);
+            command
+                .current_dir(dir)
+                .args(args)
+                .env("TRAIN_RAILWAY", repo().join("railway"))
+                .env_remove("TRAIN_CORE")
+                .env("TRAIN_CLANG", &tool.clang)
+                .env("NO_COLOR", "1");
+            for (name, value) in env {
+                command.env(name, value);
+            }
+            let o = command.output().unwrap();
+            out.push(Run {
+                code: o.status.code().unwrap_or(-1),
+                out: String::from_utf8_lossy(&o.stdout).into_owned(),
+                err: String::from_utf8_lossy(&o.stderr).into_owned(),
+            });
+        }
+        let rb = out.pop().unwrap();
+        (out.pop().unwrap(), rb)
+    };
+    let json = ["--message-format", "json"];
+    let with = |args: &[&'static str]| -> Vec<&'static str> { args.iter().copied().chain(json).collect() };
+
+    // The program runs with the libraries found without any flag, with a
+    // core named by flag or variable, and with Railway disabled when it is
+    // not boarded.
+    let core_dir = core.to_string_lossy().into_owned();
+    for (railway, args, env) in [
+        (true, vec!["depart", "-q"], vec![]),
+        (true, vec!["depart", "-q", "--core", core_dir.as_str()], vec![]),
+        (true, vec!["depart", "-q"], vec![("TRAIN_CORE", core_dir.as_str())]),
+        (false, vec!["depart", "-q", "--no-railway"], vec![]),
+        // A bad Railway does not matter to a program that does not board it.
+        (false, vec!["depart", "-q", "--railway", "nowhere"], vec![]),
+        (false, vec!["depart", "-q"], vec![("TRAIN_RAILWAY", "nowhere")]),
+        // An empty variable is no variable.
+        (true, vec!["depart", "-q"], vec![("TRAIN_CORE", "")]),
+    ] {
+        let (ra, rb) = run(railway, &args, &env);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?} {env:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.out.replace("\r\n", "\n"), "1\n");
+        assert_eq!(rb.out.replace("\r\n", "\n"), "1\n");
+    }
+
+    // Every way a library can be unusable is T0089 with the same message
+    // and advice from both tools, and status 1.
+    for (railway, args, env, needle) in [
+        (true, with(&["inspect", "--no-railway"]), vec![], "cannot board `railway.math`: Railway is disabled"),
+        (
+            true,
+            with(&["inspect", "--core", "nowhere"]),
+            vec![],
+            "the core library directory `nowhere` (from `--core`) does not exist",
+        ),
+        (false, with(&["inspect"]), vec![("TRAIN_CORE", "nowhere")], "(from `TRAIN_CORE`) does not exist"),
+        (
+            false,
+            with(&["inspect", "--core", "oldcore"]),
+            vec![],
+            "core library 9.0.0 supports trainc 9, but this is trainc 1.0.0",
+        ),
+        (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
+        (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
+        (false, with(&["inspect", "--core", "unlisted"]), vec![], "`compiler` lists no versions"),
+        // The flag wins over the variable.
+        (false, with(&["inspect", "--core", "oldcore"]), vec![("TRAIN_CORE", core_dir.as_str())], "supports trainc 9"),
+        (
+            true,
+            with(&["inspect", "--railway", "nowhere"]),
+            vec![],
+            "the Railway directory `nowhere` (from `--railway`) does not exist",
+        ),
+        (true, with(&["inspect"]), vec![("TRAIN_RAILWAY", "nowhere")], "(from `TRAIN_RAILWAY`) does not exist"),
+        (
+            true,
+            with(&["inspect", "--railway", "oldrail"]),
+            vec![],
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 1.0.0",
+        ),
+        (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
+    ] {
+        let (ra, rb) = run(railway, &args, &env);
+        if args[0] == "test" {
+            // No tickets: nothing is compiled, so nothing is wrong.
+            assert_eq!((ra.code, rb.code), (0, 0), "{args:?}");
+            continue;
+        }
+        assert_eq!((ra.code, rb.code), (1, 1), "{args:?} {env:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        let (ja, jb) = (json_diagnostics(&ra, &a), json_diagnostics(&rb, &b));
+        assert_eq!(jb.len(), 1, "{args:?}: {}", rb.err);
+        assert_eq!(ja.len(), 1, "{args:?}: {}", ra.err);
+        for key in ["code", "message", "help", "file", "line", "column", "severity"] {
+            assert_eq!(ja[0][key], jb[0][key], "{args:?} {env:?}: `{key}`");
+        }
+        assert_eq!(jb[0]["code"], "T0089");
+        assert!(jb[0]["message"].as_str().unwrap().contains(needle), "{args:?}: {}", rb.err);
+    }
+    // A directory without a manifest: the same diagnostic, but the reason
+    // the file cannot be read is worded by the operating system in the Rust
+    // tool.
+    let (ra, rb) = run(false, &with(&["inspect", "--core", "empty"]), &[]);
+    assert_eq!((ra.code, rb.code), (1, 1));
+    for r in [&ra, &rb] {
+        assert!(r.err.contains("\"code\":\"T0089\""), "{}", r.err);
+        assert!(r.err.contains("cannot read the core library manifest `empty/core.toml`: "), "{}", r.err);
+        assert!(r.err.contains("A core library directory must contain `core.toml`."), "{}", r.err);
+    }
+    // In the human form the Train tool prints the message and the advice.
+    let (_, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
+    assert_eq!(rb.code, 1);
+    assert!(rb.err.contains("T0089") && rb.err.contains("(from `--core`) does not exist"), "{}", rb.err);
+    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert!(rb.err.contains("Departure cancelled.") && rb.err.contains("1 error, 0 warnings."), "{}", rb.err);
+    // Option errors.
+    for args in [&["inspect", "--core"][..], &["inspect", "--no-railway", "--railway"]] {
+        let (ra, rb) = run(false, args, &[]);
+        assert_eq!((ra.code, rb.code), (64, 64));
+        assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
+    }
     let _ = std::fs::remove_dir_all(base);
 }
