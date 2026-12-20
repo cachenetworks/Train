@@ -41,10 +41,13 @@ typedef struct Allocation {
 } Allocation;
 static TRAIN_TLS Allocation *head;
 static TRAIN_TLS U depth;
-// Sweeps are paced like a tracing collector: a sweep runs once the bytes
-// allocated since the last one reach the threshold, so its marking work is
-// paid for by that allocation. Skipping a sweep is always safe: unreachable
-// buffers stay listed and a later sweep frees them.
+// A sweep at a cleanup point inside a function is paced like a tracing
+// collector: it runs once the bytes allocated since the last one reach the
+// threshold, so marking a long-lived frame's data is paid for by that
+// allocation. Skipping it is safe: unreachable buffers stay listed and a
+// later sweep frees them. A sweep on function exit always runs; it only
+// looks at what the returning frame still holds, and without it a callee's
+// garbage would pile up in its caller.
 static TRAIN_TLS U allocated, threshold=1<<20;
 // The high bit of an op's width says the elements may hold pointers.
 #define TRAIN_SCAN (UINT64_C(1)<<62)
@@ -177,7 +180,7 @@ static void mark(Allocation **table, size_t mask, Allocation **pending,
 // survivors become the caller's.
 static void sweep(U marker, const unsigned char *roots, U count, int exit) {
     size_t n=0;
-    if (allocated>=threshold)
+    if (exit || allocated>=threshold)
         for (Allocation *node=head; node && node->depth>=marker; node=node->prev) ++n;
     if (n) {
         Allocation *small[16]={0};
@@ -213,8 +216,10 @@ static void sweep(U marker, const unsigned char *roots, U count, int exit) {
             }
             node=older;
         }
-        allocated=0;
-        threshold=kept>(1<<19) ? 2*kept : 1<<20;
+        if (!exit) {
+            allocated=0;
+            threshold=kept>(1<<19) ? 2*kept : 1<<20;
+        }
     }
     if (exit) {
         for (Allocation *node=head; node && node->depth>=marker; node=node->prev) node->depth=marker-1;
