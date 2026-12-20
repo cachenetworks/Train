@@ -35,12 +35,15 @@ assignment, `say`/`assert`) performs literal inference and move/borrow checking
 reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. `load.train` additionally loads a named entry
+output) against `trainc`. The backend keeps every integer in a 64-bit `I` and
+emits width-aware checked arithmetic, comparison and `as` casts per integer
+width (`i8`-`i64`, `u8`-`u64`), using the checker's per-expression types
+(`check.check_types`); `u64` is held as its bit pattern. `load.train` additionally loads a named entry
 file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
-shim), validated against `trainc` on multi-file projects; the new `check_paths.train`/`compile_paths.train` drivers check and
+shim), validated against `trainc` on multi-file projects; the `check_paths.train`/`compile_paths.train` drivers check and
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
 T0099. Generics, traits, closures, the full semantic pass over them, and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
+self-compilation remain open. Cross-carriage name resolution (`modules.carriage`) type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

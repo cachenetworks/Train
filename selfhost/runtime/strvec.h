@@ -109,7 +109,8 @@ static I str_push_value(I h, I kind, I x) {
     if (kind == 2) return str_push_char(h, x);
     if (kind == 1) return str_push_cstr(h, x ? "true" : "false");
     char digits[32];
-    snprintf(digits, sizeof digits, "%" PRId64, (int64_t)x);
+    if (kind == 111) snprintf(digits, sizeof digits, "%" PRIu64, (uint64_t)x);
+    else snprintf(digits, sizeof digits, "%" PRId64, (int64_t)x);
     return str_push_cstr(h, digits);
 }
 

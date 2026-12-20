@@ -5,8 +5,10 @@ carriage emit;
 board ast;
 board token;
 
-// A value's `kind` selects how `say` prints it (0 integer, 1 `bool`, 2 `char`,
-// 3 `String`, 4 `Vec`). `sidx` names its struct and `eidx` its enum
+// A value's `kind` selects how `say` prints it (0 `i64`, 1 `bool`, 2 `char`,
+// 3 `String`, 4 `Vec`, and 100 plus the checker's type code for every other
+// integer width: 104 `i8`, 105 `i16`, 106 `i32`, 108 `u8`, 109 `u16`, 110 `u32`,
+// 111 `u64`). Every integer is carried in a 64-bit `I`; `u64` as its bit pattern. `sidx` names its struct and `eidx` its enum
 // (`none_id()` when it is neither); at most one is set. `ecode` is the display
 // kind of a `Vec`'s element (`none_id()` for a non-`Vec`). The C type is `I`,
 // `StN` or `EnN` accordingly (a `String` and a `Vec` are both `I` handles).
@@ -37,6 +39,33 @@ struct Emitter {
     code: String,
     diags: Vec<token.Diag>,
     serial: u64,
+    types: Vec<u32>,
+}
+
+// The display kind for a checker type code (see `check.ty_code`), or `none_id()`
+// when the code names no scalar the emitter tracks.
+fn kind_of_code(c: u32) -> u32 {
+    if c == 7 { return 0; }
+    if c >= 1 && c <= 3 { return c; }
+    if c >= 4 && c <= 11 { return 100 + c; }
+    ast.none_id()
+}
+
+// The checker type code of an integer-like kind (`bool` is 1, `char` is 2).
+fn code_of_kind(kind: i64) -> i64 {
+    if kind >= 100 { return kind - 100; }
+    if kind == 1 || kind == 2 { return kind; }
+    7
+}
+
+// A C integer literal for `n` (negated when `neg`), keeping `u64` bit patterns.
+fn lit(n: u64, neg: bool) -> String {
+    if neg {
+        if n == 9223372036854775808 { return String.from("INT64_MIN"); }
+        return "(-INT64_C({n}))";
+    }
+    if n > 9223372036854775807 { return "(I)UINT64_C({n})"; }
+    "INT64_C({n})"
 }
 
 fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
@@ -216,14 +245,20 @@ impl Emitter {
         self.reject(span)
     }
 
-    // Report the display kind of a scalar type, rejecting the widths the backend
-    // keeps outside its `i64`/`bool`/`char`/struct/enum core.
+    // Report the display kind of a scalar, struct, enum or collection type.
     fn kind_of(&mut self, id: u32) -> i64 {
         let ty = self.tree.types[id as u64];
         if ty.name == String.from("bool") { return 1; }
         if ty.name == String.from("char") { return 2; }
         if ty.name == String.from("String") { return 3; }
         if ty.name == String.from("i64") { return 0; }
+        if ty.name == String.from("i8") { return 104; }
+        if ty.name == String.from("i16") { return 105; }
+        if ty.name == String.from("i32") { return 106; }
+        if ty.name == String.from("u8") { return 108; }
+        if ty.name == String.from("u16") { return 109; }
+        if ty.name == String.from("u32") { return 110; }
+        if ty.name == String.from("u64") { return 111; }
         if ty.name == String.from("Vec") { return 4; }
         if ty.name == String.from("Slice") { return 4; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
@@ -288,11 +323,13 @@ impl Emitter {
     }
 
     fn operation(&mut self, op: ast.BinOp, l: Value, r: Value) -> Value {
-        if op == ast.BinOp.Add { return self.temp("add({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Sub { return self.temp("sub({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Mul { return self.temp("mul({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Div { return self.temp("quotient({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Rem { return self.temp("remainder_train({l.code},{r.code})", 0); }
+        let w = code_of_kind(l.kind);
+        let k = l.kind;
+        if op == ast.BinOp.Add { return self.temp("wadd({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Sub { return self.temp("wsub({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Mul { return self.temp("wmul({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Div { return self.temp("wquotient({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Rem { return self.temp("wremainder({l.code},{r.code},{w})", k); }
         if l.kind == 3 {
             if op == ast.BinOp.Eq { return self.temp("str_equal({l.code},{r.code})", 1); }
             if op == ast.BinOp.Ne { return self.temp("!str_equal({l.code},{r.code})", 1); }
@@ -305,6 +342,12 @@ impl Emitter {
         if helper.len() > 0 {
             if op == ast.BinOp.Eq { return self.temp("{helper}({l.code},{r.code})", 1); }
             return self.temp("!{helper}({l.code},{r.code})", 1);
+        }
+        if l.kind == 111 {
+            if op == ast.BinOp.Lt { return self.temp("wless({l.code},{r.code},11)", 1); }
+            if op == ast.BinOp.Le { return self.temp("wless_eq({l.code},{r.code},11)", 1); }
+            if op == ast.BinOp.Gt { return self.temp("wless({r.code},{l.code},11)", 1); }
+            if op == ast.BinOp.Ge { return self.temp("wless_eq({r.code},{l.code},11)", 1); }
         }
         self.temp("{l.code} {ast.binop_sym(op)} {r.code}", 1)
     }
@@ -508,11 +551,18 @@ impl Emitter {
         let en = self.expr(f.end);
         self.serial += 1;
         let iv: String = "t{self.serial}";
-        let cmp = if f.inclusive { String.from("<=") } else { String.from("<") };
-        self.line("for (I {iv} = {s.code}; {iv} {cmp} {en.code}; {iv} += 1) {{");
+        let w = code_of_kind(s.kind);
+        if f.inclusive {
+            // Stop when the counter reaches the bound instead of stepping past
+            // it, so a range ending at the type's maximum terminates.
+            let go: String = "g{self.serial}";
+            self.line("for (I {iv} = {s.code}, {go} = wless_eq({s.code},{en.code},{w}); {go}; {go} = ({iv} != {en.code}), {iv} += {go}) {{");
+        } else {
+            self.line("for (I {iv} = {s.code}; wless({iv},{en.code},{w}); {iv} += 1) {{");
+        }
         let base = self.locals.len();
         if f.name.len() > 0 {
-            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
+            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
         }
         self.block(f.body);
         while self.locals.len() > base { self.locals.pop(); }
@@ -607,8 +657,7 @@ impl Emitter {
                 String.from("1")
             },
             ast.PatKind.Int(neg, val) => {
-                if neg { return "{sv.code} == sub(0,INT64_C({val}))"; }
-                "{sv.code} == INT64_C({val})"
+                "{sv.code} == {lit(val, neg)}"
             },
             ast.PatKind.Bool(b) => {
                 if b { "{sv.code} == 1" } else { "{sv.code} == 0" }
@@ -737,7 +786,7 @@ impl Emitter {
                         let target: String = "{dst.code}.f{k}";
                         let mut v = self.expr(rhs);
                         if compound {
-                            let cur = self.temp(target, 0);
+                            let cur = self.temp(target, self.estructs[dst.sidx as u64].fkinds[k as u64]);
                             v = self.operation(op, cur, v);
                         }
                         self.line("{target} = {v.code};");
@@ -763,10 +812,21 @@ impl Emitter {
         }
     }
 
+    // Evaluate an expression, then adopt the display kind the checker settled on
+    // for it (integer width, `bool`, `char` or `String`) so every value, whether
+    // a literal, call, field, index or arithmetic result, prints and computes
+    // at its declared width.
     fn expr(&mut self, id: u32) -> Value {
+        let mut v = self.expr_inner(id);
+        let k = kind_of_code(self.types[id as u64]);
+        if k != ast.none_id() && v.kind != 4 { v.kind = k as i64; }
+        v
+    }
+
+    fn expr_inner(&mut self, id: u32) -> Value {
         let e = self.tree.exprs[id as u64];
         match e.kind {
-            ast.EKind.Int(n) => self.temp("INT64_C({n})", 0),
+            ast.EKind.Int(n) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => self.temp("INT64_C({n})", 2),
             ast.EKind.Bool(b) => {
                 if b { self.temp(String.from("1"), 1) }
@@ -779,15 +839,13 @@ impl Emitter {
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
-                        ast.EKind.Int(n) => {
-                            if n == 9223372036854775808 { return self.temp(String.from("INT64_MIN"), 0); }
-                        }
+                        ast.EKind.Int(n) => { return self.temp(lit(n, true), 0); }
                         _ => {}
                     }
                 }
                 let v = self.expr(x);
                 if op == ast.UnOp.Not { self.temp("!{v.code}", 1) }
-                else { self.temp("sub(0,{v.code})", 0) }
+                else { self.temp("wsub(0,{v.code},{code_of_kind(v.kind)})", v.kind) }
             }
             ast.EKind.Binary(op, l, r) => self.binary(op, l, r),
             ast.EKind.Assign(t, v) => self.store(t, v, false, ast.BinOp.Add),
@@ -804,6 +862,11 @@ impl Emitter {
             }
             ast.EKind.Field(base, fname) => self.field(base, fname, e.span),
             ast.EKind.Index(base, idx) => self.index_emit(base, idx, e.span),
+            ast.EKind.Cast(x, ty) => {
+                let v = self.expr(x);
+                let to = self.kind_of(ty);
+                self.temp("wconvert({v.code},{code_of_kind(v.kind)},{code_of_kind(to)})", to)
+            }
             ast.EKind.If(c, y, n) => self.conditional(c, y, n),
             ast.EKind.While(c, b) => {
                 self.line(String.from("while (1) {{"));
@@ -1112,9 +1175,9 @@ impl Emitter {
     }
 }
 
-pub fn generate(tree: ast.Ast) -> Output {
+pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
     let mut emitter = Emitter {
-        tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0, types: types,
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }

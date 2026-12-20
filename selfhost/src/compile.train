@@ -20,14 +20,14 @@ depart {
     if lexed.diags.len() + out.diags.len() > 0 {
         unsafe("terminates the process after reporting invalid source") { loco_input_reject(); };
     }
-    let errors = check.check(out.ast);
-    for d in errors.slice(0, errors.len()) {
+    let checked = check.check_types(out.ast);
+    for d in checked.diags.slice(0, checked.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
-    if errors.len() > 0 {
+    if checked.diags.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };
     }
-    let generated = emit.generate(out.ast);
+    let generated = emit.generate(out.ast, checked.types);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

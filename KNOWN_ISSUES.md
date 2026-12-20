@@ -7,6 +7,11 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
+- The self-hosted C backend holds every integer in a 64-bit `I` (`u64` as its
+  bit pattern) and has no floating-point types, so `as` casts to or from `f32`
+  and `f64` are rejected by the checker (T0099). Checked width arithmetic uses
+  table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
+  intrinsics.
 - Self-hosted owned values are never freed before the process exits. Loops
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
