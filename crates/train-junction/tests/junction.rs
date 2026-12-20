@@ -28,6 +28,15 @@ impl Env {
     }
 }
 
+impl Drop for Env {
+    /// Each run copies the tools (hundreds of megabytes): never leave them behind.
+    fn drop(&mut self) {
+        if let Some(base) = self.home.parent() {
+            let _ = std::fs::remove_dir_all(base);
+        }
+    }
+}
+
 /// A build directory holding a copy of the workspace's `train` binary.
 fn fake_tools(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
@@ -80,7 +89,6 @@ fn install_switch_pin_and_run() {
     assert!(ok);
     let (ok, _, err) = env.run(&env.work, &["which"]);
     assert!(!ok && err.contains("no toolchain is active"), "{err}");
-    std::fs::remove_dir_all(env.home.parent().unwrap()).unwrap();
 }
 
 /// Railway and the core library are installed beside `bin/`, where trainc finds them.
