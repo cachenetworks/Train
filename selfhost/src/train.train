@@ -29,15 +29,15 @@ board registry;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, doc, speedtest, repl, clean, publish, login, version,
+// fmt, lint, repair, doc, speedtest, repl, debug, clean, publish, login, version,
 // help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
 // are the Inspector (lint.carriage); `doc` is Manual (manual.carriage). The core library and Railway are found
 // and checked as `trainself` finds them (libs.carriage).
 // The network registry (publish, login, fetching into the Depot) runs the
-// system `curl` (registry.carriage); `repl` is Platform. Left to the Rust
-// tool: debug (the Train-written compiler emits no debug information). See
+// system `curl` (registry.carriage); `repl` is Platform; `debug` is
+// Conductor, built with the compiler's debug information (`-g`). See
 // DECISIONS.md D-072.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
@@ -101,6 +101,10 @@ struct Opts {
     has_registry: bool,
     json: bool,
     positional: Vec<Vec<i64>>,
+    // `--debugger <command>`, and whether builds carry debug information.
+    debugger: Vec<i64>,
+    has_debugger: bool,
+    debug_info: bool,
 }
 
 struct OptsOut {
@@ -132,6 +136,9 @@ fn new_opts() -> Opts {
         has_registry: false,
         json: false,
         positional: Vec.new(),
+        debugger: Vec.new(),
+        has_debugger: false,
+        debug_info: false,
     }
 }
 
@@ -183,6 +190,8 @@ fn parse_opts(count: i32) -> OptsOut {
         else if is(a, String.from("--professional")) { o.professional = true; }
         else if is(a, String.from("--debugger")) {
             if !more { return opts_fail(String.from("--debugger needs a command")); }
+            o.debugger = argument(n);
+            o.has_debugger = true;
             n += 1;
         } else if is(a, String.from("--runs")) {
             if !more { return opts_fail(String.from("--runs needs a number")); }
@@ -429,6 +438,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         tool_error("cannot read `{shown}`: {why}");
     }
     let mut built = driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs);
+    if want_ir && o.debug_info { built = driver.compile_debug(request(p, entry), Vec.new(), p.libs); }
     show_diags(o, p, built, true);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -576,6 +586,9 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     command = sys.cat(command, clang);
     command.push(34);
     if o.release { command = sys.cat(command, sys.b(String.from(" -O2 -Wno-override-module"))); }
+    // Conductor's builds are unoptimised so every statement keeps its line
+    // and every local its slot.
+    else if o.debug_info { command = sys.cat(command, sys.b(String.from(" -O0 -g -Wno-override-module"))); }
     else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
     command = quoted(command, ir_path);
     command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
@@ -648,6 +661,148 @@ fn run_exe(exe: Vec<i64>) {
     let status = sys.run(command);
     if status < 0 {
         let shown = sys.t(exe);
+        tool_error("could not start `{shown}`");
+    }
+    let mut code = status;
+    if code > 255 { code = 255; }
+    sys.exit(code);
+}
+
+// ---- Conductor (`debug`) ----
+
+// The words of `s` split at ASCII whitespace.
+fn words(s: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let mut cur: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c == 32 || (c >= 9 && c <= 13) {
+            if cur.len() > 0 { out.push(cur); cur = Vec.new(); }
+        } else {
+            cur.push(c);
+        }
+        i += 1;
+    }
+    if cur.len() > 0 { out.push(cur); }
+    out
+}
+
+// `name` (with the executable suffix) in the first `PATH` directory that
+// has it, or empty.
+fn on_path(name: Vec<i64>) -> Vec<i64> {
+    let path = sys.env(sys.b(String.from("PATH")));
+    if !path.ok { return Vec.new(); }
+    let mut file = name;
+    if windows() { file = sys.cat(file, sys.b(String.from(".exe"))); }
+    let mut split: i64 = 58;
+    if windows() { split = 59; }
+    let mut dir: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i <= path.text.len() {
+        if i == path.text.len() || path.text[i] == split {
+            let mut full = file;
+            if dir.len() > 0 { full = sys.join_native(dir, file); }
+            if sys.is_file(full) { return full; }
+            dir = Vec.new();
+        } else {
+            dir.push(path.text[i]);
+        }
+        i += 1;
+    }
+    Vec.new()
+}
+
+// Whether `program` can be started: a path to a file, or a name on `PATH`.
+fn startable(program: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < program.len() {
+        if program[i] == 47 || program[i] == 92 { return sys.is_file(program); }
+        i += 1;
+    }
+    on_path(program).len() > 0
+}
+
+// Conductor: build with debug information and start a native debugger: the
+// first of lldb and gdb on `PATH` (cdb, windbgx, lldb, gdb, devenv on
+// Windows), or `--debugger <command>`.
+fn cmd_debug(o: Opts) {
+    let mut quiet = o;
+    quiet.release = false;
+    quiet.debug_info = true;
+    quiet.quiet = o.quiet || !o.verbose;
+    let exe = assemble(quiet);
+    let mut program: Vec<i64> = Vec.new();
+    let mut args: Vec<Vec<i64>> = Vec.new();
+    if o.has_debugger {
+        let parts = words(o.debugger);
+        if parts.len() == 0 { tool_error(String.from("--debugger is empty")); }
+        program = parts[0];
+        let mut k: u64 = 1;
+        while k < parts.len() {
+            args.push(parts[k]);
+            k += 1;
+        }
+    } else {
+        let mut names: Vec<Vec<i64>> = Vec.from([sys.b(String.from("lldb")), sys.b(String.from("gdb"))]);
+        let mut lead: Vec<Vec<i64>> = Vec.from([sys.b(String.from("--")), sys.b(String.from("--args"))]);
+        if windows() {
+            names = Vec.from([sys.b(String.from("cdb")), sys.b(String.from("windbgx")), sys.b(String.from("lldb")), sys.b(String.from("gdb")), sys.b(String.from("devenv"))]);
+            lead = Vec.from([sys.b(String.from("-o")), Vec.new(), sys.b(String.from("--")), sys.b(String.from("--args")), sys.b(String.from("/DebugExe"))]);
+        }
+        let mut k: u64 = 0;
+        while k < names.len() && program.len() == 0 {
+            let found = on_path(names[k]);
+            if found.len() > 0 {
+                program = found;
+                if lead[k].len() > 0 { args.push(lead[k]); }
+            }
+            k += 1;
+        }
+        if program.len() == 0 {
+            let shown = sys.t(exe);
+            let mut install = String.from("LLDB or GDB");
+            if windows() { install = String.from("the Windows debuggers (cdb/WinDbg), LLDB or GDB"); }
+            sys.err("Built {shown} with debug information, but no debugger was found on PATH.");
+            sys.err("Install {install} or pass --debugger <command>.");
+            sys.exit(2);
+        }
+    }
+    args.push(exe);
+    let mut k: u64 = 0;
+    while k < o.positional.len() {
+        args.push(o.positional[k]);
+        k += 1;
+    }
+    if !o.quiet {
+        let mut line = sys.cat(sys.b(String.from("Conductor: ")), program);
+        line.push(32);
+        k = 0;
+        while k < args.len() {
+            if k > 0 { line.push(32); }
+            line = sys.cat(line, args[k]);
+            k += 1;
+        }
+        sys.err_bytes(line);
+    }
+    if !startable(program) {
+        let shown = sys.t(program);
+        let why = sys.open_error(program);
+        tool_error("could not start `{shown}`: {why}");
+    }
+    let mut command: Vec<i64> = Vec.new();
+    if windows() { command.push(34); }
+    command = quoted(command, program);
+    k = 0;
+    while k < args.len() {
+        command = quoted(command, args[k]);
+        k += 1;
+    }
+    if windows() { command.push(34); }
+    sys.flush();
+    let status = sys.run(command);
+    if status < 0 {
+        let shown = sys.t(program);
         tool_error("could not start `{shown}`");
     }
     let mut code = status;
@@ -1908,6 +2063,7 @@ fn help() {
     say("    login <token>        Depot: store a registry token in ~/.train/credentials");
     say("    doc                  Manual: write HTML documentation to build/doc/");
     say("    speedtest            Speedometer: time compile stages and release runs");
+    say("    debug [ARGS...]      Conductor: build with debug info and start a debugger");
     say("    clean                Remove build output");
     say("    version              Print version information");
     say("    help                 Print this message");
@@ -1931,8 +2087,8 @@ fn help() {
     say("    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
     say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry");
     say("    --runs <n>                 Program runs for `speedtest` (default 10)");
+    say("    --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)");
     say("");
-    say("Not available in this tool (use the Rust `train`): debug.");
     say("Registry requests run the system `curl`.");
 }
 
@@ -1964,11 +2120,7 @@ depart {
     else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
     else if is(cmd, String.from("login")) { cmd_login(o); }
     else if is(cmd, String.from("repl")) { cmd_repl(o); }
-    else if is(cmd, String.from("debug")) {
-        // Conductor needs line tables mapping the program to its Train
-        // source, and the Train-written compiler emits no debug information.
-        tool_error(String.from("train debug: the Train-written compiler does not emit debug information yet, so Conductor is left to the Rust `train debug`"));
-    }
+    else if is(cmd, String.from("debug")) { cmd_debug(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {
         say("train {version()}");
         say("Locomotive compiler {version()}");

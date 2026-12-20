@@ -57,10 +57,15 @@ pub struct Loc {
     pub pdata: Vec<i64>,
     pub sat: Vec<u64>,
     pub sdata: Vec<i64>,
+    // `-g`: emit LLVM debug metadata (D-xxx). `codeview` selects CodeView
+    // (Windows) over DWARF, and `dir` is the compilation directory.
+    pub debug: bool,
+    pub codeview: bool,
+    pub dir: Vec<i64>,
 }
 
 pub fn new_loc() -> Loc {
-    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new() }
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, codeview: false, dir: Vec.new() }
 }
 
 impl Loc {
@@ -79,6 +84,32 @@ impl Loc {
         }
         self.sat.push(self.sdata.len());
     }
+}
+
+// A function's name as written in source: a module function's resolved name
+// `<module>__<name>` becomes `<module>.<name>`. (Identifiers are ASCII.)
+fn source_name(name: String) -> String {
+    let mut cut: u64 = 0;
+    let mut found = false;
+    let mut i: u64 = 0;
+    while i + 2 <= name.len() {
+        if name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i; found = true; }
+        i += 1;
+    }
+    if !found || cut + 2 >= name.len() { return name; }
+    let mut out = name.slice(0, cut);
+    out.push('.');
+    out.push_str(name.slice(cut + 2, name.len()));
+    out
+}
+
+// `bytes` as the body of an LLVM metadata string.
+fn mstr(bytes: Vec<i64>) -> String {
+    let mut out = String.new();
+    for c in bytes.slice(0, bytes.len()) {
+        if c >= 32 && c < 127 && c != 34 && c != 92 { out.push(c as u8 as char); } else { out.push_str(hexd(c)); }
+    }
+    out
 }
 
 fn hexd(c: i64) -> String {
@@ -169,6 +200,19 @@ struct Emitter {
     want: u32,
     tail_want: u32,
     ret_want: u32,
+    // Debug metadata (`loc.debug`): the `, !dbg !N` suffix for instructions
+    // (empty outside a described function), the current subprogram, the
+    // metadata nodes so far, the next node number, each module's DIFile and
+    // each scalar type code's DIBasicType (0 until made), and the line starts
+    // of every module (`dlines[dlat[m]..dlat[m + 1]]`).
+    dloc: String,
+    dsp: u64,
+    dmeta: String,
+    dnext: u64,
+    dfiles: Vec<u64>,
+    dtys: Vec<u64>,
+    dlines: Vec<u64>,
+    dlat: Vec<u64>,
 }
 
 // The display kind for a checker type code (see `check.ty_code`), or `none_id()`
@@ -866,7 +910,191 @@ impl Emitter {
 
     fn line(&mut self, text: String) {
         self.code.push_str(text);
+        // Instructions are indented by two spaces; labels and definitions are not.
+        if self.dloc.len() > 0 && text.len() > 3 && text.slice(0, 2) == String.from("  ") && text.slice(2, 3) != String.from(" ") {
+            let at = self.dloc;
+            self.code.push_str(at);
+        }
         self.code.push('\n');
+    }
+
+    // ---- debug metadata (`-g`) ----
+
+    fn dnode(&mut self, text: String) -> u64 {
+        let n = self.dnext;
+        self.dnext += 1;
+        let line: String = "!{n} = {text}\n";
+        self.dmeta.push_str(line);
+        n
+    }
+
+    // The module holding expression `cid`.
+    fn dmodule(&self, cid: u32) -> u64 {
+        let mut m: u64 = 0;
+        while m + 1 < self.loc.firsts.len() && self.loc.firsts[m + 1] <= cid as u64 { m += 1; }
+        m
+    }
+
+    // The 1-based line and column of byte `at` in module `m`.
+    fn dline(&self, m: u64, at: u64) -> u64 {
+        let mut lo = self.dlat[m];
+        let mut hi = self.dlat[m + 1];
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if self.dlines[mid] <= at { lo = mid; } else { hi = mid; }
+        }
+        lo - self.dlat[m] + 1
+    }
+
+    fn dcol(&self, m: u64, at: u64) -> u64 {
+        let l = self.dline(m, at);
+        at - self.dlines[self.dlat[m] + l - 1] + 1
+    }
+
+    fn dfile(&mut self, m: u64) -> u64 {
+        if self.dfiles[m] != 0 { return self.dfiles[m]; }
+        let mut path: Vec<i64> = Vec.new();
+        let mut i = self.loc.pat[m];
+        while i < self.loc.pat[m + 1] {
+            path.push(self.loc.pdata[i]);
+            i += 1;
+        }
+        let name = mstr(path);
+        let dir = mstr(self.loc.dir);
+        let f = self.dnode("!DIFile(filename: \"{name}\", directory: \"{dir}\")");
+        self.dfiles[m] = f;
+        f
+    }
+
+    // Enter a described function named `name` (`linkage` in the IR) whose
+    // declaration starts at byte `at` of the module holding expression `cid`;
+    // returns its DISubprogram, which the caller attaches to the `define`.
+    fn dbegin(&mut self, name: String, linkage: String, cid: u32, at: u64) -> u64 {
+        let m = self.dmodule(cid);
+        let f = self.dfile(m);
+        let l = self.dline(m, at);
+        let shown = source_name(name);
+        let sp = self.dnode("distinct !DISubprogram(name: \"{shown}\", linkageName: \"{linkage}\", scope: !{f}, file: !{f}, line: {l}, type: !1, scopeLine: {l}, spFlags: DISPFlagDefinition, unit: !0)");
+        self.dsp = sp;
+        self.dset(cid, at);
+        sp
+    }
+
+    // Instructions from here on belong to byte `at` of expression `cid`'s module.
+    fn dset(&mut self, cid: u32, at: u64) {
+        if self.dsp == 0 { return; }
+        let m = self.dmodule(cid);
+        let l = self.dline(m, at);
+        let c = self.dcol(m, at);
+        let loc = self.dnode("!DILocation(line: {l}, column: {c}, scope: !{self.dsp})");
+        self.dloc = ", !dbg !{loc}";
+    }
+
+    // The DIBasicType of a primitive scalar value, or 0 for anything else.
+    fn dtype(&mut self, v: Value) -> u64 {
+        let mut code: i64 = 0 - 1;
+        if v.kind == 0 && v.sidx == ast.none_id() && v.eidx == ast.none_id() && v.ecode == ast.none_id() { code = 7; }
+        if v.kind == 1 || v.kind == 2 { code = v.kind; }
+        if v.kind >= 104 && v.kind <= 113 { code = v.kind - 100; }
+        if code < 0 { return 0; }
+        let k = code as u64;
+        if self.dtys[k] != 0 { return self.dtys[k]; }
+        let mut name = String.from("i64");
+        let mut size: u64 = 64;
+        if code == 1 { name = String.from("bool"); size = 8; }
+        if code == 2 { name = String.from("char"); size = 32; }
+        if code == 4 { name = String.from("i8"); size = 8; }
+        if code == 5 { name = String.from("i16"); size = 16; }
+        if code == 6 { name = String.from("i32"); size = 32; }
+        if code == 8 { name = String.from("u8"); size = 8; }
+        if code == 9 { name = String.from("u16"); size = 16; }
+        if code == 10 { name = String.from("u32"); size = 32; }
+        if code == 11 { name = String.from("u64"); }
+        if code == 12 { name = String.from("f32"); size = 32; }
+        if code == 13 { name = String.from("f64"); }
+        let mut enc = String.from("DW_ATE_signed");
+        if code == 1 { enc = String.from("DW_ATE_boolean"); }
+        if code == 2 { enc = String.from("DW_ATE_UTF"); }
+        if code >= 8 && code <= 11 { enc = String.from("DW_ATE_unsigned"); }
+        if code >= 12 { enc = String.from("DW_ATE_float"); }
+        let t = self.dnode("!DIBasicType(name: \"{name}\", size: {size}, encoding: {enc})");
+        self.dtys[k] = t;
+        t
+    }
+
+    // Describe local `name` (parameter number `arg`, or 0) held in the
+    // entry-block slot `v.code`, declared at byte `at` of `cid`'s module.
+    fn dvar(&mut self, name: String, v: Value, arg: u64, cid: u32, at: u64) {
+        if self.dsp == 0 || v.code.len() < 3 || v.code.slice(0, 2) != String.from("%t") { return; }
+        let t = self.dtype(v);
+        if t == 0 { return; }
+        let m = self.dmodule(cid);
+        let f = self.dfile(m);
+        let l = self.dline(m, at);
+        let c = self.dcol(m, at);
+        let mut argp = String.new();
+        if arg > 0 { argp = ", arg: {arg}"; }
+        // Identifiers hold no quote or backslash.
+        let var = self.dnode("!DILocalVariable(name: \"{name}\"{argp}, scope: !{self.dsp}, file: !{f}, line: {l}, type: !{t})");
+        let loc = self.dnode("!DILocation(line: {l}, column: {c}, scope: !{self.dsp})");
+        let decl: String = "  call void @llvm.dbg.declare(metadata ptr {v.code}, metadata !{var}, metadata !DIExpression()), !dbg !{loc}\n";
+        self.entry.push_str(decl);
+    }
+
+    // An expression of statement `sid` (for its module), or `none_id()`.
+    fn dstmt_expr(&self, sid: u32) -> u32 {
+        match self.tree.stmts[sid as u64].kind {
+            ast.SKind.ExprStmt(e) => e,
+            ast.SKind.Let(i) => self.tree.lets[i as u64].init,
+        }
+    }
+
+    // An expression inside block `id` (for its module), or `none_id()`.
+    fn dblock_expr(&self, id: u32) -> u32 {
+        let b = self.tree.blocks[id as u64];
+        if b.stmts.len() > 0 { return self.dstmt_expr(b.stmts[0]); }
+        if b.has_tail { return b.tail; }
+        ast.none_id()
+    }
+
+    // Line starts of every module, computed once.
+    fn dprepare(&mut self) {
+        let mut m: u64 = 0;
+        self.dlat.push(0);
+        while m + 1 < self.loc.sat.len() {
+            self.dlines.push(0);
+            let base = self.loc.sat[m];
+            let mut k = base;
+            while k < self.loc.sat[m + 1] {
+                if self.loc.sdata[k] == 10 { self.dlines.push(k - base + 1); }
+                k += 1;
+            }
+            self.dlat.push(self.dlines.len());
+            self.dfiles.push(0);
+            m += 1;
+        }
+        let mut k: u64 = 0;
+        while k < 14 {
+            self.dtys.push(0);
+            k += 1;
+        }
+    }
+
+    // The module-level debug declarations and metadata.
+    fn dfinish(&mut self) {
+        let mut cu_file: u64 = 0;
+        if self.dfiles.len() > 0 { cu_file = self.dfile(0); }
+        else { cu_file = self.dnode(String.from("!DIFile(filename: \"<unknown>\", directory: \".\")")); }
+        self.line(String.from("declare void @llvm.dbg.declare(metadata, metadata, metadata)"));
+        self.line(String.from("!llvm.dbg.cu = !{{!0}}"));
+        self.line(String.from("!llvm.module.flags = !{{!2, !3}}"));
+        self.line("!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !{cu_file}, producer: \"trainself\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)");
+        self.line(String.from("!1 = !DISubroutineType(types: !{{}})"));
+        if self.loc.codeview { self.line(String.from("!2 = !{{i32 2, !\"CodeView\", i32 1}}")); }
+        else { self.line(String.from("!2 = !{{i32 7, !\"Dwarf Version\", i32 4}}")); }
+        self.line(String.from("!3 = !{{i32 2, !\"Debug Info Version\", i32 3}}"));
+        let meta = self.dmeta;
+        self.code.push_str(meta);
     }
 
     fn ctype(&self, sidx: u32, eidx: u32) -> String {
@@ -3504,6 +3732,16 @@ impl Emitter {
         for sid in b.stmts.slice(0, b.stmts.len()) {
             let stmt = self.tree.stmts[sid as u64];
             let smark = self.pending.len();
+            if self.dsp != 0 {
+                // An expression statement's span may begin before its expression.
+                let dcid = self.dstmt_expr(sid);
+                let mut dat = stmt.span.start;
+                match stmt.kind {
+                    ast.SKind.ExprStmt(e) => { dat = self.tree.exprs[e as u64].span.start; }
+                    _ => {}
+                }
+                self.dset(dcid, dat);
+            }
             match stmt.kind {
                 ast.SKind.ExprStmt(e) => { self.expr(e); }
                 ast.SKind.Let(i) => {
@@ -3556,6 +3794,7 @@ impl Emitter {
                         v.ecode = self.type_ecode(l.ty);
                     }
                     self.locals.push(Local { name: l.name, value: v, owned: owned });
+                    if self.dsp != 0 && owned { self.dvar(l.name, v, 0, l.init, stmt.span.start); }
                 }
             }
             self.flush_to(smark);
@@ -3563,6 +3802,7 @@ impl Emitter {
         let mut result = zero();
         if b.has_tail {
             let tmark = self.pending.len();
+            if self.dsp != 0 { self.dset(b.tail, self.tree.exprs[b.tail as u64].span.start); }
             self.want = tw;
             let ov = self.expr(b.tail);
             result = self.own(ov);
@@ -3597,6 +3837,16 @@ impl Emitter {
         self.loop_brk = Vec.new();
         self.code = String.new();
         self.entry = String.new();
+        let saved_dsp = self.dsp;
+        let saved_dloc = self.dloc;
+        self.dsp = 0;
+        self.dloc = String.new();
+        let mut dbg_attach = String.new();
+        let dcid = self.dblock_expr(f.body);
+        if self.loc.debug && !prototype && dcid != ast.none_id() {
+            let sp = self.dbegin(f.name, cname, dcid, f.span.start);
+            dbg_attach = " !dbg !{sp}";
+        }
         let mut params = String.new();
         let sct = self.ctype(selfv.sidx, selfv.eidx);
         if f.receiver == 1 || f.receiver == 2 {
@@ -3617,6 +3867,10 @@ impl Emitter {
             let sl = self.slot(pct);
             self.line("  store {pct} %a{id}, ptr {sl}");
             self.locals.push(Local { name: p.name, value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
+            if self.dsp != 0 {
+                let argn = self.locals.len();
+                self.dvar(p.name, Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, argn, dcid, p.span.start);
+            }
             if params.len() > 0 { params.push(','); }
             let decl: String = "{pct} %a{id}";
             params.push_str(decl);
@@ -3656,8 +3910,10 @@ impl Emitter {
         self.cur_ret = saved_cur_ret;
         self.hint_ids = saved_hint_ids;
         self.hint_vals = saved_hint_vals;
+        self.dsp = saved_dsp;
+        self.dloc = saved_dloc;
         if !prototype {
-            self.line("define {ret} @{cname}({params}) {{");
+            self.line("define {ret} @{cname}({params}){dbg_attach} {{");
             self.line(String.from("entry:"));
             self.code.push_str(entry);
             self.code.push_str(body);
@@ -4421,6 +4677,15 @@ impl Emitter {
         self.locals = Vec.new();
         self.ret_want = ast.none_id();
         if w != ast.none_id() && self.efns[w as u64].rkind == 5 { self.ret_want = self.efns[w as u64].recode; }
+        let saved_dsp = self.dsp;
+        let saved_dloc = self.dloc;
+        self.dsp = 0;
+        self.dloc = String.new();
+        let mut dbg_attach = String.new();
+        if self.loc.debug {
+            let sp = self.dbegin(String.from("{{closure}}"), "clo{cn}", body, span.start);
+            dbg_attach = " !dbg !{sp}";
+        }
         // Prologue: captured words come out of the environment block.
         self.line(String.from("  %envp = inttoptr i64 %env to ptr"));
         let mut j: u64 = 0;
@@ -4448,6 +4713,7 @@ impl Emitter {
             let sl = self.slot(pct);
             self.line("  store {pct} %q{cn}_{i}, ptr {sl}");
             self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
+            if self.dsp != 0 { self.dvar(names[i], Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, i + 1, body, span.start); }
             i += 1;
         }
         self.want = self.ret_want;
@@ -4475,6 +4741,8 @@ impl Emitter {
         self.cur_ret = saved_cur_ret;
         self.has_ret_hint = saved_has_ret;
         self.ret_hint = saved_ret_hint;
+        self.dsp = saved_dsp;
+        self.dloc = saved_dloc;
         let mut head: String = "define {rct} @clo{cn}(i64 %env";
         i = 0;
         while i < names.len() {
@@ -4483,7 +4751,9 @@ impl Emitter {
             head.push_str(part);
             i += 1;
         }
-        head.push_str(String.from(") {{\nentry:\n"));
+        head.push_str(")");
+        head.push_str(dbg_attach);
+        head.push_str(String.from(" {{\nentry:\n"));
         self.lifted.push_str(head);
         self.lifted.push_str(body_entry);
         self.lifted.push_str(body_code);
@@ -4576,6 +4846,7 @@ impl Emitter {
     }
 
     fn run(&mut self) {
+        if self.loc.debug { self.dprepare(); }
         self.build_types();
         self.compute_owned();
         self.collect_methods();
@@ -4609,6 +4880,21 @@ impl Emitter {
         self.hint_ids = Vec.new();
         self.hint_vals = Vec.new();
         self.has_ret_hint = false;
+        let mut main_attach = String.new();
+        if self.loc.debug && !self.lib {
+            for item in self.tree.items.slice(0, self.tree.items.len()) {
+                match item.kind {
+                    ast.IKind.DepartItem(id) => {
+                        let dcid = self.dblock_expr(id);
+                        if main_attach.len() == 0 && dcid != ast.none_id() {
+                            let sp = self.dbegin(String.from("main"), String.from("main"), dcid, item.span.start);
+                            main_attach = " !dbg !{sp}";
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
         self.line(String.from("  call void @rt_runtime_init()"));
         self.cur_ret = String.from("i32");
@@ -4619,6 +4905,8 @@ impl Emitter {
             }
         }
         self.line(String.from("  ret i32 0"));
+        self.dsp = 0;
+        self.dloc = String.new();
         let mbody = self.code;
         let mentry = self.entry;
         self.meth_bodies();
@@ -4635,7 +4923,7 @@ impl Emitter {
         self.code.push_str(gdefs);
         if !self.lib { self.emit_thunks(); }
         if !self.lib {
-            self.line(String.from("define i32 @main() {{"));
+            self.line("define i32 @main(){main_attach} {{");
             self.line(String.from("entry:"));
             self.code.push_str(mentry);
             self.code.push_str(mbody);
@@ -4655,6 +4943,7 @@ impl Emitter {
         self.line("@train_zero = private constant [{maxw} x i64] zeroinitializer");
         let globals = self.globals;
         self.code.push_str(globals);
+        if self.loc.debug { self.dfinish(); }
     }
 }
 
@@ -4672,6 +4961,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
+        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }
@@ -4689,6 +4979,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
+        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }

@@ -13,7 +13,7 @@ board report;
 
 // The Train compiler's command line, written in Train:
 //
-//     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--core DIR]
+//     trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR]
 //                          [--no-railway] [--rt DIR] [--package NAME=DIR]...
 //                          [--clang PATH] [--link ARG]...
 //     trainself --lib rt.carriage -o rt.ll
@@ -23,7 +23,9 @@ board report;
 // emits LLVM IR and runs clang to produce a native executable, linked with
 // the runtime in the `rt` directory (rt.ll, arith.ll, mem.ll, exit.ll and a
 // platform file). `--emit-ir` stops after writing the IR. `--link` passes one
-// more input or option to clang. `--check` reports diagnostics and writes
+// more input or option to clang. `-g` adds debug information (LLVM debug
+// metadata: line tables, functions and primitive scalar locals) and passes
+// `-g` to clang. `--check` reports diagnostics and writes
 // nothing (exit status 1 if there are any). `--lib` compiles one carriage as a runtime
 // library: IR only, every function named `rt_<name>`, no `main`; it is how
 // `rt.ll` is produced from `selfhost/rt/rt.carriage`.
@@ -47,6 +49,7 @@ unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 unsafe extern "C" fn loco_env_byte(which: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_cwd_byte(index: i32) -> i32;
 unsafe extern "C" fn loco_text_clear();
 unsafe extern "C" fn loco_text_push(byte: i32);
 unsafe extern "C" fn loco_out_begin() -> i32;
@@ -118,6 +121,20 @@ fn argument(n: i32) -> Vec<i64> {
         out.push(byte as i64);
         i += 1;
     }
+    out
+}
+
+// The working directory, or "." when it cannot be read.
+fn working_dir() -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of the working directory") { loco_cwd_byte(i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    if out.len() == 0 { out.push(46); }
     out
 }
 
@@ -356,7 +373,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -376,6 +393,7 @@ depart {
     let mut lib = false;
     let mut check_only = false;
     let mut no_railway = false;
+    let mut debug = false;
     let mut bad = false;
     let mut n: i32 = 1;
     while n < count {
@@ -391,6 +409,8 @@ depart {
             emit_ir = true;
         } else if is(a, String.from("--no-railway")) {
             no_railway = true;
+        } else if is(a, String.from("-g")) {
+            debug = true;
         } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
@@ -558,6 +578,11 @@ depart {
         loc.add(out.marks[m * 8], out.paths.get(m), out.srcs.get(m));
         m += 1;
     }
+    if debug {
+        loc.debug = true;
+        loc.codeview = windows();
+        loc.dir = working_dir();
+    }
     let generated = llvm.generate_at(program, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
@@ -587,6 +612,8 @@ depart {
     command = join(command, clang);
     command.push(34);
     command = join(command, k_flags());
+    // " -g"
+    if debug { command = join(command, Vec.from([32, 45, 103])); }
     command = quoted(command, ir_path);
     command = quoted(command, join(rt, k_rt_ll()));
     command = quoted(command, join(rt, k_arith()));
