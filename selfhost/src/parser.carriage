@@ -752,7 +752,7 @@ impl Parser {
         self.bump();
         if !empty {
             loop {
-                if self.at(46) || self.peek_tag() == 0 {
+                if self.at(46) {
                     break;
                 }
                 let pstart = self.cur_span();
@@ -2242,7 +2242,7 @@ impl Parser {
                 type_at = last_at;
                 self.bump();
                 last_at = self.cur_span();
-                let seg = self.expect_ident(String.from("in a pattern path"));
+                let seg = self.expect_ident(String.from("in the pattern path"));
                 path.push(seg);
             }
             if self.at(10) {

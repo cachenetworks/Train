@@ -1,0 +1,2 @@
+// error: T0030 T0028 T0028
+depart { let mut i = "0"; if i == 1 { say(1); } else { say(2); } = say(i < 2); }

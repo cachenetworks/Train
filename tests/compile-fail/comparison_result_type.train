@@ -1,0 +1,2 @@
+// error: T0028 T0021
+depart { let fs: Vec<fn(i64) -> i64> = Vec.from([|x| x, |x| x > "1"]); }

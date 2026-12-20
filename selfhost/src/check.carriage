@@ -1449,7 +1449,11 @@ impl Checker {
             if comparison && lt != Ty.Error && lt != Ty.Never { numeric_hint = lt; }
             rt = self.expr(right, numeric_hint);
         }
-        if lt == Ty.Error || rt == Ty.Error { return Ty.Error; }
+        // A comparison is a `bool` even when its operands are wrong (trainc).
+        if lt == Ty.Error || rt == Ty.Error {
+            if comparison { return Ty.Bool; }
+            return Ty.Error;
+        }
         let mut operand = lt;
         if lt == Ty.Never { operand = rt; }
         if operand == Ty.Never { return Ty.Never; }
@@ -1470,6 +1474,7 @@ impl Checker {
                     _ => {},
                 }
             }
+            if comparison { return Ty.Bool; }
             return Ty.Error;
         }
         if comparison { return Ty.Bool; }
@@ -1588,8 +1593,13 @@ impl Checker {
                 }
             },
             _ => {
-                self.diag(String.from("T0030"), String.from("cannot assign to this expression"), self.place_span);
-                self.label(String.from("only variables, their fields and array elements can be assigned"));
+                // trainc checks the target as an expression first.
+                let saved = self.place_span;
+                let tt = self.expr(id, Ty.Infer);
+                if tt != Ty.Error {
+                    self.diag(String.from("T0030"), String.from("cannot assign to this expression"), saved);
+                    self.label(String.from("only variables, their fields and array elements can be assigned"));
+                }
                 Ty.Error
             },
         }
@@ -1719,8 +1729,13 @@ impl Checker {
                 }
             },
             _ => {
-                self.diag(String.from("T0030"), String.from("cannot assign to this expression"), self.place_span);
-                self.label(String.from("only variables, their fields and array elements can be assigned"));
+                // trainc checks the target as an expression first.
+                let saved = self.place_span;
+                let tt = self.expr(target, Ty.Infer);
+                if tt != Ty.Error {
+                    self.diag(String.from("T0030"), String.from("cannot assign to this expression"), saved);
+                    self.label(String.from("only variables, their fields and array elements can be assigned"));
+                }
             },
         }
         self.check_expr(value, ty);
@@ -2673,21 +2688,47 @@ impl Checker {
 
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         if mname == String.from("new") {
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`Vec.new` takes no arguments"), span); }
+            if margs.len() != 0 {
+                self.diag(String.from("T0023"), "`Vec.new` takes 0 argument(s) but {margs.len()} were supplied", span);
+                self.label(String.from("wrong number of arguments"));
+                for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Infer); }
+            }
             match hint {
                 Ty.Vec(_) => { return hint; },
-                _ => { return self.unsupported(String.from("`Vec.new` without a known element type"), span); },
+                _ => {
+                    self.diag(String.from("T0070"), String.from("cannot infer the element type of `Vec.new()`"), span);
+                    self.help(String.from("Annotate the variable, for example `let v: Vec<i32> = Vec.new();`."));
+                    return Ty.Error;
+                },
             }
         }
         if mname == String.from("from") {
-            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`Vec.from` takes one argument"), span); return Ty.Error; }
+            if margs.len() != 1 {
+                self.diag(String.from("T0023"), "`Vec.from` takes 1 argument(s) but {margs.len()} were supplied", span);
+                self.label(String.from("wrong number of arguments"));
+                for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Error); }
+                return Ty.Error;
+            }
             let arg = self.tree.exprs[margs[0] as u64];
             match arg.kind {
                 ast.EKind.ArrayLit(elems) => { return self.vec_from_array(elems, hint, span); },
-                _ => { return self.unsupported(String.from("`Vec.from` of a non-array"), span); },
+                _ => {
+                    let at = self.expr(margs[0], Ty.Infer);
+                    match at {
+                        Ty.Array(_) => { return self.unsupported(String.from("`Vec.from` of a non-array"), span); },
+                        _ => {},
+                    }
+                    if at != Ty.Error {
+                        self.diag(String.from("T0021"), "`Vec.from` takes an array, found `{self.tname(at)}`", self.tree.wide[margs[0] as u64]);
+                    }
+                    return Ty.Error;
+                },
             }
         }
-        self.unsupported("`Vec.{mname}`", span)
+        for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Infer); }
+        self.diag(String.from("T0039"), "`Vec` has no function `{mname}`", self.tree.named[self.at as u64]);
+        self.label(String.from("not found"));
+        Ty.Error
     }
 
     fn vec_from_array(&mut self, elems: Vec<u32>, hint: Ty, span: token.Span) -> Ty {
@@ -2868,17 +2909,28 @@ impl Checker {
 
     fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
         if mname == String.from("new") {
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`String.new` takes no arguments"), span); }
+            if margs.len() != 0 {
+                self.diag(String.from("T0023"), "`String.new` takes 0 argument(s) but {margs.len()} were supplied", span);
+                self.label(String.from("wrong number of arguments"));
+                for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Infer); }
+            }
             return Ty.Str;
         }
         if mname == String.from("from") {
-            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`String.from` takes one argument"), span); }
-            if margs.len() > 0 { self.check_expr(margs[0], Ty.Text); }
+            if margs.len() != 1 {
+                self.diag(String.from("T0023"), "`String.from` takes 1 argument(s) but {margs.len()} were supplied", span);
+                self.label(String.from("wrong number of arguments"));
+            }
+            let mut k: u64 = 0;
+            while k < margs.len() {
+                if k == 0 { self.check_expr(margs[k], Ty.Text); } else { self.expr(margs[k], Ty.Infer); }
+                k += 1;
+            }
             return Ty.Str;
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.diag(String.from("T0039"), "`String` has no method `{mname}`", self.tree.named[self.at as u64]);
+        self.diag(String.from("T0039"), "`String` has no function `{mname}`", self.tree.named[self.at as u64]);
         self.label(String.from("not found"));
         Ty.Error
     }
@@ -2960,19 +3012,29 @@ impl Checker {
 
     fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let vidx = self.variant_index(eidx, vname);
+        let shown = self.tname(Ty.Enum(eidx));
         if vidx == ast.none_id() {
-            self.diag(String.from("T0039"), "enum `{ename}` has no variant `{vname}`", span);
+            // Neither a variant nor an associated function (trainc's wording).
             let mut i: u64 = 0;
             while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+            self.diag(String.from("T0039"), "`{shown}` has no function `{vname}`", self.tree.named[self.at as u64]);
+            self.label(String.from("not found"));
             return Ty.Error;
         }
         let info = self.enums[eidx as u64];
         let payload = info.variants[vidx as u64].payload;
-        if margs.len() != payload.len() {
-            self.diag(String.from("T0023"), "variant `{vname}` takes {payload.len()} argument(s) but {margs.len()} were supplied", span);
-        }
         let params = info.generics;
         let generic = params.len() > 0 && payload.len() > 0;
+        if payload.len() == 0 {
+            self.diag(String.from("T0023"), "variant `{shown}.{vname}` has no fields", span);
+            self.help("Write `{shown}.{vname}` without parentheses.");
+            for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Infer); }
+            return Ty.Enum(eidx);
+        }
+        if margs.len() != payload.len() {
+            self.diag(String.from("T0023"), "variant `{shown}.{vname}` takes {payload.len()} argument(s) but {margs.len()} were supplied", span);
+            if !generic { self.label(String.from("wrong number of arguments")); }
+        }
         let mut map = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
         let mut i: u64 = 0;
         while i < margs.len() {
@@ -3598,6 +3660,13 @@ impl Checker {
             }
         }
         let count = parameters.len();
+        if (say || assert_call) && args.len() != 1 {
+            // trainc's built-ins: their own wording, and the arguments are
+            // checked without an expected type.
+            self.diag(String.from("T0023"), "`{id}` takes 1 argument but {args.len()} were supplied", span);
+            for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
+            return Ty.Unit;
+        }
         if args.len() != count {
             self.diag(String.from("T0023"), "`{plain_name(id)}` takes {count} argument(s) but {args.len()} were supplied", span);
             self.label(String.from("wrong number of arguments"));
@@ -3737,8 +3806,14 @@ impl Checker {
         self.leave_generics();
     }
 
+    // A primitive type's name is taken too (trainc's `Ty::from_name`).
     fn type_name_taken(&self, name: String) -> bool {
-        self.struct_index(name) != ast.none_id() || self.enum_index(name) != ast.none_id()
+        let p = plain_name(name);
+        let primitive = p == String.from("i8") || p == String.from("i16") || p == String.from("i32") || p == String.from("i64")
+            || p == String.from("u8") || p == String.from("u16") || p == String.from("u32") || p == String.from("u64")
+            || p == String.from("f32") || p == String.from("f64") || p == String.from("bool") || p == String.from("char")
+            || p == String.from("str");
+        primitive || self.struct_index(name) != ast.none_id() || self.enum_index(name) != ast.none_id()
     }
 
     fn register_enum_name(&mut self, id: u32) {
@@ -4962,8 +5037,28 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, 
         uses_tasks: false,
     };
     checker.run();
+    // trainc finds moved values (T0080) on the lowered program, which it builds
+    // only when type checking found nothing else.
+    let mut others = false;
+    for d in checker.diags.slice(0, checker.diags.len()) {
+        if d.code != String.from("T0080") { others = true; }
+    }
+    if others {
+        let mut kept: Vec<token.Diag> = Vec.new();
+        let mut kept_mods: Vec<u64> = Vec.new();
+        let mut k: u64 = 0;
+        while k < checker.diags.len() {
+            if checker.diags[k].code != String.from("T0080") {
+                kept.push(checker.diags[k]);
+                kept_mods.push(checker.diag_mods[k]);
+            }
+            k += 1;
+        }
+        checker.diags = kept;
+        checker.diag_mods = kept_mods;
+    }
     // Like trainc, task handles are analysed only in a program that type checks.
-    if checker.uses_tasks && checker.diags.len() == 0 {
+    if checker.uses_tasks && !others {
         let flow = task_flow(checker.tree, checker.types, checker.fn_mod);
         let mut k: u64 = 0;
         while k < flow.diags.len() {
