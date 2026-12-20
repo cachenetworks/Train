@@ -46,7 +46,7 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (no `railway.*` modules or Freight packages; board names are
+  carriages (`railway.*` modules come from embedded sources; no Freight packages; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.
@@ -214,14 +214,17 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 53 of 134 cases
-  match): `run-pass/railway` (`railway.*` modules unsupported, T0032),
-  `compile-fail/private_field` (field access through `.` not checked; 1 of 3
-  T0033) and `compile-fail/nested_not_exhaustive` (nested patterns are not
-  checked for exhaustiveness; T0060 missing).
-- Self-hosted multi-carriage limits: private struct field access through `.` on
-  another module's value is not rejected (only struct literals are), `railway.*`
-  and Freight package modules are rejected, a local variable named like a
+- **Self-host parity MISMATCHes** (parity harness after the round-3 merge, 78
+  MATCH, 3 MISMATCH, 53 UNSUPPORTED of 134 cases): `run-fail/cast_overflow` and
+  `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
+  integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
+  not checked for exhaustiveness; T0060 missing).
+- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
+  (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
+  against the backend, Freight package modules are rejected, private field
+  access is checked on field reads and `local.field = ..` writes only,
+  `compile-fail/private_field` and `run-pass/railway` are UNSUPPORTED (T0099 on
+  `str` fields and floats), a local variable named like a
   boarded module hides the module in that carriage, module names that differ
   only by `.` versus `_` can collide after mangling, and resolver/checker
   diagnostics carry byte spans without a file name.

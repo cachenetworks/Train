@@ -942,6 +942,10 @@ fn multi_carriage_resolution() {
             ],
             "",
         ),
+        ("private field read", &[("main.train", "board util; depart { let s = util.make(1); say(s.x); say(util.sealed().b); }"), ("util.carriage", "carriage util;\npub struct Pt { pub x: i64 }\npub struct Sealed { pub a: i64, b: i64 }\npub fn make(v: i64) -> Pt { Pt { x: v } }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }")], "T0033"),
+        ("private field write", &[("main.train", "board util; depart { let mut s = util.sealed(); s.b = 3; }"), ("util.carriage", "carriage util;\npub struct Sealed { pub a: i64, b: i64 }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }")], "T0033"),
+        ("private field inside its carriage", &[("main.train", "board util; depart { say(util.total()); let s = util.sealed(); say(s.a); }"), ("util.carriage", "carriage util;\npub struct Sealed { pub a: i64, b: i64 }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }\npub fn total() -> i64 { let s = sealed(); s.a + s.b }")], ""),
+        ("unknown railway module", &[("main.train", "board railway.nothing; depart { say(1); }")], "T0032"),
         (
             "wrong argument type across carriages",
             &[("main.train", "board util; depart { say(util.add(1, true)); }"), util],
@@ -993,5 +997,37 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.status.code(), expected.status.code(), "{name}");
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
+    // Railway modules load from the embedded sources. `railway.math` has `f64`
+    // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
+    // accepts it), never a crash or generated C. `railway.vec` returns
+    // `Option<u64>`, which the integer-width backend now compiles.
+    let project = dir.join("railway_rejects");
+    std::fs::create_dir_all(&project).unwrap();
+    let entry = project.join("main.train");
+    std::fs::write(&entry, "board railway.vec; depart { say(vec.sum(Vec.from([1, 2]))); }").unwrap();
+    assert!(Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").status().unwrap().success());
+    assert_eq!(drive(&checker, &entry).0, Some(0));
+    let (status, text) = drive(&compiler, &entry);
+    assert_eq!(status, Some(0), "{text}");
+    assert!(text.contains("#include") && !text.contains("T0099"), "{text}");
+    std::fs::write(&entry, "board railway.math; depart { say(math.gcd(12, 18)); }").unwrap();
+    for exe in [&checker, &compiler] {
+        let (status, text) = drive(exe, &entry);
+        assert_eq!(status, Some(1), "{text}");
+        assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The embedded `railway.*` sources must match the real files.
+#[test]
+fn railway_embed_is_current() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let embed = std::fs::read_to_string(manifest.join("../../selfhost/src/railway.carriage")).unwrap();
+    for name in ["math", "text", "vec"] {
+        let source = std::fs::read(manifest.join(format!("railway/{name}.carriage"))).unwrap();
+        let list: Vec<String> = source.iter().map(u8::to_string).collect();
+        let want = format!("pub fn {name}_source() -> Vec<i64> {{\n    Vec.from([{}])\n}}", list.join(", "));
+        assert!(embed.contains(&want), "selfhost/src/railway.carriage is stale for {name}; regenerate it");
+    }
 }

@@ -718,3 +718,55 @@ into the environment at closure creation (D-058 helpers), as trainc snapshots
 them; the body reads them as non-owning aliases and copies on use. A closure
 body frees its own parameters and temporaries. Environment blocks and the
 copies they hold are never freed.
+
+
+## D-061: In-place collection updates with copy marking (2026-12-20)
+
+trainc's runtime (`crates/locomotive/collections.c`) treated every buffer as
+an immutable snapshot: `push`, `pop` and each element write copied the whole
+buffer. Building a vector of n elements cost O(n^2) time, and the self-hosted
+compiler built by trainc could not type-check its own parser in two minutes.
+
+Buffers are now updated in place unless they may be named twice. Code
+generation marks the buffers named by a copied value shared (op 19) wherever
+a value is duplicated: `let`/assignment from a place, struct, enum and array
+construction, closure captures and by-value arguments. The runtime marks the
+inner buffers of a clone, a slice, `Vec.from` and a pushed element. A
+`&mut self` receiver is not marked, because the caller's copy is overwritten
+by the writeback; instead the receiver's path is made unique before the call.
+Mutation of a shared buffer clones it first (op 18 for element writes). The
+shared flag is sticky, so a buffer copied once costs one clone later.
+
+The frame collector had relied on callees never writing into caller buffers.
+Frames are now identified by depth instead of by a list node, records form a
+doubly linked list ordered by depth, and a pointer stored into a buffer in
+place moves every newer buffer it reaches into that buffer's frame (op 17,
+"adopt"). A sweep therefore still only follows the current frame's records.
+Pointer-free buffers are never scanned, and sweeps run only after the bytes
+allocated since the last sweep reach twice the surviving size (at least
+1 MiB), so their cost is amortised.
+
+Alternatives rejected: reference counting needs increments and decrements at
+every copy and drop in generated code; a persistent vector changes the buffer
+layout that generated string printing reads directly.
+
+Measured on the development machine (Windows, release build): 160,000 pushes
+went from 33.9 s to 0.23 s.
+## D-060: Self-hosted Railway modules are embedded as byte arrays; field privacy is checked in the checker
+
+`selfhost/src/railway.carriage` holds the `railway.math`, `railway.text` and
+`railway.vec` sources as `Vec<i64>` byte lists (the language has no per-byte
+`String` access, as in `prelude.carriage`). `loader.queue` adds a `railway.*`
+target like a file module, with the display path `<railway>/railway/x.carriage`.
+This keeps the self-host independent of the working directory and of
+`crates/locomotive`. The cost is a generated file; the test
+`railway_embed_is_current` fails if it drifts from `crates/locomotive/railway`.
+Unsupported constructs inside them (floats, `Option<u64>` results) are
+rejected by the existing T0099 paths.
+
+Private field access through `.` needs types, so it lives in `check.carriage`:
+`modules.resolve` returns `owners` (module of each struct node) and the loader
+`marks`; `check_program_in` maps the base expression id to its module and
+reports T0033 on reads and `local.field = ..` writes when the field is not
+`pub`. The path drivers continue to the type checker after T0033-only resolver
+errors so every private access is reported, as in trainc.

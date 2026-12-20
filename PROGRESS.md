@@ -53,8 +53,8 @@ shim), validated against `trainc` on multi-file projects; the `check_paths.train
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
 T0099. Generic functions, structs and enums without bounds are monomorphized
 (D-054). Closures and `fn` values (copy captures, T0088 capture rules,
-indirect calls) are checked and emitted (D-059). Trait-bounded generics, traits, the full semantic pass over them, and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
+indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported; the full semantic pass and
+self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060, floats still rejected) and cross-carriage private field checks. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 
@@ -116,7 +116,9 @@ See the [bootstrap instructions](bootstrap/README.md).
   buffer cleanup and guarded unsafe calls. See the [audit](docs/MEMORY_SAFETY_AUDIT.md)
   for the Windows and Linux runtime checks and outstanding limitations.
 
-- Owned strings, vectors and snapshot slices use a native runtime.
+- Owned strings, vectors and snapshot slices use a native runtime. Unshared
+  buffers are updated in place (amortised O(1) push and element writes); a
+  copy marks its buffer shared and the next write clones it (D-061).
 - TIR validation, printing and native lowering are exercised by the suite.
 - The Windows x64 PDB was inspected with LLVM. A Linux collection program
   ran under WSL. Mach-O DWARF was tested at the object level only.

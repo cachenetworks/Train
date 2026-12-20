@@ -5,6 +5,24 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- trainc runtime: unshared strings and vectors are now updated in place with
+  doubling capacity, so `push`, `pop` and element writes are amortised O(1)
+  instead of copying the whole buffer (D-061). Copies still behave as
+  independent values: a copied pointer marks its buffer shared, and the next
+  write clones it. Buffers stored into an older frame's buffer join that
+  frame; sweeps skip pointer-free buffers and are paced by allocation. Code
+  generation reuses one scratch stack slot per size for runtime-call
+  arguments, which keeps deep recursion within the default stack. New
+  `run-pass/value_semantics` test; `tests/runtime_ownership.c` covers the new
+  contract and passes under AddressSanitizer (MSVC).
+- Self-hosted `railway.*` modules: `railway.math`, `railway.text` and
+  `railway.vec` load from sources embedded in `selfhost/src/railway.carriage`
+  (kept in sync by the `railway_embed_is_current` test; D-060). Constructs the
+  self-hosted checker or backend lacks (`f64`) give
+  T0099, an unknown `railway.x` gives T0032. Private struct fields read or
+  assigned through `.` from another carriage now give T0033 like trainc, and
+  type checking continues after visibility errors so all of them are reported.
+
 - Self-hosted prelude: `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`,
   `Err`) are added to every program that does not declare its own type of that
   name (`selfhost/src/prelude.carriage`, used by all four drivers), as in
