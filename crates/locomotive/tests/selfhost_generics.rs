@@ -79,7 +79,7 @@ const CHECK: &[(&str, &str)] = &[
     ("fn swap<A, B>(a: A, b: B) -> B { b } fn go<X>(x: X) -> X { swap(1, x) } depart { say(go(true)); }", ""),
     ("fn show<T>(x: T) { say(x); } depart { show(1); }", "T0021"),
     ("fn show<T: Show>(x: T) -> T { x } depart { say(show(1)); }", "T0024"),
-    ("struct Boxed<T: Show> { v: T } depart { }", "T0099"),
+    ("struct Boxed<T: Show> { v: T } depart { }", "T0013"),
     ("fn bad<T>(x: U) -> T { x } depart { }", "T0024"),
     ("struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 1, second: true }; say(p.first); say(p.second); }", ""),
     ("struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 1, second: true }; say(p.second + 1); }", "T0028"),

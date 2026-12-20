@@ -19,10 +19,12 @@ MATCH cases.
 Traits (D-057): the checker registers trait declarations, checks `impl Trait
 for Struct` against them and supports `<T: A + B>` bounds on generic functions;
 the C backend copies default methods into each impl and reuses the per-instance
-monomorphization for static dispatch. Impls on enums, built-in and generic
-types are still T0099, so the two run-pass trait cases remain UNSUPPORTED in
-the parity harness; the two trait compile-fail cases MATCH (49 of 134 overall
-on this branch, with the same 10 unrelated MISMATCHes).
+monomorphization for static dispatch. Impls on enums, built-in scalar types and
+generic types (D-062) are supported: methods are filed under the impl type's
+code, an impl on a generic type is emitted once per instance (queued and
+emitted from the top level so instances do not nest on the stack), and bounds
+on struct, enum and impl parameters give T0013 as in trainc. `run-pass/traits`
+and `run-pass/trait_defaults` compile with output identical to trainc. Parity harness: 82 MATCH, 5 MISMATCH (the same five as before, unrelated), 47 UNSUPPORTED of 134 (was 78/5/51).
 
 The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
 

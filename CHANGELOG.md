@@ -11,6 +11,14 @@ minor versions may contain breaking changes.
   train-types. A comparison's right operand now takes the left operand's type
   as its expected type, so `x == Option.None` infers `T` in the checker and
   the emitter.
+- Self-hosted port (`selfhost/`): trait remainder (D-062). Inherent and trait
+  impls on enums, on built-in scalar types (`impl Trait for u8`) and on generic
+  types (`impl<T> Trait for Pair<T>`, `impl<T> Pair<T>`), with method calls,
+  associated functions (type arguments inferred from arguments or the expected
+  type), default methods and trait bounds satisfied by them. Bounds on struct,
+  enum and impl type parameters are T0013 and `impl` on `String`/`Vec` is T0062,
+  as in trainc. `run-pass/traits` and `run-pass/trait_defaults` now compile with
+  output identical to trainc.
 - Self-hosted port (`selfhost/`): traits. Trait declarations with default
   methods, `impl Trait for Struct`, `<T: A + B>` bounds on generic functions
   (method calls on `T` resolved per instantiation, so static dispatch through
@@ -18,8 +26,7 @@ minor versions may contain breaking changes.
   trait, `Self` outside impls), T0025, T0013, T0039 (no method through the
   bounds), T0062 (inherent impl on a built-in), T0073 (missing, extra or
   mismatched impl method) and T0074 (bound not satisfied). Checker diagnostics
-  are now ordered by source position like trainc's. Impls on enums, built-ins
-  and generic types stay T0099. Differential tests in
+  are now ordered by source position like trainc's. Differential tests in
   `crates/locomotive/tests/selfhost_traits.rs`; parity cases
   `compile-fail/trait_errors` and `trait_self_errors` now MATCH.
 - Self-hosted parity fixes: mutating built-in methods (`push`, `push_str`, `pop`)
