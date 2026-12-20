@@ -125,6 +125,14 @@ fn parse_piped_source() {
         ("depart { let x = 5; say(x[0]); }", "T0066"),
         ("depart { let mut v = Vec.from([1, 2]); let x = v.pop(); say(x); say(v.len()); }", ""),
         ("depart { let v = Vec.from([1]); let x = v.pop(); say(x); }", "T0022"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(2); say(c.get()); say(c.take()); }"#, ""),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); c.bump(2); }"#, "T0022"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); say(c.nope()); }"#, "T0039"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(); }"#, "T0023"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); say(c.get(5)); }"#, "T0023"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(true); }"#, "T0021"),
+        (r#"struct W { c: i64 } struct O { w: W } impl W { fn inc(&mut self) { self.c += 1; } } depart { let mut o = O { w: W { c: 0 } }; o.w.inc(); say(o.w.c); }"#, ""),
+        (r#"struct W { c: i64 } impl W { fn inc(&mut self) { self.c += 1; } } depart { let w = W { c: 0 }; w.inc(); }"#, "T0022"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -192,6 +200,10 @@ fn parse_piped_source() {
         "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
         "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
         "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
+        r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(2); say(c.get()); say(c.take()); }"#,
+        r#"struct W { c: i64 } struct O { w: W, k: i64 } impl W { fn inc(&mut self, by: i64) { self.c += by; } fn val(&self) -> i64 { self.c } } depart { let mut o = O { w: W { c: 1 }, k: 5 }; o.w.inc(10); o.w.inc(o.k); say(o.w.val()); say(o.k); }"#,
+        r#"struct P { x: i64, y: i64 } impl P { fn sum(&self) -> i64 { self.x + self.y } fn shift(&mut self, d: i64) { self.x += d; self.y += d; } fn twice(&mut self) { self.shift(1); self.shift(1); } fn mk(a: i64) -> Self { P { x: a, y: a } } } fn sum(p: i64) -> i64 { p + 100 } depart { let mut p = P.mk(3); p.twice(); say(p.sum()); say(sum(1)); }"#,
+        r#"struct S { n: i64 } impl S { fn bad(&self) -> i64 { 1 / (self.n - self.n) } } depart { let s = S { n: 1 }; say(s.bad()); }"#,
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");

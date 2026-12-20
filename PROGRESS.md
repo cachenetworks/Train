@@ -11,7 +11,7 @@ offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and
 explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
+non-generic `struct`s with inherent `impl` methods, non-generic `enum`s and `match` with exhaustiveness
 checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
 element assignment, `pop`), functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,

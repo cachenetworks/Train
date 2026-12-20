@@ -22,11 +22,16 @@ struct ESt { name: String, fnames: Vec<String>, fkinds: Vec<i64>, fsidx: Vec<u32
 // struct or enum (unsupported by this backend). `maxar` sizes the slot array.
 struct EEnum { name: String, vnames: Vec<String>, varity: Vec<u64>, vpkinds: Vec<Vec<i64>>, maxar: u64, scalar_ok: bool }
 
+// An inherent method: its owning struct, name and node id in `tree.fns`.
+struct EMeth { sidx: u32, name: String, node: u32 }
+
 pub struct Output { pub code: String, pub diags: Vec<token.Diag> }
 
 struct Emitter {
     tree: ast.Ast,
     estructs: Vec<ESt>,
+    emeths: Vec<EMeth>,
+    cur_self: u32,
     eenums: Vec<EEnum>,
     locals: Vec<Local>,
     code: String,
@@ -96,7 +101,84 @@ impl Emitter {
     }
 
     fn type_sidx(&self, id: u32) -> u32 {
-        self.estruct_index(self.tree.types[id as u64].name)
+        let name = self.tree.types[id as u64].name;
+        if name == String.from("Self") && self.cur_self != ast.none_id() { return self.cur_self; }
+        self.estruct_index(name)
+    }
+
+    fn emeth_index(&self, sidx: u32, name: String) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.emeths.len() {
+            if self.emeths[i].sidx == sidx && self.emeths[i].name == name { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn is_method_node(&self, node: u32) -> bool {
+        let mut i: u64 = 0;
+        while i < self.emeths.len() {
+            if self.emeths[i].node == node { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // A C lvalue for a local or a field path of one, or `none` (code empty).
+    fn lvalue(&mut self, id: u32) -> Value {
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => { return self.lookup(n, e.span); },
+            ast.EKind.Field(base, fname) => {
+                let b = self.lvalue(base);
+                if b.sidx == ast.none_id() { return self.reject(e.span); }
+                let k = self.efield_index(b.sidx, fname);
+                if k == ast.none_id() { return self.reject(e.span); }
+                let info = self.estructs[b.sidx as u64];
+                return Value { code: "{b.code}.f{k}", kind: info.fkinds[k as u64], sidx: info.fsidx[k as u64], eidx: info.feidx[k as u64], ecode: ast.none_id() };
+            },
+            _ => { return self.reject(e.span); },
+        }
+    }
+
+    // Call method `mi`. `recv` is the receiver expression (`none_id()` for an
+    // associated function). A `&mut self` receiver is passed by address so the
+    // callee's writes reach the caller's variable.
+    fn method_emit(&mut self, mi: u32, recv: u32, margs: Vec<u32>, span: token.Span) -> Value {
+        let m = self.emeths[mi as u64];
+        let f = self.tree.fns[m.node as u64];
+        let mut list = String.new();
+        if f.receiver == 3 {
+            let lv = self.lvalue(recv);
+            let addr: String = "&{lv.code}";
+            list.push_str(addr);
+        } else if f.receiver != 0 {
+            let rv = self.expr(recv);
+            list.push_str(rv.code);
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() {
+            let v = self.expr(margs[i]);
+            if list.len() > 0 { list.push(','); }
+            list.push_str(v.code);
+            i += 1;
+        }
+        let saved = self.cur_self;
+        self.cur_self = m.sidx;
+        let mut kind: i64 = 0;
+        let mut rs = ast.none_id();
+        let mut re = ast.none_id();
+        let mut rec = ast.none_id();
+        if f.has_ret {
+            kind = self.kind_of(f.ret);
+            rs = self.type_sidx(f.ret);
+            re = self.type_eidx(f.ret);
+            rec = self.type_ecode(f.ret);
+        }
+        self.cur_self = saved;
+        let mut v = self.emit_temp("mt_{m.sidx}_{m.name}({list})", kind, rs, re);
+        v.ecode = rec;
+        v
     }
 
     fn type_eidx(&self, id: u32) -> u32 {
@@ -144,6 +226,7 @@ impl Emitter {
         if ty.name == String.from("i64") { return 0; }
         if ty.name == String.from("Vec") { return 4; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
+        if ty.name == String.from("Self") && self.cur_self != ast.none_id() { return 0; }
         if self.eenum_index(ty.name) != ast.none_id() { return 0; }
         self.reject(ty.span);
         0
@@ -266,14 +349,49 @@ impl Emitter {
                     if n == String.from("Vec") { return self.vec_ctor(mname, margs, span); }
                     let eidx = self.eenum_index(n);
                     if eidx != ast.none_id() { return self.enum_value(eidx, mname, margs, span); }
+                    let sidx = self.estruct_index(n);
+                    if sidx != ast.none_id() {
+                        let mi = self.emeth_index(sidx, mname);
+                        if mi != ast.none_id() { return self.method_emit(mi, ast.none_id(), margs, span); }
+                    }
                 }
             },
             _ => {},
+        }
+        if self.struct_receiver(recv) {
+            let sidx = self.receiver_sidx(recv);
+            let mi = self.emeth_index(sidx, mname);
+            if mi != ast.none_id() { return self.method_emit(mi, recv, margs, span); }
+            return self.reject(span);
         }
         let rv = self.expr(recv);
         if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
         if rv.kind == 4 { return self.vec_method(rv, mname, margs, span); }
         self.reject(span)
+    }
+
+    // Does `recv` name a struct-typed lvalue path? (Evaluated without emitting.)
+    fn receiver_sidx(&mut self, recv: u32) -> u32 {
+        let e = self.tree.exprs[recv as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => {
+                let i = self.find_local(n);
+                if i == ast.none_id() { return ast.none_id(); }
+                return self.locals[i as u64].value.sidx;
+            },
+            ast.EKind.Field(base, fname) => {
+                let bs = self.receiver_sidx(base);
+                if bs == ast.none_id() { return ast.none_id(); }
+                let k = self.efield_index(bs, fname);
+                if k == ast.none_id() { return ast.none_id(); }
+                return self.estructs[bs as u64].fsidx[k as u64];
+            },
+            _ => { return ast.none_id(); },
+        }
+    }
+
+    fn struct_receiver(&mut self, recv: u32) -> bool {
+        self.receiver_sidx(recv) != ast.none_id()
     }
 
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
@@ -479,12 +597,15 @@ impl Emitter {
         let mut result: i64 = 0;
         let mut sidx = ast.none_id();
         let mut eidx = ast.none_id();
-        for f in self.tree.fns.slice(0, self.tree.fns.len()) {
-            if f.name == name && f.has_ret {
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            let f = self.tree.fns[fi];
+            if f.name == name && f.has_ret && !self.is_method_node(fi as u32) {
                 result = self.kind_of(f.ret);
                 sidx = self.type_sidx(f.ret);
                 eidx = self.type_eidx(f.ret);
             }
+            fi += 1;
         }
         self.emit_temp("fn_{name}({list})", result, sidx, eidx)
     }
@@ -589,7 +710,9 @@ impl Emitter {
             ast.EKind.Match(scrut, arms) => self.match_emit(scrut, arms, e.span),
             ast.EKind.StructLit(m, sname, inits) => {
                 if m.len() > 0 { return self.reject(e.span); }
-                self.struct_lit(sname, inits)
+                let mut nm = sname;
+                if sname == String.from("Self") && self.cur_self != ast.none_id() { nm = self.estructs[self.cur_self as u64].name; }
+                self.struct_lit(nm, inits)
             }
             ast.EKind.Field(base, fname) => self.field(base, fname, e.span),
             ast.EKind.Index(base, idx) => self.index_emit(base, idx, e.span),
@@ -658,9 +781,22 @@ impl Emitter {
         result
     }
 
-    fn function(&mut self, f: ast.FnNode, prototype: bool) {
+    fn function(&mut self, f: ast.FnNode, prototype: bool, msidx: u32) {
         self.locals = Vec.new();
+        self.cur_self = msidx;
+        let mut fname: String = "fn_{f.name}";
+        if msidx != ast.none_id() { fname = "mt_{msidx}_{f.name}"; }
         let mut params = String.new();
+        if f.receiver == 1 || f.receiver == 2 {
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("self"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() } });
+            let rp: String = "St{msidx} self";
+            params.push_str(rp);
+        }
+        if f.receiver == 3 {
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("(*self)"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() } });
+            let rp: String = "St{msidx} *self";
+            params.push_str(rp);
+        }
         for id in f.params.slice(0, f.params.len()) {
             let p = self.tree.params[id as u64];
             let code: String = "p{id}";
@@ -677,12 +813,13 @@ impl Emitter {
         if params.len() == 0 { params.push_str("void"); }
         let mut ret = String.from("I");
         if f.has_ret { self.kind_of(f.ret); ret = self.ctype(self.type_sidx(f.ret), self.type_eidx(f.ret)); }
-        if prototype { self.line("static {ret} fn_{f.name}({params});"); }
+        if prototype { self.line("static {ret} {fname}({params});"); }
         else {
-            self.line("static {ret} fn_{f.name}({params}) {{");
+            self.line("static {ret} {fname}({params}) {{");
             let result = self.block(f.body);
             self.line("return {result.code}; }}");
         }
+        self.cur_self = ast.none_id();
     }
 
     // Register struct and enum names, then resolve their layouts.
@@ -761,6 +898,23 @@ impl Emitter {
         }
     }
 
+    fn collect_methods(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.tree.impls.len() {
+            let im = self.tree.impls[i];
+            let sidx = self.type_sidx(im.ty);
+            if !im.has_trait && sidx != ast.none_id() {
+                let mut j: u64 = 0;
+                while j < im.methods.len() {
+                    let name = self.tree.fns[im.methods[j] as u64].name;
+                    self.emeths.push(EMeth { sidx: sidx, name: name, node: im.methods[j] });
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+
     fn emit_typedefs(&mut self) {
         // Enums first: a struct may hold an enum field, but no enum holds a
         // struct (scalar payloads only).
@@ -794,10 +948,24 @@ impl Emitter {
 
     fn run(&mut self) {
         self.build_types();
+        self.collect_methods();
         self.line(String.from("#include \"checked.h\""));
         self.emit_typedefs();
-        for f in self.tree.fns.slice(0, self.tree.fns.len()) { self.function(f, true); }
-        for f in self.tree.fns.slice(0, self.tree.fns.len()) { self.function(f, false); }
+        let mut pass: u64 = 0;
+        while pass < 2 {
+            let mut fi: u64 = 0;
+            while fi < self.tree.fns.len() {
+                if !self.is_method_node(fi as u32) { self.function(self.tree.fns[fi], pass == 0, ast.none_id()); }
+                fi += 1;
+            }
+            let mut mi: u64 = 0;
+            while mi < self.emeths.len() {
+                let m = self.emeths[mi];
+                self.function(self.tree.fns[m.node as u64], pass == 0, m.sidx);
+                mi += 1;
+            }
+            pass += 1;
+        }
         self.locals = Vec.new();
         self.line(String.from("int main(void) {{"));
         for item in self.tree.items.slice(0, self.tree.items.len()) {
@@ -812,7 +980,7 @@ impl Emitter {
 
 pub fn generate(tree: ast.Ast) -> Output {
     let mut emitter = Emitter {
-        tree: tree, estructs: Vec.new(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0,
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }

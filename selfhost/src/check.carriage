@@ -147,10 +147,24 @@ struct Cover {
     truth: i64,
 }
 
+// A registered inherent method on a non-generic struct. `receiver` mirrors
+// `FnNode.receiver` (0 associated, 1 `self`, 2 `&self`, 3 `&mut self`);
+// `struct_idx` names the owning struct. `params` excludes the receiver.
+struct Method {
+    struct_idx: u32,
+    name: String,
+    node: u32,
+    receiver: u32,
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
 struct Checker {
     tree: ast.Ast,
     diags: Vec<token.Diag>,
     functions: Vec<Signature>,
+    methods: Vec<Method>,
+    self_ty: u32,
     structs: Vec<StructInfo>,
     enums: Vec<EnumInfo>,
     locals: Vec<Local>,
@@ -202,6 +216,7 @@ impl Checker {
             || text == String.from("f32") || text == String.from("f64") {
             return self.unsupported("type `{text}`", n.span);
         }
+        if text == String.from("Self") && self.self_ty != ast.none_id() { return Ty.Struct(self.self_ty); }
         let si = self.struct_index(text);
         if si != ast.none_id() { return Ty.Struct(si); }
         let ei = self.enum_index(text);
@@ -709,7 +724,8 @@ impl Checker {
 
     fn struct_lit(&mut self, module: String, sname: String, inits: Vec<u32>, span: token.Span) -> Ty {
         if module.len() > 0 { return self.unsupported(String.from("qualified struct literals"), span); }
-        let idx = self.struct_index(sname);
+        let mut idx = self.struct_index(sname);
+        if sname == String.from("Self") && self.self_ty != ast.none_id() { idx = self.self_ty; }
         if idx == ast.none_id() {
             self.diag(String.from("T0024"), "unknown type `{sname}`", span);
             let mut i: u64 = 0;
@@ -790,6 +806,89 @@ impl Checker {
         Ty.Enum(eidx)
     }
 
+    fn method_index(&self, sidx: u32, name: String) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.methods.len() {
+            if self.methods[i].struct_idx == sidx && self.methods[i].name == name { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn register_impl(&mut self, impl_id: u32, span: token.Span) {
+        let im = self.tree.impls[impl_id as u64];
+        if im.has_trait || im.generics.len() > 0 {
+            self.unsupported(String.from("trait or generic impl blocks"), span);
+            return;
+        }
+        let tnode = self.tree.types[im.ty as u64];
+        let sidx = self.struct_index(tnode.name);
+        if sidx == ast.none_id() {
+            self.unsupported(String.from("impl on a non-struct type"), span);
+            return;
+        }
+        let mut j: u64 = 0;
+        while j < im.methods.len() {
+            self.register_method(sidx, im.methods[j]);
+            j += 1;
+        }
+    }
+
+    fn register_method(&mut self, sidx: u32, node: u32) {
+        let f = self.tree.fns[node as u64];
+        if f.is_unsafe || f.is_foreign || f.is_async || f.generics.len() > 0 || f.body == ast.none_id() {
+            self.unsupported(String.from("unsafe, native, async, generic or bodiless methods"), f.span);
+            return;
+        }
+        if self.method_index(sidx, f.name) != ast.none_id() {
+            self.diag(String.from("T0025"), "duplicate method `{f.name}`", f.span);
+            return;
+        }
+        self.self_ty = sidx;
+        let mut params: Vec<Ty> = Vec.new();
+        let mut i: u64 = 0;
+        while i < f.params.len() { params.push(self.resolve(self.tree.params[f.params[i] as u64].ty)); i += 1; }
+        let mut ret = Ty.Unit;
+        if f.has_ret { ret = self.resolve(f.ret); }
+        self.self_ty = ast.none_id();
+        self.methods.push(Method { struct_idx: sidx, name: f.name, node: node, receiver: f.receiver, params: params, ret: ret });
+    }
+
+    fn check_method(&mut self, index: u64) {
+        let m = self.methods[index];
+        let f = self.tree.fns[m.node as u64];
+        self.locals = Vec.new();
+        self.self_ty = m.struct_idx;
+        if m.receiver != 0 {
+            let mutable = m.receiver == 3;
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: String.from("self"), ty: Ty.Struct(m.struct_idx), mutable: mutable });
+        }
+        let mut i: u64 = 0;
+        while i < f.params.len() {
+            let p = self.tree.params[f.params[i] as u64];
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: m.params[i], mutable: p.mutable });
+            i += 1;
+        }
+        self.body(f.body, m.ret);
+        self.self_ty = ast.none_id();
+        self.locals = Vec.new();
+    }
+
+    fn method_call(&mut self, mi: u32, recv: u32, margs: Vec<u32>, span: token.Span) -> Ty {
+        let m = self.methods[mi as u64];
+        if m.receiver == 3 && recv != ast.none_id() { self.require_mut_place(recv, span); }
+        if margs.len() != m.params.len() {
+            self.diag(String.from("T0023"), "`{m.name}` takes {m.params.len()} argument(s)", span);
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() {
+            let expected = if i < m.params.len() { m.params[i] } else { Ty.Infer };
+            self.check_expr(margs[i], expected);
+            i += 1;
+        }
+        m.ret
+    }
+
     fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let re = self.tree.exprs[recv as u64];
         match re.kind {
@@ -799,6 +898,15 @@ impl Checker {
                     if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, hint); }
                     let vidx = self.enum_index(n);
                     if vidx != ast.none_id() { return self.enum_payload(vidx, n, mname, margs, span); }
+                    let sidx_a = self.struct_index(n);
+                    if sidx_a != ast.none_id() {
+                        let mi = self.method_index(sidx_a, mname);
+                        if mi != ast.none_id() && self.methods[mi as u64].receiver == 0 {
+                            return self.method_call(mi, ast.none_id(), margs, span);
+                        }
+                        self.diag(String.from("T0039"), "struct has no associated function `{mname}`", span);
+                        return Ty.Error;
+                    }
                 }
             },
             _ => {},
@@ -807,6 +915,14 @@ impl Checker {
         if rt == Ty.Str { return self.string_method(recv, mname, margs, span); }
         match rt {
             Ty.Vec(code) => { return self.vec_method(recv, code, mname, margs, span); },
+            Ty.Struct(sidx) => {
+                let mi = self.method_index(sidx, mname);
+                if mi != ast.none_id() && self.methods[mi as u64].receiver != 0 {
+                    return self.method_call(mi, recv, margs, span);
+                }
+                self.diag(String.from("T0039"), "struct has no method `{mname}`", span);
+                return Ty.Error;
+            },
             _ => {},
         }
         let mut i: u64 = 0;
@@ -916,6 +1032,24 @@ impl Checker {
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
         self.unsupported("`String.{mname}`", span)
+    }
+
+    // A `&mut self` method needs a place rooted in a mutable local; a field
+    // path (`a.b.m()`) is judged by its root, as trainc does.
+    fn require_mut_place(&mut self, recv: u32, span: token.Span) {
+        let mut cur = recv;
+        loop {
+            let e = self.tree.exprs[cur as u64];
+            match e.kind {
+                ast.EKind.Field(base, _) => { cur = base; },
+                _ => { break; },
+            }
+        }
+        let re = self.tree.exprs[cur as u64];
+        match re.kind {
+            ast.EKind.Ident(_) => { self.require_mut_receiver(cur, span); },
+            _ => { self.diag(String.from("T0063"), String.from("`&mut self` method needs a variable to modify"), span); },
+        }
     }
 
     // Require a mutable receiver place for a method that mutates the string.
@@ -1343,6 +1477,7 @@ impl Checker {
             let item = self.tree.items[i];
             match item.kind {
                 ast.IKind.FnItem(id) => { self.signature(id); },
+                ast.IKind.ImplItem(id) => { self.register_impl(id, item.span); },
                 ast.IKind.StructItem(_) => {},
                 ast.IKind.EnumItem(_) => {},
                 ast.IKind.DepartItem(id) => {
@@ -1364,6 +1499,11 @@ impl Checker {
             self.check_fn(i);
             i += 1;
         }
+        i = 0;
+        while i < self.methods.len() {
+            self.check_method(i);
+            i += 1;
+        }
         if entry != ast.none_id() { self.body(entry, Ty.Unit); }
     }
 }
@@ -1373,6 +1513,8 @@ pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
         tree: tree,
         diags: Vec.new(),
         functions: Vec.new(),
+        methods: Vec.new(),
+        self_ty: ast.none_id(),
         structs: Vec.new(),
         enums: Vec.new(),
         locals: Vec.new(),

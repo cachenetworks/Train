@@ -50,6 +50,16 @@ minor versions may contain breaking changes.
   output); 45 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
+- Self-hosted inherent methods: `impl Type { ... }` on non-generic structs,
+  with associated functions (`Type.f(..)`), `self`, `&self` and `&mut self`
+  methods and the `Self` type and literal. The checker registers methods,
+  checks every body, and requires a mutable place for `&mut self` calls
+  (T0022/T0063), reporting unknown methods (T0039) and arity (T0023) like
+  `trainc`. The C backend emits each method as `mt_<struct>_<name>`; `&mut self`
+  receives a pointer to the caller's variable (or field path), so writes are
+  visible. Trait and generic `impl` blocks, and unsafe/native/async/generic
+  methods, are rejected with T0099. Checked by differential cases and five
+  new checker tickets.
 - Self-hosted `Vec<T>` for scalar `T`, checker and codegen: `Vec.new`
   (element from a `let` annotation), `Vec.from([...])` with element-type
   inference and homogeneity checks, `len` (`u64`), `push` (element type,

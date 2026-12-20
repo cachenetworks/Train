@@ -201,6 +201,7 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* `Vec.pop()` and integer-range `for` loops (`for i in a..b`/`a..=b`) in the self-hosted subset, checker + codegen, checked against trainc
   - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, `u64`/other-width locals and per-width checked arithmetic in the backend, freeing, and move and ownership checks in the self-hosted subset
   - [x] *Proposed* Structs, enums and match
+  - [x] *Proposed* Inherent `impl` methods on non-generic structs in the self-hosted subset (associated functions, `self`/`&self`/`&mut self`, `Self`), checker + codegen, checked against trainc; trait and generic impls stay T0099
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
   - [ ] *Proposed* Generics, traits and closures
   - [ ] *Proposed* Ownership and borrow checking (parity with train-types)

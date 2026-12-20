@@ -11,6 +11,11 @@
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
   Freeing waits for scope-based drops, which depend on the ownership checks.
+- Self-hosted methods cover only inherent `impl` blocks on non-generic structs.
+  Methods on enums, trait or generic impls, `pub` visibility across modules
+  and unsafe/native/async/generic methods are rejected with T0099. A
+  `&mut self` call needs a local or field-path receiver in the backend, and
+  `self` by value does not check use-after-move (trainc does not either).
 - The active selfhost parser handles traits, impls, closures and explicit
   move and borrow initializers. It does not check ownership or types.
   String escapes and interpolation are still raw. Identifiers are ASCII.
