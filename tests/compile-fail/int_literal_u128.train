@@ -1,0 +1,28 @@
+// error: T0027 T0027 T0027 T0027 T0027 T0027 T0027 T0067 T0065 T0065 T0027 T0027 T0027
+// Integer literals from 2^64 to 2^128 - 1 lex (as trainc's u128) and are
+// rejected by the type checker (T0027, T0067, T0065); 2^64 - 1 as a `u64`
+// and -2^63 as an `i64` are accepted.
+depart {
+    let fits: u64 = 18446744073709551615;
+    let lowest: i64 = -9223372036854775808;
+    let a = 18446744073709551616;
+    let b: u64 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
+    let c = -18446744073709551616;
+    let d = 18446744073709551616 as u8;
+    // The operand of `as` is an `i64` literal, so 2^64 - 1 is T0027 here.
+    let e = 18446744073709551615 as u64;
+    let arr = [1, 2];
+    let f = arr[18446744073709551616];
+    let g: [i64; 18446744073709551616] = [0; 18446744073709551616];
+    match fits {
+        18446744073709551616 => {}
+        _ => {}
+    }
+    match lowest {
+        -18446744073709551616 => {}
+        _ => {}
+    }
+    for i in 0..18446744073709551616 {
+        say(i);
+    }
+}

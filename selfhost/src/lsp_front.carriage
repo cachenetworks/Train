@@ -1112,7 +1112,7 @@ impl Analysis {
             let v = self.assigned(e);
             if v >= 0 && self.shown[v as u64].len() > 0 { return lsp_text.lit(self.shown[v as u64]); }
             match x.kind {
-                ast.EKind.Int(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
+                ast.EKind.Int(_, _) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
                 ast.EKind.Float(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
                 ast.EKind.Ident(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
                 _ => {},

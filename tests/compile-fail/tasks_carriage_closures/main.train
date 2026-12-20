@@ -1,0 +1,4 @@
+// error: T0087 T0087 T0087
+// Closures in a non-entry carriage, also inside a generic instance there.
+board yard;
+depart { say(yard.later()); say(yard.pick(true)); }

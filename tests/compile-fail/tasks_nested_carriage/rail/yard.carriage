@@ -1,0 +1,8 @@
+carriage rail.yard;
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+pub trait Tr { fn d(&self) -> i64 { ap(|| { let z = spawn sq(3); 2 }) } }
+pub struct Depot { pub n: i64 }
+impl Tr for Depot {}
+pub fn plain() -> i64 { let h = spawn sq(1); ap(|| { let k = spawn sq(4); 1 }) }
+pub fn gen<T>(x: T) -> T { let h = spawn sq(1); say(ap(|| { let k = spawn sq(4); 1 })); x }

@@ -2938,7 +2938,7 @@ impl Emitter {
                 self.locals.push(Local { name: nm, value: sv, owned: false });
                 String.from("true")
             },
-            ast.PatKind.Int(neg, val) => {
+            ast.PatKind.Int(neg, val, _) => {
                 let x = self.ld(sv);
                 let c = lit(val, neg);
                 self.eq_i1(x, c)
@@ -3595,7 +3595,7 @@ impl Emitter {
             if h.kind == 5 && h.ecode != ast.none_id() { w = h.ecode; }
         }
         match e.kind {
-            ast.EKind.Int(n) => self.temp(lit(n, false), 0),
+            ast.EKind.Int(n, _) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => { let cs: String = "{n}"; self.temp(cs, 2) },
             ast.EKind.Float(text) => {
                 // An `f32` literal rounds the `double` it spells, as trainc does.
@@ -3627,7 +3627,7 @@ impl Emitter {
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
-                        ast.EKind.Int(n) => { return self.temp(lit(n, true), 0); }
+                        ast.EKind.Int(n, _) => { return self.temp(lit(n, true), 0); }
                         _ => {}
                     }
                 }

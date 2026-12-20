@@ -1,0 +1,7 @@
+// error: T0087 T0087 T0087 T0087
+// T0087 names each instance of a generic function or method (`main.twice<bool>`), in trainc's instance order.
+async fn sq(n: i64) -> i64 { n * n }
+fn twice<T>(x: T) -> T { let h = spawn sq(2); x }
+struct Box<T> { v: T }
+impl<T> Box<T> { fn get(&self) -> i64 { let a = spawn sq(1); let b = spawn sq(2); await a + 1 } }
+depart { say(twice(1)); say(twice(true)); let b = Box { v: 1 }; say(b.get()); let c = Box { v: "s" }; say(c.get()); }
