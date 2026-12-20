@@ -1721,8 +1721,8 @@ impl Emitter {
             let mi = self.emeth_index(self.owner_key(rv), mname);
             if mi != ast.none_id() {
                 let rf = self.tree.fns[self.emeths[mi as u64].node as u64];
-                if rf.receiver == 1 { let ov = self.own(rv); return self.method_finish(mi, ov.code, margs, span, rv, id); }
-                if rf.receiver == 2 { return self.method_finish(mi, rv.code, margs, span, rv, id); }
+                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(mi, ta, margs, span, rv, id); }
+                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(mi, ta, margs, span, rv, id); }
             }
         }
         self.reject(span)

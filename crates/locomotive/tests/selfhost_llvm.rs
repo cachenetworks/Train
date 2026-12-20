@@ -1,0 +1,621 @@
+//! The self-hosted LLVM IR backend (`selfhost/src/llvm.carriage`, D-065)
+//! against `trainc`. Each program is compiled by the self-hosted LLVM driver to
+//! textual IR, built with clang together with `runtime/rt_export.c` (the C
+//! runtime, exported as `rt_*` symbols), run, and compared with the same
+//! program compiled by `trainc`: identical stdout and exit status (and, for
+//! panics, the same message). The ownership programs also run under
+//! `TRAIN_STATS` and must end with no live strings, vecs or boxes.
+//!
+//! A program the backend does not port yet is rejected by the driver with
+//! `T0099` and no IR; it is counted as rejected, never as passed. clang is
+//! found through `TRAIN_CLANG`, then `clang` on `PATH`, then
+//! `C:\Program Files\LLVM\bin\clang.exe`; without it the test prints
+//! `skipped: clang not found` and returns.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+// Program corpora copied from selfhost.rs, selfhost_ownership.rs,
+// selfhost_generics.rs and selfhost_traits.rs.
+const SCALAR_PROGRAMS: &[&str] = &[
+        "fn fib(n:i64)->i64 { if n<2 {n} else {fib(n-1)+fib(n-2)} } depart { say(fib(10)); }",
+        "depart { let mut x=4; { let a=&mut x; a*=3; } let b=move x; say(b); say(false && 1/0==0); }",
+        "depart { let x = -9223372036854775808; say(x); say(x-1); }",
+        "depart { say(9223372036854775807 * 2); }",
+        "depart { say(1 / 0); }",
+        "depart { let mut i=0; let mut s=0; while i<10 { s+=i; i+=1; } say(s); }",
+        "depart { let mut i=1; let mut f=1; while i<=10 { f*=i; i+=1; } say(f); }",
+        "depart { let mut i=0; loop { i+=1; if i>=5 { break; } } say(i); }",
+        "depart { let mut i=0; let mut s=0; loop { i+=1; if i>10 { break; } if i==3 { continue; } s+=i; } say(s); }",
+        "depart { let c: char = 'A'; say(c); say(c == 'z'); say('z' == 'z'); }",
+        "depart { say('é'); say('π'); say('🚀'); }",
+        "struct P { x: i64, y: i64 } depart { let mut p = P { y: 2, x: 1 }; p.x += 40; say(p.x); say(p.y); }",
+        "struct A { n: i64 } struct B { a: A, m: i64 } depart { let b = B { a: A { n: 5 }, m: 7 }; say(b.a.n); say(b.m); say(b.a.n * b.m); }",
+        "struct P { x: i64, flag: bool } fn mk(v: i64) -> P { P { x: v, flag: v > 0 } } depart { let p = mk(41); say(p.x); say(p.flag); }",
+        "enum E { A, B } depart { let e = E.B; let n = match e { E.A => 10, E.B => 20 }; say(n); }",
+        "enum E { N, S(i64) } depart { let e = E.S(7); let n = match e { E.N => 0, E.S(v) => v * 2 }; say(n); }",
+        "depart { let x = 3; let n = match x { 1 => 100, _ => 200 }; say(n); }",
+        "depart { let b = false; let n = match b { true => 1, false => 0 }; say(n); }",
+        "enum E { P(i64, bool) } depart { let e = E.P(5, true); let n = match e { E.P(a, flag) => { if flag { a } else { 0 } } }; say(n); }",
+        r#"depart { say("hello"); }"#,
+        r#"depart { let x = 7; let b = true; say("x={x} b={b}"); }"#,
+        r#"depart { let mut s = String.new(); s.push_str("ab"); s.push_str("cd"); say(s); say(s.len()); }"#,
+        r#"depart { let mut s = String.from("a"); s.push('z'); s.push('!'); say(s); }"#,
+        r#"depart { let a = String.from("x"); say(a == String.from("x")); say(a == String.from("y")); }"#,
+        r#"depart { let c = 'Q'; let s = String.from("hi"); say("c={c} s={s}"); }"#,
+        "depart { say(\"caf\u{e9} \u{2615}\"); }",
+        "depart { let v = Vec.from([10, 20, 30]); say(v.len()); say(v[0]); say(v[2]); }",
+        "depart { let mut v = Vec.from([1]); v.push(2); v.push(3); say(v.len()); say(v[1]); }",
+        "depart { let mut v: Vec<i64> = Vec.new(); v.push(5); v.push(7); say(v[0] + v[1]); }",
+        "depart { let mut v = Vec.from([1, 2, 3]); v[1] = 9; v[2] += 10; say(v[0]); say(v[1]); say(v[2]); }",
+        "depart { let v = Vec.from([true, false]); say(v[0]); say(v[1]); }",
+        "depart { let mut v = Vec.from([10, 20, 30]); let a = v.pop(); let b = v.pop(); say(a); say(b); say(v.len()); }",
+        "depart { let mut s = 0; for i in 0..5 { s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 1..=4 { s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 0..5 { if i == 3 { break; } s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
+        "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
+        "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
+        r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(2); say(c.get()); say(c.take()); }"#,
+        r#"struct W { c: i64 } struct O { w: W, k: i64 } impl W { fn inc(&mut self, by: i64) { self.c += by; } fn val(&self) -> i64 { self.c } } depart { let mut o = O { w: W { c: 1 }, k: 5 }; o.w.inc(10); o.w.inc(o.k); say(o.w.val()); say(o.k); }"#,
+        r#"struct P { x: i64, y: i64 } impl P { fn sum(&self) -> i64 { self.x + self.y } fn shift(&mut self, d: i64) { self.x += d; self.y += d; } fn twice(&mut self) { self.shift(1); self.shift(1); } fn mk(a: i64) -> Self { P { x: a, y: a } } } fn sum(p: i64) -> i64 { p + 100 } depart { let mut p = P.mk(3); p.twice(); say(p.sum()); say(sum(1)); }"#,
+        r#"struct S { n: i64 } impl S { fn bad(&self) -> i64 { 1 / (self.n - self.n) } } depart { let s = S { n: 1 }; say(s.bad()); }"#,
+        "depart { let v = Vec.from([1, 2, 3, 4]); let s = v.slice(1, 3); say(s.len()); say(s[0]); say(s[1]); }",
+        "depart { let mut v = Vec.from([1, 2, 3]); let s = v.slice(0, 3); v[0] = 9; v.push(4); say(s[0]); say(s.len()); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v.slice(0, v.len()) { t += x; } say(t); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v { if x == 6 { continue; } t += x; } say(t); }",
+        "depart { let mut v = Vec.from([1, 2]); let mut n = 0; for x in v { v.push(x); n += 1; } say(n); say(v.len()); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s = v.slice(1, 1); say(s.len()); for x in s { say(x); } }",
+        "depart { let v = Vec.from([true, false]); for b in v.slice(0, 2) { say(b); } }",
+        "depart { let v = Vec.from(['a', 'b', 'c']); for c in v.slice(1, 3) { say(c); } }",
+        r#"depart { let s = String.from("hello"); say(s.slice(1, 4)); say(s.slice(0, 0).len()); say(s.slice(2, 5)); }"#,
+        r#"depart { let s = String.from("café!"); say(s.slice(0, 3)); say(s.slice(5, 6)); }"#,
+        r#"depart { let mut v: Vec<String> = Vec.new(); v.push(String.from("ab")); v.push(String.from("cd")); say(v[1]); say(v.len()); let t = v.pop(); say(t); }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy")]); for s in v { say(s); say(s.len()); } }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy"), String.from("z")]); let w = v.slice(1, 3); say(w.len()); say(w[0]); for s in w { say(s); } }"#,
+        "struct P { x: i64, y: i64 } depart { let mut v: Vec<P> = Vec.new(); v.push(P { x: 1, y: 2 }); v.push(P { x: 3, y: 4 }); let p = v[1]; say(p.x + p.y); say(v.len()); }",
+        "struct P { x: i64, y: i64 } depart { let v = Vec.from([P { x: 1, y: 2 }, P { x: 5, y: 6 }]); let mut t = 0; for p in v.slice(0, 2) { t += p.x * p.y; } say(t); }",
+        "struct P { x: i64 } depart { let mut v = Vec.from([P { x: 1 }]); v[0] = P { x: 8 }; let p = v.pop(); say(p.x); say(v.len()); }",
+        "enum E { A, B(i64) } depart { let v = Vec.from([E.B(4), E.A, E.B(9)]); let mut t = 0; for e in v { t += match e { E.A => 100, E.B(n) => n }; } say(t); }",
+        "fn mk() -> Vec<i64> { Vec.from([7, 8]) } depart { let v = mk(); say(v[1]); }",
+        r#"fn names() -> Vec<String> { Vec.from([String.from("p"), String.from("q")]) } depart { let v = names(); say(v[1]); }"#,
+        "fn total(s: Slice<i64>) -> i64 { let mut t = 0; for x in s { t += x; } t } depart { let v = Vec.from([1, 2, 3]); say(total(v.slice(0, 3))); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s: Slice<i64> = v.slice(0, 2); say(s.len()); }",
+        "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
+        "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
+        "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
+        "depart { let x: u8 = 200; let y: u8 = 55; say(x + y); say(x - y); say(x * 1); say(x / 7); say(x % 7); }",
+        "depart { let x: u8 = 200; say(x + 100); }",
+        "depart { let x: u8 = 3; say(x - 4); }",
+        "depart { let x: u8 = 16; say(x * x); }",
+        "depart { let x: u8 = 15; say(x * x); say(x * 17); }",
+        "depart { let x: u8 = 5; say(x / 0); }",
+        "depart { let x: u8 = 5; say(x % 0); }",
+        "depart { let x: i8 = -128; say(x); say(x + 127); say(x / 2); }",
+        "depart { let x: i8 = -128; say(-x); }",
+        "depart { let x: i8 = -128; say(x / -1); }",
+        "depart { let x: i8 = -128; say(x - 1); }",
+        "depart { let x: i8 = 127; say(x + 1); }",
+        "depart { let x: i16 = 100; say(x * x); say(-x); }",
+        "depart { let x: i16 = 200; say(x * x); }",
+        "depart { let x: u16 = 65535; say(x); say(x - 65535); say(x + 1); }",
+        "depart { let x: i32 = 46340; say(x * x); say(x * -x); }",
+        "depart { let x: i32 = 46341; say(x * x); }",
+        "depart { let x: i32 = -2147483648; say(x); say(x % 3); say(x % -1); }",
+        "depart { let x: u32 = 65535; say(x * x); say(x * x - 4294836225); }",
+        "depart { let x: u32 = 65536; say(x * x); }",
+        "depart { let x: u32 = 4294967295; say(x); say(x / 2); say(x - x); say(x + 1); }",
+        "depart { let x: u64 = 18446744073709551615; say(x); say(x / 3); say(x % 10); say(x - 1); say(\"x={x}\"); }",
+        "depart { let x: u64 = 18446744073709551615; say(x + 1); }",
+        "depart { let x: u64 = 1; say(x - 2); }",
+        "depart { let x: u64 = 4294967296; say(x * 4294967295); say(x * 4294967296); }",
+        "depart { let x: u64 = 9223372036854775808; say(x); say(x > 5); say(5 < x); say(x >= x); say(x <= 3); say(x == x); say(x != 9223372036854775808); }",
+        "depart { let a: u64 = 0; let b: u64 = 18446744073709551615; say(a < b); say(b < a); say(a <= a); say(b >= a); say(b > a); }",
+        "depart { let x: u64 = 10; say(x / 0); }",
+        "depart { let x: u64 = 10; say(x % 0); }",
+        "depart { let x: i64 = 255; say(x as u8); say(x as i8 as i64); }",
+        "depart { let x: i64 = 127; say(x as i8); say(x as u16); say(x as u64); say(x as i32 as i64); }",
+        "depart { let x: i64 = 128; say(x as i8); }",
+        "depart { let x: i64 = -1; say(x as u64); }",
+        "depart { let x: i64 = -129; say(x as i8); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as i64); }",
+        "depart { let x: u64 = 9223372036854775807; say(x as i64); say(x as u64); say(x as u32); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as u64); say(x as u32); }",
+        "depart { let x: i32 = -5; say(x as i64); say(x as u32); }",
+        "depart { let x: i32 = 70000; say(x as u16); }",
+        "depart { let x: u32 = 4294967295; say(x as i32); }",
+        "depart { let x: u32 = 4294967295; say(x as i64); say(x as u64); }",
+        "fn shrink(v: i32) -> u8 { v as u8 } depart { say(shrink(255)); say(shrink(256)); }",
+        "depart { say(true as u8); say(false as i64); say('a' as u32); say('a' as u8); say('\u{3b1}' as u8); }",
+        "depart { say(65 as u32 as char); let b: u8 = 200; say(b as char); say(128642 as u32 as char); }",
+        "depart { say(55296 as u32 as char); }",
+        "depart { say(1114112 as u32 as char); }",
+        "depart { let mut s = String.new(); s.push(233 as u32 as char); s.push(9731 as u32 as char); say(s); }",
+        "struct P { a: u8, b: i32, c: u64 } depart { let mut p = P { a: 250, b: -7, c: 18446744073709551615 }; say(p.a); say(p.b); say(p.c); p.a += 5; say(p.a); p.b *= 3; say(p.b); p.c -= 1; say(p.c); }",
+        "struct P { a: u8 } depart { let mut p = P { a: 250 }; p.a += 6; }",
+        "struct P { a: u8 } depart { let mut p = P { a: 2 }; p.a -= 3; }",
+        "struct P { a: u16, b: u64 } fn mk(x: u16) -> P { P { a: x, b: x as u64 * 100000 } } depart { let p = mk(65000); say(p.a); say(p.b); say(\"{p.a}/{p.b}\"); }",
+        "fn add3(a: u8, b: u8, c: u8) -> u8 { a + b + c } depart { say(add3(100, 100, 55)); say(add3(100, 100, 56)); }",
+        "fn half(n: u64) -> u64 { n / 2 } depart { say(half(18446744073709551615)); }",
+        "fn neg(n: i16) -> i16 { -n } depart { say(neg(5)); say(neg(-32768)); }",
+        "fn tri(n: u32) -> u32 { if n == 0 { 0 } else { n + tri(n - 1) } } depart { say(tri(100)); }",
+        "enum E { A(u8), B(u64) } depart { let e = E.B(18446744073709551615); let n = match e { E.A(v) => v as u64, E.B(w) => w }; say(n); let f = E.A(250); let m = match f { E.A(v) => v + 5, E.B(_) => 0 }; say(m); }",
+        "enum E { A(u8) } depart { let e = E.A(250); let m = match e { E.A(v) => v + 6 }; say(m); }",
+        "depart { let x: u8 = 200; let n = match x { 200 => 1, _ => 2 }; say(n); let y: i8 = -5; let m = match y { -5 => 10, _ => 20 }; say(m); let z: u64 = 18446744073709551615; let k = match z { 18446744073709551615 => 7, _ => 8 }; say(k); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); v.push(200); v.push(55); say(v[0] + v[1]); say(v[0] + v[1] + 1); }",
+        "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 1]); let a: u64 = v[0]; say(a); say(v[1] + 1); say(v.len()); }",
+        "depart { let mut v: Vec<i16> = Vec.new(); v.push(-3); v.push(40); v[1] += 100; say(v[0]); say(v[1]); say(v.pop()); say(v.len()); }",
+        "depart { let mut v: Vec<u32> = Vec.new(); v.push(4294967295); v[0] += 1; }",
+        "depart { let v: Vec<u64> = Vec.from([3, 1, 4, 1, 5, 9, 2, 6]); let mut i: u64 = 0; let mut s: u64 = 0; while i < v.len() { s += v[i]; i += 1; } say(s); say(i); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); let mut i: u8 = 0; while i < 10 { v.push(i * 20); i += 1; } let mut j: u64 = 0; while j < v.len() { say(v[j]); j += 1; } }",
+        "depart { let v: Vec<u64> = Vec.from([5, 6]); let mut i: u64 = 0; while i <= v.len() { say(v[i]); i += 1; } }",
+        "depart { let lo: u8 = 250; let hi: u8 = 255; for i in lo..=hi { say(i); } let mut n: u8 = 0; for i in lo..hi { n += 1; say(i); } say(n); }",
+        "depart { let lo: i8 = -128; let hi: i8 = -126; for i in lo..=hi { say(i); } }",
+        "depart { let lo: u64 = 18446744073709551613; let hi: u64 = 18446744073709551615; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } }",
+        "depart { let lo: u64 = 5; let hi: u64 = 3; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } say(0); }",
+        "depart { let mut s: u32 = 0; for i in 0..100 { if i == 50 { continue; } s += i as u32; } say(s); let a: u8 = 250; let b: u8 = 255; for k in a..=b { if k == 252 { continue; } say(k); } }",
+        "depart { let x: u8 = 7; say(\"x={x} y={x + 1} c={x as char == 'a'}\"); let big: u64 = 18446744073709551615; say(\"{big}\"); }",
+        "struct C { n: u8 } impl C { fn bump(&mut self, d: u8) { self.n += d; } fn get(&self) -> u8 { self.n } } depart { let mut c = C { n: 250 }; c.bump(5); say(c.get()); c.bump(1); }",
+        "struct C { n: u64 } impl C { fn half(&self) -> u64 { self.n / 2 } } depart { let c = C { n: 18446744073709551615 }; say(c.half()); }",
+        "depart { let v: Vec<u8> = Vec.from([200, 50, 5]); let mut t: u8 = 0; for x in v.slice(0, 3) { t += x; } say(t); }",
+        "depart { let v: Vec<u8> = Vec.from([200, 50, 6]); let mut t: u8 = 0; for x in v { t += x; } say(t); }",
+        "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 2]); let s = v.slice(0, 2); say(s[0]); say(s[1] + 1); }",
+        "struct P { a: u64, b: u8 } depart { let p = P { a: 18446744073709551615, b: 3 }; say(p == P { a: 18446744073709551615, b: 3 }); say(p == P { a: 1, b: 3 }); say(p != P { a: 18446744073709551615, b: 4 }); }",
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#,
+        r#"unsafe extern "C" fn putchar(c: i32) -> i32; depart { unsafe("libc") { putchar(65); putchar(10); }; say(1); }"#,
+        r#"unsafe extern "C" fn llabs(x: i64) -> i64; depart { say(unsafe("libc") { llabs(-7) }); }"#,
+        r#"unsafe extern "C" fn srand(s: u32); depart { unsafe("libc") { srand(1); }; say(2); }"#,
+        r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#,
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { let f = { abs(-1) }; say(f); }; }"#,
+        "fn half(n: i64) -> Option<i64> { if n % 2 == 0 { Option.Some(n / 2) } else { Option.None } } depart { match half(8) { Option.Some(v) => say(v), Option.None => say(0) } match half(3) { Option.Some(v) => say(v), Option.None => say(-1) } }",
+        "fn div(a: i64, b: i64) -> Result<i64, bool> { if b == 0 { Result.Err(false) } else { Result.Ok(a / b) } } depart { match div(9, 3) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } match div(1, 0) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } }",
+        "enum Option { A, B } depart { let x = Option.A; say(1); }",
+        "depart { let x: Option<i64> = Option.None; let y = Option.Some(3); say(x == Option.None); say(y == Option.Some(3)); }",
+        r#"fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) } fn double(x: i64) -> i64 { x * 2 } depart { say(apply(|x| x + 1, 2)); say(apply(double, 4)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } depart { let a = adder(5); say(a(10)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } depart { let a = adder(5); let b = adder(50); say(a(1)); say(b(1)); say(a(2)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn double(x: i64) -> i64 { x * 2 } fn compose(f: fn(i64) -> i64, g: fn(i64) -> i64) -> fn(i64) -> i64 { |x| g(f(x)) } depart { let h = compose(adder(1), double); say(h(20)); let k = compose(h, h); say(k(1)); }"#,
+        r#"depart { let n = 3; let f = |x: i64| x * n; say(f(4)); say(f(5)); }"#,
+        r#"depart { let mut n = 5; let f: fn(i64) -> i64 = |x| x + n; n = 9; say(f(1)); say(n); }"#,
+        r#"depart { let b = true; let c = 'q'; let f: fn(i64) -> bool = |x| b && x > 2; let g: fn() -> char = || c; say(f(3)); say(f(1)); say(g()); }"#,
+        r#"depart { let f: fn(i64) -> i64 = |x| if x > 0 { x } else { 0 - x }; say(f(5)); say(f(-7)); }"#,
+        r#"depart { let f: fn(i64) -> i64 = |x| { let y = x * 2; let z = y + 1; z }; say(f(3)); }"#,
+        r#"fn count_if(v: Vec<i64>, keep: fn(i64) -> bool) -> i64 { let mut n = 0; for x in v { if keep(x) { n += 1; } } n } depart { let limit = 3; say(count_if(Vec.from([1, 5, 2, 8, 3]), |x| x > limit)); }"#,
+        r#"fn greet(name: String) -> fn(String) -> String { |g| { let mut s = String.from("");  s.push_str(g); s.push_str(", "); s.push_str(name); s } } depart { let hello = greet(String.from("Train")); say(hello(String.from("Hello"))); }"#,
+        r#"struct P { x: i64, y: i64 } fn app(f: fn(P) -> i64, p: P) -> i64 { f(p) } depart { say(app(|q| q.x + q.y, P { x: 4, y: 5 })); }"#,
+        r#"struct P { x: i64, y: i64 } fn mk() -> fn(i64) -> P { |n| P { x: n, y: n * 2 } } depart { let f = mk(); let p = f(7); say(p.x); say(p.y); }"#,
+        r#"struct P { x: i64 } depart { let base = P { x: 10 }; let f: fn(i64) -> i64 = |n| base.x + n; say(f(5)); }"#,
+        r#"enum E { A, B(i64) } fn pick() -> fn(E) -> i64 { |e| match e { E.A => 100, E.B(n) => n } } depart { let f = pick(); say(f(E.B(4))); say(f(E.A)); }"#,
+        r#"depart { let a = 1; let f: fn(i64) -> fn(i64) -> i64 = |x| |y| x + y + a; let g = f(10); say(g(100)); }"#,
+        r#"fn twice(f: fn(i64) -> i64, x: i64) -> i64 { f(f(x)) } depart { let k = 3; say(twice(|v| v * k, 2)); }"#,
+        r#"depart { let f: fn(i64) = |x| { say(x); say(x + 1); }; f(1); f(5); }"#,
+        r#"depart { let mut f: fn(i64) -> i64 = |x| x; f = |y| y + 7; say(f(1)); }"#,
+        r#"depart { let mut s = 0; for i in 0..4 { let f: fn(i64) -> i64 = |x| x * i; s += f(2); } say(s); }"#,
+        r#"struct S { n: i64 } impl S { fn run(&self, f: fn(i64) -> i64) -> i64 { f(self.n) } fn mk(&self) -> fn(i64) -> i64 { |x| x * 2 } } depart { let s = S { n: 3 }; say(s.run(|x| x * 2)); let g = s.mk(); say(g(21)); }"#,
+        r#"struct S { n: i64 } impl S { fn adder(&self) -> fn(i64) -> i64 { let m = self.n; |x| x + m } } depart { let s = S { n: 3 }; let g = s.adder(); say(g(4)); }"#,
+        r#"depart { let s = String.from("ab"); let f: fn(String) -> String = |t| { let mut r = String.from(""); r.push_str(s); r.push_str(t); r }; say(f(String.from("cd"))); }"#,
+        r#"depart { let mut s = String.from("ab"); let f: fn(String) -> String = |t| { let mut r = String.from(""); r.push_str(s); r.push_str(t); r }; s.push('z'); say(f(String.from("cd"))); say(f(String.from("!"))); say(s); }"#,
+        r#"depart { let mut v = Vec.from([1, 2]); let f: fn(i64) -> i64 = |i| v[1] + i; v.push(9); say(f(1)); say(v.len()); }"#,
+        r#"fn mk(n: String) -> fn(String) -> String { |g| { let mut s = String.from(""); s.push_str(g); s.push_str(n); s } } depart { let a = mk(String.from("x")); let b = mk(String.from("y")); say(a(String.from("1"))); say(b(String.from("2"))); say(a(String.from("3"))); }"#,
+];
+
+const PANIC_PROGRAMS: &[&str] = &[
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
+        r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
+        r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
+        "depart { let f: fn(i64) -> i64 = |x| x * 9223372036854775807; say(f(2)); }",
+];
+
+const OWNERSHIP_PROGRAMS: &[&str] = &[
+    // let b = a copies.
+    r#"depart { let a = String.from("x"); let mut b = a; b.push('y'); say(a); say(b); }"#,
+    r#"depart { let mut a = String.from("x"); let b = a; a.push('y'); say(a); say(b); }"#,
+    // Vec copy.
+    "depart { let a = Vec.from([1, 2]); let mut b = a; b.push(3); say(a.len()); say(b.len()); }",
+    // Struct literal field takes a copy of a String and of a Vec.
+    r#"struct S { n: String } depart { let mut s0 = String.from("a"); let p = S { n: s0 }; s0.push('z'); say(p.n); say(s0); }"#,
+    r#"struct S { n: String } depart { let s0 = String.from("a"); let mut p = S { n: s0 }; { let mut t = p.n; t.push('z'); p.n = t; } say(p.n); say(s0); }"#,
+    // Function arguments are copies.
+    r#"fn grow(s: String) -> String { let mut t = s; t.push('!'); t } depart { let a = String.from("hi"); let b = grow(a); say(a); say(b); }"#,
+    r#"fn total(v: Vec<i64>) -> i64 { let mut w = v; w.push(100); w[2] } depart { let a = Vec.from([1, 2]); say(total(a)); say(a.len()); }"#,
+    // Vec element reads and writes.
+    r#"depart { let v = Vec.from([String.from("p"), String.from("q")]); let mut t = v[0]; t.push('!'); say(v[0]); say(t); }"#,
+    r#"depart { let mut v = Vec.from([String.from("p")]); let mut a = String.from("n"); v[0] = a; a.push('x'); say(v[0]); say(a); }"#,
+    r#"depart { let mut v: Vec<String> = Vec.new(); let mut a = String.from("n"); v.push(a); a.push('x'); say(v[0]); say(a); }"#,
+    r#"depart { let mut v: Vec<String> = Vec.new(); v.push(String.from("a")); let w = v; v.push(String.from("b")); say(w.len()); say(v.len()); }"#,
+    // Strings nested in structs and enums.
+    r#"struct S { n: String, k: i64 } depart { let p = S { n: String.from("a"), k: 1 }; let mut q = p; { let mut t = q.n; t.push('z'); q.n = t; } say(p.n); say(q.n); say(q.k); }"#,
+    r#"enum E { A(String), B } depart { let s = String.from("a"); let e = E.A(s); let mut t = s; t.push('b'); match e { E.A(x) => { say(x); }, E.B => {} } say(t); }"#,
+    r#"struct S { n: String } depart { let v = Vec.from([S { n: String.from("a") }]); let mut p = v[0]; { let mut t = p.n; t.push('q'); p.n = t; } say(v[0].n); say(p.n); }"#,
+    r#"struct S { n: String } depart { let mut v: Vec<S> = Vec.new(); let mut p = S { n: String.from("a") }; v.push(p); { let mut t = p.n; t.push('q'); p.n = t; } say(v[0].n); say(p.n); }"#,
+    r#"struct S { v: Vec<i64> } depart { let a = S { v: Vec.from([1]) }; let mut b = a; { let mut t = b.v; t.push(2); b.v = t; } say(a.v.len()); say(b.v.len()); }"#,
+    r#"struct S { n: String } depart { let mut v = Vec.from([S { n: String.from("a") }, S { n: String.from("b") }]); v[0] = S { n: String.from("c") }; for p in v { say(p.n); } let mut w = v; let t = w.pop(); say(t.n); say(w.len()); say(v.len()); }"#,
+    r#"struct S { n: String } fn find(v: Vec<S>, k: i64) -> String { let mut i = 0; while i < 5 { let tag: String = "t{i}"; for p in v { if i == k { return tag; } } i += 1; } String.new() } depart { say(find(Vec.from([S { n: String.from("a") }]), 3)); say(find(Vec.new(), 3)); }"#,
+    r#"enum E { A(String), B } fn mk(n: i64) -> E { if n > 0 { return E.A(String.from("pos")); } E.B } depart { match mk(1) { E.A(s) => { say(s); }, E.B => { say(0); } } match mk(0) { E.A(s) => { say(s); }, E.B => { say(0); } } }"#,
+    r#"depart { let y = String.from("m"); let c = 1; if c == 1 { let t = move y; say(t); } let z = String.from("z"); say(z); }"#,
+    r#"enum K { N, S(String) } struct H { k: K, tag: String } depart { let h = H { k: K.S(String.from("in")), tag: String.from("t") }; let g = h; say(g.tag); match g.k { K.S(s) => { say(s); }, K.N => {} } say(h.tag); }"#,
+    r#"depart { let mut parts: Vec<String> = Vec.new(); let mut i = 0; while i < 4 { let s: String = "p{i}"; parts.push(s); i += 1; } let t = parts[2]; say(t); parts[2] = String.new(); parts[1] = t; say(parts[1]); say(parts[2].len()); say(parts[3]); }"#,
+    // pop and slice return independent values.
+    r#"depart { let mut v = Vec.from([String.from("a"), String.from("b")]); let mut t = v.pop(); t.push('z'); say(t); say(v.len()); let w = v.slice(0, 1); say(w[0]); }"#,
+    // move transfers without copying; reassigning a moved name is fine.
+    r#"depart { let mut a = String.from("a"); let mut b = move a; b.push('b'); a = String.from("c"); say(a); say(b); }"#,
+    r#"struct S { n: String } depart { let mut p = S { n: String.from("a") }; let q = move p; p = S { n: String.from("b") }; say(q.n); say(p.n); }"#,
+    // Assignment overwrites (and frees) the old value.
+    r#"depart { let mut a = String.from("a"); let b = String.from("b"); a = b; a.push('!'); say(a); say(b); }"#,
+    r#"struct S { n: String } depart { let mut p = S { n: String.from("a") }; let t = String.from("t"); p.n = t; { let mut u = p.n; u.push('!'); p.n = u; } say(p.n); say(t); }"#,
+    // Loops, early exits, branches and match arms.
+    r#"depart { let mut i = 0; while i < 3 { let s: String = "n{i}"; let t = s; say(t); i += 1; } }"#,
+    r#"fn f(n: i64) -> String { let s: String = "a{n}"; if n > 1 { return s; } let t = String.from("b"); t } depart { say(f(0)); say(f(5)); }"#,
+    r#"depart { let mut i = 0; loop { let s: String = "x{i}"; if i == 2 { break; } i += 1; say(s); } }"#,
+    r#"depart { let v = Vec.from([String.from("a"), String.from("b"), String.from("c")]); for s in v { if s == String.from("b") { continue; } say(s); } }"#,
+    r#"fn first(v: Vec<String>) -> String { for s in v { return s; } String.new() } depart { say(first(Vec.from([String.from("p"), String.from("q")]))); }"#,
+    r#"enum E { A(String), B } depart { let e = E.A(String.from("q")); let n = match e { E.A(s) => { let t = s; say(t); 1 }, E.B => 0 }; say(n); say(match e { E.A(s) => s, E.B => String.new() }); }"#,
+    r#"struct C { name: String } impl C { fn new(s: String) -> C { C { name: s } } fn get(&self) -> String { self.name } fn take(self) -> String { self.name } } depart { let c = C.new(String.from("zz")); let a = c.get(); say(a); say(c.take()); }"#,
+    r#"struct C { v: Vec<i64> } impl C { fn add(&mut self, n: i64) { let mut t = self.v; t.push(n); self.v = t; } } depart { let mut c = C { v: Vec.new() }; c.add(1); c.add(2); say(c.v.len()); }"#,
+    r#"struct W<T> { v: T } fn mk<T>(x: T) -> W<T> { W { v: x } } depart { let a = mk(String.from("hi")); let b = a; say(a.v); say(b.v); let c = mk(Vec.from([1, 2])); say(c.v.len()); }"#,
+    r#"fn pick<T>(a: T, b: T, first: bool) -> T { if first { a } else { b } } depart { let x = String.from("l"); let y = String.from("r"); say(pick(x, y, false)); say(x); say(y); }"#,
+    r#"enum Option<T> { Some(T), None } depart { let o = Option.Some(String.from("s")); match o { Option.Some(s) => { say(s); }, Option.None => { say(0); } } let p: Option<String> = Option.None; match p { Option.Some(s) => { say(s); }, Option.None => { say(1); } } }"#,
+    // Struct and enum payloads in enums (boxed), nested Vecs, struct- and
+    // enum-valued `if`/`match`, and assignment through element paths.
+    include_str!("ownership/enum_payloads.train"),
+    include_str!("ownership/nested_vec.train"),
+    include_str!("ownership/aggregate_branches.train"),
+    include_str!("ownership/element_paths.train"),
+];
+
+const LEAK_FREE_PROGRAMS: &[&str] = &[
+    r#"depart { let mut i = 0; let mut n = 0; while i < 20000 { let mut s = String.from("abcdefgh"); s.push_str(s); let x: String = "x{i}"; let v = Vec.from([x, s]); n += 1; i += 1; } say(n); }"#,
+    r#"struct P { n: String, v: Vec<i64> } depart { let mut i = 0; let mut t = 0; while i < 5000 { let mut p = P { n: String.from("k"), v: Vec.new() }; { let mut t = p.v; t.push(i); p.v = t; } let q = p; let mut w: Vec<P> = Vec.new(); w.push(q); w.push(P { n: String.new(), v: Vec.from([1]) }); t += 1; i += 1; } say(t); }"#,
+];
+
+const GENERIC_PROGRAMS: &[&str] = &[
+    r#"fn id<T>(x: T) -> T { x } depart { say(id(5)); say(id(true)); say(id('c')); say(id(String.from("hi"))); say(id(id(-3))); }"#,
+    "fn pick<T>(first: bool, a: T, b: T) -> T { if first { a } else { b } } depart { say(pick(true, 1, 2)); say(pick(false, 1, 2)); say(pick(false, true, false)); say(pick(true, 'x', 'y')); }",
+    "struct Point { x: i64, y: i64 } fn pick<T>(first: bool, a: T, b: T) -> T { if first { a } else { b } } depart { let p = pick(false, Point { x: 1, y: 2 }, Point { x: 3, y: 4 }); say(p.x); say(p.y); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 7, second: true }; say(p.first); say(p.second); let q = Pair { first: 'z', second: p.first }; say(q.first); say(q.second); }",
+    "struct Pair<A, B> { first: A, second: B } fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { Pair { first: p.second, second: p.first } } depart { let q = swap(Pair { first: 1, second: true }); say(q.first); say(q.second); let r = swap(q); say(r.first); say(r.second); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let n = Pair { first: Pair { first: 1, second: false }, second: 9 }; say(n.first.first); say(n.first.second); say(n.second); }",
+    "struct Holder { p: Pair<i64, bool>, n: i64 } struct Pair<A, B> { first: A, second: B } depart { let h = Holder { p: Pair { first: 4, second: true }, n: 5 }; say(h.p.first); say(h.p.second); say(h.n); }",
+    "enum Opt<T> { Nothing, Just(T) } fn unwrap_or<T>(o: Opt<T>, d: T) -> T { match o { Opt.Just(v) => v, Opt.Nothing => d } } depart { say(unwrap_or(Opt.Just(3), 9)); let n: Opt<i64> = Opt.Nothing; say(unwrap_or(n, 9)); let e: Opt<bool> = Opt.Nothing; say(unwrap_or(e, true)); say(unwrap_or(Opt.Just('q'), 'r')); }",
+    "enum Opt<T> { Nothing, Just(T) } fn find(x: i64) -> Opt<i64> { if x > 2 { return Opt.Just(x * 2); } Opt.Nothing } fn show(o: Opt<i64>) -> i64 { match o { Opt.Just(v) => v, Opt.Nothing => 0 - 1 } } depart { say(show(find(5))); say(show(find(1))); }",
+    "enum Opt<T> { Nothing, Just(T) } fn nothing<T>() -> Opt<T> { Opt.Nothing } fn unwrap_or<T>(o: Opt<T>, d: T) -> T { match o { Opt.Just(v) => v, Opt.Nothing => d } } depart { let n: Opt<i64> = nothing(); say(unwrap_or(n, 3)); let b: Opt<bool> = nothing(); say(unwrap_or(b, false)); }",
+    "enum Either<A, B> { Left(A), Right(B) } fn describe<A, B>(e: Either<A, B>) -> i64 { match e { Either.Left(_) => 1, Either.Right(_) => 2 } } depart { let a: Either<i64, bool> = Either.Left(5); let b: Either<i64, bool> = Either.Right(true); say(describe(a)); say(describe(b)); match b { Either.Left(x) => say(x), Either.Right(y) => say(y) } }",
+    "fn count<T>(x: T, n: i64) -> i64 { if n == 0 { 0 } else { 1 + count(x, n - 1) } } depart { say(count(true, 5)); say(count('c', 3)); }",
+    "fn first<T>(v: Vec<T>) -> T { v[0] } depart { let v = Vec.from([true, false]); say(first(v)); let w = Vec.from([10, 20]); say(first(w)); }",
+    "fn twice<T>(x: T) -> T { id(id(x)) } fn id<T>(x: T) -> T { x } depart { say(twice(8)); say(twice(false)); say(id(twice('k'))); }",
+    "struct Wrap<T> { v: T } fn unwrap<T>(w: Wrap<T>) -> T { w.v } depart { say(unwrap(Wrap { v: 41 }) + 1); say(unwrap(Wrap { v: String.from(\"s\") })); let w: Wrap<bool> = Wrap { v: true }; say(w.v); }",
+    "struct Wrap<T> { v: T } fn make<T>(x: T) -> Wrap<T> { Wrap { v: x } } depart { let a = make(1); let b = make(true); let c = make(make(2)); say(a.v); say(b.v); say(c.v.v); }",
+    "struct Holder<T> { items: Vec<T> } depart { let h = Holder { items: Vec.from([true, false]) }; say(h.items.len()); say(h.items[0]); say(h.items[1]); }",
+    "enum Opt<T> { Nothing, Just(T) } depart { let a = Opt.Just(1); let b = Opt.Just(true); let c = match a { Opt.Just(v) => v + 1, Opt.Nothing => 0 }; let d = match b { Opt.Just(v) => v, Opt.Nothing => false }; say(c); say(d); }",
+    "fn keep3<T>(a: T, b: T, c: T) -> T { if true { a } else { if false { b } else { c } } } depart { say(keep3(1, 2, 3)); say(keep3(false, true, true)); let x = keep3(String.from(\"a\"), String.from(\"b\"), String.from(\"c\")); say(x); }",
+    "fn keep<T>(a: T, b: T) -> T { let mut best = a; let mut i = 0; while i < 3 { best = b; i += 1; } best } depart { say(keep(1, 2)); say(keep(true, false)); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let p: Pair<u8, bool> = Pair { first: 200, second: true }; say(p.first); say(p.first + 55); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let p: Pair<u8, bool> = Pair { first: 200, second: true }; say(p.first + 56); }",
+    "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; let b: u64 = 18446744073709551615; say(id(a)); say(id(b)); say(id(a) + 5); say(id(b) / 3); }",
+    "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; say(id(a) + 6); }",
+];
+
+const TRAIT_PROGRAMS: &[&str] = &[
+    "trait Describe { fn code(&self) -> i64; fn weight(&self, loaded: bool) -> i64; }
+trait Refuel { fn refuel(&mut self, amount: i64); }
+struct Loco { id: i64, fuel: i64 }
+struct Wagon { id: i64, cargo: i64 }
+impl Describe for Loco { fn code(&self) -> i64 { 1000 + self.id } fn weight(&self, loaded: bool) -> i64 { if loaded { 90 + self.fuel } else { 90 } } }
+impl Refuel for Loco { fn refuel(&mut self, amount: i64) { self.fuel += amount; } }
+impl Describe for Wagon { fn code(&self) -> i64 { 2000 + self.id } fn weight(&self, loaded: bool) -> i64 { if loaded { 20 + self.cargo } else { 20 } } }
+fn report<T: Describe>(item: T) -> i64 { say(\"unit {item.code()}\"); item.weight(true) } fn total<A: Describe, B: Describe>(a: A, b: B) -> i64 { a.weight(true) + b.weight(false) } fn service<T: Describe + Refuel>(mut item: T) -> i64 { item.refuel(5); item.weight(true) } depart { let loco = Loco { id: 7, fuel: 10 }; let wagon = Wagon { id: 3, cargo: 40 }; say(report(loco)); say(report(wagon)); say(total(loco, wagon)); say(service(loco)); say(wagon.code()); let mut m = loco; m.refuel(3); say(m.weight(true)); }",
+    "trait D { fn code(&self) -> i64; fn label(&self) -> i64 { self.code() * 10 } fn twice(&self) -> i64 { self.label() + self.label() } } struct W { n: i64 } struct X { n: i64 } impl D for W { fn code(&self) -> i64 { self.n } } impl D for X { fn code(&self) -> i64 { 1 } fn label(&self) -> i64 { 7 } } fn show<T: D>(x: T) -> i64 { x.twice() } depart { let w = W { n: 4 }; say(w.label()); say(show(w)); let x = X { n: 0 }; say(show(x)); say(x.code()); }",
+    "trait Merge { fn merge(self, other: Self) -> Self; } struct W { load: i64 } impl Merge for W { fn merge(self, other: Self) -> Self { Self { load: self.load + other.load } } } fn combine<T: Merge>(x: T, y: T, z: T) -> T { x.merge(y).merge(z) } depart { let w = W { load: 4 }; say(combine(W { load: 1 }, W { load: 2 }, w).load); }",
+    "trait Scale { fn scale(&self, k: i64) -> i64; } struct A { v: i64 } struct B { v: i64 } impl Scale for A { fn scale(&self, k: i64) -> i64 { self.v * k } } impl Scale for B { fn scale(&self, k: i64) -> i64 { self.v + k } } fn both<T: Scale, U: Scale>(t: T, u: U, k: i64) -> i64 { t.scale(k) + u.scale(k) } depart { say(both(A { v: 3 }, B { v: 4 }, 5)); say(both(B { v: 1 }, B { v: 2 }, 0)); say(both(A { v: 2 }, A { v: 2 }, 2)); }",
+    "trait Count { fn bump(&mut self) -> i64; } struct C { n: i64 } impl Count for C { fn bump(&mut self) -> i64 { self.n += 1; self.n } } fn twice<T: Count>(mut c: T) -> i64 { c.bump(); c.bump() } depart { say(twice(C { n: 10 })); let mut c = C { n: 0 }; c.bump(); say(c.bump()); }",
+    "trait Flag { fn on(&self) -> bool; } struct F { b: bool } impl Flag for F { fn on(&self) -> bool { self.b } } fn pick<T: Flag>(x: T, a: i64, b: i64) -> i64 { if x.on() { a } else { b } } depart { say(pick(F { b: true }, 1, 2)); say(pick(F { b: false }, 1, 2)); }",
+    "trait Shape { fn area(&self) -> i64; fn name(&self) -> String; } struct Sq { s: i64 } impl Shape for Sq { fn area(&self) -> i64 { self.s * self.s } fn name(&self) -> String { String.from(\"sq\") } } fn show<T: Shape>(x: T) { say(x.name()); say(x.area()); } depart { show(Sq { s: 3 }); let q = Sq { s: 2 }; say(q.name()); }",
+    "trait D { fn code(&self) -> i64; } struct W { n: i64 } impl D for W { fn code(&self) -> i64 { self.n } } fn inner<T: D>(x: T) -> i64 { x.code() + 1 } fn outer<T: D>(x: T) -> i64 { inner(x) * 2 } depart { say(outer(W { n: 5 })); }",
+    "trait D { fn code(&self) -> i64; } struct W { n: i64 } impl D for W { fn code(&self) -> i64 { self.n } } impl W { fn double(&self) -> i64 { self.code() * 2 } } depart { let w = W { n: 8 }; say(w.double()); }",
+    r#"trait Score { fn score(&self) -> i64; fn bump(&mut self, n: i64); }
+enum Light { Red, Green, Amber(i64) }
+impl Score for Light {
+    fn score(&self) -> i64 { match self { Light.Red => 1, Light.Green => 2, Light.Amber(n) => n } }
+    fn bump(&mut self, n: i64) { self = Light.Amber(n); }
+}
+impl Light { fn is_red(&self) -> bool { match self { Light.Red => true, _ => false } } fn make(n: i64) -> Light { Light.Amber(n) } }
+fn total<T: Score>(a: T, b: T) -> i64 { a.score() + b.score() }
+depart { let mut l = Light.Green; say(l.score()); l.bump(9); say(l.score()); say(l.is_red()); say(total(Light.Red, Light.make(5))); let r = Light.Red; say(r.is_red()); }"#,
+    r#"trait Twice { fn twice(&self) -> i64; fn inc(&mut self); }
+impl Twice for i64 { fn twice(&self) -> i64 { self * 2 } fn inc(&mut self) { self += 1; } }
+impl Twice for bool { fn twice(&self) -> i64 { if self { 2 } else { 0 } } fn inc(&mut self) { self = true; } }
+fn go<T: Twice>(mut x: T) -> i64 { x.inc(); x.twice() }
+depart { let mut n: i64 = 5; n.inc(); say(n.twice()); say(go(10)); say(go(false)); let b = true; say(b.twice()); }"#,
+    r#"enum Maybe<T> { Nothing, Just(T) }
+trait Has { fn has(&self) -> bool; }
+impl<T> Has for Maybe<T> { fn has(&self) -> bool { match self { Maybe.Nothing => false, Maybe.Just(_) => true } } }
+impl<T> Maybe<T> { fn wrap(x: T) -> Maybe<T> { Maybe.Just(x) } fn none() -> Maybe<T> { Maybe.Nothing } }
+struct Box2<T> { v: T }
+impl<T> Box2<T> { fn get(&self) -> T { self.v } fn set(&mut self, x: T) { self.v = x; } fn make(v: T) -> Self { Box2 { v: v } } }
+fn check<T: Has>(x: T) -> bool { x.has() }
+depart { let m = Maybe.wrap(5); say(m.has()); let n: Maybe<i64> = Maybe.none(); say(check(n)); say(check(m));
+  let mut b = Box2.make(3); say(b.get()); b.set(8); say(b.get()); let c = Box2.make(true); say(c.get()); }"#,
+    r#"trait Name { fn name(&self) -> u8; fn twice(&self) -> u8 { self.name() + self.name() } }
+impl Name for u8 { fn name(&self) -> u8 { self } }
+impl Name for i32 { fn name(&self) -> u8 { 9 } fn twice(&self) -> u8 { 1 } }
+impl Name for char { fn name(&self) -> u8 { 65 } }
+depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.name()); say('x'.name()); let c = 'q'; say(c.twice()); }"#,
+    include_str!("../../../tests/run-pass/traits.train"),
+    include_str!("../../../tests/run-pass/trait_defaults.train"),
+];
+
+/// Minimum programs that must go through LLVM and match (a regression guard;
+/// raise it as more of the backend is ported).
+const MIN_PASSING_PROGRAMS: usize = 225;
+
+fn find_clang() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("TRAIN_CLANG") {
+        if Path::new(&path).is_file() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    let probe = |program: &Path| Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success());
+    if probe(Path::new("clang")) {
+        return Some(PathBuf::from("clang"));
+    }
+    let fixed = PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe");
+    if fixed.is_file() && probe(&fixed) {
+        return Some(fixed);
+    }
+    None
+}
+
+struct Tools {
+    dir: PathBuf,
+    root: PathBuf,
+    clang: PathBuf,
+    /// Source on stdin, IR on stdout.
+    compile: PathBuf,
+    /// Entry path on stdin, IR on stdout.
+    compile_paths: PathBuf,
+    /// `rt_export.c` built with `TRAIN_STATS`.
+    runtime: PathBuf,
+}
+
+fn build_tools(clang: PathBuf) -> Tools {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
+    let dir = std::env::temp_dir().join(format!("train-llvm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let objects = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .static_crt(true)
+        .cargo_metadata(false)
+        .out_dir(&dir)
+        .file(root.join("runtime/input.c"))
+        .file(root.join("runtime/files.c"))
+        .compile_intermediates();
+    let build = |driver: &str, name: &str, links: &[&PathBuf]| {
+        let exe = dir.join(locomotive::exe_name(name));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
+        command.arg(root.join("src").join(driver));
+        for object in links {
+            command.arg("--link").arg(object);
+        }
+        let status = command.arg("-o").arg(&exe).status().unwrap();
+        assert!(status.success(), "trainc could not build {driver}");
+        exe
+    };
+    let compile = build("compile_llvm.train", "compile_llvm", &[&objects[0]]);
+    let compile_paths = build("compile_paths_llvm.train", "compile_paths_llvm", &[&objects[0], &objects[1]]);
+    let runtime = dir.join("rt_export_stats.o");
+    let status = Command::new(&clang)
+        .args(["-c", "-O1", "-DTRAIN_STATS", "-Wno-unused-function"])
+        .arg(root.join("runtime/rt_export.c"))
+        .arg("-o")
+        .arg(&runtime)
+        .status()
+        .unwrap();
+    assert!(status.success(), "clang could not build rt_export.c");
+    Tools { dir, root, clang, compile, compile_paths, runtime }
+}
+
+/// Run a driver on `input`, from `railway` when the entry is a path.
+fn run_driver(exe: &Path, input: &[u8], railway: &Path) -> (Option<i32>, String) {
+    let mut child = Command::new(exe)
+        .env("TRAIN_RAILWAY", railway)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+}
+
+#[derive(Default)]
+struct Tally {
+    passed: usize,
+    rejected: usize,
+    failures: Vec<String>,
+}
+
+impl Tally {
+    fn add(&mut self, label: &str, outcome: Outcome, source: &str) {
+        match outcome {
+            Outcome::Passed => self.passed += 1,
+            Outcome::Rejected => self.rejected += 1,
+            Outcome::Failed(why) => self.failures.push(format!("[{label}] {source}\n    {why}")),
+        }
+    }
+}
+
+enum Outcome {
+    Passed,
+    /// The driver reported T0099 and emitted no IR.
+    Rejected,
+    Failed(String),
+}
+
+/// Compile `ir` with clang, linked with the exported runtime, into `exe`.
+fn build_ir(tools: &Tools, ir: &str, stem: &str) -> Result<PathBuf, String> {
+    let ll = tools.dir.join(format!("{stem}.ll"));
+    let exe = tools.dir.join(locomotive::exe_name(stem));
+    std::fs::write(&ll, ir).unwrap();
+    let built = Command::new(&tools.clang)
+        .args(["-O1", "-Wno-override-module"])
+        .arg(&ll)
+        .arg(&tools.runtime)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    if built.status.success() {
+        Ok(exe)
+    } else {
+        Err(format!("clang rejected the IR: {}", String::from_utf8_lossy(&built.stderr)))
+    }
+}
+
+fn panic_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .find(|l| l.contains("panic:"))
+        .and_then(|l| l.split("panic: ").nth(1))
+        .unwrap_or("")
+        .trim_end()
+        .split(": the length")
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// One stdin program: LLVM driver, clang, run, compare with `trainc`.
+fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> Outcome {
+    let (status, ir) = run_driver(&tools.compile, source.as_bytes(), &tools.root);
+    if status != Some(0) {
+        return if ir.contains("T0099") { Outcome::Rejected } else { Outcome::Failed(format!("driver exit {status:?}: {ir}")) };
+    }
+    let exe = match build_ir(tools, &ir, stem) {
+        Ok(exe) => exe,
+        Err(e) => return Outcome::Failed(format!("{e}\n{ir}")),
+    };
+    let fixture = tools.dir.join(format!("{stem}.train"));
+    let native = tools.dir.join(locomotive::exe_name(&format!("{stem}_ref")));
+    std::fs::write(&fixture, source).unwrap();
+    let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("-o").arg(&native).output().unwrap();
+    if !reference.status.success() {
+        return Outcome::Failed(format!("trainc rejects the program: {}", String::from_utf8_lossy(&reference.stderr)));
+    }
+    let expected = Command::new(&native).output().unwrap();
+    let actual = Command::new(&exe).output().unwrap();
+    let (want_err, got_err) = (String::from_utf8_lossy(&expected.stderr), String::from_utf8_lossy(&actual.stderr));
+    if actual.status.code() != expected.status.code() || actual.stdout != expected.stdout {
+        return Outcome::Failed(format!(
+            "expected {:?} {:?}, got {:?} {:?} {got_err}",
+            expected.status.code(),
+            String::from_utf8_lossy(&expected.stdout),
+            actual.status.code(),
+            String::from_utf8_lossy(&actual.stdout)
+        ));
+    }
+    // The C runtime words a few panics differently from trainc (casts, negation,
+    // slices); the LLVM backend shares that runtime, so only the messages the
+    // two agree on by design are compared.
+    let want_line = panic_line(&want_err);
+    let comparable = ["assertion failed at", "index out of bounds", "pop from empty vector", "attempt to"]
+        .iter()
+        .any(|p| want_line.starts_with(p))
+        && !want_line.starts_with("attempt to negate");
+    if expected.status.code() == Some(101) && comparable && want_line != panic_line(&got_err) {
+        return Outcome::Failed(format!("panic message differs: {want_err} / {got_err}"));
+    }
+    if leak_check && !got_err.contains("live strings=0 vecs=0 boxes=0") {
+        return Outcome::Failed(format!("leak: {got_err}"));
+    }
+    Outcome::Passed
+}
+
+/// One `tests/` case: an entry path through the path driver.
+fn check_case(tools: &Tools, id: &str, file: &Path) -> Outcome {
+    let railway = tools.root.join("../railway");
+    let path = file.to_string_lossy().replace('\\', "/");
+    let (status, ir) = run_driver(&tools.compile_paths, path.as_bytes(), &railway);
+    if status != Some(0) {
+        return if ir.contains("T0099") { Outcome::Rejected } else { Outcome::Failed(format!("driver exit {status:?}: {ir}")) };
+    }
+    let stem = id.replace('/', "_");
+    let exe = match build_ir(tools, &ir, &stem) {
+        Ok(exe) => exe,
+        Err(e) => return Outcome::Failed(e),
+    };
+    let run = Command::new(&exe).output().unwrap();
+    let norm = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+    if id.starts_with("run-pass/") {
+        let expected = norm(&std::fs::read(file.with_extension("out")).unwrap_or_default());
+        if run.status.code() != Some(0) || norm(&run.stdout) != expected {
+            return Outcome::Failed(format!("exit {:?}, output differs: {}", run.status.code(), norm(&run.stdout)));
+        }
+    } else {
+        let first = std::fs::read_to_string(file).unwrap();
+        let want = first.lines().next().and_then(|l| l.strip_prefix("// panic:")).unwrap_or("").trim().to_string();
+        let err = norm(&run.stderr);
+        if run.status.code() != Some(101) || !err.starts_with(&format!("train: panic: {want}")) {
+            return Outcome::Failed(format!("exit {:?}, stderr {err}", run.status.code()));
+        }
+    }
+    Outcome::Passed
+}
+
+fn baseline_cases() -> Vec<(String, PathBuf)> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(repo.join("tests/parity-baseline.txt")).unwrap();
+    let mut cases = Vec::new();
+    for id in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if !(id.starts_with("run-pass/") || id.starts_with("run-fail/")) {
+            continue;
+        }
+        let (kind, name) = id.split_once('/').unwrap();
+        let single = repo.join("tests").join(kind).join(format!("{name}.train"));
+        let file = if single.is_file() { single } else { repo.join("tests").join(kind).join(name).join("main.train") };
+        cases.push((id.to_string(), file));
+    }
+    cases
+}
+
+#[test]
+fn llvm_backend_matches_trainc() {
+    let Some(clang) = find_clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG or install LLVM)");
+        return;
+    };
+    let tools = build_tools(clang);
+    let mut tally = Tally::default();
+    let groups: [(&str, &[&str], bool); 6] = [
+        ("scalar", SCALAR_PROGRAMS, false),
+        ("panic", PANIC_PROGRAMS, false),
+        ("ownership", OWNERSHIP_PROGRAMS, true),
+        ("leak-free", LEAK_FREE_PROGRAMS, true),
+        ("generics", GENERIC_PROGRAMS, false),
+        ("traits", TRAIT_PROGRAMS, false),
+    ];
+    for (label, programs, leak) in groups {
+        let before = (tally.passed, tally.rejected);
+        for (i, source) in programs.iter().enumerate() {
+            let outcome = check_program(&tools, source, &format!("{label}_{i}"), leak);
+            tally.add(label, outcome, source);
+        }
+        println!("{label}: {} passed through LLVM, {} rejected (T0099)", tally.passed - before.0, tally.rejected - before.1);
+    }
+    let before = (tally.passed, tally.rejected);
+    for (id, file) in baseline_cases() {
+        let outcome = check_case(&tools, &id, &file);
+        tally.add("tests/", outcome, &id);
+    }
+    println!("tests/ cases: {} passed through LLVM, {} rejected (T0099)", tally.passed - before.0, tally.rejected - before.1);
+    let Tally { passed, rejected, failures } = tally;
+    println!("LLVM backend total: {passed} passed, {rejected} rejected with T0099, {} failed", failures.len());
+    let _ = std::fs::remove_dir_all(&tools.dir);
+    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n---\n"));
+    assert!(passed >= MIN_PASSING_PROGRAMS, "only {passed} programs passed through LLVM");
+}
