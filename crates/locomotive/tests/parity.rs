@@ -3,18 +3,16 @@
 //!
 //! The reference side is `trainc` itself (`check_file` diagnostics, and the
 //! expected `.out` / `// panic:` / `// error:` data that `suite.rs` already
-//! verifies against trainc). The self-hosted side builds the path drivers
-//! `selfhost/src/check_paths.train` and `compile_paths.train` once with
-//! `trainc`, linked with `runtime/input.c` and `runtime/files.c`. Each reads
-//! an entry path on stdin (so directory cases load their boarded carriages)
-//! and prints diagnostics (`Txxxx` codes) or C. The C is compiled with the
-//! host toolchain from the `cc` crate (MSVC on Windows) against
-//! `selfhost/runtime`. Each case is classified:
+//! verifies against trainc). The self-hosted side is `trainself`, the compiler
+//! written in Train, built once from the LLVM IR seeds in `selfhost/seed` with
+//! clang (no Rust-built compiler and no C). `trainself --check` gives the
+//! diagnostic codes and `trainself file -o exe` builds the program through
+//! LLVM IR and the Train runtime. Each case is classified:
 //!
 //! - MATCH: same diagnostic codes (compile-fail) or same output and exit
-//!   status (run-pass / run-fail, through emit C, the C compiler, run).
+//!   status (run-pass / run-fail, through LLVM IR, clang, run).
 //! - MISMATCH: they differ. A real bug in the self-hosted compiler.
-//! - UNSUPPORTED: no driver yet, no C compiler, or the self-host reported T0099.
+//! - UNSUPPORTED: no clang, or the self-host reported T0099.
 //!
 //! Default `cargo test` runs only the fast guard (`baseline_is_well_formed`).
 //! The full run is `cargo test -p locomotive --test parity -- --ignored
@@ -24,9 +22,8 @@
 //! the current MATCH set.
 
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -101,71 +98,79 @@ impl Class {
     }
 }
 
-/// The self-hosted drivers, built once per run by `trainc` and linked with the
-/// runtime shims, plus the host C toolchain that compiles the emitted C.
+/// `trainself`, the compiler written in Train, built once per run from the
+/// LLVM IR seeds with clang and installed with its runtime and Railway beside
+/// it (the layout `scripts/trainself_bootstrap.py --install` produces).
 struct Tools {
-    checker: PathBuf,
-    compiler: PathBuf,
-    cc: cc::Tool,
-    runtime: PathBuf,
+    trainself: PathBuf,
+    clang: PathBuf,
 }
 
-/// Build `check_paths` and `compile_paths` (they read an entry path on stdin
-/// and load every boarded carriage, so single-file and directory cases are
-/// handled alike). `None` when the drivers are not in the tree.
+fn clang() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("TRAIN_CLANG") {
+        return Some(PathBuf::from(named));
+    }
+    if Command::new("clang").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return Some(PathBuf::from("clang"));
+    }
+    let installed = Path::new(r"C:\Program Files\LLVM\bin\clang.exe");
+    installed.is_file().then(|| installed.to_path_buf())
+}
+
+/// `None` when clang or the seeds are missing.
 fn tools(work: &Path) -> Option<Tools> {
-    let src = repo().join("selfhost/src");
-    if !src.join("check_paths.train").is_file() || !src.join("compile_paths.train").is_file() {
+    let clang = clang()?;
+    let rt = repo().join("selfhost/rt");
+    let seed = repo().join("selfhost/seed");
+    if !seed.join("trainself.ll").is_file() {
         return None;
     }
-    let runtime = repo().join("selfhost/runtime");
-    let objects = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .static_crt(true)
-        .cargo_metadata(false)
-        .out_dir(work)
-        .file(runtime.join("input.c"))
-        .file(runtime.join("files.c"))
-        .compile_intermediates();
-    let build = |driver: &str, name: &str| {
-        let exe = work.join(locomotive::exe_name(name));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
-        command.arg(src.join(driver));
-        for object in &objects {
-            command.arg("--link").arg(object);
-        }
-        let status = command.arg("-o").arg(&exe).status().unwrap();
-        assert!(status.success(), "trainc could not build {driver}");
-        exe
-    };
-    let checker = build("check_paths.train", "parity_check");
-    let compiler = build("compile_paths.train", "parity_compile");
-    let cc = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .cargo_metadata(false)
-        .out_dir(work)
-        .get_compiler();
-    Some(Tools { checker, compiler, cc, runtime })
+    let home = work.join("train");
+    std::fs::create_dir_all(home.join("rt")).unwrap();
+    std::fs::create_dir_all(home.join("railway")).unwrap();
+    let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+        std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
+    }
+    std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
+    copy_tree(&repo().join("railway"), &home.join("railway"));
+    let trainself = home.join(locomotive::exe_name("trainself"));
+    let mut link = Command::new(&clang);
+    link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+        link.arg(home.join("rt").join(name));
+    }
+    link.arg("-o").arg(&trainself);
+    if cfg!(windows) {
+        link.arg("-Wl,/STACK:268435456");
+    }
+    let linked = link.output().unwrap();
+    assert!(linked.status.success(), "clang rejected the seed: {}", String::from_utf8_lossy(&linked.stderr));
+    Some(Tools { trainself, clang })
 }
 
-/// Run a path driver on `source`, passing its path on stdin.
-fn run_driver(driver: &Path, source: &Path) -> Result<std::process::Output, String> {
-    let mut child = Command::new(driver)
-        .env("TRAIN_RAILWAY", repo().join("railway"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", driver.display()))?;
-    let path = source.to_string_lossy().replace('\\', "/");
-    child.stdin.take().unwrap().write_all(path.as_bytes()).map_err(|e| e.to_string())?;
-    child.wait_with_output().map_err(|e| e.to_string())
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_tree(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// Run `trainself` with `args`; its runtime and Railway are beside it.
+fn run_driver(tools: &Tools, args: &[&std::ffi::OsStr]) -> Result<std::process::Output, String> {
+    Command::new(&tools.trainself)
+        .args(args)
+        .env_remove("TRAIN_RAILWAY")
+        .env_remove("TRAIN_RT")
+        .env("TRAIN_CLANG", &tools.clang)
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", tools.trainself.display()))
 }
 
 fn codes(text: &str) -> Vec<String> {
@@ -190,12 +195,12 @@ fn header(path: &Path, key: &str) -> String {
 
 fn classify(id: &str, file: &Path, work: &Path, tools: Option<&Tools>) -> Class {
     let Some(tools) = tools else {
-        return Class::Unsupported("no self-hosted check_paths/compile_paths drivers yet".into());
+        return Class::Unsupported("clang or the trainself seeds are missing".into());
     };
     // Front end: trainc's diagnostic codes versus the self-host's.
     let reference = locomotive::check_file(file).unwrap();
     let want: Vec<String> = reference.diagnostics.iter().map(|d| d.code.to_string()).collect();
-    let got = match run_driver(&tools.checker, file) {
+    let got = match run_driver(tools, &[std::ffi::OsStr::new("--check"), file.as_os_str()]) {
         Ok(o) => {
             let text = norm(&o.stdout);
             if text.contains("T0099") {
@@ -211,30 +216,21 @@ fn classify(id: &str, file: &Path, work: &Path, tools: Option<&Tools>) -> Class 
     if id.starts_with("compile-fail/") {
         return Class::Match;
     }
-    let out = match run_driver(&tools.compiler, file) {
+    let stem = id.replace('/', "_");
+    let exe = work.join(locomotive::exe_name(&stem));
+    let out = match run_driver(tools, &[file.as_os_str(), std::ffi::OsStr::new("-o"), exe.as_os_str()]) {
         Ok(o) => o,
         Err(e) => return Class::Unsupported(e),
     };
-    let c = norm(&out.stdout);
-    if c.contains("T0099") {
+    let text = norm(&out.stdout);
+    if text.contains("T0099") {
         return Class::Unsupported("self-host reported T0099".into());
     }
-    let stem = id.replace('/', "_");
-    let c_path = work.join(format!("{stem}.c"));
-    let exe = work.join(locomotive::exe_name(&stem));
-    std::fs::write(&c_path, c).unwrap();
-    let mut command = tools.cc.to_command();
-    command.current_dir(work).arg(&c_path);
-    if tools.cc.is_like_msvc() {
-        command.arg("/I").arg(&tools.runtime).arg(format!("/Fe{}", exe.display()));
-    } else {
-        command.arg("-I").arg(&tools.runtime).arg("-o").arg(&exe);
-    }
-    let built = command.output().unwrap();
-    if !built.status.success() {
+    if !out.status.success() {
         return Class::Mismatch(format!(
-            "emitted C does not compile: {}",
-            norm(&built.stderr).lines().next().unwrap_or("")
+            "trainself could not build it: {} {}",
+            text.lines().next().unwrap_or(""),
+            norm(&out.stderr).lines().next().unwrap_or("")
         ));
     }
     let run = Command::new(&exe).output().unwrap();

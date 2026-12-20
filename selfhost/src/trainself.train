@@ -14,12 +14,14 @@ board loader;
 //     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR]
 //                          [--clang PATH] [--link ARG]...
 //     trainself --lib rt.carriage -o rt.ll
+//     trainself --check main.train
 //
 // It loads the entry file and every boarded carriage, checks the program,
 // emits LLVM IR and runs clang to produce a native executable, linked with
 // the runtime in the `rt` directory (rt.ll, arith.ll, mem.ll, exit.ll and a
 // platform file). `--emit-ir` stops after writing the IR. `--link` passes one
-// more input or option to clang. `--lib` compiles one carriage as a runtime
+// more input or option to clang. `--check` reports diagnostics and writes
+// nothing (exit status 1 if there are any). `--lib` compiles one carriage as a runtime
 // library: IR only, every function named `rt_<name>`, no `main`; it is how
 // `rt.ll` is produced from `selfhost/rt/rt.carriage`.
 //
@@ -269,6 +271,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>) {
 fn usage() {
     say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR] [--clang PATH] [--link ARG]...");
     say("       trainself --lib runtime.carriage [-o out.ll]");
+    say("       trainself --check main.train");
 }
 
 depart {
@@ -281,12 +284,16 @@ depart {
     let mut extra: Vec<i64> = Vec.new();
     let mut emit_ir = false;
     let mut lib = false;
+    let mut check_only = false;
     let mut bad = false;
     let mut n: i32 = 1;
     while n < count {
         let a = argument(n);
         let has_value = n + 1 < count;
         if is(a, String.from("--emit-ir")) {
+            emit_ir = true;
+        } else if is(a, String.from("--check")) {
+            check_only = true;
             emit_ir = true;
         } else if is(a, String.from("--lib")) {
             lib = true;
@@ -381,6 +388,7 @@ depart {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
     if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }
+    if check_only { return; }
     let mut loc = llvm.new_loc();
     let mut m: u64 = 0;
     while m < out.names.size() {
