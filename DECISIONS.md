@@ -523,8 +523,51 @@ sets binary stdin on Windows to preserve byte offsets, distinguishes I/O
 errors from EOF and provides process failure status. Train handles decoding,
 input size limits and diagnostics. Binding modes survive into the AST for
 future ownership analysis.
+## D-051: Differential parity harness is an ignored cargo test with a checked-in baseline (2026-12-20)
 
-## D-051 Self-hosted generics by monomorphization
+The self-host versus `trainc` comparison over every `tests/` case lives in
+`crates/locomotive/tests/parity.rs`, not an xtask, so it reuses
+`locomotive::check_file` and the temp-dir helpers and needs no new crate. The
+full run is `#[ignore]` (it shells out to `train run` and a C compiler per
+case): `cargo test -p locomotive --test parity -- --ignored --nocapture`. It
+classifies each case MATCH, MISMATCH or UNSUPPORTED (no driver, no C
+compiler, or the self-host reported T0099), prints a table, and writes
+`target/parity-report.json`. The default-suite guard is
+`tests/parity-baseline.txt`, a list of cases that must keep matching: the
+ignored run fails if any listed case regresses or any MISMATCH appears, and
+`TRAIN_PARITY_UPDATE=1` regenerates the list. The default `cargo test` only
+checks the baseline names real cases, so it stays fast. The self-host drivers
+are `selfhost/src/validate.train` and `compile.train` (stdin source), run via
+`train run`; where they do not exist the case is UNSUPPORTED.
+
+## D-052: Self-hosted ownership checking mirrors trainc's CFG analysis with state merging
+The self-hosted checker is a single AST walk, while `trainc` runs a move
+analysis over the TIR control-flow graph. To match it, `match` arms start from
+the pre-arm state and fall-through states are unioned exactly; loop bodies are
+checked twice with `continue` states feeding the back edge and `break` states
+forming the loop exit; a diverging body contributes no flow. Mutating built-in
+methods reserve their receiver while arguments are evaluated, as
+`reserve_receiver` does. Writes to an immutable owner report T0022 only. Rules
+for constructs the subset rejects (closures, tasks, slices) are listed as not
+applicable in `docs/OWNERSHIP_DIAGNOSTICS.md`.
+
+## D-053: Module loading through a read-only file shim
+
+The self-hosted compiler loads files via `selfhost/runtime/files.c`: the
+program builds a path one byte at a time (`loco_path_push`), opens it read-only
+(`loco_file_open`), streams bytes (`loco_file_next`) and closes it. One file is
+open at a time, paths are capped at 4096 bytes, NUL bytes invalidate the path,
+nothing is written, and I/O errors exit with status 102. The entry path arrives
+on stdin because Train has no `argv`. `loader.carriage` mirrors
+`check_program_with` in `crates/locomotive`: lookup next to the boarding file,
+then the entry file's directory, with cycles and duplicate-alias rules intact.
+Module names are recovered from item spans because `String` has no per-byte
+access. `railway.*` and Freight packages are rejected with T0032 until
+supported. The loader is a separate driver (`load.train`) so `check.carriage`
+and `emit.carriage` stay single-module until cross-carriage resolution lands.
+
+
+## D-054 Self-hosted generics by monomorphization
 
 The self-hosted checker and C backend support generic functions, structs and
 enums without trait bounds. Bounds (`<T: Trait>`) are detected by the parser

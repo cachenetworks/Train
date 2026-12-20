@@ -4,6 +4,19 @@
 
 ## Self-hosting work
 
+### Differential parity scoreboard
+
+`crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
+`trainc` and the self-hosted compiler. On this branch the self-host has only a
+lexer and parser: there is no `validate.train` or `compile.train` driver, no
+checker, no C emitter and no source input, so the harness has nothing to run.
+Measured result over 131 cases: 0 MATCH, 0 MISMATCH, 131 UNSUPPORTED
+(run-pass 33, run-fail 14, compile-fail 84; all "no self-hosted driver yet").
+The driver path of the harness (diagnostic-code comparison, emit C, compile,
+run) is written but has not been exercised against a real driver on this
+branch. `tests/parity-baseline.txt` is empty and will list MATCH cases as they
+appear.
+
 ### Self-hosted port (`selfhost/`, in progress)
 
 The active Freight project reads source from stdin, lexes (UTF-8 with byte
@@ -11,16 +24,21 @@ offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and
 explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-`struct`s, `enum`s and `match` with exhaustiveness checking, generic
-functions, structs and enums without trait bounds (inferred type arguments,
-checked per instance; monomorphized in the C backend), `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
-element assignment, `pop`), functions, `if`/`else`, `while`,
+`struct`s with inherent `impl` methods, `enum`s and `match` with exhaustiveness
+checking, generic functions, structs and enums without trait bounds (inferred type arguments, checked per instance; monomorphized in the C backend), `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
+element assignment, `pop`, `slice`, `for` over a `Vec`/`Slice`, `Slice<T>`,
+and `String`/struct/enum elements), `String.slice`, `==`/`!=` on structs and enums of scalars,
+functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
-(T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
+(T0080/T0081/T0082, with branch, `match`, `break`/`continue` and method-receiver
+reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. Constructs outside the scalar subset are rejected with
+output) against `trainc`. `load.train` additionally loads a named entry
+file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
+shim), validated against `trainc` on multi-file projects; the checker and
+emitter still handle one module, so boarding programs are not yet compiled. Constructs outside the scalar subset are rejected with
 T0099. Trait-bounded generics, traits, closures, the full semantic pass over them, and
 self-compilation remain open. See [build instructions](selfhost/README.md).
 

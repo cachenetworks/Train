@@ -12,11 +12,37 @@ minor versions may contain breaking changes.
   backend monomorphizes (one C function and typedef per instance, named in
   first-use order). Result values of `if` and `match` now carry their struct
   or enum type in the C backend. Differential tests in
-  `crates/locomotive/tests/selfhost_generics.rs` (D-051).
+  `crates/locomotive/tests/selfhost_generics.rs` (D-054).
 
+- Self-hosted checker: ownership and borrow parity with `trainc` for the
+  supported subset. `match` arms are checked independently and merged
+  exactly, `break` and `continue` carry their move state to the loop exit and
+  back edge, `break` is accepted inside `while`, field and element writes to a
+  moved variable report T0080, writes to a loaned owner (including element
+  writes and mutating methods) report T0081 only for mutable owners, and a
+  mutating method reserves its receiver while its arguments are checked.
+  The inventory is in `docs/OWNERSHIP_DIAGNOSTICS.md`.
+- Self-hosted port: named source paths and module loading. `selfhost/src/load.train`
+  and `loader.carriage` load an entry file and its boarded carriages (sibling,
+  entry-directory and nested `a.b` lookup, cycles allowed) and report
+  T0006/T0012/T0025/T0032/T0034/T0036 like `trainc`; the parser now accepts
+  dotted `carriage a.b;` names. Differentially tested on multi-file projects.
+  Cross-carriage checking and codegen remain open.
+- Self-hosted port: `Vec.slice` and `String.slice`, `Slice<T>` values and
+  annotations, `for x in v` over a `Vec` or `Slice`, and `Vec` elements of
+  `String`, struct and enum types in the self-hosted checker and C backend,
+  with differential tests against `trainc`. The ticket that expected `T0099`
+  for collection `for` now tests the working feature.
+- Self-hosted `==`/`!=` on structs and enums, checker and codegen, matching
+  train-types: allowed when every field or payload is an integer, `bool`,
+  `char` or another such aggregate; a `String` or `Vec` inside, or `<`/`>` on
+  an aggregate, is T0028. The emitter generates one `eq_StN`/`eq_EnN` helper
+  per type and compares member by member.
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
-
+- VS Code grammar: `move`, `extern` and `signal` are highlighted as keywords only
+  in their contextual positions, not wherever the word appears.
+- Differential parity harness (`crates/locomotive/tests/parity.rs`, D-051): classifies every `tests/` case as MATCH, MISMATCH or UNSUPPORTED between `trainc` and the self-hosted compiler, writes `target/parity-report.json`, and guards regressions with `tests/parity-baseline.txt`.
 - Self-hosted port (`selfhost/`): the active self-hosting approach (D-048)
   ports `trainc` into the full Train language as a Freight project built by
   `trainc`. Stage 1 is the lexer: `token.carriage` defines the token kinds and
@@ -59,6 +85,16 @@ minor versions may contain breaking changes.
   output); 45 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
+- Self-hosted inherent methods: `impl Type { ... }` on non-generic structs,
+  with associated functions (`Type.f(..)`), `self`, `&self` and `&mut self`
+  methods and the `Self` type and literal. The checker registers methods,
+  checks every body, and requires a mutable place for `&mut self` calls
+  (T0022/T0063), reporting unknown methods (T0039) and arity (T0023) like
+  `trainc`. The C backend emits each method as `mt_<struct>_<name>`; `&mut self`
+  receives a pointer to the caller's variable (or field path), so writes are
+  visible. Trait and generic `impl` blocks, and unsafe/native/async/generic
+  methods, are rejected with T0099. Checked by differential cases and five
+  new checker tickets.
 - Self-hosted `Vec<T>` for scalar `T`, checker and codegen: `Vec.new`
   (element from a `let` annotation), `Vec.from([...])` with element-type
   inference and homogeneity checks, `len` (`u64`), `push` (element type,

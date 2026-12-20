@@ -149,7 +149,11 @@
         },
         {
           "name": "keyword.other.train",
-          "match": "\\b(fn|let|mut|struct|enum|impl|trait|pub|as|unsafe|async|board|carriage|extern|move|signal)\\b"
+          "match": "\\b(fn|let|mut|struct|enum|impl|trait|pub|as|unsafe|async|board|carriage)\\b"
+        },
+        {
+          "name": "keyword.other.contextual.train",
+          "match": "\\b(extern)\\b(?=\\s*\"C\")|\\b(signal)\\b(?=\\s+[A-Za-z_]\\w*\\s*:)|\\b(move)\\b(?=\\s+[A-Za-z_|])"
         },
         {
           "name": "constant.language.boolean.train",

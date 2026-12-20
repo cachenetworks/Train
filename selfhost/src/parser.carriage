@@ -144,7 +144,11 @@ impl Parser {
         if self.at(126) {
             // carriage name;
             self.bump();
-            let name = self.expect_ident(String.from("expected a module name after `carriage`"));
+            let mut name = self.expect_ident(String.from("expected a module name after `carriage`"));
+            while self.eat(20) {
+                name.push_str(".");
+                name.push_str(self.expect_ident(String.from("expected module component")));
+            }
             self.expect(17, String.from("expected `;` after `carriage`"));
             self.ast.add_item(ast.IKind.CarriageItem(name), self.span_to(start));
             return;

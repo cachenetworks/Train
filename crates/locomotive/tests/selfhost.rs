@@ -125,6 +125,135 @@ fn parse_piped_source() {
         ("depart { let x = 5; say(x[0]); }", "T0066"),
         ("depart { let mut v = Vec.from([1, 2]); let x = v.pop(); say(x); say(v.len()); }", ""),
         ("depart { let v = Vec.from([1]); let x = v.pop(); say(x); }", "T0022"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(2); say(c.get()); say(c.take()); }"#, ""),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); c.bump(2); }"#, "T0022"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); say(c.nope()); }"#, "T0039"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(); }"#, "T0023"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(1); say(c.get(5)); }"#, "T0023"),
+        (r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let c = C.new(true); }"#, "T0021"),
+        (r#"struct W { c: i64 } struct O { w: W } impl W { fn inc(&mut self) { self.c += 1; } } depart { let mut o = O { w: W { c: 0 } }; o.w.inc(); say(o.w.c); }"#, ""),
+        (r#"struct W { c: i64 } impl W { fn inc(&mut self) { self.c += 1; } } depart { let w = W { c: 0 }; w.inc(); }"#, "T0022"),
+        // Ownership and borrow checking parity (docs/OWNERSHIP_DIAGNOSTICS.md).
+        ("struct P { x: i64 } depart { let mut p = P { x: 1 }; let q = move p; p.x = 2; }", "T0080"),
+        ("struct P { x: i64 } depart { let p = P { x: 1 }; let q = move p; say(p.x); }", "T0080"),
+        ("struct P { x: i64 } depart { let mut p = P { x: 1 }; let q = move p; p = P { x: 2 }; say(p.x); }", ""),
+        ("depart { let x = String.from(\"a\"); let n = 1; match n { 1 => { let y = move x; }, _ => {} } say(x); }", "T0080"),
+        ("depart { let x = String.from(\"a\"); let n = 1; let k = match n { 1 => { let y = move x; 1 }, _ => 2 }; say(x); }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; while i < 3 { if i == 1 { let y = move x; break; } i += 1; } say(x); }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; while i < 3 { i += 1; if i == 1 { let y = move x; continue; } say(x); } }", "T0080"),
+        ("depart { let x = 1; loop { if true { let y = move x; break; } } say(x); }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; while i < 3 { i += 1; if i == 1 { let y = move x; return; } say(x); } }", ""),
+        ("fn f(s: String) { let t = move s; say(s); } depart { f(String.new()); }", "T0080"),
+        ("fn f(s: String) -> String { let t = move s; t } depart { say(f(String.new())); }", ""),
+        ("depart { let mut v = Vec.from([1]); v.push(v.pop()); }", "T0081"),
+        ("depart { let mut s = String.new(); s.push_str(\"a\"); let a = &s; say(s.len()); say(a.len()); }", ""),
+        ("depart { let mut s = String.new(); let a = &mut s; a.push_str(\"a\"); say(s.len()); }", "T0081"),
+        ("depart { let mut x = 1; let a = &x; let b = &mut x; }", "T0081"),
+        ("depart { let mut x = 1; let a = &mut x; let b = &mut x; }", "T0081"),
+        ("depart { let mut x = 1; let a = &x; let b = &x; say(a); say(b); x = 2; }", "T0081"),
+        ("depart { let mut x = 1; { let a = &x; } x = 2; }", ""),
+        ("depart { let x = 1; let a = &x; a = 2; }", "T0022"),
+        ("depart { let mut x = 1; let a = &mut x; a = 2; say(a); }", ""),
+        ("depart { let mut x = 1; let a = &x; let y = move a; }", "T0082"),
+        ("depart { let mut x = 1; let a = &mut x; let y = move x; }", "T0081"),
+        ("depart { let mut x = 1; let a = &x; let y = move x; say(a); }", "T0081"),
+        ("depart { let mut x = 1; let y = move x; let z = move x; }", "T0080"),
+        ("depart { let mut x = 1; let y = move x; let a = &x; }", "T0080"),
+        ("depart { let mut x = 1; let y = move x; let a = &mut x; }", "T0080"),
+        ("depart { let mut x = 1; let y = move x; x += 1; }", "T0080"),
+        ("depart { let mut x = 1; let y = move x; x = 2; x += 1; say(x); }", ""),
+        ("depart { let x = 1; let a = &x; let b = move a; }", "T0082"),
+        ("depart { let mut x = 1; let mut a = &x; }", "T0082"),
+        ("depart { let mut x = 1; let a: i64 = &x; }", "T0082"),
+        ("depart { let x = 1; let y: i64 = move x; say(y); }", ""),
+        ("depart { let x = 1; let y: bool = move x; }", "T0021"),
+        ("depart { let x = String.from(\"a\"); if true { let y = move x; } else { say(x); } }", ""),
+        ("depart { let x = String.from(\"a\"); if true { let y = move x; } else { let z = move x; } say(1); }", ""),
+        ("depart { let x = String.from(\"a\"); let b = true; if b { let y = move x; } else { } say(1); }", ""),
+        ("depart { let x = 1; let y = move x; say(y); let x = 5; say(x); }", ""),
+        ("depart { let x = 1; let y = move x; { let x = 5; say(x); } }", ""),
+        ("depart { let x = 1; for i in 0..3 { let y = move x; } }", "T0080"),
+        ("depart { let x = 1; for i in 0..3 { say(i); } let y = move x; say(y); }", ""),
+        ("depart { let mut v = Vec.from([1]); let r = &v; say(v.len()); say(r.len()); }", ""),
+        ("depart { let mut v = Vec.from([1]); let r = &mut v; say(v.len()); }", "T0081"),
+        ("depart { let mut v = Vec.from([1]); let r = &v; v[0] = 2; }", "T0081"),
+        ("depart { let mut v = Vec.from([1]); let r = &v; let q = move v; }", "T0081"),
+        ("depart { let mut v = Vec.from([1]); let w = move v; v.push(1); }", "T0080"),
+        ("depart { let mut v = Vec.from([1]); let w = move v; say(v[0]); }", "T0080"),
+        ("depart { let mut v = Vec.from([1]); let w = move v; v[0] = 1; }", "T0080"),
+        ("depart { let mut v = Vec.from([1]); let w = move v; v = Vec.new(); v.push(2); say(v[0]); }", ""),
+        ("depart { let mut s = String.new(); let w = move s; s.push_str(\"a\"); }", "T0080"),
+        ("depart { let mut s = String.new(); let w = move s; say(\"{s}\"); }", "T0080"),
+        ("struct P { n: String } depart { let p = P { n: String.new() }; let q = move p; say(p.n); }", "T0080"),
+        ("struct P { n: String } depart { let mut p = P { n: String.new() }; let t = move p; p = P { n: String.new() }; say(p.n.len()); }", ""),
+        ("struct P { n: i64 } depart { let mut p = P { n: 1 }; let a = &p; p.n = 2; }", "T0081"),
+        ("struct P { n: i64 } depart { let mut p = P { n: 1 }; let a = &mut p; say(p.n); }", "T0081"),
+        ("struct P { n: i64 } depart { let mut p = P { n: 1 }; let a = &mut p; a.n = 5; say(p.n); }", "T0081"),
+        ("struct P { n: i64 } depart { let p = P { n: 1 }; let a = &mut p; }", "T0081"),
+        ("struct P { n: i64 } depart { let mut p = P { n: 1 }; let a = &p; say(a.n); say(p.n); }", ""),
+        ("depart { let mut x = 1; let a = &mut x; if true { let b = &x; } }", "T0081"),
+        ("depart { let mut x = 1; if true { let a = &mut x; a += 1; } say(x); }", ""),
+        ("depart { let x = 1; let a = &x; let c = a + 1; say(c); }", ""),
+        ("depart { let mut x = 1; let a = &x; x += 1; }", "T0081"),
+        ("depart { let x = 1; let a = &x; let b = &x; say(a + b); }", ""),
+        ("enum E { A(String), B } depart { let e = E.A(String.new()); let f = move e; match e { E.A(s) => {}, E.B => {} } }", "T0080"),
+        ("enum E { A(String), B } depart { let e = E.B; match e { E.A(s) => { let t = move s; say(s); }, E.B => {} } }", "T0080"),
+        ("enum E { A(i64), B } depart { let e = E.A(1); let k = match e { E.A(n) => { let m = move n; 1 }, E.B => 2 }; say(k); }", ""),
+        ("depart { let x = 1; let c = true; let y = if c { move x } else { 2 }; }", "T0010"),
+        ("depart { let x = 1; let a = &x; x = 2; }", "T0022"),
+        ("depart { let mut v = Vec.from([1]); let r = &v; v.push(2); }", "T0081"),
+        ("depart { let v = Vec.from([1]); let r = &v; v.push(2); }", "T0022"),
+        ("depart { let mut s = String.new(); let r = &s; s.push_str(\"a\"); }", "T0081"),
+        ("depart { let mut s = String.new(); let r = &mut s; s.push_str(\"a\"); }", "T0081"),
+        ("depart { let mut x = 1; let y = String.from(\"a\"); match x { 1 => { let t = move y; }, _ => { say(y); } } }", ""),
+        ("depart { let y = String.from(\"a\"); let x = 1; match x { 1 => { let t = move y; }, _ => { let u = move y; } } say(1); }", ""),
+        ("depart { let mut y = String.from(\"a\"); let x = 1; match x { 1 => { let t = move y; y = String.new(); }, _ => { y = String.new(); let q = move y; y = String.new(); } } say(y); }", ""),
+        ("depart { let y = String.from(\"a\"); let x = 1; match x { 1 => { let t = move y; return; }, _ => { say(y); } } say(y); }", ""),
+        ("depart { let y = String.from(\"a\"); let x = 1; match x { 1 => { let t = move y; return; }, _ => {} } say(y); }", ""),
+        ("depart { let y = String.from(\"a\"); let x = 1; match x { 1 => { let t = move y; }, _ => {} } say(y); }", "T0080"),
+        ("depart { let x = 1; while true { let y = move x; break; } }", ""),
+        ("depart { let x = 1; loop { let y = move x; break; } say(x); }", "T0080"),
+        ("depart { let mut x = 1; loop { let y = move x; x = 2; break; } say(x); }", ""),
+        ("depart { let x = 1; let mut i = 0; loop { if i > 3 { break; } let y = move x; continue; } say(x); }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; while i < 5 { i += 1; if i == 2 { let y = move x; continue; } say(x); } }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; for j in 0..3 { if j == 1 { let y = move x; break; } } say(x); }", "T0080"),
+        ("depart { let x = 1; for j in 0..3 { let y = move x; break; } }", ""),
+        ("depart { let x = 1; let mut i = 0; while i < 3 { i += 1; while i < 2 { let y = move x; break; } say(x); } }", "T0080"),
+        ("depart { let x = 1; let mut i = 0; while i < 3 { i += 1; loop { let y = move x; break; } } }", "T0080"),
+        ("depart { let mut x = 1; let a = &mut x; let b = &mut x; say(a); }", "T0081"),
+        ("depart { let mut v = Vec.from([1]); let r = &mut v; r.push(2); say(r.len()); }", ""),
+        ("depart { let mut v = Vec.from([1]); v.push(v.len()); }", "T0021"),
+        ("depart { let mut v = Vec.from([1]); v[0] = v.pop(); }", ""),
+        ("depart { let mut v = Vec.from([1]); { let r = &v; say(r.len()); } v.push(3); }", ""),
+        ("depart { let mut p = 1; let q = move p; p = 2; let r = move p; }", ""),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0, 1); say(s.len()); say(s[0]); }", ""),
+        ("depart { let v = Vec.from([1, 2]); for x in v.slice(0, 2) { say(x); } }", ""),
+        ("depart { let v = Vec.from([1, 2]); for x in v { say(x + 1); } say(v.len()); }", ""),
+        ("depart { let v = Vec.from([1, 2]); let mut s = v.slice(0, 1); s[0] = 5; }", "T0030"),
+        ("depart { let v = Vec.from([1, 2]); let mut s = v.slice(0, 1); s.push(5); }", "T0039"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0, 1); let t = s.slice(0, 1); }", "T0039"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0); }", "T0023"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(true, 1); }", "T0021"),
+        ("depart { let v = Vec.from([1, 2]); for x in v { let y: bool = x; } }", "T0021"),
+        ("depart { for x in 5 { say(x); } }", "T0066"),
+        (r#"depart { for c in String.from("ab") { say(c); } }"#, "T0066"),
+        (r#"depart { let s = String.from("abc"); let t = s.slice(0, 2); say(t); say(t.len()); }"#, ""),
+        (r#"depart { let s = String.from("abc"); let t: String = s.slice(1, 3); say(t == String.from("bc")); }"#, ""),
+        (r#"depart { let s = String.from("abc"); let t = s.slice(0, true); }"#, "T0021"),
+        ("depart { let v: Vec<String> = Vec.new(); say(v.len()); }", ""),
+        (r#"depart { let mut v: Vec<String> = Vec.new(); v.push(5); }"#, "T0021"),
+        ("struct P { x: i64 } depart { let v = Vec.from([P { x: 1 }]); for p in v { say(p.x); } }", ""),
+        ("struct P { x: i64 } depart { let v = Vec.from([P { x: 1 }]); for p in v { say(p); } }", "T0021"),
+        ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([4]); say(f(v.slice(0, 1))); }", ""),
+        ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([true]); say(f(v.slice(0, 1))); }", "T0021"),
+        ("enum E { A, B } depart { let e = E.A; say(e == E.A); say(e != E.B); }", ""),
+        ("enum T { N, S(i64) } depart { say(T.S(3) == T.N); }", ""),
+        ("struct P { x: i64, y: bool } depart { let p = P { x: 1, y: true }; say(p == P { x: 1, y: true }); }", ""),
+        ("enum E { A, B } depart { say(E.A < E.B); }", "T0028"),
+        ("enum S { M(String) } depart { say(S.M(String.from(\"x\")) == S.M(String.from(\"x\"))); }", "T0028"),
+        ("struct S { s: String } depart { let a = S { s: String.from(\"x\") }; say(a == S { s: String.from(\"x\") }); }", "T0028"),
+        ("enum E { A } depart { say(E.A == 3); }", "T0028"),
+        ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -192,6 +321,34 @@ fn parse_piped_source() {
         "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
         "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
         "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
+        r#"struct C { n: i64 } impl C { fn new(n: i64) -> C { Self { n: n } } fn get(&self) -> i64 { self.n } fn bump(&mut self, d: i64) { self.n += d; } fn take(self) -> i64 { self.n * 2 } } depart { let mut c = C.new(1); c.bump(2); say(c.get()); say(c.take()); }"#,
+        r#"struct W { c: i64 } struct O { w: W, k: i64 } impl W { fn inc(&mut self, by: i64) { self.c += by; } fn val(&self) -> i64 { self.c } } depart { let mut o = O { w: W { c: 1 }, k: 5 }; o.w.inc(10); o.w.inc(o.k); say(o.w.val()); say(o.k); }"#,
+        r#"struct P { x: i64, y: i64 } impl P { fn sum(&self) -> i64 { self.x + self.y } fn shift(&mut self, d: i64) { self.x += d; self.y += d; } fn twice(&mut self) { self.shift(1); self.shift(1); } fn mk(a: i64) -> Self { P { x: a, y: a } } } fn sum(p: i64) -> i64 { p + 100 } depart { let mut p = P.mk(3); p.twice(); say(p.sum()); say(sum(1)); }"#,
+        r#"struct S { n: i64 } impl S { fn bad(&self) -> i64 { 1 / (self.n - self.n) } } depart { let s = S { n: 1 }; say(s.bad()); }"#,
+        "depart { let v = Vec.from([1, 2, 3, 4]); let s = v.slice(1, 3); say(s.len()); say(s[0]); say(s[1]); }",
+        "depart { let mut v = Vec.from([1, 2, 3]); let s = v.slice(0, 3); v[0] = 9; v.push(4); say(s[0]); say(s.len()); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v.slice(0, v.len()) { t += x; } say(t); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v { if x == 6 { continue; } t += x; } say(t); }",
+        "depart { let mut v = Vec.from([1, 2]); let mut n = 0; for x in v { v.push(x); n += 1; } say(n); say(v.len()); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s = v.slice(1, 1); say(s.len()); for x in s { say(x); } }",
+        "depart { let v = Vec.from([true, false]); for b in v.slice(0, 2) { say(b); } }",
+        "depart { let v = Vec.from(['a', 'b', 'c']); for c in v.slice(1, 3) { say(c); } }",
+        r#"depart { let s = String.from("hello"); say(s.slice(1, 4)); say(s.slice(0, 0).len()); say(s.slice(2, 5)); }"#,
+        r#"depart { let s = String.from("café!"); say(s.slice(0, 3)); say(s.slice(5, 6)); }"#,
+        r#"depart { let mut v: Vec<String> = Vec.new(); v.push(String.from("ab")); v.push(String.from("cd")); say(v[1]); say(v.len()); let t = v.pop(); say(t); }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy")]); for s in v { say(s); say(s.len()); } }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy"), String.from("z")]); let w = v.slice(1, 3); say(w.len()); say(w[0]); for s in w { say(s); } }"#,
+        "struct P { x: i64, y: i64 } depart { let mut v: Vec<P> = Vec.new(); v.push(P { x: 1, y: 2 }); v.push(P { x: 3, y: 4 }); let p = v[1]; say(p.x + p.y); say(v.len()); }",
+        "struct P { x: i64, y: i64 } depart { let v = Vec.from([P { x: 1, y: 2 }, P { x: 5, y: 6 }]); let mut t = 0; for p in v.slice(0, 2) { t += p.x * p.y; } say(t); }",
+        "struct P { x: i64 } depart { let mut v = Vec.from([P { x: 1 }]); v[0] = P { x: 8 }; let p = v.pop(); say(p.x); say(v.len()); }",
+        "enum E { A, B(i64) } depart { let v = Vec.from([E.B(4), E.A, E.B(9)]); let mut t = 0; for e in v { t += match e { E.A => 100, E.B(n) => n }; } say(t); }",
+        "fn mk() -> Vec<i64> { Vec.from([7, 8]) } depart { let v = mk(); say(v[1]); }",
+        r#"fn names() -> Vec<String> { Vec.from([String.from("p"), String.from("q")]) } depart { let v = names(); say(v[1]); }"#,
+        "fn total(s: Slice<i64>) -> i64 { let mut t = 0; for x in s { t += x; } t } depart { let v = Vec.from([1, 2, 3]); say(total(v.slice(0, 3))); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s: Slice<i64> = v.slice(0, 2); say(s.len()); }",
+        "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
+        "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
+        "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
@@ -217,8 +374,214 @@ fn parse_piped_source() {
         assert_eq!(actual.status.code(), expected.status.code(), "{source}");
         assert_eq!(actual.stdout, expected.stdout, "{source}");
     }
+    for source in [
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
+        r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
+        r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
+    ] {
+        let (status, code) = run(source.as_bytes());
+        assert_eq!(status, Some(0), "{code}");
+        std::fs::write(dir.join("program.c"), &code).unwrap();
+        let mut cc = tool.to_command();
+        cc.current_dir(&dir).arg("program.c");
+        if tool.is_like_msvc() {
+            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
+        } else {
+            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
+        }
+        assert!(cc.status().unwrap().success(), "{code}");
+        std::fs::write(&fixture, source).unwrap();
+        assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&native)
+            .status()
+            .unwrap()
+            .success());
+        let expected = Command::new(&native).output().unwrap();
+        let actual = Command::new(&program).output().unwrap();
+        assert_eq!(expected.status.code(), Some(101), "{source}");
+        assert_eq!(actual.status.code(), expected.status.code(), "{source}");
+        assert_eq!(actual.stdout, expected.stdout, "{source}");
+    }
     let (status, error) = run(b"depart { let n: u8 = 1; say(n); }");
     assert_eq!(status, Some(1));
     assert!(error.contains("T0099") && !error.contains("#include"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The self-hosted module loader, driven by a named source path, against
+/// trainc's own resolver on multi-file projects.
+#[test]
+fn load_named_paths_and_carriages() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
+    let dir = std::env::temp_dir().join(format!("train-loader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let objects = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .static_crt(true)
+        .cargo_metadata(false)
+        .out_dir(&dir)
+        .file(root.join("runtime/input.c"))
+        .file(root.join("runtime/files.c"))
+        .compile_intermediates();
+    let exe = dir.join(locomotive::exe_name("load"));
+    let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
+    build.arg(root.join("src/load.train"));
+    for object in &objects {
+        build.arg("--link").arg(object);
+    }
+    assert!(build.arg("-o").arg(&exe).status().unwrap().success());
+    let load = |path: &Path| {
+        let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(path.to_str().unwrap().replace('\\', "/").as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
+    };
+    const MAIN: &str = "depart { say(1); }";
+    // (name, files as (relative path, text), expected diagnostic code or "", modules loaded)
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize);
+    let cases: &[Case] = &[
+        ("plain", &[("main.train", MAIN)], "", 1),
+        (
+            "sibling",
+            &[
+                ("main.train", "board util; depart { say(util.one()); }"),
+                ("util.carriage", "carriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "",
+            2,
+        ),
+        (
+            "nested",
+            &[
+                ("main.train", "board engine.boiler; depart { say(boiler.heat()); }"),
+                ("engine/boiler.carriage", "carriage engine.boiler;\npub fn heat() -> i64 { 3 }"),
+            ],
+            "",
+            2,
+        ),
+        (
+            "root fallback",
+            &[
+                ("main.train", "board engine.boiler; depart { say(boiler.heat()); }"),
+                (
+                    "engine/boiler.carriage",
+                    "carriage engine.boiler;\nboard shared;\npub fn heat() -> i64 { shared.k() }",
+                ),
+                ("shared.carriage", "carriage shared;\npub fn k() -> i64 { 3 }"),
+            ],
+            "",
+            3,
+        ),
+        (
+            "cycle",
+            &[
+                ("main.train", "board a; depart { say(a.f()); }"),
+                ("a.carriage", "carriage a;\nboard b;\npub fn f() -> i64 { 1 }"),
+                ("b.carriage", "carriage b;\nboard a;\npub fn g() -> i64 { 2 }"),
+            ],
+            "",
+            3,
+        ),
+        ("missing", &[("main.train", "board nope; depart { say(1); }")], "T0032", 0),
+        (
+            "wrong name",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage other;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        (
+            "no declaration",
+            &[("main.train", "board util; depart { say(1); }"), ("util.carriage", "pub fn one() -> i64 { 1 }")],
+            "T0034",
+            0,
+        ),
+        (
+            "not first",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "fn two() -> i64 { 2 }\ncarriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        (
+            "duplicate declaration",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\ncarriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        ("entry declares carriage", &[("main.train", "carriage main;\ndepart { say(1); }")], "T0034", 0),
+        (
+            "depart in carriage",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\ndepart { say(2); }"),
+            ],
+            "T0036",
+            0,
+        ),
+        (
+            "same last segment",
+            &[
+                ("main.train", "board a.x; board b.x; depart { say(1); }"),
+                ("a/x.carriage", "carriage a.x;\npub fn f() -> i64 { 1 }"),
+                ("b/x.carriage", "carriage b.x;\npub fn f() -> i64 { 1 }"),
+            ],
+            "T0025",
+            0,
+        ),
+        (
+            "boarded twice",
+            &[
+                ("main.train", "board util; board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\npub fn f() -> i64 { 1 }"),
+            ],
+            "T0025",
+            0,
+        ),
+        ("boards entry", &[("main.train", "board main; depart { say(1); }")], "T0032", 0),
+        ("no depart", &[("main.train", "fn f() -> i64 { 1 }")], "T0012", 0),
+        (
+            "syntax error in carriage",
+            &[("main.train", "board util; depart { say(1); }"), ("util.carriage", "carriage util;\nfn (")],
+            "T00",
+            0,
+        ),
+    ];
+    for (index, (name, files, code, modules)) in cases.iter().enumerate() {
+        let project = dir.join(format!("case{index}"));
+        for (relative, text) in *files {
+            let path = project.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let entry = project.join("main.train");
+        let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").output().unwrap();
+        let errors = String::from_utf8_lossy(&reference.stderr);
+        let (status, text) = load(&entry);
+        assert_eq!(reference.status.success(), code.is_empty(), "{name}: {errors}");
+        assert_eq!(status, Some(i32::from(!code.is_empty())), "{name}: {text}");
+        assert!(text.contains(code) && errors.contains(code), "{name}: {text} / {errors}");
+        if code.is_empty() {
+            assert_eq!(text.lines().filter(|l| l.starts_with("module ")).count(), *modules, "{name}: {text}");
+        }
+    }
+    // A missing entry file is reported, not a crash.
+    let (status, text) = load(&dir.join("absent.train"));
+    assert_eq!(status, Some(1));
+    assert!(text.contains("T0032"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }

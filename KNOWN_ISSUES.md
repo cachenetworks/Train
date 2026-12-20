@@ -23,20 +23,42 @@
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
   Freeing waits for scope-based drops, which depend on the ownership checks.
+- Self-hosted methods cover only inherent `impl` blocks on non-generic structs.
+  Methods on enums, trait or generic impls, `pub` visibility across modules
+  and unsafe/native/async/generic methods are rejected with T0099. A
+  `&mut self` call needs a local or field-path receiver in the backend, and
+  `self` by value does not check use-after-move (trainc does not either).
 - The active selfhost parser handles traits, impls, closures and explicit
   move and borrow initializers. It does not check ownership or types.
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
-  Input is a byte stream on stdin. Named files, module loading and code
-  generation are pending.
+  Input is a byte stream on stdin. `load.train` loads named files and boarded
+  carriages (no `railway.*` modules or Freight packages; board names are
+  read from source text and a comment inside a `board` path is mishandled).
+  The checker and emitter do not yet resolve `module.name` across carriages, so
+  a program with `board` is still rejected by `compile.train`/`validate.train`.
 
   Integer literals are held as `u64` rather than `u128`, so a literal above
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
-- Self-hosted owned values have no `slice` views, no `for` iteration, no
-  character `push`, no owned array elements, and no ownership or move
-  checks. `move` is an undefined name. Reads copy owned values, so every read
+- Self-hosted ownership checking covers the supported subset only
+  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
+  task handles (T0087) and slice writes (T0030) are not checked because those
+  constructs are rejected as unsupported. A parser difference remains: `say(move x)`,
+  `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
+- Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
+  (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
+  and struct or enum `Vec` elements are boxed on the heap and never freed.
+  Not supported: `Vec<Vec<T>>` and `Vec<Slice<T>>` (rejected `T0099` by the
+  backend), `for` over arrays or strings, a `Vec` held in a struct field
+  or enum payload (it loses its element kind, so only integer elements read
+  back correctly), mutating a struct inside a `Vec` in place, and enums
+  with struct payloads as elements. Owned values are `I` handles, so
+  `let b = a` on a `String` or `Vec` shares the handle instead of copying
+  it as trainc does; a later mutation through either name is visible
+  through both. The port has no ownership or move checks beyond the
+  checker's loan and `move` rules. `move` is an undefined name. Reads copy owned values, so every read
   of a String costs time proportional to its length.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
@@ -154,9 +176,7 @@
   definition covers functions, methods and `let` locals, not types or fields.
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
-  `cargo install --path crates/train-lsp`. The grammar highlights `move`,
-  `extern` and `signal` as keywords wherever they appear, although the
-  lexer treats them as identifiers.
+  `cargo install --path crates/train-lsp`.
 - **Conductor has not been exercised in a live debugging session here.** The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on
@@ -167,3 +187,8 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
+- **Self-host parity is 0 of 131 cases.** The parity harness
+  (`cargo test -p locomotive --test parity -- --ignored`) reports every
+  `tests/` case UNSUPPORTED because the self-host has no `validate.train` or
+  `compile.train` driver, checker or C emitter yet. There are no MISMATCHes
+  to list. The harness's driver path is untested against a real driver.

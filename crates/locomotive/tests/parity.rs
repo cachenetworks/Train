@@ -1,0 +1,283 @@
+//! Differential parity harness: self-hosted compiler vs `trainc` on every
+//! case in `tests/` (run-pass, run-fail, compile-fail). See D-051.
+//!
+//! The reference side is `trainc` itself (`check_file` diagnostics, and the
+//! expected `.out` / `// panic:` / `// error:` data that `suite.rs` already
+//! verifies against trainc). The self-hosted side runs the drivers
+//! `selfhost/src/validate.train` (stdin: source; stdout: diagnostics, one
+//! `Txxxx` code per line) and `selfhost/src/compile.train` (stdin: source;
+//! stdout: C), via `train run`. Each case is classified:
+//!
+//! - MATCH: same diagnostic codes (compile-fail) or same output and exit
+//!   status (run-pass / run-fail, through emit C, the C compiler, run).
+//! - MISMATCH: they differ. A real bug in the self-hosted compiler.
+//! - UNSUPPORTED: no driver yet, no C compiler, or the self-host reported T0099.
+//!
+//! Default `cargo test` runs only the fast guard (`baseline_is_well_formed`).
+//! The full run is `cargo test -p locomotive --test parity -- --ignored
+//! --nocapture`. It writes `target/parity-report.json` and a summary table,
+//! and fails if a case listed in `tests/parity-baseline.txt` stops matching or
+//! any MISMATCH appears. `TRAIN_PARITY_UPDATE=1` rewrites the baseline from
+//! the current MATCH set. `TRAIN_BIN` / `CC` override tool discovery.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn baseline_path() -> PathBuf {
+    repo().join("tests/parity-baseline.txt")
+}
+
+/// Case ids like `run-pass/hello` (directory cases use their directory name).
+fn cases() -> Vec<(String, PathBuf)> {
+    let mut v = Vec::new();
+    for kind in ["run-pass", "run-fail", "compile-fail"] {
+        let mut entries: Vec<_> = std::fs::read_dir(repo().join("tests").join(kind)).unwrap().flatten().collect();
+        entries.sort_by_key(|e| e.path());
+        for e in entries {
+            let p = e.path();
+            let (name, file) = if p.is_dir() {
+                (p.file_name().unwrap().to_string_lossy().to_string(), p.join("main.train"))
+            } else if p.extension().is_some_and(|x| x == "train") {
+                (p.file_stem().unwrap().to_string_lossy().to_string(), p.clone())
+            } else {
+                continue;
+            };
+            if file.is_file() {
+                v.push((format!("{kind}/{name}"), file));
+            }
+        }
+    }
+    v
+}
+
+fn baseline() -> BTreeSet<String> {
+    std::fs::read_to_string(baseline_path())
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect()
+}
+
+/// Fast, always-on guard: every baseline entry names a real case.
+#[test]
+fn baseline_is_well_formed() {
+    let ids: BTreeSet<String> = cases().into_iter().map(|(id, _)| id).collect();
+    for b in baseline() {
+        assert!(ids.contains(&b), "tests/parity-baseline.txt names unknown case `{b}`");
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Class {
+    Match,
+    Mismatch(String),
+    Unsupported(String),
+}
+
+impl Class {
+    fn name(&self) -> &'static str {
+        match self {
+            Class::Match => "MATCH",
+            Class::Mismatch(_) => "MISMATCH",
+            Class::Unsupported(_) => "UNSUPPORTED",
+        }
+    }
+    fn detail(&self) -> &str {
+        match self {
+            Class::Match => "",
+            Class::Mismatch(d) | Class::Unsupported(d) => d,
+        }
+    }
+}
+
+fn train_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("TRAIN_BIN") {
+        return p.into();
+    }
+    let exe = if cfg!(windows) { "train.exe" } else { "train" };
+    repo().join("target/release").join(exe)
+}
+
+fn c_compiler() -> Option<String> {
+    let mut cands = Vec::new();
+    if let Ok(c) = std::env::var("CC") {
+        cands.push(c);
+    }
+    cands.extend(["cc", "gcc", "clang"].map(String::from));
+    cands.into_iter().find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
+}
+
+fn run_driver(driver: &Path, source: &Path) -> Result<std::process::Output, String> {
+    let input = std::fs::File::open(source).map_err(|e| e.to_string())?;
+    Command::new(train_bin())
+        .arg("run")
+        .arg(driver)
+        .stdin(Stdio::from(input))
+        .output()
+        .map_err(|e| format!("cannot run train: {e}"))
+}
+
+fn codes(text: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for tok in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let b = tok.as_bytes();
+        if b.len() == 5 && b[0] == b'T' && b[1..].iter().all(u8::is_ascii_digit) {
+            v.push(tok.to_string());
+        }
+    }
+    v
+}
+
+fn norm(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).replace("\r\n", "\n")
+}
+
+fn header(path: &Path, key: &str) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines().next().and_then(|l| l.strip_prefix(&format!("// {key}:"))).unwrap_or_default().trim().to_string()
+}
+
+fn classify(id: &str, file: &Path, work: &Path, cc: Option<&str>) -> Class {
+    let validate = repo().join("selfhost/src/validate.train");
+    let compile = repo().join("selfhost/src/compile.train");
+    if !validate.is_file() {
+        return Class::Unsupported("no self-hosted validate.train driver yet".into());
+    }
+    // Front end: trainc's diagnostic codes versus the self-host's.
+    let reference = locomotive::check_file(file).unwrap();
+    let want: Vec<String> = reference.diagnostics.iter().map(|d| d.code.to_string()).collect();
+    let got = match run_driver(&validate, file) {
+        Ok(o) => {
+            let text = norm(&o.stdout);
+            if text.contains("T0099") {
+                return Class::Unsupported("self-host reported T0099".into());
+            }
+            codes(&text)
+        }
+        Err(e) => return Class::Unsupported(e),
+    };
+    if got != want {
+        return Class::Mismatch(format!("diagnostics: trainc {want:?}, self-host {got:?}"));
+    }
+    if id.starts_with("compile-fail/") {
+        return Class::Match;
+    }
+    if !compile.is_file() {
+        return Class::Unsupported("no self-hosted compile.train driver yet".into());
+    }
+    let Some(cc) = cc else { return Class::Unsupported("no C compiler found".into()) };
+    let out = match run_driver(&compile, file) {
+        Ok(o) => o,
+        Err(e) => return Class::Unsupported(e),
+    };
+    let c = norm(&out.stdout);
+    if c.contains("T0099") {
+        return Class::Unsupported("self-host reported T0099".into());
+    }
+    let stem = id.replace('/', "_");
+    let c_path = work.join(format!("{stem}.c"));
+    let exe = work.join(locomotive::exe_name(&stem));
+    std::fs::write(&c_path, c).unwrap();
+    let built = Command::new(cc).arg(&c_path).arg("-o").arg(&exe).output().unwrap();
+    if !built.status.success() {
+        return Class::Mismatch(format!(
+            "emitted C does not compile: {}",
+            norm(&built.stderr).lines().next().unwrap_or("")
+        ));
+    }
+    let run = Command::new(&exe).output().unwrap();
+    if id.starts_with("run-pass/") {
+        let expected = norm(&std::fs::read(file.with_extension("out")).unwrap_or_default());
+        if run.status.code() != Some(0) || norm(&run.stdout) != expected {
+            return Class::Mismatch(format!("run output or exit differs (exit {:?})", run.status.code()));
+        }
+    } else {
+        let want = header(file, "panic");
+        let err = norm(&run.stderr);
+        if run.status.code() != Some(101) || !err.starts_with(&format!("train: panic: {want}")) {
+            return Class::Mismatch(format!("panic behaviour differs (exit {:?})", run.status.code()));
+        }
+    }
+    Class::Match
+}
+
+fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            c if (c as u32) < 0x20 => o.push(' '),
+            c => o.push(c),
+        }
+    }
+    o + "\""
+}
+
+#[test]
+#[ignore = "full parity run; see module docs"]
+fn parity_full() {
+    let work = locomotive::private_temp_dir("train-parity").unwrap();
+    let cc = c_compiler();
+    let mut results = Vec::new();
+    for (id, file) in cases() {
+        let class = classify(&id, &file, &work, cc.as_deref());
+        results.push((id, class));
+    }
+    let count = |n: &str| results.iter().filter(|(_, c)| c.name() == n).count();
+    let (m, x, u) = (count("MATCH"), count("MISMATCH"), count("UNSUPPORTED"));
+    println!("{:<14} {:>5}", "class", "cases");
+    println!(
+        "{:<14} {m:>5}\n{:<14} {x:>5}\n{:<14} {u:>5}\n{:<14} {:>5}",
+        "MATCH",
+        "MISMATCH",
+        "UNSUPPORTED",
+        "total",
+        results.len()
+    );
+    for kind in ["run-pass", "run-fail", "compile-fail"] {
+        let n = |c: &str| results.iter().filter(|(id, k)| id.starts_with(kind) && k.name() == c).count();
+        println!("  {kind:<13} match {} mismatch {} unsupported {}", n("MATCH"), n("MISMATCH"), n("UNSUPPORTED"));
+    }
+    for (id, c) in results.iter().filter(|(_, c)| matches!(c, Class::Mismatch(_))) {
+        println!("MISMATCH {id}: {}", c.detail());
+    }
+    let rows: Vec<String> = results
+        .iter()
+        .map(|(id, c)| {
+            format!("{{\"case\":{},\"class\":\"{}\",\"detail\":{}}}", json_str(id), c.name(), json_str(c.detail()))
+        })
+        .collect();
+    let json = format!(
+        "{{\"match\":{m},\"mismatch\":{x},\"unsupported\":{u},\"total\":{},\"cases\":[{}]}}\n",
+        results.len(),
+        rows.join(",")
+    );
+    let report = repo().join("target/parity-report.json");
+    std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+    std::fs::write(&report, json).unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+
+    let matching: BTreeSet<String> =
+        results.iter().filter(|(_, c)| *c == Class::Match).map(|(id, _)| id.clone()).collect();
+    if std::env::var("TRAIN_PARITY_UPDATE").is_ok() {
+        let mut text = String::from("# Cases the self-hosted compiler must keep matching trainc (one per line).\n# Regenerate: TRAIN_PARITY_UPDATE=1 cargo test -p locomotive --test parity -- --ignored\n");
+        for id in &matching {
+            text.push_str(id);
+            text.push('\n');
+        }
+        std::fs::write(baseline_path(), text).unwrap();
+        return;
+    }
+    let regressed: Vec<_> = baseline().difference(&matching).cloned().collect();
+    assert!(regressed.is_empty(), "baseline cases no longer MATCH: {regressed:?}");
+    assert_eq!(x, 0, "{x} MISMATCH case(s); see target/parity-report.json");
+}
