@@ -10,7 +10,8 @@ board prelude;
 unsafe extern "C" fn loco_input_reject();
 
 depart {
-    let lexed = lexer.lex(input.read_source());
+    let src = input.read_source();
+    let lexed = lexer.lex(src);
     for d in lexed.diags.slice(0, lexed.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
@@ -29,7 +30,9 @@ depart {
     if checked.diags.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };
     }
-    let generated = emit.generate(tree, checked.types);
+    let mut loc = emit.new_loc();
+    loc.add(0, Vec.new(), src);
+    let generated = emit.generate_at(tree, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

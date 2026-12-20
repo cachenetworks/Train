@@ -176,8 +176,8 @@ static inline I display(I a, int kind) {
     }
     return 0;
 }
-static inline I demand(I a) {
-    return a ? 0 : panic_train("assertion failed");
+static inline I demand(I a, const char *message) {
+    return a ? 0 : panic_train(message);
 }
 
 #include "strvec.h"

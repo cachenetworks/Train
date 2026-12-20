@@ -36,6 +36,48 @@ struct GInst { fidx: u64, args: Vec<Value>, cname: String, ret: Value }
 // An inherent method: its owning struct, name and node id in `tree.fns`.
 struct EMeth { sidx: u32, name: String, node: u32 }
 
+// Where each module's source lives, so `assert` can report its position:
+// `firsts[m]` is the first expression id of module `m`, whose path and source
+// bytes are `pdata[pat[m]..pat[m+1]]` and `sdata[sat[m]..sat[m+1]]`.
+pub struct Loc {
+    pub firsts: Vec<u64>,
+    pub pat: Vec<u64>,
+    pub pdata: Vec<i64>,
+    pub sat: Vec<u64>,
+    pub sdata: Vec<i64>,
+}
+
+pub fn new_loc() -> Loc {
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new() }
+}
+
+impl Loc {
+    pub fn add(&mut self, first: u64, path: Vec<i64>, src: Vec<i64>) {
+        self.firsts.push(first);
+        let mut i: u64 = 0;
+        while i < path.len() {
+            self.pdata.push(path[i]);
+            i += 1;
+        }
+        self.pat.push(self.pdata.len());
+        i = 0;
+        while i < src.len() {
+            self.sdata.push(src[i]);
+            i += 1;
+        }
+        self.sat.push(self.sdata.len());
+    }
+}
+
+fn octal(c: i64) -> String {
+    let mut s = String.new();
+    s.push('\\');
+    s.push((48 + c / 64) as u8 as char);
+    s.push((48 + (c / 8) % 8) as u8 as char);
+    s.push((48 + c % 8) as u8 as char);
+    s
+}
+
 pub struct Output { pub code: String, pub diags: Vec<token.Diag> }
 
 struct Emitter {
@@ -69,6 +111,7 @@ struct Emitter {
     hint_vals: Vec<Value>,
     ret_hint: Value,
     has_ret_hint: bool,
+    loc: Loc,
 }
 
 // The display kind for a checker type code (see `check.ty_code`), or `none_id()`
@@ -1150,6 +1193,38 @@ impl Emitter {
         Value { code: rname, kind: kind, sidx: result.sidx, eidx: result.eidx, ecode: result.ecode }
     }
 
+    // trainc's `assertion failed at <path>:<line>:<col>` as a C string body.
+    fn assert_message(&self, cid: u32) -> String {
+        let at = self.tree.exprs[cid as u64].span.start;
+        let mut m: u64 = 0;
+        while m + 1 < self.loc.firsts.len() && self.loc.firsts[m + 1] <= cid as u64 { m += 1; }
+        let mut out = String.from("assertion failed at ");
+        let mut line: u64 = 1;
+        let mut col: u64 = 1;
+        if self.loc.firsts.len() > 0 {
+            let mut i = self.loc.pat[m];
+            while i < self.loc.pat[m + 1] {
+                let c = self.loc.pdata[i];
+                if c == 92 { out.push('/'); } else if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 47 || c == 46 || c == 95 || c == 45 || c == 58 || c == 32 {
+                    out.push(c as u8 as char);
+                } else {
+                    out.push_str(octal(c));
+                }
+                i += 1;
+            }
+            let base = self.loc.sat[m];
+            let mut k = base;
+            while k < self.loc.sat[m + 1] && k - base < at {
+                let c = self.loc.sdata[k];
+                if c == 10 { line += 1; col = 1; } else if c < 128 || c >= 192 { col += 1; }
+                k += 1;
+            }
+        }
+        let tail: String = ":{line}:{col}";
+        out.push_str(tail);
+        out
+    }
+
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
         let mut list = String.new();
         let mut kind: i64 = 0;
@@ -1165,7 +1240,10 @@ impl Emitter {
             if kind == 3 { return self.temp("str_say({list})", 0); }
             return self.temp("display({list},{kind})", 0);
         }
-        if name == String.from("assert") { return self.temp("demand({list})", 0); }
+        if name == String.from("assert") {
+            let m = self.assert_message(cid);
+            return self.temp("demand({list},\"{m}\")", 0);
+        }
         let native = self.native_node(name);
         if native != ast.none_id() {
             let f = self.tree.fns[native as u64];
@@ -1800,11 +1878,15 @@ impl Emitter {
 }
 
 pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
+    generate_at(tree, types, new_loc())
+}
+
+pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
     let mut emitter = Emitter {
         tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
-        hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false,
+        hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }

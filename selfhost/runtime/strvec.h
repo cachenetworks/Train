@@ -176,22 +176,28 @@ static I vec_push(I h, I x) {
     return 0;
 }
 
+static void sv_oob(I len) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "index out of bounds: the length is %lld", (long long)len);
+    panic_train(msg);
+}
+
 static I vec_get(I h, I i) {
     VObj *o = vec_obj(h);
-    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    if (i < 0 || i >= o->len) { sv_oob(o->len); }
     return o->data[i];
 }
 
 static I vec_set(I h, I i, I x) {
     VObj *o = vec_obj(h);
-    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    if (i < 0 || i >= o->len) { sv_oob(o->len); }
     o->data[i] = x;
     return 0;
 }
 
 static I vec_pop(I h) {
     VObj *o = vec_obj(h);
-    if (o->len <= 0) { panic_train("pop from empty vec"); }
+    if (o->len <= 0) { panic_train("pop from empty vector"); }
     o->len -= 1;
     return o->data[o->len];
 }

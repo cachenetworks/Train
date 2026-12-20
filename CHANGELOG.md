@@ -22,7 +22,16 @@ minor versions may contain breaking changes.
   and generic types stay T0099. Differential tests in
   `crates/locomotive/tests/selfhost_traits.rs`; parity cases
   `compile-fail/trait_errors` and `trait_self_errors` now MATCH.
-
+- Self-hosted parity fixes: mutating built-in methods (`push`, `push_str`, `pop`)
+  are accepted through field paths rooted in a mutable local or `&mut self`
+  (T0022 only on immutable roots, T0063 on temporaries); any integer type
+  indexes a `Vec`/`Slice` and out-of-range or negative indexes panic with
+  `index out of bounds: the length is N`; `pop` panics with `pop from empty
+  vector`; `assert` panics with `assertion failed at <path>:<line>:<col>`
+  (per-module path and source threaded into the emitter); literal patterns
+  against the wrong type report T0061; recursive structs and enums without
+  indirection report T0037; `unsafe { }` without a reason reports T0013.
+  Parity: 53 of 134 cases match, 3 MISMATCH.
 - Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
   with `trainc` and the runtime shims instead of `train run` (which could not
   link the stdin shim, so every case looked like an empty diagnostic list),
