@@ -5,6 +5,22 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler (D-083): `f32`/`f64` parameters and results in
+  `unsafe extern "C" fn` (LLVM backend; passed as C `float`/`double`).
+  `==`/`!=` on arrays of structs, enums, floats and nested arrays, alone and
+  inside struct fields and enum payloads, with trainc's float rules; this
+  fixes a wrong result for a struct holding an array of structs. A `spawn`
+  handle used in a local closure is analysed as trainc does. T0031 for an
+  interpolated string without an expected `String` type; arguments of a call
+  to an unknown function are checked. The slice bound panic reads `slice out
+  of bounds`, as in trainc.
+- Self-hosted parser (D-083): error recovery is a port of train-parser's (a
+  syntax error abandons the statement or item and parsing resumes at the same
+  token), so syntax-error code lists match. T0012 and T0011 for "expected an
+  item/expression/pattern" are T0010. `x as T < y` and `Option<u8>= v` parse.
+  A duplicate parameter of a closure value is reported by the parser. A local
+  named like a boarded carriage no longer hides it in other functions of the
+  file. Parity is 240 of 240 cases.
 - `trainlint` and the Train-written `train lint`/`train repair` handle tasks,
   `track`, `cancel`, signals and boolean-literal comparisons inside string
   interpolations exactly like the Rust linter; no repository file is

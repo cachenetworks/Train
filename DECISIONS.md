@@ -1464,3 +1464,27 @@ The self-hosted client bounds a reply by the body file's size before reading
 it (curl's `max-filesize` alone is not enforced by older curl without a
 Content-Length) and writes private files through the descriptor it opened with
 O_NOFOLLOW and mode 0600.
+
+## D-083: The self-hosted parser recovers like train-parser; array equality helpers (2026-12-21)
+
+Accepted, implemented.
+
+trainc unwinds to the enclosing block or item with `Err(Bail)`. The
+Train-written parser has no `Result` plumbing, so `fail` records the token
+position, sets `bail`, and moves to the end-of-file token. Every parsing
+function then returns without reporting, and the statement loop of `block` or
+the item loop restores the position, drops the failed statement or item, and
+runs ports of `recover_stmt`, `recover_item` and `skip_construct`. An
+interpolation hole clears the flag, because trainc uses a sub-parser there.
+`clos_err` and `task_err` are both trainc's `advanced_error` (T0084 and bail).
+The two partial recovery implementations that the closures (D-079) and
+generic-methods (D-080) work had added were removed in favour of this one.
+
+The task handle analysis has no closure special case: local closures arrive
+lowered by the parser (D-079), and `Flow.let_stmt` treats `let g = h;` as
+trainc's transfer of the handle to `g` under a fresh number.
+
+Array equality is generated per element code as `eq_Ar<code>` / `eqb_Ar<code>`
+helpers (the bitwise variant is used under enums, as trainc compares floats bit
+for bit there), requested on demand and emitted with the struct and enum
+helpers. `rt_vec_equal` remains for plain words.

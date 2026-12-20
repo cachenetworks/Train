@@ -5,10 +5,13 @@
   The pthread half of the task runtime (`platform_unix.ll`) has been run on
   Linux x86-64 only (`selfhost_llvm` task groups and `llvm_tasks_stress_runs`,
   2026-12-20); macOS and Linux arm64 have not been run. Workers and signals
-  over `f32`/`f64` work (D-068; `run-pass/tasks` and `tasks_wide` match). Not
-  supported: async functions used as values, async methods, and a `spawn`
-  handle used inside a closure (trainc accepts it; the self-hosted handle
-  analysis reports T0099). Concurrent `say` calls may interleave their output
+  over `f32`/`f64` work (D-068; `run-pass/tasks` and `tasks_wide` match). Async
+  methods and async functions used as values are rejected by trainc too (T0010,
+  T0020) and the self-hosted compiler reports the same codes. A `spawn` handle
+  in a local closure works: local closures arrive lowered (D-079) and the
+  handle analysis treats `let g = h` as a transfer, as trainc does. In nested
+  closure values the number of T0087 reports can differ from trainc's.
+  Concurrent `say` calls may interleave their output
   characters. A task's runtime tables are per thread and freed when it ends,
   which is correct because only scalars cross between tasks.
 - The self-hosted LLVM backend (`selfhost/src/llvm.carriage`, D-065) needs
@@ -28,8 +31,7 @@
   ports every construct the C backend supports, adds floats (D-068),
   fixed-size arrays and `str` (D-069) and tasks (D-071), and rejects the rest
   with T0099. Checked arithmetic is a call into `arith.ll` per operation,
-  not inline IR. Cast and negation panics read as in `trainc` (D-068); slice
-  bound panics are still worded differently. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
+  not inline IR. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
 
 - `trainself` finds and checks Railway and the core library like trainc
@@ -102,7 +104,8 @@
 - The active selfhost parser handles traits, impls, closures and explicit
   move and borrow initializers. It does not check ownership or types.
   String escapes and interpolation are still raw. Identifiers are ASCII.
-  Chained comparisons are diagnosed but retained in the recovery tree.
+  After a syntax error the parser recovers as trainc's does and drops the
+  failed statement or item (D-083).
   Input is a byte stream on stdin. `load.train` loads named files and boarded
   carriages (`railway.*` modules come from the external Railway directory; dependency packages are named with `trainself --package NAME=DIR`, and
   `manifest.freight` is not read; board names are
@@ -117,15 +120,15 @@
   about 1e-20 (relative) of the `f32` overflow, `f64` overflow or `f64`
   underflow threshold is classified on its decimal value, which can differ from
   `trainc` by one rounding.
-- Self-hosted native imports: `f32`/`f64` parameters and results are
-  rejected with T0099 (trainc accepts them; floats are not passed to C yet).
+- Self-hosted native imports: `f32`/`f64` parameters and results are passed
+  as C `float`/`double` by the LLVM backend (D-083; the C emitter rejects them
+  with T0099). `str` results are rejected by both compilers (T0085).
   `str` arguments work through the LLVM backend (D-069, `run-pass/foreign_text`);
   the C emitter rejects `str` with T0099. The C backend declares an import with the C library's
   natural types (`int` for `i32`, `long long` for `i64`, `_Bool` for `bool`),
   so declaring a libc function with a different signature than its header
   (for example `abs(x: i64)`) fails at C compile time rather than being
-  accepted. `extern "C" fn` without `unsafe` reports T0012 first where trainc
-  reports T0010 (a parser recovery difference).
+  accepted.
 - Self-hosted closures match trainc (D-079): `fn` values in collections,
   struct fields and enum payloads, contextual function types, and the
   local-expansion form `let f = |x| ...`. Environment blocks are
@@ -135,11 +138,9 @@
   gives trainc `T0084 T0010`, the self-host `T0084`). The frozen C backend
   rejects function values in collections, struct fields and enum payloads, and
   `fn` parameters of generic callees and methods with their own type
-  parameters, with T0099. The self-hosted checker does
-  not report trainc's T0031 for `s.push_str("{x}")`.
+  parameters, with T0099. The self-hosted checker reports T0031 as trainc does (D-083).
 - Self-hosted ownership checking covers the supported subset only
-  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on the syntax tree, not on TIR (D-071). A parser difference remains: `say(move x)`,
-  `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
+  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on the syntax tree, not on TIR (D-071).
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
   (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
   and struct or enum `Vec` elements are boxed on the heap (freed with the Vec).
@@ -294,9 +295,19 @@
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
 - **Self-host parity** (parity harness through `trainself`, 2026-12-21, Linux
-  x86-64): 199 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 199 cases. The harness
+  x86-64): 240 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 240 cases. The harness
   compares diagnostic codes, program output and exit status; the rendering of
-  diagnostics is not compared by it.
+  diagnostics is not compared by it. Differences found by a mutation fuzzer
+  over `tests/` (not checked in) that no case covers: the self-hosted checker
+  can report several type errors of one function in a different order than
+  trainc, and in rare programs misses or adds one (a T0022, T0025 reported as
+  T0024, an extra T0080, a missing T0039); lexical errors inside an
+  interpolation hole can be ordered differently relative to a syntax error;
+  unknown `String` methods (`String.insert`) give T0099 where trainc gives
+  T0039; an untyped array literal of generic enum values
+  (`[Option.Some(1), Option.None]`) is T0099 in the LLVM backend; a local
+  named like a boarded carriage hides the carriage for its whole function
+  (trainc: only where the local is in scope).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`

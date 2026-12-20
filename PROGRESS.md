@@ -98,8 +98,8 @@ compared, 143 lints, 0 unsupported, 21 rejected by trainc's parser).
 `trainc` and `trainself`, built once from the IR seeds with clang (`--check`
 for diagnostics; run cases through LLVM IR and the Train runtime). Measured on
 main after the generic-methods merge (D-080; 2026-12-21, Linux x86-64), over
-199 cases: 199 MATCH, 0 MISMATCH, 0 UNSUPPORTED (run-pass 47, run-fail 20,
-compile-fail 132). `tests/parity-baseline.txt` holds all 199 cases.
+240 cases: 240 MATCH, 0 MISMATCH, 0 UNSUPPORTED (run-pass 54, run-fail 23,
+compile-fail 163). `tests/parity-baseline.txt` holds all 240 cases.
 
 Generic methods (D-080): methods with their own type parameters, bounds and
 inference, re-checked per instance and monomorphised in the LLVM backend;
