@@ -122,6 +122,23 @@ fn version_of(train: &Path) -> Option<String> {
     text.lines().next()?.strip_prefix("train ").map(|v| v.trim().to_string())
 }
 
+/// Directories installed beside `bin/`: the standard library and the core library.
+const LIBRARIES: &[&str] = &["railway", "core"];
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn install(dir: &Path, name: Option<&str>) -> Result<String, String> {
     let train = dir.join(exe("train"));
     if !train.is_file() {
@@ -145,6 +162,21 @@ fn install(dir: &Path, name: Option<&str>) -> Result<String, String> {
             std::fs::copy(&from, staging.join("bin").join(exe(tool)))
                 .map_err(|e| format!("copying {}: {e}", from.display()))?;
             copied.push(*tool);
+        }
+    }
+    // Railway and the core library live next to `bin/` as `lib/train/<name>`, where
+    // trainc finds them (`../lib/train/<name>` from its own directory).
+    for lib in LIBRARIES {
+        // An unpacked release (`bin/` beside `lib/train/`), tools with the library
+        // beside them, or `target/release` of a source checkout.
+        let found =
+            [dir.join("..").join("lib").join("train").join(lib), dir.join(lib), dir.join("..").join("..").join(lib)]
+                .into_iter()
+                .find(|c| c.join(format!("{lib}.toml")).is_file());
+        if let Some(from) = found {
+            copy_tree(&from, &staging.join("lib").join("train").join(lib))
+                .map_err(|e| format!("copying {}: {e}", from.display()))?;
+            copied.push(lib);
         }
     }
     // Replace atomically enough: an interrupted install leaves only `.partial`.

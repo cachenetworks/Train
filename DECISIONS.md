@@ -226,7 +226,7 @@ that already span lines. It never reorders or rewrites tokens. Each output is
 re-lexed and must equal the input token for token, with the same comments,
 or the file is left alone. That check stands in for a semantic guarantee.
 
-## D-028: Railway is embedded Train source under a reserved prefix (2026-12-19)
+## D-028: Railway is Train source under a reserved prefix (2026-12-19; embedding superseded by D-064)
 
 The standard library is written in Train and compiled with each program, like
 any boarded carriage. The sources are embedded with `include_str!`, so a
@@ -811,3 +811,32 @@ its own source (every lexer `peek` copied the source buffer). By-value
 `self` is copied by the caller and freed by the callee. Alternative
 considered: reference counting every handle; rejected for now because the
 lent receiver removes the dominant cost with no runtime change.
+
+## D-064: Railway and the core prelude are external libraries (2026-12-20)
+
+Railway moved from `crates/locomotive/railway` (embedded with `include_str!`,
+a hard-coded module list, virtual `<railway>/` paths) to a top-level `railway/`
+directory, and the `Option`/`Result` declarations moved from a Rust function in
+`train-types` to `core/prelude.carriage`. Each directory has a manifest
+(`railway.toml`, `core.toml`: name, version, supported compiler version
+prefixes). `trainc` finds them at run time: `--railway`/`--core`, then
+`TRAIN_RAILWAY`/`TRAIN_CORE`, then `railway/`/`core/` beside the executable or
+`../lib/train/<name>`, then the repository copy next to the compiler's source
+tree if it exists on disk. A flag or variable that names a missing directory is
+an error rather than a fall-through, so a typo cannot silently select a
+different library. `railway.a.b` is `a/b.carriage`; the module set is whatever
+files exist. Diagnostics show the real path.
+
+Compatibility rule: the manifest's `compiler` is a list of version prefixes
+(`1`, `1.2`); the compiler's version must match one, else `T0089` names both
+versions. The format is a flat `key = "value"` file so the compiler needs no
+TOML dependency. `--no-railway` rejects `board railway.*` (`T0089`) but keeps
+the core library, because the checker and built-in operations need
+`Option`/`Result`. `railway.*` still cannot be shadowed by project files.
+`train_types::check_modules` now takes the prelude module as an argument and
+exposes every `pub` enum or struct in it, not a fixed pair of names.
+Release archives and Junction toolchains carry `lib/train/{railway,core}`.
+
+The self-hosted compiler keeps its embedded byte-array copy of Railway
+(D-060); `railway_embed_is_current` now compares against the top-level
+`railway/`. Moving it to read the directory is future work.

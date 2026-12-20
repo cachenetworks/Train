@@ -58,6 +58,9 @@ OPTIONS:
     --target <triple>          Target platform (only the host is supported)
     --verbose, -v              Show each compiler stage
     --quiet, -q                Hide progress output
+    --railway <dir>            Use this Railway standard library (else $TRAIN_RAILWAY, else next to the executable)
+    --core <dir>               Use this core library, which holds the prelude (else $TRAIN_CORE, else next to the executable)
+    --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual
     --professional             Plain diagnostic headings, no railway theme
     --message-format <fmt>     human (default) or json
     --color <when>             auto (default), always or never
@@ -163,9 +166,13 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         local: false,
         positional: Vec::new(),
     };
+    let mut libs = locomotive::LibraryOptions::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--railway" => libs.railway = Some(it.next().ok_or("--railway needs a directory")?.into()),
+            "--core" => libs.core = Some(it.next().ok_or("--core needs a directory")?.into()),
+            "--no-railway" => libs.no_railway = true,
             "--release" => o.release = true,
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
@@ -207,6 +214,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
     if o.report.format == MessageFormat::Json {
         o.quiet = true;
     }
+    locomotive::set_library_options(libs);
     Ok(o)
 }
 

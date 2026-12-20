@@ -157,6 +157,7 @@ fn tools(work: &Path) -> Option<Tools> {
 /// Run a path driver on `source`, passing its path on stdin.
 fn run_driver(driver: &Path, source: &Path) -> Result<std::process::Output, String> {
     let mut child = Command::new(driver)
+        .env("TRAIN_RAILWAY", repo().join("railway"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

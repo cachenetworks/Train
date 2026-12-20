@@ -1,5 +1,19 @@
 # Known Issues and Limitations
 
+- The self-hosted compiler (`selfhost/`) reads Railway from a directory named
+  on the second line of its input or by `TRAIN_RAILWAY` (T0089 when a program
+  boards `railway.*` and neither is given). It has no install-location
+  search and does not read `railway.toml`, so library versions are not
+  checked. It still builds `Option`/`Result` from its own
+  `selfhost/src/prelude.carriage` and does not read `core/`.
+- Railway and the core library are found at compile time by directory. The
+  language server only supports `TRAIN_RAILWAY`/`TRAIN_CORE` and the default
+  places, not flags. A custom core library can add or change public types in
+  the prelude but the checker still requires `Option` and `Result` for `?` and
+  built-in features; there is no compilation mode without the core prelude.
+- `String`, `Vec`, `Slice`, `say`, `assert` and interpolation remain compiler
+  built-ins backed by the C runtime; see [docs/INTRINSICS.md](docs/INTRINSICS.md).
+
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
   It supports one explicit carriage, fixed scalar arrays, functions over
   `bool` and the integer types `i8` to `i64` and `u8` to `u64`, and owned
@@ -51,7 +65,7 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (`railway.*` modules come from embedded sources; no Freight packages; board names are
+  carriages (`railway.*` modules come from the external Railway directory; no Freight packages; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.

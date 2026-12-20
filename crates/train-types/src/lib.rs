@@ -730,15 +730,17 @@ struct Checker {
     failed_defaults: HashSet<(String, String)>,
 }
 
-/// Check a single-file program (the entry module).
-pub fn check(program: &Program, expr_count: u32) -> (TypeInfo, Vec<Diagnostic>) {
+/// Check a single-file program (the entry module). `prelude` is the core
+/// library's prelude module (see `core/prelude.carriage`).
+pub fn check(program: &Program, expr_count: u32, prelude: &Module) -> (TypeInfo, Vec<Diagnostic>) {
     let module = Module { name: ENTRY_MODULE.into(), file: train_diagnostics::FileId(0), items: program.items.clone() };
-    check_modules(std::slice::from_ref(&module), expr_count)
+    check_modules(std::slice::from_ref(&module), expr_count, prelude)
 }
 
 /// Check a whole program. `modules[0]` must be the entry module; every module
-/// shares one `ExprId` space of size `expr_count`.
-pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diagnostic>) {
+/// shares one `ExprId` space of size `expr_count`. `prelude` is the core
+/// library module whose public types are visible in every module unqualified.
+pub fn check_modules(modules: &[Module], expr_count: u32, prelude: &Module) -> (TypeInfo, Vec<Diagnostic>) {
     let mut c = Checker {
         info: TypeInfo { expr_types: vec![None; expr_count as usize], ..Default::default() },
         diags: Vec::new(),
@@ -775,13 +777,20 @@ pub fn check_modules(modules: &[Module], expr_count: u32) -> (TypeInfo, Vec<Diag
     for m in modules {
         c.declare_types(m);
     }
-    if let Some(first) = modules.first() {
-        let prelude = prelude(first.file);
-        c.declare_types(&prelude);
-        c.enter(&prelude);
-        c.define_types(&prelude);
+    if !modules.is_empty() {
+        let mut prelude = prelude.clone();
+        prelude.name = "@prelude".into();
+        let prelude = &prelude;
+        c.declare_types(prelude);
+        c.enter(prelude);
+        c.define_types(prelude);
         for m in modules {
-            for name in ["Result", "Option"] {
+            for item in &prelude.items {
+                let name = match item {
+                    Item::Enum(e) if e.public => &e.name,
+                    Item::Struct(s) if s.public => &s.name,
+                    _ => continue,
+                };
                 let ty = c.types[&qualified(&prelude.name, name)];
                 c.types.entry(qualified(&m.name, name)).or_insert(ty);
             }
@@ -4136,24 +4145,3 @@ impl Checker {
 
 #[cfg(test)]
 mod tests;
-
-fn prelude(file: train_diagnostics::FileId) -> Module {
-    let span = Span::new(file, 0, 0);
-    let ty = |name: &str| TypeExpr { module: None, name: name.into(), array: None, args: vec![], span };
-    let variant = |name: &str, fields| VariantDecl { name: name.into(), fields, span };
-    let item = |name: &str, generics, variants| {
-        Item::Enum(EnumDecl { public: true, name: name.into(), name_span: span, generics, variants, span })
-    };
-    Module {
-        name: "@prelude".into(),
-        file,
-        items: vec![
-            item(
-                "Result",
-                vec![("T".into(), span), ("E".into(), span)],
-                vec![variant("Ok", vec![ty("T")]), variant("Err", vec![ty("E")])],
-            ),
-            item("Option", vec![("T".into(), span)], vec![variant("Some", vec![ty("T")]), variant("None", vec![])]),
-        ],
-    }
-}

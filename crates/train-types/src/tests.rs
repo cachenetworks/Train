@@ -1,10 +1,19 @@
 use super::*;
 use train_diagnostics::FileId;
 
+/// The core library prelude, read from the repository's `core/` directory.
+fn core_prelude() -> Module {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/prelude.carriage");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let parsed = train_parser::parse_source(FileId(0), &text);
+    assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
+    Module { name: "core.prelude".into(), file: FileId(0), items: parsed.program.items }
+}
+
 fn codes(src: &str) -> Vec<&'static str> {
     let p = train_parser::parse_source(FileId(0), src);
     assert!(p.diagnostics.is_empty(), "parse errors: {:#?}", p.diagnostics);
-    let (_, diags) = check(&p.program, p.expr_count);
+    let (_, diags) = check(&p.program, p.expr_count, &core_prelude());
     diags.iter().map(|d| d.code).collect()
 }
 

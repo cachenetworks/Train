@@ -1,12 +1,21 @@
 use super::*;
 use train_diagnostics::FileId;
 
+/// The core library prelude, read from the repository's `core/` directory.
+fn core_prelude() -> train_ast::Module {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/prelude.carriage");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let parsed = train_parser::parse_source(FileId(0), &text);
+    assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
+    train_ast::Module { name: "core.prelude".into(), file: FileId(0), items: parsed.program.items }
+}
+
 fn build(src: &str) -> (Program, TypeInfo) {
     let p = train_parser::parse_source(FileId(0), src);
     assert!(p.diagnostics.is_empty(), "{:#?}", p.diagnostics);
     let module =
         train_ast::Module { name: train_types::ENTRY_MODULE.into(), file: FileId(0), items: p.program.items.clone() };
-    let (info, diags) = train_types::check_modules(std::slice::from_ref(&module), p.expr_count);
+    let (info, diags) = train_types::check_modules(std::slice::from_ref(&module), p.expr_count, &core_prelude());
     assert!(diags.is_empty(), "{diags:#?}");
     let locate = |s: Span| ("t.train".to_string(), 1, s.start + 1);
     let program = build_program(std::slice::from_ref(&module), &info, &locate);

@@ -2,7 +2,7 @@
 //!
 //! Usage: trainc <file.train> [-o <output>] [--release] [--check]
 //!               [--message-format human|json] [--style themed|professional]
-//!               [--color auto|always|never]
+//!               [--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway]
 #![forbid(unsafe_code)]
 
 use std::io::IsTerminal;
@@ -14,7 +14,7 @@ use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
 [--target <triple>] [--emit exe|obj|tir] [-g] [--link <object-or-library>]... [--link-lib <name>]... [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
-[--color auto|always|never]";
+[--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway]";
 
 fn main() -> ExitCode {
     locomotive::with_compiler_stack(run)
@@ -34,9 +34,19 @@ fn run() -> ExitCode {
     let mut format = MessageFormat::Human;
     let mut style = Style::Themed;
     let mut color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let mut libs = locomotive::LibraryOptions::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--railway" => match args.next() {
+                Some(d) if !d.is_empty() => libs.railway = Some(PathBuf::from(d)),
+                _ => return usage(),
+            },
+            "--core" => match args.next() {
+                Some(d) if !d.is_empty() => libs.core = Some(PathBuf::from(d)),
+                _ => return usage(),
+            },
+            "--no-railway" => libs.no_railway = true,
             "-o" => output = args.next().map(PathBuf::from),
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,
@@ -98,6 +108,7 @@ fn run() -> ExitCode {
         return ExitCode::from(64);
     }
 
+    locomotive::set_library_options(libs);
     let checked = match locomotive::check_file(&input) {
         Ok(c) => c,
         Err(e) => {

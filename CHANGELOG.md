@@ -5,6 +5,13 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: Railway is loaded from a directory (second input line
+  or `TRAIN_RAILWAY`) instead of byte arrays compiled into the compiler;
+  `selfhost/src/railway.carriage` is removed. Boarding `railway.*` with no
+  directory gives T0089. Nested Railway modules work.
+- Self-hosted compiler: self-compile fixed point. The compiler built by
+  `trainc` and the compiler built from its own C output emit identical C for
+  the compiler's source (`selfhost_fixed_point` test, ignored by default).
 - Self-hosted compiler: struct and enum payloads in enums (boxed on the
   heap), nested `Vec<Vec<T>>` (up to five levels), a `Vec` in a struct field or
   enum payload with its element type kept, struct- and enum-valued `if`/`match`,
@@ -14,6 +21,19 @@ minor versions may contain breaking changes.
   longer module-qualified). A `&self` receiver is now lent to the callee
   instead of deep-copied (D-063). New ownership tests
   `enum_payloads`, `nested_vec`, `aggregate_branches` and `element_paths`.
+
+- Railway and the core prelude are external to the compiler (D-064). Railway
+  moved to `railway/` (with `railway.toml`) and the `Option`/`Result`
+  declarations to `core/prelude.carriage` (with `core.toml`). `trainc` and
+  `train` accept `--railway <dir>`, `--core <dir>` and `--no-railway`, and read
+  `TRAIN_RAILWAY` / `TRAIN_CORE`, directories beside the executable, then the
+  repository copy. Manifests declare compatible compiler versions; problems
+  are new error `T0089`. Editing Railway needs no compiler rebuild. Release
+  archives and Junction toolchains ship `lib/train/railway` and
+  `lib/train/core`. `locomotive::RAILWAY` is gone (use `list_modules`), and
+  `train_types::check`/`check_modules` take the prelude module. New
+  `docs/INTRINSICS.md` lists what remains built into the compiler.
+
 - trainc runtime: unshared strings and vectors are now updated in place with
   doubling capacity, so `push`, `pop` and element writes are amortised O(1)
   instead of copying the whole buffer (D-061). Copies still behave as

@@ -110,6 +110,8 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `manifest.freight` reader
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
 - [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
+- [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
+- [ ] Move `String`/`Vec` runtime operations out of the compiler (needs raw storage primitives; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`
@@ -185,10 +187,13 @@ by differential tests in `crates/locomotive/tests/`.
 
 ## Architecture: separate compiler, core, Railway and runtime
 
-- [ ] Railway and the core prelude load from directories on disk, selected by flag, environment or install location, with no library source embedded in `trainc`
-- [ ] `--no-railway` minimal mode
-- [ ] The self-hosted compiler loads Railway from disk instead of `selfhost/src/railway.carriage`
-- [ ] Document which built-ins remain compiler intrinsics and why
+- [x] Railway and the core prelude load from directories on disk, selected by flag, environment or install location, with no library source embedded in `trainc` (D-064)
+- [x] `--no-railway` minimal mode (the core prelude is still loaded)
+- [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
+- [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
+- [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
+- [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
+- [ ] A mode that skips the core prelude
 - [ ] Rebuild the self-hosted compiler from its own C output without Rust (seed bootstrap script)
 
 ## Needs the project owner

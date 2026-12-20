@@ -51,8 +51,11 @@ requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 ### Standard library modules
 
 `board railway.<name>;` boards a module of the Railway standard library,
-which is embedded in the compiler. Names beginning with `railway.` never
-resolve to project files. An unknown Railway module is error T0032. The
+which `trainc` reads at compile time from an external directory (`--railway`,
+`TRAIN_RAILWAY`, or an installed `railway/` directory; see RAILWAY.md). Names
+beginning with `railway.` never resolve to project files. A Railway module that
+does not exist in that directory is error T0032; an unavailable, incompatible or
+disabled (`--no-railway`) Railway is error T0089. The
 available modules and functions are listed in [RAILWAY.md](RAILWAY.md).
 
 ## 2. Lexical structure
@@ -655,7 +658,9 @@ unchanged. `iter(...)` in this position does not call a function named `iter`.
 
 ### 11.3 Fallible values
 
-The prelude supplies `enum Option<T> { None, Some(T) }` and
+The prelude is the core library's `prelude.carriage`, read from the `core/`
+directory at compile time (an unavailable or incompatible core library is
+`T0089`). The stock one supplies `enum Option<T> { None, Some(T) }` and
 `enum Result<T, E> { Ok(T), Err(E) }`. Module-local declarations with these
 names take precedence. Postfix `?` evaluates a Result expression once. An
 `Ok` yields its payload and `Err` reconstructs the error and returns from

@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+train-ast = { path = "../crates/train-ast" }
 train-diagnostics = { path = "../crates/train-diagnostics" }
 train-lexer = { path = "../crates/train-lexer" }
 train-parser = { path = "../crates/train-parser" }
