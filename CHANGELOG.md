@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Formatter in Train (D-073). `selfhost/src/fmt.carriage` is a port of Rail
+  and `selfhost/src/trainfmt.train` a command line built by `trainself`:
+  `trainfmt [--check] [--quiet] FILE...` and `trainfmt --out OUT FILE`. Its
+  output is byte-identical to `train fmt` on every Train file in the
+  repository, including the refusal of files that do not lex. New shims in
+  `cli.ll` and the platform files (`loco_wfile_*`, `loco_exit`,
+  `loco_stdout_to_stderr`); `trainself_bootstrap.py --install` builds
+  `trainfmt` too. Test: `selfhost_fmt`.
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a

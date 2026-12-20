@@ -67,3 +67,11 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 0
 }
+
+; Make file descriptor 1 (standard output) refer to standard error.
+declare i32 @dup2(i32, i32)
+
+define void @tr_stdout_to_stderr() {
+  %r = call i32 @dup2(i32 2, i32 1)
+  ret void
+}

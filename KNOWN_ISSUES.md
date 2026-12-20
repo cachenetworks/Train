@@ -208,6 +208,13 @@
   called is not reported. Unused parameters, unused closures and dead code are
   not linted yet. Naming lints (L0003, L0004) have no automatic fix because
   renaming needs every reference updated.
+- **`trainfmt` (Rail in Train) takes files, not a project.** There is no
+  directory listing service in the runtime, so `trainfmt` formats the files
+  named on the command line (use a shell glob), not `src/` and `tests/` like
+  `train fmt`, and does not read standard input. It lexes with the self-hosted
+  lexer: lexer diagnostics for float literals (`1e999`) and integers above
+  `u64::MAX` differ from `trainc`'s, so such a file is formatted or refused
+  differently by the two tools.
 - **Rail does not wrap long lines.** It keeps the author's line breaks inside
   parentheses and brackets and never joins or splits expressions, so long
   lines stay long. Spacing around `<`, `>` and `|` follows the source, because

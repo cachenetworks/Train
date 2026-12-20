@@ -19,7 +19,8 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py --install DIR  # also install
 
 --install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
-compiler looks for its runtime and standard library.
+compiler looks for its runtime and standard library, and builds the formatter
+DIR/trainfmt (selfhost/src/trainfmt.train) with the installed compiler.
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -36,6 +37,7 @@ RT = os.path.join(SELF, "rt")
 SEED = os.path.join(SELF, "seed", "trainself.ll")
 SEED_RT = os.path.join(SELF, "seed", "rt.ll")
 ENTRY = os.path.join(SELF, "src", "trainself.train")
+FMT_ENTRY = os.path.join(SELF, "src", "trainfmt.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
@@ -131,6 +133,19 @@ def main():
                 shutil.rmtree(railway)
             shutil.copytree(os.path.join(ROOT, "railway"), railway)
             print("installed: %s" % final)
+            # The formatter, compiled by the compiler just installed. It needs
+            # the io and cli shims linked in as well as the runtime.
+            formatter = os.path.join(target, "trainfmt" + SUFFIX)
+            env = dict(os.environ, TRAIN_CLANG=clang)
+            for name in ("TRAIN_RT", "TRAIN_RAILWAY"):
+                env.pop(name, None)
+            command = [final, FMT_ENTRY, "-o", formatter, "--link", os.path.join(target, "rt", "io.ll"), "--link", os.path.join(target, "rt", "cli.ll")]
+            if not WINDOWS:
+                command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
+            done = subprocess.run(command, capture_output=True, text=True, env=env)
+            if done.returncode != 0:
+                sys.exit("trainself_bootstrap: building trainfmt failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
+            print("installed: %s" % formatter)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

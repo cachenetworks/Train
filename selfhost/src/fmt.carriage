@@ -1,0 +1,549 @@
+carriage fmt;
+
+// Rail, the Train source formatter, written in Train. This is a port of
+// `crates/train-fmt/src/lib.rs` and gives the same bytes for every input: it
+// works on the token stream of the self-hosted lexer, fixes indentation (four
+// spaces per open block), spacing between tokens and blank lines, keeps the
+// author's choice of where lines break (except that a block written across
+// lines gets one statement per line), and never touches comments. The result
+// is verified: it must lex to the same tokens and the same comments as the
+// input, or `format` reports an error instead.
+
+board token;
+board lexer;
+
+pub struct FmtOut {
+    pub ok: bool,
+    pub text: Vec<i64>,
+    pub err: String,
+}
+
+// Token tags (see `token.tag`) the formatter looks at.
+fn t_eof() -> i64 { 0 }
+fn t_lparen() -> i64 { 10 }
+fn t_rparen() -> i64 { 11 }
+fn t_lbrace() -> i64 { 12 }
+fn t_rbrace() -> i64 { 13 }
+fn t_lbracket() -> i64 { 14 }
+fn t_rbracket() -> i64 { 15 }
+fn t_comma() -> i64 { 16 }
+fn t_semi() -> i64 { 17 }
+fn t_colon() -> i64 { 18 }
+fn t_colon_colon() -> i64 { 19 }
+fn t_dot() -> i64 { 20 }
+fn t_dot_dot() -> i64 { 21 }
+fn t_dot_dot_eq() -> i64 { 22 }
+fn t_minus() -> i64 { 26 }
+fn t_lt() -> i64 { 33 }
+fn t_gt() -> i64 { 35 }
+fn t_or_or() -> i64 { 38 }
+fn t_bang() -> i64 { 39 }
+fn t_amp() -> i64 { 40 }
+fn t_pipe() -> i64 { 46 }
+fn t_question() -> i64 { 47 }
+fn t_else() -> i64 { 104 }
+fn t_true() -> i64 { 112 }
+fn t_false() -> i64 { 113 }
+fn t_unsafe() -> i64 { 121 }
+
+fn is_operand_end(k: i64) -> bool {
+    k == 1 || k == 3 || k == 4 || k == 5 || k == 6 || k == t_rparen() || k == t_rbracket() || k == t_rbrace() || k == t_question() || k == t_true() || k == t_false()
+}
+
+fn is_opener(k: i64) -> bool {
+    k == t_lbrace() || k == t_lparen() || k == t_lbracket()
+}
+
+fn is_closer(k: i64) -> bool {
+    k == t_rbrace() || k == t_rparen() || k == t_rbracket()
+}
+
+// Whether a space separates `prev` and `next`; `before` precedes `prev`.
+fn space(before: i64, prev: i64, next: i64, source_space: bool) -> bool {
+    if next == t_comma() || next == t_semi() || next == t_rparen() || next == t_rbracket() || next == t_dot() || next == t_question() || next == t_colon() || next == t_colon_colon() {
+        return false;
+    }
+    if prev == t_lparen() || prev == t_lbracket() || prev == t_dot() || prev == t_colon_colon() || prev == t_amp() || prev == t_bang() {
+        return false;
+    }
+    if next == t_dot_dot() || next == t_dot_dot_eq() || prev == t_dot_dot() || prev == t_dot_dot_eq() {
+        return false;
+    }
+    if prev == t_lbrace() && next == t_rbrace() { return false; }
+    // Calls and indexing hug their callee.
+    if (next == t_lparen() || next == t_lbracket()) && is_operand_end(prev) { return false; }
+    // `unsafe("reason") { ... }` reads as one construct.
+    if prev == t_unsafe() && next == t_lparen() { return false; }
+    // Generic angle brackets, closure pipes: keep the author's choice.
+    if prev == t_lt() || prev == t_gt() || prev == t_pipe() || prev == t_or_or() || next == t_lt() || next == t_gt() || next == t_pipe() || next == t_or_or() {
+        return source_space;
+    }
+    // Unary minus: no space after it.
+    if prev == t_minus() { return before >= 0 && is_operand_end(before); }
+    true
+}
+
+struct Printer {
+    src: Vec<i64>,
+    tags: Vec<i64>,
+    starts: Vec<i64>,
+    ends: Vec<i64>,
+    // Index of each opening bracket's matching closer, or -1.
+    closers: Vec<i64>,
+    out: Vec<i64>,
+    // Open brackets: 1 for `{`, and 1 if the opener was followed by a line
+    // break so the contents are indented.
+    fbrace: Vec<i64>,
+    fbroke: Vec<i64>,
+    broken: u64,
+    // The last thing written was a line comment, so a break must follow.
+    need_break: bool,
+    // State while the gap before one token is walked.
+    trailing: u64,
+    beside: bool,
+}
+
+impl Printer {
+    fn at(&self, i: u64) -> i64 {
+        self.src[i]
+    }
+
+    fn byte_or_zero(&self, i: u64) -> i64 {
+        if i >= self.src.len() { return 0; }
+        self.src[i]
+    }
+
+    fn depth(&self) -> u64 {
+        let mut d = self.broken;
+        let n = self.fbrace.len();
+        if n > 0 {
+            let top = n - 1;
+            if self.fbrace[top] == 0 && self.fbroke[top] == 0 { d += 1; }
+        }
+        d
+    }
+
+    fn out_last(&self) -> i64 {
+        let n = self.out.len();
+        if n == 0 { return -1; }
+        self.out[n - 1]
+    }
+
+    fn ends_blank(&self) -> bool {
+        let n = self.out.len();
+        n >= 2 && self.out[n - 1] == 10 && self.out[n - 2] == 10
+    }
+
+    fn newline(&mut self, blank: bool) {
+        while self.out_last() == 32 { self.out.pop(); }
+        if self.out.len() == 0 { return; }
+        if self.out_last() != 10 { self.out.push(10); }
+        if blank && !self.ends_blank() { self.out.push(10); }
+        let mut k = self.depth() * 4;
+        while k > 0 {
+            self.out.push(32);
+            k -= 1;
+        }
+        self.need_break = false;
+    }
+
+    fn at_line_start(&self) -> bool {
+        let n = self.out.len();
+        if n == 0 { return true; }
+        let mut j = n;
+        while j > 0 && self.out[j - 1] == 32 { j -= 1; }
+        j > 0 && self.out[j - 1] == 10
+    }
+
+    // Where the Unicode-white-space-trimmed text of `from..to` ends, as
+    // `str::trim_end` does.
+    fn trim_end(&self, from: u64, to: u64) -> u64 {
+        let mut e = to;
+        loop {
+            if e <= from { return e; }
+            let b = self.at(e - 1);
+            if b == 32 || (b >= 9 && b <= 13) {
+                e -= 1;
+            } else if e >= from + 2 && b == 133 && self.at(e - 2) == 194 {
+                e -= 2;
+            } else if e >= from + 2 && b == 160 && self.at(e - 2) == 194 {
+                e -= 2;
+            } else if e >= from + 3 && self.three(e - 3) {
+                e -= 3;
+            } else {
+                return e;
+            }
+        }
+    }
+
+    // Whether the three bytes at `i` are a Unicode white space scalar:
+    // U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F or U+3000.
+    fn three(&self, i: u64) -> bool {
+        let a = self.at(i);
+        let b = self.at(i + 1);
+        let c = self.at(i + 2);
+        if a == 225 && b == 154 && c == 128 { return true; }
+        if a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175) { return true; }
+        if a == 226 && b == 129 && c == 159 { return true; }
+        a == 227 && b == 128 && c == 128
+    }
+
+    // End of the comment starting at `i` (a `//` or `/*`), within `..to`.
+    fn comment_end(&self, i: u64, to: u64) -> u64 {
+        if self.at(i + 1) == 47 {
+            let mut e = i;
+            while e < to && self.at(e) != 10 { e += 1; }
+            return e;
+        }
+        let mut p = i;
+        let mut depth: i64 = 0;
+        while p < to {
+            if self.at(p) == 47 && p + 1 < to && self.at(p + 1) == 42 {
+                depth += 1;
+                p += 2;
+            } else if self.at(p) == 42 && p + 1 < to && self.at(p + 1) == 47 {
+                depth -= 1;
+                p += 2;
+                if depth == 0 { return p; }
+            } else {
+                p += 1;
+            }
+        }
+        p
+    }
+
+    fn is_comment_start(&self, i: u64, to: u64) -> bool {
+        self.at(i) == 47 && i + 1 < to && (self.at(i + 1) == 47 || self.at(i + 1) == 42)
+    }
+
+    fn on_lines(&mut self, n: u64) {
+        self.trailing = n;
+        if n != 0 { self.beside = false; }
+    }
+
+    fn on_comment(&mut self, from: u64, to: u64, prev: i64) {
+        if self.trailing > 0 || self.need_break {
+            let after_open = prev == t_lbrace();
+            let blank = self.trailing > 1 && !after_open;
+            self.newline(blank);
+        } else if !self.at_line_start() {
+            self.out.push(32);
+        }
+        let e = self.trim_end(from, to);
+        let mut k = from;
+        while k < e {
+            self.out.push(self.at(k));
+            k += 1;
+        }
+        self.need_break = self.at(from + 1) == 47;
+        self.beside = true;
+        self.trailing = 0;
+    }
+
+    // Walk the text between two tokens: line breaks and comments.
+    fn gap(&mut self, from: u64, to: u64, prev: i64) {
+        let mut i = from;
+        let mut lines: u64 = 0;
+        while i < to {
+            if self.at(i) == 10 {
+                lines += 1;
+                i += 1;
+            } else if self.is_comment_start(i, to) {
+                let e = self.comment_end(i, to);
+                self.on_lines(lines);
+                lines = 0;
+                self.on_comment(i, e, prev);
+                i = e;
+            } else {
+                i += 1;
+            }
+        }
+        self.on_lines(lines);
+    }
+
+    fn has_newline(&self, from: u64, to: u64) -> bool {
+        let mut i = from;
+        while i < to {
+            if self.at(i) == 10 { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // Lines break after `{` and after each `;` in a block written across
+    // several lines.
+    fn breaks_after(&self, prev: i64, next: i64) -> bool {
+        let n = self.fbrace.len();
+        if n == 0 { return false; }
+        let brace = self.fbrace[n - 1] == 1;
+        let broke = self.fbroke[n - 1] == 1;
+        if prev == t_lbrace() { return broke && next != t_rbrace(); }
+        if prev == t_semi() { return brace && broke; }
+        if prev == t_rbrace() {
+            return brace && broke && !(next == t_else() || next == t_semi() || next == t_comma() || next == t_rparen() || next == t_dot() || next == t_rbrace() || next == t_question());
+        }
+        false
+    }
+
+    fn match_closers(&mut self) {
+        let mut open: Vec<i64> = Vec.new();
+        let n = self.tags.len();
+        let mut i: u64 = 0;
+        while i < n {
+            self.closers.push(-1);
+            i += 1;
+        }
+        i = 0;
+        while i < n {
+            let k = self.tags[i];
+            if is_opener(k) {
+                open.push(i as i64);
+            } else if is_closer(k) {
+                if open.len() > 0 {
+                    let o = open[open.len() - 1];
+                    open.pop();
+                    self.closers[o as u64] = i as i64;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn run(&mut self) {
+        self.match_closers();
+        let count = self.tags.len();
+        let mut i: u64 = 0;
+        let mut prev: i64 = -1;
+        let mut before: i64 = -1;
+        let mut end: u64 = 0;
+        while i < count {
+            let tag = self.tags[i];
+            let t_start = self.starts[i] as u64;
+            let t_end = self.ends[i] as u64;
+            self.trailing = 0;
+            // A comment written on this line keeps the token beside it.
+            self.beside = false;
+            self.gap(end, t_start, prev);
+            if tag == t_eof() { break; }
+            // A closer leaves its frame first; in a broken frame it starts its own line.
+            let mut forced = self.need_break || (!self.beside && prev >= 0 && self.breaks_after(prev, tag));
+            if is_closer(tag) {
+                let n = self.fbrace.len();
+                if n > 0 {
+                    let was = self.fbroke[n - 1];
+                    self.fbrace.pop();
+                    self.fbroke.pop();
+                    if was == 1 {
+                        self.broken -= 1;
+                        forced = true;
+                    }
+                }
+            }
+            if self.out.len() > 0 && (self.trailing > 0 || forced) {
+                let blank = self.trailing > 1 && tag != t_rbrace() && prev != t_lbrace();
+                self.newline(blank);
+            } else if prev >= 0 {
+                if !self.at_line_start() && space(before, prev, tag, end < t_start) {
+                    self.out.push(32);
+                }
+            }
+            let mut k = t_start;
+            while k < t_end {
+                self.out.push(self.at(k));
+                k += 1;
+            }
+            if is_opener(tag) {
+                let nx = i + 1;
+                let ntag = self.tags[nx];
+                let closes_immediately = is_closer(ntag);
+                // A brace block written across lines is expanded; other
+                // brackets break only where the author broke after the opener.
+                let mut until = self.starts[nx] as u64;
+                if tag == t_lbrace() {
+                    let j = self.closers[i];
+                    if j >= 0 { until = self.starts[j as u64] as u64; }
+                }
+                let broke = self.has_newline(t_end, until) && !closes_immediately;
+                if tag == t_lbrace() { self.fbrace.push(1); } else { self.fbrace.push(0); }
+                if broke {
+                    self.fbroke.push(1);
+                    self.broken += 1;
+                } else {
+                    self.fbroke.push(0);
+                }
+            }
+            before = prev;
+            prev = tag;
+            end = t_end;
+            i += 1;
+        }
+        while self.out_last() == 32 || self.out_last() == 10 { self.out.pop(); }
+        self.out.push(10);
+    }
+
+    // The token texts of the source, each as its tag, bytes and a -1.
+    fn token_signature(&self) -> Vec<i64> {
+        let mut sig: Vec<i64> = Vec.new();
+        let n = self.tags.len();
+        let mut i: u64 = 0;
+        while i < n {
+            sig.push(self.tags[i]);
+            let mut k = self.starts[i] as u64;
+            let e = self.ends[i] as u64;
+            while k < e {
+                sig.push(self.at(k));
+                k += 1;
+            }
+            sig.push(-1);
+            i += 1;
+        }
+        sig
+    }
+
+    // Every comment of the source, trimmed, each followed by a -1.
+    fn comment_signature(&self) -> Vec<i64> {
+        let mut sig: Vec<i64> = Vec.new();
+        let n = self.tags.len();
+        let mut i: u64 = 0;
+        let mut end: u64 = 0;
+        while i < n {
+            let to = self.starts[i] as u64;
+            let mut p = end;
+            while p < to {
+                if self.is_comment_start(p, to) {
+                    let e = self.comment_end(p, to);
+                    let t = self.trim_end(p, e);
+                    let mut k = p;
+                    while k < t {
+                        sig.push(self.at(k));
+                        k += 1;
+                    }
+                    sig.push(-1);
+                    p = e;
+                } else {
+                    p += 1;
+                }
+            }
+            end = self.ends[i] as u64;
+            i += 1;
+        }
+        sig
+    }
+}
+
+fn hex_digit(v: i64) -> char {
+    if v < 10 { return (48 + v) as u8 as char; }
+    (87 + v) as u8 as char
+}
+
+// `char::escape_default`: the spelling Rust gives a character in a message.
+fn escape_default(c: i64) -> String {
+    let mut out = String.new();
+    if c == 9 { out.push('\\'); out.push('t'); return out; }
+    if c == 13 { out.push('\\'); out.push('r'); return out; }
+    if c == 10 { out.push('\\'); out.push('n'); return out; }
+    if c == 39 || c == 34 || c == 92 {
+        out.push('\\');
+        out.push(c as u8 as char);
+        return out;
+    }
+    if c >= 32 && c <= 126 {
+        out.push(c as u8 as char);
+        return out;
+    }
+    out.push('\\');
+    out.push('u');
+    out.push('{');
+    let mut digits: Vec<i64> = Vec.new();
+    let mut v = c;
+    while v > 0 {
+        digits.push(v % 16);
+        v = v / 16;
+    }
+    if digits.len() == 0 { digits.push(0); }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(hex_digit(digits[i]));
+    }
+    out.push('}');
+    out
+}
+
+struct Built {
+    ok: bool,
+    err: String,
+    printer: Printer,
+}
+
+fn build(src: Vec<i64>) -> Built {
+    let lexed = lexer.lex(src);
+    let mut p = Printer {
+        src: src,
+        tags: Vec.new(),
+        starts: Vec.new(),
+        ends: Vec.new(),
+        closers: Vec.new(),
+        out: Vec.new(),
+        fbrace: Vec.new(),
+        fbroke: Vec.new(),
+        broken: 0,
+        need_break: false,
+        trailing: 0,
+        beside: false,
+    };
+    if lexed.diags.len() > 0 {
+        let d = lexed.diags[0];
+        let mut msg = d.msg;
+        // `trainc` names the character; the self-hosted lexer's message does not.
+        if d.code == String.from("T0001") && msg == String.from("unexpected character") {
+            let at = d.start;
+            let c = lexer.decode_utf8(p.byte_or_zero(at), p.byte_or_zero(at + 1), p.byte_or_zero(at + 2), p.byte_or_zero(at + 3));
+            if c >= 0 { msg = "unexpected character `{escape_default(c)}`"; }
+        }
+        return Built { ok: false, err: "{d.code}: {msg}", printer: p };
+    }
+    let mut i: u64 = 0;
+    while i < lexed.tokens.len() {
+        let tk = lexed.tokens[i];
+        p.tags.push(token.tag(tk.kind) as i64);
+        p.starts.push(tk.span.start as i64);
+        p.ends.push(tk.span.end as i64);
+        i += 1;
+    }
+    Built { ok: true, err: String.new(), printer: p }
+}
+
+fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Format `src`. Fails if `src` does not lex, or (a Rail bug) if the result
+// would not be token-for-token equivalent to the input.
+pub fn format(src: Vec<i64>) -> FmtOut {
+    let mut first = build(src);
+    if !first.ok {
+        return FmtOut { ok: false, text: Vec.new(), err: first.err };
+    }
+    first.printer.run();
+    let text = first.printer.out;
+    let again = build(text);
+    let a = first.printer.token_signature();
+    let b = again.printer.token_signature();
+    let c = first.printer.comment_signature();
+    let d = again.printer.comment_signature();
+    if !again.ok || !same(a, b) || !same(c, d) {
+        return FmtOut {
+            ok: false,
+            text: Vec.new(),
+            err: String.from("internal formatter error: output differs from input; the file was left unchanged"),
+        };
+    }
+    FmtOut { ok: true, text: text, err: String.new() }
+}
