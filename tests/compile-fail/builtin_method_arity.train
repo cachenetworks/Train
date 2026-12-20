@@ -1,0 +1,2 @@
+// error: T0023 T0023 T0023 T0023 T0039 T0023
+depart { let mut s = String.from("ab"); let t = s.slice(); s.push(); let mut v: Vec<i64> = Vec.new(); v.push(1, 2); let n = v.len(3); v.sort(); let a = [1, 2]; let k = a.len(1); }

@@ -1060,9 +1060,9 @@ impl Checker {
         } else {
             self.expect(actual, wanted, self.tree.wide[l.init as u64]);
         }
+        // A `()` binding keeps its type, so later uses are reported (trainc).
         let mut ty = actual;
         if forced { ty = wanted; }
-        if ty == Ty.Unit { ty = Ty.Error; }
         self.locals.push(Local { owner: ast.none_id(), moved: false, name: l.name, ty: ty, mutable: l.mutable });
         actual
     }
@@ -1736,6 +1736,8 @@ impl Checker {
                     self.diag(String.from("T0030"), String.from("cannot assign to this expression"), saved);
                     self.label(String.from("only variables, their fields and array elements can be assigned"));
                 }
+                // The value is still checked against the target's type.
+                ty = tt;
             },
         }
         self.check_expr(value, ty);
@@ -2644,7 +2646,7 @@ impl Checker {
         match rt {
             Ty.Array(ai) => {
                 if mname == String.from("len") {
-                    if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+                    self.builtin_args(String.from("`len`"), margs, Vec.new(), span);
                     return Ty.U64;
                 }
                 let mut k: u64 = 0;
@@ -2749,21 +2751,36 @@ impl Checker {
         Ty.Vec(ty_code(elem))
     }
 
+    // trainc's `check_args` for a built-in method: the count, then each
+    // argument against its parameter (extra ones with no expected type).
+    fn builtin_args(&mut self, what: String, margs: Vec<u32>, params: Vec<Ty>, span: token.Span) {
+        if margs.len() != params.len() {
+            self.diag(String.from("T0023"), "{what} takes {params.len()} argument(s) but {margs.len()} were supplied", span);
+            self.label(String.from("wrong number of arguments"));
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() {
+            if i < params.len() { self.check_expr(margs[i], params[i]); } else { self.expr(margs[i], Ty.Infer); }
+            i += 1;
+        }
+    }
+
     fn vec_method(&mut self, recv: u32, code: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
         let elem = ty_from_code(code);
         if mname == String.from("len") {
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            self.builtin_args(String.from("method `len`"), margs, Vec.new(), span);
             return Ty.U64;
         }
         if mname == String.from("push") {
             self.require_mut_place(recv, span, String.from("push"), false);
-            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push` takes one argument"), span); }
-            if margs.len() > 0 { self.check_expr(margs[0], elem); }
+            let mut ps: Vec<Ty> = Vec.new();
+            ps.push(elem);
+            self.builtin_args(String.from("method `push`"), margs, ps, span);
             return Ty.Unit;
         }
         if mname == String.from("pop") {
             self.require_mut_place(recv, span, String.from("pop"), false);
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`pop` takes no arguments"), span); }
+            self.builtin_args(String.from("method `pop`"), margs, Vec.new(), span);
             return elem;
         }
         if mname == String.from("slice") {
@@ -2771,26 +2788,24 @@ impl Checker {
             return Ty.Slice(code);
         }
         let mut i: u64 = 0;
-        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.unsupported("`Vec.{mname}`", span)
+        while i < margs.len() { self.expr(margs[i], Ty.Infer); i += 1; }
+        self.diag(String.from("T0039"), "`{self.tname(Ty.Vec(code))}` has no method `{mname}`", self.tree.named[self.at as u64]);
+        self.label(String.from("not found"));
+        Ty.Error
     }
 
     // `slice(start, end)` takes two `u64` bounds (`Vec` and `String`).
     fn slice_bounds(&mut self, margs: Vec<u32>, span: token.Span) {
-        if margs.len() != 2 {
-            self.diag(String.from("T0023"), String.from("`slice` takes two arguments"), span);
-            let mut i: u64 = 0;
-            while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-            return;
-        }
-        self.check_expr(margs[0], Ty.U64);
-        self.check_expr(margs[1], Ty.U64);
+        let mut ps: Vec<Ty> = Vec.new();
+        ps.push(Ty.U64);
+        ps.push(Ty.U64);
+        self.builtin_args(String.from("method `slice`"), margs, ps, span);
     }
 
     // A `Slice<T>` is a read-only snapshot: only `len` exists (T0039 otherwise).
     fn slice_method(&mut self, code: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
         if mname == String.from("len") {
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            self.builtin_args(String.from("method `len`"), margs, Vec.new(), span);
             return Ty.U64;
         }
         let mut i: u64 = 0;
@@ -2979,18 +2994,24 @@ impl Checker {
 
     fn string_method(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
         if mname == String.from("len") {
-            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            self.builtin_args(String.from("method `len`"), margs, Vec.new(), span);
             return Ty.U64;
         }
         if mname == String.from("push") {
             self.require_mut_place(recv, span, String.from("push"), false);
-            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push` takes one argument"), span); }
-            if margs.len() > 0 { self.check_expr(margs[0], Ty.Char); }
+            let mut ps: Vec<Ty> = Vec.new();
+            ps.push(Ty.Char);
+            self.builtin_args(String.from("method `push`"), margs, ps, span);
             return Ty.Unit;
         }
         if mname == String.from("push_str") {
             self.require_mut_place(recv, span, String.from("push_str"), false);
-            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push_str` takes one argument"), span); }
+            if margs.len() != 1 {
+                let mut ps: Vec<Ty> = Vec.new();
+                ps.push(Ty.Text);
+                self.builtin_args(String.from("method `push_str`"), margs, ps, span);
+                return Ty.Unit;
+            }
             if margs.len() > 0 {
                 let at = self.expr(margs[0], Ty.Infer);
                 if at != Ty.Str && at != Ty.Text && at != Ty.Error && at != Ty.Never {

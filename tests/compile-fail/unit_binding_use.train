@@ -1,0 +1,2 @@
+// error: T0021 T0021 T0028
+depart { let b = say(1); say(b); let c = b + 1; }

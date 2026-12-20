@@ -1,0 +1,4 @@
+// error: T0030 T0028 T0021
+struct L { fuel: u32 }
+impl L { fn refuel(&mut self, amount: u32) { self.fuel < self.fuel += amount; } }
+depart { say(1); }
