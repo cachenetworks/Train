@@ -11,6 +11,35 @@ Valgrind race, memcheck and fuzz scripts on Linux.
 | macOS (x86_64, arm64) | — | **Not supported yet.** Float output needs `strfromd`, which macOS lacks; Mach-O debug information has object-level tests only. Not tested on hardware |
 | Linux arm64, Windows arm64 | — | **Untested.** Windows ARM64 COFF relocations are unsupported by the current Cranelift backend |
 
+## The no-C LLVM path (`trainself`) on Linux
+
+Run on 2026-12-20, Linux x86-64 under WSL 2 (Debian 13, glibc 2.41, Debian
+clang 19.1.7, Rust 1.100), from a copy of the tree in the Linux home
+directory. Only clang was used to build the compiler from the IR seeds
+(D-075):
+
+- `python3 scripts/trainself_bootstrap.py --install DIR`: seeds link with
+  clang alone, the fixed point holds (compiler 8189531 bytes, runtime 246236
+  bytes of IR) and the output equals the checked-in seeds, which are the same
+  files Windows uses (no target triple in the IR).
+- `scripts/trainself_linux_check.sh`: 29 checks pass, 0 fail: the bootstrap,
+  the 24 run-pass/run-fail cases in `tests/parity-baseline.txt` built with
+  `trainself` (stdout and exit status, or panic message and status 101),
+  `selfhost/rt/check.train` against `check.out`/`check.err`, and `TRAIN_STATS`
+  (no live strings, vecs or boxes). The `high` water marks in `check.err`
+  come out as 15 strings, not 14, on both Linux and Windows when the program
+  is built by `trainself` rather than `trainc`, so the script ignores that
+  field.
+- `cargo test -p locomotive --test selfhost_trainself --test selfhost_rt
+  --test selfhost_llvm --test parity`: all pass (selfhost_llvm 1 test in
+  1112 s, selfhost_rt 2, selfhost_trainself 1, parity guard 1).
+- `cargo test -p locomotive --test parity -- --ignored`: 83 MATCH, 3
+  MISMATCH, 49 UNSUPPORTED of 135, the same counts and the same three
+  mismatches (`run-fail/cast_overflow`, `run-fail/negate_overflow`,
+  `compile-fail/nested_not_exhaustive`) as on Windows.
+
+No source change was needed. macOS and Linux arm64 were not run.
+
 ## Requirements
 
 - Rust **1.97** or newer (Cranelift 0.138's minimum). CI builds with

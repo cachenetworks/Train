@@ -196,7 +196,7 @@ by differential tests in `crates/locomotive/tests/`.
   - [x] Standard input, file reading and process services in LLVM IR (`io.ll`, `cli.ll`, platform files)
   - [x] `trainself main.train -o main.exe`: a command line written in Train that emits IR and runs clang (`selfhost/src/trainself.train`)
   - [x] Clang-only bootstrap from LLVM IR seeds, no Rust and no C (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test)
-  - [ ] Test the Unix platform file and `trainself` on Linux
+  - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`)
   - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
   - [ ] Emit objects or executables directly, without clang
   - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux

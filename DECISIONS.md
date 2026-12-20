@@ -1048,3 +1048,16 @@ its result after reading CRLF as LF is not rewritten, as in `train fmt`.
 
 Not ported: walking `src/` and `tests/` (no directory listing in the runtime)
 and the project lookup; files are named on the command line.
+## D-075: The LLVM path is validated on Linux, with no platform changes
+
+`platform_unix.ll`, the Unix branches of `io.ll`, `cli.ll` and `exit.ll`,
+`trainself` and `scripts/trainself_bootstrap.py` were run on Linux x86-64
+(WSL 2, Debian 13, clang 19.1.7) and needed no change: the same IR seeds
+link, reach the fixed point and reproduce byte for byte, so the seeds stay
+platform-neutral (no target triple). Results are in docs/PLATFORMS.md.
+`scripts/trainself_linux_check.sh` repeats the runtime checks with clang,
+python3 and sh only, for machines without Rust. Programs built by
+`trainself` report one more high-water string than `trainc` builds of
+`check.train` (15 against 14) on both platforms; the script ignores the
+high-water field rather than editing `check.err`. Only Linux x86-64 was
+run; macOS and arm64 remain untested.
