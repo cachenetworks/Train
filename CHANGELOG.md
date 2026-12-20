@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted checker: ownership and borrow parity with `trainc` for the
+  supported subset. `match` arms are checked independently and merged
+  exactly, `break` and `continue` carry their move state to the loop exit and
+  back edge, `break` is accepted inside `while`, field and element writes to a
+  moved variable report T0080, writes to a loaned owner (including element
+  writes and mutating methods) report T0081 only for mutable owners, and a
+  mutating method reserves its receiver while its arguments are checked.
+  The inventory is in `docs/OWNERSHIP_DIAGNOSTICS.md`.
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 

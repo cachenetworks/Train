@@ -16,7 +16,8 @@ checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
 element assignment, `pop`), functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
-(T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
+(T0080/T0081/T0082, with branch, `match`, `break`/`continue` and method-receiver
+reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
 output) against `trainc`. Constructs outside the scalar subset are rejected with

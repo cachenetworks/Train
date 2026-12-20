@@ -523,3 +523,14 @@ sets binary stdin on Windows to preserve byte offsets, distinguishes I/O
 errors from EOF and provides process failure status. Train handles decoding,
 input size limits and diagnostics. Binding modes survive into the AST for
 future ownership analysis.
+
+## D-051: Self-hosted ownership checking mirrors trainc's CFG analysis with state merging
+The self-hosted checker is a single AST walk, while `trainc` runs a move
+analysis over the TIR control-flow graph. To match it, `match` arms start from
+the pre-arm state and fall-through states are unioned exactly; loop bodies are
+checked twice with `continue` states feeding the back edge and `break` states
+forming the loop exit; a diverging body contributes no flow. Mutating built-in
+methods reserve their receiver while arguments are evaluated, as
+`reserve_receiver` does. Writes to an immutable owner report T0022 only. Rules
+for constructs the subset rejects (closures, tasks, slices) are listed as not
+applicable in `docs/OWNERSHIP_DIAGNOSTICS.md`.

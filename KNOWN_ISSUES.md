@@ -23,9 +23,13 @@
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
 - Self-hosted owned values have no `slice` views, no `for` iteration, no
-  character `push`, no owned array elements, and no ownership or move
-  checks. `move` is an undefined name. Reads copy owned values, so every read
-  of a String costs time proportional to its length.
+  character `push`, and no owned array elements. Reads copy owned values, so
+  every read of a String costs time proportional to its length.
+- Self-hosted ownership checking covers the supported subset only
+  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
+  task handles (T0087) and slice writes (T0030) are not checked because those
+  constructs are rejected as unsupported. A parser difference remains: `say(move x)`,
+  `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.

@@ -158,6 +158,10 @@ struct Checker {
     depth: u32,
     loops: u64,
     broke: bool,
+    // Ownership flow state (see the "ownership flow" section below).
+    reserved: Vec<u32>,
+    brk: Vec<bool>,
+    cnt: Vec<bool>,
 }
 
 impl Checker {
@@ -395,7 +399,7 @@ impl Checker {
             self.diag(String.from("T0080"), "use of possibly moved value {source}", e.span);
             return Ty.Error;
         }
-        if self.loaned(index, moving || exclusive) || (exclusive && !owner.mutable) {
+        if self.loaned(index, moving || exclusive) || ((moving || exclusive) && self.is_reserved(index)) || (exclusive && !owner.mutable) {
             self.diag(String.from("T0081"), "conflicting transfer of {source}", e.span);
             return Ty.Error;
         }
@@ -496,7 +500,12 @@ impl Checker {
             ast.EKind.Call(id, args) => self.call(id, args, span),
             ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span),
             ast.EKind.Field(base, fname) => self.field_access(base, fname, span),
-            ast.EKind.MethodCall(recv, mname, margs) => self.method_or_variant(recv, mname, margs, span, hint),
+            ast.EKind.MethodCall(recv, mname, margs) => {
+                let depth = self.reserved.len();
+                let t = self.method_or_variant(recv, mname, margs, span, hint);
+                while self.reserved.len() > depth { self.reserved.pop(); }
+                t
+            },
             ast.EKind.Index(base, idx) => self.index_expr(base, idx, span),
             ast.EKind.Match(scrut, arms) => self.match_expr(scrut, arms, span, hint),
             ast.EKind.If(cond, yes, no) => self.conditional(cond, yes, no, hint),
@@ -505,11 +514,12 @@ impl Checker {
             ast.EKind.For(fi) => self.for_loop(fi, span),
             ast.EKind.Break => {
                 if self.loops == 0 { self.diag(String.from("T0029"), String.from("`break` outside of a loop"), span); }
-                else { self.broke = true; }
+                else { self.broke = true; self.note_exit(true); }
                 Ty.Never
             },
             ast.EKind.Continue => {
                 if self.loops == 0 { self.diag(String.from("T0029"), String.from("`continue` outside of a loop"), span); }
+                else { self.note_exit(false); }
                 Ty.Never
             },
             ast.EKind.Block(block) => self.block(block, hint),
@@ -605,7 +615,7 @@ impl Checker {
                     if !local.mutable {
                         self.diag(String.from("T0022"), "cannot assign to immutable variable {id}", span);
                     }
-                    if self.loaned(index, true) {
+                    if self.write_conflict(index) {
                         self.diag(String.from("T0081"), "cannot assign while {id} is borrowed", span);
                     }
                     if compound && local.moved {
@@ -625,8 +635,11 @@ impl Checker {
                             if !local.mutable {
                                 self.diag(String.from("T0022"), "cannot assign to a field of immutable `{bn}`", span);
                             }
-                            if self.loaned(bindex, true) {
+                            if self.write_conflict(bindex) {
                                 self.diag(String.from("T0081"), "cannot assign to a field while `{bn}` is borrowed", span);
+                            }
+                            if local.moved {
+                                self.diag(String.from("T0080"), "use of possibly moved value {bn}", span);
                             }
                             match local.ty {
                                 Ty.Struct(si) => {
@@ -656,6 +669,9 @@ impl Checker {
                                 let bi = self.local(bn);
                                 if bi != ast.none_id() && !self.locals[bi as u64].mutable {
                                     self.diag(String.from("T0022"), "cannot assign to an element of immutable `{bn}`", span);
+                                }
+                                if bi != ast.none_id() && self.write_conflict(bi) {
+                                    self.diag(String.from("T0081"), "cannot assign to an element while `{bn}` is borrowed", span);
                                 }
                             },
                             _ => {},
@@ -928,6 +944,7 @@ impl Checker {
                     if !self.locals[idx as u64].mutable {
                         self.diag(String.from("T0022"), "cannot mutate immutable `{n}`", span);
                     }
+                    self.reserve(idx, n, span);
                 }
             },
             _ => { self.diag(String.from("T0022"), String.from("cannot mutate this place"), span); },
@@ -998,9 +1015,14 @@ impl Checker {
         let mut false_seen = false;
         let mut result = Ty.Error;
         let mut have = false;
+        // Each arm starts from the state before the arms; the state after the
+        // `match` is the union of the arms that fall through.
+        let mut flowed = false;
+        let mut merged = before;
         let mut i: u64 = 0;
         while i < arms.len() {
             let arm = self.tree.arms[arms[i] as u64];
+            self.locals = before;
             let base = self.locals.len();
             let cover = self.check_pattern(arm.pat, st, eidx);
             if cover.wild { has_wild = true; }
@@ -1009,6 +1031,17 @@ impl Checker {
             if cover.truth == 2 { false_seen = true; }
             let bty = self.expr(arm.body, hint);
             while self.locals.len() > base { self.locals.pop(); }
+            if bty != Ty.Never {
+                if !flowed {
+                    merged = self.locals;
+                    flowed = true;
+                } else {
+                    let current = self.locals;
+                    self.locals = merged;
+                    self.join(current);
+                    merged = self.locals;
+                }
+            }
             if !have {
                 result = bty;
                 have = true;
@@ -1021,6 +1054,7 @@ impl Checker {
             i += 1;
         }
         self.locals = before;
+        if flowed { self.locals = merged; }
         let mut exhaustive = has_wild;
         if eidx != ast.none_id() {
             let mut all = covered.len() > 0;
@@ -1138,22 +1172,35 @@ impl Checker {
     // pass performs any moves, `join` carries them forward as "maybe moved",
     // and the second pass catches a use-after-move that only surfaces on a
     // later iteration. Moves are monotone, so two passes reach a fixpoint.
+    // `continue` states feed the back edge and `break` states the loop exit
+    // (see the "ownership flow" section).
     fn loop_while(&mut self, cond: u32, body: u32) -> Ty {
         self.check_expr(cond, Ty.Bool);
+        let outer_brk = self.brk;
+        let outer_cnt = self.cnt;
+        self.brk = Vec.new();
+        self.cnt = Vec.new();
+        self.loops += 1;
         let before = self.locals;
         let actual = self.block(body, Ty.Unit);
         self.expect(actual, Ty.Unit, self.tree.blocks[body as u64].span);
-        self.join(before);
+        self.back_edge(actual, before);
         self.check_expr(cond, Ty.Bool);
-        self.block(body, Ty.Unit);
-        self.join(before);
+        let again = self.block(body, Ty.Unit);
+        self.back_edge(again, before);
+        let exits = self.brk;
+        self.absorb(exits);
+        self.brk = outer_brk;
+        self.cnt = outer_cnt;
+        self.loops -= 1;
         Ty.Unit
     }
 
     // A `loop` runs until a `break`. Like `while`, check the body twice so a
     // cross-iteration use-after-move is caught. The loop terminates normally
     // only if a `break` is reachable, so it is `()` when one is seen in the
-    // body and `Never` (diverges) otherwise.
+    // body and `Never` (diverges) otherwise; the state after it is exactly
+    // the union of the states at its `break`s.
     // A `for` loop. Only integer ranges (`for i in a..b`) are supported by this
     // subset; iterating a collection is rejected. The counter binds immutably to
     // the range's integer type for the body, which is checked twice (like the
@@ -1169,38 +1216,137 @@ impl Checker {
             self.diag(String.from("T0066"), "`for` range bounds must be an integer, found `{name(st)}`", span);
         }
         let vty = if int_type(st) { st } else { Ty.I64 };
+        let outer_brk = self.brk;
+        let outer_cnt = self.cnt;
+        self.brk = Vec.new();
+        self.cnt = Vec.new();
         self.loops += 1;
         let before = self.locals;
         let base = self.locals.len();
-        if f.name.len() > 0 {
-            self.locals.push(Local { owner: ast.none_id(), moved: false, name: f.name, ty: vty, mutable: false });
+        let mut pass: u64 = 0;
+        while pass < 2 {
+            if f.name.len() > 0 {
+                self.locals.push(Local { owner: ast.none_id(), moved: false, name: f.name, ty: vty, mutable: false });
+            }
+            let actual = self.block(f.body, Ty.Unit);
+            while self.locals.len() > base { self.locals.pop(); }
+            self.back_edge(actual, before);
+            pass += 1;
         }
-        self.block(f.body, Ty.Unit);
-        while self.locals.len() > base { self.locals.pop(); }
-        self.join(before);
-        if f.name.len() > 0 {
-            self.locals.push(Local { owner: ast.none_id(), moved: false, name: f.name, ty: vty, mutable: false });
-        }
-        self.block(f.body, Ty.Unit);
-        while self.locals.len() > base { self.locals.pop(); }
-        self.join(before);
+        let exits = self.brk;
+        self.absorb(exits);
+        self.brk = outer_brk;
+        self.cnt = outer_cnt;
         self.loops -= 1;
         Ty.Unit
     }
 
     fn loop_forever(&mut self, body: u32) -> Ty {
         let outer = self.broke;
+        let outer_brk = self.brk;
+        let outer_cnt = self.cnt;
         self.broke = false;
+        self.brk = Vec.new();
+        self.cnt = Vec.new();
         self.loops += 1;
         let before = self.locals;
-        self.block(body, Ty.Unit);
-        self.join(before);
-        self.block(body, Ty.Unit);
-        self.join(before);
+        let first = self.block(body, Ty.Unit);
+        self.back_edge(first, before);
+        let second = self.block(body, Ty.Unit);
+        self.back_edge(second, before);
         self.loops -= 1;
         let terminates = self.broke;
+        if terminates {
+            self.clear_moved();
+            let exits = self.brk;
+            self.absorb(exits);
+        }
         self.broke = outer;
+        self.brk = outer_brk;
+        self.cnt = outer_cnt;
         if terminates { Ty.Unit } else { Ty.Never }
+    }
+
+    // ---- ownership flow ------------------------------------------------
+    //
+    // Moves are tracked per local as "possibly moved" on every path that
+    // reaches a point. `brk` and `cnt` hold, for the innermost loop, the
+    // outer locals possibly moved at some `break` / `continue`; they are
+    // indexed by local slot, which is stable for locals declared outside
+    // the loop.
+
+    // Record the possibly-moved locals at a `break` (true) or `continue`.
+    fn note_exit(&mut self, is_break: bool) {
+        let mut flags = self.cnt;
+        if is_break { flags = self.brk; }
+        let mut i: u64 = 0;
+        while i < self.locals.len() {
+            if i >= flags.len() { flags.push(false); }
+            if self.locals[i].moved { flags[i] = true; }
+            i += 1;
+        }
+        if is_break { self.brk = flags; } else { self.cnt = flags; }
+    }
+
+    // Mark every flagged local as possibly moved.
+    fn absorb(&mut self, flags: Vec<bool>) {
+        let mut i: u64 = 0;
+        while i < self.locals.len() && i < flags.len() {
+            if flags[i] {
+                let mut local = self.locals[i];
+                local.moved = true;
+                self.locals[i] = local;
+            }
+            i += 1;
+        }
+    }
+
+    // Mark every local as initialised.
+    fn clear_moved(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.locals.len() {
+            let mut local = self.locals[i];
+            local.moved = false;
+            self.locals[i] = local;
+            i += 1;
+        }
+    }
+
+    // The state at a loop header after one more trip round the body: the
+    // state on entry, the end of the body (unless it diverges) and every
+    // `continue`.
+    fn back_edge(&mut self, body: Ty, before: Vec<Local>) {
+        if body == Ty.Never { self.locals = before; }
+        let jumps = self.cnt;
+        self.absorb(jumps);
+        self.join(before);
+    }
+
+    fn is_reserved(&self, index: u32) -> bool {
+        let mut i: u64 = 0;
+        while i < self.reserved.len() {
+            if self.reserved[i] == index { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // Writing an owner conflicts with a live loan (or a reservation held by
+    // a method receiver being evaluated). An immutable owner is reported as
+    // T0022 only.
+    fn write_conflict(&self, index: u32) -> bool {
+        if self.is_reserved(index) { return true; }
+        let local = self.locals[index as u64];
+        local.owner == ast.none_id() && local.mutable && self.loaned(index, true)
+    }
+
+    // A mutating method reserves its receiver while its arguments are
+    // evaluated, so an argument cannot write the same place.
+    fn reserve(&mut self, index: u32, name: String, span: token.Span) {
+        if self.write_conflict(index) {
+            self.diag(String.from("T0081"), "cannot modify `{name}` during a conflicting borrow", span);
+        }
+        self.reserved.push(index);
     }
 
     fn call(&mut self, id: String, args: Vec<u32>, span: token.Span) -> Ty {
@@ -1380,6 +1526,9 @@ pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
         depth: 0,
         loops: 0,
         broke: false,
+        reserved: Vec.new(),
+        brk: Vec.new(),
+        cnt: Vec.new(),
     };
     checker.run();
     checker.diags
