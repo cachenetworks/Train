@@ -435,12 +435,6 @@ struct Checker {
     captured: Vec<Vec<u32>>,
     clos_bad: Vec<bool>,
     clos_ret: Vec<bool>,
-    // `let name = |..| body;` (no `mut`, no type) is the older local-expansion
-    // form: the name must be called directly and may not be shadowed while it
-    // is in scope. `legacy_at` is each name's local slot.
-    legacy: Vec<String>,
-    legacy_at: Vec<u32>,
-    legacy_now: bool,
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
@@ -575,20 +569,17 @@ impl Checker {
         if n.name == String.from("Vec") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             if code_depth(ty_code(elem)) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), n.span); }
             return Ty.Vec(ty_code(elem));
         }
         if n.name == String.from("Slice") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return Ty.Slice(ty_code(elem));
         }
         if n.is_array {
             let elem = self.resolve(n.elem);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return self.array_ty(elem, n.arr_len, n.span);
         }
         if n.module.len() != 0 {
@@ -900,8 +891,6 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
-        self.legacy = Vec.new();
-        self.legacy_at = Vec.new();
         self.body(f.body, ret);
         self.locals = Vec.new();
     }
@@ -931,19 +920,12 @@ impl Checker {
         let mut result = Ty.Unit;
         if b.has_tail { result = self.expr(b.tail, hint); }
         while self.locals.len() > base { self.locals.pop(); }
-        while self.legacy.len() > 0 && self.legacy_at[self.legacy_at.len() - 1] >= base as u32 {
-            self.legacy.pop();
-            self.legacy_at.pop();
-        }
         if diverges { return Ty.Never; }
         result
     }
 
     fn let_stmt(&mut self, id: u32) -> Ty {
         let l = self.tree.lets[id as u64];
-        if self.legacy_active(l.name) {
-            self.diag(String.from("T0084"), String.from("cannot shadow an active closure"), l.span);
-        }
         if l.binding != ast.Binding.Value {
             return self.transfer(l);
         }
@@ -958,19 +940,7 @@ impl Checker {
                 forced = true;
             }
         }
-        let mut legacy_form = false;
-        if !l.mutable && !l.has_ty {
-            match self.tree.exprs[l.init as u64].kind {
-                ast.EKind.Closure(_, cbody) => {
-                    legacy_form = true;
-                    self.legacy_now = true;
-                    self.legacy_body(cbody);
-                },
-                _ => {},
-            }
-        }
         let actual = self.expr(l.init, wanted);
-        self.legacy_now = false;
         if actual == Ty.Unit {
             self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", l.span);
         } else {
@@ -979,10 +949,6 @@ impl Checker {
         let mut ty = actual;
         if forced { ty = wanted; }
         if ty == Ty.Unit { ty = Ty.Error; }
-        if legacy_form && self.is_fn(ty) {
-            self.legacy.push(l.name);
-            self.legacy_at.push(self.locals.len() as u32);
-        }
         self.locals.push(Local { owner: ast.none_id(), moved: false, name: l.name, ty: ty, mutable: l.mutable });
         actual
     }
@@ -1020,10 +986,6 @@ impl Checker {
         let index = self.local(source);
         if index == ast.none_id() {
             self.diag(String.from("T0020"), "unknown binding {source}", e.span);
-            return Ty.Error;
-        }
-        if self.legacy_active(source) {
-            self.diag(String.from("T0084"), String.from("a local closure must be called directly"), e.span);
             return Ty.Error;
         }
         let mut owner = self.locals[index as u64];
@@ -1136,9 +1098,6 @@ impl Checker {
                         return self.fn_value(id);
                     }
                     self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
-                    Ty.Error
-                } else if self.legacy_active(id) {
-                    self.diag(String.from("T0084"), String.from("a local closure must be called directly"), span);
                     Ty.Error
                 } else {
                     self.read(index, span)
@@ -3230,8 +3189,7 @@ impl Checker {
                 j += 1;
             }
             if dup { self.diag(String.from("T0038"), "field `{fd.name}` is declared more than once", fd.span); }
-            let mut ty = self.resolve(fd.ty);
-            if self.is_fn(ty) { ty = self.unsupported(String.from("function values in struct fields"), fd.span); }
+            let ty = self.resolve(fd.ty);
             names.push(fd.name);
             types.push(ty);
             k += 1;
@@ -3286,8 +3244,7 @@ impl Checker {
             let mut payload: Vec<Ty> = Vec.new();
             let mut j: u64 = 0;
             while j < vd.fields.len() {
-                let mut pty = self.resolve(vd.fields[j]);
-                if self.is_fn(pty) { pty = self.unsupported(String.from("function values in enum payloads"), vd.span); }
+                let pty = self.resolve(vd.fields[j]);
                 payload.push(pty);
                 j += 1;
             }
@@ -3463,6 +3420,7 @@ impl Checker {
             Ty.Array(i) => self.contains_param(ty_from_code(self.arrays[i as u64].elem)),
             Ty.Struct(i) => self.args_have_param(self.structs[i as u64].targs),
             Ty.Enum(i) => self.args_have_param(self.enums[i as u64].targs),
+            Ty.Fn(i) => self.args_have_param(self.fn_types[i as u64].params) || self.contains_param(self.fn_types[i as u64].ret),
             _ => false,
         }
     }
@@ -3638,6 +3596,21 @@ impl Checker {
             },
             Ty.Struct(_) => self.subst_instance(ty, params, map, span),
             Ty.Enum(_) => self.subst_instance(ty, params, map, span),
+            Ty.Fn(fi) => {
+                if !self.contains_param(ty) { return ty; }
+                let ft = self.fn_types[fi as u64];
+                let mut next: Vec<Ty> = Vec.new();
+                let mut k: u64 = 0;
+                while k < ft.params.len() {
+                    let s = self.subst(ft.params[k], params, map, span);
+                    if s == Ty.Infer || s == Ty.Error { return s; }
+                    next.push(s);
+                    k += 1;
+                }
+                let r = self.subst(ft.ret, params, map, span);
+                if r == Ty.Infer || r == Ty.Error { return r; }
+                self.intern_fn(next, r)
+            },
             _ => ty,
         }
     }
@@ -3690,6 +3663,27 @@ impl Checker {
                     Ty.Array(ai) => {
                         if self.arrays[pi as u64].len != self.arrays[ai as u64].len { return Unif { ok: false, map: map }; }
                         return self.unify(self.array_elem(pi), self.array_elem(ai), params, map);
+                    },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            Ty.Fn(pf) => {
+                match arg {
+                    Ty.Fn(af) => {
+                        let pt = self.fn_types[pf as u64];
+                        let at = self.fn_types[af as u64];
+                        if pt.params.len() != at.params.len() { return Unif { ok: false, map: map }; }
+                        let mut cur = map;
+                        let mut j: u64 = 0;
+                        while j < pt.params.len() {
+                            let r = self.unify(pt.params[j], at.params[j], params, cur);
+                            if !r.ok { return Unif { ok: false, map: map }; }
+                            cur = r.map;
+                            j += 1;
+                        }
+                        let r = self.unify(pt.ret, at.ret, params, cur);
+                        if !r.ok { return Unif { ok: false, map: map }; }
+                        return r;
                     },
                     _ => { return Unif { ok: false, map: map }; },
                 }
@@ -4048,63 +4042,9 @@ impl Checker {
         }
     }
 
-    fn legacy_active(&self, name: String) -> bool {
-        let mut i: u64 = 0;
-        while i < self.legacy.len() {
-            if self.legacy[i] == name { return true; }
-            i += 1;
-        }
-        false
-    }
-
-    // The older local-expansion form accepts only value expressions: no
-    // blocks, `if`, `match`, loops, closures, struct literals or assignments.
-    // Reports the first expression outside that set and returns.
-    fn legacy_body(&mut self, id: u32) {
-        let e = self.tree.exprs[id as u64];
-        match e.kind {
-            ast.EKind.Ident(_) => {},
-            ast.EKind.Int(_) => {},
-            ast.EKind.Char(_) => {},
-            ast.EKind.Float(_) => {},
-            ast.EKind.Bool(_) => {},
-            ast.EKind.Unary(_, x) => { self.legacy_body(x); },
-            ast.EKind.Cast(x, _) => { self.legacy_body(x); },
-            ast.EKind.Field(x, _) => { self.legacy_body(x); },
-            ast.EKind.Binary(_, a, b) => { self.legacy_body(a); self.legacy_body(b); },
-            ast.EKind.Index(a, b) => { self.legacy_body(a); self.legacy_body(b); },
-            ast.EKind.Call(_, args) => { self.legacy_list(args); },
-            ast.EKind.ArrayLit(args) => { self.legacy_list(args); },
-            ast.EKind.MethodCall(r, _, args) => { self.legacy_body(r); self.legacy_list(args); },
-            ast.EKind.Str(parts) => {
-                for part in parts.slice(0, parts.len()) {
-                    match part {
-                        ast.StrPart.Hole(x) => { self.legacy_body(x); },
-                        _ => {},
-                    }
-                }
-            },
-            _ => {
-                self.diag(String.from("T0084"), String.from("closure bodies must be value expressions without control flow"), e.span);
-            },
-        }
-    }
-
-    fn legacy_list(&mut self, args: Vec<u32>) {
-        let mut i: u64 = 0;
-        while i < args.len() {
-            self.legacy_body(args[i]);
-            i += 1;
-        }
-    }
-
     fn indirect_call(&mut self, li: u32, fi: u32, args: Vec<u32>, span: token.Span, id: String) -> Ty {
         let ft = self.fn_types[fi as u64];
         self.read(li, span);
-        if ft.params.len() != args.len() && self.legacy_active(id) {
-            self.diag(String.from("T0084"), String.from("wrong number of closure arguments"), span);
-            return Ty.Error;
-        }
         if ft.params.len() != args.len() {
             self.diag(String.from("T0023"), "`{id}` takes {ft.params.len()} argument(s) but {args.len()} were supplied", span);
             return Ty.Error;
@@ -4118,8 +4058,6 @@ impl Checker {
     }
 
     fn closure(&mut self, params: Vec<u32>, body: u32, span: token.Span, hint: Ty) -> Ty {
-        let legacy_form = self.legacy_now;
-        self.legacy_now = false;
         // Duplicate parameter names are a syntax-level error in trainc.
         let mut di: u64 = 0;
         while di < params.len() {
@@ -4159,8 +4097,6 @@ impl Checker {
                 t = self.resolve(cp.ty);
             } else if have_want {
                 t = want_params[i];
-            } else if legacy_form {
-                self.unsupported(String.from("inferred parameter types in a local closure"), cp.span);
             } else {
                 self.diag(String.from("T0088"), "closure parameter `{cp.name}` needs a type", cp.span);
             }
@@ -4423,9 +4359,6 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         captured: Vec.new(),
         clos_bad: Vec.new(),
         clos_ret: Vec.new(),
-        legacy: Vec.new(),
-        legacy_at: Vec.new(),
-        legacy_now: false,
         sig_names: Vec.new(),
         sig_tys: Vec.new(),
         uses_tasks: false,
