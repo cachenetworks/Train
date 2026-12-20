@@ -274,6 +274,21 @@ pub fn read_file(path: Vec<i64>) -> Read {
     Read { found: true, bytes: s.bytes }
 }
 
+// The first `count` bytes of the file at `path` (fewer when it is shorter,
+// none when it cannot be opened).
+pub fn read_head(path: Vec<i64>, count: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    if open_path(path) {
+        while out.len() < count {
+            let byte = unsafe("loco_file_next reads one byte of the open file") { loco_file_next() };
+            if byte < 0 { break; }
+            out.push(byte as i64);
+        }
+    }
+    unsafe("loco_file_close closes the file, if any") { loco_file_close(); };
+    out
+}
+
 // A diagnostic tied to a module (`file` indexes the module table).
 pub struct LDiag {
     pub code: String,
