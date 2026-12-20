@@ -384,3 +384,132 @@ fn publish_attempts_are_rate_limited_per_client() {
     let (status, body) = put(&srv.url, "/depot/api/v1/units/0.4.0", None, b"x");
     assert_eq!(status, 429, "{body}");
 }
+
+/// A registry on a random localhost port that answers every request with
+/// `reply(request head)`, a complete raw HTTP response, and records the
+/// request heads it saw.
+fn scripted_registry(reply: fn(&str) -> Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            // The head, then as much body as Content-Length says.
+            let head = loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break String::from_utf8_lossy(&data).into_owned();
+                }
+                data.extend_from_slice(&buf[..n]);
+                if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&data[..end]).into_owned();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().to_string())
+                        })
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    while data.len() < end + 4 + length {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        data.extend_from_slice(&buf[..n]);
+                    }
+                    break head;
+                }
+            };
+            log.lock().unwrap().push(head.clone());
+            let _ = stream.write_all(&reply(&head));
+        }
+    });
+    (port, seen)
+}
+
+fn json_reply(status: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+#[test]
+fn registry_urls_with_user_information_are_refused() {
+    let ws = temp("urls-ws");
+    units_project(&ws, "0.3.1");
+    let token = "trn_secret-token-value-0123456";
+    for bad in [
+        "http://localhost:@evil.example/",
+        "http://127.0.0.1:@evil.example",
+        "https://user@trainlang.xyz",
+        "https://trainlang.xyz/?x=1",
+        "https://trainlang.xyz/#top",
+        "https://trainlang.xyz\\x",
+        "http://localhost:99999x",
+        "http://localhost.evil.example",
+        "http://[::1]:8080",
+        "HTTPS://trainlang.xyz",
+    ] {
+        let env = env_for("urls", bad);
+        let (ok, _, err) = env.run(&ws.join("units"), &["login", token]);
+        assert!(!ok && err.contains(&format!("registry `{}` must", bad.trim_end_matches('/'))), "{bad}: {err}");
+        assert!(!env.home.join("credentials").exists(), "{bad}");
+    }
+    for good in ["http://localhost:8080/x", "http://127.0.0.1", "https://[::1]:443"] {
+        let env = env_for("urls", good);
+        let (ok, _, err) = env.run(&ws.join("units"), &["login", token]);
+        assert!(ok, "{good}: {err}");
+    }
+    // A token stored (by hand) for such a URL is never sent anywhere.
+    let (port, seen) = scripted_registry(|_| json_reply("201 Created", "{}"));
+    for prefix in ["http://localhost:@", "http://127.0.0.1:@"] {
+        let url = format!("{prefix}127.0.0.1:{port}");
+        let env = env_for("urls-token", &url);
+        write(&env.home.join("credentials"), &format!("[{url}]\ntoken = \"{token}\"\n"));
+        let (ok, _, err) = env.run(&ws.join("units"), &["publish"]);
+        assert!(!ok && err.contains("must not contain user information"), "{err}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "no request may reach the server");
+}
+
+#[test]
+fn hostile_replies_are_cleaned_and_checked() {
+    let ws = temp("replies-ws");
+    units_project(&ws, "0.3.1");
+    app_project(&ws, "units: \"^0.3.0\"");
+    // Control characters in the server's error text are replaced.
+    let (port, _) = scripted_registry(|_| {
+        json_reply("500 Internal Server Error", r#"{"error":"no\u001b]0;pwned\u0007 way \u00e9"}"#)
+    });
+    let env = env_for("replies-esc", &format!("http://127.0.0.1:{port}"));
+    let (ok, _, err) = env.run(&ws.join("app"), &["inspect"]);
+    assert!(!ok && err.contains("no?]0;pwned? way ?") && !err.contains('\u{1b}'), "{err:?}");
+    // An upload whose reported sha256 is not the archive's.
+    let (port, _) = scripted_registry(|_| json_reply("201 Created", &format!(r#"{{"sha256":"{}"}}"#, "0".repeat(64))));
+    let url = format!("http://127.0.0.1:{port}");
+    let env = env_for("replies-sha", &url);
+    assert!(env.run(&ws.join("units"), &["login", "trn_secret-token-value-0123456"]).0);
+    let (ok, _, err) = env.run(&ws.join("units"), &["publish"]);
+    assert!(!ok && err.contains("the registry reported sha256 `0000"), "{err}");
+    // A chunked index (no Content-Length) larger than the 1 MiB limit.
+    let (port, _) = scripted_registry(|_| {
+        let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        let chunk = vec![b' '; 65536];
+        for _ in 0..40 {
+            out.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(&chunk);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    });
+    let env = env_for("replies-big", &format!("http://127.0.0.1:{port}"));
+    let (ok, _, err) = env.run(&ws.join("app"), &["inspect"]);
+    assert!(!ok && err.contains("reading the registry response from"), "{err}");
+}

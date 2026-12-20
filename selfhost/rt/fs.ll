@@ -27,6 +27,8 @@ declare void @tr_fs_list_close()
 declare i32 @tr_fs_spawn(ptr, ptr, i32)
 declare i64 @tr_fs_clock()
 declare i32 @tr_fs_private(ptr, i32)
+declare ptr @tr_fs_private_open(ptr, ptr)
+declare i64 @tr_fs_size(ptr)
 declare i32 @tr_fs_stdin_tty()
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
@@ -271,6 +273,36 @@ go:
   ret i32 %r
 no:
   ret i32 0
+}
+
+; Open the file named by path buffer 0 for writing as a private file (see
+; `loco_fs_private`), through one descriptor that is never reopened by path;
+; write with `loco_fs_w_put` and finish with `loco_fs_w_close`. 1 on success.
+define i32 @loco_fs_w_open_private() {
+entry:
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %go, label %no
+go:
+  %f = call ptr @tr_fs_private_open(ptr @fs.p0, ptr @fs.wmode)
+  %failed = icmp eq ptr %f, null
+  br i1 %failed, label %no, label %yes
+yes:
+  store ptr %f, ptr @fs.file, align 8
+  ret i32 1
+no:
+  ret i32 0
+}
+
+; The size in bytes of the file named by path buffer 0, or -1.
+define i64 @loco_fs_size() {
+entry:
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %go, label %no
+go:
+  %n = call i64 @tr_fs_size(ptr @fs.p0)
+  ret i64 %n
+no:
+  ret i64 -1
 }
 
 define i32 @loco_fs_rmdir() {

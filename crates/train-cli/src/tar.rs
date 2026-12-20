@@ -25,7 +25,7 @@ pub fn safe_member_path(path: &str) -> Result<(), String> {
         chars.next().is_some_and(|f| f.is_ascii_alphanumeric() || f == '_')
             && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.')
     };
-    if !parts.iter().all(|c| component_ok(c)) {
+    if !parts.iter().all(|c| component_ok(c) && !windows_device(c)) {
         return Err(unsafe_path());
     }
     match parts.as_slice() {
@@ -37,10 +37,41 @@ pub fn safe_member_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// Names Windows reserves for devices (`CON`, `NUL`, `COM1`, ...), in any
+/// letter case and with or without an extension (`nul.train`).
+fn windows_device(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// Reject `path` when it is unsafe or when an earlier member in `seen` has
+/// the same path, or one differing only in letter case (the two would
+/// overwrite each other on a case-insensitive file system).
+fn check_member(path: &str, seen: &[&str]) -> Result<(), String> {
+    safe_member_path(path)?;
+    for other in seen {
+        if *other == path {
+            return Err(format!("archive member `{path}` appears twice"));
+        }
+        if other.eq_ignore_ascii_case(path) {
+            return Err(format!("archive members `{other}` and `{path}` differ only in letter case"));
+        }
+    }
+    Ok(())
+}
+
 /// Serialise `files` (path, contents) as a deterministic ustar archive.
 pub fn write(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut seen: Vec<&str> = Vec::new();
+    for (path, _) in &sorted {
+        check_member(path, &seen)?;
+        seen.push(path);
+    }
     let mut out = Vec::new();
     for (path, data) in sorted {
         let (prefix, name) = split_name(path)?;
@@ -95,10 +126,7 @@ pub fn read(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         let name = text_field(&h[0..100])?;
         let prefix = text_field(&h[345..500])?;
         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-        safe_member_path(&path)?;
-        if out.iter().any(|(p, _)| *p == path) {
-            return Err(format!("archive member `{path}` appears twice"));
-        }
+        check_member(&path, &out.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>())?;
         let size = octal(&h[124..136])? as usize;
         if size > MAX_ARCHIVE_BYTES || total + size > MAX_ARCHIVE_BYTES {
             return Err("archive contents are larger than 10 MiB".into());
@@ -231,5 +259,29 @@ mod tests {
         // Cut the last entry's data block (and the end marker) off: truncated.
         let good = write(&sample()).unwrap();
         assert!(read(&good[..good.len() - 1024 - BLOCK]).unwrap_err().contains("truncated"));
+    }
+
+    #[test]
+    fn windows_device_names_are_rejected() {
+        for bad in ["src/con.train", "src/NUL.carriage", "src/Aux/x.train", "src/com1.train", "src/lpt9.x.train"] {
+            assert!(safe_member_path(bad).is_err(), "{bad}");
+            assert!(write(&[(bad.to_string(), Vec::new())]).is_err(), "{bad}");
+        }
+        for good in ["src/cons.train", "src/com0.train", "src/com10.train", "src/nullable.train", "src/lpt.train"] {
+            assert!(safe_member_path(good).is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn case_insensitive_duplicates_are_rejected() {
+        let files = vec![("src/A.train".to_string(), b"a".to_vec()), ("src/a.train".to_string(), b"b".to_vec())];
+        let e = write(&files).unwrap_err();
+        assert!(e.contains("differ only in letter case"), "{e}");
+        let first = write(&files[..1]).unwrap();
+        let second = write(&files[1..]).unwrap();
+        let mut joined = first[..first.len() - 2 * BLOCK].to_vec();
+        joined.extend_from_slice(&second);
+        let e = read(&joined).unwrap_err();
+        assert_eq!(e, "archive members `src/A.train` and `src/a.train` differ only in letter case");
     }
 }

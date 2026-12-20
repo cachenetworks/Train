@@ -176,6 +176,51 @@ no:
   ret i32 0
 }
 
+declare i32 @fchmod(i32, i32)
+declare ptr @fdopen(i32, ptr)
+declare i64 @lseek(i32, i64, i32)
+
+; Create (or empty) the file at `path` for writing, mode 0600, without
+; following a symlink (O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW), restrict an
+; existing file through the same descriptor, and return a stream over that
+; descriptor (`mode` is "wb"), so nothing is reopened by path. Null on failure.
+define ptr @tr_fs_private_open(ptr %path, ptr %mode) {
+entry:
+  %fd = call i32 @open(ptr %path, i32 131649, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %ch = call i32 @fchmod(i32 %fd, i32 384)
+  %chbad = icmp ne i32 %ch, 0
+  br i1 %chbad, label %close, label %stream
+stream:
+  %f = call ptr @fdopen(i32 %fd, ptr %mode)
+  %fbad = icmp eq ptr %f, null
+  br i1 %fbad, label %close, label %yes
+yes:
+  ret ptr %f
+close:
+  %c = call i32 @close(i32 %fd)
+  br label %no
+no:
+  ret ptr null
+}
+
+; The size in bytes of the file at `path` (O_RDONLY|O_NOFOLLOW, then
+; lseek to the end), or -1 when it cannot be opened.
+define i64 @tr_fs_size(ptr %path) {
+entry:
+  %fd = call i32 @open(ptr %path, i32 131072, i32 0)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %n = call i64 @lseek(i32 %fd, i64 0, i32 2)
+  %c = call i32 @close(i32 %fd)
+  ret i64 %n
+no:
+  ret i64 -1
+}
+
 ; ---------------------------------------------------------------- processes
 
 declare i32 @posix_spawn(ptr, ptr, ptr, ptr, ptr, ptr)

@@ -64,6 +64,8 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 # One archive path component: no empty, `.`, `..` or hidden names.
 COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# Device names Windows reserves, in any case, with or without an extension.
+WINDOWS_DEVICE_RE = re.compile(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", re.IGNORECASE)
 TOKEN_LABEL_RE = re.compile(r"[ -~]{1,64}")
 BEARER_RE = re.compile(r"Bearer ([A-Za-z0-9_-]{16,256})")
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,12}")
@@ -176,7 +178,9 @@ def _check_member_path(path):
     if len(path) > 255:
         raise _bad("archive member path is too long")
     parts = path.split("/")
-    if not all(COMPONENT_RE.fullmatch(part) for part in parts):
+    if not all(
+        COMPONENT_RE.fullmatch(part) and not WINDOWS_DEVICE_RE.fullmatch(part.split(".")[0]) for part in parts
+    ):
         raise _bad(f"archive member `{path}` has an unsafe path")
     if parts == ["manifest.freight"]:
         return
@@ -204,6 +208,9 @@ def parse_archive(data):
             _check_member_path(member.name)
             if member.name in files:
                 raise _bad(f"archive member `{member.name}` appears twice")
+            for other in files:
+                if other.lower() == member.name.lower():
+                    raise _bad(f"archive members `{other}` and `{member.name}` differ only in letter case")
             if member.size < 0 or total + member.size > MAX_PACKAGE_BYTES:
                 raise _bad("archive contents are larger than 10 MiB")
             total += member.size

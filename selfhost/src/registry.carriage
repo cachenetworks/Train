@@ -62,27 +62,55 @@ pub fn registry_url(explicit: Vec<i64>, has: bool) -> Text {
     }
     url = trim(url);
     while url.len() > 0 && url[url.len() - 1] == 47 { url = sys.sub(url, 0, url.len() - 1); }
-    let https = sys.starts_with(url, lit(String.from("https://"))) && url.len() > 8;
-    let mut loopback = false;
-    let hosts = Vec.from([lit(String.from("http://127.0.0.1")), lit(String.from("http://localhost"))]);
-    let mut i: u64 = 0;
-    while i < hosts.len() {
-        let h = hosts[i];
-        i += 1;
-        if sys.starts_with(url, h) {
-            if url.len() == h.len() || url[h.len()] == 58 || url[h.len()] == 47 { loopback = true; }
-        }
-    }
-    let mut white = false;
+    let shown = sys.t(url);
+    let bad = "registry `{shown}` must be an https:// URL (plain http is allowed only for localhost)";
+    // Only printable ASCII without spaces.
     let mut k: u64 = 0;
     while k < url.len() {
-        if space(url[k]) { white = true; }
+        if url[k] <= 32 || url[k] >= 127 { return text_fail(bad); }
         k += 1;
     }
-    if white || !(https || loopback) {
-        let shown = sys.t(url);
-        return text_fail("registry `{shown}` must be an https:// URL (plain http is allowed only for localhost)");
+    let mut https = false;
+    let mut rest: Vec<i64> = Vec.new();
+    if sys.starts_with(url, lit(String.from("https://"))) {
+        https = true;
+        rest = sys.sub(url, 8, url.len());
+    } else if sys.starts_with(url, lit(String.from("http://"))) {
+        rest = sys.sub(url, 7, url.len());
+    } else {
+        return text_fail(bad);
     }
+    let mut end: u64 = 0;
+    while end < rest.len() && rest[end] != 47 { end += 1; }
+    let authority = sys.sub(rest, 0, end);
+    if sys.has(authority, 64) || sys.has(url, 63) || sys.has(url, 35) || sys.has(url, 92) {
+        return text_fail("registry `{shown}` must not contain user information (`@`), a query (`?`), a fragment (`#`) or a backslash");
+    }
+    // The host, then an optional `:port` of 1 to 5 digits.
+    let mut h: u64 = 0;
+    if authority.len() > 0 && authority[0] == 91 {
+        while h < authority.len() && authority[h] != 93 { h += 1; }
+        if h == authority.len() { return text_fail(bad); }
+        h += 1;
+    } else {
+        while h < authority.len() && authority[h] != 58 { h += 1; }
+    }
+    let host = sys.sub(authority, 0, h);
+    if h < authority.len() {
+        if authority[h] != 58 { return text_fail(bad); }
+        let port = sys.sub(authority, h + 1, authority.len());
+        if port.len() == 0 || port.len() > 5 { return text_fail(bad); }
+        let mut p: u64 = 0;
+        while p < port.len() {
+            if port[p] < 48 || port[p] > 57 { return text_fail(bad); }
+            p += 1;
+        }
+    }
+    let mut host_ok = host.len() > 0;
+    if !https {
+        host_ok = sys.eq(host, lit(String.from("localhost"))) || sys.eq(host, lit(String.from("127.0.0.1")));
+    }
+    if !host_ok { return text_fail(bad); }
     text_ok(url)
 }
 
@@ -223,6 +251,30 @@ fn quoted(command: Vec<i64>, path: Vec<i64>) -> Vec<i64> {
     out
 }
 
+// `s` with every character outside printable ASCII (control characters,
+// escape sequences' introducers, and every non-ASCII character) replaced by
+// one `?`, so text from a registry or from curl cannot drive the terminal.
+// Bytes that are not UTF-8 are replaced one by one.
+pub fn clean(s: Vec<i64>) -> Vec<i64> {
+    let utf8 = tar.valid_utf8(s);
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c >= 32 && c < 127 {
+            out.push(c);
+        } else {
+            out.push(63);
+            if utf8 && c >= 192 {
+                // Skip the continuation bytes of this character.
+                while i < s.len() && s[i] >= 128 && s[i] < 192 { i += 1; }
+            }
+        }
+    }
+    out
+}
+
 // curl's own message from its standard error, without `curl: (N) `.
 fn curl_message(errfile: Vec<i64>) -> Vec<i64> {
     let read = sys.read(errfile);
@@ -242,7 +294,7 @@ fn curl_message(errfile: Vec<i64>) -> Vec<i64> {
         if close > 0 { text = trim(sys.sub(text, (close as u64) + 1, text.len())); }
     }
     if text.len() == 0 { return lit(String.from("curl failed")); }
-    text
+    clean(text)
 }
 
 fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
@@ -309,6 +361,12 @@ fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: V
         }
     }
     if digits != 3 || n < 100 { return reply_fail("cannot reach the registry at {shown}: no HTTP response"); }
+    // The size is checked before the body is read, so memory stays bounded
+    // whatever curl's `max-filesize` enforced.
+    let size = sys.file_size(body);
+    if size > 0 && (size as u64) > limit {
+        return reply_fail("reading the registry response from {shown} failed: the body is larger than {limit} bytes");
+    }
     let read = sys.read(body);
     let mut bytes: Vec<i64> = Vec.new();
     if read.found { bytes = read.bytes; }
@@ -333,7 +391,7 @@ pub fn server_message(r: Reply) -> String {
     let d = lsp_json.parse(r.body);
     if d.ok {
         let e = d.get(0, String.from("error"));
-        if d.is_string(e) { return sys.t(d.string(e)); }
+        if d.is_string(e) { return sys.t(clean(d.string(e))); }
     }
     let s = r.status;
     "registry answered HTTP {s}"
@@ -449,7 +507,14 @@ pub fn upload(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, archive: Vec<i6
     if r.status == 201 {
         let d = lsp_json.parse(r.body);
         if !d.ok { return text_fail(String.from("registry reply is not JSON")); }
-        return text_ok(d.string(d.get(0, String.from("sha256"))));
+        let reported = lower(d.string(d.get(0, String.from("sha256"))));
+        let local = sha256_hex(archive);
+        if !sys.eq(reported, local) {
+            let r_shown = sys.t(clean(reported));
+            let l_shown = sys.t(local);
+            return text_fail("the registry reported sha256 `{r_shown}` for the upload, but the archive's sha256 is {l_shown}");
+        }
+        return text_ok(local);
     }
     let m = server_message(r);
     if r.status == 401 { return text_fail("{m}; create a new token and run `train login <token>`"); }
