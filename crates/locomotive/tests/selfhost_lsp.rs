@@ -176,7 +176,9 @@ fn normalise(replies: &[Value]) -> (Vec<(String, Value)>, Vec<Value>) {
                 d["message"] = json!(message.split("\nhelp:").next().unwrap());
                 // Where a name or carriage cannot be found the Train front end names
                 // the item differently (`util__double`) and marks another range.
-                if matches!(d["code"].as_str(), Some("T0020" | "T0032")) && d["message"].as_str().unwrap().contains("cannot find") {
+                if matches!(d["code"].as_str(), Some("T0020" | "T0032"))
+                    && d["message"].as_str().unwrap().contains("cannot find")
+                {
                     d["message"] = json!("");
                     d["range"] = json!(d["range"]["start"]["line"]);
                 }
@@ -248,10 +250,16 @@ impl Session {
         self.msgs.push(json!({"jsonrpc": "2.0", "method": method, "params": params}));
     }
     fn open(&mut self, uri: &str, text: &str) {
-        self.notify("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "train", "version": 1, "text": text}}));
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "train", "version": 1, "text": text}}),
+        );
     }
     fn change(&mut self, uri: &str, text: &str) {
-        self.notify("textDocument/didChange", json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}));
+        self.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+        );
     }
     fn query(&mut self, method: &str, uri: &str, pos: Option<Value>) {
         let mut params = json!({"textDocument": {"uri": uri}});
@@ -302,7 +310,19 @@ fn trainlsp_answers_like_signal() {
     s.change(&uri, "fn half(x: i64) -> i64 {   x / 2 }\ndepart {   say(half(3)); }");
     s.query("textDocument/formatting", &uri, None);
     s.change(&uri, clean);
-    for (needle, skip) in [("total >", 0), ("twice(p", 1), ("p.get", 0), ("p.get", 2), ("x: 4", 0), ("ok}", 0), ("4 };", 0), ("\"total", 3), ("say(total", 5), ("nothing();", 2), ("n * 2", 0)] {
+    for (needle, skip) in [
+        ("total >", 0),
+        ("twice(p", 1),
+        ("p.get", 0),
+        ("p.get", 2),
+        ("x: 4", 0),
+        ("ok}", 0),
+        ("4 };", 0),
+        ("\"total", 3),
+        ("say(total", 5),
+        ("nothing();", 2),
+        ("n * 2", 0),
+    ] {
         s.query("textDocument/hover", &uri, Some(at(clean, needle, skip)));
         s.query("textDocument/definition", &uri, Some(at(clean, needle, skip)));
     }
@@ -358,7 +378,13 @@ fn trainlsp_answers_like_signal() {
     // 3. Framing: an extra header, escapes and surrogate pairs in the JSON text.
     let mut raw = Vec::new();
     let init = r#"{"jsonrpc":"2.0","id":"abc","method":"initialize","params":{}}"#;
-    raw.extend(format!("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {}\r\n\r\n{init}", init.len()).bytes());
+    raw.extend(
+        format!(
+            "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {}\r\n\r\n{init}",
+            init.len()
+        )
+        .bytes(),
+    );
     let open = format!(
         r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","text":"depart {{\n  let s = \"\ud83d\ude00 \u00e9\\\"\";\n  let n: i32 = true;\n}}"}}}}}}"#,
         uri_of(&docs.join("b.train"))
