@@ -54,7 +54,7 @@ compile whole boarding programs (D-055); `validate`/`compile` stay single-module
 T0099. Generic functions, structs and enums without bounds are monomorphized
 (D-054). Closures and `fn` values (copy captures, T0088 capture rules,
 indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported; the full semantic pass and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060, floats and `Option<u64>` still rejected) and cross-carriage private field checks. See [build instructions](selfhost/README.md).
+self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060, floats still rejected) and cross-carriage private field checks. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

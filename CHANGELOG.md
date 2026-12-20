@@ -8,7 +8,7 @@ minor versions may contain breaking changes.
 - Self-hosted `railway.*` modules: `railway.math`, `railway.text` and
   `railway.vec` load from sources embedded in `selfhost/src/railway.carriage`
   (kept in sync by the `railway_embed_is_current` test; D-060). Constructs the
-  self-hosted checker or backend lacks (`f64`, `Option<u64>` results) give
+  self-hosted checker or backend lacks (`f64`) give
   T0099, an unknown `railway.x` gives T0032. Private struct fields read or
   assigned through `.` from another carriage now give T0033 like trainc, and
   type checking continues after visibility errors so all of them are reported.

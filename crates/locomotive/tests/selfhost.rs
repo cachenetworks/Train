@@ -998,10 +998,9 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
     // Railway modules load from the embedded sources. `railway.math` has `f64`
-    // helpers the self-hosted checker lacks and `railway.vec` returns
-    // `Option<u64>`, which the C backend lacks: both are clean T0099 rejections
-    // (trainc accepts them), never a crash or generated C. `railway.vec` still
-    // type-checks.
+    // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
+    // accepts it), never a crash or generated C. `railway.vec` returns
+    // `Option<u64>`, which the integer-width backend now compiles.
     let project = dir.join("railway_rejects");
     std::fs::create_dir_all(&project).unwrap();
     let entry = project.join("main.train");
@@ -1009,8 +1008,8 @@ fn multi_carriage_resolution() {
     assert!(Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").status().unwrap().success());
     assert_eq!(drive(&checker, &entry).0, Some(0));
     let (status, text) = drive(&compiler, &entry);
-    assert_eq!(status, Some(1), "{text}");
-    assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
+    assert_eq!(status, Some(0), "{text}");
+    assert!(text.contains("#include") && !text.contains("T0099"), "{text}");
     std::fs::write(&entry, "board railway.math; depart { say(math.gcd(12, 18)); }").unwrap();
     for exe in [&checker, &compiler] {
         let (status, text) = drive(exe, &entry);

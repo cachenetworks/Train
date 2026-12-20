@@ -219,8 +219,8 @@
   `compile-fail/private_field` (field access through `.` not checked; 1 of 3
   T0033) and `compile-fail/nested_not_exhaustive` (nested patterns are not
   checked for exhaustiveness; T0060 missing).
-- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) and `railway.vec`
-  (`Option<u64>` results) are rejected with T0099 and `railway.text` is untested
+- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
+  (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
   against the backend, Freight package modules are rejected, private field
   access is checked on field reads and `local.field = ..` writes only,
   `compile-fail/private_field` and `run-pass/railway` are UNSUPPORTED (T0099 on
