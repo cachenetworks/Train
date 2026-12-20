@@ -377,6 +377,7 @@ pub struct FnNode {
     pub generics: Vec<String>,
     // 0 none, 1 self, 2 &self, 3 &mut self
     pub receiver: u32,
+    pub receiver_span: token.Span,
     pub params: Vec<u32>,
     pub has_ret: bool,
     pub ret: u32,

@@ -1,0 +1,10 @@
+// error: T0021 T0021
+// `if`/`else` branch types disagree, and an `if` without `else` yields a value.
+fn pick(n: i64) -> i64 {
+    if n > 0 { say("x"); }
+    if n == 0 { 0 } else {  }
+}
+fn other(n: i64) {
+    if n > 0 { 5 }
+}
+depart { say(pick(1)); other(2); }

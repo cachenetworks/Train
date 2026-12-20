@@ -868,7 +868,11 @@ impl Checker {
             self.diag(String.from("T0085"), String.from("native declarations require a concrete free function"), f.span);
             return;
         }
-        if f.receiver != 0 || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
+        if f.receiver != 0 && !f.is_foreign && !f.is_async {
+            self.diag(String.from("T0064"), String.from("`self` parameter outside an `impl` block"), f.receiver_span);
+            self.help(String.from("Only methods declared inside `impl Type {{ ... }}` take `self`."));
+        }
+        if (f.receiver != 0 && (f.is_foreign || f.body == ast.none_id())) || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
             self.unsupported(String.from("async, receiver or generic native functions and declarations without bodies"), f.span);
             return;
         }
@@ -1767,14 +1771,24 @@ impl Checker {
             let actual = self.block(yes, Ty.Unit);
             if actual == Ty.Never { self.locals = before; }
             else { self.join(before); }
-            self.expect(actual, Ty.Unit, self.tree.blocks[yes as u64].span);
+            if !fits(actual, Ty.Unit) {
+                let blk = self.tree.blocks[yes as u64];
+                let mut at = blk.span;
+                if blk.has_tail { at = self.tree.wide[blk.tail as u64]; }
+                self.diag(String.from("T0021"), "`if` without `else` must not produce a value, found `{self.tname(actual)}`", at);
+                self.help(String.from("Add an `else` branch, or end the expression with `;`."));
+            }
             return Ty.Unit;
         }
         let yes_type = self.block(yes, hint);
         let after_yes = self.locals;
         self.locals = before;
         if yes_type == Ty.Never { return self.expr(no, hint); }
-        let after_no = self.check_expr(no, yes_type);
+        let after_no = self.expr(no, yes_type);
+        if !fits(after_no, yes_type) {
+            self.diag(String.from("T0021"), "`if` and `else` have different types: `{self.tname(yes_type)}` and `{self.tname(after_no)}`", self.tree.wide[no as u64]);
+            self.label("this is `{self.tname(after_no)}`");
+        }
         if after_no == Ty.Never { self.locals = after_yes; }
         else { self.join(after_yes); }
         yes_type
@@ -2631,7 +2645,7 @@ impl Checker {
                         self.label(String.from("not found"));
                         return Ty.Error;
                     }
-                    if self.function(n) == ast.none_id() && self.scope_index(n) == ast.none_id() && n != String.from("Self") && !is_builtin_type(n) {
+                    if self.function(n) == ast.none_id() && self.scope_index(n) == ast.none_id() && n != String.from("Self") && (!is_builtin_type(n) || n != String.from("String")) {
                         self.diag(String.from("T0020"), "cannot find `{n}` in this scope", self.tree.wide[recv as u64]);
                         self.label(String.from("not a variable, type or boarded module"));
                         self.help("If `{n}` is a carriage, import it with `board {n};`");
