@@ -260,9 +260,13 @@ depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.na
 ];
 
 /// Constructs the self-hosted front end rejects with T0099.
-const UNSUPPORTED: &[&str] = &[
-    "struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }",
+const UNSUPPORTED: &[&str] = &["struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }"];
+
+/// `unsafe` methods are not part of the language: trainc's parser rejects them
+/// with T0010, and so does the self-hosted one (it used to report T0099).
+const NOT_METHODS: &[&str] = &[
     "trait D { fn code(&self) -> u32; } impl D for u8 { unsafe fn code(&self) -> u32 { 1 } } depart { }",
+    "trait D { unsafe fn code(&self) -> u32 { 1 } } depart { }",
 ];
 
 #[test]
@@ -316,6 +320,15 @@ fn traits_codegen_matches_trainc() {
         let (status, error) = run(&tools.compile, source.as_bytes());
         if status != Some(1) || !error.contains("T0099") || error.contains("#include") {
             failures.push(format!("{source}\n    expected T0099, got {status:?}: {error}"));
+        }
+    }
+    for source in NOT_METHODS {
+        std::fs::write(&fixture, source).unwrap();
+        let reference = locomotive::check_file(&fixture).unwrap();
+        assert!(reference.diagnostics.iter().all(|d| d.code == "T0010") && !reference.diagnostics.is_empty());
+        let (status, error) = run(&tools.compile, source.as_bytes());
+        if status != Some(1) || !error.contains("T0010") || error.contains("T0099") || error.contains("#include") {
+            failures.push(format!("{source}\n    expected T0010, got {status:?}: {error}"));
         }
     }
     let _ = std::fs::remove_dir_all(&tools.dir);

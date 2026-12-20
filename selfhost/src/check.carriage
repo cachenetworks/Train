@@ -3639,6 +3639,7 @@ impl Checker {
             Ty.Array(i) => self.contains_param(ty_from_code(self.arrays[i as u64].elem)),
             Ty.Struct(i) => self.args_have_param(self.structs[i as u64].targs),
             Ty.Enum(i) => self.args_have_param(self.enums[i as u64].targs),
+            Ty.Fn(i) => self.contains_param(self.fn_types[i as u64].ret) || self.args_have_param(self.fn_types[i as u64].params),
             _ => false,
         }
     }
@@ -3814,6 +3815,21 @@ impl Checker {
             },
             Ty.Struct(_) => self.subst_instance(ty, params, map, span),
             Ty.Enum(_) => self.subst_instance(ty, params, map, span),
+            Ty.Fn(fi) => {
+                if !self.contains_param(ty) { return ty; }
+                let ft = self.fn_types[fi as u64];
+                let mut next: Vec<Ty> = Vec.new();
+                let mut k: u64 = 0;
+                while k < ft.params.len() {
+                    let s = self.subst(ft.params[k], params, map, span);
+                    if s == Ty.Infer || s == Ty.Error { return s; }
+                    next.push(s);
+                    k += 1;
+                }
+                let r = self.subst(ft.ret, params, map, span);
+                if r == Ty.Infer || r == Ty.Error { return r; }
+                self.intern_fn(next, r)
+            },
             _ => ty,
         }
     }
@@ -3866,6 +3882,27 @@ impl Checker {
                     Ty.Array(ai) => {
                         if self.arrays[pi as u64].len != self.arrays[ai as u64].len { return Unif { ok: false, map: map }; }
                         return self.unify(self.array_elem(pi), self.array_elem(ai), params, map);
+                    },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            Ty.Fn(pf) => {
+                match arg {
+                    Ty.Fn(af) => {
+                        let pft = self.fn_types[pf as u64];
+                        let aft = self.fn_types[af as u64];
+                        if pft.params.len() != aft.params.len() { return Unif { ok: false, map: map }; }
+                        let mut cur = map;
+                        let mut j: u64 = 0;
+                        while j < pft.params.len() {
+                            let r = self.unify(pft.params[j], aft.params[j], params, cur);
+                            if !r.ok { return Unif { ok: false, map: map }; }
+                            cur = r.map;
+                            j += 1;
+                        }
+                        let r = self.unify(pft.ret, aft.ret, params, cur);
+                        if !r.ok { return Unif { ok: false, map: map }; }
+                        return r;
                     },
                     _ => { return Unif { ok: false, map: map }; },
                 }

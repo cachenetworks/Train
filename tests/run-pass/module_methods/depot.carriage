@@ -1,0 +1,30 @@
+carriage depot;
+
+pub struct Engine {
+    pub name: str,
+    fuel: u32,
+}
+
+pub struct Crate<T> {
+    pub item: T,
+}
+
+pub trait Horn { fn honk(&self) -> u32; }
+impl Horn for Engine { fn honk(&self) -> u32 { self.fuel * 2 } }
+
+impl Engine {
+    pub fn make(fuel: u32) -> Engine { Engine { name: "Rocket", fuel: fuel } }
+    pub fn fuel(&self) -> u32 { self.fuel }
+    pub fn burn(&mut self, n: u32) { self.fuel -= n; }
+    fn secret(&self) -> u32 { self.fuel + 1 }
+    fn hidden() -> u32 { 5 }
+    pub fn both(&self) -> u32 { self.secret() + Engine.hidden() }
+    pub fn load<T>(&self, item: T) -> Crate<T> { Crate { item: item } }
+}
+
+impl<T> Crate<T> {
+    pub fn open(self) -> T { self.item }
+    pub fn swap<U>(&self, other: U) -> Crate<U> { Crate { item: other } }
+}
+
+pub fn spare() -> Engine { Engine.make(1) }

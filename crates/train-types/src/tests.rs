@@ -94,6 +94,19 @@ fn interpolation_only_in_say() {
 }
 
 #[test]
+fn uninferable_impl_parameter_of_an_associated_function() {
+    // Used to index the method's own (empty) generics and panic.
+    assert_eq!(
+        codes("struct P<T> { a: T }\nimpl<T> P<T> { fn mk() -> i64 { 4 } }\ndepart { say(P.mk()); }"),
+        vec!["T0070"]
+    );
+    assert_eq!(
+        codes("struct P<T> { a: T }\nimpl<T> P<T> { fn mk<U>(u: U) -> U { u } }\ndepart { say(P.mk(1)); }"),
+        vec!["T0070"]
+    );
+}
+
+#[test]
 fn entry_points() {
     assert_eq!(codes("depart {}\ndepart {}"), vec!["T0012"]);
     assert_eq!(codes("depart { 5 }"), vec!["T0021"]);

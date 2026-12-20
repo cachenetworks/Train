@@ -1,0 +1,13 @@
+// error: T0070 T0071
+struct W<T> { v: T }
+struct C { n: i64 }
+
+impl C {
+    // Each call instantiates `grow` with a larger type.
+    fn grow<U>(&self, u: U, n: i64) -> i64 { if n > 0 { self.grow(W { v: u }, n - 1) } else { 0 } }
+}
+
+depart {
+    let c = C { n: 1 };
+    say(c.grow(1, 3));
+}

@@ -31,9 +31,14 @@ compile-fail/future_twice
 compile-fail/future_unawaited
 compile-fail/future_unknown
 compile-fail/future_value
+compile-fail/generic_assoc_infer
 compile-fail/generic_errors
+compile-fail/generic_impl_recursion
 compile-fail/generic_method
+compile-fail/generic_method_errors
+compile-fail/generic_method_recursion
 compile-fail/generic_recursion
+compile-fail/generic_trait_method
 compile-fail/generic_type_errors
 compile-fail/immutable
 compile-fail/impl_builtin
@@ -46,6 +51,7 @@ compile-fail/loan_owner
 compile-fail/loan_reborrow
 compile-fail/loan_shadow
 compile-fail/match_not_exhaustive
+compile-fail/method_private
 compile-fail/mismatch
 compile-fail/missing_depart
 compile-fail/module_bad_decl
@@ -60,6 +66,7 @@ compile-fail/move_projected
 compile-fail/move_read
 compile-fail/multiple_errors
 compile-fail/mut_self_on_immutable
+compile-fail/native_method
 compile-fail/nested_module_errors
 compile-fail/nested_not_exhaustive
 compile-fail/no_such_field
@@ -104,8 +111,10 @@ compile-fail/trait_self_errors
 compile-fail/unimplemented_unsafe
 compile-fail/unknown_name
 compile-fail/unsafe_call
+compile-fail/unsafe_method
 compile-fail/unsafe_move
 compile-fail/unsafe_reason
+compile-fail/unsafe_trait_method
 run-fail/add_overflow
 run-fail/assert
 run-fail/cast_negative
@@ -137,12 +146,15 @@ run-pass/floats
 run-pass/foreign
 run-pass/foreign_text
 run-pass/futures
+run-pass/generic_methods
+run-pass/generic_methods_more
 run-pass/generic_types
 run-pass/generics
 run-pass/hello
 run-pass/integers
 run-pass/large_frame
 run-pass/lifetimes
+run-pass/module_methods
 run-pass/module_types
 run-pass/modules
 run-pass/nested_modules

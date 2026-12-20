@@ -1,0 +1,10 @@
+// error: T0010 T0010
+struct C { n: i64 }
+
+impl C {
+    unsafe extern "C" fn abs(x: i32) -> i32;
+}
+
+depart {
+    say(1);
+}
