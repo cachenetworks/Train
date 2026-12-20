@@ -4,6 +4,19 @@
 
 ## Self-hosting work
 
+### Differential parity scoreboard
+
+`crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
+`trainc` and the self-hosted compiler. On this branch the self-host has only a
+lexer and parser: there is no `validate.train` or `compile.train` driver, no
+checker, no C emitter and no source input, so the harness has nothing to run.
+Measured result over 131 cases: 0 MATCH, 0 MISMATCH, 131 UNSUPPORTED
+(run-pass 33, run-fail 14, compile-fail 84; all "no self-hosted driver yet").
+The driver path of the harness (diagnostic-code comparison, emit C, compile,
+run) is written but has not been exercised against a real driver on this
+branch. `tests/parity-baseline.txt` is empty and will list MATCH cases as they
+appear.
+
 ### Self-hosted port (`selfhost/`, in progress)
 
 The active Freight project reads source from stdin, lexes (UTF-8 with byte

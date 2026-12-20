@@ -1,0 +1,2 @@
+# Cases the self-hosted compiler must keep matching trainc (one per line).
+# Regenerate: TRAIN_PARITY_UPDATE=1 cargo test -p locomotive --test parity -- --ignored
