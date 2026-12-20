@@ -1,0 +1,7 @@
+// error: T0028
+struct S { v: Vec<i64> }
+depart {
+    let a = [S { v: Vec.new() }];
+    let b = [S { v: Vec.new() }];
+    say(a != b);
+}

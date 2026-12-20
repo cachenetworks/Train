@@ -1,0 +1,2 @@
+// error: T0031
+depart { let a = 1; let s = "{a}"; say(s); }

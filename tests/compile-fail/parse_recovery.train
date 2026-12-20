@@ -1,0 +1,14 @@
+// error: T0010 T0010 T0010 T0010 T0010 T0010 T0010 T0010 T0010 T0013
+fn f() -> i64 { let x = ; 1 }
+fn g( -> i64 { 2 }
+pub depart { }
+depart {
+    let a = [1, 2;
+    say(1 2);
+    let b = (3 + );
+    match a { 1 => 2 3 => 4 }
+    let c = 1 < 2 < 3;
+    say(c)
+}
+struct S { x i64 }
+fn h() { let t: &i64 = 1; }

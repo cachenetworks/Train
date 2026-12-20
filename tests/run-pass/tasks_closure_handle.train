@@ -1,0 +1,51 @@
+// A `spawn` handle used inside a local closure: the closure takes the handle
+// over, and exactly one call of the closure joins it.
+async fn sq(n: i64) -> i64 { n * n }
+
+fn branchy(flag: bool) -> i64 {
+    let h = spawn sq(6);
+    let join = |extra: i64| extra + await h;
+    if flag { join(1) } else { join(2) }
+}
+
+fn two() -> i64 {
+    let h = spawn sq(6);
+    let g = spawn sq(2);
+    let both = || (await h) + (await g);
+    both()
+}
+
+fn scoped() -> i64 {
+    let h = spawn sq(5);
+    let mut out = 0;
+    {
+        let join = || await h;
+        out = join();
+    }
+    out
+}
+
+fn shadowed() -> i64 {
+    let h = spawn sq(6);
+    let x = 1;
+    let join = || x + await h;
+    let x = spawn sq(2);
+    let r = join();
+    cancel x;
+    r
+}
+
+depart {
+    let h = spawn sq(6);
+    let f = || await h;
+    say(f());
+    say(branchy(true));
+    say(branchy(false));
+    say(two());
+    say(scoped());
+    say(shadowed());
+    // A closure that awaits a worker directly holds no handle.
+    let run = || await sq(3);
+    say(run());
+    say(run());
+}

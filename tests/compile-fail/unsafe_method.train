@@ -1,0 +1,4 @@
+// error: T0010 T0010
+struct P { x: i64 }
+impl P { unsafe fn raw(self) -> i64 { self.x } }
+depart { }
