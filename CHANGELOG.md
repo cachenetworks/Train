@@ -11,6 +11,18 @@ minor versions may contain breaking changes.
   train-types. A comparison's right operand now takes the left operand's type
   as its expected type, so `x == Option.None` infers `T` in the checker and
   the emitter.
+- Self-hosted port (`selfhost/`): traits. Trait declarations with default
+  methods, `impl Trait for Struct`, `<T: A + B>` bounds on generic functions
+  (method calls on `T` resolved per instantiation, so static dispatch through
+  monomorphization), and trainc's diagnostics matched by code: T0024 (unknown
+  trait, `Self` outside impls), T0025, T0013, T0039 (no method through the
+  bounds), T0062 (inherent impl on a built-in), T0073 (missing, extra or
+  mismatched impl method) and T0074 (bound not satisfied). Checker diagnostics
+  are now ordered by source position like trainc's. Impls on enums, built-ins
+  and generic types stay T0099. Differential tests in
+  `crates/locomotive/tests/selfhost_traits.rs`; parity cases
+  `compile-fail/trait_errors` and `trait_self_errors` now MATCH.
+
 - Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
   with `trainc` and the runtime shims instead of `train run` (which could not
   link the stdin shim, so every case looked like an empty diagnostic list),

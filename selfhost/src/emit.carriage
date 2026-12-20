@@ -42,6 +42,9 @@ struct Emitter {
     tree: ast.Ast,
     estructs: Vec<ESt>,
     emeths: Vec<EMeth>,
+    // Function nodes declared inside traits (signatures and default bodies);
+    // they are emitted only as the per-impl copies in `emeths`.
+    tnodes: Vec<u32>,
     cur_self: u32,
     eenums: Vec<EEnum>,
     locals: Vec<Local>,
@@ -173,6 +176,11 @@ impl Emitter {
     }
 
     fn is_method_node(&self, node: u32) -> bool {
+        let mut t: u64 = 0;
+        while t < self.tnodes.len() {
+            if self.tnodes[t] == node { return true; }
+            t += 1;
+        }
         let mut i: u64 = 0;
         while i < self.emeths.len() {
             if self.emeths[i].node == node { return true; }
@@ -213,6 +221,14 @@ impl Emitter {
             let rv = self.expr(recv);
             list.push_str(rv.code);
         }
+        self.method_finish(mi, list, margs, span)
+    }
+
+    // Finish a method call whose receiver part of the argument list is built.
+    fn method_finish(&mut self, mi: u32, first: String, margs: Vec<u32>, span: token.Span) -> Value {
+        let m = self.emeths[mi as u64];
+        let f = self.tree.fns[m.node as u64];
+        let mut list = first;
         let mut i: u64 = 0;
         while i < margs.len() {
             let v = self.expr(margs[i]);
@@ -858,6 +874,15 @@ impl Emitter {
         let rv = self.expr(recv);
         if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
         if rv.kind == 4 { return self.vec_method(rv, mname, margs, span); }
+        // A struct value that is not a place (`a.merge(b).merge(c)`): only
+        // by-value and `&self` methods can take it.
+        if rv.sidx != ast.none_id() {
+            let mi = self.emeth_index(rv.sidx, mname);
+            if mi != ast.none_id() {
+                let rf = self.tree.fns[self.emeths[mi as u64].node as u64];
+                if rf.receiver == 1 || rf.receiver == 2 { return self.method_finish(mi, rv.code, margs, span); }
+            }
+        }
         self.reject(span)
     }
 
@@ -1153,7 +1178,7 @@ impl Emitter {
         }
         let mut fi: u64 = 0;
         while fi < self.tree.fns.len() {
-            if self.tree.fns[fi].name == name && self.tree.fns[fi].generics.len() > 0 {
+            if self.tree.fns[fi].name == name && self.tree.fns[fi].generics.len() > 0 && !self.is_method_node(fi as u32) {
                 return self.generic_call(fi, vals, list, cid);
             }
             fi += 1;
@@ -1183,7 +1208,7 @@ impl Emitter {
     // shapes (and the expected result), then call the instance for them.
     fn generic_call(&mut self, fi: u64, vals: Vec<Value>, list: String, cid: u32) -> Value {
         let f = self.tree.fns[fi];
-        self.begin_infer(f.generics);
+        self.begin_infer(self.bare_names(f.generics));
         let mut j: u64 = 0;
         while j < vals.len() && j < f.params.len() {
             self.unify_type(self.tree.params[f.params[j] as u64].ty, vals[j]);
@@ -1225,7 +1250,7 @@ impl Emitter {
         let saved_ret = self.ret_hint;
         let saved_has_ret = self.has_ret_hint;
         let saved_self = self.cur_self;
-        self.tnames = f.generics;
+        self.tnames = self.bare_names(f.generics);
         self.tvals = shapes;
         let mut ret = zero();
         if f.has_ret { ret = self.type_value(f.ret, true); }
@@ -1594,17 +1619,47 @@ impl Emitter {
         self.line("typedef struct {{ {body}}} St{i};");
     }
 
+    fn bare_names(&self, names: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        for g in names.slice(0, names.len()) { out.push(ast.bare_name(g)); }
+        out
+    }
+
     fn collect_methods(&mut self) {
+        let mut t: u64 = 0;
+        while t < self.tree.traits.len() {
+            let td = self.tree.traits[t];
+            for m in td.methods.slice(0, td.methods.len()) { self.tnodes.push(m); }
+            t += 1;
+        }
         let mut i: u64 = 0;
         while i < self.tree.impls.len() {
             let im = self.tree.impls[i];
             let sidx = self.type_sidx(im.ty);
-            if !im.has_trait && sidx != ast.none_id() {
+            if sidx != ast.none_id() {
                 let mut j: u64 = 0;
                 while j < im.methods.len() {
                     let name = self.tree.fns[im.methods[j] as u64].name;
                     self.emeths.push(EMeth { sidx: sidx, name: name, node: im.methods[j] });
                     j += 1;
+                }
+                // Default methods the impl does not override are copied in.
+                if im.has_trait {
+                    let tname = self.tree.types[im.trait_ty as u64].name;
+                    let mut t2: u64 = 0;
+                    while t2 < self.tree.traits.len() {
+                        let td = self.tree.traits[t2];
+                        t2 += 1;
+                        if td.name != tname { continue; }
+                        let mut k: u64 = 0;
+                        while k < td.methods.len() {
+                            let dn = self.tree.fns[td.methods[k] as u64].name;
+                            if td.defaults[k] && self.emeth_index(sidx, dn) == ast.none_id() {
+                                self.emeths.push(EMeth { sidx: sidx, name: dn, node: td.methods[k] });
+                            }
+                            k += 1;
+                        }
+                    }
                 }
             }
             i += 1;
@@ -1746,7 +1801,7 @@ impl Emitter {
 
 pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
     let mut emitter = Emitter {
-        tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0, types: types,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false,
