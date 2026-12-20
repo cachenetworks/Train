@@ -661,18 +661,21 @@ impl Checker {
         let text = n.name;
         if text == String.from("Vec") {
             self.diag(String.from("T0072"), String.from("`Vec` takes 1 type argument"), n.span);
+            self.help(String.from("Write `Vec<T>` with the element type."));
             return Ty.Error;
         }
         let pk = self.scope_index(text);
         if pk != ast.none_id() {
             if n.args.len() != 0 {
                 self.diag(String.from("T0072"), "`{text}` takes no type arguments", n.span);
+                self.label(String.from("wrong number of type arguments"));
                 return Ty.Error;
             }
             return self.scope_tys[pk as u64];
         }
         if n.args.len() != 0 && is_builtin_type(text) {
             self.diag(String.from("T0072"), "`{text}` takes no type arguments", n.span);
+            self.label(String.from("wrong number of type arguments"));
             return Ty.Error;
         }
         if text == String.from("bool") { return Ty.Bool; }
@@ -694,13 +697,28 @@ impl Checker {
         if si != ast.none_id() { return self.apply_type_args(Ty.Struct(si), n.args, text, n.span); }
         let ei = self.enum_index(text);
         if ei != ast.none_id() { return self.apply_type_args(Ty.Enum(ei), n.args, text, n.span); }
-        self.diag(String.from("T0024"), "unknown type `{text}`", n.span);
+        if text == String.from("Self") {
+            self.diag(String.from("T0024"), String.from("`Self` is only available inside `impl` blocks and traits"), n.span);
+            self.label(String.from("no implementing type here"));
+            return Ty.Error;
+        }
+        self.diag(String.from("T0024"), "unknown type `{plain_name(text)}`", n.span);
+        self.label(String.from("not a known type"));
+        if text == String.from("int") || text == String.from("isize") { self.help(String.from("Did you mean `i64`?")); }
+        if text == String.from("uint") || text == String.from("usize") { self.help(String.from("Did you mean `u64`?")); }
+        if text == String.from("string") { self.help(String.from("Did you mean `str`?")); }
+        self.note(String.from("built-in types: i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool char str"));
         Ty.Error
     }
 
     // The most scalar values one array or struct may hold (train-types
     // MAX_LEAVES); larger values are T0065.
     fn max_leaves(&self) -> u64 { 4096 }
+
+    fn too_large(&mut self) {
+        self.label("holds more than {self.max_leaves()} scalar values");
+        self.note(String.from("values are kept in registers and on the stack; heap-allocated collections are planned"));
+    }
 
     fn cap_mul(&self, a: u64, b: u64) -> u64 {
         let cap: u64 = 1000000000000;
@@ -774,6 +792,7 @@ impl Checker {
         if leaves < 1 { leaves = 1; }
         if len > self.max_leaves() / leaves {
             self.diag(String.from("T0065"), String.from("this array is too large"), span);
+            self.too_large();
             return Ty.Error;
         }
         let code = ty_code(elem);
@@ -3241,6 +3260,7 @@ impl Checker {
     }
 
     fn call(&mut self, id: String, args: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        let callee_at = self.tree.named[self.at as u64];
         let li = self.local(id);
         if li != ast.none_id() {
             match self.locals[li as u64].ty {
@@ -3259,7 +3279,7 @@ impl Checker {
         } else if ast.has_prefix(id, String.from("@")) {
             let ts = self.task_sig(id);
             if !ts.ok {
-                self.diag(String.from("T0086"), String.from("unknown async worker or signal in this module"), span);
+                self.diag(String.from("T0086"), String.from("unknown async worker or signal in this module"), callee_at);
                 return Ty.Error;
             }
             parameters = ts.params;
@@ -3267,7 +3287,9 @@ impl Checker {
         } else {
             let index = self.function(id);
             if index == ast.none_id() {
-                self.diag(String.from("T0020"), "cannot find function `{id}` in this scope", span);
+                self.diag(String.from("T0020"), "cannot find function `{plain_name(id)}`", callee_at);
+                self.label(String.from("not found"));
+                if id == String.from("print") || id == String.from("println") { self.help(String.from("Train prints with `say(...)`.")); }
                 return Ty.Error;
             }
             let gi = self.generic_of(index as u64);
@@ -3276,15 +3298,16 @@ impl Checker {
             parameters = f.params;
             ret = f.ret;
             if f.is_async {
-                self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), span);
+                self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), callee_at);
             }
             if f.unsafe_fn && self.unsafe_depth == 0 {
-                self.diag(String.from("T0083"), "call to unsafe function `{id}` requires an unsafe block with a reason", span);
+                self.diag(String.from("T0083"), "call to unsafe function `{plain_name(id)}` requires an unsafe block with a reason", callee_at);
             }
         }
         let count = parameters.len();
         if args.len() != count {
-            self.diag(String.from("T0023"), "`{id}` takes {count} argument(s) but {args.len()} were supplied", span);
+            self.diag(String.from("T0023"), "`{plain_name(id)}` takes {count} argument(s) but {args.len()} were supplied", span);
+            self.label(String.from("wrong number of arguments"));
         }
         let mut i: u64 = 0;
         while i < args.len() {
@@ -3365,7 +3388,8 @@ impl Checker {
         self.cur_mod = lookup_mod(self.st_mod, id);
         let decl = self.tree.structs[id as u64];
         if self.type_name_taken(decl.name) {
-            self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
+            self.diag(String.from("T0025"), "type `{plain_name(decl.name)}` is defined more than once", self.tree.struct_names[id as u64]);
+            self.label(String.from("redefined here"));
             return;
         }
         let mut gparams: Vec<Ty> = Vec.new();
@@ -3426,7 +3450,8 @@ impl Checker {
         self.cur_mod = lookup_mod(self.en_mod, id);
         let decl = self.tree.enums[id as u64];
         if self.type_name_taken(decl.name) {
-            self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
+            self.diag(String.from("T0025"), "type `{plain_name(decl.name)}` is defined more than once", self.tree.enum_names[id as u64]);
+            self.label(String.from("redefined here"));
             return;
         }
         let mut gparams: Vec<Ty> = Vec.new();
@@ -3663,9 +3688,12 @@ impl Checker {
         let params = self.template_params(template);
         if params.len() != arg_ids.len() {
             if params.len() == 0 {
-                self.diag(String.from("T0072"), "`{text}` takes no type arguments", span);
+                self.diag(String.from("T0072"), "`{plain_name(text)}` takes no type arguments", span);
+                self.label(String.from("wrong number of type arguments"));
             } else {
-                self.diag(String.from("T0072"), "`{text}` takes {params.len()} type argument(s) but {arg_ids.len()} were given", span);
+                self.diag(String.from("T0072"), "`{plain_name(text)}` takes {params.len()} type argument(s) but {arg_ids.len()} were given", span);
+                self.label(String.from("wrong number of type arguments"));
+                self.help("Write `{plain_name(text)}<{self.args_label(params)}>` with concrete types.");
             }
             return Ty.Error;
         }
@@ -3689,6 +3717,7 @@ impl Checker {
     fn instantiate(&mut self, template: Ty, args: Vec<Ty>, span: token.Span) -> Ty {
         if self.args_depth(args) > 64 {
             self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+            self.note(String.from("the limit is 1000; a generic type that contains itself with larger arguments never stops"));
             return Ty.Error;
         }
         match template {
@@ -3700,6 +3729,7 @@ impl Checker {
                 }
                 if self.structs.len() >= 990 {
                     self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+            self.note(String.from("the limit is 1000; a generic type that contains itself with larger arguments never stops"));
                     return Ty.Error;
                 }
                 let label = self.args_label(args);
@@ -3721,6 +3751,7 @@ impl Checker {
                 }
                 if self.enums.len() >= 990 {
                     self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+            self.note(String.from("the limit is 1000; a generic type that contains itself with larger arguments never stops"));
                     return Ty.Error;
                 }
                 let label = self.args_label(args);
@@ -3911,6 +3942,7 @@ impl Checker {
             let mut shown = param;
             if want != Ty.Infer { shown = want; }
             self.diag(String.from("T0021"), "type mismatch: expected `{self.tname(shown)}`, found `{self.tname(actual)}`", span);
+            self.label("this is `{self.tname(actual)}`");
             return map;
         }
         r.map
@@ -3933,7 +3965,9 @@ impl Checker {
         let mut k: u64 = 0;
         while k < map.len() {
             if map[k] == Ty.Infer {
-                self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(params[k])}` of `{what}`", span);
+                self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(params[k])}` of `{plain_name(what)}`", span);
+                self.label(String.from("type unknown"));
+                self.help(String.from("Annotate the variable that receives the value, for example `let x: Option<i32> = ...`."));
                 return Ty.Error;
             }
             k += 1;
@@ -3950,7 +3984,8 @@ impl Checker {
         let g = self.gens[gi];
         let sig = self.functions[g.fidx];
         if args.len() != sig.params.len() {
-            self.diag(String.from("T0023"), "`{id}` takes {sig.params.len()} argument(s) but {args.len()} were supplied", span);
+            self.diag(String.from("T0023"), "`{plain_name(id)}` takes {sig.params.len()} argument(s) but {args.len()} were supplied", span);
+            self.label(String.from("wrong number of arguments"));
         }
         let mut map: Vec<Ty> = Vec.new();
         let mut k: u64 = 0;
@@ -3975,7 +4010,9 @@ impl Checker {
         k = 0;
         while k < map.len() {
             if map[k] == Ty.Infer {
-                self.diag(String.from("T0070"), "cannot infer type parameter `{g.names[k]}` of `{id}`", span);
+                self.diag(String.from("T0070"), "cannot infer type parameter `{g.names[k]}` of `{plain_name(id)}`", span);
+                self.label(String.from("type unknown"));
+                self.help(String.from("Pass arguments that determine it, or annotate the variable that receives the result."));
                 return Ty.Error;
             }
             k += 1;
@@ -3992,7 +4029,10 @@ impl Checker {
             let t = map[g.bk[k]];
             if !self.implements(t, g.bt[k]) {
                 bounds_ok = false;
-                self.diag(String.from("T0074"), "`{self.tname(t)}` does not implement trait `{self.traits[g.bt[k] as u64].name}`", span);
+                let trait_name = plain_name(self.traits[g.bt[k] as u64].name);
+                self.diag(String.from("T0074"), "`{self.tname(t)}` does not implement trait `{trait_name}`", span);
+                self.label("required by the bound `{g.names[g.bk[k]]}: {trait_name}` of `{plain_name(id)}`");
+                self.help("Add `impl {trait_name} for {self.tname(t)} {{ ... }}`.");
             }
             k += 1;
         }
@@ -4013,7 +4053,8 @@ impl Checker {
             k += 1;
         }
         if self.insts.len() >= 1000 {
-            self.diag(String.from("T0071"), "too many instantiations of generic functions at `{id}`", span);
+            self.diag(String.from("T0071"), "too many instantiations of generic functions at `{plain_name(id)}`", span);
+            self.note(String.from("the limit is 1000; a generic function that calls itself with ever larger types never stops"));
             return false;
         }
         self.insts.push(InstFn { gen: gi, args: tys, key: key });
@@ -4445,10 +4486,14 @@ impl Checker {
             if self.contains_ty(Ty.Struct(i as u32), Ty.Struct(i as u32)) {
                 self.cur_mod = lookup_mod(self.st_mod, self.structs[i].node);
                 let decl = self.tree.structs[self.structs[i].node as u64];
-                self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
+                self.diag(String.from("T0037"), "recursive type `{plain_name(decl.name)}` has infinite size", self.tree.struct_names[self.structs[i].node as u64]);
+                self.label(String.from("contains itself by value"));
+                self.note(String.from("indirection (boxes and references) arrives with the ownership system"));
             } else if self.leaf_count(Ty.Struct(i as u32), Vec.new()) > self.max_leaves() {
+                self.cur_mod = lookup_mod(self.st_mod, self.structs[i].node);
                 let decl = self.tree.structs[self.structs[i].node as u64];
-                self.diag(String.from("T0065"), "type `{decl.name}` is too large", decl.span);
+                self.diag(String.from("T0065"), "type `{plain_name(decl.name)}` is too large", self.tree.struct_names[self.structs[i].node as u64]);
+                self.too_large();
             }
             i += 1;
         }
@@ -4459,10 +4504,14 @@ impl Checker {
             if self.contains_ty(Ty.Enum(i as u32), Ty.Enum(i as u32)) {
                 self.cur_mod = lookup_mod(self.en_mod, self.enums[i].node);
                 let decl = self.tree.enums[self.enums[i].node as u64];
-                self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
+                self.diag(String.from("T0037"), "recursive type `{plain_name(decl.name)}` has infinite size", self.tree.enum_names[self.enums[i].node as u64]);
+                self.label(String.from("contains itself by value"));
+                self.note(String.from("indirection (boxes and references) arrives with the ownership system"));
             } else if self.leaf_count(Ty.Enum(i as u32), Vec.new()) > self.max_leaves() {
+                self.cur_mod = lookup_mod(self.en_mod, self.enums[i].node);
                 let decl = self.tree.enums[self.enums[i].node as u64];
-                self.diag(String.from("T0065"), "type `{decl.name}` is too large", decl.span);
+                self.diag(String.from("T0065"), "type `{plain_name(decl.name)}` is too large", self.tree.enum_names[self.enums[i].node as u64]);
+                self.too_large();
             }
             i += 1;
         }

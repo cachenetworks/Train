@@ -22,6 +22,37 @@ fn is_alpha(b: i64) -> bool {
     (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
 }
 
+// A character as Rust's `char::escape_default` writes it (trainc's messages).
+fn escaped(c: i64) -> String {
+    if c == 9 { return String.from("\\t"); }
+    if c == 10 { return String.from("\\n"); }
+    if c == 13 { return String.from("\\r"); }
+    if c == 39 { return String.from("\\'"); }
+    if c == 34 { return String.from("\\\""); }
+    if c == 92 { return String.from("\\\\"); }
+    let mut s = String.new();
+    if c >= 32 && c < 127 {
+        s.push(c as u8 as char);
+        return s;
+    }
+    let mut digits: Vec<i64> = Vec.new();
+    let mut v = c;
+    loop {
+        digits.push(v % 16);
+        v = v / 16;
+        if v == 0 { break; }
+    }
+    s.push_str("\\u{{");
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        let d = digits[i];
+        if d < 10 { s.push((48 + d) as u8 as char); } else { s.push((87 + d) as u8 as char); }
+    }
+    s.push_str("}}");
+    s
+}
+
 fn is_alnum(b: i64) -> bool {
     is_alpha(b) || is_digit(b)
 }
@@ -146,6 +177,16 @@ impl Lexer {
         self.diags.push(token.diag(code, msg, start, self.pos));
     }
 
+    // What trainc shows with the diagnostic just reported (see `token.Diag`).
+    fn dress(&mut self, label: String, note: String, help: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.label = label;
+        if note.len() > 0 { d.notes.push(note); }
+        d.help = help;
+        self.diags[n] = d;
+    }
+
     fn eat_digits(&mut self) {
         loop {
             let b = self.peek(0);
@@ -224,7 +265,8 @@ impl Lexer {
                 self.advance_scalar();
             }
         }
-        self.diag(String.from("T0003"), String.from("unterminated block comment"), start);
+        self.diags.push(token.diag(String.from("T0003"), String.from("unterminated block comment"), start, start + 2));
+        self.dress(String.from("comment starts here"), String.new(), String.from("Close the comment with `*/`. Block comments nest."));
     }
 
     // Called on `u`. A braced body of 1 to 6 bytes is consumed even when
@@ -290,6 +332,7 @@ impl Lexer {
             self.pos += 1;
         }
         self.diag(String.from("T0008"), String.from("invalid character literal"), start);
+        self.dress(String.from("expected exactly one character or escape between `'` quotes"), String.new(), String.from("Escapes are \\n \\t \\r \\0 \\\\ \\' \\\" and \\u{{...}}. Use double quotes for strings."));
         self.emit(token.TokKind.Char(0), start);
     }
 
@@ -298,7 +341,8 @@ impl Lexer {
         self.pos += 1;
         loop {
             if self.pos >= self.len {
-                self.diag(String.from("T0002"), String.from("unterminated string literal"), start);
+                self.diags.push(token.diag(String.from("T0002"), String.from("unterminated string literal"), start, start + 1));
+                self.dress(String.from("string starts here"), String.new(), String.from("Add a closing `\"`."));
                 self.emit_string(start, self.pos);
                 return;
             }
@@ -360,6 +404,7 @@ impl Lexer {
             // and one that rounds to infinity is too large.
             if !token.float_text_ok(t) {
                 self.diag(String.from("T0004"), String.from("invalid float literal"), start);
+                self.dress(String.new(), String.from("write floats as `1.5`, `2e10` or `1.5e-3`; type suffixes are not supported"), String.new());
                 self.emit(token.TokKind.Float(String.from("0.0")), start);
                 return;
             }
@@ -395,9 +440,11 @@ impl Lexer {
         }
         if nondigit {
             self.diag(String.from("T0004"), String.from("invalid integer literal"), start);
+            self.dress(String.new(), String.from("only decimal integer literals are supported in this version"), String.new());
             self.emit(token.TokKind.Int(0), start);
         } else if overflow {
             self.diag(String.from("T0004"), String.from("integer literal is too large"), start);
+            self.dress(String.new(), String.from("only decimal integer literals are supported in this version"), String.new());
             self.emit(token.TokKind.Int(0), start);
         } else {
             self.emit(token.TokKind.Int(val), start);
@@ -455,8 +502,10 @@ impl Lexer {
         if a == 124 { self.one(token.TokKind.Pipe, start); return; }
         if a == 63 { self.one(token.TokKind.Question, start); return; }
         // Anything else: one scalar, reported and skipped.
-        if self.advance_scalar() >= 0 {
-            self.diag(String.from("T0001"), String.from("unexpected character"), start);
+        let ch = self.advance_scalar();
+        if ch >= 0 {
+            self.diag(String.from("T0001"), "unexpected character `{escaped(ch)}`", start);
+            self.dress(String.from("not valid here"), String.new(), String.new());
         }
     }
 
@@ -485,7 +534,9 @@ pub fn lex(src: Vec<i64>) -> token.LexOut {
             span: token.Span { start: 0, end: 0 },
         });
         let mut ds: Vec<token.Diag> = Vec.new();
-        ds.push(token.diag(String.from("T0006"), String.from("source file is too large"), 0, 0));
+        let mut big = token.diag(String.from("T0006"), String.from("source file is too large"), 0, 0);
+        big.notes.push(String.from("the limit is 67108864 bytes"));
+        ds.push(big);
         return token.LexOut { tokens: toks, diags: ds };
     }
     let mut lx = Lexer { src: src, len: n, pos: 0, tokens: Vec.new(), diags: Vec.new() };
