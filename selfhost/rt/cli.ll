@@ -184,14 +184,30 @@ define i32 @loco_out_end() {
 }
 
 ; Run the text buffer as a command line; returns its exit status, or -1 if
-; the buffer is unusable.
+; the buffer is unusable or the command could not be started. On Unix
+; `system` returns a wait status: the exit code is its second byte, and a
+; command killed by signal N is reported as 128 + N, as a shell does.
 define i32 @loco_run() {
 entry:
   %ok = call i1 @cli.usable()
   br i1 %ok, label %run, label %no
 run:
   %r = call i32 @system(ptr @cli.text)
+  %win = call i32 @tr_is_windows()
+  %raw = icmp ne i32 %win, 0
+  %failed = icmp eq i32 %r, -1
+  %asis = or i1 %raw, %failed
+  br i1 %asis, label %plain, label %decode
+plain:
   ret i32 %r
+decode:
+  %sig = and i32 %r, 127
+  %exited = icmp eq i32 %sig, 0
+  %hi = lshr i32 %r, 8
+  %code = and i32 %hi, 255
+  %killed = add i32 %sig, 128
+  %v = select i1 %exited, i32 %code, i32 %killed
+  ret i32 %v
 no:
   ret i32 -1
 }

@@ -5,6 +5,13 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted parity after the merges of D-068 to D-077 (2026-12-20, Linux
+  x86-64, clang 23): 165 match, 0 mismatch, 3 unsupported of 168 cases
+  (`run-pass/generic_methods`, `closures_first_class` and `closures_generic`
+  are the unsupported ones). `selfhost_llvm` passes 457 programs with none
+  rejected, including floats, casts and tasks on pthreads; the pthread half of
+  the task runtime, float printing, `fs_unix.ll` and the Train-written `train`
+  tool ran on Linux for the first time. macOS and Linux arm64 remain unrun.
 - Formatter in Train (D-073). `selfhost/src/fmt.carriage` is a port of Rail
   and `selfhost/src/trainfmt.train` a command line built by `trainself`:
   `trainfmt [--check] [--quiet] FILE...` and `trainfmt --out OUT FILE`. Its
@@ -34,9 +41,9 @@ minor versions may contain breaking changes.
   `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean`,
   `publish --local`, `version` and `help`. New LLVM IR services
   `selfhost/rt/fs.ll` (files, directories, environment, SHA-256, redirected
-  output, process with timeout) and `fs_windows.ll` / `fs_unix.ll` (Unix
-  untested). Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`,
-  `speedtest`, `debug`, `login`, the HTTP registry client, JSON messages.
+  output, process with timeout) and `fs_windows.ll` / `fs_unix.ll`. Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`,
+  `speedtest`, `debug`, `login`, the HTTP registry client, JSON messages
+  (`trainfmt` and `trainlint` are separate commands, not `train` subcommands).
   Test: `crates/train-cli/tests/selfhost_train_tool.rs`.
 - `trainlsp`, the language server written in Train (D-077), built by `trainself`
   (`scripts/trainself_bootstrap.py --install DIR` installs it). It answers
@@ -61,21 +68,19 @@ minor versions may contain breaking changes.
   (T0084, T0085, T0086, T0087 handle analysis on the syntax tree, T0025,
   T0021). The task runtime is Train (`task_*` in `selfhost/rt/rt.carriage`)
   over OS threads (Win32 in `platform_windows.ll`, pthreads in
-  `platform_unix.ll`, untested): no C. The runtime state is thread-local, so
+  `platform_unix.ll`): no C. The runtime state is thread-local, so
   each task has its own string, vector and box tables; the cancel flags and the
   signal queue sit behind one lock. Panics from tasks print one whole message.
-  Workers and signals over `f32`/`f64` stay unsupported (no floats yet). New
+  Workers and signals over `f32`/`f64` work together with D-068. New
   tests: `tests/run-pass` and `run-fail` task programs, 20 `compile-fail`
   `task_*` cases, `selfhost_llvm` task groups and a repeated stress test.
-  Parity scoreboard: 124 match, 3 mismatch, 36 unsupported of 163 (was 83 match,
-  3 mismatch, 49 unsupported of 135).
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a
   missing carriage. `trainself` does not read `manifest.freight` yet.
 - `trainself --check` reports diagnostics without writing anything. The
   parity scoreboard (`tests/parity.rs`) now runs through `trainself` built
-  from the IR seeds: 83 match, 3 mismatch, 49 unsupported of 135.
+  from the IR seeds.
 - Self-hosted compiler: `f32` and `f64`, float literals, arithmetic,
   comparisons, shortest-form printing and `as` casts between integers, floats,
   `char` and `bool` through `trainself`, matching `trainc` (D-068). A float is
@@ -88,7 +93,7 @@ minor versions may contain breaking changes.
   to a fixed point.
 - Self-hosted compiler: fixed-size arrays, `str`, `?` and `iter` lowering,
   nested-pattern exhaustiveness (T0060), diagnostic deduplication and
-  negation-overflow panics (D-069). Parity baseline grows from 85 to 112.
+  negation-overflow panics (D-069).
 - No C in the LLVM path (D-067). The LLVM backend links the Train-written
   runtime (`selfhost/rt/rt.carriage`, compiled by a new library mode) and
   LLVM IR files for checked arithmetic, raw memory, standard input, files and
@@ -367,6 +372,21 @@ minor versions may contain breaking changes.
 
 - Experimental Train-written compiler and bytecode VM for a small integer
   subset in bootstrap/main.train. The default compiler remains unchanged.
+
+### Fixed
+
+- `loco_run` in `selfhost/rt/cli.ll` returned the raw `system()` wait status
+  on Unix, so the Train-written `train depart` exited 255 instead of the
+  program's status and `train test --timeout` never reported a timeout. It now
+  decodes the status (the exit code, or 128 plus the signal number).
+- The Rust parser gave the handle of `let h = spawn w(...)` the span of the
+  whole statement as its name span, so the fix of lint L0001 would have
+  replaced the whole statement with `_h`. The handle keeps its own span.
+- `let mut h = spawn ...` reported T0084 twice (a second "not a task handle"
+  on the later `await h`). Both parsers now report it once and keep the
+  handle declared.
+- Tests that build tools with `trainself` pass the core library location,
+  which is needed since D-076.
 
 ### Breaking
 

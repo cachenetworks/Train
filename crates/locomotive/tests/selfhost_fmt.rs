@@ -160,6 +160,7 @@ fn trainfmt_matches_the_rust_formatter() {
         .arg(home.join("rt/cli.ll"))
         .env_remove("TRAIN_RAILWAY")
         .env_remove("TRAIN_RT")
+        .env("TRAIN_CORE", root.join("core"))
         .env("TRAIN_CLANG", &clang)
         .current_dir(&home)
         .output()
