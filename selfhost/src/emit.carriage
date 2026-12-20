@@ -5,10 +5,12 @@ carriage emit;
 board ast;
 board token;
 
-// A value's `kind` selects how `say` prints it (0 integer, 1 `bool`, 2 `char`).
-// `sidx` names its struct and `eidx` its enum (`none_id()` when it is neither);
-// at most one is set. The C type is `I`, `StN` or `EnN` accordingly.
-struct Value { code: String, kind: i64, sidx: u32, eidx: u32 }
+// A value's `kind` selects how `say` prints it (0 integer, 1 `bool`, 2 `char`,
+// 3 `String`, 4 `Vec`). `sidx` names its struct and `eidx` its enum
+// (`none_id()` when it is neither); at most one is set. `ecode` is the display
+// kind of a `Vec`'s element (`none_id()` for a non-`Vec`). The C type is `I`,
+// `StN` or `EnN` accordingly (a `String` and a `Vec` are both `I` handles).
+struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
 struct Local { name: String, value: Value }
 
 // A struct's generated layout: field names with their display kinds and struct
@@ -32,7 +34,7 @@ struct Emitter {
     serial: u64,
 }
 
-fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id() } }
+fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
 fn zero() -> Value { scalar(String.from("0"), 0) }
 
 impl Emitter {
@@ -106,11 +108,21 @@ impl Emitter {
         let name: String = "t{self.serial}";
         let ct = self.ctype(sidx, eidx);
         self.line("{ct} {name} = {rhs};");
-        Value { code: name, kind: kind, sidx: sidx, eidx: eidx }
+        Value { code: name, kind: kind, sidx: sidx, eidx: eidx, ecode: ast.none_id() }
     }
 
     fn temp(&mut self, rhs: String, kind: i64) -> Value {
         self.emit_temp(rhs, kind, ast.none_id(), ast.none_id())
+    }
+
+    // Copy a value into a fresh temporary, preserving every field (including a
+    // `Vec`'s element kind, which `emit_temp` cannot carry).
+    fn emit_copy(&mut self, v: Value) -> Value {
+        self.serial += 1;
+        let name: String = "t{self.serial}";
+        let ct = self.ctype(v.sidx, v.eidx);
+        self.line("{ct} {name} = {v.code};");
+        Value { code: name, kind: v.kind, sidx: v.sidx, eidx: v.eidx, ecode: v.ecode }
     }
 
     fn lookup(&mut self, name: String, span: token.Span) -> Value {
@@ -130,10 +142,20 @@ impl Emitter {
         if ty.name == String.from("char") { return 2; }
         if ty.name == String.from("String") { return 3; }
         if ty.name == String.from("i64") { return 0; }
+        if ty.name == String.from("Vec") { return 4; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
         if self.eenum_index(ty.name) != ast.none_id() { return 0; }
         self.reject(ty.span);
         0
+    }
+
+    // The display kind of a `Vec<T>` type's element, or `none_id()` when the
+    // type is not a `Vec`.
+    fn type_ecode(&mut self, id: u32) -> u32 {
+        let ty = self.tree.types[id as u64];
+        if ty.name != String.from("Vec") { return ast.none_id(); }
+        if ty.args.len() == 0 { return ast.none_id(); }
+        self.kind_of(ty.args[0]) as u32
     }
 
     fn operation(&mut self, op: ast.BinOp, l: Value, r: Value) -> Value {
@@ -241,6 +263,7 @@ impl Emitter {
             ast.EKind.Ident(n) => {
                 if self.find_local(n) == ast.none_id() {
                     if n == String.from("String") { return self.string_ctor(mname, margs, span); }
+                    if n == String.from("Vec") { return self.vec_ctor(mname, margs, span); }
                     let eidx = self.eenum_index(n);
                     if eidx != ast.none_id() { return self.enum_value(eidx, mname, margs, span); }
                 }
@@ -249,7 +272,52 @@ impl Emitter {
         }
         let rv = self.expr(recv);
         if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
+        if rv.kind == 4 { return self.vec_method(rv, mname, margs, span); }
         self.reject(span)
+    }
+
+    fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
+        // `Vec.new()` yields an empty handle; its element kind is unknown here
+        // and is filled in by a `let` annotation.
+        if mname == String.from("new") { return self.emit_temp(String.from("vec_new()"), 4, ast.none_id(), ast.none_id()); }
+        // `Vec.from([e0, e1, ...])` builds a handle and pushes each element.
+        if mname == String.from("from") && margs.len() == 1 {
+            let arr = self.tree.exprs[margs[0] as u64];
+            match arr.kind {
+                ast.EKind.ArrayLit(items) => {
+                    let mut h = self.emit_temp(String.from("vec_new()"), 4, ast.none_id(), ast.none_id());
+                    let mut j: u64 = 0;
+                    while j < items.len() {
+                        let v = self.expr(items[j]);
+                        if j == 0 { h.ecode = v.kind as u32; }
+                        self.line("vec_push({h.code},{v.code});");
+                        j += 1;
+                    }
+                    return h;
+                },
+                _ => { return self.reject(span); },
+            }
+        }
+        self.reject(span)
+    }
+
+    fn vec_method(&mut self, rv: Value, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
+        if mname == String.from("len") { return self.temp("vec_len({rv.code})", 0); }
+        if mname == String.from("push") && margs.len() == 1 {
+            let a = self.expr(margs[0]);
+            self.line("vec_push({rv.code},{a.code});");
+            return zero();
+        }
+        self.reject(span)
+    }
+
+    fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
+        let b = self.expr(base);
+        let iv = self.expr(idx);
+        if b.kind != 4 { return self.reject(span); }
+        let mut k: i64 = 0;
+        if b.ecode != ast.none_id() { k = b.ecode as i64; }
+        self.temp("vec_get({b.code},{iv.code})", k)
     }
 
     fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
@@ -328,7 +396,7 @@ impl Emitter {
                             ast.PatKind.Ident(bn) => {
                                 let mut pk: i64 = 0;
                                 if vidx != ast.none_id() && j < info.vpkinds[vidx as u64].len() { pk = info.vpkinds[vidx as u64][j]; }
-                                self.locals.push(Local { name: bn, value: Value { code: "{sv.code}.p{j}", kind: pk, sidx: ast.none_id(), eidx: ast.none_id() } });
+                                self.locals.push(Local { name: bn, value: Value { code: "{sv.code}.p{j}", kind: pk, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
                             },
                             ast.PatKind.Wild => {},
                             _ => { self.reject(sp.span); },
@@ -441,6 +509,20 @@ impl Emitter {
                     _ => self.reject(b.span),
                 }
             }
+            ast.EKind.Index(base, idx) => {
+                let b = self.expr(base);
+                if b.kind != 4 { return self.reject(t.span); }
+                let iv = self.expr(idx);
+                let mut v = self.expr(rhs);
+                if compound {
+                    let mut ek: i64 = 0;
+                    if b.ecode != ast.none_id() { ek = b.ecode as i64; }
+                    let cur = self.temp("vec_get({b.code},{iv.code})", ek);
+                    v = self.operation(op, cur, v);
+                }
+                self.line("vec_set({b.code},{iv.code},{v.code});");
+                zero()
+            }
             _ => self.reject(t.span),
         }
     }
@@ -456,7 +538,7 @@ impl Emitter {
             }
             ast.EKind.Ident(n) => {
                 let v = self.lookup(n, e.span);
-                self.emit_temp(v.code, v.kind, v.sidx, v.eidx)
+                self.emit_copy(v)
             }
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
@@ -483,6 +565,7 @@ impl Emitter {
                 self.struct_lit(sname, inits)
             }
             ast.EKind.Field(base, fname) => self.field(base, fname, e.span),
+            ast.EKind.Index(base, idx) => self.index_emit(base, idx, e.span),
             ast.EKind.If(c, y, n) => self.conditional(c, y, n),
             ast.EKind.While(c, b) => {
                 self.line(String.from("while (1) {{"));
@@ -530,7 +613,12 @@ impl Emitter {
                         }
                     } else {
                         let init = self.expr(l.init);
-                        v = self.emit_temp(init.code, init.kind, init.sidx, init.eidx);
+                        v = self.emit_copy(init);
+                    }
+                    // A `let v: Vec<T> = Vec.new()` annotation names the element
+                    // kind the constructor could not know on its own.
+                    if l.has_ty && v.kind == 4 && v.ecode == ast.none_id() {
+                        v.ecode = self.type_ecode(l.ty);
                     }
                     self.locals.push(Local { name: l.name, value: v });
                 }
@@ -551,7 +639,8 @@ impl Emitter {
             let kind = self.kind_of(p.ty);
             let psidx = self.type_sidx(p.ty);
             let peidx = self.type_eidx(p.ty);
-            self.locals.push(Local { name: p.name, value: Value { code: code, kind: kind, sidx: psidx, eidx: peidx } });
+            let pecode = self.type_ecode(p.ty);
+            self.locals.push(Local { name: p.name, value: Value { code: code, kind: kind, sidx: psidx, eidx: peidx, ecode: pecode } });
             if params.len() > 0 { params.push(','); }
             let pct = self.ctype(psidx, peidx);
             let decl: String = "{pct} {code}";

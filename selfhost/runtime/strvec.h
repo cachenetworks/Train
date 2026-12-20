@@ -126,3 +126,64 @@ static I str_say(I h) {
     if (putchar('\n') == EOF) exit(102);
     return 0;
 }
+
+// Owned, growable Vec. Each element is one `I` (an integer, a bool, a char
+// code point, or a String handle); the backend tracks the element's display
+// kind, the runtime stores raw `I`s. A Vec is itself an `I` handle into a
+// parallel table, like a String.
+typedef struct { I len; I cap; I *data; } VObj;
+static VObj *vv_table;
+static I vv_count;
+static I vv_cap;
+
+static I vec_new(void) {
+    if (vv_count == vv_cap) {
+        I next = vv_cap < 16 ? 16 : vv_cap * 2;
+        if ((size_t)next > SIZE_MAX / sizeof(VObj)) sv_fail();
+        VObj *grown = (VObj *)realloc(vv_table, (size_t)next * sizeof(VObj));
+        if (!grown) sv_fail();
+        vv_table = grown;
+        vv_cap = next;
+    }
+    VObj *o = &vv_table[vv_count];
+    o->len = 0; o->cap = 0; o->data = NULL;
+    return vv_count++;
+}
+
+static VObj *vec_obj(I h) {
+    if (h < 0 || h >= vv_count) { panic_train("vec handle out of range"); }
+    return &vv_table[h];
+}
+
+static I vec_len(I h) { return vec_obj(h)->len; }
+
+static I vec_push(I h, I x) {
+    VObj *o = vec_obj(h);
+    if (o->len + 1 > o->cap) {
+        I next = o->cap < 8 ? 8 : o->cap;
+        while (next < o->len + 1) {
+            if (next > INT64_MAX / 2) sv_fail();
+            next *= 2;
+        }
+        if ((size_t)next > SIZE_MAX / sizeof(I)) sv_fail();
+        I *grown = (I *)realloc(o->data, (size_t)next * sizeof(I));
+        if (!grown) sv_fail();
+        o->data = grown;
+        o->cap = next;
+    }
+    o->data[o->len++] = x;
+    return 0;
+}
+
+static I vec_get(I h, I i) {
+    VObj *o = vec_obj(h);
+    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    return o->data[i];
+}
+
+static I vec_set(I h, I i, I x) {
+    VObj *o = vec_obj(h);
+    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    o->data[i] = x;
+    return 0;
+}

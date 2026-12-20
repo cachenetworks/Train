@@ -12,16 +12,15 @@ structs, enums, match, loops, traits, impls, closures, interpolation and
 explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
 non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
-checking, `Vec<T>` type checking for scalar `T` (construction, `len`, `push`,
-indexing and element assignment), functions, `if`/`else`, `while`,
+checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
+element assignment), functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
 (T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
 output) against `trainc`. Constructs outside the scalar subset are rejected with
-T0099 (`Vec` codegen is among these: it type-checks but is not yet emitted).
-Generics, traits, closures, the full semantic pass over them, and
+T0099. Generics, traits, closures, the full semantic pass over them, and
 self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)

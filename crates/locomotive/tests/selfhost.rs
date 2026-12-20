@@ -178,6 +178,11 @@ fn parse_piped_source() {
         r#"depart { let a = String.from("x"); say(a == String.from("x")); say(a == String.from("y")); }"#,
         r#"depart { let c = 'Q'; let s = String.from("hi"); say("c={c} s={s}"); }"#,
         "depart { say(\"caf\u{e9} \u{2615}\"); }",
+        "depart { let v = Vec.from([10, 20, 30]); say(v.len()); say(v[0]); say(v[2]); }",
+        "depart { let mut v = Vec.from([1]); v.push(2); v.push(3); say(v.len()); say(v[1]); }",
+        "depart { let mut v: Vec<i64> = Vec.new(); v.push(5); v.push(7); say(v[0] + v[1]); }",
+        "depart { let mut v = Vec.from([1, 2, 3]); v[1] = 9; v[2] += 10; say(v[0]); say(v[1]); say(v[2]); }",
+        "depart { let v = Vec.from([true, false]); say(v[0]); say(v[1]); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");

@@ -49,14 +49,17 @@ minor versions may contain breaking changes.
   output); 43 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
-- Self-hosted type checking for `Vec<T>` (scalar `T`): `Vec.new` (annotated),
-  `Vec.from([...])` with element-type inference and homogeneity checks, `len`
-  (`u64`), `push` (element type, `&mut` receiver via T0022), indexing reads
-  and element assignment, with T0066 for indexing a non-`Vec` and T0021 for
-  `say` of a `Vec`. The element type is carried in `Ty.Vec(code)` via a
-  reversible encoding so `Ty` stays `==`-comparable. Verified against `trainc`
-  by the differential checker suite; `Vec` codegen is not yet emitted (programs
-  using `Vec` are rejected at emit with T0099).
+- Self-hosted `Vec<T>` for scalar `T`, checker and codegen: `Vec.new`
+  (element from a `let` annotation), `Vec.from([...])` with element-type
+  inference and homogeneity checks, `len` (`u64`), `push` (element type,
+  `&mut` receiver via T0022), indexing reads and element assignment
+  (including compound `v[i] += x`), with T0066 for indexing a non-`Vec` and
+  T0021 for `say` of a `Vec`. The checker carries the element type in
+  `Ty.Vec(code)` via a reversible encoding so `Ty` stays `==`-comparable; the
+  emitter tracks the element display kind on each value (`Value.ecode`) and
+  stores a `Vec` as an `I` handle into a growable runtime table
+  (`vec_*` in `runtime/strvec.h`). Verified against `trainc` by the
+  differential checker and codegen suites.
 - Self-hosted subset: owned `String` with `String.new`, `String.from`, `len`,
   `push_str`, `push`, `==` on strings, `say` and interpolated literals. Values
   copy on read and are not freed before exit.
