@@ -1,8 +1,9 @@
 carriage driver;
 
 // The compiler pipeline for the project tool, the same stages as
-// `trainself.train`: load every boarded carriage, resolve modules, check,
-// generate LLVM IR. The caller writes the IR and runs clang.
+// `trainself.train`: find the core library and Railway (libs.carriage,
+// D-076), load every boarded carriage, resolve modules, check, generate LLVM
+// IR. The caller writes the IR and runs clang.
 board input;
 board check;
 board llvm;
@@ -13,65 +14,309 @@ board ast;
 board parser;
 board prelude;
 board loader;
+board libs;
 board sys;
+
+// The libraries a compile uses, found once per run (`find_libs`).
+pub struct Libs {
+    // The core library is usable: `core` is the prelude source read from
+    // `core_path`. Otherwise `code`, `message` and `help` say why not, and
+    // `at_core` says the problem is in the prelude file itself (at `start`).
+    pub core_ok: bool,
+    pub core_path: Vec<i64>,
+    pub core: Vec<i64>,
+    pub code: String,
+    pub message: String,
+    pub help: String,
+    pub at_core: bool,
+    pub start: u64,
+    pub end: u64,
+    // The Railway directory for the loader's request (empty when there is
+    // none), and the request lines that say why (`!no-railway`,
+    // `!unavailable`), each starting with a newline.
+    pub railway: Vec<i64>,
+    pub tail: Vec<i64>,
+    // Why Railway cannot be used; reported at the first `board railway.*`.
+    pub railway_message: String,
+    pub railway_help: String,
+}
+
+fn no_core(code: String, message: String, help: String) -> Libs {
+    Libs {
+        core_ok: false,
+        core_path: Vec.new(),
+        core: Vec.new(),
+        code: code,
+        message: message,
+        help: help,
+        at_core: false,
+        start: 0,
+        end: 0,
+        railway: Vec.new(),
+        tail: Vec.new(),
+        railway_message: String.new(),
+        railway_help: String.new(),
+    }
+}
+
+// Libraries that were not looked for (a placeholder value).
+pub fn no_libs() -> Libs {
+    no_core(String.from("T0089"), String.from("the core library was not found"), String.new())
+}
+
+// Find and check the core library and Railway exactly as `trainself` does:
+// the flag (`core_flag`, `railway_flag`; empty when absent), then
+// TRAIN_CORE / TRAIN_RAILWAY, then `core/` / `railway/` beside the executable
+// (`here`, ending in a separator), then `../lib/train/<name>`. With
+// `no_railway` every `board railway.*` is rejected.
+pub fn find_libs(core_flag: Vec<i64>, railway_flag: Vec<i64>, no_railway: bool, here: Vec<i64>) -> Libs {
+    let mut core_env: Vec<i64> = Vec.new();
+    let named = sys.env(sys.b(String.from("TRAIN_CORE")));
+    if named.ok { core_env = named.text; }
+    let found = libs.resolve(0, core_flag, core_env, here);
+    let mut out = no_core(String.from("T0089"), found.message, found.help);
+    if found.ok {
+        let path = libs.join(found.dir, libs.k_prelude());
+        let read = loader.read_file(path);
+        if !read.found {
+            out = no_core(
+                String.from("T0089"),
+                "cannot read the core prelude `{loader.text(path)}`",
+                String.from("A core library directory must contain `core.toml` and `prelude.carriage`.")
+            );
+        } else {
+            let problems = prelude.problems(read.bytes);
+            if problems.len() > 0 {
+                let d = problems[0];
+                out = no_core(d.code, d.msg, String.new());
+                out.at_core = true;
+                out.start = d.start;
+                out.end = d.end;
+            } else {
+                out.core_ok = true;
+            }
+            out.core_path = path;
+            out.core = read.bytes;
+        }
+    }
+    if no_railway {
+        out.tail = sys.b(String.from("\n!no-railway"));
+    } else {
+        let mut railway_env: Vec<i64> = Vec.new();
+        let var = sys.env(sys.b(String.from("TRAIN_RAILWAY")));
+        if var.ok { railway_env = var.text; }
+        let railway = libs.resolve(1, railway_flag, railway_env, here);
+        if railway.ok {
+            out.railway = railway.dir;
+        } else {
+            out.railway_message = railway.message;
+            out.railway_help = railway.help;
+            out.tail = sys.b(String.from("\n!unavailable"));
+        }
+    }
+    out
+}
+
+// One diagnostic: `file` indexes `Built.paths` and `Built.srcs`.
+pub struct Diag {
+    pub code: String,
+    pub msg: String,
+    pub help: String,
+    // False for a diagnostic of the code generator, whose file is not known.
+    pub located: bool,
+    pub file: u64,
+    pub start: u64,
+    pub end: u64,
+}
 
 pub struct Built {
     pub ok: bool,
-    // One line per diagnostic, as `trainself` prints them.
+    // One line per diagnostic, as `trainself` printed them before D-076
+    // (plus an advice line for a library problem).
     pub diags: Vec<String>,
+    // The same diagnostics, in the same order.
+    pub list: Vec<Diag>,
     pub ir: String,
+    // The loaded modules, entry first: path (the entry's as it is shown) and
+    // source, then one more entry for the core prelude. `modules` counts the
+    // loaded modules and `ranks[m]` is trainc's number for module `m`.
+    pub paths: loader.Table,
+    pub srcs: loader.Table,
+    pub modules: u64,
+    pub ranks: Vec<u64>,
 }
 
-fn bad(diags: Vec<String>) -> Built {
-    Built { ok: false, diags: diags, ir: String.new() }
+struct Acc {
+    lines: Vec<String>,
+    list: Vec<Diag>,
+    paths: loader.Table,
+    srcs: loader.Table,
+    modules: u64,
+    ranks: Vec<u64>,
+}
+
+impl Acc {
+    fn add(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64, named: bool) {
+        if named {
+            let path = loader.text(self.paths.get(file));
+            self.lines.push("{code} in {path} at {start}..{end}: {msg}");
+        } else {
+            self.lines.push("{code} at {start}..{end}: {msg}");
+        }
+        if code == String.from("T0089") && help.len() > 0 { self.lines.push("  = help: {help}"); }
+        self.list.push(Diag { code: code, msg: msg, help: help, located: true, file: file, start: start, end: end });
+    }
+
+}
+
+fn done(acc: Acc, ok: bool, ir: String) -> Built {
+    Built { ok: ok, diags: acc.lines, list: acc.list, ir: ir, paths: acc.paths, srcs: acc.srcs, modules: acc.modules, ranks: acc.ranks }
+}
+
+// The first line of `request`: the entry path.
+fn entry_of(request: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < request.len() && request[i] != 10 {
+        out.push(request[i]);
+        i += 1;
+    }
+    loader.trim(out)
+}
+
+// Whether diagnostic `a` sorts after diagnostic `b`: by file (in trainc's
+// load order), then position.
+fn later(a: u64, b: u64, files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> bool {
+    let ra = ranks[files[a]];
+    let rb = ranks[files[b]];
+    if ra != rb { return ra > rb; }
+    starts[a] > starts[b]
+}
+
+// The order trainc prints diagnostics in (stable), as in `trainself.train`.
+fn print_order(files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> Vec<u64> {
+    let mut order: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < files.len() {
+        order.push(i);
+        let mut j = order.len() - 1;
+        while j > 0 && later(order[j - 1], order[j], files, starts, ranks) {
+            let hold = order[j - 1];
+            order[j - 1] = order[j];
+            order[j] = hold;
+            j -= 1;
+        }
+        i += 1;
+    }
+    order
 }
 
 // `request` is lines: the entry path, the Railway directory (may be empty),
-// then one `name=directory` line per dependency package (see loader.load).
-// With `check_only` no IR is produced. A non-empty `shown` is the path the
-// entry module is reported as in diagnostics and panic messages (for an entry
-// that was copied to where its `board`s resolve).
-pub fn compile(request: Vec<i64>, check_only: bool, shown: Vec<i64>) -> Built {
-    let mut lines: Vec<String> = Vec.new();
-    let out = loader.load(request);
+// then one `name=directory` line per dependency package and the lines of
+// `Libs.tail` (see loader.load). With `check_only` no IR is produced. A
+// non-empty `shown` is the path the entry module is reported as in
+// diagnostics and panic messages (for an entry that was copied to where its
+// `board`s resolve).
+pub fn compile(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs) -> Built {
+    compile_with(request, check_only, shown, found, loader.new_table(), loader.new_table(), false)
+}
+
+// `compile`, with texts standing in for files on disk: `ov_keys` holds
+// `loader.path_key`s and `ov_srcs` the text of each (see loader.load_with).
+pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool) -> Built {
+    let mut acc = Acc { lines: Vec.new(), list: Vec.new(), paths: loader.new_table(), srcs: loader.new_table(), modules: 1, ranks: Vec.from([0, 1]) };
+    if !found.core_ok {
+        // A library problem belongs to the start of the entry file, a
+        // prelude that does not parse to the prelude itself.
+        let mut entry = entry_of(request);
+        if shown.len() > 0 { entry = shown; }
+        acc.paths.add(entry);
+        let text = loader.read_file(entry_of(request));
+        acc.srcs.add(text.bytes);
+        acc.paths.add(found.core_path);
+        acc.srcs.add(found.core);
+        if found.at_core { acc.add(found.code, found.message, found.help, 1, found.start, found.end, true); }
+        else { acc.add(found.code, found.message, found.help, 0, 0, 0, true); }
+        return done(acc, false, String.new());
+    }
+    let out = loader.load_with(request, ov_keys, ov_srcs, fold);
+    let count = out.names.size();
+    let mut m: u64 = 0;
+    while m < count {
+        if m == 0 && shown.len() > 0 { acc.paths.add(shown); } else { acc.paths.add(out.paths.get(m)); }
+        m += 1;
+    }
+    acc.paths.add(found.core_path);
+    acc.srcs = out.srcs;
+    acc.srcs.add(found.core);
+    acc.modules = count;
+    acc.ranks = out.ranks;
+
+    let mut lfiles: Vec<u64> = Vec.new();
+    let mut lstarts: Vec<u64> = Vec.new();
+    for d in out.diags.slice(0, out.diags.len()) {
+        lfiles.push(d.file);
+        lstarts.push(d.start);
+    }
+    let lorder = print_order(lfiles, lstarts, out.ranks);
     let mut i: u64 = 0;
     while i < out.diags.len() {
-        let d = out.diags[i];
-        let mut path = loader.text(out.paths.get(d.file));
-        if d.file == 0 && shown.len() > 0 { path = loader.text(shown); }
-        lines.push("{d.code} in {path} at {d.start}..{d.end}: {d.msg}");
+        let d = out.diags[lorder[i]];
+        let mut message = d.msg;
+        let mut help = d.help;
+        if d.code == String.from("T0089") && message == String.from("unavailable") {
+            message = found.railway_message;
+            help = found.railway_help;
+        }
+        acc.add(d.code, message, help, d.file, d.start, d.end, true);
         i += 1;
     }
-    if out.diags.len() > 0 { return bad(lines); }
+    if out.diags.len() > 0 { return done(acc, false, String.new()); }
+
     let resolved = modules.resolve(out.ast, out.marks, out.names);
+    let mut rstarts: Vec<u64> = Vec.new();
     let mut fatal = false;
     for d in resolved.diags.slice(0, resolved.diags.len()) {
-        lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
+        rstarts.push(d.start);
         if d.code != String.from("T0033") { fatal = true; }
     }
-    if fatal { return bad(lines); }
-    let program = prelude.add(resolved.ast);
+    let rorder = print_order(resolved.files, rstarts, out.ranks);
+    i = 0;
+    while i < resolved.diags.len() {
+        let d = resolved.diags[rorder[i]];
+        acc.add(d.code, d.msg, String.new(), resolved.files[rorder[i]], d.start, d.end, false);
+        i += 1;
+    }
+    if fatal { return done(acc, false, String.new()); }
+
+    let program = prelude.add_from(resolved.ast, found.core);
     let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
     let errors = checked.diags;
-    for d in errors.slice(0, errors.len()) {
-        lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
+    let mut cstarts: Vec<u64> = Vec.new();
+    for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
+    let corder = print_order(checked.files, cstarts, out.ranks);
+    i = 0;
+    while i < errors.len() {
+        let d = errors[corder[i]];
+        acc.add(d.code, d.msg, String.new(), checked.files[corder[i]], d.start, d.end, false);
+        i += 1;
     }
-    if errors.len() > 0 || resolved.diags.len() > 0 { return bad(lines); }
-    if check_only { return Built { ok: true, diags: lines, ir: String.new() }; }
+    if errors.len() > 0 || resolved.diags.len() > 0 { return done(acc, false, String.new()); }
+    if check_only { return done(acc, true, String.new()); }
+
     let mut loc = llvm.new_loc();
-    let mut m: u64 = 0;
-    while m < out.names.size() {
-        let mut at = out.paths.get(m);
-        if m == 0 && shown.len() > 0 { at = shown; }
-        loc.add(out.marks[m * 8], at, out.srcs.get(m));
+    m = 0;
+    while m < count {
+        loc.add(out.marks[m * 8], acc.paths.get(m), acc.srcs.get(m));
         m += 1;
     }
     let generated = llvm.generate_at(program, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
-        lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
+        acc.lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
+        acc.list.push(Diag { code: d.code, msg: d.msg, help: String.new(), located: false, file: 0, start: d.start, end: d.end });
     }
-    if generated.diags.len() > 0 { return bad(lines); }
-    Built { ok: true, diags: lines, ir: generated.code }
+    if generated.diags.len() > 0 { return done(acc, false, String.new()); }
+    done(acc, true, generated.code)
 }
 
 // Write `ir` to `path` by sending standard output there for a moment.

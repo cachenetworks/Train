@@ -1,0 +1,320 @@
+carriage render;
+
+// Diagnostics as the Rust `train` tool prints them, for the project tool
+// (`train.train`): `human` is `train_diagnostics::render` (heading, location,
+// up to two lines of context, the source line, carets, then the advice) and
+// `json` is `render_json` (one object per line, keys in alphabetical order as
+// serde_json writes them). Both return bytes, so source lines keep their
+// non-ASCII text. Labels and notes do not exist in the Train-written compiler
+// or linter: no label line is drawn, and the JSON carries `"label":""` and
+// `"notes":[]`.
+board sys;
+
+pub struct D {
+    pub warning: bool,
+    pub code: String,
+    pub msg: String,
+    // Empty when there is no advice.
+    pub help: String,
+    // The file as it is shown (see `shown_path`) and its bytes.
+    pub path: Vec<i64>,
+    pub src: Vec<i64>,
+    pub start: u64,
+    pub end: u64,
+}
+
+// A path with forward slashes, as `display_path` shows it.
+pub fn shown_path(path: Vec<i64>) -> Vec<i64> {
+    sys.replace(path, 92, 47)
+}
+
+struct Pos {
+    line: u64,
+    col: u64,
+    // Byte offset where the line starts.
+    from: u64,
+}
+
+// 1-based line and column (in characters) of byte offset `at`.
+fn position(src: Vec<i64>, at: u64) -> Pos {
+    let mut line: u64 = 1;
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    // A line starts after each `\n` at or before `at - 1`.
+    while i < src.len() && i < at {
+        if src[i] == 10 {
+            line += 1;
+            from = i + 1;
+        }
+        i += 1;
+    }
+    let mut stop = at;
+    if stop > src.len() { stop = src.len(); }
+    let mut col: u64 = 1;
+    i = from;
+    while i < stop {
+        if src[i] < 128 || src[i] >= 192 { col += 1; }
+        i += 1;
+    }
+    Pos { line: line, col: col, from: from }
+}
+
+// The byte offset where 1-based line `line` starts.
+fn line_start(src: Vec<i64>, line: u64) -> u64 {
+    let mut cur: u64 = 1;
+    let mut i: u64 = 0;
+    while cur < line && i < src.len() {
+        if src[i] == 10 { cur += 1; }
+        i += 1;
+    }
+    i
+}
+
+// The text of the line starting at `from`, without its line terminator.
+fn line_text(src: Vec<i64>, from: u64) -> Vec<i64> {
+    let mut end = from;
+    while end < src.len() && src[end] != 10 { end += 1; }
+    if end < src.len() { end += 1; }
+    while end > from && (src[end - 1] == 10 || src[end - 1] == 13) { end -= 1; }
+    sys.sub(src, from, end)
+}
+
+fn chars(text: Vec<i64>) -> u64 {
+    let mut n: u64 = 0;
+    let mut i: u64 = 0;
+    while i < text.len() {
+        if text[i] < 128 || text[i] >= 192 { n += 1; }
+        i += 1;
+    }
+    n
+}
+
+fn repeat(byte: i64, n: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < n {
+        out.push(byte);
+        i += 1;
+    }
+    out
+}
+
+// `n` right-aligned in `width` columns.
+fn padded(n: u64, width: u64) -> Vec<i64> {
+    let digits = sys.number(n);
+    let mut out: Vec<i64> = Vec.new();
+    if digits.len() < width { out = repeat(32, width - digits.len()); }
+    sys.cat(out, digits)
+}
+
+// `text` in the colour `code` (like `1;31`) when `on`.
+fn paint(on: bool, code: String, text: Vec<i64>) -> Vec<i64> {
+    if !on { return text; }
+    let mut out: Vec<i64> = Vec.new();
+    out.push(27);
+    out.push(91);
+    out = sys.cat(out, sys.b(code));
+    out.push(109);
+    out = sys.cat(out, text);
+    out.push(27);
+    out = sys.cat(out, sys.b(String.from("[0m")));
+    out
+}
+
+fn blue() -> String { String.from("1;34") }
+
+fn bold() -> String { String.from("1") }
+
+fn line_of(parts: Vec<i64>) -> Vec<i64> {
+    let mut out = parts;
+    out.push(10);
+    out
+}
+
+// One diagnostic as human-readable text, ending in a newline (the caller adds
+// the blank line that separates diagnostics).
+pub fn human(d: D, themed: bool, color: bool) -> Vec<i64> {
+    let at = position(d.src, d.start);
+    let to = position(d.src, d.end);
+    let mut sev = String.from("1;31");
+    if d.warning { sev = String.from("1;33"); }
+    let mut heading = String.from("error");
+    if themed && d.warning { heading = String.from("CAUTION"); }
+    else if themed { heading = String.from("DERAILED"); }
+    else if d.warning { heading = String.from("warning"); }
+    let mut out: Vec<i64> = Vec.new();
+    out = sys.cat(out, paint(color, sev, sys.b("{heading} [{d.code}]:")));
+    out.push(32);
+    out = line_of(sys.cat(out, paint(color, bold(), sys.b(d.msg))));
+    let mut gutter = sys.number(at.line).len();
+    if gutter < 2 { gutter = 2; }
+    let pad = repeat(32, gutter);
+    out = sys.cat(out, pad);
+    out = sys.cat(out, paint(color, blue(), sys.b(String.from("-->"))));
+    out.push(32);
+    out = sys.cat(out, d.path);
+    out.push(58);
+    out = sys.cat(out, sys.number(at.line));
+    out.push(58);
+    out = line_of(sys.cat(out, sys.number(at.col)));
+    // Up to two lines of leading context, then the line itself.
+    let mut l: u64 = 1;
+    if at.line > 2 { l = at.line - 2; }
+    while l <= at.line {
+        let mut bar = padded(l, gutter);
+        bar.push(32);
+        bar.push(124);
+        out = sys.cat(out, paint(color, blue(), bar));
+        out.push(32);
+        out = line_of(sys.cat(out, line_text(d.src, line_start(d.src, l))));
+        l += 1;
+    }
+    let text = line_text(d.src, at.from);
+    let mut width: u64 = 1;
+    if to.line == at.line {
+        if to.col > at.col { width = to.col - at.col; }
+    } else if chars(text) > at.col {
+        width = chars(text) - (at.col - 1);
+    }
+    out = sys.cat(out, pad);
+    out.push(32);
+    out = sys.cat(out, paint(color, blue(), repeat(124, 1)));
+    out.push(32);
+    out = line_of(sys.cat(out, paint(color, sev, sys.cat(repeat(32, at.col - 1), repeat(94, width)))));
+    if d.help.len() > 0 {
+        let help = sys.b(d.help);
+        if themed {
+            out.push(10);
+            out = line_of(sys.cat(out, paint(color, bold(), sys.b(String.from("Suggested repair:")))));
+            out.push(10);
+            // One indented line per line of advice, as `str::lines` splits it.
+            let mut from: u64 = 0;
+            while from < help.len() {
+                let mut end = from;
+                while end < help.len() && help[end] != 10 { end += 1; }
+                let mut stop = end;
+                if stop > from && help[stop - 1] == 13 { stop -= 1; }
+                out = sys.cat(out, repeat(32, 4));
+                out = line_of(sys.cat(out, sys.sub(help, from, stop)));
+                from = end + 1;
+            }
+        } else {
+            out = sys.cat(out, pad);
+            out = sys.cat(out, sys.b(String.from(" = help: ")));
+            out = line_of(sys.cat(out, help));
+        }
+    }
+    out
+}
+
+fn hex(v: i64) -> i64 {
+    if v < 10 { return 48 + v; }
+    87 + v
+}
+
+// `bytes` as the inside of a JSON string, escaped as serde_json does.
+pub fn escaped(bytes: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        i += 1;
+        if c == 34 || c == 92 {
+            out.push(92);
+            out.push(c);
+        } else if c == 10 {
+            out.push(92);
+            out.push(110);
+        } else if c == 13 {
+            out.push(92);
+            out.push(114);
+        } else if c == 9 {
+            out.push(92);
+            out.push(116);
+        } else if c == 8 {
+            out.push(92);
+            out.push(98);
+        } else if c == 12 {
+            out.push(92);
+            out.push(102);
+        } else if c >= 0 && c < 32 {
+            out.push(92);
+            out.push(117);
+            out.push(48);
+            out.push(48);
+            out.push(hex(c / 16));
+            out.push(hex(c % 16));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn quoted(bytes: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    out.push(34);
+    out = sys.cat(out, escaped(bytes));
+    out.push(34);
+    out
+}
+
+fn field(out: Vec<i64>, name: String, value: Vec<i64>) -> Vec<i64> {
+    let mut o = out;
+    if o.len() > 1 { o.push(44); }
+    o = sys.cat(o, quoted(sys.b(name)));
+    o.push(58);
+    sys.cat(o, value)
+}
+
+// One diagnostic as a JSON object on one line (no newline).
+pub fn json(d: D) -> Vec<i64> {
+    let at = position(d.src, d.start);
+    let to = position(d.src, d.end);
+    let mut out: Vec<i64> = Vec.new();
+    out.push(123);
+    out = field(out, String.from("code"), quoted(sys.b(d.code)));
+    out = field(out, String.from("column"), sys.number(at.col));
+    out = field(out, String.from("end_column"), sys.number(to.col));
+    out = field(out, String.from("end_line"), sys.number(to.line));
+    out = field(out, String.from("file"), quoted(d.path));
+    if d.help.len() > 0 { out = field(out, String.from("help"), quoted(sys.b(d.help))); }
+    else { out = field(out, String.from("help"), sys.b(String.from("null"))); }
+    out = field(out, String.from("label"), quoted(Vec.new()));
+    out = field(out, String.from("line"), sys.number(at.line));
+    out = field(out, String.from("message"), quoted(sys.b(d.msg)));
+    out = field(out, String.from("notes"), sys.b(String.from("[]")));
+    if d.warning { out = field(out, String.from("severity"), quoted(sys.b(String.from("warning")))); }
+    else { out = field(out, String.from("severity"), quoted(sys.b(String.from("error")))); }
+    let mut span = sys.b(String.from("{{\"end\":"));
+    span = sys.cat(span, sys.number(d.end));
+    span = sys.cat(span, sys.b(String.from(",\"start\":")));
+    span = sys.cat(span, sys.number(d.start));
+    span.push(125);
+    out = field(out, String.from("span"), span);
+    out.push(125);
+    out
+}
+
+// `text` with every `needle` replaced by `with` (a non-empty needle).
+pub fn replace_all(text: Vec<i64>, needle: Vec<i64>, with: Vec<i64>) -> Vec<i64> {
+    if needle.len() == 0 || needle.len() > text.len() { return text; }
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < text.len() {
+        let mut hit = i + needle.len() <= text.len();
+        let mut k: u64 = 0;
+        while hit && k < needle.len() {
+            if text[i + k] != needle[k] { hit = false; }
+            k += 1;
+        }
+        if hit {
+            out = sys.cat(out, with);
+            i += needle.len();
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out
+}
