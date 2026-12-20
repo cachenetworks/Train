@@ -43,10 +43,11 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
     let root = repo();
     let rt = root.join("selfhost/rt");
     let seed = root.join("selfhost/seed");
-    // Install layout: trainself, rt/ and railway/ side by side.
+    // Install layout: trainself, rt/, railway/ and core/ side by side.
     let home = std::env::temp_dir().join(format!("trainself-{}", std::process::id()));
     std::fs::create_dir_all(home.join("rt")).unwrap();
     std::fs::create_dir_all(home.join("railway")).unwrap();
+    std::fs::create_dir_all(home.join("core")).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
     for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
@@ -57,6 +58,10 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
         if path.is_file() {
             std::fs::copy(&path, home.join("railway").join(path.file_name().unwrap())).unwrap();
         }
+    }
+    for entry in std::fs::read_dir(root.join("core")).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, home.join("core").join(path.file_name().unwrap())).unwrap();
     }
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(&clang);
@@ -82,6 +87,7 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
         command
             .args(args)
             .env_remove("TRAIN_RAILWAY")
+            .env_remove("TRAIN_CORE")
             .env_remove("TRAIN_RT")
             .env("TRAIN_CLANG", &clang)
             .current_dir(&home);

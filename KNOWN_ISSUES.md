@@ -20,12 +20,19 @@
   bound panics are still worded differently. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
 
-- The self-hosted compiler (`selfhost/`) reads Railway from a directory named
-  on the second line of its input or by `TRAIN_RAILWAY` (T0089 when a program
-  boards `railway.*` and neither is given). It has no install-location
-  search and does not read `railway.toml`, so library versions are not
-  checked. It still builds `Option`/`Result` from its own
-  `selfhost/src/prelude.carriage` and does not read `core/`.
+- `trainself` finds and checks Railway and the core library like trainc
+  (D-076), without trainc's last fallback, the repository copy next to the
+  compiler's source tree: pass `--core`/`--railway` or install the
+  directories beside it. Its T0089 help says "trainself executable", and a
+  missing `core/` is reported before the program is read (trainc reports it
+  after parse errors). Diagnostics have the header and location (file,
+  line:column) of trainc's plain output but no source lines, labels or notes
+  (for example `this is \`bool\``, or the list of Railway modules on T0032),
+  and `trainself` writes them to standard output. Spans are those of the self-hosted checker,
+  so a few differ from trainc's (a call `a.f()` points at the `.`). The
+  frozen C drivers (`check_paths`, `compile_paths`) still use the embedded
+  `Option`/`Result` of `selfhost/src/prelude.carriage` and the second input
+  line or `TRAIN_RAILWAY` for Railway.
 - Railway and the core library are found at compile time by directory. The
   language server only supports `TRAIN_RAILWAY`/`TRAIN_CORE` and the default
   places, not flags. A custom core library can add or change public types in

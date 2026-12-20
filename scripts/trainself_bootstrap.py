@@ -18,16 +18,11 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py --update       # refresh the seeds
     python scripts/trainself_bootstrap.py --install DIR  # also install
 
---install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
-compiler looks for its runtime and standard library, and builds the formatter
-DIR/trainfmt (selfhost/src/trainfmt.train) with the installed compiler.
-compiler looks for its runtime and standard library. It also builds
-DIR/trainlint, the linter written in Train (selfhost/src/trainlint.train),
-with the installed compiler.
-compiler looks for its runtime and standard library, and builds the project
-tool DIR/train (selfhost/src/train.train) with that compiler.
-compiler looks for its runtime and standard library, and builds the language
-server DIR/trainlsp with it.
+--install lays out DIR/trainself, DIR/rt, DIR/railway and DIR/core, which is
+where the compiler looks for its runtime, standard library and core prelude,
+and builds the other tools written in Train with the installed compiler:
+DIR/trainfmt (formatter), DIR/trainlint (linter), DIR/train (project tool)
+and DIR/trainlsp (language server).
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -48,6 +43,7 @@ FMT_ENTRY = os.path.join(SELF, "src", "trainfmt.train")
 LINT_ENTRY = os.path.join(SELF, "src", "trainlint.train")
 TOOL = os.path.join(SELF, "src", "train.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
+CORE = os.path.join(ROOT, "core")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
@@ -78,11 +74,17 @@ def link(clang, compiler_ir, runtime_ir, exe):
         sys.exit("trainself_bootstrap: clang failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
 
 
-def emit(exe, arguments):
-    command = [exe] + arguments
-    if not WINDOWS:
-        command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
-    done = subprocess.run(command, capture_output=True, text=True)
+def emit(exe, arguments, library=()):
+    """Run the compiler. `library` holds the options that locate the core
+    library; a compiler built from seeds that predate them (they read an
+    embedded prelude) rejects them as unknown, and is run without."""
+    for extra in (list(library), []):
+        command = [exe] + arguments + extra
+        if not WINDOWS:
+            command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode == 0 or not extra or "unknown option" not in done.stdout:
+            break
     if done.returncode != 0:
         sys.exit("trainself_bootstrap: %s failed\n%s%s" % (" ".join(arguments), done.stdout[-4000:], done.stderr[-4000:]))
 
@@ -95,7 +97,7 @@ def read(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--update", action="store_true", help="rewrite the seeds once the fixed point holds")
-    parser.add_argument("--install", metavar="DIR", help="install the compiler, its runtime and Railway into DIR")
+    parser.add_argument("--install", metavar="DIR", help="install the compiler, its runtime, Railway and the core library into DIR")
     args = parser.parse_args()
     for seed in (SEED, SEED_RT):
         if not os.path.isfile(seed):
@@ -113,8 +115,8 @@ def main():
             link(clang, compiler_ir, runtime_ir, exe)
             compiler_ir = os.path.join(work, "gen%d.ll" % generation)
             runtime_ir = os.path.join(work, "rt%d.ll" % generation)
-            emit(exe, [ENTRY, "--emit-ir", "-o", compiler_ir])
-            emit(exe, ["--lib", RUNTIME, "-o", runtime_ir])
+            emit(exe, [ENTRY, "--emit-ir", "-o", compiler_ir], ["--core", CORE])
+            emit(exe, ["--lib", RUNTIME, "-o", runtime_ir], ["--core", CORE])
             outputs.append((read(compiler_ir), read(runtime_ir)))
             if len(outputs) >= 2 and outputs[-1] == outputs[-2]:
                 break
@@ -145,6 +147,10 @@ def main():
             if os.path.isdir(railway):
                 shutil.rmtree(railway)
             shutil.copytree(os.path.join(ROOT, "railway"), railway)
+            core = os.path.join(target, "core")
+            if os.path.isdir(core):
+                shutil.rmtree(core)
+            shutil.copytree(CORE, core)
             print("installed: %s" % final)
             # The formatter, compiled by the compiler just installed. It needs
             # the io and cli shims linked in as well as the runtime.

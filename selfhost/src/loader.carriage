@@ -281,6 +281,8 @@ pub struct LDiag {
     pub file: u64,
     pub start: u64,
     pub end: u64,
+    // Advice shown after the message; empty when there is none.
+    pub help: String,
 }
 
 struct Loader {
@@ -293,6 +295,13 @@ struct Loader {
     // Directory of the Railway standard library, ending in `/`; empty when
     // none was given.
     railway: Vec<i64>,
+    // Railway could not be located (the caller knows why): the first
+    // `board railway.*` gets a T0089 diagnostic with the message `unavailable`,
+    // which the caller replaces by the real explanation.
+    railway_unavailable: bool,
+    railway_reported: bool,
+    // `--no-railway`: every `board railway.*` is rejected.
+    no_railway: bool,
     // Dependency packages: module prefix and source directory (ending in
     // `/`), index for index.
     pkg_names: Table,
@@ -305,6 +314,10 @@ struct Loader {
     ov_keys: Table,
     ov_srcs: Table,
     fold: bool,
+    // The modules each module boards, in order (module indexes, including
+    // ones already loaded), and where module `m`'s list starts in `deps`.
+    deps: Vec<u64>,
+    dep_starts: Vec<u64>,
 }
 
 // A path as compared against editor buffers: separators are `/`, and ASCII
@@ -334,7 +347,11 @@ fn kind_code(k: ast.IKind) -> i64 {
 
 impl Loader {
     fn diag(&mut self, code: String, msg: String, file: u64, start: u64, end: u64) {
-        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end });
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: String.new() });
+    }
+
+    fn diag_help(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64) {
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: help });
     }
 
     // The dotted name after the leading keyword of the item spanning
@@ -371,6 +388,7 @@ impl Loader {
         self.marks.push(shared.params.len());
         self.marks.push(shared.fors.len());
         self.marks.push(shared.closure_params.len());
+        self.dep_starts.push(self.deps.len());
         let out = parser.parse_into(shared, lexed.tokens);
         k = 0;
         while k < out.diags.len() {
@@ -451,6 +469,8 @@ impl Loader {
                 } else {
                     seen.add(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
                     self.queue(m, target, item.span.start, item.span.end);
+                    let loaded = self.names.find(self.item_name(m, item.span.start, item.span.end, 5));
+                    if loaded >= 0 { self.deps.push(loaded as u64); }
                 }
             }
             i += 1;
@@ -515,6 +535,17 @@ impl Loader {
             return;
         }
         if starts_with(target, railway_prefix()) {
+            if self.no_railway {
+                self.diag_help(String.from("T0089"), "cannot board `{wanted}`: Railway is disabled", String.from("Remove `--no-railway`, or remove the `board railway.*` lines."), m, start, end);
+                return;
+            }
+            if self.railway.len() == 0 && self.railway_unavailable {
+                if !self.railway_reported {
+                    self.railway_reported = true;
+                    self.diag(String.from("T0089"), String.from("unavailable"), m, start, end);
+                }
+                return;
+            }
             if self.railway.len() == 0 {
                 self.diag(String.from("T0089"), "cannot board `{wanted}`: no Railway directory was given (second input line or TRAIN_RAILWAY)", m, start, end);
                 return;
@@ -575,6 +606,47 @@ pub struct LoadOut {
     // belong to which module (see `Loader.marks`; closed by a final record).
     pub ast: ast.Ast,
     pub marks: Vec<u64>,
+    // The order trainc numbers the files in, for sorting diagnostics as it
+    // does: `ranks[m]` for module `m`, and one more for what follows the
+    // modules (the core prelude).
+    pub ranks: Vec<u64>,
+}
+
+// trainc loads boarded files from a stack (the last queued is loaded first)
+// and numbers them in load order; this is that numbering.
+fn file_ranks(deps: Vec<u64>, dep_starts: Vec<u64>, count: u64) -> Vec<u64> {
+    let mut ranks: Vec<u64> = Vec.new();
+    let mut queued: Vec<bool> = Vec.new();
+    let mut m: u64 = 0;
+    while m <= count {
+        ranks.push(m);
+        queued.push(false);
+        m += 1;
+    }
+    let mut stack: Vec<u64> = Vec.new();
+    if count > 0 {
+        stack.push(0);
+        queued[0] = true;
+    }
+    let mut next: u64 = 0;
+    while stack.len() > 0 {
+        let cur = stack[stack.len() - 1];
+        stack.pop();
+        ranks[cur] = next;
+        next += 1;
+        let mut k = dep_starts[cur];
+        let mut stop = deps.len();
+        if cur + 1 < dep_starts.len() { stop = dep_starts[cur + 1]; }
+        while k < stop {
+            let d = deps[k];
+            if !queued[d] {
+                queued[d] = true;
+                stack.push(d);
+            }
+            k += 1;
+        }
+    }
+    ranks
 }
 
 // The Railway directory named by the TRAIN_RAILWAY environment variable, or
@@ -630,9 +702,24 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
     at += second.len() + 1;
     let mut pkg_names = new_table();
     let mut pkg_dirs = new_table();
+    let mut railway_unavailable = false;
+    let mut no_railway = false;
     while at < request.len() {
         let line = trim(line_at(request, at));
         at += line_at(request, at).len() + 1;
+        // `!no-railway` disables Railway; `!unavailable` says it could not
+        // be located.
+        if line.len() > 0 && line[0] == 33 {
+            let mut rest: Vec<i64> = Vec.new();
+            let mut k: u64 = 1;
+            while k < line.len() {
+                rest.push(line[k]);
+                k += 1;
+            }
+            if same(rest, Vec.from([110, 111, 45, 114, 97, 105, 108, 119, 97, 121])) { no_railway = true; }
+            else { railway_unavailable = true; }
+            continue;
+        }
         let mut name: Vec<i64> = Vec.new();
         let mut dir: Vec<i64> = Vec.new();
         let mut split = false;
@@ -653,7 +740,9 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
     }
     let entry = trim(first);
     let mut lib = trim(second);
-    if lib.len() == 0 { lib = env_railway(); }
+    // The caller (trainself) has already looked at TRAIN_RAILWAY when it
+    // says Railway is unavailable or disabled.
+    if lib.len() == 0 && !railway_unavailable && !no_railway { lib = env_railway(); }
     lib = with_slash(lib);
     let mut l = Loader {
         names: new_table(),
@@ -662,12 +751,17 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
         diags: Vec.new(),
         root: dir_of(entry),
         railway: lib,
+        railway_unavailable: railway_unavailable,
+        railway_reported: false,
+        no_railway: no_railway,
         pkg_names: pkg_names,
         pkg_dirs: pkg_dirs,
         marks: Vec.new(),
         ov_keys: ov_keys,
         ov_srcs: ov_srcs,
         fold: fold,
+        deps: Vec.new(),
+        dep_starts: Vec.new(),
     };
     let mut shared = ast.new_ast();
     let read = l.read_at(entry);
@@ -676,7 +770,7 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
         l.paths.add(entry);
         l.srcs.add(Vec.new());
         l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
-        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks };
+        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: Vec.from([0, 1]) };
     }
     l.names.add(main_name());
     l.paths.add(entry);
@@ -694,5 +788,6 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
     l.marks.push(shared.params.len());
     l.marks.push(shared.fors.len());
     l.marks.push(shared.closure_params.len());
-    LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks }
+    let ranks = file_ranks(l.deps, l.dep_starts, l.names.size());
+    LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: ranks }
 }

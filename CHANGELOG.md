@@ -46,6 +46,15 @@ minor versions may contain breaking changes.
   disk (`loader.load_with`); `io.ll` gained `loco_stdout_binary` and
   `loco_flush`. `selfhost_lsp` drives both servers on scripted sessions.
 
+- `trainself` reads the core prelude from `core/` and checks the `core.toml`
+  and `railway.toml` manifests like trainc (D-076). It finds both libraries by
+  `--core`/`--railway`, `TRAIN_CORE`/`TRAIN_RAILWAY`, then beside the
+  executable or in `../lib/train/`, reports T0089 as trainc does, and gains
+  `--core DIR` and `--no-railway`. Every diagnostic is printed trainc-style
+  with its file and `line:column`, files ordered as
+  trainc orders them; the checker and resolver now know which carriage each
+  diagnostic belongs to. `trainself_bootstrap.py --install` installs `core/`
+  too. Tested by `selfhost_libraries`.
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a

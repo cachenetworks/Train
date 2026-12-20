@@ -1215,3 +1215,42 @@ beside its executable and needs a large stack on Windows (linked with
 `/STACK:268435456`, as `trainself` is). It re-checks the whole program on every
 request, like Signal. Signal remains the editor's default server until the
 parity gaps above close.
+
+## D-076: The Train-written compiler reads its libraries from disk (2026-12-20)
+
+Status: accepted, implemented.
+
+`trainself` now finds and checks the core library and Railway the way trainc
+does (D-064), in `selfhost/src/libs.carriage`: `--core`/`--railway`, then
+`TRAIN_CORE`/`TRAIN_RAILWAY`, then `core/`/`railway/` beside the executable,
+then `../lib/train/<name>`. A flag or variable naming a missing directory is
+an error. Manifests (`core.toml`, `railway.toml`) are parsed with the same
+flat format and the same rules and T0089 messages (name, `compiler` version
+prefixes against `compiler_version`, kept equal to `locomotive::VERSION` by a
+test). The repository fallback is not ported, and the "not found" advice says
+`trainself`. The core is located first and always, because every program needs
+`Option` and `Result`; Railway is located up front too but its error is only
+reported at the first `board railway.*` (the loader is told with a
+`!unavailable` request line and `trainself` substitutes the real message), so
+a bad `TRAIN_RAILWAY` does not affect programs that do not board it.
+`--no-railway` is a `!no-railway` request line. `prelude.add_from` takes the
+prelude source and adds every public enum or struct the program does not
+declare, so a custom core can add types; the embedded `prelude.add` stays only
+for the frozen C drivers, which also keep `TRAIN_RAILWAY` through the loader.
+New OS services are LLVM IR (`loco_dir_*`, `tr_is_dir`, two more variables for
+`loco_env_byte`), not C.
+
+Diagnostics. Spans carry no file, so the checker records the module it is
+checking (`cur_mod`, from per-node tables built from the loader's arena
+marks) with each diagnostic, and the resolver records its current module;
+`Typed.files` and `Resolved.files` expose them, and the core prelude counts as
+one more module after the loaded ones. `report.carriage` prints the first lines of
+trainc's plain format (header with the code, `--> file:line:col`, `= help:`) to
+standard output. It leaves out the quoted source lines and carets: the parity
+scoreboard and other tools scan the output for diagnostic codes, and test
+programs quote codes in comments (`// error: T0008`), which would be counted
+as reported diagnostics. Labels and notes do not exist in this compiler. trainc numbers files in the order it pops them from a stack of
+pending boards and sorts diagnostics by (file, offset); the loader records
+which module boards which and `trainself` reproduces that numbering, so
+output with errors in several carriages is in trainc's order. The C bootstrap
+script passes `--core`; a seed that predates the flag is run without it.

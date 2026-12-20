@@ -424,6 +424,29 @@ struct Checker {
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
+    // The module a diagnostic belongs to: `cur_mod` is the module whose code
+    // is being checked, `diag_mods` records it for each diagnostic, and the
+    // `*_mod` tables map struct, enum, trait, impl and function node ids to
+    // their module (all zero without per-module marks).
+    cur_mod: u64,
+    diag_mods: Vec<u64>,
+    st_mod: Vec<u64>,
+    en_mod: Vec<u64>,
+    tr_mod: Vec<u64>,
+    im_mod: Vec<u64>,
+    fn_mod: Vec<u64>,
+}
+
+// `table` with slot `id` set to `m` (growing it with zeros as needed).
+fn table_slot(table: Vec<u64>, id: u32, m: u64) -> Vec<u64> {
+    let mut t = table;
+    while (t.len() as u64) <= id as u64 { t.push(0); }
+    t[id as u64] = m;
+    t
+}
+
+fn lookup_mod(table: Vec<u64>, id: u32) -> u64 {
+    if (id as u64) < table.len() { table[id as u64] } else { 0 }
 }
 
 impl Checker {
@@ -455,7 +478,57 @@ impl Checker {
 
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
         self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+        self.diag_mods.push(self.cur_mod);
     }
+
+    // Module of the item at index `i` of the shared arena: the last module
+    // whose first item is at or before it (the closing mark, one past the
+    // last module, stands for the prelude items appended after the program).
+    fn item_module(&self, i: u64) -> u64 {
+        let mut found: u64 = 0;
+        let mut m: u64 = 0;
+        while m * 8 + 3 < self.file_marks.len() {
+            if self.file_marks[m * 8 + 3] <= i { found = m; }
+            m += 1;
+        }
+        found
+    }
+
+    // Fill the node-to-module tables from the items.
+    fn index_modules(&mut self) {
+        if self.file_marks.len() == 0 { return; }
+        let mut i: u64 = 0;
+        while i < self.tree.items.len() {
+            let item = self.tree.items[i];
+            let m = self.item_module(i);
+            match item.kind {
+                ast.IKind.StructItem(id) => { self.st_mod = table_slot(self.st_mod, id, m); },
+                ast.IKind.EnumItem(id) => { self.en_mod = table_slot(self.en_mod, id, m); },
+                ast.IKind.FnItem(id) => { self.fn_mod = table_slot(self.fn_mod, id, m); },
+                ast.IKind.TraitItem(id) => {
+                    self.tr_mod = table_slot(self.tr_mod, id, m);
+                    let methods = self.tree.traits[id as u64].methods;
+                    let mut k: u64 = 0;
+                    while k < methods.len() {
+                        self.fn_mod = table_slot(self.fn_mod, methods[k], m);
+                        k += 1;
+                    }
+                },
+                ast.IKind.ImplItem(id) => {
+                    self.im_mod = table_slot(self.im_mod, id, m);
+                    let methods = self.tree.impls[id as u64].methods;
+                    let mut k: u64 = 0;
+                    while k < methods.len() {
+                        self.fn_mod = table_slot(self.fn_mod, methods[k], m);
+                        k += 1;
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+    }
+
 
     fn unsupported(&mut self, what: String, span: token.Span) -> Ty {
         self.diag(String.from("T0099"), "self-hosted type checking does not support {what} yet", span);
@@ -682,6 +755,7 @@ impl Checker {
     }
 
     fn signature(&mut self, id: u32) {
+        self.cur_mod = lookup_mod(self.fn_mod, id);
         let f = self.tree.fns[id as u64];
         if f.is_async || f.receiver != 0 || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
             self.unsupported(String.from("async, receiver or generic native functions and declarations without bodies"), f.span);
@@ -761,6 +835,7 @@ impl Checker {
     fn check_fn(&mut self, index: u64) {
         let sig = self.functions[index];
         if sig.foreign { return; }
+        self.cur_mod = lookup_mod(self.fn_mod, sig.node);
         let gi = self.generic_of(index);
         let before = self.diags.len();
         if gi != ast.none_id() {
@@ -1584,6 +1659,7 @@ impl Checker {
     }
 
     fn register_trait(&mut self, id: u32) {
+        self.cur_mod = lookup_mod(self.tr_mod, id);
         let t = self.tree.traits[id as u64];
         if self.trait_index(t.name) != ast.none_id() {
             self.diag(String.from("T0025"), "trait `{t.name}` is defined more than once", t.span);
@@ -1692,6 +1768,7 @@ impl Checker {
     }
 
     fn register_impl(&mut self, impl_id: u32, span: token.Span) {
+        self.cur_mod = lookup_mod(self.im_mod, impl_id);
         let im = self.tree.impls[impl_id as u64];
         let tnode = self.tree.types[im.ty as u64];
         let mut gnames: Vec<String> = Vec.new();
@@ -1852,6 +1929,7 @@ impl Checker {
 
     fn check_method(&mut self, index: u64) {
         let m = self.methods[index];
+        self.cur_mod = lookup_mod(self.fn_mod, m.node);
         if m.origin.len() > 0 && self.is_failed_default(m.origin) { return; }
         let f = self.tree.fns[m.node as u64];
         self.locals = Vec.new();
@@ -1895,6 +1973,7 @@ impl Checker {
                 let tm = tinfo.methods[k];
                 k += 1;
                 if !tm.has_default { continue; }
+                self.cur_mod = lookup_mod(self.fn_mod, tm.node);
                 let f = self.tree.fns[tm.node as u64];
                 let before = self.diags.len();
                 let mut names: Vec<String> = Vec.new();
@@ -2983,6 +3062,7 @@ impl Checker {
     // Register a struct's name so field and parameter types can refer to it.
     // Field types are resolved in a later pass, once every name is known.
     fn register_struct_name(&mut self, id: u32, span: token.Span) {
+        self.cur_mod = lookup_mod(self.st_mod, id);
         let decl = self.tree.structs[id as u64];
         if self.type_name_taken(decl.name) {
             self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
@@ -3006,6 +3086,7 @@ impl Checker {
     }
 
     fn resolve_struct_fields(&mut self, i: u64) {
+        self.cur_mod = lookup_mod(self.st_mod, self.structs[i].node);
         let decl = self.tree.structs[self.structs[i].node as u64];
         let mut bare: Vec<String> = Vec.new();
         let mut bi: u64 = 0;
@@ -3042,6 +3123,7 @@ impl Checker {
     }
 
     fn register_enum_name(&mut self, id: u32) {
+        self.cur_mod = lookup_mod(self.en_mod, id);
         let decl = self.tree.enums[id as u64];
         if self.type_name_taken(decl.name) {
             self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
@@ -3065,6 +3147,7 @@ impl Checker {
     }
 
     fn resolve_enum_variants(&mut self, i: u64) {
+        self.cur_mod = lookup_mod(self.en_mod, self.enums[i].node);
         let decl = self.tree.enums[self.enums[i].node as u64];
         let mut bare: Vec<String> = Vec.new();
         let mut bi: u64 = 0;
@@ -3627,6 +3710,7 @@ impl Checker {
         let g = self.gens[inst.gen];
         if g.failed { return; }
         let sig = self.functions[g.fidx];
+        self.cur_mod = lookup_mod(self.fn_mod, sig.node);
         let span = self.tree.fns[sig.node as u64].span;
         let first = self.diags.len();
         self.scope_names = g.names;
@@ -4011,6 +4095,7 @@ impl Checker {
     }
 
     fn run(&mut self) {
+        self.index_modules();
         let mut i: u64 = 0;
         while i < self.tree.items.len() {
             let item = self.tree.items[i];
@@ -4041,6 +4126,7 @@ impl Checker {
             self.rec_s = Vec.new();
             self.rec_e = Vec.new();
             if self.contains_ty(Ty.Struct(i as u32), Ty.Struct(i as u32)) {
+                self.cur_mod = lookup_mod(self.st_mod, self.structs[i].node);
                 let decl = self.tree.structs[self.structs[i].node as u64];
                 self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
             } else if self.leaf_count(Ty.Struct(i as u32), Vec.new()) > self.max_leaves() {
@@ -4054,6 +4140,7 @@ impl Checker {
             self.rec_s = Vec.new();
             self.rec_e = Vec.new();
             if self.contains_ty(Ty.Enum(i as u32), Ty.Enum(i as u32)) {
+                self.cur_mod = lookup_mod(self.en_mod, self.enums[i].node);
                 let decl = self.tree.enums[self.enums[i].node as u64];
                 self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
             } else if self.leaf_count(Ty.Enum(i as u32), Vec.new()) > self.max_leaves() {
@@ -4085,6 +4172,7 @@ impl Checker {
                     if entry == ast.none_id() {
                         entry = id;
                     } else {
+                        self.cur_mod = self.item_module(i);
                         self.diag(String.from("T0012"), String.from("duplicate depart entry point"), item.span);
                     }
                 },
@@ -4096,6 +4184,7 @@ impl Checker {
             i += 1;
         }
         if entry == ast.none_id() {
+            self.cur_mod = 0;
             self.diag(String.from("T0012"), String.from("missing depart entry point"), token.Span { start: 0, end: 0 });
         }
         i = 0;
@@ -4109,6 +4198,7 @@ impl Checker {
             self.check_method(i);
             i += 1;
         }
+        self.cur_mod = 0;
         if entry != ast.none_id() { self.body(entry, Ty.Unit); }
         // Instances are discovered while checking bodies (including other
         // instances' bodies), so this loop grows as it runs.
@@ -4123,7 +4213,7 @@ impl Checker {
 // The diagnostics plus, for every expression id, the `ty_code` of the type the
 // checker settled on (0 for unit, never or an unencoded `Vec`). The C emitter
 // reads these to pick integer widths.
-pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32> }
+pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32>, pub files: Vec<u64> }
 
 // Check a program whose carriages were flattened by `modules.resolve`.
 pub fn check_program(tree: ast.Ast) -> Vec<token.Diag> {
@@ -4196,6 +4286,13 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         marks: Vec.new(),
         owners: owners,
         file_marks: marks,
+        cur_mod: 0,
+        diag_mods: Vec.new(),
+        st_mod: Vec.new(),
+        en_mod: Vec.new(),
+        tr_mod: Vec.new(),
+        im_mod: Vec.new(),
+        fn_mod: Vec.new(),
         mark_spans: Vec.new(),
         captured: Vec.new(),
         clos_bad: Vec.new(),
@@ -4205,12 +4302,16 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         legacy_now: false,
     };
     checker.run();
-    Typed { diags: sort_diags(checker.diags), types: checker.types }
+    let sorted = sort_diags(checker.diags, checker.diag_mods);
+    Typed { diags: sorted.diags, types: checker.types, files: sorted.files }
 }
 
-// trainc reports diagnostics ordered by source position (stable).
-fn sort_diags(all: Vec<token.Diag>) -> Vec<token.Diag> {
+struct Sorted { diags: Vec<token.Diag>, files: Vec<u64> }
+
+// trainc reports diagnostics ordered by file, then source position (stable).
+fn sort_diags(all: Vec<token.Diag>, mods: Vec<u64>) -> Sorted {
     let mut out: Vec<token.Diag> = Vec.new();
+    let mut files: Vec<u64> = Vec.new();
     let mut i: u64 = 0;
     while i < all.len() {
         let d = all[i];
@@ -4224,14 +4325,18 @@ fn sort_diags(all: Vec<token.Diag>) -> Vec<token.Diag> {
         }
         if again { i += 1; continue; }
         out.push(d);
+        files.push(mods[i]);
         let mut j = out.len() - 1;
-        while j > 0 && out[j - 1].start > out[j].start {
+        while j > 0 && (files[j - 1] > files[j] || (files[j - 1] == files[j] && out[j - 1].start > out[j].start)) {
             let hi = out[j - 1];
             out[j - 1] = out[j];
             out[j] = hi;
+            let hf = files[j - 1];
+            files[j - 1] = files[j];
+            files[j] = hf;
             j -= 1;
         }
         i += 1;
     }
-    out
+    Sorted { diags: out, files: files }
 }

@@ -99,8 +99,8 @@ impl Class {
 }
 
 /// `trainself`, the compiler written in Train, built once per run from the
-/// LLVM IR seeds with clang and installed with its runtime and Railway beside
-/// it (the layout `scripts/trainself_bootstrap.py --install` produces).
+/// LLVM IR seeds with clang and installed with its runtime, Railway and core
+/// library beside it (the layout `scripts/trainself_bootstrap.py --install` produces).
 struct Tools {
     trainself: PathBuf,
     clang: PathBuf,
@@ -134,6 +134,7 @@ fn tools(work: &Path) -> Option<Tools> {
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
     copy_tree(&repo().join("railway"), &home.join("railway"));
+    copy_tree(&repo().join("core"), &home.join("core"));
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(&clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
@@ -167,6 +168,7 @@ fn run_driver(tools: &Tools, args: &[&std::ffi::OsStr]) -> Result<std::process::
     Command::new(&tools.trainself)
         .args(args)
         .env_remove("TRAIN_RAILWAY")
+        .env_remove("TRAIN_CORE")
         .env_remove("TRAIN_RT")
         .env("TRAIN_CLANG", &tools.clang)
         .output()

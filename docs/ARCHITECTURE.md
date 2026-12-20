@@ -43,8 +43,11 @@ The check pipeline loads the entry file and follows `board`, resolving
 `railway.*` to the Railway directory and other names to project files or
 packages; the type checker then receives the parsed core prelude as an explicit
 argument (`train_types::check_modules(modules, expr_count, prelude)`). The
-self-hosted compiler in `selfhost/` reads Railway from a directory given on its
-input or by `TRAIN_RAILWAY`; it still carries its own prelude (a known issue).
+self-hosted compiler's command line, `trainself`, does the same through
+`selfhost/src/libs.carriage`: the same discovery order and manifest checks
+(without the repository fallback), `--core`, `--railway` and `--no-railway`
+flags, and a prelude read from `core/prelude.carriage` (D-076). Only the
+frozen C drivers keep an embedded prelude.
 
 ## Modules
 
