@@ -46,6 +46,16 @@ and by the ignored `selfhost_llvm_fixed_point` test. Stage 0 (built by
 `trainc`) needs about 7.5 minutes to compile the driver; the LLVM-built
 compiler needs 3 seconds.
 
+## Linter in Train (D-074)
+
+`selfhost/src/lint.carriage` is a port of `crates/train-lint`; `trainlint`
+(`selfhost/src/trainlint.train`) is built by `trainself`. The `selfhost_lint`
+test compares its diagnostics (code, message, span, help, fix, order) with
+`train_lint` over the repository corpus and the Rust linter's own unit-test
+inputs. Counts are printed by `cargo test -p locomotive --test selfhost_lint
+-- --nocapture`; files that need trainc's lowering of tasks, `track` or closure
+statements are skipped and listed as unsupported.
+
 ## Self-hosting work
 
 ### Differential parity scoreboard

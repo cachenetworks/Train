@@ -205,6 +205,9 @@ by differential tests in `crates/locomotive/tests/`.
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [ ] Linter and language server in Train
+  - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
+- [x] The linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on the repository corpus except files using tasks, `track` or closure statements, which are reported unsupported (D-074)
+- [ ] Tooling parity (formatter, language server, `train repair`, lint of closure statements and tasks) before the Rust compiler can be retired
 
 ## Architecture: separate compiler, core, Railway and runtime
 

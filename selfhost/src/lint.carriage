@@ -1,0 +1,1100 @@
+carriage lint;
+
+// The Inspector (linter), ported from `crates/train-lint` to Train. It walks
+// the self-hosted parser's arena AST of one file and reports the same style
+// and correctness warnings as the Rust linter, with the same codes, messages,
+// spans, help texts and fixes, in the same order:
+//
+//   L0001 unused variable        L0002 `mut` that is never changed
+//   L0003 non-snake_case name    L0004 non-UpperCamelCase type or variant
+//   L0005 comparison with a boolean literal
+//
+// The Train parser keeps `?`, `track`, tasks and closure statements as nodes
+// of their own where trainc's parser lowers them to ordinary expressions
+// (D-074). Of those, only `?` has a lowering that cannot change a lint; for
+// the others, and for any name or text this port cannot reproduce byte for
+// byte, `Linted.why` says why and the caller reports the file as unsupported
+// instead of printing lints that might differ.
+//
+// Name spans are not stored in the arena, so they are recovered from the
+// token stream: the identifier after `let [mut]`, `fn`, `struct`, `enum`,
+// `trait` or `signal`.
+board token;
+board ast;
+board loader;
+
+pub struct Lint {
+    // 1..5 for L0001..L0005
+    pub code: u64,
+    pub msg: String,
+    pub start: u64,
+    pub end: u64,
+    pub help: String,
+    pub fixed: bool,
+    pub fix_start: u64,
+    pub fix_end: u64,
+    pub repl: String,
+}
+
+pub struct Linted {
+    pub lints: Vec<Lint>,
+    // Empty when the file was linted; otherwise why it was not.
+    pub why: String,
+}
+
+struct Var {
+    name: String,
+    name_start: u64,
+    name_end: u64,
+    let_start: u64,
+    mutable: bool,
+    linted: bool,
+    used: bool,
+    mutated: bool,
+}
+
+struct Found {
+    ok: bool,
+    start: u64,
+    end: u64,
+}
+
+struct Linter {
+    a: ast.Ast,
+    src: Vec<i64>,
+    toks: Vec<token.Token>,
+    out: Vec<Lint>,
+    vars: Vec<Var>,
+    // All variables of all open scopes, oldest first, and where each scope
+    // starts in that list.
+    svars: Vec<u64>,
+    marks: Vec<u64>,
+    why: String,
+    // Open string interpolations: their tokens are not in `toks`.
+    holes: u64,
+}
+
+// ---- byte helpers ----------------------------------------------------------
+
+fn is_lower(c: i64) -> bool {
+    c >= 97 && c <= 122
+}
+
+fn is_upper(c: i64) -> bool {
+    c >= 65 && c <= 90
+}
+
+fn is_digit(c: i64) -> bool {
+    c >= 48 && c <= 57
+}
+
+// `char::is_whitespace` on ASCII.
+fn is_space(c: i64) -> bool {
+    c == 32 || (c >= 9 && c <= 13)
+}
+
+fn is_snake(b: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < b.len() && b[i] == 95 { i += 1; }
+    while i < b.len() {
+        let c = b[i];
+        if !(is_lower(c) || is_digit(c) || c == 95) { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn is_camel(b: Vec<i64>) -> bool {
+    if b.len() == 0 { return false; }
+    if !is_upper(b[0]) { return false; }
+    let mut i: u64 = 0;
+    while i < b.len() {
+        if b[i] == 95 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn to_snake(b: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < b.len() {
+        let c = b[i];
+        if is_upper(c) {
+            if i > 0 && out.len() > 0 && out[out.len() - 1] != 95 { out.push(95); }
+            out.push(c + 32);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn has_prefix(a: Vec<i64>, p: Vec<i64>) -> bool {
+    if p.len() > a.len() { return false; }
+    let mut i: u64 = 0;
+    while i < p.len() {
+        if a[i] != p[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn has_suffix(a: Vec<i64>, p: Vec<i64>) -> bool {
+    if p.len() > a.len() { return false; }
+    let base = a.len() - p.len();
+    let mut i: u64 = 0;
+    while i < p.len() {
+        if a[base + i] != p[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn k_true() -> Vec<i64> { Vec.from([116, 114, 117, 101]) }
+
+fn k_false() -> Vec<i64> { Vec.from([102, 97, 108, 115, 101]) }
+
+// `bytes` as printable text with `\n`, `\r`, `\t` and `\\` escaped, so a
+// diagnostic stays on one line. Sets `*ok` false (via the returned flag in
+// `Esc`) for bytes that cannot be shown.
+struct Esc {
+    text: String,
+    ok: bool,
+}
+
+fn escaped(bytes: Vec<i64>) -> Esc {
+    let mut s = String.new();
+    let mut ok = true;
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == 10 { s.push('\\'); s.push('n'); }
+        else if c == 13 { s.push('\\'); s.push('r'); }
+        else if c == 9 { s.push('\\'); s.push('t'); }
+        else if c == 92 { s.push('\\'); s.push('\\'); }
+        else if c >= 32 && c < 127 { s.push(c as u8 as char); }
+        else { ok = false; }
+        i += 1;
+    }
+    Esc { text: s, ok: ok }
+}
+
+fn text_of(b: Vec<i64>) -> String {
+    loader.text(b)
+}
+
+// ---- the linter -------------------------------------------------------------
+
+impl Linter {
+    fn unsupported(&mut self, why: String) {
+        if self.why.len() == 0 { self.why = why; }
+    }
+
+    fn bytes(&self, start: u64, end: u64) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec.new();
+        if start > end || end > self.src.len() { return out; }
+        let mut i = start;
+        while i < end {
+            out.push(self.src[i]);
+            i += 1;
+        }
+        out
+    }
+
+    fn warn(&mut self, code: u64, msg: String, start: u64, end: u64, help: String) {
+        self.out.push(Lint {
+            code: code,
+            msg: msg,
+            start: start,
+            end: end,
+            help: help,
+            fixed: false,
+            fix_start: 0,
+            fix_end: 0,
+            repl: String.new(),
+        });
+    }
+
+    fn warn_fix(&mut self, code: u64, msg: String, start: u64, end: u64, help: String, fs: u64, fe: u64, repl: String) {
+        self.out.push(Lint {
+            code: code,
+            msg: msg,
+            start: start,
+            end: end,
+            help: help,
+            fixed: true,
+            fix_start: fs,
+            fix_end: fe,
+            repl: repl,
+        });
+    }
+
+    // ---- name spans from the token stream ----
+
+    // Index of the first token starting at or after `start`.
+    fn tok_ix(&self, start: u64) -> u64 {
+        let mut lo: u64 = 0;
+        let mut hi: u64 = self.toks.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.toks[mid].span.start < start { lo = mid + 1; } else { hi = mid; }
+        }
+        lo
+    }
+
+    // which: 0 `fn`, 1 `struct`, 2 `enum`, 3 `trait`, 4 `let [mut]`,
+    // 5 the first identifier, 6 skip one token (the `signal` word).
+    fn name_after(&self, from: u64, which: u32) -> Found {
+        let none = Found { ok: false, start: 0, end: 0 };
+        let mut i = self.tok_ix(from);
+        let limit = i + 12;
+        if which == 6 { i += 1; }
+        if which <= 3 || which == 4 {
+            // Find the keyword.
+            let mut seen = false;
+            while i < self.toks.len() && i < limit && !seen {
+                match self.toks[i].kind {
+                    token.TokKind.Keyword(k) => {
+                        match k {
+                            token.Kw.Fn => { seen = which == 0; }
+                            token.Kw.Struct => { seen = which == 1; }
+                            token.Kw.Enum => { seen = which == 2; }
+                            token.Kw.Trait => { seen = which == 3; }
+                            token.Kw.Let => { seen = which == 4; }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            if !seen { return none; }
+            if which == 4 && i < self.toks.len() {
+                match self.toks[i].kind {
+                    token.TokKind.Keyword(k) => {
+                        match k {
+                            token.Kw.Mut => { i += 1; }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if i >= self.toks.len() { return none; }
+        match self.toks[i].kind {
+            token.TokKind.Ident(n) => {
+                return Found { ok: true, start: self.toks[i].span.start, end: self.toks[i].span.end };
+            }
+            _ => {}
+        }
+        none
+    }
+
+    // The identifier named `name` found as described, or a note that this
+    // file cannot be linted faithfully.
+    fn locate(&mut self, from: u64, which: u32, name: String) -> Found {
+        let f = self.name_after(from, which);
+        if !f.ok {
+            self.unsupported(String.from("cannot locate a name in the token stream"));
+            return f;
+        }
+        let got = text_of(self.bytes(f.start, f.end));
+        if got != name {
+            self.unsupported(String.from("a declaration's name does not match its tokens"));
+        }
+        f
+    }
+
+    // ---- exact expression extents ----
+    //
+    // The arena keeps one token's position per expression (the operator of a
+    // binary, the `.` of a field), not the extent trainc's parser records, so
+    // extents are rebuilt from the token stream. As in trainc, a parenthesized
+    // expression's extent includes its parentheses.
+
+    // Token index of the closer matching the opener at `i`.
+    fn close_of(&self, i: u64) -> u64 {
+        let mut depth: i64 = 0;
+        let mut k = i;
+        while k < self.toks.len() {
+            match self.toks[k].kind {
+                token.TokKind.LParen => { depth += 1; }
+                token.TokKind.LBrace => { depth += 1; }
+                token.TokKind.LBracket => { depth += 1; }
+                token.TokKind.RParen => { depth -= 1; }
+                token.TokKind.RBrace => { depth -= 1; }
+                token.TokKind.RBracket => { depth -= 1; }
+                _ => {}
+            }
+            if depth <= 0 { return k; }
+            k += 1;
+        }
+        self.toks.len()
+    }
+
+    // Whether token `i` can end an operand, so a `(` after it opens arguments.
+    fn ends_operand(&self, i: u64) -> bool {
+        match self.toks[i].kind {
+            token.TokKind.Ident(n) => true,
+            token.TokKind.RParen => true,
+            token.TokKind.RBracket => true,
+            _ => false,
+        }
+    }
+
+    fn is_open_paren(&self, i: u64) -> bool {
+        if i >= self.toks.len() { return false; }
+        match self.toks[i].kind {
+            token.TokKind.LParen => true,
+            _ => false,
+        }
+    }
+
+    fn is_close_paren(&self, i: u64) -> bool {
+        if i >= self.toks.len() { return false; }
+        match self.toks[i].kind {
+            token.TokKind.RParen => true,
+            _ => false,
+        }
+    }
+
+    fn is_tok_open_brace(&self, i: u64) -> bool {
+        if i >= self.toks.len() { return false; }
+        match self.toks[i].kind {
+            token.TokKind.LBrace => true,
+            _ => false,
+        }
+    }
+
+    // End offset of the block whose `{` starts at `at`.
+    fn block_end(&self, at: u64) -> u64 {
+        let mut i = self.tok_ix(at);
+        let limit = i + 8;
+        while i < self.toks.len() && i < limit && !self.is_tok_open_brace(i) { i += 1; }
+        let c = self.close_of(i);
+        if c >= self.toks.len() { return at; }
+        self.toks[c].span.end
+    }
+
+    // End offset of the type starting at token `i`.
+    fn type_end(&self, first: u64) -> u64 {
+        let mut i = first;
+        if i >= self.toks.len() { return 0; }
+        match self.toks[i].kind {
+            token.TokKind.LBracket => {
+                let c = self.close_of(i);
+                if c >= self.toks.len() { return 0; }
+                return self.toks[c].span.end;
+            }
+            _ => {}
+        }
+        let mut end = self.toks[i].span.end;
+        i += 1;
+        // module.Name
+        while i + 1 < self.toks.len() {
+            let dot = match self.toks[i].kind {
+                token.TokKind.Dot => true,
+                _ => false,
+            };
+            if !dot { break; }
+            end = self.toks[i + 1].span.end;
+            i += 2;
+        }
+        let lt = i < self.toks.len() && match self.toks[i].kind {
+            token.TokKind.Lt => true,
+            _ => false,
+        };
+        if lt {
+            let mut depth: i64 = 0;
+            while i < self.toks.len() {
+                match self.toks[i].kind {
+                    token.TokKind.Lt => { depth += 1; }
+                    token.TokKind.Gt => { depth -= 1; }
+                    _ => {}
+                }
+                end = self.toks[i].span.end;
+                i += 1;
+                if depth <= 0 { break; }
+            }
+        }
+        end
+    }
+
+    fn start_of(&mut self, id: u32) -> u64 {
+        let e = self.a.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Binary(op, a, b) => { return self.ext(a).start; }
+            ast.EKind.Assign(a, b) => { return self.ext(a).start; }
+            ast.EKind.AssignOp(op, a, b) => { return self.ext(a).start; }
+            ast.EKind.MethodCall(r, n, args) => { return self.ext(r).start; }
+            ast.EKind.Field(b, n) => { return self.ext(b).start; }
+            ast.EKind.Index(b, i) => { return self.ext(b).start; }
+            ast.EKind.Cast(x, t) => { return self.ext(x).start; }
+            ast.EKind.Try(x) => { return self.ext(x).start; }
+            _ => {}
+        }
+        e.span.start
+    }
+
+    fn end_of(&mut self, id: u32) -> u64 {
+        let e = self.a.exprs[id as u64];
+        let at = self.tok_ix(e.span.start);
+        match e.kind {
+            ast.EKind.Binary(op, a, b) => { return self.ext(b).end; }
+            ast.EKind.Assign(a, b) => { return self.ext(b).end; }
+            ast.EKind.AssignOp(op, a, b) => { return self.ext(b).end; }
+            ast.EKind.Unary(op, x) => { return self.ext(x).end; }
+            ast.EKind.Closure(ps, body) => { return self.ext(body).end; }
+            ast.EKind.Return(x) => {
+                if x != ast.none_id() { return self.ext(x).end; }
+            }
+            ast.EKind.Call(n, args) => {
+                if self.is_open_paren(at + 1) {
+                    let c = self.close_of(at + 1);
+                    if c < self.toks.len() { return self.toks[c].span.end; }
+                }
+                self.unsupported(String.from("cannot find the end of a call"));
+                return e.span.start;
+            }
+            ast.EKind.MethodCall(r, n, args) => {
+                // `.` name `(` args `)`
+                if self.is_open_paren(at + 2) {
+                    let c = self.close_of(at + 2);
+                    if c < self.toks.len() { return self.toks[c].span.end; }
+                }
+                self.unsupported(String.from("cannot find the end of a method call"));
+                return e.span.start;
+            }
+            ast.EKind.Field(b, n) => {
+                if at + 1 < self.toks.len() { return self.toks[at + 1].span.end; }
+            }
+            ast.EKind.Index(b, i) => {
+                let c = self.close_of(at);
+                if c < self.toks.len() { return self.toks[c].span.end; }
+            }
+            ast.EKind.Cast(x, t) => { return self.type_end(at + 1); }
+            ast.EKind.ArrayLit(xs) => {
+                let c = self.close_of(at);
+                if c < self.toks.len() { return self.toks[c].span.end; }
+            }
+            ast.EKind.ArrayRepeat(v, n) => {
+                let c = self.close_of(at);
+                if c < self.toks.len() { return self.toks[c].span.end; }
+            }
+            ast.EKind.StructLit(m, n, inits) => { return self.block_end(e.span.start); }
+            ast.EKind.If(c, then, other) => {
+                if other != ast.none_id() { return self.ext(other).end; }
+                return self.block_end(self.a.blocks[then as u64].span.start);
+            }
+            ast.EKind.While(c, body) => { return self.block_end(self.a.blocks[body as u64].span.start); }
+            ast.EKind.Loop(body) => { return self.block_end(self.a.blocks[body as u64].span.start); }
+            ast.EKind.Block(body) => { return self.block_end(self.a.blocks[body as u64].span.start); }
+            ast.EKind.For(fi) => {
+                let body = self.a.fors[fi as u64].body;
+                return self.block_end(self.a.blocks[body as u64].span.start);
+            }
+            ast.EKind.Match(scrut, arms) => {
+                let from = self.ext(scrut).end;
+                return self.block_end(from);
+            }
+            ast.EKind.Track(b) => { self.unsupported(String.from("`track`")); return e.span.start; }
+            ast.EKind.Task(o, t, args) => { self.unsupported(String.from("tasks")); return e.span.start; }
+            // `?` is a token of its own at the node's position.
+            _ => {}
+        }
+        if at < self.toks.len() { return self.toks[at].span.end; }
+        e.span.start
+    }
+
+    // The span of an expression including parentheses around it.
+    fn ext(&mut self, id: u32) -> token.Span {
+        let mut s = self.start_of(id);
+        let mut e = self.end_of(id);
+        loop {
+            let i = self.tok_ix(s);
+            let j = self.tok_ix(e);
+            if i == 0 || j >= self.toks.len() || j == 0 { break; }
+            if !self.is_open_paren(i - 1) || !self.is_close_paren(j) { break; }
+            if self.close_of(i - 1) != j { break; }
+            // `f(x)`, `a.m(x)` and `v[0](x)` are calls, not grouping.
+            if i >= 2 && self.ends_operand(i - 2) { break; }
+            s = self.toks[i - 1].span.start;
+            e = self.toks[j].span.end;
+        }
+        token.Span { start: s, end: e }
+    }
+
+    // ---- items ----
+
+    fn item(&mut self, id: u64) {
+        let it = self.a.items[id];
+        match it.kind {
+            ast.IKind.FnItem(f) => { self.function(f as u64); }
+            ast.IKind.ImplItem(i) => {
+                let ms = self.a.impls[i as u64].methods;
+                let mut k: u64 = 0;
+                while k < ms.len() {
+                    self.function(ms[k] as u64);
+                    k += 1;
+                }
+            }
+            ast.IKind.TraitItem(t) => {
+                let tr = self.a.traits[t as u64];
+                let f = self.locate(tr.span.start, 3, tr.name);
+                self.type_name(String.from("trait"), f);
+                let mut k: u64 = 0;
+                while k < tr.methods.len() {
+                    if tr.defaults[k] { self.function(tr.methods[k] as u64); }
+                    k += 1;
+                }
+            }
+            ast.IKind.StructItem(s) => {
+                let sd = self.a.structs[s as u64];
+                let f = self.locate(sd.span.start, 1, sd.name);
+                self.type_name(String.from("struct"), f);
+            }
+            ast.IKind.EnumItem(e) => {
+                let ed = self.a.enums[e as u64];
+                let f = self.locate(ed.span.start, 2, ed.name);
+                self.type_name(String.from("enum"), f);
+                let mut k: u64 = 0;
+                while k < ed.variants.len() {
+                    let v = self.a.variants[ed.variants[k] as u64];
+                    let vf = self.locate(v.span.start, 5, v.name);
+                    if vf.ok {
+                        let nb = self.bytes(vf.start, vf.end);
+                        if !is_camel(nb) {
+                            let msg = "variant `{v.name}` should be UpperCamelCase";
+                            self.warn(
+                                4,
+                                String.from(msg),
+                                v.span.start,
+                                v.span.end,
+                                String.from("rename the variant, for example `Ready` or `TimedOut`"),
+                            );
+                        }
+                    }
+                    k += 1;
+                }
+            }
+            ast.IKind.DepartItem(b) => { self.scoped_block(b, Vec.new()); }
+            ast.IKind.Signal(name, ty) => {
+                let f = self.locate(it.span.start, 6, name);
+                self.check_fn_name(name, f);
+            }
+            ast.IKind.BoardItem(n) => {}
+            ast.IKind.CarriageItem(n) => {}
+        }
+    }
+
+    fn type_name(&mut self, what: String, f: Found) {
+        if !f.ok { return; }
+        let nb = self.bytes(f.start, f.end);
+        if !is_camel(nb) {
+            let name = text_of(self.bytes(f.start, f.end));
+            let msg = "{what} `{name}` should be UpperCamelCase";
+            self.warn(
+                4,
+                String.from(msg),
+                f.start,
+                f.end,
+                String.from("type names start with a capital letter and contain no underscores"),
+            );
+        }
+    }
+
+    fn check_fn_name(&mut self, name: String, f: Found) {
+        if !f.ok { return; }
+        let nb = self.bytes(f.start, f.end);
+        if !is_snake(nb) {
+            let snake = text_of(to_snake(self.bytes(f.start, f.end)));
+            let msg = "function `{name}` should be snake_case";
+            let help = "rename it to `{snake}`";
+            self.warn(3, String.from(msg), f.start, f.end, String.from(help));
+        }
+    }
+
+    fn function(&mut self, id: u64) {
+        let f = self.a.fns[id];
+        let nm = self.locate(f.span.start, 0, f.name);
+        self.check_fn_name(f.name, nm);
+        let mut names: Vec<String> = Vec.new();
+        let mut k: u64 = 0;
+        while k < f.params.len() {
+            names.push(self.a.params[f.params[k] as u64].name);
+            k += 1;
+        }
+        // A foreign declaration has no body.
+        if f.body != ast.none_id() { self.scoped_block(f.body, names); }
+    }
+
+    // ---- scopes ----
+
+    fn scoped_block(&mut self, b: u32, bound: Vec<String>) {
+        let at_mark = self.svars.len();
+        self.marks.push(at_mark);
+        let mut k: u64 = 0;
+        while k < bound.len() {
+            self.bind_quiet(bound[k]);
+            k += 1;
+        }
+        self.block_inner(b);
+        self.pop_scope();
+    }
+
+    fn bind_quiet(&mut self, name: String) {
+        self.vars.push(Var {
+            name: name,
+            name_start: 0,
+            name_end: 0,
+            let_start: 0,
+            mutable: true,
+            linted: false,
+            used: true,
+            mutated: true,
+        });
+        let newest = self.vars.len() - 1;
+        self.svars.push(newest);
+    }
+
+    fn lookup(&self, name: String) -> i64 {
+        let mut k = self.svars.len();
+        while k > 0 {
+            k -= 1;
+            let id = self.svars[k];
+            if self.vars[id].name == name { return id as i64; }
+        }
+        return -1;
+    }
+
+    fn use_var(&mut self, name: String) {
+        let at = self.lookup(name);
+        if at >= 0 { self.vars[at as u64].used = true; }
+    }
+
+    fn pop_scope(&mut self) {
+        let mark = self.marks.pop();
+        let top = self.svars.len();
+        let mut k = mark;
+        while k < top {
+            let id = self.svars[k];
+            k += 1;
+            let v = self.vars[id];
+            if !v.linted { continue; }
+            let nb = self.bytes(v.name_start, v.name_end);
+            let name = text_of(self.bytes(v.name_start, v.name_end));
+            if !v.used && !(nb.len() > 0 && nb[0] == 95) {
+                let msg = "variable `{name}` is never used";
+                let help = "remove it, or rename it to `_{name}` to keep it on purpose";
+                let repl = "_{name}";
+                self.warn_fix(1, String.from(msg), v.name_start, v.name_end, String.from(help), v.name_start, v.name_end, String.from(repl));
+            }
+            if v.mutable && !v.mutated {
+                self.unused_mut(v, name);
+            }
+            if !is_snake(self.bytes(v.name_start, v.name_end)) {
+                let snake = text_of(to_snake(self.bytes(v.name_start, v.name_end)));
+                let msg = "variable `{name}` should be snake_case";
+                let help = "rename it to `{snake}`";
+                self.warn(3, String.from(msg), v.name_start, v.name_end, String.from(help));
+            }
+        }
+        while self.svars.len() > mark {
+            self.svars.pop();
+        }
+    }
+
+    // L0002, with the fix that deletes `mut` and the whitespace after it.
+    fn unused_mut(&mut self, v: Var, name: String) {
+        let head = self.bytes(v.let_start, v.name_start);
+        // `head.find("mut")`
+        let mut at: i64 = -1;
+        let mut i: u64 = 0;
+        while i + 3 <= head.len() && at < 0 {
+            if head[i] == 109 && head[i + 1] == 117 && head[i + 2] == 116 { at = i as i64; }
+            i += 1;
+        }
+        let msg = "variable `{name}` is declared `mut` but never changed";
+        let help = String.from("remove `mut`");
+        if at >= 0 {
+            let start = v.let_start + at as u64;
+            let mut gap: u64 = 0;
+            let mut j = start + 3;
+            while j < v.name_start && is_space(self.src[j]) {
+                gap += 1;
+                j += 1;
+            }
+            let before_ok = start > 0 && is_space(self.src[start - 1]);
+            if gap > 0 && before_ok {
+                self.warn_fix(2, String.from(msg), v.name_start, v.name_end, help, start, start + 3 + gap, String.new());
+                return;
+            }
+        }
+        self.warn(2, String.from(msg), v.name_start, v.name_end, help);
+    }
+
+    // ---- blocks and statements ----
+
+    fn block_inner(&mut self, b: u32) {
+        let blk = self.a.blocks[b as u64];
+        let mut k: u64 = 0;
+        while k < blk.stmts.len() {
+            let st = self.a.stmts[blk.stmts[k] as u64];
+            k += 1;
+            match st.kind {
+                ast.SKind.Let(li) => { self.let_stmt(li as u64); }
+                ast.SKind.ExprStmt(e) => { self.expr(e); }
+            }
+        }
+        if blk.has_tail { self.expr(blk.tail); }
+    }
+
+    fn let_stmt(&mut self, li: u64) {
+        let l = self.a.lets[li];
+        // trainc lowers `let f = |x| ...;` to inlined code; not ported.
+        if !l.mutable && !l.has_ty {
+            let init = self.a.exprs[l.init as u64];
+            match init.kind {
+                ast.EKind.Closure(ps, body) => {
+                    self.unsupported(String.from("a closure bound with `let` (trainc inlines it)"));
+                }
+                _ => {}
+            }
+        }
+        self.expr(l.init);
+        let exclusive = match l.binding {
+            ast.Binding.Exclusive => true,
+            _ => false,
+        };
+        if exclusive {
+            let r = self.root_of(l.init);
+            if r.len() > 0 {
+                let at = self.lookup(r);
+                if at >= 0 { self.vars[at as u64].mutated = true; }
+            }
+        }
+        let f = self.locate(l.span.start, 4, l.name);
+        self.vars.push(Var {
+            name: l.name,
+            name_start: f.start,
+            name_end: f.end,
+            let_start: l.span.start,
+            mutable: l.mutable,
+            linted: f.ok,
+            used: false,
+            mutated: false,
+        });
+        let newest = self.vars.len() - 1;
+        self.svars.push(newest);
+    }
+
+    // The local an assignment or method call ultimately writes through;
+    // empty when there is none.
+    fn root_of(&self, id: u32) -> String {
+        let e = self.a.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => n,
+            ast.EKind.Field(base, n) => self.root_of(base),
+            ast.EKind.Index(base, i) => self.root_of(base),
+            _ => String.new(),
+        }
+    }
+
+    fn mark_written(&mut self, target: u32) {
+        let r = self.root_of(target);
+        if r.len() > 0 {
+            let at = self.lookup(r);
+            if at >= 0 {
+                self.vars[at as u64].mutated = true;
+                self.vars[at as u64].used = true;
+            }
+        }
+    }
+
+    fn pattern(&mut self, id: u32) {
+        let p = self.a.pats[id as u64];
+        match p.kind {
+            ast.PatKind.Ident(n) => { self.bind_quiet(n); }
+            ast.PatKind.Variant(path, has_args, args) => {
+                if has_args {
+                    let mut k: u64 = 0;
+                    while k < args.len() {
+                        self.pattern(args[k]);
+                        k += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn exprs(&mut self, ids: Vec<u32>) {
+        let mut k: u64 = 0;
+        while k < ids.len() {
+            self.expr(ids[k]);
+            k += 1;
+        }
+    }
+
+    fn expr(&mut self, id: u32) {
+        if id == ast.none_id() { return; }
+        let e = self.a.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Int(v) => {}
+            ast.EKind.Float(s) => {}
+            ast.EKind.Char(c) => {}
+            ast.EKind.Bool(b) => {}
+            ast.EKind.Break => {}
+            ast.EKind.Continue => {}
+            ast.EKind.Bad => {}
+            ast.EKind.Str(parts) => {
+                let mut k: u64 = 0;
+                while k < parts.len() {
+                    match parts[k] {
+                        ast.StrPart.Hole(h) => {
+                            self.holes += 1;
+                            self.expr(h);
+                            self.holes -= 1;
+                        }
+                        ast.StrPart.Lit(t, u) => {}
+                    }
+                    k += 1;
+                }
+            }
+            ast.EKind.Ident(n) => { self.use_var(n); }
+            ast.EKind.Unary(op, x) => { self.expr(x); }
+            // `x?` is lowered by trainc to a `match` over `x` whose arms bind
+            // synthetic names, which no lint looks at.
+            ast.EKind.Try(x) => { self.expr(x); }
+            ast.EKind.Cast(x, t) => { self.expr(x); }
+            ast.EKind.Field(base, n) => { self.expr(base); }
+            ast.EKind.Binary(op, a, b) => {
+                self.bool_compare(id, op, a, b);
+                self.expr(a);
+                self.expr(b);
+            }
+            ast.EKind.Assign(target, value) => {
+                self.expr(value);
+                self.mark_written(target);
+                self.expr(target);
+            }
+            ast.EKind.AssignOp(op, target, value) => {
+                self.expr(value);
+                self.mark_written(target);
+                self.expr(target);
+            }
+            ast.EKind.Call(callee, args) => {
+                // Calling a local function value reads it.
+                self.use_var(callee);
+                self.exprs(args);
+            }
+            ast.EKind.ArrayLit(args) => { self.exprs(args); }
+            ast.EKind.MethodCall(recv, m, args) => {
+                // Methods may take `mut self`; treat every call as a write.
+                self.mark_written(recv);
+                self.expr(recv);
+                self.exprs(args);
+            }
+            ast.EKind.StructLit(module, name, inits) => {
+                let mut k: u64 = 0;
+                while k < inits.len() {
+                    let fv = self.a.field_inits[inits[k] as u64].value;
+                    self.expr(fv);
+                    k += 1;
+                }
+            }
+            ast.EKind.Match(scrut, arms) => {
+                self.expr(scrut);
+                let mut k: u64 = 0;
+                while k < arms.len() {
+                    let arm = self.a.arms[arms[k] as u64];
+                    let at_mark = self.svars.len();
+        self.marks.push(at_mark);
+                    self.pattern(arm.pat);
+                    self.expr(arm.body);
+                    self.pop_scope();
+                    k += 1;
+                }
+            }
+            ast.EKind.If(cond, then, other) => {
+                self.expr(cond);
+                self.scoped_block(then, Vec.new());
+                if other != ast.none_id() { self.expr(other); }
+            }
+            ast.EKind.While(cond, body) => {
+                self.expr(cond);
+                self.scoped_block(body, Vec.new());
+            }
+            ast.EKind.Loop(body) => { self.scoped_block(body, Vec.new()); }
+            ast.EKind.Block(body) => { self.scoped_block(body, Vec.new()); }
+            ast.EKind.For(fi) => {
+                let f = self.a.fors[fi as u64];
+                if f.is_range {
+                    self.expr(f.start);
+                    self.expr(f.end);
+                } else {
+                    self.for_source(f.iterable);
+                }
+                let mut bound: Vec<String> = Vec.new();
+                if f.name.len() > 0 { bound.push(f.name); }
+                self.scoped_block(f.body, bound);
+            }
+            ast.EKind.ArrayRepeat(value, count) => { self.expr(value); }
+            ast.EKind.Closure(params, body) => {
+                let at_mark = self.svars.len();
+        self.marks.push(at_mark);
+                let mut k: u64 = 0;
+                while k < params.len() {
+                    let pn = self.a.closure_params[params[k] as u64].name;
+                    self.bind_quiet(pn);
+                    k += 1;
+                }
+                self.expr(body);
+                self.pop_scope();
+            }
+            ast.EKind.Index(base, index) => {
+                self.expr(base);
+                self.expr(index);
+            }
+            ast.EKind.Return(x) => { self.expr(x); }
+            ast.EKind.Track(b) => { self.unsupported(String.from("`track` (trainc lowers it to task calls)")); }
+            ast.EKind.Task(op, target, args) => { self.unsupported(String.from("tasks and signals (trainc lowers them to internal calls)")); }
+        }
+    }
+
+    // `for x in iter(it)` is lowered by trainc to a loop over `it`; the call
+    // to `iter` itself is not a use of a local of that name.
+    fn for_source(&mut self, id: u32) {
+        let e = self.a.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Call(callee, args) => {
+                if callee == String.from("iter") && args.len() == 1 {
+                    self.expr(args[0]);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.expr(id);
+    }
+
+    // `x == true` -> `x`, `x == false` -> `!x` (and the `!=` forms).
+    fn bool_compare(&mut self, whole_id: u32, op: ast.BinOp, a: u32, b: u32) {
+        let is_eq = match op {
+            ast.BinOp.Eq => true,
+            _ => false,
+        };
+        let is_ne = match op {
+            ast.BinOp.Ne => true,
+            _ => false,
+        };
+        if !is_eq && !is_ne { return; }
+        let ea = self.a.exprs[a as u64];
+        let eb = self.a.exprs[b as u64];
+        let mut other = a;
+        let mut lit = false;
+        let mut found = false;
+        match eb.kind {
+            ast.EKind.Bool(v) => { lit = v; found = true; }
+            _ => {}
+        }
+        if !found {
+            match ea.kind {
+                ast.EKind.Bool(v) => { other = b; lit = v; found = true; }
+                _ => {}
+            }
+        }
+        if !found { return; }
+        if self.holes > 0 {
+            self.unsupported(String.from("a comparison inside a string interpolation"));
+            return;
+        }
+        let whole = self.ext(whole_id);
+        let oe = self.a.exprs[other as u64];
+        let osp = self.ext(other);
+        let keep = is_eq == lit;
+        let simple = match oe.kind {
+            ast.EKind.Ident(n) => true,
+            ast.EKind.Call(n, args) => true,
+            ast.EKind.MethodCall(r, n, args) => true,
+            ast.EKind.Field(base, n) => true,
+            _ => false,
+        };
+        let text = self.bytes(osp.start, osp.end);
+        let full = self.bytes(whole.start, whole.end);
+        let mut word = k_false();
+        if lit { word = k_true(); }
+        let exact = (has_prefix(full, text) && has_suffix(full, word)) || (has_suffix(full, text) && has_prefix(full, word));
+        let shown = escaped(text);
+        if !shown.ok {
+            self.unsupported(String.from("a compared expression holds non-ASCII text"));
+            return;
+        }
+        let t = shown.text;
+        let mut lit_text = String.from("false");
+        if lit { lit_text = String.from("true"); }
+        let msg = "comparison with `{lit_text}` is redundant";
+        let mut suggestion = String.from("`!{t}`");
+        let mut replacement = String.from("!{t}");
+        if keep {
+            suggestion = String.from("`{t}`");
+            replacement = t;
+        }
+        let help = "write {suggestion}";
+        if simple && text.len() > 0 && exact {
+            self.warn_fix(5, String.from(msg), whole.start, whole.end, String.from(help), whole.start, whole.end, replacement);
+        } else {
+            self.warn(5, String.from(msg), whole.start, whole.end, String.from(help));
+        }
+    }
+}
+
+// Stable sort by (start, code), like `sort_by_key` in the Rust linter.
+fn sorted(v: Vec<Lint>) -> Vec<Lint> {
+    let mut out: Vec<Lint> = Vec.new();
+    let mut i: u64 = 0;
+    while i < v.len() {
+        let x = v[i];
+        out.push(x);
+        // Bubble the new element left past strictly greater ones.
+        let mut j = out.len() - 1;
+        while j > 0 {
+            let p = out[j - 1];
+            if p.start > x.start || (p.start == x.start && p.code > x.code) {
+                out[j] = p;
+                out[j - 1] = x;
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+// Lint one parsed file. `src` is its source bytes and `toks` its tokens (for
+// name spans).
+pub fn lint(tree: ast.Ast, src: Vec<i64>, toks: Vec<token.Token>) -> Linted {
+    let n = tree.items.len();
+    let mut l = Linter {
+        a: tree,
+        src: src,
+        toks: toks,
+        out: Vec.new(),
+        vars: Vec.new(),
+        svars: Vec.new(),
+        marks: Vec.new(),
+        why: String.new(),
+        holes: 0,
+    };
+    let mut i: u64 = 0;
+    while i < n {
+        l.item(i);
+        i += 1;
+    }
+    Linted { lints: sorted(l.out), why: l.why }
+}

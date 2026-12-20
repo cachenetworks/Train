@@ -19,6 +19,11 @@ boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
 [rt/README.md](rt/README.md) for what the runtime is made of.
 
+`--install` also builds `trainlint` (`src/trainlint.train`), the linter written
+in Train (`src/lint.carriage`): `trainlint [--strict] [--quiet] [--list FILE]
+FILE...` prints the same warnings as `train lint`, checked by
+`selfhost_lint` against the Rust linter.
+
 The stdin drivers remain for tests: build one with `trainc`, linking the
 objects clang makes from `rt/io.ll` and the platform file.
 
