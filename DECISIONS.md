@@ -812,6 +812,36 @@ its own source (every lexer `peek` copied the source buffer). By-value
 considered: reference counting every handle; rejected for now because the
 lent receiver removes the dominant cost with no runtime change.
 
+## D-067: The LLVM path has no C: Train runtime, IR shims, IR seeds, `trainself`
+
+*Proposed.* The project owner asked for the compiler to be entirely in Train
+and to reach machine code through LLVM, with no C. The LLVM backend now links
+`selfhost/rt` instead of the C headers, and `rt_export.c` is removed:
+
+- `rt.carriage` (Train) is compiled by a library mode of the backend
+  (`llvm.generate_lib`): functions are named `rt_<name>`, there is no `main`,
+  and runtime entry points are defined, not declared.
+- `arith.ll` holds checked arithmetic (overflow intrinsics). It stays a call
+  per operation for now, so panic messages are identical; inlining is open.
+- `io.ll` (standard input, source files, `TRAIN_RAILWAY`) and `cli.ll`
+  (arguments, own path, environment, output file, running a command) replace
+  the C shims under the same `loco_*` names. Platform differences live in
+  `platform_windows.ll` and `platform_unix.ll`. These are IR, not Train,
+  because Train cannot pass a C string or hold a `FILE` pointer.
+- Leak statistics are requested with the `TRAIN_STATS` environment variable
+  and printed by an `atexit` handler (`exit.ll`), since nothing is compiled
+  with flags any more.
+- `trainself.train` is the command line. It writes IR by redirecting standard
+  output to the file, then runs clang on the IR and the runtime files.
+- Bootstrap: `selfhost/seed/trainself.ll` and `rt.ll` are the compiler's own
+  IR output. clang links them, and the result must reproduce both seeds.
+  The seeds are large (about 8 MB of text) and change whenever `selfhost/src`
+  or `selfhost/rt` changes; that is the cost of a bootstrap that needs neither
+  Rust nor a C compiler. The C emitter and its seed are kept until the LLVM
+  path is validated on Linux.
+
+LLVM itself and the C library remain dependencies, as they are for Rust.
+
 ## D-066: The self-hosted runtime is written in Train over LLVM IR primitives
 
 *Proposed.* The project owner wants no C in the Train-written compiler's

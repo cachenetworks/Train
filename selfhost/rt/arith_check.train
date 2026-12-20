@@ -2,23 +2,23 @@
 // Every line prints `true`. With an argument-free build this file checks the
 // results that fit; the overflow panics are checked case by case in
 // crates/locomotive/tests/selfhost_rt.rs.
-unsafe extern "C" fn wadd(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wsub(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wmul(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wquotient(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wremainder(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wless(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wless_eq(a: i64, b: i64, w: i64) -> i64;
-unsafe extern "C" fn wconvert(v: i64, from: i64, to: i64) -> i64;
+unsafe extern "C" fn rt_wadd(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wsub(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wmul(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wquotient(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wremainder(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wless(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wless_eq(a: i64, b: i64, w: i64) -> i64;
+unsafe extern "C" fn rt_wconvert(v: i64, from: i64, to: i64) -> i64;
 
-fn add(a: i64, b: i64, w: i64) -> i64 { unsafe("checked add") { wadd(a, b, w) } }
-fn sub(a: i64, b: i64, w: i64) -> i64 { unsafe("checked subtract") { wsub(a, b, w) } }
-fn mul(a: i64, b: i64, w: i64) -> i64 { unsafe("checked multiply") { wmul(a, b, w) } }
-fn div(a: i64, b: i64, w: i64) -> i64 { unsafe("checked divide") { wquotient(a, b, w) } }
-fn rem(a: i64, b: i64, w: i64) -> i64 { unsafe("checked remainder") { wremainder(a, b, w) } }
-fn less(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { wless(a, b, w) } }
-fn less_eq(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { wless_eq(a, b, w) } }
-fn conv(v: i64, from: i64, to: i64) -> i64 { unsafe("checked conversion") { wconvert(v, from, to) } }
+fn add(a: i64, b: i64, w: i64) -> i64 { unsafe("checked add") { rt_wadd(a, b, w) } }
+fn sub(a: i64, b: i64, w: i64) -> i64 { unsafe("checked subtract") { rt_wsub(a, b, w) } }
+fn mul(a: i64, b: i64, w: i64) -> i64 { unsafe("checked multiply") { rt_wmul(a, b, w) } }
+fn div(a: i64, b: i64, w: i64) -> i64 { unsafe("checked divide") { rt_wquotient(a, b, w) } }
+fn rem(a: i64, b: i64, w: i64) -> i64 { unsafe("checked remainder") { rt_wremainder(a, b, w) } }
+fn less(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { rt_wless(a, b, w) } }
+fn less_eq(a: i64, b: i64, w: i64) -> i64 { unsafe("compare") { rt_wless_eq(a, b, w) } }
+fn conv(v: i64, from: i64, to: i64) -> i64 { unsafe("checked conversion") { rt_wconvert(v, from, to) } }
 
 depart {
     let big = 9223372036854775807;

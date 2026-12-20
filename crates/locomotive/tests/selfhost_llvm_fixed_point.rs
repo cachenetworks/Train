@@ -1,8 +1,10 @@
 //! Self-compile fixed point of the LLVM backend (`selfhost/src/llvm.carriage`).
 //!
 //! 1. `trainc` builds `selfhost/src/compile_paths_llvm.train` (stage 0).
-//! 2. Stage 0 compiles that source to LLVM IR (`stage0.ll`); clang builds it,
-//!    with the C runtime exported by `runtime/rt_export.c`, into stage 1.
+//! 2. Stage 0 compiles that source to LLVM IR (`stage0.ll`); clang builds it
+//!    into stage 1, linked with the runtime in `selfhost/rt` (Train source
+//!    compiled by the backend's library mode, plus LLVM IR files). No C is
+//!    compiled at any stage.
 //! 3. Stage 1 compiles the source again (`stage1.ll`); clang builds stage 2.
 //! 4. Stage 2 compiles it a third time (`stage2.ll`).
 //!
@@ -60,62 +62,67 @@ fn llvm_backend_compiles_itself_to_a_fixed_point() {
     };
     let root = repo().join("selfhost");
     let dir = locomotive::private_temp_dir("train-llvm-fixed").unwrap();
-    let objects = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .static_crt(true)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .file(root.join("runtime/input.c"))
-        .file(root.join("runtime/files.c"))
-        .compile_intermediates();
-    let entry = root.join("src/compile_paths_llvm.train");
-    let stage0 = dir.join(locomotive::exe_name("stage0"));
-    let status = Command::new(env!("CARGO_BIN_EXE_trainc"))
-        .arg(&entry)
-        .arg("--link")
-        .arg(&objects[0])
-        .arg("--link")
-        .arg(&objects[1])
-        .arg("-o")
-        .arg(&stage0)
-        .status()
-        .unwrap();
-    assert!(status.success(), "trainc could not build the LLVM driver");
-    // The exported runtime and the input/file shims, built by clang so every
-    // stage links the same C objects.
-    let build_c = |source: &str, out: &str| {
-        let obj = dir.join(out);
-        let ok = Command::new(&clang)
-            .args(["-c", "-O1", "-w"])
-            .arg(root.join("runtime").join(source))
+    // Everything below the Train sources is LLVM IR built by clang: the
+    // input shims (`io.ll`), the platform file, checked arithmetic, raw
+    // memory and exit statistics. No C is compiled.
+    let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    let object = |path: &Path, name: &str| {
+        let obj = dir.join(format!("{name}.o"));
+        let out = Command::new(&clang)
+            .args(["-c", "-O1", "-Wno-override-module"])
+            .arg(path)
             .arg("-o")
             .arg(&obj)
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "clang could not build {source}");
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "clang rejected {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
         obj
     };
-    let rt = build_c("rt_export.c", "rt.o");
-    let input = build_c("input.c", "input.o");
-    let files = build_c("files.c", "files.o");
+    let io = object(&root.join("rt/io.ll"), "io");
+    let plat = object(&root.join("rt").join(platform), "platform");
+    let trainc = |source: &Path, name: &str| {
+        let exe = dir.join(locomotive::exe_name(name));
+        let status = Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(source)
+            .arg("--link")
+            .arg(&io)
+            .arg("--link")
+            .arg(&plat)
+            .arg("-o")
+            .arg(&exe)
+            .status()
+            .unwrap();
+        assert!(status.success(), "trainc could not build {}", source.display());
+        exe
+    };
+    let entry = root.join("src/compile_paths_llvm.train");
+    let stage0 = trainc(&entry, "stage0");
+    // The runtime is Train source, compiled to IR by the backend's library mode.
+    let library = trainc(&root.join("src/compile_lib_llvm.train"), "library");
+    let mut child = Command::new(&library).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(&std::fs::read(root.join("rt/rt.carriage")).unwrap()).unwrap();
+    let lib = child.wait_with_output().unwrap();
+    assert!(lib.status.success(), "the runtime does not compile: {}", String::from_utf8_lossy(&lib.stdout));
+    std::fs::write(dir.join("rt.ll"), String::from_utf8_lossy(&lib.stdout).replace("\r\n", "\n")).unwrap();
+    let runtime = [
+        object(&dir.join("rt.ll"), "rt"),
+        object(&root.join("rt/arith.ll"), "arith"),
+        object(&root.join("rt/mem.ll"), "mem"),
+        object(&root.join("rt/exit.ll"), "exit"),
+        io.clone(),
+        plat.clone(),
+    ];
     let build_ir = |ir: &[u8], name: &str| {
         let ll = dir.join(format!("{name}.ll"));
         std::fs::write(&ll, ir).unwrap();
         let exe = dir.join(locomotive::exe_name(name));
-        let out = Command::new(&clang)
-            .args(["-O1", "-Wno-override-module"])
-            .arg(&ll)
-            .arg(&rt)
-            .arg(&input)
-            .arg(&files)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .unwrap();
+        let mut command = Command::new(&clang);
+        command.args(["-O1", "-Wno-override-module"]).arg(&ll).args(&runtime).arg("-o").arg(&exe);
+        if cfg!(windows) {
+            // The compiler recurses deeply on its own source.
+            command.arg("-Wl,/STACK:268435456");
+        }
+        let out = command.output().unwrap();
         assert!(out.status.success(), "clang rejected {name}.ll: {}", String::from_utf8_lossy(&out.stderr));
         exe
     };

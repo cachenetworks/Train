@@ -1,7 +1,10 @@
 //! The self-hosted LLVM IR backend (`selfhost/src/llvm.carriage`, D-065)
 //! against `trainc`. Each program is compiled by the self-hosted LLVM driver to
-//! textual IR, built with clang together with `runtime/rt_export.c` (the C
-//! runtime, exported as `rt_*` symbols), run, and compared with the same
+//! textual IR and built with clang together with the runtime in
+//! `selfhost/rt`: `rt.carriage` (Train, compiled to IR by this same backend in
+//! library mode) and the IR files `arith.ll`, `mem.ll`, `exit.ll` and one
+//! platform file. No C is compiled for the programs under test. Each one is
+//! run and compared with the same
 //! program compiled by `trainc`: identical stdout and exit status (and, for
 //! panics, the same message). The ownership programs also run under
 //! `TRAIN_STATS` and must end with no live strings, vecs or boxes.
@@ -375,25 +378,35 @@ struct Tools {
     compile: PathBuf,
     /// Entry path on stdin, IR on stdout.
     compile_paths: PathBuf,
-    /// `rt_export.c` built with `TRAIN_STATS`.
-    runtime: PathBuf,
+    /// The runtime objects: `rt.carriage` compiled by the backend in library
+    /// mode, and the IR files of `selfhost/rt`.
+    runtime: Vec<PathBuf>,
 }
 
 fn build_tools(clang: PathBuf) -> Tools {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
     let dir = std::env::temp_dir().join(format!("train-llvm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let objects = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .static_crt(true)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .file(root.join("runtime/input.c"))
-        .file(root.join("runtime/files.c"))
-        .compile_intermediates();
+    // The drivers' input shims are LLVM IR too (`io.ll` and the platform file).
+    let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    let ir_object = |path: &Path, name: &str| {
+        let object = dir.join(format!("{name}.o"));
+        let built = Command::new(&clang)
+            .args(["-c", "-O1", "-Wno-override-module"])
+            .arg(path)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "clang rejected {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&built.stderr)
+        );
+        object
+    };
+    let objects = [ir_object(&root.join("rt/io.ll"), "io"), ir_object(&root.join("rt").join(platform), "platform")];
     let build = |driver: &str, name: &str, links: &[&PathBuf]| {
         let exe = dir.join(locomotive::exe_name(name));
         let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
@@ -405,17 +418,21 @@ fn build_tools(clang: PathBuf) -> Tools {
         assert!(status.success(), "trainc could not build {driver}");
         exe
     };
-    let compile = build("compile_llvm.train", "compile_llvm", &[&objects[0]]);
+    let compile = build("compile_llvm.train", "compile_llvm", &[&objects[0], &objects[1]]);
     let compile_paths = build("compile_paths_llvm.train", "compile_paths_llvm", &[&objects[0], &objects[1]]);
-    let runtime = dir.join("rt_export_stats.o");
-    let status = Command::new(&clang)
-        .args(["-c", "-O1", "-DTRAIN_STATS", "-Wno-unused-function"])
-        .arg(root.join("runtime/rt_export.c"))
-        .arg("-o")
-        .arg(&runtime)
-        .status()
-        .unwrap();
-    assert!(status.success(), "clang could not build rt_export.c");
+    // The runtime is Train source: compile it to IR with the library driver.
+    let library = build("compile_lib_llvm.train", "compile_lib_llvm", &[&objects[0], &objects[1]]);
+    let source = std::fs::read(root.join("rt/rt.carriage")).unwrap();
+    let (status, ir) = run_driver(&library, &source, &root);
+    assert_eq!(status, Some(0), "the runtime does not compile: {ir}");
+    std::fs::write(dir.join("rt.ll"), &ir).unwrap();
+    let runtime = vec![
+        ir_object(&dir.join("rt.ll"), "runtime_rt"),
+        ir_object(&root.join("rt/arith.ll"), "runtime_arith"),
+        ir_object(&root.join("rt/mem.ll"), "runtime_mem"),
+        ir_object(&root.join("rt/exit.ll"), "runtime_exit"),
+        objects[1].clone(),
+    ];
     Tools { dir, root, clang, compile, compile_paths, runtime }
 }
 
@@ -465,7 +482,7 @@ fn build_ir(tools: &Tools, ir: &str, stem: &str) -> Result<PathBuf, String> {
     let built = Command::new(&tools.clang)
         .args(["-O1", "-Wno-override-module"])
         .arg(&ll)
-        .arg(&tools.runtime)
+        .args(&tools.runtime)
         .arg("-o")
         .arg(&exe)
         .output()
@@ -512,7 +529,7 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
         return Outcome::Failed(format!("trainc rejects the program: {}", String::from_utf8_lossy(&reference.stderr)));
     }
     let expected = Command::new(&native).output().unwrap();
-    let actual = Command::new(&exe).output().unwrap();
+    let actual = Command::new(&exe).env("TRAIN_STATS", "1").output().unwrap();
     let (want_err, got_err) = (String::from_utf8_lossy(&expected.stderr), String::from_utf8_lossy(&actual.stderr));
     if actual.status.code() != expected.status.code() || actual.stdout != expected.stdout {
         return Outcome::Failed(format!(
@@ -557,7 +574,7 @@ fn check_case(tools: &Tools, id: &str, file: &Path) -> Outcome {
         Ok(exe) => exe,
         Err(e) => return Outcome::Failed(e),
     };
-    let run = Command::new(&exe).output().unwrap();
+    let run = Command::new(&exe).env("TRAIN_STATS", "1").output().unwrap();
     let norm = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
     if id.starts_with("run-pass/") {
         let expected = norm(&std::fs::read(file.with_extension("out")).unwrap_or_default());

@@ -22,6 +22,8 @@ unsafe extern "C" fn tr_call2v(f: i64, a: i64, b: i64);
 unsafe extern "C" fn tr_udiv10(a: i64) -> i64;
 unsafe extern "C" fn tr_urem10(a: i64) -> i64;
 unsafe extern "C" fn tr_err(byte: i64);
+unsafe extern "C" fn tr_stats_wanted() -> i64;
+unsafe extern "C" fn tr_at_exit();
 unsafe extern "C" fn malloc(size: i64) -> i64;
 unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
 unsafe extern "C" fn free(block: i64);
@@ -579,22 +581,34 @@ pub fn box_mem(p: i64, n: i64) -> i64 {
     m
 }
 
-pub fn box_free(w: i64) {
+pub fn box_free(w: i64) -> i64 {
     unsafe("frees a box made by box_mem") { free(w); };
     set_st(10, st(10) - 1);
+    0
 }
 
-// Install the element copy and drop hooks (function addresses) and choose
-// whether `train_runtime_finish` prints object counts.
-pub fn train_runtime_start(copy_hook: i64, drop_hook: i64, stats: i64) {
+// Install the element copy and drop hooks (function addresses).
+pub fn set_hooks(copy_hook: i64, drop_hook: i64) {
     set_st(11, copy_hook);
     set_st(12, drop_hook);
-    set_st(13, stats);
 }
 
-// Called when `depart` returns: prints live and high-water object counts if
-// statistics were requested (a leak and double-free check for tests).
-pub fn train_runtime_finish() {
+// Called first by a compiled program. When the TRAIN_STATS environment
+// variable is set, object counts are printed as the process exits.
+pub fn runtime_init() {
+    let wanted = unsafe("asks whether TRAIN_STATS is set") { tr_stats_wanted() };
+    if wanted != 0 {
+        set_st(13, 1);
+        unsafe("registers runtime_finish to run at exit") { tr_at_exit(); };
+    }
+}
+
+// Turn statistics on or off directly (for tests of the runtime itself).
+pub fn set_stats(on: i64) { set_st(13, on); }
+
+// Prints live and high-water object counts if statistics were requested (a
+// leak and double-free check for tests).
+pub fn runtime_finish() {
     if st(13) == 0 { return; }
     m_stats_a(); err_int(st(4));
     m_stats_b(); err_int(st(9));

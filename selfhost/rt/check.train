@@ -6,7 +6,9 @@ board rt;
 fn show(h: i64) { rt.str_say(h); }
 
 depart {
-    rt.train_runtime_start(0, 0, 1);
+    rt.set_hooks(0, 0);
+    rt.runtime_init();
+    rt.set_stats(1);
     let s = rt.str_new();
     rt.str_push_char(s, 104);
     rt.str_push_char(s, 105);
@@ -81,6 +83,6 @@ depart {
     let again = rt.str_new();
     say(again);
     rt.str_free(again);
-    rt.train_runtime_finish();
+    rt.runtime_finish();
     say(rt.vec_get(rt.vec_new(), 0));
 }

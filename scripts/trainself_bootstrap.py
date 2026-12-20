@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Build the Train compiler from its LLVM IR seeds. Needs only clang.
+
+No Rust and no C compiler is involved: the seeds are LLVM IR that the Train-
+written compiler emitted for itself (selfhost/seed/trainself.ll) and for its
+Train-written runtime (selfhost/seed/rt.ll). This script
+
+  1. links the seeds with the IR files in selfhost/rt into a compiler,
+  2. compiles selfhost/src/trainself.train and selfhost/rt/rt.carriage with it,
+  3. builds that output and compiles both again,
+  4. requires steps 2 and 3 to produce identical IR (a fixed point).
+
+Without --update the output must also equal the seeds, which proves they
+match the checked-in sources. With --update the seeds are rewritten once the
+fixed point holds; do that after changing selfhost/src or selfhost/rt.
+
+    python scripts/trainself_bootstrap.py                # verify
+    python scripts/trainself_bootstrap.py --update       # refresh the seeds
+    python scripts/trainself_bootstrap.py --install DIR  # also install
+
+--install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
+compiler looks for its runtime and standard library.
+
+clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.join(ROOT, "selfhost")
+RT = os.path.join(SELF, "rt")
+SEED = os.path.join(SELF, "seed", "trainself.ll")
+SEED_RT = os.path.join(SELF, "seed", "rt.ll")
+ENTRY = os.path.join(SELF, "src", "trainself.train")
+RUNTIME = os.path.join(RT, "rt.carriage")
+WINDOWS = os.name == "nt"
+PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
+SUFFIX = ".exe" if WINDOWS else ""
+
+
+def find_clang():
+    named = os.environ.get("TRAIN_CLANG")
+    if named:
+        return named
+    found = shutil.which("clang")
+    if found:
+        return found
+    default = r"C:\Program Files\LLVM\bin\clang.exe"
+    if os.path.isfile(default):
+        return default
+    sys.exit("trainself_bootstrap: clang not found; set TRAIN_CLANG")
+
+
+def link(clang, compiler_ir, runtime_ir, exe):
+    """Build a compiler from its IR, the runtime IR and the IR files in rt/."""
+    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", PLATFORM)]
+    command = [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
+    if WINDOWS:
+        # The compiler recurses deeply on its own source.
+        command.append("-Wl,/STACK:268435456")
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit("trainself_bootstrap: clang failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
+
+
+def emit(exe, arguments):
+    command = [exe] + arguments
+    if not WINDOWS:
+        command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit("trainself_bootstrap: %s failed\n%s%s" % (" ".join(arguments), done.stdout[-4000:], done.stderr[-4000:]))
+
+
+def read(path):
+    with open(path, "rb") as handle:
+        return handle.read().replace(b"\r\n", b"\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--update", action="store_true", help="rewrite the seeds once the fixed point holds")
+    parser.add_argument("--install", metavar="DIR", help="install the compiler, its runtime and Railway into DIR")
+    args = parser.parse_args()
+    for seed in (SEED, SEED_RT):
+        if not os.path.isfile(seed):
+            sys.exit("trainself_bootstrap: no seed at %s" % seed)
+    clang = find_clang()
+    work = tempfile.mkdtemp(prefix="trainself-")
+    keep = False
+    try:
+        compiler_ir, runtime_ir = SEED, SEED_RT
+        outputs = []
+        for generation in (1, 2):
+            exe = os.path.join(work, "gen%d%s" % (generation - 1, SUFFIX))
+            link(clang, compiler_ir, runtime_ir, exe)
+            compiler_ir = os.path.join(work, "gen%d.ll" % generation)
+            runtime_ir = os.path.join(work, "rt%d.ll" % generation)
+            emit(exe, [ENTRY, "--emit-ir", "-o", compiler_ir])
+            emit(exe, ["--lib", RUNTIME, "-o", runtime_ir])
+            outputs.append((read(compiler_ir), read(runtime_ir)))
+        if outputs[0] != outputs[1]:
+            keep = True
+            sys.exit("trainself_bootstrap: no fixed point: generations 1 and 2 differ (kept in %s)" % work)
+        print("fixed point: compiler %d bytes, runtime %d bytes of IR" % (len(outputs[1][0]), len(outputs[1][1])))
+        if args.update:
+            with open(SEED, "wb") as handle:
+                handle.write(outputs[1][0])
+            with open(SEED_RT, "wb") as handle:
+                handle.write(outputs[1][1])
+            print("seeds updated")
+        elif outputs[0] != (read(SEED), read(SEED_RT)):
+            keep = True
+            sys.exit("trainself_bootstrap: the seeds are stale; run with --update (generations kept in %s)" % work)
+        else:
+            print("seeds are current")
+        if args.install:
+            target = os.path.abspath(args.install)
+            os.makedirs(os.path.join(target, "rt"), exist_ok=True)
+            final = os.path.join(target, "trainself" + SUFFIX)
+            link(clang, compiler_ir, runtime_ir, final)
+            shutil.copy(runtime_ir, os.path.join(target, "rt", "rt.ll"))
+            for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "platform_windows.ll", "platform_unix.ll"):
+                shutil.copy(os.path.join(RT, name), os.path.join(target, "rt", name))
+            railway = os.path.join(target, "railway")
+            if os.path.isdir(railway):
+                shutil.rmtree(railway)
+            shutil.copytree(os.path.join(ROOT, "railway"), railway)
+            print("installed: %s" % final)
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

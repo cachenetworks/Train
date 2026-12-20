@@ -1,0 +1,52 @@
+// Compiles a runtime library (selfhost/rt/rt.carriage) from stdin to LLVM IR:
+// like compile_llvm.train, but every function is emitted as `rt_<name>` and
+// there is no `main`.
+board input;
+board check;
+board llvm;
+board token;
+board lexer;
+board ast;
+board parser;
+board prelude;
+
+unsafe extern "C" fn loco_input_reject();
+
+depart {
+    let src = input.read_source();
+    let lexed = lexer.lex(src);
+    for d in lexed.diags.slice(0, lexed.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    let out = parser.parse(lexed.tokens);
+    for d in out.diags.slice(0, out.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if lexed.diags.len() + out.diags.len() > 0 {
+        unsafe("terminates the process after reporting invalid source") { loco_input_reject(); };
+    }
+    let tree = prelude.add(out.ast);
+    // Checked as a resolved program so its `carriage` header is accepted. A
+    // library has no `depart`, so that one diagnostic (T0012) is not an error.
+    let checked = check.check_program_types(tree);
+    let mut errors: u64 = 0;
+    for d in checked.diags.slice(0, checked.diags.len()) {
+        if d.code != String.from("T0012") {
+            say("{d.code} at {d.start}..{d.end}: {d.msg}");
+            errors += 1;
+        }
+    }
+    if errors > 0 {
+        unsafe("exit after reporting type errors") { loco_input_reject(); };
+    }
+    let mut loc = llvm.new_loc();
+    loc.add(0, Vec.new(), src);
+    let generated = llvm.generate_lib(tree, checked.types, loc);
+    for d in generated.diags.slice(0, generated.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if generated.diags.len() > 0 {
+        unsafe("exit without emitting partial IR") { loco_input_reject(); };
+    }
+    say(generated.code);
+}

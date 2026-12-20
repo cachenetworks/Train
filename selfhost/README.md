@@ -4,10 +4,22 @@ Build from the repository root with a freshly built stage-zero trainc.
 On Linux use the following commands.
 
 ```sh
-cc -c selfhost/runtime/input.c -o input.o
-trainc selfhost/src/main.train --link input.o -o frontend
-./frontend < tests/run-pass/scalar_cast.train
+python scripts/trainself_bootstrap.py --install build/train   # needs only clang
+build/train/trainself program.train -o program
 ```
+
+The bootstrap links the IR seeds in `seed/` (`trainself.ll`, the compiler, and
+`rt.ll`, its runtime) with the IR files in `rt/`, checks that the result
+reproduces both seeds, and installs `trainself` with `rt/` and `railway/`
+beside it. No Rust and no C compiler is involved. `trainself` is
+`src/trainself.train`: it emits IR and runs clang (`--clang`, `TRAIN_CLANG`,
+the default Windows install, or `clang` on PATH). After changing `src/` or
+`rt/`, run the script with `--update` to refresh the seeds. See
+[rt/README.md](rt/README.md) for what the runtime is made of.
+
+The stdin drivers remain for tests: build one with `trainc`, linking the
+objects clang makes from `rt/io.ll` and the platform file.
+
 
 In a Windows developer command prompt use the following commands.
 

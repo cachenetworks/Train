@@ -1,0 +1,161 @@
+//! `trainself`, the Train compiler's command line written in Train
+//! (`selfhost/src/trainself.train`), bootstrapped with clang alone.
+//!
+//! The LLVM IR seeds in `selfhost/seed` (`trainself.ll`, the compiler, and
+//! `rt.ll`, its Train-written runtime) are linked with the IR files of
+//! `selfhost/rt`. No Rust-built compiler and no C compiler takes part in
+//! producing `trainself` or the programs it compiles; `trainc` is used only
+//! as the reference the programs' output is compared with.
+//!
+//! Checked here: the seeded compiler reproduces both seeds exactly (so they
+//! match the sources, and the compiler is at a fixed point), it compiles
+//! programs to native executables that behave like `trainc`'s, it finds its
+//! runtime and Railway beside its own executable, and it fails cleanly.
+//! Without clang the test prints a notice and passes without checking.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn clang() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("TRAIN_CLANG") {
+        return Some(PathBuf::from(named));
+    }
+    if Command::new("clang").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return Some(PathBuf::from("clang"));
+    }
+    let installed = Path::new(r"C:\Program Files\LLVM\bin\clang.exe");
+    installed.is_file().then(|| installed.to_path_buf())
+}
+
+fn lf(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
+#[test]
+fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return;
+    };
+    let root = repo();
+    let rt = root.join("selfhost/rt");
+    let seed = root.join("selfhost/seed");
+    // Install layout: trainself, rt/ and railway/ side by side.
+    let home = std::env::temp_dir().join(format!("trainself-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("rt")).unwrap();
+    std::fs::create_dir_all(home.join("railway")).unwrap();
+    let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+        std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
+    }
+    std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
+    for entry in std::fs::read_dir(root.join("railway")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::copy(&path, home.join("railway").join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let trainself = home.join(locomotive::exe_name("trainself"));
+    let mut link = Command::new(&clang);
+    link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+        link.arg(home.join("rt").join(name));
+    }
+    link.arg("-o").arg(&trainself);
+    if cfg!(windows) {
+        link.arg("-Wl,/STACK:268435456");
+    }
+    let linked = link.output().unwrap();
+    assert!(linked.status.success(), "clang rejected the seed: {}", String::from_utf8_lossy(&linked.stderr));
+    // TRAIN_* variables must not leak in: the layout beside the executable is under test.
+    let run = |args: &[&std::ffi::OsStr]| {
+        let mut command = if cfg!(unix) {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg("ulimit -s unlimited 2>/dev/null; exec \"$0\" \"$@\"").arg(&trainself);
+            c
+        } else {
+            Command::new(&trainself)
+        };
+        command
+            .args(args)
+            .env_remove("TRAIN_RAILWAY")
+            .env_remove("TRAIN_RT")
+            .env("TRAIN_CLANG", &clang)
+            .current_dir(&home);
+        command.output().unwrap()
+    };
+    let os = |s: &str| std::ffi::OsString::from(s);
+
+    // The seeded compiler reproduces its own seed and the runtime's.
+    let source = root.join("selfhost/src/trainself.train");
+    let emitted = home.join("self.ll");
+    let out = run(&[source.as_os_str(), &os("--emit-ir"), &os("-o"), emitted.as_os_str()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        lf(&emitted) == lf(&seed.join("trainself.ll")),
+        "selfhost/seed/trainself.ll is stale; run scripts/trainself_bootstrap.py --update"
+    );
+    let runtime = home.join("runtime.ll");
+    let out = run(&[&os("--lib"), rt.join("rt.carriage").as_os_str(), &os("-o"), runtime.as_os_str()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        lf(&runtime) == lf(&seed.join("rt.ll")),
+        "selfhost/seed/rt.ll is stale; run scripts/trainself_bootstrap.py --update"
+    );
+
+    // Programs compiled to native executables behave like trainc's.
+    let programs: &[(&str, &str)] = &[
+        (
+            "hello",
+            "struct P { name: String, n: i64 }\ndepart {\n    let p = P { name: String.from(\"Train\"), n: 2 };\n    say(\"hello from {p.name} v{p.n}\");\n    let v = Vec.from([3, 4, 5]);\n    let mut t = 0;\n    for x in v { t += x; }\n    say(t);\n}\n",
+        ),
+        (
+            "library",
+            "board railway.vec;\ndepart {\n    say(vec.sum(Vec.from([1, 2, 39])));\n}\n",
+        ),
+        (
+            "generic",
+            "enum Opt<T> { Nothing, Just(T) }\nfn pick<T>(o: Opt<T>, d: T) -> T { match o { Opt.Just(v) => v, Opt.Nothing => d } }\ntrait Area { fn area(&self) -> i64; }\nstruct Sq { s: i64 }\nimpl Area for Sq { fn area(&self) -> i64 { self.s * self.s } }\nfn total<T: Area>(a: T, b: T) -> i64 { a.area() + b.area() }\ndepart {\n    say(pick(Opt.Just(7), 1));\n    let none: Opt<String> = Opt.Nothing;\n    say(pick(none, String.from(\"none\")));\n    say(total(Sq { s: 3 }, Sq { s: 4 }));\n    let f: fn(i64) -> i64 = |x| x + 100;\n    say(f(1));\n}\n",
+        ),
+        ("overflow", "fn grow(n: u8) -> u8 { n + 1 }\ndepart {\n    say(grow(254));\n    say(grow(255));\n}\n"),
+    ];
+    for (name, text) in programs {
+        let file = home.join(format!("{name}.train"));
+        std::fs::write(&file, text).unwrap();
+        let exe = home.join(locomotive::exe_name(name));
+        let out = run(&[file.as_os_str(), &os("-o"), exe.as_os_str()]);
+        assert!(
+            out.status.success(),
+            "{name}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!home.join(format!("{}.ll", exe.display())).exists(), "{name}: the temporary IR file was left behind");
+        let reference = home.join(locomotive::exe_name(&format!("{name}_ref")));
+        let built = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&file).arg("-o").arg(&reference).output().unwrap();
+        assert!(built.status.success(), "{name}: trainc: {}", String::from_utf8_lossy(&built.stderr));
+        let want = Command::new(&reference).output().unwrap();
+        let got = Command::new(&exe).output().unwrap();
+        assert_eq!(got.status.code(), want.status.code(), "{name}");
+        assert_eq!(String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&want.stdout), "{name}");
+    }
+
+    // Failures: a missing file, a type error and a bad option all exit with 1
+    // and write no executable.
+    let out = run(&[&os("missing.train")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("T0032"));
+    let wrong = home.join("wrong.train");
+    std::fs::write(&wrong, "depart { let x: i64 = true; }\n").unwrap();
+    let out = run(&[wrong.as_os_str()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("T0021"), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(!home.join(locomotive::exe_name("wrong")).exists());
+    let out = run(&[&os("--frobnicate")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("usage: trainself"));
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -5,6 +5,16 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- No C in the LLVM path (D-067). The LLVM backend links the Train-written
+  runtime (`selfhost/rt/rt.carriage`, compiled by a new library mode) and
+  LLVM IR files for checked arithmetic, raw memory, standard input, files and
+  process services; `selfhost/runtime/rt_export.c` is removed. New
+  `selfhost/src/trainself.train`: `trainself main.train -o main.exe` emits IR
+  and runs clang. New `scripts/trainself_bootstrap.py` builds the compiler
+  from LLVM IR seeds (`selfhost/seed/trainself.ll`, `rt.ll`) with clang
+  alone. Tests: `selfhost_trainself` (seeds reproduce, programs match
+  `trainc`), `selfhost_llvm` and `selfhost_llvm_fixed_point` now run on the
+  Train runtime. Leak statistics use the `TRAIN_STATS` environment variable.
 - Runtime in Train: `selfhost/rt/rt.carriage` ports the string, vector and box
   runtime from C to Train, over raw-memory primitives written in LLVM IR
   (`mem.ll` and a per-platform file). Tested by `selfhost_rt` (needs clang).

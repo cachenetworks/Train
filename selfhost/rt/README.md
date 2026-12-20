@@ -5,8 +5,8 @@ tables, growth, UTF-8 encoding, deep copies, slices, printing and the panic
 messages. It is a port of `selfhost/runtime/strvec.h` and the printing half of
 `checked.h`, with the same function names and behaviour.
 
-It is not used by a backend yet. The C backend still uses the C headers; the
-LLVM backend will call this runtime once it can compile it.
+The LLVM backend links it (D-067): `trainself --lib rt.carriage -o rt.ll`
+compiles it in library mode, where every function is named `rt_<name>`.
 
 ## What is not Train
 
@@ -16,15 +16,19 @@ language cannot express:
 | File | Provides |
 |---|---|
 | `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, and the runtime's 16 words of global state |
-| `platform_windows.ll`, `platform_unix.ll` | write one byte to standard error |
+| `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics |
+| `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
+| `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
+| `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
+| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file is untested. |
 
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.
 
-Checked arithmetic (`wadd`, `wconvert` and so on in `checked.h`) needs
-wrapping and unsigned operations that Train does not have, so it is written
-in LLVM IR with the overflow intrinsics: `arith.ll`. All its parameters are
-`i64`, including width codes.
+Checked arithmetic needs wrapping and unsigned operations that Train does not
+have, which is why it is IR. A program needs `rt.ll`, `arith.ll`, `mem.ll`,
+`exit.ll` and one platform file; only the compiler itself needs `io.ll` and
+`cli.ll`.
 
 ## Testing
 

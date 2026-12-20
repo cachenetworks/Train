@@ -99,6 +99,12 @@ struct EFn { pkinds: Vec<i64>, psidx: Vec<u32>, peidx: Vec<u32>, pecode: Vec<u32
 pub struct Output { pub code: String, pub diags: Vec<token.Diag> }
 
 struct Emitter {
+    // Library mode compiles the runtime itself (`selfhost/rt/rt.carriage`):
+    // functions are named `rt_<name>`, there is no `main`, and the runtime
+    // entry points are defined here, not declared.
+    lib: bool,
+    // Symbol prefix of ordinary functions: `fn_`, or `rt_` in library mode.
+    fpre: String,
     tree: ast.Ast,
     estructs: Vec<ESt>,
     emeths: Vec<EMeth>,
@@ -606,14 +612,16 @@ impl Emitter {
             }
             i += 1;
         }
-        self.line(String.from("define i64 @cp_elem(i64 %ek, i64 %w) {{"));
+        let mut linkage = String.new();
+        if self.lib { linkage = String.from("internal "); }
+        self.line("define {linkage}i64 @cp_elem(i64 %ek, i64 %w) {{");
         self.line(String.from("entry:"));
         self.line("  switch i64 %ek, label %cdef [ {cases_c}]");
         self.code.push_str(bodies_c);
         self.line(String.from("cdef:"));
         self.line(String.from("  ret i64 %w"));
         self.line(String.from("}}"));
-        self.line(String.from("define void @dr_elem(i64 %ek, i64 %w) {{"));
+        self.line("define {linkage}void @dr_elem(i64 %ek, i64 %w) {{");
         self.line(String.from("entry:"));
         self.line("  switch i64 %ek, label %ddef [ {cases_d}]");
         self.code.push_str(bodies_d);
@@ -724,7 +732,7 @@ impl Emitter {
         1 + self.eenums[i].maxar
     }
 
-    // Runtime entry points (`selfhost/runtime/rt_export.c` exports each one).
+    // Runtime entry points: `selfhost/rt/arith.ll` and `selfhost/rt/rt.carriage`.
     fn preamble(&mut self) {
         self.line(String.from("declare i64 @rt_wadd(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wsub(i64, i64, i64)"));
@@ -734,6 +742,7 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_wless(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wless_eq(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wconvert(i64, i64, i64)"));
+        if self.lib { return; }
         self.line(String.from("declare i64 @rt_display(i64, i64)"));
         self.line(String.from("declare i64 @rt_demand(i64, ptr)"));
         self.line(String.from("declare i64 @rt_str_new()"));
@@ -2496,7 +2505,7 @@ impl Emitter {
         let ct = self.ctype(sidx, eidx);
         self.serial += 1;
         let rx: String = "%r{self.serial}";
-        self.line("  {rx} = call {ct} @fn_{name}({list})");
+        self.line("  {rx} = call {ct} @{self.fpre}{name}({list})");
         let mut out = self.emit_temp(rx, result, sidx, eidx);
         out.ecode = ecode;
         self.pend(out)
@@ -2542,7 +2551,7 @@ impl Emitter {
         }
         let f = self.tree.fns[fi];
         let at = self.ginst.len();
-        let cname: String = "fn_{f.name}__g{at}";
+        let cname: String = "{self.fpre}{f.name}__g{at}";
         let saved_names = self.tnames;
         let saved_vals = self.tvals;
         let saved_locals = self.locals;
@@ -3326,7 +3335,8 @@ impl Emitter {
             i += 1;
         }
         let rct = self.ctype(d.rsidx, d.reidx);
-        let thunk: String = "define {rct} @fr{n}({sig}) {{\n  %r = call {rct} @fn_{name}({args})\n  ret {rct} %r\n}}\n";
+        let pre = self.fpre;
+        let thunk: String = "define {rct} @fr{n}({sig}) {{\n  %r = call {rct} @{pre}{name}({args})\n  ret {rct} %r\n}}\n";
         self.lifted.push_str(thunk);
         let a = self.slot(String.from("[1 x i64]"));
         self.serial += 1;
@@ -3641,7 +3651,7 @@ impl Emitter {
             while fi < self.tree.fns.len() {
                 let f = self.tree.fns[fi];
                 if !self.is_method_node(fi as u32) && f.generics.len() == 0 {
-                    self.function_c(f, "fn_{f.name}", pass == 0, no_hint());
+                    self.function_c(f, "{self.fpre}{f.name}", pass == 0, no_hint());
                 }
                 fi += 1;
             }
@@ -3687,11 +3697,13 @@ impl Emitter {
         self.code.push_str(bodies);
         let gdefs = self.gdefs;
         self.code.push_str(gdefs);
-        self.line(String.from("define i32 @main() {{"));
-        self.line(String.from("entry:"));
-        self.code.push_str(mentry);
-        self.code.push_str(mbody);
-        self.line(String.from("}}"));
+        if !self.lib {
+            self.line(String.from("define i32 @main() {{"));
+            self.line(String.from("entry:"));
+            self.code.push_str(mentry);
+            self.code.push_str(mbody);
+            self.line(String.from("}}"));
+        }
         let mut maxw: u64 = 1;
         let mut zi: u64 = 0;
         while zi < self.estructs.len() {
@@ -3715,6 +3727,23 @@ pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
 
 pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
     let mut emitter = Emitter {
+        lib: false, fpre: String.from("fn_"),
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
+        tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
+        ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
+        hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
+        pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
+    };
+    emitter.run();
+    Output { code: emitter.code, diags: emitter.diags }
+}
+
+// Compile a runtime library: every function is emitted as `rt_<name>` and no
+// `main` is produced. Used to build `selfhost/rt/rt.carriage`.
+pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
+    let mut emitter = Emitter {
+        lib: true, fpre: String.from("rt_"),
         tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),

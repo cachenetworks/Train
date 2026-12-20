@@ -1,0 +1,436 @@
+board input;
+board check;
+board llvm;
+board modules;
+board token;
+board lexer;
+board ast;
+board parser;
+board prelude;
+board loader;
+
+// The Train compiler's command line, written in Train:
+//
+//     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR]
+//                          [--clang PATH] [--link ARG]...
+//     trainself --lib rt.carriage -o rt.ll
+//
+// It loads the entry file and every boarded carriage, checks the program,
+// emits LLVM IR and runs clang to produce a native executable, linked with
+// the runtime in the `rt` directory (rt.ll, arith.ll, mem.ll, exit.ll and a
+// platform file). `--emit-ir` stops after writing the IR. `--link` passes one
+// more input or option to clang. `--lib` compiles one carriage as a runtime
+// library: IR only, every function named `rt_<name>`, no `main`; it is how
+// `rt.ll` is produced from `selfhost/rt/rt.carriage`.
+//
+// Defaults: the runtime is `--rt`, else TRAIN_RT, else `rt/` beside this
+// executable. Railway is `--railway`, else TRAIN_RAILWAY, else `railway/`
+// beside this executable. clang is `--clang`, else TRAIN_CLANG, else the
+// default LLVM install on Windows, else `clang` on PATH.
+
+unsafe extern "C" fn loco_input_reject();
+unsafe extern "C" fn loco_arg_count() -> i32;
+unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
+unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
+unsafe extern "C" fn loco_env_byte(which: i32, index: i32) -> i32;
+unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_text_clear();
+unsafe extern "C" fn loco_text_push(byte: i32);
+unsafe extern "C" fn loco_out_begin() -> i32;
+unsafe extern "C" fn loco_out_end() -> i32;
+unsafe extern "C" fn loco_run() -> i32;
+unsafe extern "C" fn loco_remove();
+
+// ".ll"
+fn k_ll() -> Vec<i64> { Vec.from([46, 108, 108]) }
+
+// ".exe"
+fn k_exe() -> Vec<i64> { Vec.from([46, 101, 120, 101]) }
+
+// ".carriage"
+fn k_carriage() -> Vec<i64> { Vec.from([46, 99, 97, 114, 114, 105, 97, 103, 101]) }
+
+// ".train"
+fn k_train() -> Vec<i64> { Vec.from([46, 116, 114, 97, 105, 110]) }
+
+// "railway/"
+fn k_railway() -> Vec<i64> { Vec.from([114, 97, 105, 108, 119, 97, 121, 47]) }
+
+// "railway.toml"
+fn k_railway_manifest() -> Vec<i64> { Vec.from([114, 97, 105, 108, 119, 97, 121, 46, 116, 111, 109, 108]) }
+
+// "rt/"
+fn k_rt() -> Vec<i64> { Vec.from([114, 116, 47]) }
+
+// "rt.ll"
+fn k_rt_ll() -> Vec<i64> { Vec.from([114, 116, 46, 108, 108]) }
+
+// "arith.ll"
+fn k_arith() -> Vec<i64> { Vec.from([97, 114, 105, 116, 104, 46, 108, 108]) }
+
+// "mem.ll"
+fn k_mem() -> Vec<i64> { Vec.from([109, 101, 109, 46, 108, 108]) }
+
+// "exit.ll"
+fn k_exit() -> Vec<i64> { Vec.from([101, 120, 105, 116, 46, 108, 108]) }
+
+// "platform_windows.ll"
+fn k_plat_win() -> Vec<i64> { Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 95, 119, 105, 110, 100, 111, 119, 115, 46, 108, 108]) }
+
+// "platform_unix.ll"
+fn k_plat_unix() -> Vec<i64> { Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 95, 117, 110, 105, 120, 46, 108, 108]) }
+
+// "clang"
+fn k_clang() -> Vec<i64> { Vec.from([99, 108, 97, 110, 103]) }
+
+// "C:/Program Files/LLVM/bin/clang.exe"
+fn k_clang_win() -> Vec<i64> { Vec.from([67, 58, 47, 80, 114, 111, 103, 114, 97, 109, 32, 70, 105, 108, 101, 115, 47, 76, 76, 86, 77, 47, 98, 105, 110, 47, 99, 108, 97, 110, 103, 46, 101, 120, 101]) }
+
+// " -O1 -Wno-override-module"
+fn k_flags() -> Vec<i64> { Vec.from([32, 45, 79, 49, 32, 45, 87, 110, 111, 45, 111, 118, 101, 114, 114, 105, 100, 101, 45, 109, 111, 100, 117, 108, 101]) }
+
+// " -o "
+fn k_out_flag() -> Vec<i64> { Vec.from([32, 45, 111, 32]) }
+
+fn stop() {
+    unsafe("ends the process with status 1") { loco_input_reject(); };
+}
+
+fn windows() -> bool {
+    let w = unsafe("asks which platform this is") { loco_is_windows() };
+    w == 1
+}
+
+fn argument(n: i32) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of a command-line argument") { loco_arg_byte(n, i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    out
+}
+
+fn variable(which: i32) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of an environment variable") { loco_env_byte(which, i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    out
+}
+
+// The directory holding this executable, ending in a separator.
+fn own_dir() -> Vec<i64> {
+    let mut path: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of this executable's path") { loco_self_byte(i) };
+        if byte < 0 || path.len() >= 4096 { break; }
+        path.push(byte as i64);
+        i += 1;
+    }
+    let mut cut: u64 = 0;
+    let mut k: u64 = 0;
+    while k < path.len() {
+        if path[k] == 47 || path[k] == 92 { cut = k + 1; }
+        k += 1;
+    }
+    let mut dir: Vec<i64> = Vec.new();
+    k = 0;
+    while k < cut {
+        dir.push(path[k]);
+        k += 1;
+    }
+    dir
+}
+
+fn join(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> {
+    let mut out = a;
+    let mut i: u64 = 0;
+    while i < b.len() {
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+// `dir` with a trailing separator.
+fn as_dir(dir: Vec<i64>) -> Vec<i64> {
+    let mut out = dir;
+    if out.len() > 0 {
+        let last = out[out.len() - 1];
+        if last != 47 && last != 92 { out.push(47); }
+    }
+    out
+}
+
+fn ends_with(a: Vec<i64>, tail: Vec<i64>) -> bool {
+    if tail.len() > a.len() { return false; }
+    let base = a.len() - tail.len();
+    let mut i: u64 = 0;
+    while i < tail.len() {
+        if a[base + i] != tail[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn without_tail(a: Vec<i64>, n: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i + n < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+    out
+}
+
+fn is(a: Vec<i64>, flag: String) -> bool {
+    loader.text(a) == flag
+}
+
+// Append `bytes` to the shim's text buffer.
+fn push_text(bytes: Vec<i64>) {
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let byte = bytes[i] as i32;
+        unsafe("appends one byte to the text buffer") { loco_text_push(byte); };
+        i += 1;
+    }
+}
+
+fn set_text(bytes: Vec<i64>) {
+    unsafe("empties the text buffer") { loco_text_clear(); };
+    push_text(bytes);
+}
+
+// Append ` "bytes"` to a command line.
+fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
+    let mut out = command;
+    out.push(32);
+    out.push(34);
+    out = join(out, bytes);
+    out.push(34);
+    out
+}
+
+// Compile the single carriage at `entry` as a runtime library into `out_path`.
+fn library(entry: Vec<i64>, out_path: Vec<i64>) {
+    let read = loader.read_file(entry);
+    if !read.found {
+        say("T0032: cannot read `{loader.text(entry)}`");
+        stop();
+    }
+    let lexed = lexer.lex(read.bytes);
+    for d in lexed.diags.slice(0, lexed.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    let parsed = parser.parse(lexed.tokens);
+    for d in parsed.diags.slice(0, parsed.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if lexed.diags.len() + parsed.diags.len() > 0 { stop(); }
+    let tree = prelude.add(parsed.ast);
+    // Checked as a resolved program so the `carriage` header is accepted. A
+    // library has no `depart`, so that one diagnostic (T0012) is not an error.
+    let checked = check.check_program_types(tree);
+    let mut errors: u64 = 0;
+    for d in checked.diags.slice(0, checked.diags.len()) {
+        if d.code != String.from("T0012") {
+            say("{d.code} at {d.start}..{d.end}: {d.msg}");
+            errors += 1;
+        }
+    }
+    if errors > 0 { stop(); }
+    let mut loc = llvm.new_loc();
+    loc.add(0, entry, read.bytes);
+    let generated = llvm.generate_lib(tree, checked.types, loc);
+    for d in generated.diags.slice(0, generated.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if generated.diags.len() > 0 { stop(); }
+    set_text(out_path);
+    let opened = unsafe("sends standard output to the IR file") { loco_out_begin() };
+    if opened != 1 {
+        say("trainself: cannot write `{loader.text(out_path)}`");
+        stop();
+    }
+    say(generated.code);
+    let written = unsafe("finishes the IR file") { loco_out_end() };
+    if written != 1 { stop(); }
+}
+
+fn usage() {
+    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR] [--clang PATH] [--link ARG]...");
+    say("       trainself --lib runtime.carriage [-o out.ll]");
+}
+
+depart {
+    let count = unsafe("number of command-line arguments") { loco_arg_count() };
+    let mut entry: Vec<i64> = Vec.new();
+    let mut out_path: Vec<i64> = Vec.new();
+    let mut railway: Vec<i64> = Vec.new();
+    let mut rt: Vec<i64> = Vec.new();
+    let mut clang: Vec<i64> = Vec.new();
+    let mut extra: Vec<i64> = Vec.new();
+    let mut emit_ir = false;
+    let mut lib = false;
+    let mut bad = false;
+    let mut n: i32 = 1;
+    while n < count {
+        let a = argument(n);
+        let has_value = n + 1 < count;
+        if is(a, String.from("--emit-ir")) {
+            emit_ir = true;
+        } else if is(a, String.from("--lib")) {
+            lib = true;
+            emit_ir = true;
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) {
+            if !has_value {
+                say("trainself: `{loader.text(a)}` needs a value");
+                bad = true;
+            } else {
+                let v = argument(n + 1);
+                if is(a, String.from("-o")) { out_path = v; }
+                else if is(a, String.from("--railway")) { railway = v; }
+                else if is(a, String.from("--rt")) { rt = v; }
+                else if is(a, String.from("--clang")) { clang = v; }
+                else { extra = quoted(extra, v); }
+                n += 1;
+            }
+        } else if a.len() > 0 && a[0] == 45 {
+            say("trainself: unknown option `{loader.text(a)}`");
+            bad = true;
+        } else if entry.len() > 0 {
+            say("trainself: more than one input file");
+            bad = true;
+        } else {
+            entry = a;
+        }
+        n += 1;
+    }
+    if bad || entry.len() == 0 {
+        usage();
+        stop();
+    }
+    let here = own_dir();
+    // Railway: the flag, else TRAIN_RAILWAY (read by the loader), else the
+    // copy beside this executable when there is one.
+    if railway.len() == 0 {
+        let beside = join(here, k_railway());
+        if loader.exists(join(beside, k_railway_manifest())) { railway = beside; }
+    }
+    let mut request = entry;
+    if railway.len() > 0 {
+        request.push(10);
+        request = join(request, railway);
+    }
+    if !emit_ir {
+        if rt.len() == 0 { rt = variable(0); }
+        if rt.len() == 0 { rt = join(here, k_rt()); }
+        rt = as_dir(rt);
+        if !loader.exists(join(rt, k_rt_ll())) {
+            say("trainself: no runtime in `{loader.text(rt)}` (rt.ll not found); pass --rt DIR or set TRAIN_RT");
+            stop();
+        }
+        if clang.len() == 0 { clang = variable(1); }
+        if clang.len() == 0 {
+            if windows() && loader.exists(k_clang_win()) { clang = k_clang_win(); }
+            else { clang = k_clang(); }
+        }
+    }
+    if out_path.len() == 0 {
+        if ends_with(entry, k_train()) { out_path = without_tail(entry, 6); }
+        else if ends_with(entry, k_carriage()) { out_path = without_tail(entry, 9); }
+        else { out_path = entry; }
+        if emit_ir { out_path = join(out_path, k_ll()); }
+        else if windows() { out_path = join(out_path, k_exe()); }
+    }
+
+    if lib {
+        library(entry, out_path);
+        return;
+    }
+    let out = loader.load(request);
+    let mut i: u64 = 0;
+    while i < out.diags.len() {
+        let d = out.diags[i];
+        say("{d.code} in {loader.text(out.paths.get(d.file))} at {d.start}..{d.end}: {d.msg}");
+        i += 1;
+    }
+    if out.diags.len() > 0 { stop(); }
+    let resolved = modules.resolve(out.ast, out.marks, out.names);
+    for d in resolved.diags.slice(0, resolved.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    let mut fatal = false;
+    for d in resolved.diags.slice(0, resolved.diags.len()) {
+        if d.code != String.from("T0033") { fatal = true; }
+    }
+    if fatal { stop(); }
+    let program = prelude.add(resolved.ast);
+    let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+    let errors = checked.diags;
+    for d in errors.slice(0, errors.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }
+    let mut loc = llvm.new_loc();
+    let mut m: u64 = 0;
+    while m < out.names.size() {
+        loc.add(out.marks[m * 8], out.paths.get(m), out.srcs.get(m));
+        m += 1;
+    }
+    let generated = llvm.generate_at(program, checked.types, loc);
+    for d in generated.diags.slice(0, generated.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if generated.diags.len() > 0 { stop(); }
+
+    // Write the IR by sending standard output to the file.
+    let mut ir_path = out_path;
+    if !emit_ir { ir_path = join(out_path, k_ll()); }
+    set_text(ir_path);
+    let opened = unsafe("sends standard output to the IR file") { loco_out_begin() };
+    if opened != 1 {
+        say("trainself: cannot write `{loader.text(ir_path)}`");
+        stop();
+    }
+    say(generated.code);
+    let written = unsafe("finishes the IR file") { loco_out_end() };
+    if written != 1 { stop(); }
+    if emit_ir { return; }
+
+    let mut platform = k_plat_unix();
+    if windows() { platform = k_plat_win(); }
+    let mut command: Vec<i64> = Vec.new();
+    // cmd.exe strips one pair of quotes around the whole line.
+    if windows() { command.push(34); }
+    command.push(34);
+    command = join(command, clang);
+    command.push(34);
+    command = join(command, k_flags());
+    command = quoted(command, ir_path);
+    command = quoted(command, join(rt, k_rt_ll()));
+    command = quoted(command, join(rt, k_arith()));
+    command = quoted(command, join(rt, k_mem()));
+    command = quoted(command, join(rt, k_exit()));
+    command = quoted(command, join(rt, platform));
+    command = join(command, extra);
+    command = join(command, k_out_flag());
+    command.push(34);
+    command = join(command, out_path);
+    command.push(34);
+    if windows() { command.push(34); }
+    set_text(command);
+    let status = unsafe("runs clang on the IR and the runtime") { loco_run() };
+    set_text(ir_path);
+    unsafe("deletes the temporary IR file") { loco_remove(); };
+    if status != 0 { stop(); }
+}

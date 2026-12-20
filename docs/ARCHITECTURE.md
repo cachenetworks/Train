@@ -80,7 +80,10 @@ describes validation and remaining limits.
 C over `runtime/checked.h` and `strvec.h`. `llvm.carriage` (D-065) emits
 textual LLVM IR with the same value model (`i64` scalars, `%StN`/`%EnN`
 aggregates passed by value, a `Value` naming the memory slot that holds it) and
-calls the same runtime through the exported `rt_*` symbols of
-`runtime/rt_export.c`. `clang program.ll rt_export.o -o program` produces the
-executable. The runtime is the remaining C; rewriting it in Train, and then
-emitting objects without clang, is the path to a compiler with no C or Rust.
+calls its runtime through `rt_*` symbols. That runtime is not C (D-067):
+`selfhost/rt/rt.carriage` is Train, compiled to IR by the backend's library
+mode, and `arith.ll`, `mem.ll`, `io.ll`, `cli.ll`, `exit.ll` and a platform
+file are hand-written LLVM IR for what Train cannot express. The command line
+`selfhost/src/trainself.train` emits IR and runs clang on it with those
+files. It is bootstrapped from IR seeds with clang alone, so this path uses
+neither Rust nor a C compiler; LLVM and the C library remain dependencies.

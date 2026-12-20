@@ -182,16 +182,22 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Tasks: `track`, `spawn`/`await`/`cancel`, signals
 - [ ] Freight dependency packages in the module loader
 - [ ] File names on resolver and checker diagnostics (loader diagnostics already name the file)
-- [ ] A native backend, so the self-hosted compiler needs no C compiler (the LLVM backend below removes the C *emitter*; the runtime shims are still C)
+- [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
 - [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)
   - [x] Scalars, control flow, checked arithmetic and casts, `say`, `assert`
   - [x] Structs, enums, nested `match`, methods, equality
   - [x] `String`, `Vec`, `Slice`, boxed payloads, nested Vecs, ownership (copy/drop), leak-free under `TRAIN_STATS`
   - [x] Generics, traits, closures, foreign functions, multi-carriage programs
   - [x] Self-compile fixed point of the LLVM driver (`selfhost_llvm_fixed_point`, ignored test)
-  - [ ] Rewrite the C runtime (`checked.h`, `strvec.h`, `rt_export.c`) in Train
-  - [ ] Checked arithmetic as IR (overflow intrinsics) instead of runtime calls
-  - [ ] Emit objects or executables directly (no clang) once the runtime is Train
+  - [x] Runtime rewritten in Train (`selfhost/rt/rt.carriage`) and linked by the LLVM backend; `rt_export.c` removed (D-066, D-067)
+  - [x] Checked arithmetic in LLVM IR with overflow intrinsics (`selfhost/rt/arith.ll`), called per operation
+  - [x] Standard input, file reading and process services in LLVM IR (`io.ll`, `cli.ll`, platform files)
+  - [x] `trainself main.train -o main.exe`: a command line written in Train that emits IR and runs clang (`selfhost/src/trainself.train`)
+  - [x] Clang-only bootstrap from LLVM IR seeds, no Rust and no C (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test)
+  - [ ] Test the Unix platform file and `trainself` on Linux
+  - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
+  - [ ] Emit objects or executables directly, without clang
+  - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux
   - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
 
@@ -202,10 +208,7 @@ by differential tests in `crates/locomotive/tests/`.
 - [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
 - [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
 - [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
-- [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066; not yet used by a backend)
-- [ ] LLVM IR backend for the self-hosted compiler (replaces the C emitter; D-065)
-- [ ] The LLVM backend links the Train runtime instead of the C headers; checked arithmetic as LLVM overflow intrinsics
-- [ ] A `trainself` command line that compiles a file to a native executable through LLVM
+- [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066), used by the LLVM backend (D-067)
 - [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
 - [ ] A mode that skips the core prelude
 - [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test)

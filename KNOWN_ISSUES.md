@@ -1,13 +1,20 @@
 # Known Issues and Limitations
 
 - The self-hosted LLVM backend (`selfhost/src/llvm.carriage`, D-065) needs
-  LLVM (clang) to turn IR into an executable and still links the C runtime
-  (`rt_export.c`, `input.c`, `files.c`); nothing is rewritten in Train yet. It
+  LLVM (clang) to turn IR into an executable. Its runtime is no longer C
+  (D-067): strings, vectors and boxes are Train (`selfhost/rt/rt.carriage`),
+  and what Train cannot express is hand-written LLVM IR in `selfhost/rt`
+  (raw memory, checked arithmetic, standard input and files, process
+  services). The Unix platform file (`platform_unix.ll`) is untested: the
+  `trainself` command line and the IR runtime have only been run on Windows.
+  Runtime calls are not inlined into compiled programs (separate objects, no
+  LTO), so the LLVM-built compiler takes about three times as long on its own
+  source as with the old C runtime (9 s against 3 s). Statistics come from
+  the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports and rejects the same ones with
   T0099 (no `f32`/`f64`, tasks, generic methods, closures in collections or
-  struct fields). The `rt_` symbol prefix differs from the C names. Checked
-  arithmetic is a runtime call per operation, so generated code is slower than
-  it could be. The runtime words some panics differently from `trainc` (casts,
+  struct fields). Checked arithmetic is a call into `arith.ll` per operation,
+  not inline IR. The runtime words some panics differently from `trainc` (casts,
   negation, slice bounds); the backend shares those messages with the C
   backend. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.

@@ -17,8 +17,14 @@ three stages emit byte-identical C (`selfhost_fixed_point` test, D-063). What st
 
 ## LLVM backend (D-065)
 
-`selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR; the C
-runtime is exported through `selfhost/runtime/rt_export.c`. Measured with
+`selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR. Since
+D-067 nothing in this pipeline is C: the runtime is Train
+(`selfhost/rt/rt.carriage`, compiled by the backend's library mode) plus
+hand-written LLVM IR, and `selfhost/src/trainself.train` is a command line
+written in Train (`trainself main.train -o main.exe`) that emits IR and runs
+clang. It bootstraps from the IR seeds in `selfhost/seed` with clang alone
+(`scripts/trainself_bootstrap.py`, `selfhost_trainself` test): the seeded
+compiler reproduces both seeds exactly, so it is at a fixed point. Measured with
 `cargo test -p locomotive --test selfhost_llvm -- --nocapture` (clang 23): 291
 programs go through LLVM and match `trainc` (179 scalar/closure, 6 panic, 42
 ownership with no live strings, vecs or boxes, 2 leak-free loops, 24 generics,

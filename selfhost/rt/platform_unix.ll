@@ -1,4 +1,4 @@
-; Platform layer for Unix-like systems: one byte to standard error.
+; Platform layer for Unix-like systems: standard error and standard input.
 declare i64 @write(i32, ptr, i64)
 
 define void @tr_err(i64 %byte) {
@@ -7,4 +7,63 @@ define void @tr_err(i64 %byte) {
   store i8 %b, ptr %slot, align 1
   %n = call i64 @write(i32 2, ptr %slot, i64 1)
   ret void
+}
+
+; Standard input.
+declare i64 @read(i32, ptr, i64)
+
+define i64 @tr_stdin_read(ptr %buffer, i64 %size) {
+  %n = call i64 @read(i32 0, ptr %buffer, i64 %size)
+  ret i64 %n
+}
+
+; Command line, executable path and standard output (glibc on Linux). The
+; arguments are captured by an initialiser, which glibc calls with argc and
+; argv. Not yet exercised by a test: the `trainself` command line is tested on
+; Windows only.
+declare i64 @readlink(ptr, ptr, i64)
+@stdout = external global ptr
+
+@tr_saved_argc = internal global i32 0
+@tr_saved_argv = internal global ptr null
+@tr_self = internal global [4097 x i8] zeroinitializer
+@tr_proc_self = private unnamed_addr constant [15 x i8] c"/proc/self/exe\00"
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @tr_capture, ptr null }]
+
+define internal void @tr_capture(i32 %argc, ptr %argv, ptr %envp) {
+  store i32 %argc, ptr @tr_saved_argc, align 4
+  store ptr %argv, ptr @tr_saved_argv, align 8
+  ret void
+}
+
+define i32 @tr_argc() {
+  %n = load i32, ptr @tr_saved_argc, align 4
+  ret i32 %n
+}
+
+define ptr @tr_argv() {
+  %v = load ptr, ptr @tr_saved_argv, align 8
+  ret ptr %v
+}
+
+define ptr @tr_self_path() {
+entry:
+  %n = call i64 @readlink(ptr @tr_proc_self, ptr @tr_self, i64 4096)
+  %bad = icmp slt i64 %n, 0
+  br i1 %bad, label %none, label %ok
+ok:
+  %end = getelementptr [4097 x i8], ptr @tr_self, i64 0, i64 %n
+  store i8 0, ptr %end, align 1
+  ret ptr @tr_self
+none:
+  ret ptr null
+}
+
+define ptr @tr_stdout() {
+  %f = load ptr, ptr @stdout, align 8
+  ret ptr %f
+}
+
+define i32 @tr_is_windows() {
+  ret i32 0
 }

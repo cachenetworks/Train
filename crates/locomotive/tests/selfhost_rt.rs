@@ -30,7 +30,7 @@ fn train_runtime_matches_expected_output() {
     std::fs::create_dir_all(&work).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
     let mut objects = Vec::new();
-    for source in ["mem.ll", platform] {
+    for source in ["mem.ll", platform, "check_panic.ll"] {
         let object = work.join(source).with_extension("o");
         let built = Command::new(&clang)
             .arg("-c")
@@ -115,29 +115,29 @@ fn llvm_checked_arithmetic_matches_train() {
     // (function, a, b, third argument, message)
     let min = "-9223372036854775807 - 1";
     let cases: &[(&str, &str, &str, &str, &str)] = &[
-        ("wadd", "9223372036854775807", "1", "7", "attempt to add with overflow"),
-        ("wadd", "127", "1", "4", "attempt to add with overflow"),
-        ("wadd", "255", "1", "8", "attempt to add with overflow"),
-        ("wadd", "-1", "1", "11", "attempt to add with overflow"),
-        ("wsub", min, "1", "7", "attempt to subtract with overflow"),
-        ("wsub", "0", "1", "8", "attempt to subtract with overflow"),
-        ("wsub", "0", "1", "11", "attempt to subtract with overflow"),
-        ("wsub", "-32768", "1", "5", "attempt to subtract with overflow"),
-        ("wmul", "3037000500", "3037000500", "7", "attempt to multiply with overflow"),
-        ("wmul", "65536", "65536", "10", "attempt to multiply with overflow"),
-        ("wmul", "-1", "2", "11", "attempt to multiply with overflow"),
-        ("wmul", "-65536", "32769", "6", "attempt to multiply with overflow"),
-        ("wquotient", "1", "0", "7", "attempt to divide by zero"),
-        ("wquotient", "1", "0", "11", "attempt to divide by zero"),
-        ("wquotient", min, "-1", "7", "attempt to divide with overflow"),
-        ("wquotient", "-128", "-1", "4", "attempt to divide with overflow"),
-        ("wremainder", "1", "0", "9", "attempt to calculate the remainder with a divisor of zero"),
-        ("wremainder", "-2147483648", "-1", "6", "attempt to calculate the remainder with overflow"),
-        ("wconvert", "256", "7", "8", "value out of range in `as` conversion"),
-        ("wconvert", "-1", "7", "11", "value out of range for `u64` in `as` conversion"),
-        ("wconvert", "-1", "11", "10", "value out of range in `as` conversion"),
-        ("wconvert", "55296", "10", "2", "invalid Unicode scalar in `as` conversion"),
-        ("wconvert", "1114112", "10", "2", "invalid Unicode scalar in `as` conversion"),
+        ("rt_wadd", "9223372036854775807", "1", "7", "attempt to add with overflow"),
+        ("rt_wadd", "127", "1", "4", "attempt to add with overflow"),
+        ("rt_wadd", "255", "1", "8", "attempt to add with overflow"),
+        ("rt_wadd", "-1", "1", "11", "attempt to add with overflow"),
+        ("rt_wsub", min, "1", "7", "attempt to subtract with overflow"),
+        ("rt_wsub", "0", "1", "8", "attempt to subtract with overflow"),
+        ("rt_wsub", "0", "1", "11", "attempt to subtract with overflow"),
+        ("rt_wsub", "-32768", "1", "5", "attempt to subtract with overflow"),
+        ("rt_wmul", "3037000500", "3037000500", "7", "attempt to multiply with overflow"),
+        ("rt_wmul", "65536", "65536", "10", "attempt to multiply with overflow"),
+        ("rt_wmul", "-1", "2", "11", "attempt to multiply with overflow"),
+        ("rt_wmul", "-65536", "32769", "6", "attempt to multiply with overflow"),
+        ("rt_wquotient", "1", "0", "7", "attempt to divide by zero"),
+        ("rt_wquotient", "1", "0", "11", "attempt to divide by zero"),
+        ("rt_wquotient", min, "-1", "7", "attempt to divide with overflow"),
+        ("rt_wquotient", "-128", "-1", "4", "attempt to divide with overflow"),
+        ("rt_wremainder", "1", "0", "9", "attempt to calculate the remainder with a divisor of zero"),
+        ("rt_wremainder", "-2147483648", "-1", "6", "attempt to calculate the remainder with overflow"),
+        ("rt_wconvert", "256", "7", "8", "value out of range in `as` conversion"),
+        ("rt_wconvert", "-1", "7", "11", "value out of range for `u64` in `as` conversion"),
+        ("rt_wconvert", "-1", "11", "10", "value out of range in `as` conversion"),
+        ("rt_wconvert", "55296", "10", "2", "invalid Unicode scalar in `as` conversion"),
+        ("rt_wconvert", "1114112", "10", "2", "invalid Unicode scalar in `as` conversion"),
     ];
     let source = work.join("case.train");
     let exe = work.join(locomotive::exe_name("arith_case"));
