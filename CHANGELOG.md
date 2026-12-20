@@ -5,6 +5,17 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- `trainlsp` publishes resolver and checker diagnostics for the file they
+  belong to (sorted as trainc prints them, with `help:` lines), reads the core
+  prelude and Railway from disk like `trainself` and publishes the prelude
+  file, and answers hover (floats, arrays, generics, `()`, closure calls,
+  places, `?`, `for`/`iter`, tasks) and definition (generic calls, captures,
+  aliases, trait impls) as Signal does. `selfhost_lsp` now compares the
+  servers message for message. Signal: go to definition works for calls of
+  generic functions and methods, and for aliased locals returns the
+  declaration. The checker offers `check_program_shown` (type text per
+  expression) for the language server.
+
 - Self-host diagnostic parity (D-088): T0087 task-handle checks follow
   trainc's control-flow graph, with the same reasons, closure names, spans and
   help. `trainself` lists the available Railway modules and the Railway

@@ -226,7 +226,8 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
   - [x] `trainfmt` over a project (`src/` and `tests/`) and over directories, sharing the walk with `train fmt` (D-085); `train fmt` has no standard-input mode, so neither has `trainfmt`
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
-  - [ ] `trainlsp`: file names on resolver and checker diagnostics (placed in the entry file today), the core prelude from disk, and the other differences from Signal in D-077
+  - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
+  - [ ] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache
 
 ## Architecture: separate compiler, core, Railway and runtime
 

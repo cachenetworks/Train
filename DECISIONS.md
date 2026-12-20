@@ -1581,3 +1581,16 @@ directory in its notes; this was chosen over leaving the listing to trainc
 only. The bootstrap script and all test link lines changed together.
 `llvm.reject` records the module of the function being generated
 (`Output.mods`), so T0099 is rendered with file and snippet.
+
+## Addendum to D-077: `trainlsp` uses the file tables and the core from disk (2026-12-21)
+
+Differences 4 to 6 of D-077 are closed: file names, the core from disk, and
+the `help:` line. Diagnostics come from the resolver's and checker's file
+tables and are sorted in trainc's order. Hover types come from `Typed.shown`
+(recorded by the checker only for the language server) instead of being
+reconstructed from type codes, and expression extents are the parser's `wide`
+spans. The core is found by a copy of `driver.find_libs` in `lsp_front`,
+because boarding `driver` would pull in `sys` and `input`, which clash with
+the extern declarations of `trainlsp.train` (T0025) and need `fs.ll`. Two
+Signal bugs (definition of generic calls, definition of aliased locals) were
+fixed in `crates/locomotive/src/ide.rs` instead of being copied.

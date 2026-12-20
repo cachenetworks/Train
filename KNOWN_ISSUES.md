@@ -278,14 +278,17 @@
   rename, references or workspace symbols. It does not load Freight
   dependencies, so `board` of a package reports T0032 in the editor. Go to
   definition covers functions, methods and `let` locals, not types or fields.
-- **`trainlsp` (the language server written in Train, D-077) is not a drop-in
-  replacement for Signal yet.** It answers the same requests, but it words syntax errors
-  differently, places resolver and checker diagnostics in the entry file (it
-  does not use the file tables `trainself` has since D-076), uses the embedded
-  `Option`/`Result` prelude rather than `core/`, and cannot print hover types
-  for unit, closures or generic instances. Floats, fixed arrays and tasks are
-  accepted by the shared front end since D-068, D-069 and D-071, but the
-  `selfhost_lsp` sessions do not exercise them. See D-077.
+- **`trainlsp` (the language server written in Train, D-077)** matches Signal
+  on diagnostics, hover, definition and outline in `selfhost_lsp`, which
+  compares the two servers message for message. It differs in
+  `serverInfo.name`, in the OS wording of the missing-manifest error, in hover
+  on a `track` group's lowered calls, and in definition of task handles
+  declared in loops and of closure parameters inside task closures (Signal
+  answers differently or null). It answers definition of locals inside
+  first-class closure bodies, which Signal does not. It re-analyses the whole
+  program on every request (no cache), and has no `--core` option: the core
+  library and Railway are found through `TRAIN_CORE`/`TRAIN_RAILWAY`, beside
+  the executable, or in `../lib/train`.
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
   `cargo install --path crates/train-lsp`.
