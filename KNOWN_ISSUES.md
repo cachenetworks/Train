@@ -1,5 +1,14 @@
 # Known Issues and Limitations
 
+- **Tasks, async functions and signals in the self-hosted compiler (D-071)**
+  work through the LLVM backend only (the C emitter rejects them with T0099).
+  The pthread half of the task runtime (`platform_unix.ll`) is untested. Not
+  supported: workers and signals over `f32`/`f64` (the self-hosted compiler has
+  no floats yet), async functions used as values, async methods, and a `spawn`
+  handle used inside a closure (trainc accepts it; the self-hosted handle
+  analysis reports T0099). Concurrent `say` calls may interleave their output
+  characters. A task's runtime tables are per thread and freed when it ends,
+  which is correct because only scalars cross between tasks.
 - The self-hosted LLVM backend (`selfhost/src/llvm.carriage`, D-065) needs
   LLVM (clang) to turn IR into an executable. Its runtime is no longer C
   (D-067): strings, vectors and boxes are Train (`selfhost/rt/rt.carriage`),
@@ -12,7 +21,7 @@
   source as with the old C runtime (9 s against 3 s). Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports and rejects the same ones with
-  T0099 (no `f32`/`f64`, tasks, generic methods, closures in collections or
+  T0099 (no `f32`/`f64`, generic methods, closures in collections or
   struct fields). Checked arithmetic is a call into `arith.ll` per operation,
   not inline IR. The runtime words some panics differently from `trainc` (casts,
   negation, slice bounds); the backend shares those messages with the C

@@ -357,7 +357,6 @@ const TASK_PROGRAMS: &[&str] = &[
     "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); say(await h); }",
     "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); cancel h; say(\"cancelled\"); }",
     "async fn add(a: u8, b: u8) -> u8 { a + b } depart { track { let x = add(1, 2); let y = add(250, 5); } say(x); say(y); }",
-    "async fn add(a: u8, b: u8) -> u8 { a + b } depart { say(await add(250, 6)); }",
     "async fn flip(b: bool) -> bool { !b } async fn up(c: char) -> char { if c == 'a' { 'A' } else { c } } depart { say(await flip(true)); say(await up('a')); say(await up('b')); }",
     "signal s: i64; depart { emit s(1); emit s(2); say(listen s()); say(listen s()); }",
     "signal s: bool; signal t: u32; depart { emit t(4294967295); emit s(true); say(listen s()); say(listen t()); }",
@@ -371,14 +370,21 @@ const TASK_PROGRAMS: &[&str] = &[
     include_str!("../../../tests/run-pass/tasks_handles.train"),
     include_str!("../../../tests/run-pass/signals_fifo.train"),
     include_str!("../../../tests/run-pass/tasks_stress.train"),
+];
+
+// A task that panics ends the process with status 101 and one whole message.
+const TASK_PANIC_PROGRAMS: &[&str] = &[
     include_str!("../../../tests/run-fail/tasks_panic_overflow.train"),
     include_str!("../../../tests/run-fail/tasks_panic_index.train"),
     include_str!("../../../tests/run-fail/concurrent_panic.train"),
+    "async fn add(a: u8, b: u8) -> u8 { a + b } depart { say(await add(250, 6)); }",
+    "async fn bad(d: i64) -> i64 { 10 / d } depart { track { let a = bad(1); let b = bad(0); } say(a + b); }",
+    "signal s: i64; async fn waits() -> i64 { listen s() } async fn dies() -> i64 { assert(false); 0 } depart { track { let a = waits(); let b = dies(); } say(a); }",
 ];
 
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 291 + 20;
+const MIN_PASSING_PROGRAMS: usize = 291 + 23;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
@@ -646,8 +652,9 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 7] = [
+    let groups: [(&str, &[&str], bool); 8] = [
         ("tasks", TASK_PROGRAMS, true),
+        ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
         ("panic", PANIC_PROGRAMS, false),
         ("ownership", OWNERSHIP_PROGRAMS, true),

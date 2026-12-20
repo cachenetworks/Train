@@ -20,7 +20,7 @@ language cannot express:
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file is untested. |
+| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path, and the thread, lock and condition-variable primitives of the task runtime (Win32 `_beginthreadex` and SRW locks; pthreads). The Unix file is untested. |
 
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.
@@ -29,6 +29,23 @@ Checked arithmetic needs wrapping and unsigned operations that Train does not
 have, which is why it is IR. A program needs `rt.ll`, `arith.ll`, `mem.ll`,
 `exit.ll` and one platform file; only the compiler itself needs `io.ll` and
 `cli.ll`.
+
+## Tasks and signals (D-071)
+
+`track`, `spawn`/`await`/`cancel`, `async fn` workers and signals run on OS
+threads. The task runtime is the `task_*` functions at the end of
+`rt.carriage`, in Train, over the thread primitives in the platform file
+(`tr_thread_start`, `tr_thread_join`, `tr_lock`, `tr_unlock`, `tr_wait`,
+`tr_wake`); there is no C. Only scalars cross between tasks, so the runtime
+state block in `mem.ll` is thread-local and every task has its own string,
+vector and box tables (freed when the task ends). What tasks share is one
+global lock, one condition variable, the cancel flags and the FIFO queue of
+signal messages (shared words from `tr_shared`). The first thread to panic
+takes `tr_panic_enter`, so panic messages never interleave. The compiler
+emits one thunk per async function (`th_fn_<name>`) that installs the copy and
+drop hooks in the new thread, unpacks the argument cells and calls the worker.
+`check.train` exercises the signal queue; `selfhost_llvm` runs tasks, panics
+in tasks and, repeatedly, the stress programs.
 
 ## Testing
 
