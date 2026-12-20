@@ -1,0 +1,218 @@
+board token;
+board lexer;
+board ast;
+board parser;
+board loader;
+board lint;
+
+// The Train linter's command line, written in Train (D-074):
+//
+//     trainlint [--strict] [--quiet] [--list FILE] FILE...
+//
+// Lints each `.train` or `.carriage` file with the Inspector in
+// `selfhost/src/lint.carriage`, a port of `crates/train-lint`, and prints one
+// block per warning:
+//
+//     warning[L0001]: variable `x` is never used
+//       --> PATH:LINE:COL (START..END)
+//       = help: remove it, or rename it to `_x` to keep it on purpose
+//       = fix: START..END => "_x"
+//
+// Offsets are byte offsets, as in the Rust linter's spans. Text is escaped
+// (`\n`, `\r`, `\t` and `\\`) so every field stays on one line. A file the
+// Train front end cannot read or parse is reported as
+// `error: PATH: ...`; a file it can parse but whose lints could differ from
+// `train lint` (trainc lowers some constructs that this parser keeps) is
+// reported as `unsupported: PATH: reason` and gets no lints. `--list FILE`
+// reads one path per line. Like `train lint`, the exit status is 0 unless
+// `--strict` is given and there are warnings; errors always give status 1.
+
+unsafe extern "C" fn loco_input_reject();
+unsafe extern "C" fn loco_arg_count() -> i32;
+unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
+
+struct Counts {
+    files: u64,
+    issues: u64,
+    fixable: u64,
+    errors: u64,
+    skipped: u64,
+}
+
+struct Pos {
+    line: u64,
+    col: u64,
+}
+
+fn argument(n: i32) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of a command-line argument") { loco_arg_byte(n, i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    out
+}
+
+fn is(a: Vec<i64>, flag: String) -> bool {
+    loader.text(a) == flag
+}
+
+// 1-based line and column (counted in characters) of byte offset `at`.
+fn position(src: Vec<i64>, at: u64) -> Pos {
+    let mut line: u64 = 1;
+    let mut col: u64 = 1;
+    let mut i: u64 = 0;
+    while i < at && i < src.len() {
+        let c = src[i];
+        if c == 10 {
+            line += 1;
+            col = 1;
+        } else if c < 128 || c >= 192 {
+            col += 1;
+        }
+        i += 1;
+    }
+    Pos { line: line, col: col }
+}
+
+fn lint_file(path: Vec<i64>, quiet: bool) -> Counts {
+    let shown = loader.text(path);
+    let mut c = Counts { files: 1, issues: 0, fixable: 0, errors: 0, skipped: 0 };
+    let read = loader.read_file(path);
+    if !read.found {
+        say("error: {shown}: cannot read the file");
+        c.errors = 1;
+        return c;
+    }
+    let src = read.bytes;
+    let lexed = lexer.lex(src);
+    if lexed.diags.len() > 0 {
+        let d = lexed.diags[0];
+        say("error: {shown}: {d.code} at {d.start}..{d.end}: {d.msg}");
+        c.errors = 1;
+        return c;
+    }
+    let parsed = parser.parse(lexed.tokens);
+    if parsed.diags.len() > 0 {
+        let d = parsed.diags[0];
+        say("error: {shown}: {d.code} at {d.start}..{d.end}: {d.msg}");
+        c.errors = 1;
+        return c;
+    }
+    let done = lint.lint(parsed.ast, src, lexed.tokens);
+    if done.why.len() > 0 {
+        let why = done.why;
+        say("unsupported: {shown}: {why}");
+        c.skipped = 1;
+        return c;
+    }
+    let mut i: u64 = 0;
+    while i < done.lints.len() {
+        let l = done.lints[i];
+        i += 1;
+        let p = position(src, l.start);
+        say("warning[L000{l.code}]: {l.msg}");
+        say("  --> {shown}:{p.line}:{p.col} ({l.start}..{l.end})");
+        say("  = help: {l.help}");
+        if l.fixed {
+            say("  = fix: {l.fix_start}..{l.fix_end} => \"{l.repl}\"");
+            c.fixable += 1;
+        }
+        c.issues += 1;
+    }
+    c
+}
+
+fn add(a: Counts, b: Counts) -> Counts {
+    Counts {
+        files: a.files + b.files,
+        issues: a.issues + b.issues,
+        fixable: a.fixable + b.fixable,
+        errors: a.errors + b.errors,
+        skipped: a.skipped + b.skipped,
+    }
+}
+
+fn stop() {
+    unsafe("ends the process with status 1") { loco_input_reject(); };
+}
+
+fn usage() {
+    say("usage: trainlint [--strict] [--quiet] [--list FILE] FILE...");
+}
+
+depart {
+    let count = unsafe("number of command-line arguments") { loco_arg_count() };
+    let mut total = Counts { files: 0, issues: 0, fixable: 0, errors: 0, skipped: 0 };
+    let mut strict = false;
+    let mut quiet = false;
+    let mut any = false;
+    let mut bad = false;
+    let mut n: i32 = 1;
+    while n < count {
+        let a = argument(n);
+        if is(a, String.from("--strict")) {
+            strict = true;
+        } else if is(a, String.from("--quiet")) {
+            quiet = true;
+        } else if is(a, String.from("--list")) {
+            if n + 1 >= count {
+                say("trainlint: `--list` needs a file");
+                bad = true;
+            } else {
+                n += 1;
+                let listed = loader.read_file(argument(n));
+                if !listed.found {
+                    say("trainlint: cannot read the list `{loader.text(argument(n))}`");
+                    bad = true;
+                } else {
+                    let mut line: Vec<i64> = Vec.new();
+                    let mut k: u64 = 0;
+                    while k <= listed.bytes.len() {
+                        let mut ch: i64 = 10;
+                        if k < listed.bytes.len() { ch = listed.bytes[k]; }
+                        if ch == 10 {
+                            if line.len() > 0 {
+                                total = add(total, lint_file(line, quiet));
+                                any = true;
+                            }
+                            line = Vec.new();
+                        } else if ch != 13 {
+                            line.push(ch);
+                        }
+                        k += 1;
+                    }
+                }
+            }
+        } else if a.len() > 0 && a[0] == 45 {
+            say("trainlint: unknown option `{loader.text(a)}`");
+            bad = true;
+        } else {
+            total = add(total, lint_file(a, quiet));
+            any = true;
+        }
+        n += 1;
+    }
+    if bad || !any {
+        usage();
+        stop();
+    }
+    if !quiet {
+        let issues = total.issues;
+        let fixable = total.fixable;
+        if issues == 0 {
+            say("Inspector found nothing to report.");
+        } else {
+            say("Inspector found {issues} issue(s); `train repair` can fix {fixable}.");
+        }
+        let files = total.files;
+        let skipped = total.skipped;
+        let errors = total.errors;
+        say("Inspected {files} file(s): {skipped} unsupported, {errors} with errors.");
+    }
+    if total.errors > 0 { stop(); }
+    if strict && total.issues > 0 { stop(); }
+}

@@ -19,7 +19,9 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py --install DIR  # also install
 
 --install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
-compiler looks for its runtime and standard library.
+compiler looks for its runtime and standard library. It also builds
+DIR/trainlint, the linter written in Train (selfhost/src/trainlint.train),
+with the installed compiler.
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -36,6 +38,7 @@ RT = os.path.join(SELF, "rt")
 SEED = os.path.join(SELF, "seed", "trainself.ll")
 SEED_RT = os.path.join(SELF, "seed", "rt.ll")
 ENTRY = os.path.join(SELF, "src", "trainself.train")
+LINT_ENTRY = os.path.join(SELF, "src", "trainlint.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
@@ -131,6 +134,16 @@ def main():
                 shutil.rmtree(railway)
             shutil.copytree(os.path.join(ROOT, "railway"), railway)
             print("installed: %s" % final)
+            # trainlint is a Train program that reads files itself, so it links
+            # the runtime's file and command-line shims (io.ll, cli.ll).
+            lint = os.path.join(target, "trainlint" + SUFFIX)
+            build = [final, LINT_ENTRY, "-o", lint, "--clang", clang]
+            for shim in ("io.ll", "cli.ll"):
+                build += ["--link", os.path.join(target, "rt", shim)]
+            if WINDOWS:
+                build += ["--link", "-Wl,/STACK:268435456"]
+            emit(final, build[1:])
+            print("installed: %s" % lint)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
