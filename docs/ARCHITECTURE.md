@@ -47,7 +47,8 @@ self-hosted compiler's command line, `trainself`, does the same through
 `selfhost/src/libs.carriage`: the same discovery order and manifest checks
 (without the repository fallback), `--core`, `--railway` and `--no-railway`
 flags, and a prelude read from `core/prelude.carriage` (D-076). Only the
-frozen C drivers keep an embedded prelude.
+stdin test drivers (`validate`, `check_paths` and the `*_llvm.train` drivers)
+still use the embedded prelude of `selfhost/src/prelude.carriage`.
 
 ## Modules
 
