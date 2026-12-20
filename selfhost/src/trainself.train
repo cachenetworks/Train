@@ -10,19 +10,24 @@ board prelude;
 board loader;
 board libs;
 board report;
+board irlink;
 
 // The Train compiler's command line, written in Train:
 //
 //     trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR]
 //                          [--no-railway] [--rt DIR] [--package NAME=DIR]...
-//                          [--clang PATH] [--link ARG]...
+//                          [--clang PATH] [--link ARG]... [--keep-ir]
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
 // It loads the entry file and every boarded carriage, checks the program,
 // emits LLVM IR and runs clang to produce a native executable, linked with
 // the runtime in the `rt` directory (rt.ll, arith.ll, mem.ll, exit.ll and a
-// platform file). `--emit-ir` stops after writing the IR. `--link` passes one
+// platform file). The program, the runtime IR and every `--link` file ending
+// in `.ll` are merged into one module (selfhost/src/irlink.carriage) so clang
+// inlines the runtime's small functions; if the merge is refused they are
+// compiled separately. `--keep-ir` keeps that IR file (`OUT.ll`).
+// `--emit-ir` stops after writing the IR. `--link` passes one
 // more input or option to clang. `-g` adds debug information (LLVM debug
 // metadata: line tables, functions and primitive scalar locals) and passes
 // `-g` to clang. `--check` reports diagnostics and writes
@@ -479,7 +484,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -493,12 +498,17 @@ depart {
     let mut rt: Vec<i64> = Vec.new();
     let mut clang: Vec<i64> = Vec.new();
     let mut extra: Vec<i64> = Vec.new();
+    // `--link` files ending in `.ll`: merged with the program (irlink) or,
+    // when that is refused, passed to clang in `extra_ir`.
+    let mut link_ir = loader.new_table();
+    let mut extra_ir: Vec<i64> = Vec.new();
     // Dependency packages, one `\nNAME=DIR` line each, as the loader reads them.
     let mut packages: Vec<i64> = Vec.new();
     let mut emit_ir = false;
     let mut lib = false;
     let mut check_only = false;
     let mut no_railway = false;
+    let mut keep_ir = false;
     let mut debug = false;
     let mut bad = false;
     let mut n: i32 = 1;
@@ -515,6 +525,8 @@ depart {
             emit_ir = true;
         } else if is(a, String.from("--no-railway")) {
             no_railway = true;
+        } else if is(a, String.from("--keep-ir")) {
+            keep_ir = true;
         } else if is(a, String.from("-g")) {
             debug = true;
         } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) {
@@ -542,6 +554,10 @@ depart {
                         say("trainself: `--package` takes NAME=DIR, the package name and its directory");
                         bad = true;
                     }
+                }
+                else if ends_with(v, k_ll()) {
+                    link_ir.add(v);
+                    extra_ir = quoted(extra_ir, v);
                 }
                 else { extra = quoted(extra, v); }
                 n += 1;
@@ -723,6 +739,33 @@ depart {
 
     let mut platform = k_plat_unix();
     if windows() { platform = k_plat_win(); }
+    // The program and its runtime IR are merged into one module so clang
+    // inlines the runtime's small functions (checked arithmetic, casts,
+    // memory access); when the merge is refused they are compiled apart.
+    let mut parts = loader.new_table();
+    parts.add(ir_path);
+    parts.add(join(rt, k_rt_ll()));
+    parts.add(join(rt, k_arith()));
+    parts.add(join(rt, k_mem()));
+    parts.add(join(rt, k_exit()));
+    parts.add(join(rt, platform));
+    let mut p: u64 = 0;
+    while p < link_ir.size() {
+        parts.add(link_ir.get(p));
+        p += 1;
+    }
+    let merged = irlink.merge(parts);
+    if merged.ok {
+        set_text(ir_path);
+        let reopened = unsafe("sends standard output to the IR file") { loco_out_begin() };
+        if reopened != 1 {
+            say("trainself: cannot write `{loader.text(ir_path)}`");
+            stop();
+        }
+        say(merged.text);
+        let rewritten = unsafe("finishes the IR file") { loco_out_end() };
+        if rewritten != 1 { stop(); }
+    }
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
@@ -733,11 +776,14 @@ depart {
     // " -g"
     if debug { command = join(command, Vec.from([32, 45, 103])); }
     command = quoted(command, ir_path);
-    command = quoted(command, join(rt, k_rt_ll()));
-    command = quoted(command, join(rt, k_arith()));
-    command = quoted(command, join(rt, k_mem()));
-    command = quoted(command, join(rt, k_exit()));
-    command = quoted(command, join(rt, platform));
+    if !merged.ok {
+        command = quoted(command, join(rt, k_rt_ll()));
+        command = quoted(command, join(rt, k_arith()));
+        command = quoted(command, join(rt, k_mem()));
+        command = quoted(command, join(rt, k_exit()));
+        command = quoted(command, join(rt, platform));
+        command = join(command, extra_ir);
+    }
     command = join(command, extra);
     command = join(command, k_out_flag());
     command.push(34);
@@ -746,7 +792,9 @@ depart {
     if windows() { command.push(34); }
     set_text(command);
     let status = unsafe("runs clang on the IR and the runtime") { loco_run() };
-    set_text(ir_path);
-    unsafe("deletes the temporary IR file") { loco_remove(); };
+    if !keep_ir {
+        set_text(ir_path);
+        unsafe("deletes the temporary IR file") { loco_remove(); };
+    }
     if status != 0 { stop(); }
 }

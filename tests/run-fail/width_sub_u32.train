@@ -1,0 +1,6 @@
+// panic: attempt to subtract with overflow
+fn op(a: u32, b: u32) -> u32 { a - b }
+depart {
+    say(op(1, 1));
+    say(op(0, 1));
+}

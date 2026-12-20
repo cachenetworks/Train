@@ -1,0 +1,6 @@
+// panic: value out of range for `u32` in `as` conversion
+fn op(v: i64) -> u32 { v as u32 }
+depart {
+    say(op(0));
+    say(op(-1));
+}
