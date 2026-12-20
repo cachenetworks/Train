@@ -1,0 +1,54 @@
+// Workers over every integer width, bool and char: arguments and results cross threads unchanged.
+async fn add8(a: i8, b: i8) -> i8 { a + b }
+async fn mul8(a: u8, b: u8) -> u8 { a * b }
+async fn neg16(a: i16) -> i16 { -a }
+async fn wide16(a: u16, b: u16) -> u16 { a + b }
+async fn sum32(a: i32, b: i32, c: i32) -> i32 { a + b + c }
+async fn big32(a: u32) -> u32 { a / 2 + a / 4 }
+async fn id64(a: i64) -> i64 { a }
+async fn huge(a: u64) -> u64 { a - 1 }
+async fn flip(b: bool) -> bool { !b }
+async fn next(c: char) -> char { if c == 'a' { 'b' } else { 'z' } }
+async fn seven() -> i64 { 7 }
+depart {
+    say(await add8(-100, 27));
+    say(await mul8(15, 17));
+    say(await neg16(-300));
+    say(await wide16(65000, 500));
+    say(await sum32(-1, -2, -3));
+    say(await big32(4294967295));
+    say(await id64(-9223372036854775807));
+    say(await huge(18446744073709551615));
+    say(await flip(false));
+    say(await next('a'));
+    say(await next('q'));
+    say(await seven());
+    track {
+        let a = add8(-128, 127);
+        let b = mul8(255, 1);
+        let c = neg16(32767);
+        let d = wide16(0, 65535);
+        let e = sum32(-2147483648, 2147483647, 5);
+        let f = big32(0);
+        let g = id64(9223372036854775807);
+        let h = huge(1);
+        let i = flip(true);
+        let j = next('z');
+        let k = seven();
+    }
+    say(a);
+    say(b);
+    say(c);
+    say(d);
+    say(e);
+    say(f);
+    say(g);
+    say(h);
+    say(i);
+    say(j);
+    say(k);
+    let t = spawn add8(1, 2);
+    let u = spawn id64(40);
+    say(await u + 2);
+    say(await t);
+}

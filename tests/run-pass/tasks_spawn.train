@@ -1,0 +1,70 @@
+// Spawned handles awaited out of order, on both branches, in loops, and inside workers; cancellation of a spinning worker.
+async fn square(n: i64) -> i64 { n * n }
+async fn sum_to(n: i64) -> i64 {
+    let mut t = 0;
+    for i in 0..n { t += i; }
+    t
+}
+async fn spin() -> i64 {
+    let mut n = 0;
+    while !cancelled() { n += 1; }
+    return -1;
+}
+async fn spin_limit(limit: i64) -> i64 {
+    let mut n = 0;
+    while n < limit {
+        if cancelled() { return -n - 1; }
+        n += 1;
+    }
+    n
+}
+async fn nested(n: i64) -> i64 {
+    let a = spawn square(n);
+    let b = spawn sum_to(n);
+    let c = spawn square(n + 1);
+    await c - await b + await a
+}
+async fn deep(n: i64) -> i64 {
+    if n == 0 { return 1; }
+    let h = spawn deep(n - 1);
+    await h + 1
+}
+depart {
+    let a = spawn square(9);
+    let b = spawn sum_to(100);
+    let c = spawn nested(6);
+    say(await c);
+    say(await a);
+    say(await b);
+    let s = spawn spin();
+    cancel s;
+    say("cancelled spinner");
+    let l = spawn spin_limit(9223372036854775807);
+    cancel l;
+    say("cancelled limit");
+    let q = spawn spin_limit(1000);
+    say(await q);
+    for i in 0..10 {
+        let t = spawn square(i);
+        if i % 3 == 0 {
+            cancel t;
+        } else if i % 3 == 1 {
+            say(await t);
+        } else {
+            let u = await t;
+            say(u + 1000);
+        }
+    }
+    let mut k = 0;
+    while k < 5 {
+        let h = spawn sum_to(k * 10);
+        k += 1;
+        say(await h);
+    }
+    say(await deep(20));
+    let m = match 3 {
+        3 => { let z = spawn square(5); await z },
+        _ => { let z = spawn square(6); await z },
+    };
+    say(m);
+}

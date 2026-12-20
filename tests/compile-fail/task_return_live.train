@@ -1,0 +1,4 @@
+// error: T0087
+async fn sq(n: i64) -> i64 { n * n }
+fn f(x: bool) -> i64 { let h = spawn sq(2); if x { return 1; } await h }
+depart { say(f(true)); }

@@ -1,0 +1,3 @@
+// error: T0087
+async fn sq(n: i64) -> i64 { n * n }
+depart { let h = spawn sq(2); let mut i = 0; while i < 2 { say(await h); i += 1; } }

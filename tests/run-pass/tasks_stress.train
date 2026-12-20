@@ -1,0 +1,53 @@
+// Many tasks that allocate strings, vectors and structs: every task has its own runtime tables.
+struct Item { name: String, n: i64 }
+async fn work(n: i64) -> i64 {
+    let mut v: Vec<i64> = Vec.new();
+    let mut s = String.new();
+    let mut items: Vec<Item> = Vec.new();
+    for i in 0..n {
+        v.push(i * i);
+        s.push('x');
+        items.push(Item { name: String.from("item"), n: i });
+    }
+    let mut t = 0;
+    for x in v { t += x; }
+    for it in items { t += it.n + it.name.len() as i64; }
+    t + s.len() as i64
+}
+async fn fib(n: i64) -> i64 { if n < 2 { n } else { await_fib(n - 1) + await_fib(n - 2) } }
+fn await_fib(n: i64) -> i64 { if n < 2 { n } else { await_fib(n - 1) + await_fib(n - 2) } }
+async fn fan(n: i64) -> i64 {
+    track {
+        let a = work(n);
+        let b = work(n + 1);
+        let c = fib(15);
+    }
+    a + b + c
+}
+depart {
+    let mut total = 0;
+    for round in 0..40 {
+        track {
+            let a = work(round);
+            let b = work(round + 3);
+            let c = fan(round);
+            let d = work(50);
+            let e = fib(12);
+            let f = work(round * 2);
+            let g = work(7);
+            let h = fan(2);
+        }
+        total += a + b + c + d + e + f + g + h;
+    }
+    say(total);
+    let mut sum = 0;
+    for i in 0..200 {
+        let h = spawn work(i % 17);
+        sum += await h;
+    }
+    say(sum);
+    let s = String.from("main keeps its own strings");
+    let t = await work(3);
+    say(s);
+    say(t);
+}

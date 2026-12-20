@@ -83,6 +83,16 @@ depart {
     let again = rt.str_new();
     say(again);
     rt.str_free(again);
+    // Signals: a FIFO per channel, whichever order the channels are read in.
+    say(rt.task_cancelled());
+    rt.task_emit(1, 10);
+    rt.task_emit(2, 20);
+    rt.task_emit(1, 11);
+    rt.task_emit(1, -12);
+    say(rt.task_listen(2));
+    say(rt.task_listen(1));
+    say(rt.task_listen(1));
+    say(rt.task_listen(1));
     rt.runtime_finish();
     say(rt.vec_get(rt.vec_new(), 0));
 }

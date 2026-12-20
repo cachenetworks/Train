@@ -1,0 +1,2 @@
+// error: T0086
+depart { track { let a = nope(1); } }
