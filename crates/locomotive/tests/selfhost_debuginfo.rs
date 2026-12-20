@@ -15,7 +15,14 @@
 //!   the right lines, the functions by name, and the scalar locals and
 //!   parameters with their types;
 //! - when `gdb` is installed, a batch session stops on a source line and
-//!   prints locals.
+//!   prints locals;
+//! - functions are named the way trainc names them (`main.total`,
+//!   `shapes.Box.get`, `main.ident<i64>`, `main.Pair.first<bool>`,
+//!   `railway.math.gcd`, `main.@closureN`, `depart`) with their IR symbols as
+//!   linkage names, and trainc's own `-g` output names the same functions;
+//! - there is one compile unit (as in trainc), and each function's
+//!   DISubprogram and line rows name its own file: line tables and gdb
+//!   `break file:line` resolve to the entry file, a carriage and Railway.
 //!
 //! Tools that are missing (clang, llvm-dwarfdump, gdb) skip their part with a
 //! notice. Only ELF/DWARF on Linux is exercised; CodeView (Windows) and
@@ -256,12 +263,12 @@ fn trainself_g_emits_debug_information() {
         "distinct !DICompileUnit(",
         "!DIFile(filename: \"",
         "shapes.carriage\"",
-        "distinct !DISubprogram(name: \"total\"",
+        "distinct !DISubprogram(name: \"main.total\", linkageName: \"fn_total\"",
         "distinct !DISubprogram(name: \"shapes.area\"",
-        "distinct !DISubprogram(name: \"worker\"",
-        "distinct !DISubprogram(name: \"double\"",
-        "distinct !DISubprogram(name: \"{closure}\"",
-        "distinct !DISubprogram(name: \"main\"",
+        "distinct !DISubprogram(name: \"main.worker\"",
+        "distinct !DISubprogram(name: \"main.double<i64>\"",
+        "distinct !DISubprogram(name: \"main.@closure",
+        "distinct !DISubprogram(name: \"depart\", linkageName: \"main\"",
         "call void @llvm.dbg.declare(metadata ptr ",
         "!DILocalVariable(name: \"limit\", arg: 1",
     ] {
@@ -314,9 +321,10 @@ fn trainself_g_emits_debug_information() {
     }
     let info = debug_info(&exe0);
     let subprograms = names_of(&info, "DW_TAG_subprogram");
-    for name in ["main", "total", "shapes.area", "worker", "double", "{closure}"] {
+    for name in ["depart", "main.total", "shapes.area", "main.worker", "main.double<i64>"] {
         assert!(subprograms.contains(name), "no subprogram `{name}` in {subprograms:?}");
     }
+    assert!(subprograms.iter().any(|n| n.starts_with("main.@closure")), "no closure in {subprograms:?}");
     let variables = names_of(&info, "DW_TAG_variable");
     for name in ["acc", "ratio", "flag", "step", "squared", "once", "product"] {
         assert!(variables.contains(name), "no variable `{name}` in {variables:?}");
@@ -403,5 +411,213 @@ fn run_pass_corpus_builds_and_runs_with_g() {
                 entry.display()
             );
         }
+    }
+}
+
+const NAMES_MAIN: &str = "board railway.math;
+board shapes;
+
+struct Point { x: i64, y: i64 }
+
+impl Point {
+    fn sum(&self) -> i64 {
+        let s = self.x + self.y;
+        s
+    }
+}
+
+struct Pair<T> { a: T, b: T }
+
+impl<T> Pair<T> {
+    fn first(&self) -> T {
+        self.a
+    }
+}
+
+fn ident<T>(x: T) -> T {
+    x
+}
+
+depart {
+    let p = Point { x: 1, y: 2 };
+    say(p.sum());
+    say(ident(4));
+    say(ident(true));
+    let q = Pair { a: false, b: true };
+    say(q.first());
+    let r = Pair { a: 7, b: 8 };
+    say(r.first());
+    let b = shapes.Box.new(5);
+    say(b.get());
+    say(math.gcd(12, 18));
+    let inc: fn(i64) -> i64 = |v| v + 1;
+    say(inc(1));
+}
+";
+
+const NAMES_SHAPES: &str = "carriage shapes;
+
+pub struct Box { v: i64 }
+
+impl Box {
+    pub fn new(v: i64) -> Box {
+        Box { v: v }
+    }
+
+    pub fn get(&self) -> i64 {
+        let got = self.v;
+        got
+    }
+}
+";
+
+const NAMES_EXPECTED: &str = "3\n4\ntrue\nfalse\n7\n5\n6\n2\n";
+
+/// Qualified subprogram names (methods, generic instances, Railway) and the
+/// source file of every function: line tables and breakpoints in the entry
+/// file, a carriage and Railway.
+#[test]
+fn trainself_g_names_functions_like_trainc_and_maps_every_file() {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return;
+    };
+    let ts = Trainself::new(clang, "names");
+    let work = ts.home.join("prog");
+    std::fs::create_dir_all(&work).unwrap();
+    let entry = work.join("main.train");
+    std::fs::write(&entry, NAMES_MAIN).unwrap();
+    std::fs::write(work.join("shapes.carriage"), NAMES_SHAPES).unwrap();
+
+    let dbg = work.join("dbg.ll");
+    let out = ts
+        .run(&[entry.as_os_str(), OsStr::new("-g"), OsStr::new("--emit-ir"), OsStr::new("-o"), dbg.as_os_str()], &work);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    let ir = std::fs::read_to_string(&dbg).unwrap();
+    // One compile unit; the functions' own files are their scopes.
+    assert_eq!(ir.matches("distinct !DICompileUnit(").count(), 1);
+    for (name, linkage) in [
+        ("main.Point.sum", "mt_"),
+        ("main.ident<i64>", "fn_ident__g"),
+        ("main.ident<bool>", "fn_ident__g"),
+        ("main.Pair.first<bool>", "mt_g"),
+        ("main.Pair.first<i64>", "mt_g"),
+        ("shapes.Box.new", "mt_"),
+        ("shapes.Box.get", "mt_"),
+        ("railway.math.gcd", "fn_railway_math__gcd"),
+        ("depart", "main"),
+        ("main.@closure", "clo"),
+    ] {
+        let want = format!("distinct !DISubprogram(name: \"{name}");
+        let line = ir.lines().find(|l| l.contains(&want)).unwrap_or_else(|| panic!("no subprogram `{name}`"));
+        assert!(line.contains(&format!("linkageName: \"{linkage}")), "`{name}` has the wrong linkage name: {line}");
+        // The linkage name is the IR symbol that carries this subprogram.
+        let symbol = line.split("linkageName: \"").nth(1).unwrap().split('"').next().unwrap();
+        let sp = line.split(" = ").next().unwrap();
+        assert!(
+            ir.lines().any(|l| l.starts_with("define ")
+                && l.contains(&format!("@{symbol}("))
+                && l.contains(&format!("!dbg {sp} "))),
+            "`{name}`: no definition of @{symbol} attached to {sp}"
+        );
+    }
+    // The subprogram's file is the file that declares it.
+    let file_of = |name: &str| -> String {
+        let want = format!("distinct !DISubprogram(name: \"{name}\"");
+        let line = ir.lines().find(|l| l.contains(&want)).unwrap();
+        let f = line.split("file: ").nth(1).unwrap().split(',').next().unwrap().to_string();
+        let def = ir.lines().find(|l| l.starts_with(&format!("{f} = !DIFile("))).unwrap();
+        def.split("filename: \"").nth(1).unwrap().split('"').next().unwrap().to_string()
+    };
+    assert!(file_of("main.Point.sum").ends_with("main.train"), "{}", file_of("main.Point.sum"));
+    assert!(file_of("shapes.Box.get").ends_with("shapes.carriage"), "{}", file_of("shapes.Box.get"));
+    assert!(file_of("railway.math.gcd").ends_with("railway/math.carriage"), "{}", file_of("railway.math.gcd"));
+
+    let exe = work.join(locomotive::exe_name("names"));
+    ts.build(&entry, &exe, &["-g", "--link", "-O0"]);
+    let out = run_in(&exe, &work);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), NAMES_EXPECTED);
+
+    if !tool_works("llvm-dwarfdump", "--version") {
+        println!("skipped the DWARF checks: llvm-dwarfdump not found");
+        return;
+    }
+    if cfg!(windows) {
+        println!("skipped the DWARF checks: Windows debug information is CodeView");
+        return;
+    }
+    let info = debug_info(&exe);
+    let mine = names_of(&info, "DW_TAG_subprogram");
+    for name in [
+        "main.Point.sum",
+        "main.ident<i64>",
+        "main.ident<bool>",
+        "main.Pair.first<bool>",
+        "main.Pair.first<i64>",
+        "shapes.Box.new",
+        "shapes.Box.get",
+        "railway.math.gcd",
+        "depart",
+    ] {
+        assert!(mine.contains(name), "no subprogram `{name}` in {mine:?}");
+    }
+    let rows = line_rows(&exe);
+    for (file, line) in [("main.train", 8), ("main.train", 27), ("shapes.carriage", 11)] {
+        assert!(rows.contains(&(file.to_string(), line)), "no row for {file}:{line} in {rows:?}");
+    }
+    assert!(
+        rows.iter().any(|(f, l)| f.ends_with("math.carriage") && *l == 31),
+        "no row for math.carriage:31 in {rows:?}"
+    );
+
+    // trainc names the same functions the same way.
+    let reference = work.join(locomotive::exe_name("reference"));
+    let built = std::process::Command::new(env!("CARGO_BIN_EXE_trainc"))
+        .arg(&entry)
+        .arg("-g")
+        .arg("-o")
+        .arg(&reference)
+        .arg("--railway")
+        .arg(repo().join("railway"))
+        .arg("--core")
+        .arg(repo().join("core"))
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "trainc: {}", String::from_utf8_lossy(&built.stderr));
+    let theirs = names_of(&debug_info(&reference), "DW_TAG_subprogram");
+    for name in theirs.iter().filter(|n| n.contains('.') || *n == "depart") {
+        assert!(mine.contains(name), "trainc names `{name}`, trainself does not: {mine:?}");
+    }
+
+    if !tool_works("gdb", "--version") {
+        println!("skipped the debugger session: gdb not found");
+        return;
+    }
+    let session = Command::new("gdb")
+        .args(["-batch", "-nx", "-ex", "set debuginfod enabled off"])
+        .args(["-ex", "break shapes.carriage:12", "-ex", "break math.carriage:31", "-ex", "break main.train:17"])
+        .args(["-ex", "run", "-ex", "bt 1", "-ex", "delete 3"])
+        .args(["-ex", "continue", "-ex", "bt 1", "-ex", "print got"])
+        .args(["-ex", "continue", "-ex", "bt 2", "-ex", "print a", "-ex", "kill"])
+        .arg(&exe)
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&session.stdout);
+    let err = String::from_utf8_lossy(&session.stderr);
+    // Breakpoints in all three files resolve, and the frames name the file.
+    for want in [
+        "shapes.carriage, line 12.",
+        "math.carriage, line 31.",
+        "main.train:17. (2 locations)",
+        "main.train:17",
+        "shapes.carriage:12",
+        "$1 = 5",
+        "math.carriage:31",
+        "main.train:36",
+        "$2 = 12",
+    ] {
+        assert!(text.contains(want), "gdb session lacks `{want}`:\n{text}\n{err}");
     }
 }
