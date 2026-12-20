@@ -1,0 +1,6 @@
+// panic: attempt to multiply with overflow
+fn op(a: u64, b: u64) -> u64 { a * b }
+depart {
+    say(op(9223372036854775807, 2));
+    say(op(9223372036854775808, 2));
+}

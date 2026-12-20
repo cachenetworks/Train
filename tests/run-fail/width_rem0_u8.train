@@ -1,0 +1,6 @@
+// panic: attempt to calculate the remainder with a divisor of zero
+fn op(a: u8, b: u8) -> u8 { a % b }
+depart {
+    say(op(255, 7));
+    say(op(255, 0));
+}

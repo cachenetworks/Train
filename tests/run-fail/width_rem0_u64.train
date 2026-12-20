@@ -1,0 +1,6 @@
+// panic: attempt to calculate the remainder with a divisor of zero
+fn op(a: u64, b: u64) -> u64 { a % b }
+depart {
+    say(op(18446744073709551615, 7));
+    say(op(18446744073709551615, 0));
+}

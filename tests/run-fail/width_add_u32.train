@@ -1,0 +1,6 @@
+// panic: attempt to add with overflow
+fn op(a: u32, b: u32) -> u32 { a + b }
+depart {
+    say(op(4294967294, 1));
+    say(op(4294967295, 1));
+}

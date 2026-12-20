@@ -1,0 +1,6 @@
+// panic: attempt to divide with overflow
+fn op(a: i16, b: i16) -> i16 { a / b }
+depart {
+    say(op(0 - 32767, -1));
+    say(op(0 - 32767 - 1, -1));
+}

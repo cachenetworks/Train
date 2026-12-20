@@ -1,0 +1,6 @@
+// panic: attempt to add with overflow
+fn op(a: i8, b: i8) -> i8 { a + b }
+depart {
+    say(op(126, 1));
+    say(op(127, 1));
+}

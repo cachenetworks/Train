@@ -21,6 +21,7 @@ board render;
 board manual;
 board tar;
 board registry;
+board irlink;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -579,6 +580,20 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     let clang = find_clang();
     let mut platform = sys.b(String.from("platform_unix.ll"));
     if windows() { platform = sys.b(String.from("platform_windows.ll")); }
+    // One module with the runtime, so clang inlines its small functions
+    // (selfhost/src/irlink.carriage); compiled apart if the merge is refused.
+    let mut parts = loader.new_table();
+    parts.add(ir_path);
+    parts.add(sys.join_native(rt, sys.b(String.from("rt.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("arith.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("mem.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("exit.ll"))));
+    parts.add(sys.join_native(rt, platform));
+    let merged = irlink.merge(parts);
+    if merged.ok && !driver.write_ir(ir_path, merged.text) {
+        let shown = sys.t(ir_path);
+        return "cannot write `{shown}`";
+    }
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
@@ -591,11 +606,13 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     else if o.debug_info { command = sys.cat(command, sys.b(String.from(" -O0 -g -Wno-override-module"))); }
     else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
     command = quoted(command, ir_path);
-    command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
-    command = quoted(command, sys.join_native(rt, sys.b(String.from("arith.ll"))));
-    command = quoted(command, sys.join_native(rt, sys.b(String.from("mem.ll"))));
-    command = quoted(command, sys.join_native(rt, sys.b(String.from("exit.ll"))));
-    command = quoted(command, sys.join_native(rt, platform));
+    if !merged.ok {
+        command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
+        command = quoted(command, sys.join_native(rt, sys.b(String.from("arith.ll"))));
+        command = quoted(command, sys.join_native(rt, sys.b(String.from("mem.ll"))));
+        command = quoted(command, sys.join_native(rt, sys.b(String.from("exit.ll"))));
+        command = quoted(command, sys.join_native(rt, platform));
+    }
     command = sys.cat(command, native_inputs(p));
     command = sys.cat(command, sys.b(String.from(" -o")));
     command = quoted(command, exe);
