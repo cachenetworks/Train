@@ -106,6 +106,25 @@ fn bodies(m: &Module) -> Vec<&Block> {
     out
 }
 
+/// How much an expression is passed over when another one has the same span:
+/// a `track` group lowers each task to an argument binding, a launch and a
+/// join that all carry the task's span. The join (the task's result) is what
+/// the source says; the launch (`@start_w`, the handle) and the generated
+/// locals (`@input..`, `@handle..`) only answer when nothing else does.
+fn rank(e: &Expr) -> u8 {
+    match &e.kind {
+        ExprKind::Ident(n) if n.starts_with('@') => 2,
+        ExprKind::Call { callee, .. } if callee.starts_with("@start_") => 1,
+        _ => 0,
+    }
+}
+
+/// The innermost expression of `all` at `offset`: the shortest span, then the
+/// lowest [`rank`], then the outermost.
+fn innermost<'a>(all: &[&'a Expr], file: FileId, offset: u32) -> Option<&'a Expr> {
+    all.iter().copied().filter(|e| covers(e.span, file, offset)).min_by_key(|e| (e.span.end - e.span.start, rank(e)))
+}
+
 /// Every expression in `file`, outermost first within each body.
 fn exprs(checked: &Checked, file: FileId) -> Vec<&Expr> {
     let mut out = Vec::new();
@@ -121,10 +140,7 @@ impl Checked {
     /// The innermost expression at `offset` and its type.
     pub fn type_at(&self, file: FileId, offset: u32) -> Option<(Span, String)> {
         let info = &self.program.as_ref()?.1;
-        exprs(self, file)
-            .into_iter()
-            .filter(|e| covers(e.span, file, offset))
-            .min_by_key(|e| e.span.end - e.span.start)
+        innermost(&exprs(self, file), file, offset)
             .and_then(|e| Some((e.span, info.expr_types.get(e.id.0 as usize).copied().flatten()?.to_string())))
     }
 
@@ -133,7 +149,7 @@ impl Checked {
     pub fn definition_at(&self, file: FileId, offset: u32) -> Option<Span> {
         let (modules, info) = self.program.as_ref()?;
         let all = exprs(self, file);
-        let e = all.iter().filter(|e| covers(e.span, file, offset)).min_by_key(|e| e.span.end - e.span.start)?;
+        let e = innermost(&all, file, offset)?;
         match &e.kind {
             ExprKind::Ident(_) => {
                 let local = info.ident_locals.get(&e.id)?;
@@ -151,10 +167,14 @@ impl Checked {
                                     found = Some(*name_span);
                                 }
                             }
-                            let x = match s {
-                                Stmt::Let { init, .. } => init,
-                                Stmt::Expr(x) => x,
-                            };
+                        }
+                        // Nested blocks, also those of the block's tail (a loop or
+                        // `if` that ends a body holds `let`s too).
+                        let nested = b.stmts.iter().map(|s| match s {
+                            Stmt::Let { init, .. } => init,
+                            Stmt::Expr(x) => x,
+                        });
+                        for x in nested.chain(b.tail.as_deref()) {
                             walk(x, &mut |e| match &e.kind {
                                 ExprKind::If { then, .. } => stack.push(then),
                                 ExprKind::While { body, .. }
@@ -279,6 +299,27 @@ mod tests {
         let file = train_diagnostics::FileId(0);
         let def = c.definition_at(file, src.find("&n").unwrap() as u32 + 1).unwrap();
         assert_eq!(def.start as usize, src.find("n =").unwrap());
+    }
+
+    #[test]
+    fn hover_in_a_track_group_is_the_task_result() {
+        let src = "async fn half(x: f64) -> f64 { x / 2.0 }\ndepart { track { let h = half(1.5); } say(h); }";
+        let c = check(src);
+        let file = train_diagnostics::FileId(0);
+        let (span, ty) = c.type_at(file, src.find("half(1.5)").unwrap() as u32).unwrap();
+        assert_eq!(ty, "f64");
+        assert_eq!(&src[span.start as usize..span.end as usize], "let h = half(1.5);");
+    }
+
+    #[test]
+    fn definition_of_a_local_declared_in_a_trailing_loop() {
+        let src = "async fn sq(n: i64) -> i64 { n * n }\nfn f(n: i64) -> i64 { match n { 1 => { let v = n + 1; v }, _ => 0 } }\ndepart { say(f(1)); for i in 0..2 { let t = spawn sq(i); say(await t); } }";
+        let c = check(src);
+        let file = train_diagnostics::FileId(0);
+        let def = c.definition_at(file, src.find("await t").unwrap() as u32 + 6).unwrap();
+        assert_eq!(def.start as usize, src.find("t = spawn").unwrap());
+        let def = c.definition_at(file, src.find("v }").unwrap() as u32).unwrap();
+        assert_eq!(def.start as usize, src.find("v = n").unwrap());
     }
 
     #[test]
