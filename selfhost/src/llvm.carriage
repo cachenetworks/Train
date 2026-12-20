@@ -86,6 +86,23 @@ impl Loc {
     }
 }
 
+// A function's name as written in source: a module function's resolved name
+// `<module>__<name>` becomes `<module>.<name>`. (Identifiers are ASCII.)
+fn source_name(name: String) -> String {
+    let mut cut: u64 = 0;
+    let mut found = false;
+    let mut i: u64 = 0;
+    while i + 2 <= name.len() {
+        if name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i; found = true; }
+        i += 1;
+    }
+    if !found || cut + 2 >= name.len() { return name; }
+    let mut out = name.slice(0, cut);
+    out.push('.');
+    out.push_str(name.slice(cut + 2, name.len()));
+    out
+}
+
 // `bytes` as the body of an LLVM metadata string.
 fn mstr(bytes: Vec<i64>) -> String {
     let mut out = String.new();
@@ -959,7 +976,8 @@ impl Emitter {
         let m = self.dmodule(cid);
         let f = self.dfile(m);
         let l = self.dline(m, at);
-        let sp = self.dnode("distinct !DISubprogram(name: \"{name}\", linkageName: \"{linkage}\", scope: !{f}, file: !{f}, line: {l}, type: !1, scopeLine: {l}, spFlags: DISPFlagDefinition, unit: !0)");
+        let shown = source_name(name);
+        let sp = self.dnode("distinct !DISubprogram(name: \"{shown}\", linkageName: \"{linkage}\", scope: !{f}, file: !{f}, line: {l}, type: !1, scopeLine: {l}, spFlags: DISPFlagDefinition, unit: !0)");
         self.dsp = sp;
         self.dset(cid, at);
         sp
