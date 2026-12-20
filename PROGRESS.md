@@ -61,7 +61,9 @@ through `loader.load_with`), hover, definition, outline and Rail formatting.
 `cargo test -p locomotive --test selfhost_lsp` builds it from the seeds and
 compares its replies with Signal's on scripted sessions; the differences it
 allows are listed in D-077. Installed by `scripts/trainself_bootstrap.py
---install DIR`.
+--install DIR`. It caches analyses between edits and matches Signal on `track`
+groups and on handles declared in loops (sweep `hover_track.src`; D-077
+addendum 2).
 
 ## Tasks, async and signals in the self-hosted compiler (D-071)
 

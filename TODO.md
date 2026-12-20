@@ -223,14 +223,14 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [ ] Emit objects or executables directly, without clang
   - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
-- [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
+- [x] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on every Train file of the repository, tasks, `track`, signals and interpolations included (D-074)
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
   - [x] `trainfmt` over a project (`src/` and `tests/`) and over directories, sharing the walk with `train fmt` (D-085); `train fmt` has no standard-input mode, so neither has `trainfmt`
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
-  - [ ] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (the only open item of this group)
+  - [x] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (D-077 addendum 2)
 
 ## Architecture: separate compiler, core, Railway and runtime
 

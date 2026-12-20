@@ -273,12 +273,14 @@
 - **`trainlsp` (the language server written in Train, D-077)** matches Signal
   on diagnostics, hover, definition and outline in `selfhost_lsp`, which
   compares the two servers message for message. It differs in
-  `serverInfo.name`, in the OS wording of the missing-manifest error, in hover
-  on a `track` group's lowered calls, and in definition of task handles
-  declared in loops and of closure parameters inside task closures (Signal
-  answers differently or null). It answers definition of locals inside
-  first-class closure bodies, which Signal does not. It re-analyses the whole
-  program on every request (no cache), and has no `--core` option: the core
+  `serverInfo.name`, in the OS wording of the missing-manifest error, in
+  definition of names used inside closures that take over a task handle
+  (trainlsp answers another range, Signal null) and in the hover range of the
+  `if` of an `else if`. It answers definition of locals inside
+  first-class closure bodies, which Signal does not. It caches each program's
+  analysis until a document is opened, changed, saved or closed, so a file
+  changed on disk with no notification is seen only at the next notification.
+  It has no `--core` option: the core
   library and Railway are found through `TRAIN_CORE`/`TRAIN_RAILWAY`, beside
   the executable, or in `../lib/train`.
 - **The VS Code extension is not published to the Marketplace.** Build the

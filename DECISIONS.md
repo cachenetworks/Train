@@ -1595,6 +1595,20 @@ the extern declarations of `trainlsp.train` (T0025) and need `fs.ll`. Two
 Signal bugs (definition of generic calls, definition of aliased locals) were
 fixed in `crates/locomotive/src/ide.rs` instead of being copied.
 
+## Addendum 2 to D-077: track ties, block tails and a request cache (2026-12-21)
+
+`track` tasks are lowered to an argument binding, a launch and a join with the
+same span. Hover and definition pick the shortest span, then prefer any
+expression over a `@start_` launch and the launch over generated `@` locals,
+so hovering a task shows its result type (Signal showed the handle's `i64`, a
+bug fixed in `ide.rs`). Signal's search for `let`s now also walks block tails,
+so locals in a trailing loop, `if` or `match` resolve. `trainlsp` caches
+analyses per entry file and clears the cache on didOpen, didChange, didSave,
+didClose and didChangeWatchedFiles. Clearing everything is simpler than
+tracking which programs a buffer belongs to, and any edit can affect any
+program. The non-protocol request `trainlsp/analyses` reports the count for
+tests.
+
 ## D-089: Retire the self-hosted C backend (2026-12-21)
 
 Since D-075 the LLVM path is validated, and it is the only one that supports

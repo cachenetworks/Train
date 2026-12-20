@@ -23,6 +23,11 @@ minor versions may contain breaking changes.
 
 ### Changed
 
+- `trainlsp`: hover in `track` groups and definitions of handles declared in
+  loops match Signal, and analyses are cached between edits (D-077 addendum
+  2). Signal fixes: hover on a track task shows its result type, and
+  definitions find `let`s in trailing blocks.
+
 - `trainlsp` publishes resolver and checker diagnostics for the file they
   belong to (sorted as trainc prints them, with `help:` lines), reads the core
   prelude and Railway from disk like `trainself` and publishes the prelude
