@@ -39,8 +39,9 @@ output) against `trainc`. `load.train` additionally loads a named entry
 file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
 shim), validated against `trainc` on multi-file projects; the checker and
 emitter still handle one module, so boarding programs are not yet compiled. Constructs outside the scalar subset are rejected with
-T0099. Generics, traits, closures, the full semantic pass over them, and
-self-compilation remain open. See [build instructions](selfhost/README.md).
+T0099. Closures and `fn` values (copy captures, T0088 capture rules,
+indirect calls) are checked and emitted (D-054). Generics, traits, the full
+semantic pass over them, and self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

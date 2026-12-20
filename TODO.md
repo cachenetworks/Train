@@ -204,7 +204,8 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* Structs, enums and match
   - [x] *Proposed* Inherent `impl` methods on non-generic structs in the self-hosted subset (associated functions, `self`/`&self`/`&mut self`, `Self`), checker + codegen, checked against trainc; trait and generic impls stay T0099
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver. Done: module discovery and `carriage`/`board` validation (`loader.carriage`). Remaining: qualified `module.name` resolution and visibility (T0032/T0033) in the checker, cross-module codegen, `railway.*` modules and Freight dependency packages
-  - [ ] *Proposed* Generics, traits and closures
+  - [x] *Proposed* Closures in the self-hosted subset: `fn` types, closure literals with annotated or contextually inferred parameters, named functions as values, indirect calls, copy captures, T0088/T0023/T0084 diagnostics, environment-block codegen (D-054), checked against trainc. Open: `move` closures (trainc has none), function values in collections/struct fields, `let f = |x| ...` parameter inference
+  - [ ] *Proposed* Generics and traits in the self-hosted subset
   - [x] *Proposed* Ownership and borrow checking (parity with train-types) for the supported subset: exact branch/`match` merges, `break`/`continue` flow, field and element writes to moved variables, write conflicts with live loans, and method-receiver reservations; inventory in [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md), 90 differential cases. Closure, task and slice rules (T0088, T0087, T0030) stay open with those constructs
   - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
   - [~] *Proposed* Harness and scoreboard done (D-051); parity itself is 0 of 131 until drivers exist. Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case

@@ -25,6 +25,12 @@ struct EEnum { name: String, vnames: Vec<String>, varity: Vec<u64>, vpkinds: Vec
 // An inherent method: its owning struct, name and node id in `tree.fns`.
 struct EMeth { sidx: u32, name: String, node: u32 }
 
+// A function type's C-level shape: the display kind, struct, enum and element
+// code of each parameter and of the result. A function value (`kind` 5) is an
+// `I` handle to a heap block `[code pointer, captured words...]`; its `ecode`
+// indexes `efns`.
+struct EFn { pkinds: Vec<i64>, psidx: Vec<u32>, peidx: Vec<u32>, pecode: Vec<u32>, rkind: i64, rsidx: u32, reidx: u32, recode: u32 }
+
 pub struct Output { pub code: String, pub diags: Vec<token.Diag> }
 
 struct Emitter {
@@ -37,6 +43,16 @@ struct Emitter {
     code: String,
     diags: Vec<token.Diag>,
     serial: u64,
+    // Closures: function-type shapes, lifted closure functions and thunks (placed
+    // before the function bodies), the names a closure body mentions, and the
+    // expected function type (an `efns` index or `none_id()`) for the next
+    // expression, a block's tail and `return` values.
+    efns: Vec<EFn>,
+    lifted: String,
+    free: Vec<String>,
+    want: u32,
+    tail_want: u32,
+    ret_want: u32,
 }
 
 fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
@@ -158,6 +174,10 @@ impl Emitter {
         }
         let mut i: u64 = 0;
         while i < margs.len() {
+            if i < f.params.len() {
+                let pt = self.tree.params[f.params[i] as u64].ty;
+                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+            }
             let v = self.expr(margs[i]);
             if list.len() > 0 { list.push(','); }
             list.push_str(v.code);
@@ -224,6 +244,7 @@ impl Emitter {
         if ty.name == String.from("char") { return 2; }
         if ty.name == String.from("String") { return 3; }
         if ty.name == String.from("i64") { return 0; }
+        if ty.name == String.from("fn") { return 5; }
         if ty.name == String.from("Vec") { return 4; }
         if ty.name == String.from("Slice") { return 4; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
@@ -237,6 +258,7 @@ impl Emitter {
     // type is not a `Vec`.
     fn type_ecode(&mut self, id: u32) -> u32 {
         let ty = self.tree.types[id as u64];
+        if ty.name == String.from("fn") { return self.fn_desc(id); }
         if ty.name != String.from("Vec") && ty.name != String.from("Slice") { return ast.none_id(); }
         if ty.args.len() == 0 { return ast.none_id(); }
         let es = self.type_sidx(ty.args[0]);
@@ -666,9 +688,23 @@ impl Emitter {
     }
 
     fn call(&mut self, name: String, args: Vec<u32>) -> Value {
+        let li = self.find_local(name);
+        if li != ast.none_id() && self.locals[li as u64].value.kind == 5 { return self.indirect_call(self.locals[li as u64].value, args); }
         let mut list = String.new();
         let mut kind: i64 = 0;
+        let mut callee = ast.none_id();
+        let mut ci: u64 = 0;
+        while ci < self.tree.fns.len() {
+            if self.tree.fns[ci].name == name && !self.is_method_node(ci as u32) { callee = ci as u32; }
+            ci += 1;
+        }
+        let mut ai: u64 = 0;
         for id in args.slice(0, args.len()) {
+            if callee != ast.none_id() && ai < self.tree.fns[callee as u64].params.len() {
+                let pt = self.tree.params[self.tree.fns[callee as u64].params[ai] as u64].ty;
+                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+            }
+            ai += 1;
             let v = self.expr(id);
             if list.len() > 0 { list.push(','); }
             list.push_str(v.code);
@@ -721,6 +757,7 @@ impl Emitter {
         match t.kind {
             ast.EKind.Ident(n) => {
                 let dst = self.lookup(n, t.span);
+                if dst.kind == 5 { self.want = dst.ecode; }
                 let mut v = self.expr(rhs);
                 if compound { v = self.operation(op, dst, v); }
                 self.line("{dst.code} = {v.code};");
@@ -765,6 +802,8 @@ impl Emitter {
 
     fn expr(&mut self, id: u32) -> Value {
         let e = self.tree.exprs[id as u64];
+        let w = self.want;
+        self.want = ast.none_id();
         match e.kind {
             ast.EKind.Int(n) => self.temp("INT64_C({n})", 0),
             ast.EKind.Char(n) => self.temp("INT64_C({n})", 2),
@@ -773,9 +812,11 @@ impl Emitter {
                 else { self.temp(String.from("0"), 1) }
             }
             ast.EKind.Ident(n) => {
+                if self.find_local(n) == ast.none_id() { return self.fn_ref(n, e.span); }
                 let v = self.lookup(n, e.span);
                 self.emit_copy(v)
             }
+            ast.EKind.Closure(ps, body) => self.closure_emit(ps, body, w, e.span),
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
@@ -822,10 +863,10 @@ impl Emitter {
             ast.EKind.For(fi) => self.for_emit(fi, e.span),
             ast.EKind.Break => { self.line(String.from("break;")); zero() }
             ast.EKind.Continue => { self.line(String.from("continue;")); zero() }
-            ast.EKind.Block(b) => self.block(b),
+            ast.EKind.Block(b) => { self.tail_want = w; self.block(b) }
             ast.EKind.Return(v) => {
                 let mut result = zero();
-                if v != ast.none_id() { result = self.expr(v); }
+                if v != ast.none_id() { self.want = self.ret_want; result = self.expr(v); }
                 self.line("return {result.code};");
                 zero()
             }
@@ -836,6 +877,8 @@ impl Emitter {
     fn block(&mut self, id: u32) -> Value {
         let b = self.tree.blocks[id as u64];
         let base = self.locals.len();
+        let tw = self.tail_want;
+        self.tail_want = ast.none_id();
         for sid in b.stmts.slice(0, b.stmts.len()) {
             let stmt = self.tree.stmts[sid as u64];
             match stmt.kind {
@@ -851,6 +894,7 @@ impl Emitter {
                             _ => { self.reject(init.span); }
                         }
                     } else {
+                        if l.has_ty && self.tree.types[l.ty as u64].name == String.from("fn") { self.want = self.fn_desc(l.ty); }
                         let init = self.expr(l.init);
                         v = self.emit_copy(init);
                     }
@@ -864,7 +908,7 @@ impl Emitter {
             }
         }
         let mut result = zero();
-        if b.has_tail { result = self.expr(b.tail); }
+        if b.has_tail { self.want = tw; result = self.expr(b.tail); }
         while self.locals.len() > base { self.locals.pop(); }
         result
     }
@@ -904,7 +948,11 @@ impl Emitter {
         if prototype { self.line("static {ret} {fname}({params});"); }
         else {
             self.line("static {ret} {fname}({params}) {{");
+            self.ret_want = ast.none_id();
+            if f.has_ret && self.tree.types[f.ret as u64].name == String.from("fn") { self.ret_want = self.fn_desc(f.ret); }
+            self.tail_want = self.ret_want;
             let result = self.block(f.body);
+            self.ret_want = ast.none_id();
             self.line("return {result.code}; }}");
         }
         self.cur_self = ast.none_id();
@@ -1080,11 +1128,315 @@ impl Emitter {
         }
     }
 
+    // ---- closures and function values ----------------------------------
+    //
+    // A function value is an `I` handle to a heap block `[code, captures...]`.
+    // A closure body becomes `static R cloN(I env, params...)`, which loads its
+    // captures from the block; a named function used as a value gets a thunk
+    // `frN` with the same signature. Both are placed in `lifted`, ahead of the
+    // function bodies. A call goes through the typed code pointer.
+
+    fn fn_desc(&mut self, id: u32) -> u32 {
+        let ty = self.tree.types[id as u64];
+        let mut d = EFn { pkinds: Vec.new(), psidx: Vec.new(), peidx: Vec.new(), pecode: Vec.new(), rkind: 0, rsidx: ast.none_id(), reidx: ast.none_id(), recode: ast.none_id() };
+        for a in ty.args.slice(0, ty.args.len()) {
+            d.pkinds.push(self.kind_of(a));
+            d.psidx.push(self.type_sidx(a));
+            d.peidx.push(self.type_eidx(a));
+            d.pecode.push(self.type_ecode(a));
+        }
+        if ty.elem != ast.none_id() {
+            d.rkind = self.kind_of(ty.elem);
+            d.rsidx = self.type_sidx(ty.elem);
+            d.reidx = self.type_eidx(ty.elem);
+            d.recode = self.type_ecode(ty.elem);
+        }
+        self.efns.push(d);
+        (self.efns.len() - 1) as u32
+    }
+
+    fn fn_desc_node(&mut self, f: ast.FnNode) -> u32 {
+        let mut d = EFn { pkinds: Vec.new(), psidx: Vec.new(), peidx: Vec.new(), pecode: Vec.new(), rkind: 0, rsidx: ast.none_id(), reidx: ast.none_id(), recode: ast.none_id() };
+        for pid in f.params.slice(0, f.params.len()) {
+            let a = self.tree.params[pid as u64].ty;
+            d.pkinds.push(self.kind_of(a));
+            d.psidx.push(self.type_sidx(a));
+            d.peidx.push(self.type_eidx(a));
+            d.pecode.push(self.type_ecode(a));
+        }
+        if f.has_ret {
+            d.rkind = self.kind_of(f.ret);
+            d.rsidx = self.type_sidx(f.ret);
+            d.reidx = self.type_eidx(f.ret);
+            d.recode = self.type_ecode(f.ret);
+        }
+        self.efns.push(d);
+        (self.efns.len() - 1) as u32
+    }
+
+    // A named function used as a value: a thunk with the closure signature.
+    fn fn_ref(&mut self, name: String, span: token.Span) -> Value {
+        let mut found = ast.none_id();
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            if self.tree.fns[fi].name == name && !self.is_method_node(fi as u32) { found = fi as u32; }
+            fi += 1;
+        }
+        if found == ast.none_id() { return self.reject(span); }
+        let di = self.fn_desc_node(self.tree.fns[found as u64]);
+        let d = self.efns[di as u64];
+        self.serial += 1;
+        let n = self.serial;
+        let mut sig = String.from("I env");
+        let mut args = String.new();
+        let mut i: u64 = 0;
+        while i < d.pkinds.len() {
+            let ct = self.ctype(d.psidx[i], d.peidx[i]);
+            let part: String = ", {ct} a{i}";
+            sig.push_str(part);
+            if i > 0 { args.push(','); }
+            let arg: String = "a{i}";
+            args.push_str(arg);
+            i += 1;
+        }
+        let rct = self.ctype(d.rsidx, d.reidx);
+        let thunk: String = "static {rct} fr{n}({sig}) {{ (void)env; return fn_{name}({args}); }}";
+        self.lifted.push_str(thunk);
+        self.lifted.push('\n');
+        self.line("I w{n}[1] = {{ (I)(intptr_t)fr{n} }};");
+        let mut v = self.temp("box_mem(w{n},sizeof w{n})", 5);
+        v.ecode = di;
+        v
+    }
+
+    // Call the function value `fv` through its code pointer.
+    fn indirect_call(&mut self, fv: Value, args: Vec<u32>) -> Value {
+        if fv.ecode == ast.none_id() { return self.reject(self.tree.exprs[0].span); }
+        let d = self.efns[fv.ecode as u64];
+        let mut sig = String.from("I");
+        let mut list: String = "{fv.code}";
+        let mut i: u64 = 0;
+        for id in args.slice(0, args.len()) {
+            if i < d.pkinds.len() && d.pkinds[i] == 5 { self.want = d.pecode[i]; }
+            let v = self.expr(id);
+            let mut ct = String.from("I");
+            if i < d.pkinds.len() { ct = self.ctype(d.psidx[i], d.peidx[i]); }
+            let part: String = ",{ct}";
+            sig.push_str(part);
+            let arg: String = ",{v.code}";
+            list.push_str(arg);
+            i += 1;
+        }
+        let rct = self.ctype(d.rsidx, d.reidx);
+        let mut r = self.emit_temp("(({rct}(*)({sig}))(intptr_t)((I*)(intptr_t){fv.code})[0])({list})", d.rkind, d.rsidx, d.reidx);
+        r.ecode = d.recode;
+        r
+    }
+
+    // Record every name a closure body mentions, nested closures included.
+    fn free_expr(&mut self, id: u32) {
+        if id == ast.none_id() { return; }
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => { self.free.push(n); },
+            ast.EKind.Call(n, args) => { self.free.push(n); self.free_list(args); },
+            ast.EKind.Unary(_, x) => { self.free_expr(x); },
+            ast.EKind.Cast(x, _) => { self.free_expr(x); },
+            ast.EKind.Field(x, _) => { self.free_expr(x); },
+            ast.EKind.Binary(_, a, b) => { self.free_expr(a); self.free_expr(b); },
+            ast.EKind.Assign(a, b) => { self.free_expr(a); self.free_expr(b); },
+            ast.EKind.AssignOp(_, a, b) => { self.free_expr(a); self.free_expr(b); },
+            ast.EKind.Index(a, b) => { self.free_expr(a); self.free_expr(b); },
+            ast.EKind.MethodCall(r, _, args) => { self.free_expr(r); self.free_list(args); },
+            ast.EKind.If(c, y, n) => { self.free_expr(c); self.free_block(y); self.free_expr(n); },
+            ast.EKind.While(c, b) => { self.free_expr(c); self.free_block(b); },
+            ast.EKind.Loop(b) => { self.free_block(b); },
+            ast.EKind.Block(b) => { self.free_block(b); },
+            ast.EKind.Return(v) => { self.free_expr(v); },
+            ast.EKind.StructLit(_, _, inits) => {
+                for fid in inits.slice(0, inits.len()) { self.free_expr(self.tree.field_inits[fid as u64].value); }
+            },
+            ast.EKind.ArrayLit(es) => { self.free_list(es); },
+            ast.EKind.ArrayRepeat(x, _) => { self.free_expr(x); },
+            ast.EKind.Match(scrut, arms) => {
+                self.free_expr(scrut);
+                for aid in arms.slice(0, arms.len()) { self.free_expr(self.tree.arms[aid as u64].body); }
+            },
+            ast.EKind.For(fi) => {
+                let f = self.tree.fors[fi as u64];
+                if f.is_range { self.free_expr(f.start); self.free_expr(f.end); } else { self.free_expr(f.iterable); }
+                self.free_block(f.body);
+            },
+            ast.EKind.Closure(_, body) => { self.free_expr(body); },
+            ast.EKind.Str(parts) => {
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(x) => { self.free_expr(x); },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
+    fn free_list(&mut self, ids: Vec<u32>) {
+        for x in ids.slice(0, ids.len()) { self.free_expr(x); }
+    }
+
+    fn free_block(&mut self, id: u32) {
+        if id == ast.none_id() { return; }
+        let b = self.tree.blocks[id as u64];
+        for sid in b.stmts.slice(0, b.stmts.len()) {
+            let stmt = self.tree.stmts[sid as u64];
+            match stmt.kind {
+                ast.SKind.ExprStmt(e) => { self.free_expr(e); },
+                ast.SKind.Let(l) => { self.free_expr(self.tree.lets[l as u64].init); },
+            }
+        }
+        if b.has_tail { self.free_expr(b.tail); }
+    }
+
+    // Lift a closure body to `cloN` and build its environment block.
+    fn closure_emit(&mut self, ps: Vec<u32>, body: u32, w: u32, span: token.Span) -> Value {
+        let mut names: Vec<String> = Vec.new();
+        let mut pvals: Vec<Value> = Vec.new();
+        let mut i: u64 = 0;
+        while i < ps.len() {
+            let cp = self.tree.closure_params[ps[i] as u64];
+            names.push(cp.name);
+            if cp.has_ty {
+                let mut pv = scalar(String.new(), self.kind_of(cp.ty));
+                pv.sidx = self.type_sidx(cp.ty);
+                pv.eidx = self.type_eidx(cp.ty);
+                pv.ecode = self.type_ecode(cp.ty);
+                pvals.push(pv);
+            } else if w != ast.none_id() && i < self.efns[w as u64].pkinds.len() {
+                let d = self.efns[w as u64];
+                let mut pv = scalar(String.new(), d.pkinds[i]);
+                pv.sidx = d.psidx[i];
+                pv.eidx = d.peidx[i];
+                pv.ecode = d.pecode[i];
+                pvals.push(pv);
+            } else {
+                return self.reject(span);
+            }
+            i += 1;
+        }
+        // Captures: outer locals the body mentions, copied into the block.
+        self.free = Vec.new();
+        self.free_expr(body);
+        let mut cap_names: Vec<String> = Vec.new();
+        let mut cap_vals: Vec<Value> = Vec.new();
+        for n in self.free.slice(0, self.free.len()) {
+            let mut skip = false;
+            for pn in names.slice(0, names.len()) { if pn == n { skip = true; } }
+            for cn in cap_names.slice(0, cap_names.len()) { if cn == n { skip = true; } }
+            let li = self.find_local(n);
+            if !skip && li != ast.none_id() {
+                cap_names.push(n);
+                cap_vals.push(self.locals[li as u64].value);
+            }
+        }
+        self.serial += 1;
+        let cn = self.serial;
+        let saved_code = self.code;
+        let saved_locals = self.locals;
+        let saved_ret_want = self.ret_want;
+        self.code = String.new();
+        self.locals = Vec.new();
+        self.ret_want = ast.none_id();
+        if w != ast.none_id() && self.efns[w as u64].rkind == 5 { self.ret_want = self.efns[w as u64].recode; }
+        let mut j: u64 = 0;
+        while j < cap_names.len() {
+            let ov = cap_vals[j];
+            let code: String = "k{cn}_{j}";
+            self.locals.push(Local { name: cap_names[j], value: Value { code: code, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode } });
+            j += 1;
+        }
+        i = 0;
+        while i < names.len() {
+            let pv = pvals[i];
+            let code: String = "q{cn}_{i}";
+            self.locals.push(Local { name: names[i], value: Value { code: code, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode } });
+            i += 1;
+        }
+        self.want = self.ret_want;
+        let result = self.expr(body);
+        let body_code = self.code;
+        self.code = saved_code;
+        self.locals = saved_locals;
+        self.ret_want = saved_ret_want;
+        let mut rs = result.sidx;
+        let mut re = result.eidx;
+        if w != ast.none_id() { rs = self.efns[w as u64].rsidx; re = self.efns[w as u64].reidx; }
+        let rct = self.ctype(rs, re);
+        let mut head: String = "static {rct} clo{cn}(I env";
+        i = 0;
+        while i < names.len() {
+            let pct = self.ctype(pvals[i].sidx, pvals[i].eidx);
+            let part: String = ", {pct} q{cn}_{i}";
+            head.push_str(part);
+            i += 1;
+        }
+        head.push_str(") {{ (void)env;");
+        self.lifted.push_str(head);
+        self.lifted.push('\n');
+        j = 0;
+        while j < cap_names.len() {
+            let ov = cap_vals[j];
+            let slot = j + 1;
+            let load: String = "I k{cn}_{j} = ((I*)(intptr_t)env)[{slot}];";
+            if ov.sidx != ast.none_id() || ov.eidx != ast.none_id() {
+                let ct = self.ctype(ov.sidx, ov.eidx);
+                let typed: String = "{ct} k{cn}_{j} = *({ct}*)(intptr_t)((I*)(intptr_t)env)[{slot}];";
+                self.lifted.push_str(typed);
+            } else {
+                self.lifted.push_str(load);
+            }
+            self.lifted.push('\n');
+            j += 1;
+        }
+        self.lifted.push_str(body_code);
+        let tail: String = "return {result.code}; }}";
+        self.lifted.push_str(tail);
+        self.lifted.push('\n');
+        // The environment block: the code pointer, then each captured word.
+        let mut elems: String = "(I)(intptr_t)clo{cn}";
+        j = 0;
+        while j < cap_names.len() {
+            let word = self.store_word(cap_vals[j]);
+            let part: String = ", {word}";
+            elems.push_str(part);
+            j += 1;
+        }
+        let slots = cap_names.len() + 1;
+        self.line("I a{cn}[{slots}] = {{ {elems} }};");
+        let mut v = self.temp("box_mem(a{cn},sizeof a{cn})", 5);
+        if w != ast.none_id() {
+            v.ecode = w;
+        } else {
+            let mut d = EFn { pkinds: Vec.new(), psidx: Vec.new(), peidx: Vec.new(), pecode: Vec.new(), rkind: result.kind, rsidx: result.sidx, reidx: result.eidx, recode: result.ecode };
+            i = 0;
+            while i < names.len() {
+                d.pkinds.push(pvals[i].kind);
+                d.psidx.push(pvals[i].sidx);
+                d.peidx.push(pvals[i].eidx);
+                d.pecode.push(pvals[i].ecode);
+                i += 1;
+            }
+            self.efns.push(d);
+            v.ecode = (self.efns.len() - 1) as u32;
+        }
+        v
+    }
+
     fn run(&mut self) {
         self.build_types();
         self.collect_methods();
         self.line(String.from("#include \"checked.h\""));
         self.emit_typedefs();
+        let mut head = String.new();
         let mut pass: u64 = 0;
         while pass < 2 {
             let mut fi: u64 = 0;
@@ -1098,6 +1450,10 @@ impl Emitter {
                 self.function(self.tree.fns[m.node as u64], pass == 0, m.sidx);
                 mi += 1;
             }
+            if pass == 0 {
+                head = self.code;
+                self.code = String.new();
+            }
             pass += 1;
         }
         self.locals = Vec.new();
@@ -1109,12 +1465,16 @@ impl Emitter {
             }
         }
         self.line(String.from("return 0; }}"));
+        head.push_str(self.lifted);
+        head.push_str(self.code);
+        self.code = head;
     }
 }
 
 pub fn generate(tree: ast.Ast) -> Output {
     let mut emitter = Emitter {
         tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0,
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags }

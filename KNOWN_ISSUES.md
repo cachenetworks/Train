@@ -30,9 +30,18 @@
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
+- Self-hosted closures (D-054) support `fn` types, closure literals, named
+  functions as values and copy captures. Not supported (T0099 or rejected by
+  the backend): `fn` values inside `Vec`/`Slice`, struct fields or enum
+  payloads, an unannotated `let f = |x| ...` whose parameters need call-site
+  inference, and function values whose parameter types the backend cannot
+  recover from context (for example a closure that is the branch of an `if`
+  returned as a function value). A captured `String` or `Vec` is copied as a
+  shared handle, so a later in-place mutation of the original is visible to
+  the closure (trainc snapshots it). The self-hosted checker also type-checks
+  the body of a local-expansion closure even when it is never called.
 - Self-hosted ownership checking covers the supported subset only
-  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
-  task handles (T0087) and slice writes (T0030) are not checked because those
+  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) and slice writes (T0030) are not checked because those
   constructs are rejected as unsupported. A parser difference remains: `say(move x)`,
   `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
