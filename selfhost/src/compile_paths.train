@@ -39,7 +39,13 @@ depart {
     if errors.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };
     }
-    let generated = emit.generate(program);
+    let mut loc = emit.new_loc();
+    let mut m: u64 = 0;
+    while m < out.names.size() {
+        loc.add(out.marks[m * 8], out.paths.get(m), out.srcs.get(m));
+        m += 1;
+    }
+    let generated = emit.generate_at(program, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

@@ -455,6 +455,7 @@ pub struct LoadOut {
     pub diags: Vec<LDiag>,
     pub names: Table,
     pub paths: Table,
+    pub srcs: Table,
     // Every module parsed into one shared arena; `marks` says which ids
     // belong to which module (see `Loader.marks`; closed by a final record).
     pub ast: ast.Ast,
@@ -478,7 +479,7 @@ pub fn load(entry: Vec<i64>) -> LoadOut {
         l.paths.add(entry);
         l.srcs.add(Vec.new());
         l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
-        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, ast: shared, marks: l.marks };
+        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks };
     }
     l.names.add(main_name());
     l.paths.add(entry);
@@ -496,5 +497,5 @@ pub fn load(entry: Vec<i64>) -> LoadOut {
     l.marks.push(shared.params.len());
     l.marks.push(shared.fors.len());
     l.marks.push(shared.closure_params.len());
-    LoadOut { diags: l.diags, names: l.names, paths: l.paths, ast: shared, marks: l.marks }
+    LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks }
 }

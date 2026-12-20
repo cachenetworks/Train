@@ -268,6 +268,26 @@ fn parse_piped_source() {
         (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
         (r#"fn abs(x: i32) -> i32 { x } unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
+        // Parity fixes: mutation through field paths, integer index types, pattern and recursion diagnostics.
+        (r#"struct B { s: String } impl B { fn add(&mut self) { self.s.push_str("!"); } } depart { let mut b = B { s: String.new() }; b.add(); say(b.s); }"#, ""),
+        (r#"struct B { s: String } impl B { fn add(&self) { self.s.push_str("!"); } } depart { }"#, "T0022"),
+        (r#"struct B { s: String } depart { let b = B { s: String.new() }; b.s.push_str("a"); }"#, "T0022"),
+        (r#"struct B { v: Vec<i64> } depart { let mut b = B { v: Vec.new() }; b.v.push(1); say(b.v.pop()); }"#, ""),
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = 1; let j: u8 = 0; say(v[i]); say(v[j]); }", ""),
+        ("depart { let v = Vec.from([1, 2]); say(v[true]); }", "T0021"),
+        ("depart { let mut v = Vec.from([1, 2]); let i: i32 = 1; v[i] = 5; }", ""),
+        ("depart { let x = 1; let n = match x { true => 1, _ => 2 }; }", "T0061"),
+        ("depart { let b = true; let n = match b { 1 => 1, _ => 2 }; }", "T0061"),
+        ("depart { let x = 1; let n = match x { 'a' => 1, _ => 2 }; }", "T0061"),
+        ("depart { let c = 'a'; let n = match c { 1 => 1, _ => 2 }; }", "T0061"),
+        ("enum E { A } depart { let x = 1; let n = match x { E.A => 1, _ => 2 }; }", "T0061"),
+        ("struct Wagon { next: Wagon } depart { }", "T0037"),
+        ("struct A { b: B } struct B { a: A } depart { }", "T0037"),
+        ("enum L { Nil, Cons(i64, L) } depart { }", "T0037"),
+        ("struct A { e: E } enum E { X(A), Y } depart { }", "T0037"),
+        ("struct W<T> { v: T, n: W<T> } depart { }", "T0037"),
+        ("struct Tree { kids: Vec<Tree> } depart { }", ""),
+        ("depart { unsafe { say(1); } }", "T0013"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -425,6 +445,49 @@ fn parse_piped_source() {
         assert_eq!(expected.status.code(), Some(101), "{source}");
         assert_eq!(actual.status.code(), expected.status.code(), "{source}");
         assert_eq!(actual.stdout, expected.stdout, "{source}");
+    }
+    // Panic messages match trainc's, including the `assert` position.
+    for (source, message) in [
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = -1; say(v[i]); }", "index out of bounds"),
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = 2; say(v[i]); }", "index out of bounds"),
+        ("depart { let mut v: Vec<i64> = Vec.new(); say(v.pop()); }", "pop from empty vector"),
+        ("depart {\n    say(1);\n    assert(1 + 1 == 3);\n}", "assertion failed at"),
+        ("depart {\n  let x = 2;\n    if x > 1 { assert(x < 0); }\n}", "assertion failed at"),
+        ("depart { say(\"é\"); assert(false); }", "assertion failed at"),
+    ] {
+        let (status, code) = run(source.as_bytes());
+        assert_eq!(status, Some(0), "{code}");
+        std::fs::write(dir.join("program.c"), &code).unwrap();
+        let mut cc = tool.to_command();
+        cc.current_dir(&dir).arg("program.c");
+        if tool.is_like_msvc() {
+            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
+        } else {
+            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
+        }
+        assert!(cc.status().unwrap().success(), "{code}");
+        std::fs::write(&fixture, source).unwrap();
+        assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&native)
+            .status()
+            .unwrap()
+            .success());
+        let expected = Command::new(&native).output().unwrap();
+        let actual = Command::new(&program).output().unwrap();
+        assert_eq!(expected.status.code(), Some(101), "{source}");
+        assert_eq!(actual.status.code(), Some(101), "{source}");
+        // The stdin driver has no file name, so only the path differs.
+        let path = fixture.to_string_lossy().replace('\\', "/");
+        let want = String::from_utf8_lossy(&expected.stderr).replace(&path, "");
+        let got = String::from_utf8_lossy(&actual.stderr).to_string();
+        assert!(want.contains(message) && got.contains(message), "{source}: {want} / {got}");
+        let tail = |text: &str| text.lines().find(|l| l.contains("panic")).unwrap_or("").to_string();
+        let strip = |t: String| {
+            t.split("panic: ").nth(1).unwrap_or("").trim_end().split(": the length").next().unwrap().to_string()
+        };
+        assert_eq!(strip(tail(&got)), strip(tail(&want)), "{source}");
     }
     let (status, error) = run(b"depart { let n: u8 = 1; say(n); }");
     assert_eq!(status, Some(1));
