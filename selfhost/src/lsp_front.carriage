@@ -1178,6 +1178,7 @@ impl Analysis {
     fn innermost(&self, m: u64, offset: u64, x: Ext) -> i64 {
         let mut best: i64 = -1;
         let mut best_len: u64 = 0;
+        let mut best_rank: u64 = 0;
         let mut i = self.expr_start(m);
         let end = self.expr_end(m);
         while i < end {
@@ -1185,15 +1186,23 @@ impl Analysis {
             // `iter(source)` of a `for` is not an expression in trainc's tree
             // (the loop's lowering takes `source` directly).
             let mut skip = false;
+            // On equal spans a `track` task's join (its result) wins over its
+            // launch (`@start_w`, the handle) and the generated locals, as in `ide.rs`.
+            let mut rank: u64 = 0;
             match self.tree.exprs[i].kind {
-                ast.EKind.Call(n, _) => { if n == String.from("iter") && self.shown.len() > 0 && self.shown[i].len() == 0 { skip = true; } },
+                ast.EKind.Call(n, _) => {
+                    if n == String.from("iter") && self.shown.len() > 0 && self.shown[i].len() == 0 { skip = true; }
+                    if ast.has_prefix(n, String.from("@start_")) { rank = 1; }
+                },
+                ast.EKind.Ident(n) => { if ast.has_prefix(n, String.from("@")) { rank = 2; } },
                 _ => {},
             }
             if covers(s, offset) && !skip {
                 let len = s.end - s.start;
-                if best < 0 || len <= best_len {
+                if best < 0 || len < best_len || (len == best_len && rank <= best_rank) {
                     best = i as i64;
                     best_len = len;
+                    best_rank = rank;
                 }
             }
             i += 1;

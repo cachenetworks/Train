@@ -1,0 +1,73 @@
+// `track` groups (lowered to inputs, starts and joins) and task handles
+// declared inside loops, `if` branches and blocks.
+async fn square(n: i64) -> i64 { n * n }
+async fn add(a: i64, b: i64) -> i64 { a + b }
+async fn twice(x: f64) -> f64 { x * 2.0 }
+async fn flag(n: i64) -> bool { n > 2 }
+depart {
+    track {
+        let first = square(3);
+        let second = add(first_input(), 4);
+        let third = twice(1.5);
+    }
+    say(first + second);
+    say(third);
+    let mut total = 0;
+    for i in 0..4 {
+        let h = spawn square(i);
+        let g = spawn add(i, total);
+        total += await h;
+        total += await g;
+        if i == 2 {
+            let late = spawn flag(i);
+            assert(await late);
+            track {
+                let x = square(i + 1);
+                let y = flag(x_input(i));
+            }
+            say(x);
+            assert(y);
+        }
+    }
+    let mut n = 0;
+    while n < 3 {
+        let w = spawn twice(1.0);
+        let v = await w;
+        say(v);
+        n += 1;
+    }
+    loop {
+        let stop = spawn flag(n);
+        if await stop {
+            break;
+        }
+    }
+    {
+        let inner = spawn square(5);
+        cancel inner;
+    }
+    say(total + pick(2) + pick(1));
+    // A loop that ends the body: its `let`s are declared in the body's tail.
+    for k in 0..2 {
+        let last = spawn square(k);
+        if k == 1 {
+            track {
+                let p = square(k);
+                let q = add(k, 1);
+            }
+            say(p + q + await last);
+        } else {
+            say(await last);
+        }
+    }
+}
+// A `match` and an `if` that end a function's body.
+fn pick(n: i64) -> i64 {
+    let h = spawn square(n);
+    match n {
+        1 => { let v = await h; v + 100 },
+        _ => { cancel h; if n > 1 { let r = spawn square(n); await r } else { 0 } },
+    }
+}
+fn first_input() -> i64 { 2 }
+fn x_input(n: i64) -> i64 { n }

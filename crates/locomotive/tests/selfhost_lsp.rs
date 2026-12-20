@@ -11,9 +11,9 @@
 //! order; the core prelude is published as a file as well; hover, definition and
 //! outline answers are equal at every identifier of several programs.
 //!
-//! Known differences that the sessions avoid (see KNOWN_ISSUES.md): `track`
-//! groups, and definitions of task handles declared in a loop, where `signal`
-//! answers with another expression or nothing.
+//! `trainlsp` caches the analysis of a program until a document is opened,
+//! changed, saved or closed; a session counts its analyses through the
+//! `trainlsp/analyses` request and checks that answers after edits are fresh.
 //!
 //! Without clang the test prints a notice and passes without checking.
 use serde_json::{json, Value};
@@ -474,7 +474,7 @@ fn trainlsp_answers_like_signal() {
     // `?`, `for .. in iter(..)`, `Option` and `Result` from the core prelude,
     // trait impls and tasks.
     let mut answered = 0;
-    for name in ["hover_basics", "hover_types", "hover_closures", "hover_tasks"] {
+    for name in ["hover_basics", "hover_types", "hover_closures", "hover_tasks", "hover_track"] {
         let text = std::fs::read_to_string(repo().join(format!("crates/locomotive/tests/lsp/{name}.src"))).unwrap();
         answered += sweep(name, &trainlsp, &signal, &uri_of(&docs.join(format!("{name}.train"))), &text, true);
     }
@@ -687,7 +687,66 @@ fn trainlsp_answers_like_signal() {
     s.query("textDocument/definition", &main, Some(at("board util;\ndepart { say(util.triple(3)); }\n", "triple", 1)));
     compare("unsaved edits", &trainlsp, &signal, s.finish());
 
-    // 7. The core library comes from disk: TRAIN_CORE, else `core/` beside the
+    // 7. The analysis cache: requests without edits in between reuse one
+    // analysis; an edit of any open document of the program (here a boarded
+    // carriage) or closing it is seen by the next request.
+    let dir = work.join("scenario_cache");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("manifest.freight"), "freight { name: \"p\", version: \"0.1.0\" }").unwrap();
+    let main_text = "board util;\ndepart { say(util.triple(3)); }\n";
+    let util_text = "carriage util;\n\npub fn triple(n: i64) -> i64 { n * 3 }\n";
+    std::fs::write(dir.join("src/main.train"), main_text).unwrap();
+    std::fs::write(dir.join("src/util.carriage"), util_text).unwrap();
+    let main = uri_of(&dir.join("src/main.train"));
+    let lib = uri_of(&dir.join("src/util.carriage"));
+    let call = at(main_text, "triple", 1);
+    let mut s = Session::new();
+    let mut counts = Vec::new();
+    let mut count = |s: &mut Session, want: u64| {
+        counts.push((s.next, want));
+        s.request("trainlsp/analyses", Value::Null);
+    };
+    s.open(&main, main_text);
+    for _ in 0..3 {
+        s.query("textDocument/hover", &main, Some(call.clone()));
+        s.query("textDocument/definition", &main, Some(call.clone()));
+    }
+    s.query("textDocument/documentSymbol", &main, None);
+    count(&mut s, 1);
+    s.open(&lib, util_text);
+    s.change(&lib, "carriage util;\n\npub fn triple(n: i64) -> bool { n > 3 }\n");
+    s.query("textDocument/hover", &main, Some(call.clone()));
+    s.query("textDocument/definition", &main, Some(call.clone()));
+    count(&mut s, 3);
+    s.notify("textDocument/didClose", json!({"textDocument": {"uri": lib}}));
+    s.query("textDocument/hover", &main, Some(call.clone()));
+    s.query("textDocument/hover", &main, Some(call.clone()));
+    count(&mut s, 4);
+    s.notify("textDocument/didClose", json!({"textDocument": {"uri": main}}));
+    s.query("textDocument/hover", &main, Some(call.clone()));
+    count(&mut s, 4);
+    let input = s.finish();
+    let is_count = |r: &Value| counts.iter().any(|(id, _)| r["id"] == *id);
+    let want: Vec<Value> =
+        normalise(&drive(&signal, input.clone(), None)).1.into_iter().filter(|r| !is_count(r)).collect();
+    let (_, got) = normalise(&drive(&trainlsp, input, None));
+    for (id, n) in &counts {
+        let reply = got.iter().find(|r| r["id"] == *id).expect("an answer to trainlsp/analyses");
+        assert_eq!(reply["result"]["analyses"], json!(n), "analyses after request {id}");
+    }
+    let got: Vec<Value> = got.into_iter().filter(|r| !is_count(r)).collect();
+    assert_eq!(got, want, "cache: answers differ from signal's (left trainlsp)");
+    let hovers: Vec<String> = got
+        .iter()
+        .filter(|r| r["result"]["contents"].is_object())
+        .map(|r| r["result"]["contents"]["value"].to_string())
+        .collect();
+    assert!(
+        hovers.iter().filter(|h| h.contains("i64")).count() == 5 && hovers.iter().any(|h| h.contains("bool")),
+        "{hovers:?}"
+    );
+
+    // 8. The core library comes from disk: TRAIN_CORE, else `core/` beside the
     // executable. A broken one is reported as `signal` reports it.
     let good = std::fs::read_to_string(repo().join("core/prelude.carriage")).unwrap();
     let toml = std::fs::read_to_string(repo().join("core/core.toml")).unwrap();
