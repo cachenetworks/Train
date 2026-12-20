@@ -1020,27 +1020,43 @@ fn repair_applies_the_same_fixes_as_the_rust_tool() {
     assert!(rb.err.contains("T0021"), "{}", rb.err);
     assert_eq!(tree(&b), was);
 
+    // A closure bound with `let` is lowered by both parsers, so both tools
+    // repair such a file the same way.
+    let other = "carriage other;\npub fn one() -> i64 {\n    let mut k = 1;\n    k\n}\n";
+    let (ca, cb) = (base.join("closure-rust"), base.join("closure-train"));
+    for dir in [&ca, &cb] {
+        write(&dir.join("manifest.freight"), "freight { name: \"closure\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "board other;\ndepart {\n    let f = |x: i64| x + 1;\n    let mut unused = 2;\n    say(f(2) + other.one());\n}\n",
+        );
+        write(&dir.join("src/other.carriage"), other);
+    }
+    let was = tree(&cb);
+    let ra = run_in(Which::Rust, tool, &ca, None, &["repair"]);
+    let rb = run_in(Which::Train, tool, &cb, None, &["repair"]);
+    assert_eq!((ra.code, rb.code), (0, 0), "{}{}", ra.err, rb.err);
+    assert_eq!(tree(&ca), tree(&cb));
+    assert_ne!(tree(&cb), was);
+
     // A construct the Train-written linter does not model as trainc does (a
-    // closure bound with `let`, which trainc inlines): the Rust tool repairs
-    // the file; the Train tool refuses the whole run instead of applying
-    // repairs that could differ, and `lint` reports the file and fails.
-    let closure = base.join("closure");
-    write(&closure.join("manifest.freight"), "freight { name: \"closure\", version: \"0.1.0\" }");
+    // `track` group, which trainc lowers before linting): the Rust tool
+    // repairs the file; the Train tool refuses the whole run instead of
+    // applying repairs that could differ, and `lint` reports the file and fails.
+    let tracked = base.join("tracked");
+    write(&tracked.join("manifest.freight"), "freight { name: \"tracked\", version: \"0.1.0\" }");
     write(
-        &closure.join("src/main.train"),
-        "board other;\ndepart {\n    let f = |x: i64| x + 1;\n    let mut unused = 2;\n    say(f(2) + other.one());\n}\n",
+        &tracked.join("src/main.train"),
+        "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
     );
-    write(
-        &closure.join("src/other.carriage"),
-        "carriage other;\npub fn one() -> i64 {\n    let mut k = 1;\n    k\n}\n",
-    );
-    let was = tree(&closure);
-    let refused = run_in(Which::Train, tool, &closure, None, &["repair"]);
+    write(&tracked.join("src/other.carriage"), other);
+    let was = tree(&tracked);
+    let refused = run_in(Which::Train, tool, &tracked, None, &["repair"]);
     assert_eq!(refused.code, 2, "{}", refused.err);
     assert!(refused.err.contains("cannot inspect `src/main.train`"), "{}", refused.err);
     assert!(refused.err.contains("nothing was changed"), "{}", refused.err);
-    assert_eq!(tree(&closure), was);
-    let lint = run_in(Which::Train, tool, &closure, None, &["lint"]);
+    assert_eq!(tree(&tracked), was);
+    let lint = run_in(Which::Train, tool, &tracked, None, &["lint"]);
     assert_eq!(lint.code, 2, "{}", lint.err);
     assert!(lint.err.contains("train lint: cannot inspect `src/main.train`"), "{}", lint.err);
     assert!(lint.err.contains("variable `k` is declared `mut` but never changed"), "{}", lint.err);
