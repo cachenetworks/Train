@@ -183,11 +183,14 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity is 0 of 131 cases.** The parity harness
-  (`cargo test -p locomotive --test parity -- --ignored`) reports every
-  `tests/` case UNSUPPORTED because the self-host has no `validate.train` or
-  `compile.train` driver, checker or C emitter yet. There are no MISMATCHes
-  to list. The harness's driver path is untested against a real driver.
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 47 of 134 cases
+  match): `run-pass/ownership` (self-host reports T0022), `run-pass/railway`
+  (`railway.*` modules unsupported, T0032), `run-fail/assert` and
+  `run-fail/vector_pop` (panic message differs), `run-fail/vector_index`
+  (self-host reports T0021), `compile-fail/pattern_type` (T0021 instead of
+  T0061), `compile-fail/private_field` (field access through `.` not checked;
+  1 of 3 T0033), `compile-fail/recursive_struct` (T0037 missing),
+  `compile-fail/unimplemented_unsafe` (T0010 instead of T0013).
 - Self-hosted multi-carriage limits: private struct field access through `.` on
   another module's value is not rejected (only struct literals are), `railway.*`
   and Freight package modules are rejected, a local variable named like a
