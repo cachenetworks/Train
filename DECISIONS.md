@@ -565,3 +565,26 @@ Module names are recovered from item spans because `String` has no per-byte
 access. `railway.*` and Freight packages are rejected with T0032 until
 supported. The loader is a separate driver (`load.train`) so `check.carriage`
 and `emit.carriage` stay single-module until cross-carriage resolution lands.
+
+## D-055: Cross-carriage resolution by merging into one arena
+
+`loader.load` now parses every module with `parser.parse_into` into one shared
+`ast.Ast` and records, per module, the arena sizes at its start (`marks`,
+stride 8: exprs, types, pats, items, lets, params, fors, closure params).
+`modules.resolve` then rewrites each module's nodes in place so the unchanged
+single-file checker and C emitter see a flat program: a non-entry module's
+functions, structs and enums are renamed `<module>__<name>` (dots become `_`;
+the entry keeps plain names), and `alias.f(..)`, `alias.S { .. }`, `alias.T`
+and `alias.E.V` (expression and pattern) are replaced by the mangled name.
+Visibility is enforced on qualified references with trainc's codes: T0032
+(module not boarded in this module, for types and struct literals) and T0033
+(private function, struct, enum, or private field in another module's struct
+literal). A boarded alias is not treated as a module when a local, parameter,
+`for` variable or closure parameter of the same name exists in that module.
+The checker takes `check_program` to accept `board`/`carriage` items already
+validated; plain `check` still rejects them with T0099. Alternatives rejected:
+a per-module checker with a shared symbol table (every checker path would
+change while other agents edit it) and remapping ids when merging arenas.
+Limits: private field access through `.` (needs types) and `railway.*` or
+package modules are not handled; diagnostics from the resolver and checker
+carry spans without a file name.

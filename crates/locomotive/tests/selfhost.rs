@@ -585,3 +585,141 @@ fn load_named_paths_and_carriages() {
     assert!(text.contains("T0032"), "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Cross-carriage name resolution in the self-hosted checker and C backend,
+/// against trainc on multi-file projects: accepted programs, visibility and
+/// boarding errors, and run-pass output.
+#[test]
+fn multi_carriage_resolution() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
+    let dir = std::env::temp_dir().join(format!("train-modules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let objects = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .static_crt(true)
+        .cargo_metadata(false)
+        .out_dir(&dir)
+        .file(root.join("runtime/input.c"))
+        .file(root.join("runtime/files.c"))
+        .compile_intermediates();
+    let build = |driver: &str, name: &str| {
+        let exe = dir.join(locomotive::exe_name(name));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
+        command.arg(root.join("src").join(driver));
+        for object in &objects {
+            command.arg("--link").arg(object);
+        }
+        assert!(command.arg("-o").arg(&exe).status().unwrap().success(), "{driver}");
+        exe
+    };
+    let checker = build("check_paths.train", "check_paths");
+    let compiler = build("compile_paths.train", "compile_paths");
+    let drive = |exe: &Path, entry: &Path| {
+        let mut child = Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(entry.to_str().unwrap().replace('\\', "/").as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
+    };
+    let tool = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .cargo_metadata(false)
+        .out_dir(&dir)
+        .get_compiler();
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+    let util = ("util.carriage", "carriage util;\npub fn add(a: i64, b: i64) -> i64 { a + b }\nfn hidden() -> i64 { 7 }\npub fn twice(n: i64) -> i64 { add(n, n) }\npub struct Pt { pub x: i64, pub y: i64 }\npub struct Sealed { pub a: i64, b: i64 }\npub enum Shape { Dot, Sq(i64) }\nstruct Secret { v: i64 }\nenum Hidden { H }\npub fn make(v: i64) -> Pt { Pt { x: v, y: v + 1 } }\npub fn area(s: Shape) -> i64 { match s { Shape.Dot => 0, Shape.Sq(n) => n * n } }");
+    let cases: &[Case] = &[
+        ("function", &[("main.train", "board util; depart { say(util.add(2, 3)); say(util.twice(4)); }"), util], ""),
+        ("struct type and literal", &[("main.train", "board util; fn show(p: util.Pt) -> i64 { p.x + p.y } depart { let p = util.make(4); say(show(p)); let q = util.Pt { x: 1, y: 2 }; say(show(q)); }"), util], ""),
+        ("enum", &[("main.train", "board util; depart { let s = util.Shape.Sq(3); say(util.area(s)); let d = util.Shape.Dot; say(util.area(d)); let n = match s { util.Shape.Sq(k) => k, util.Shape.Dot => 0 }; say(n); }"), util], ""),
+        ("private function", &[("main.train", "board util; depart { say(util.hidden()); }"), util], "T0033"),
+        ("private struct", &[("main.train", "board util; depart { let s = util.Secret { v: 1 }; }"), util], "T0033"),
+        ("private struct type", &[("main.train", "board util; fn f(s: util.Secret) -> i64 { 1 } depart { say(1); }"), util], "T0033"),
+        ("private enum", &[("main.train", "board util; depart { let h = util.Hidden.H; }"), util], "T0033"),
+        ("private field in literal", &[("main.train", "board util; depart { let s = util.Sealed { a: 1, b: 2 }; }"), util], "T0033"),
+        ("type of unboarded module", &[("main.train", "fn f(p: util.Pt) -> i64 { 1 } depart { say(1); }"), util], "T0032"),
+        ("literal of unboarded module", &[("main.train", "depart { let p = util.Pt { x: 1, y: 2 }; }"), util], "T0032"),
+        (
+            "transitive boards are not visible",
+            &[
+                ("main.train", "board mid; depart { say(low.one()); }"),
+                ("mid.carriage", "carriage mid;\nboard low;\npub fn two() -> i64 { low.one() + 1 }"),
+                ("low.carriage", "carriage low;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0020",
+        ),
+        (
+            "chain and same names",
+            &[
+                ("main.train", "board mid; board low; fn one() -> i64 { 100 } depart { say(mid.two()); say(low.one()); say(one()); }"),
+                ("mid.carriage", "carriage mid;\nboard low;\nfn one() -> i64 { 50 }\npub fn two() -> i64 { low.one() + one() }"),
+                ("low.carriage", "carriage low;\npub fn one() -> i64 { 1 }"),
+            ],
+            "",
+        ),
+        (
+            "nested module",
+            &[
+                ("main.train", "board engine.boiler; depart { say(boiler.heat(2)); }"),
+                ("engine/boiler.carriage", "carriage engine.boiler;\nstruct Q { n: i64 }\nenum E { A(i64), B }\nfn pick(e: E) -> i64 { match e { E.A(n) => n, E.B => 0 } }\npub fn heat(n: i64) -> i64 { let q = Q { n: n }; pick(E.A(q.n * 10)) }"),
+            ],
+            "",
+        ),
+        (
+            "wrong argument type across carriages",
+            &[("main.train", "board util; depart { say(util.add(1, true)); }"), util],
+            "T0021",
+        ),
+    ];
+    for (index, (name, files, code)) in cases.iter().enumerate() {
+        let project = dir.join(format!("case{index}"));
+        for (relative, text) in *files {
+            let path = project.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let entry = project.join("main.train");
+        let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").output().unwrap();
+        let errors = String::from_utf8_lossy(&reference.stderr);
+        let (status, text) = drive(&checker, &entry);
+        assert_eq!(reference.status.success(), code.is_empty(), "{name}: {errors}");
+        assert_eq!(status, Some(i32::from(!code.is_empty())), "{name}: {text}");
+        assert!(text.contains(code) && errors.contains(code), "{name}: {text} / {errors}");
+        if !code.is_empty() {
+            let (status, text) = drive(&compiler, &entry);
+            assert_eq!(status, Some(1), "{name}: {text}");
+            assert!(!text.contains("#include"), "{name}: {text}");
+            continue;
+        }
+        let (status, c_code) = drive(&compiler, &entry);
+        assert_eq!(status, Some(0), "{name}: {c_code}");
+        let program = dir.join(locomotive::exe_name(&format!("generated{index}")));
+        let native = dir.join(locomotive::exe_name(&format!("reference{index}")));
+        std::fs::write(project.join("program.c"), &c_code).unwrap();
+        let mut cc = tool.to_command();
+        cc.current_dir(&project).arg("program.c");
+        if tool.is_like_msvc() {
+            cc.arg("/I").arg(root.join("runtime")).arg(format!("/Fe{}", program.display()));
+        } else {
+            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
+        }
+        assert!(cc.status().unwrap().success(), "{name}: {c_code}");
+        assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(&entry)
+            .arg("-o")
+            .arg(&native)
+            .status()
+            .unwrap()
+            .success());
+        let expected = Command::new(&native).output().unwrap();
+        let actual = Command::new(&program).output().unwrap();
+        assert_eq!(actual.status.code(), expected.status.code(), "{name}");
+        assert_eq!(actual.stdout, expected.stdout, "{name}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

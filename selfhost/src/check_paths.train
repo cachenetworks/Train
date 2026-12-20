@@ -1,0 +1,40 @@
+board input;
+board check;
+board modules;
+board token;
+board lexer;
+board ast;
+board parser;
+board loader;
+
+unsafe extern "C" fn loco_input_reject();
+
+// Reads the entry `.train` path from stdin, loads every boarded carriage,
+// resolves cross-carriage names and type-checks the whole program.
+depart {
+    let entry = loader.trim(input.read_source());
+    let out = loader.load(entry);
+    let mut i: u64 = 0;
+    while i < out.diags.len() {
+        let d = out.diags[i];
+        say("{d.code} in {loader.text(out.paths.get(d.file))} at {d.start}..{d.end}: {d.msg}");
+        i += 1;
+    }
+    if out.diags.len() > 0 {
+        unsafe("exit after reporting module errors") { loco_input_reject(); };
+    }
+    let resolved = modules.resolve(out.ast, out.marks, out.names);
+    for d in resolved.diags.slice(0, resolved.diags.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if resolved.diags.len() > 0 {
+        unsafe("exit after reporting name errors") { loco_input_reject(); };
+    }
+    let errors = check.check_program(resolved.ast);
+    for d in errors.slice(0, errors.len()) {
+        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    }
+    if errors.len() > 0 {
+        unsafe("exit after reporting type errors") { loco_input_reject(); };
+    }
+}

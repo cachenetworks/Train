@@ -177,6 +177,8 @@ struct Checker {
     reserved: Vec<u32>,
     brk: Vec<bool>,
     cnt: Vec<bool>,
+    // Set by `check_program`: board/carriage items were already resolved.
+    resolved: bool,
 }
 
 impl Checker {
@@ -1725,6 +1727,9 @@ impl Checker {
                         self.diag(String.from("T0012"), String.from("duplicate depart entry point"), item.span);
                     }
                 },
+                // Already validated and flattened by `modules.resolve`.
+                ast.IKind.BoardItem(_) => { if !self.resolved { self.unsupported(String.from("this item"), item.span); } },
+                ast.IKind.CarriageItem(_) => { if !self.resolved { self.unsupported(String.from("this item"), item.span); } },
                 _ => { self.unsupported(String.from("this item"), item.span); },
             }
             i += 1;
@@ -1746,7 +1751,16 @@ impl Checker {
     }
 }
 
+// Check a program whose carriages were flattened by `modules.resolve`.
+pub fn check_program(tree: ast.Ast) -> Vec<token.Diag> {
+    check_with(tree, true)
+}
+
 pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
+    check_with(tree, false)
+}
+
+fn check_with(tree: ast.Ast, resolved: bool) -> Vec<token.Diag> {
     let mut checker = Checker {
         tree: tree,
         diags: Vec.new(),
@@ -1763,6 +1777,7 @@ pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
         reserved: Vec.new(),
         brk: Vec.new(),
         cnt: Vec.new(),
+        resolved: resolved,
     };
     checker.run();
     checker.diags

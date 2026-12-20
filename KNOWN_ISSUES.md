@@ -180,3 +180,9 @@
   `tests/` case UNSUPPORTED because the self-host has no `validate.train` or
   `compile.train` driver, checker or C emitter yet. There are no MISMATCHes
   to list. The harness's driver path is untested against a real driver.
+- Self-hosted multi-carriage limits: private struct field access through `.` on
+  another module's value is not rejected (only struct literals are), `railway.*`
+  and Freight package modules are rejected, a local variable named like a
+  boarded module hides the module in that carriage, module names that differ
+  only by `.` versus `_` can collide after mangling, and resolver/checker
+  diagnostics carry byte spans without a file name.

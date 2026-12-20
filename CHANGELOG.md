@@ -13,6 +13,13 @@ minor versions may contain breaking changes.
   writes and mutating methods) report T0081 only for mutable owners, and a
   mutating method reserves its receiver while its arguments are checked.
   The inventory is in `docs/OWNERSHIP_DIAGNOSTICS.md`.
+- Self-hosted port: cross-carriage name resolution in the checker and C backend.
+  `modules.carriage` merges all boarded carriages into one arena, mangles
+  non-entry names as `<module>__<name>`, resolves `module.name` for functions,
+  structs, enums, struct literals, types and patterns, and enforces `pub`
+  visibility (T0032/T0033). New drivers `check_paths.train` and
+  `compile_paths.train` take an entry path and type-check or compile a whole
+  multi-file program. Differentially tested against `trainc`.
 - Self-hosted port: named source paths and module loading. `selfhost/src/load.train`
   and `loader.carriage` load an entry file and its boarded carriages (sibling,
   entry-directory and nested `a.b` lookup, cycles allowed) and report
