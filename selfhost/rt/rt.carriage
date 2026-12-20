@@ -621,6 +621,7 @@ pub fn runtime_init() {
     let wanted = unsafe("asks whether TRAIN_STATS is set") { tr_stats_wanted() };
     if wanted != 0 {
         set_st(13, 1);
+        set_shared(3, 1);
         unsafe("registers runtime_finish to run at exit") { tr_at_exit(); };
     }
 }
@@ -653,7 +654,8 @@ pub fn runtime_finish() {
 // (malloc'd copy, 0 for none), 2 the result, 3 the cancel flag, 4 the count.
 // Its address is the handle the program holds. A signal message is three
 // words: channel, payload bits, next message. Shared word 0 is the queue head,
-// 1 its tail, 2 whether the platform layer was set up.
+// 1 its tail, 2 whether the platform layer was set up, 3 whether TRAIN_STATS
+// asked for object counts (a task that ends owning objects reports them).
 
 // "invalid task argument array"
 fn m_task_args() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(116); err(97); err(115); err(107); err(32); err(97); err(114); err(103); err(117); err(109); err(101); err(110); err(116); err(32); err(97); err(114); err(114); err(97); err(121); }
@@ -669,6 +671,9 @@ fn m_task_join() { err(106); err(111); err(105); err(110); err(32); err(102); er
 fn m_sig_alloc() { err(115); err(105); err(103); err(110); err(97); err(108); err(32); err(97); err(108); err(108); err(111); err(99); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
 // "signal wait failed"
 fn m_sig_wait() { err(115); err(105); err(103); err(110); err(97); err(108); err(32); err(119); err(97); err(105); err(116); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+
+// "train-stats: task leak strings="
+fn m_task_leak() { err(116); err(114); err(97); err(105); err(110); err(45); err(115); err(116); err(97); err(116); err(115); err(58); err(32); err(116); err(97); err(115); err(107); err(32); err(108); err(101); err(97); err(107); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
 
 fn task_fail() -> i64 {
     die()
@@ -765,6 +770,13 @@ pub fn task_cells(task: i64) -> i64 {
 // runtime tables (the worker has dropped everything it owned).
 pub fn task_leave(task: i64, result: i64) -> i64 {
     poke(task + 16, result);
+    // With TRAIN_STATS set, a task that ends owning objects is reported.
+    if shared(3) != 0 && (st(4) != 0 || st(9) != 0 || st(10) != 0) {
+        m_task_leak(); err_int(st(4));
+        m_stats_b(); err_int(st(9));
+        m_stats_c(); err_int(st(10));
+        err(10);
+    }
     if st(0) != 0 { unsafe("frees this thread's string table") { free(st(0)); }; }
     if st(5) != 0 { unsafe("frees this thread's vector table") { free(st(5)); }; }
     set_st(0, 0);

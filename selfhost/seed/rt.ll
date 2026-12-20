@@ -8450,6 +8450,9 @@ entry:
   %t5728 = alloca i64
   %t5730 = alloca i64
   %t5733 = alloca i64
+  %t5734 = alloca i64
+  %t5736 = alloca i64
+  %t5739 = alloca i64
   %t5724 = alloca i64
   %r5710 = call i64 @tr_stats_wanted()
   store i64 %r5710, ptr %t5711
@@ -8474,1168 +8477,1364 @@ L5725:
   %r5731 = load i64, ptr %t5730
   %r5732 = call i64 @rt_set_st(i64 %r5729,i64 %r5731)
   store i64 %r5732, ptr %t5733
+  store i64 3, ptr %t5734
+  %r5735 = load i64, ptr %t5734
+  store i64 1, ptr %t5736
+  %r5737 = load i64, ptr %t5736
+  %r5738 = call i64 @rt_set_shared(i64 %r5735,i64 %r5737)
+  store i64 %r5738, ptr %t5739
   call void @tr_at_exit()
   store i64 0, ptr %t5724
   br label %L5727
 L5727:
-  %r5734 = load i64, ptr %t5724
-  ret i64 %r5734
+  %r5740 = load i64, ptr %t5724
+  ret i64 %r5740
 }
 define i64 @rt_set_stats(i64 %a122) {
 entry:
-  %t5735 = alloca i64
-  %t5736 = alloca i64
-  %t5739 = alloca i64
+  %t5741 = alloca i64
   %t5742 = alloca i64
-  store i64 %a122, ptr %t5735
-  store i64 13, ptr %t5736
-  %r5737 = load i64, ptr %t5736
-  %r5738 = load i64, ptr %t5735
-  store i64 %r5738, ptr %t5739
-  %r5740 = load i64, ptr %t5739
-  %r5741 = call i64 @rt_set_st(i64 %r5737,i64 %r5740)
-  store i64 %r5741, ptr %t5742
+  %t5745 = alloca i64
+  %t5748 = alloca i64
+  store i64 %a122, ptr %t5741
+  store i64 13, ptr %t5742
+  %r5743 = load i64, ptr %t5742
+  %r5744 = load i64, ptr %t5741
+  store i64 %r5744, ptr %t5745
+  %r5746 = load i64, ptr %t5745
+  %r5747 = call i64 @rt_set_st(i64 %r5743,i64 %r5746)
+  store i64 %r5747, ptr %t5748
   ret i64 0
 }
 define i64 @rt_runtime_finish() {
 entry:
-  %t5743 = alloca i64
-  %t5746 = alloca i64
-  %t5747 = alloca i64
+  %t5749 = alloca i64
   %t5752 = alloca i64
-  %t5755 = alloca i64
+  %t5753 = alloca i64
+  %t5758 = alloca i64
   %t5761 = alloca i64
-  %t5762 = alloca i64
-  %t5765 = alloca i64
+  %t5767 = alloca i64
   %t5768 = alloca i64
-  %t5770 = alloca i64
   %t5771 = alloca i64
   %t5774 = alloca i64
+  %t5776 = alloca i64
   %t5777 = alloca i64
-  %t5779 = alloca i64
   %t5780 = alloca i64
   %t5783 = alloca i64
+  %t5785 = alloca i64
   %t5786 = alloca i64
-  %t5788 = alloca i64
   %t5789 = alloca i64
   %t5792 = alloca i64
+  %t5794 = alloca i64
   %t5795 = alloca i64
-  %t5797 = alloca i64
   %t5798 = alloca i64
   %t5801 = alloca i64
+  %t5803 = alloca i64
   %t5804 = alloca i64
-  %t5805 = alloca i64
-  %t5808 = alloca i64
-  store i64 13, ptr %t5743
-  %r5744 = load i64, ptr %t5743
-  %r5745 = call i64 @rt_st(i64 %r5744)
-  store i64 %r5745, ptr %t5746
-  store i64 0, ptr %t5747
-  %r5748 = load i64, ptr %t5746
-  %r5749 = load i64, ptr %t5747
-  %r5750 = icmp eq i64 %r5748, %r5749
-  %r5751 = zext i1 %r5750 to i64
+  %t5807 = alloca i64
+  %t5810 = alloca i64
+  %t5811 = alloca i64
+  %t5814 = alloca i64
+  store i64 13, ptr %t5749
+  %r5750 = load i64, ptr %t5749
+  %r5751 = call i64 @rt_st(i64 %r5750)
   store i64 %r5751, ptr %t5752
-  %r5753 = load i64, ptr %t5752
-  %r5754 = icmp ne i64 %r5753, 0
-  store i64 zeroinitializer, ptr %t5755
-  br i1 %r5754, label %L5756, label %L5758
-L5756:
+  store i64 0, ptr %t5753
+  %r5754 = load i64, ptr %t5752
+  %r5755 = load i64, ptr %t5753
+  %r5756 = icmp eq i64 %r5754, %r5755
+  %r5757 = zext i1 %r5756 to i64
+  store i64 %r5757, ptr %t5758
+  %r5759 = load i64, ptr %t5758
+  %r5760 = icmp ne i64 %r5759, 0
+  store i64 zeroinitializer, ptr %t5761
+  br i1 %r5760, label %L5762, label %L5764
+L5762:
   ret i64 0
-L5759:
-  store i64 0, ptr %t5755
-  br label %L5758
-L5758:
-  %r5760 = call i64 @rt_m_stats_a()
-  store i64 %r5760, ptr %t5761
-  store i64 4, ptr %t5762
-  %r5763 = load i64, ptr %t5762
-  %r5764 = call i64 @rt_st(i64 %r5763)
-  store i64 %r5764, ptr %t5765
-  %r5766 = load i64, ptr %t5765
-  %r5767 = call i64 @rt_err_int(i64 %r5766)
-  store i64 %r5767, ptr %t5768
-  %r5769 = call i64 @rt_m_stats_b()
-  store i64 %r5769, ptr %t5770
-  store i64 9, ptr %t5771
+L5765:
+  store i64 0, ptr %t5761
+  br label %L5764
+L5764:
+  %r5766 = call i64 @rt_m_stats_a()
+  store i64 %r5766, ptr %t5767
+  store i64 4, ptr %t5768
+  %r5769 = load i64, ptr %t5768
+  %r5770 = call i64 @rt_st(i64 %r5769)
+  store i64 %r5770, ptr %t5771
   %r5772 = load i64, ptr %t5771
-  %r5773 = call i64 @rt_st(i64 %r5772)
+  %r5773 = call i64 @rt_err_int(i64 %r5772)
   store i64 %r5773, ptr %t5774
-  %r5775 = load i64, ptr %t5774
-  %r5776 = call i64 @rt_err_int(i64 %r5775)
-  store i64 %r5776, ptr %t5777
-  %r5778 = call i64 @rt_m_stats_c()
-  store i64 %r5778, ptr %t5779
-  store i64 10, ptr %t5780
+  %r5775 = call i64 @rt_m_stats_b()
+  store i64 %r5775, ptr %t5776
+  store i64 9, ptr %t5777
+  %r5778 = load i64, ptr %t5777
+  %r5779 = call i64 @rt_st(i64 %r5778)
+  store i64 %r5779, ptr %t5780
   %r5781 = load i64, ptr %t5780
-  %r5782 = call i64 @rt_st(i64 %r5781)
+  %r5782 = call i64 @rt_err_int(i64 %r5781)
   store i64 %r5782, ptr %t5783
-  %r5784 = load i64, ptr %t5783
-  %r5785 = call i64 @rt_err_int(i64 %r5784)
-  store i64 %r5785, ptr %t5786
-  %r5787 = call i64 @rt_m_stats_d()
-  store i64 %r5787, ptr %t5788
-  store i64 1, ptr %t5789
+  %r5784 = call i64 @rt_m_stats_c()
+  store i64 %r5784, ptr %t5785
+  store i64 10, ptr %t5786
+  %r5787 = load i64, ptr %t5786
+  %r5788 = call i64 @rt_st(i64 %r5787)
+  store i64 %r5788, ptr %t5789
   %r5790 = load i64, ptr %t5789
-  %r5791 = call i64 @rt_st(i64 %r5790)
+  %r5791 = call i64 @rt_err_int(i64 %r5790)
   store i64 %r5791, ptr %t5792
-  %r5793 = load i64, ptr %t5792
-  %r5794 = call i64 @rt_err_int(i64 %r5793)
-  store i64 %r5794, ptr %t5795
-  %r5796 = call i64 @rt_m_stats_b()
-  store i64 %r5796, ptr %t5797
-  store i64 6, ptr %t5798
+  %r5793 = call i64 @rt_m_stats_d()
+  store i64 %r5793, ptr %t5794
+  store i64 1, ptr %t5795
+  %r5796 = load i64, ptr %t5795
+  %r5797 = call i64 @rt_st(i64 %r5796)
+  store i64 %r5797, ptr %t5798
   %r5799 = load i64, ptr %t5798
-  %r5800 = call i64 @rt_st(i64 %r5799)
+  %r5800 = call i64 @rt_err_int(i64 %r5799)
   store i64 %r5800, ptr %t5801
-  %r5802 = load i64, ptr %t5801
-  %r5803 = call i64 @rt_err_int(i64 %r5802)
-  store i64 %r5803, ptr %t5804
-  store i64 10, ptr %t5805
-  %r5806 = load i64, ptr %t5805
-  %r5807 = call i64 @rt_err(i64 %r5806)
-  store i64 %r5807, ptr %t5808
+  %r5802 = call i64 @rt_m_stats_b()
+  store i64 %r5802, ptr %t5803
+  store i64 6, ptr %t5804
+  %r5805 = load i64, ptr %t5804
+  %r5806 = call i64 @rt_st(i64 %r5805)
+  store i64 %r5806, ptr %t5807
+  %r5808 = load i64, ptr %t5807
+  %r5809 = call i64 @rt_err_int(i64 %r5808)
+  store i64 %r5809, ptr %t5810
+  store i64 10, ptr %t5811
+  %r5812 = load i64, ptr %t5811
+  %r5813 = call i64 @rt_err(i64 %r5812)
+  store i64 %r5813, ptr %t5814
   ret i64 0
 }
 define i64 @rt_m_task_args() {
 entry:
-  %t5809 = alloca i64
-  %t5812 = alloca i64
-  %t5813 = alloca i64
-  %t5816 = alloca i64
-  %t5817 = alloca i64
-  %t5820 = alloca i64
-  %t5821 = alloca i64
-  %t5824 = alloca i64
-  %t5825 = alloca i64
-  %t5828 = alloca i64
-  %t5829 = alloca i64
-  %t5832 = alloca i64
-  %t5833 = alloca i64
-  %t5836 = alloca i64
-  %t5837 = alloca i64
-  %t5840 = alloca i64
-  %t5841 = alloca i64
-  %t5844 = alloca i64
-  %t5845 = alloca i64
-  %t5848 = alloca i64
-  %t5849 = alloca i64
-  %t5852 = alloca i64
-  %t5853 = alloca i64
-  %t5856 = alloca i64
-  %t5857 = alloca i64
-  %t5860 = alloca i64
-  %t5861 = alloca i64
-  %t5864 = alloca i64
-  %t5865 = alloca i64
-  %t5868 = alloca i64
-  %t5869 = alloca i64
-  %t5872 = alloca i64
-  %t5873 = alloca i64
-  %t5876 = alloca i64
-  %t5877 = alloca i64
-  %t5880 = alloca i64
-  %t5881 = alloca i64
-  %t5884 = alloca i64
-  %t5885 = alloca i64
-  %t5888 = alloca i64
-  %t5889 = alloca i64
-  %t5892 = alloca i64
-  %t5893 = alloca i64
-  %t5896 = alloca i64
-  %t5897 = alloca i64
-  %t5900 = alloca i64
-  %t5901 = alloca i64
-  %t5904 = alloca i64
-  %t5905 = alloca i64
-  %t5908 = alloca i64
-  %t5909 = alloca i64
-  %t5912 = alloca i64
-  %t5913 = alloca i64
-  %t5916 = alloca i64
-  store i64 105, ptr %t5809
-  %r5810 = load i64, ptr %t5809
-  %r5811 = call i64 @rt_err(i64 %r5810)
-  store i64 %r5811, ptr %t5812
-  store i64 110, ptr %t5813
-  %r5814 = load i64, ptr %t5813
-  %r5815 = call i64 @rt_err(i64 %r5814)
-  store i64 %r5815, ptr %t5816
-  store i64 118, ptr %t5817
-  %r5818 = load i64, ptr %t5817
-  %r5819 = call i64 @rt_err(i64 %r5818)
-  store i64 %r5819, ptr %t5820
-  store i64 97, ptr %t5821
-  %r5822 = load i64, ptr %t5821
-  %r5823 = call i64 @rt_err(i64 %r5822)
-  store i64 %r5823, ptr %t5824
-  store i64 108, ptr %t5825
-  %r5826 = load i64, ptr %t5825
-  %r5827 = call i64 @rt_err(i64 %r5826)
-  store i64 %r5827, ptr %t5828
-  store i64 105, ptr %t5829
-  %r5830 = load i64, ptr %t5829
-  %r5831 = call i64 @rt_err(i64 %r5830)
-  store i64 %r5831, ptr %t5832
-  store i64 100, ptr %t5833
-  %r5834 = load i64, ptr %t5833
-  %r5835 = call i64 @rt_err(i64 %r5834)
-  store i64 %r5835, ptr %t5836
-  store i64 32, ptr %t5837
-  %r5838 = load i64, ptr %t5837
-  %r5839 = call i64 @rt_err(i64 %r5838)
-  store i64 %r5839, ptr %t5840
-  store i64 116, ptr %t5841
-  %r5842 = load i64, ptr %t5841
-  %r5843 = call i64 @rt_err(i64 %r5842)
-  store i64 %r5843, ptr %t5844
-  store i64 97, ptr %t5845
-  %r5846 = load i64, ptr %t5845
-  %r5847 = call i64 @rt_err(i64 %r5846)
-  store i64 %r5847, ptr %t5848
-  store i64 115, ptr %t5849
-  %r5850 = load i64, ptr %t5849
-  %r5851 = call i64 @rt_err(i64 %r5850)
-  store i64 %r5851, ptr %t5852
-  store i64 107, ptr %t5853
-  %r5854 = load i64, ptr %t5853
-  %r5855 = call i64 @rt_err(i64 %r5854)
-  store i64 %r5855, ptr %t5856
-  store i64 32, ptr %t5857
-  %r5858 = load i64, ptr %t5857
-  %r5859 = call i64 @rt_err(i64 %r5858)
-  store i64 %r5859, ptr %t5860
-  store i64 97, ptr %t5861
-  %r5862 = load i64, ptr %t5861
-  %r5863 = call i64 @rt_err(i64 %r5862)
-  store i64 %r5863, ptr %t5864
-  store i64 114, ptr %t5865
-  %r5866 = load i64, ptr %t5865
-  %r5867 = call i64 @rt_err(i64 %r5866)
-  store i64 %r5867, ptr %t5868
-  store i64 103, ptr %t5869
-  %r5870 = load i64, ptr %t5869
-  %r5871 = call i64 @rt_err(i64 %r5870)
-  store i64 %r5871, ptr %t5872
-  store i64 117, ptr %t5873
-  %r5874 = load i64, ptr %t5873
-  %r5875 = call i64 @rt_err(i64 %r5874)
-  store i64 %r5875, ptr %t5876
-  store i64 109, ptr %t5877
-  %r5878 = load i64, ptr %t5877
-  %r5879 = call i64 @rt_err(i64 %r5878)
-  store i64 %r5879, ptr %t5880
-  store i64 101, ptr %t5881
-  %r5882 = load i64, ptr %t5881
-  %r5883 = call i64 @rt_err(i64 %r5882)
-  store i64 %r5883, ptr %t5884
-  store i64 110, ptr %t5885
-  %r5886 = load i64, ptr %t5885
-  %r5887 = call i64 @rt_err(i64 %r5886)
-  store i64 %r5887, ptr %t5888
-  store i64 116, ptr %t5889
-  %r5890 = load i64, ptr %t5889
-  %r5891 = call i64 @rt_err(i64 %r5890)
-  store i64 %r5891, ptr %t5892
-  store i64 32, ptr %t5893
-  %r5894 = load i64, ptr %t5893
-  %r5895 = call i64 @rt_err(i64 %r5894)
-  store i64 %r5895, ptr %t5896
-  store i64 97, ptr %t5897
-  %r5898 = load i64, ptr %t5897
-  %r5899 = call i64 @rt_err(i64 %r5898)
-  store i64 %r5899, ptr %t5900
-  store i64 114, ptr %t5901
-  %r5902 = load i64, ptr %t5901
-  %r5903 = call i64 @rt_err(i64 %r5902)
-  store i64 %r5903, ptr %t5904
-  store i64 114, ptr %t5905
-  %r5906 = load i64, ptr %t5905
-  %r5907 = call i64 @rt_err(i64 %r5906)
-  store i64 %r5907, ptr %t5908
-  store i64 97, ptr %t5909
-  %r5910 = load i64, ptr %t5909
-  %r5911 = call i64 @rt_err(i64 %r5910)
-  store i64 %r5911, ptr %t5912
-  store i64 121, ptr %t5913
-  %r5914 = load i64, ptr %t5913
-  %r5915 = call i64 @rt_err(i64 %r5914)
-  store i64 %r5915, ptr %t5916
+  %t5815 = alloca i64
+  %t5818 = alloca i64
+  %t5819 = alloca i64
+  %t5822 = alloca i64
+  %t5823 = alloca i64
+  %t5826 = alloca i64
+  %t5827 = alloca i64
+  %t5830 = alloca i64
+  %t5831 = alloca i64
+  %t5834 = alloca i64
+  %t5835 = alloca i64
+  %t5838 = alloca i64
+  %t5839 = alloca i64
+  %t5842 = alloca i64
+  %t5843 = alloca i64
+  %t5846 = alloca i64
+  %t5847 = alloca i64
+  %t5850 = alloca i64
+  %t5851 = alloca i64
+  %t5854 = alloca i64
+  %t5855 = alloca i64
+  %t5858 = alloca i64
+  %t5859 = alloca i64
+  %t5862 = alloca i64
+  %t5863 = alloca i64
+  %t5866 = alloca i64
+  %t5867 = alloca i64
+  %t5870 = alloca i64
+  %t5871 = alloca i64
+  %t5874 = alloca i64
+  %t5875 = alloca i64
+  %t5878 = alloca i64
+  %t5879 = alloca i64
+  %t5882 = alloca i64
+  %t5883 = alloca i64
+  %t5886 = alloca i64
+  %t5887 = alloca i64
+  %t5890 = alloca i64
+  %t5891 = alloca i64
+  %t5894 = alloca i64
+  %t5895 = alloca i64
+  %t5898 = alloca i64
+  %t5899 = alloca i64
+  %t5902 = alloca i64
+  %t5903 = alloca i64
+  %t5906 = alloca i64
+  %t5907 = alloca i64
+  %t5910 = alloca i64
+  %t5911 = alloca i64
+  %t5914 = alloca i64
+  %t5915 = alloca i64
+  %t5918 = alloca i64
+  %t5919 = alloca i64
+  %t5922 = alloca i64
+  store i64 105, ptr %t5815
+  %r5816 = load i64, ptr %t5815
+  %r5817 = call i64 @rt_err(i64 %r5816)
+  store i64 %r5817, ptr %t5818
+  store i64 110, ptr %t5819
+  %r5820 = load i64, ptr %t5819
+  %r5821 = call i64 @rt_err(i64 %r5820)
+  store i64 %r5821, ptr %t5822
+  store i64 118, ptr %t5823
+  %r5824 = load i64, ptr %t5823
+  %r5825 = call i64 @rt_err(i64 %r5824)
+  store i64 %r5825, ptr %t5826
+  store i64 97, ptr %t5827
+  %r5828 = load i64, ptr %t5827
+  %r5829 = call i64 @rt_err(i64 %r5828)
+  store i64 %r5829, ptr %t5830
+  store i64 108, ptr %t5831
+  %r5832 = load i64, ptr %t5831
+  %r5833 = call i64 @rt_err(i64 %r5832)
+  store i64 %r5833, ptr %t5834
+  store i64 105, ptr %t5835
+  %r5836 = load i64, ptr %t5835
+  %r5837 = call i64 @rt_err(i64 %r5836)
+  store i64 %r5837, ptr %t5838
+  store i64 100, ptr %t5839
+  %r5840 = load i64, ptr %t5839
+  %r5841 = call i64 @rt_err(i64 %r5840)
+  store i64 %r5841, ptr %t5842
+  store i64 32, ptr %t5843
+  %r5844 = load i64, ptr %t5843
+  %r5845 = call i64 @rt_err(i64 %r5844)
+  store i64 %r5845, ptr %t5846
+  store i64 116, ptr %t5847
+  %r5848 = load i64, ptr %t5847
+  %r5849 = call i64 @rt_err(i64 %r5848)
+  store i64 %r5849, ptr %t5850
+  store i64 97, ptr %t5851
+  %r5852 = load i64, ptr %t5851
+  %r5853 = call i64 @rt_err(i64 %r5852)
+  store i64 %r5853, ptr %t5854
+  store i64 115, ptr %t5855
+  %r5856 = load i64, ptr %t5855
+  %r5857 = call i64 @rt_err(i64 %r5856)
+  store i64 %r5857, ptr %t5858
+  store i64 107, ptr %t5859
+  %r5860 = load i64, ptr %t5859
+  %r5861 = call i64 @rt_err(i64 %r5860)
+  store i64 %r5861, ptr %t5862
+  store i64 32, ptr %t5863
+  %r5864 = load i64, ptr %t5863
+  %r5865 = call i64 @rt_err(i64 %r5864)
+  store i64 %r5865, ptr %t5866
+  store i64 97, ptr %t5867
+  %r5868 = load i64, ptr %t5867
+  %r5869 = call i64 @rt_err(i64 %r5868)
+  store i64 %r5869, ptr %t5870
+  store i64 114, ptr %t5871
+  %r5872 = load i64, ptr %t5871
+  %r5873 = call i64 @rt_err(i64 %r5872)
+  store i64 %r5873, ptr %t5874
+  store i64 103, ptr %t5875
+  %r5876 = load i64, ptr %t5875
+  %r5877 = call i64 @rt_err(i64 %r5876)
+  store i64 %r5877, ptr %t5878
+  store i64 117, ptr %t5879
+  %r5880 = load i64, ptr %t5879
+  %r5881 = call i64 @rt_err(i64 %r5880)
+  store i64 %r5881, ptr %t5882
+  store i64 109, ptr %t5883
+  %r5884 = load i64, ptr %t5883
+  %r5885 = call i64 @rt_err(i64 %r5884)
+  store i64 %r5885, ptr %t5886
+  store i64 101, ptr %t5887
+  %r5888 = load i64, ptr %t5887
+  %r5889 = call i64 @rt_err(i64 %r5888)
+  store i64 %r5889, ptr %t5890
+  store i64 110, ptr %t5891
+  %r5892 = load i64, ptr %t5891
+  %r5893 = call i64 @rt_err(i64 %r5892)
+  store i64 %r5893, ptr %t5894
+  store i64 116, ptr %t5895
+  %r5896 = load i64, ptr %t5895
+  %r5897 = call i64 @rt_err(i64 %r5896)
+  store i64 %r5897, ptr %t5898
+  store i64 32, ptr %t5899
+  %r5900 = load i64, ptr %t5899
+  %r5901 = call i64 @rt_err(i64 %r5900)
+  store i64 %r5901, ptr %t5902
+  store i64 97, ptr %t5903
+  %r5904 = load i64, ptr %t5903
+  %r5905 = call i64 @rt_err(i64 %r5904)
+  store i64 %r5905, ptr %t5906
+  store i64 114, ptr %t5907
+  %r5908 = load i64, ptr %t5907
+  %r5909 = call i64 @rt_err(i64 %r5908)
+  store i64 %r5909, ptr %t5910
+  store i64 114, ptr %t5911
+  %r5912 = load i64, ptr %t5911
+  %r5913 = call i64 @rt_err(i64 %r5912)
+  store i64 %r5913, ptr %t5914
+  store i64 97, ptr %t5915
+  %r5916 = load i64, ptr %t5915
+  %r5917 = call i64 @rt_err(i64 %r5916)
+  store i64 %r5917, ptr %t5918
+  store i64 121, ptr %t5919
+  %r5920 = load i64, ptr %t5919
+  %r5921 = call i64 @rt_err(i64 %r5920)
+  store i64 %r5921, ptr %t5922
   ret i64 0
 }
 define i64 @rt_m_task_alloc() {
 entry:
-  %t5917 = alloca i64
-  %t5920 = alloca i64
-  %t5921 = alloca i64
-  %t5924 = alloca i64
-  %t5925 = alloca i64
-  %t5928 = alloca i64
-  %t5929 = alloca i64
-  %t5932 = alloca i64
-  %t5933 = alloca i64
-  %t5936 = alloca i64
-  %t5937 = alloca i64
-  %t5940 = alloca i64
-  %t5941 = alloca i64
-  %t5944 = alloca i64
-  %t5945 = alloca i64
-  %t5948 = alloca i64
-  %t5949 = alloca i64
-  %t5952 = alloca i64
-  %t5953 = alloca i64
-  %t5956 = alloca i64
-  %t5957 = alloca i64
-  %t5960 = alloca i64
-  %t5961 = alloca i64
-  %t5964 = alloca i64
-  %t5965 = alloca i64
-  %t5968 = alloca i64
-  %t5969 = alloca i64
-  %t5972 = alloca i64
-  %t5973 = alloca i64
-  %t5976 = alloca i64
-  %t5977 = alloca i64
-  %t5980 = alloca i64
-  %t5981 = alloca i64
-  %t5984 = alloca i64
-  %t5985 = alloca i64
-  %t5988 = alloca i64
-  %t5989 = alloca i64
-  %t5992 = alloca i64
-  %t5993 = alloca i64
-  %t5996 = alloca i64
-  %t5997 = alloca i64
-  %t6000 = alloca i64
-  %t6001 = alloca i64
-  %t6004 = alloca i64
-  store i64 116, ptr %t5917
-  %r5918 = load i64, ptr %t5917
-  %r5919 = call i64 @rt_err(i64 %r5918)
-  store i64 %r5919, ptr %t5920
-  store i64 97, ptr %t5921
-  %r5922 = load i64, ptr %t5921
-  %r5923 = call i64 @rt_err(i64 %r5922)
-  store i64 %r5923, ptr %t5924
-  store i64 115, ptr %t5925
-  %r5926 = load i64, ptr %t5925
-  %r5927 = call i64 @rt_err(i64 %r5926)
-  store i64 %r5927, ptr %t5928
-  store i64 107, ptr %t5929
-  %r5930 = load i64, ptr %t5929
-  %r5931 = call i64 @rt_err(i64 %r5930)
-  store i64 %r5931, ptr %t5932
-  store i64 32, ptr %t5933
-  %r5934 = load i64, ptr %t5933
-  %r5935 = call i64 @rt_err(i64 %r5934)
-  store i64 %r5935, ptr %t5936
-  store i64 97, ptr %t5937
-  %r5938 = load i64, ptr %t5937
-  %r5939 = call i64 @rt_err(i64 %r5938)
-  store i64 %r5939, ptr %t5940
-  store i64 108, ptr %t5941
-  %r5942 = load i64, ptr %t5941
-  %r5943 = call i64 @rt_err(i64 %r5942)
-  store i64 %r5943, ptr %t5944
-  store i64 108, ptr %t5945
-  %r5946 = load i64, ptr %t5945
-  %r5947 = call i64 @rt_err(i64 %r5946)
-  store i64 %r5947, ptr %t5948
-  store i64 111, ptr %t5949
-  %r5950 = load i64, ptr %t5949
-  %r5951 = call i64 @rt_err(i64 %r5950)
-  store i64 %r5951, ptr %t5952
-  store i64 99, ptr %t5953
-  %r5954 = load i64, ptr %t5953
-  %r5955 = call i64 @rt_err(i64 %r5954)
-  store i64 %r5955, ptr %t5956
-  store i64 97, ptr %t5957
-  %r5958 = load i64, ptr %t5957
-  %r5959 = call i64 @rt_err(i64 %r5958)
-  store i64 %r5959, ptr %t5960
-  store i64 116, ptr %t5961
-  %r5962 = load i64, ptr %t5961
-  %r5963 = call i64 @rt_err(i64 %r5962)
-  store i64 %r5963, ptr %t5964
-  store i64 105, ptr %t5965
-  %r5966 = load i64, ptr %t5965
-  %r5967 = call i64 @rt_err(i64 %r5966)
-  store i64 %r5967, ptr %t5968
-  store i64 111, ptr %t5969
-  %r5970 = load i64, ptr %t5969
-  %r5971 = call i64 @rt_err(i64 %r5970)
-  store i64 %r5971, ptr %t5972
-  store i64 110, ptr %t5973
-  %r5974 = load i64, ptr %t5973
-  %r5975 = call i64 @rt_err(i64 %r5974)
-  store i64 %r5975, ptr %t5976
-  store i64 32, ptr %t5977
-  %r5978 = load i64, ptr %t5977
-  %r5979 = call i64 @rt_err(i64 %r5978)
-  store i64 %r5979, ptr %t5980
-  store i64 102, ptr %t5981
-  %r5982 = load i64, ptr %t5981
-  %r5983 = call i64 @rt_err(i64 %r5982)
-  store i64 %r5983, ptr %t5984
-  store i64 97, ptr %t5985
-  %r5986 = load i64, ptr %t5985
-  %r5987 = call i64 @rt_err(i64 %r5986)
-  store i64 %r5987, ptr %t5988
-  store i64 105, ptr %t5989
-  %r5990 = load i64, ptr %t5989
-  %r5991 = call i64 @rt_err(i64 %r5990)
-  store i64 %r5991, ptr %t5992
-  store i64 108, ptr %t5993
-  %r5994 = load i64, ptr %t5993
-  %r5995 = call i64 @rt_err(i64 %r5994)
-  store i64 %r5995, ptr %t5996
-  store i64 101, ptr %t5997
-  %r5998 = load i64, ptr %t5997
-  %r5999 = call i64 @rt_err(i64 %r5998)
-  store i64 %r5999, ptr %t6000
-  store i64 100, ptr %t6001
-  %r6002 = load i64, ptr %t6001
-  %r6003 = call i64 @rt_err(i64 %r6002)
-  store i64 %r6003, ptr %t6004
+  %t5923 = alloca i64
+  %t5926 = alloca i64
+  %t5927 = alloca i64
+  %t5930 = alloca i64
+  %t5931 = alloca i64
+  %t5934 = alloca i64
+  %t5935 = alloca i64
+  %t5938 = alloca i64
+  %t5939 = alloca i64
+  %t5942 = alloca i64
+  %t5943 = alloca i64
+  %t5946 = alloca i64
+  %t5947 = alloca i64
+  %t5950 = alloca i64
+  %t5951 = alloca i64
+  %t5954 = alloca i64
+  %t5955 = alloca i64
+  %t5958 = alloca i64
+  %t5959 = alloca i64
+  %t5962 = alloca i64
+  %t5963 = alloca i64
+  %t5966 = alloca i64
+  %t5967 = alloca i64
+  %t5970 = alloca i64
+  %t5971 = alloca i64
+  %t5974 = alloca i64
+  %t5975 = alloca i64
+  %t5978 = alloca i64
+  %t5979 = alloca i64
+  %t5982 = alloca i64
+  %t5983 = alloca i64
+  %t5986 = alloca i64
+  %t5987 = alloca i64
+  %t5990 = alloca i64
+  %t5991 = alloca i64
+  %t5994 = alloca i64
+  %t5995 = alloca i64
+  %t5998 = alloca i64
+  %t5999 = alloca i64
+  %t6002 = alloca i64
+  %t6003 = alloca i64
+  %t6006 = alloca i64
+  %t6007 = alloca i64
+  %t6010 = alloca i64
+  store i64 116, ptr %t5923
+  %r5924 = load i64, ptr %t5923
+  %r5925 = call i64 @rt_err(i64 %r5924)
+  store i64 %r5925, ptr %t5926
+  store i64 97, ptr %t5927
+  %r5928 = load i64, ptr %t5927
+  %r5929 = call i64 @rt_err(i64 %r5928)
+  store i64 %r5929, ptr %t5930
+  store i64 115, ptr %t5931
+  %r5932 = load i64, ptr %t5931
+  %r5933 = call i64 @rt_err(i64 %r5932)
+  store i64 %r5933, ptr %t5934
+  store i64 107, ptr %t5935
+  %r5936 = load i64, ptr %t5935
+  %r5937 = call i64 @rt_err(i64 %r5936)
+  store i64 %r5937, ptr %t5938
+  store i64 32, ptr %t5939
+  %r5940 = load i64, ptr %t5939
+  %r5941 = call i64 @rt_err(i64 %r5940)
+  store i64 %r5941, ptr %t5942
+  store i64 97, ptr %t5943
+  %r5944 = load i64, ptr %t5943
+  %r5945 = call i64 @rt_err(i64 %r5944)
+  store i64 %r5945, ptr %t5946
+  store i64 108, ptr %t5947
+  %r5948 = load i64, ptr %t5947
+  %r5949 = call i64 @rt_err(i64 %r5948)
+  store i64 %r5949, ptr %t5950
+  store i64 108, ptr %t5951
+  %r5952 = load i64, ptr %t5951
+  %r5953 = call i64 @rt_err(i64 %r5952)
+  store i64 %r5953, ptr %t5954
+  store i64 111, ptr %t5955
+  %r5956 = load i64, ptr %t5955
+  %r5957 = call i64 @rt_err(i64 %r5956)
+  store i64 %r5957, ptr %t5958
+  store i64 99, ptr %t5959
+  %r5960 = load i64, ptr %t5959
+  %r5961 = call i64 @rt_err(i64 %r5960)
+  store i64 %r5961, ptr %t5962
+  store i64 97, ptr %t5963
+  %r5964 = load i64, ptr %t5963
+  %r5965 = call i64 @rt_err(i64 %r5964)
+  store i64 %r5965, ptr %t5966
+  store i64 116, ptr %t5967
+  %r5968 = load i64, ptr %t5967
+  %r5969 = call i64 @rt_err(i64 %r5968)
+  store i64 %r5969, ptr %t5970
+  store i64 105, ptr %t5971
+  %r5972 = load i64, ptr %t5971
+  %r5973 = call i64 @rt_err(i64 %r5972)
+  store i64 %r5973, ptr %t5974
+  store i64 111, ptr %t5975
+  %r5976 = load i64, ptr %t5975
+  %r5977 = call i64 @rt_err(i64 %r5976)
+  store i64 %r5977, ptr %t5978
+  store i64 110, ptr %t5979
+  %r5980 = load i64, ptr %t5979
+  %r5981 = call i64 @rt_err(i64 %r5980)
+  store i64 %r5981, ptr %t5982
+  store i64 32, ptr %t5983
+  %r5984 = load i64, ptr %t5983
+  %r5985 = call i64 @rt_err(i64 %r5984)
+  store i64 %r5985, ptr %t5986
+  store i64 102, ptr %t5987
+  %r5988 = load i64, ptr %t5987
+  %r5989 = call i64 @rt_err(i64 %r5988)
+  store i64 %r5989, ptr %t5990
+  store i64 97, ptr %t5991
+  %r5992 = load i64, ptr %t5991
+  %r5993 = call i64 @rt_err(i64 %r5992)
+  store i64 %r5993, ptr %t5994
+  store i64 105, ptr %t5995
+  %r5996 = load i64, ptr %t5995
+  %r5997 = call i64 @rt_err(i64 %r5996)
+  store i64 %r5997, ptr %t5998
+  store i64 108, ptr %t5999
+  %r6000 = load i64, ptr %t5999
+  %r6001 = call i64 @rt_err(i64 %r6000)
+  store i64 %r6001, ptr %t6002
+  store i64 101, ptr %t6003
+  %r6004 = load i64, ptr %t6003
+  %r6005 = call i64 @rt_err(i64 %r6004)
+  store i64 %r6005, ptr %t6006
+  store i64 100, ptr %t6007
+  %r6008 = load i64, ptr %t6007
+  %r6009 = call i64 @rt_err(i64 %r6008)
+  store i64 %r6009, ptr %t6010
   ret i64 0
 }
 define i64 @rt_m_task_input() {
 entry:
-  %t6005 = alloca i64
-  %t6008 = alloca i64
-  %t6009 = alloca i64
-  %t6012 = alloca i64
-  %t6013 = alloca i64
-  %t6016 = alloca i64
-  %t6017 = alloca i64
-  %t6020 = alloca i64
-  %t6021 = alloca i64
-  %t6024 = alloca i64
-  %t6025 = alloca i64
-  %t6028 = alloca i64
-  %t6029 = alloca i64
-  %t6032 = alloca i64
-  %t6033 = alloca i64
-  %t6036 = alloca i64
-  %t6037 = alloca i64
-  %t6040 = alloca i64
-  %t6041 = alloca i64
-  %t6044 = alloca i64
-  %t6045 = alloca i64
-  %t6048 = alloca i64
-  %t6049 = alloca i64
-  %t6052 = alloca i64
-  %t6053 = alloca i64
-  %t6056 = alloca i64
-  %t6057 = alloca i64
-  %t6060 = alloca i64
-  %t6061 = alloca i64
-  %t6064 = alloca i64
-  %t6065 = alloca i64
-  %t6068 = alloca i64
-  %t6069 = alloca i64
-  %t6072 = alloca i64
-  %t6073 = alloca i64
-  %t6076 = alloca i64
-  %t6077 = alloca i64
-  %t6080 = alloca i64
-  %t6081 = alloca i64
-  %t6084 = alloca i64
-  %t6085 = alloca i64
-  %t6088 = alloca i64
-  %t6089 = alloca i64
-  %t6092 = alloca i64
-  %t6093 = alloca i64
-  %t6096 = alloca i64
-  %t6097 = alloca i64
-  %t6100 = alloca i64
-  %t6101 = alloca i64
-  %t6104 = alloca i64
-  %t6105 = alloca i64
-  %t6108 = alloca i64
-  %t6109 = alloca i64
-  %t6112 = alloca i64
-  %t6113 = alloca i64
-  %t6116 = alloca i64
-  %t6117 = alloca i64
-  %t6120 = alloca i64
-  %t6121 = alloca i64
-  %t6124 = alloca i64
-  %t6125 = alloca i64
-  %t6128 = alloca i64
-  store i64 116, ptr %t6005
-  %r6006 = load i64, ptr %t6005
-  %r6007 = call i64 @rt_err(i64 %r6006)
-  store i64 %r6007, ptr %t6008
-  store i64 97, ptr %t6009
-  %r6010 = load i64, ptr %t6009
-  %r6011 = call i64 @rt_err(i64 %r6010)
-  store i64 %r6011, ptr %t6012
-  store i64 115, ptr %t6013
-  %r6014 = load i64, ptr %t6013
-  %r6015 = call i64 @rt_err(i64 %r6014)
-  store i64 %r6015, ptr %t6016
-  store i64 107, ptr %t6017
-  %r6018 = load i64, ptr %t6017
-  %r6019 = call i64 @rt_err(i64 %r6018)
-  store i64 %r6019, ptr %t6020
-  store i64 32, ptr %t6021
-  %r6022 = load i64, ptr %t6021
-  %r6023 = call i64 @rt_err(i64 %r6022)
-  store i64 %r6023, ptr %t6024
-  store i64 97, ptr %t6025
-  %r6026 = load i64, ptr %t6025
-  %r6027 = call i64 @rt_err(i64 %r6026)
-  store i64 %r6027, ptr %t6028
-  store i64 114, ptr %t6029
-  %r6030 = load i64, ptr %t6029
-  %r6031 = call i64 @rt_err(i64 %r6030)
-  store i64 %r6031, ptr %t6032
-  store i64 103, ptr %t6033
-  %r6034 = load i64, ptr %t6033
-  %r6035 = call i64 @rt_err(i64 %r6034)
-  store i64 %r6035, ptr %t6036
-  store i64 117, ptr %t6037
-  %r6038 = load i64, ptr %t6037
-  %r6039 = call i64 @rt_err(i64 %r6038)
-  store i64 %r6039, ptr %t6040
-  store i64 109, ptr %t6041
-  %r6042 = load i64, ptr %t6041
-  %r6043 = call i64 @rt_err(i64 %r6042)
-  store i64 %r6043, ptr %t6044
-  store i64 101, ptr %t6045
-  %r6046 = load i64, ptr %t6045
-  %r6047 = call i64 @rt_err(i64 %r6046)
-  store i64 %r6047, ptr %t6048
-  store i64 110, ptr %t6049
-  %r6050 = load i64, ptr %t6049
-  %r6051 = call i64 @rt_err(i64 %r6050)
-  store i64 %r6051, ptr %t6052
-  store i64 116, ptr %t6053
-  %r6054 = load i64, ptr %t6053
-  %r6055 = call i64 @rt_err(i64 %r6054)
-  store i64 %r6055, ptr %t6056
-  store i64 32, ptr %t6057
-  %r6058 = load i64, ptr %t6057
-  %r6059 = call i64 @rt_err(i64 %r6058)
-  store i64 %r6059, ptr %t6060
-  store i64 97, ptr %t6061
-  %r6062 = load i64, ptr %t6061
-  %r6063 = call i64 @rt_err(i64 %r6062)
-  store i64 %r6063, ptr %t6064
-  store i64 108, ptr %t6065
-  %r6066 = load i64, ptr %t6065
-  %r6067 = call i64 @rt_err(i64 %r6066)
-  store i64 %r6067, ptr %t6068
-  store i64 108, ptr %t6069
-  %r6070 = load i64, ptr %t6069
-  %r6071 = call i64 @rt_err(i64 %r6070)
-  store i64 %r6071, ptr %t6072
-  store i64 111, ptr %t6073
-  %r6074 = load i64, ptr %t6073
-  %r6075 = call i64 @rt_err(i64 %r6074)
-  store i64 %r6075, ptr %t6076
-  store i64 99, ptr %t6077
-  %r6078 = load i64, ptr %t6077
-  %r6079 = call i64 @rt_err(i64 %r6078)
-  store i64 %r6079, ptr %t6080
-  store i64 97, ptr %t6081
-  %r6082 = load i64, ptr %t6081
-  %r6083 = call i64 @rt_err(i64 %r6082)
-  store i64 %r6083, ptr %t6084
-  store i64 116, ptr %t6085
-  %r6086 = load i64, ptr %t6085
-  %r6087 = call i64 @rt_err(i64 %r6086)
-  store i64 %r6087, ptr %t6088
-  store i64 105, ptr %t6089
-  %r6090 = load i64, ptr %t6089
-  %r6091 = call i64 @rt_err(i64 %r6090)
-  store i64 %r6091, ptr %t6092
-  store i64 111, ptr %t6093
-  %r6094 = load i64, ptr %t6093
-  %r6095 = call i64 @rt_err(i64 %r6094)
-  store i64 %r6095, ptr %t6096
-  store i64 110, ptr %t6097
-  %r6098 = load i64, ptr %t6097
-  %r6099 = call i64 @rt_err(i64 %r6098)
-  store i64 %r6099, ptr %t6100
-  store i64 32, ptr %t6101
-  %r6102 = load i64, ptr %t6101
-  %r6103 = call i64 @rt_err(i64 %r6102)
-  store i64 %r6103, ptr %t6104
-  store i64 102, ptr %t6105
-  %r6106 = load i64, ptr %t6105
-  %r6107 = call i64 @rt_err(i64 %r6106)
-  store i64 %r6107, ptr %t6108
-  store i64 97, ptr %t6109
-  %r6110 = load i64, ptr %t6109
-  %r6111 = call i64 @rt_err(i64 %r6110)
-  store i64 %r6111, ptr %t6112
-  store i64 105, ptr %t6113
-  %r6114 = load i64, ptr %t6113
-  %r6115 = call i64 @rt_err(i64 %r6114)
-  store i64 %r6115, ptr %t6116
-  store i64 108, ptr %t6117
-  %r6118 = load i64, ptr %t6117
-  %r6119 = call i64 @rt_err(i64 %r6118)
-  store i64 %r6119, ptr %t6120
-  store i64 101, ptr %t6121
-  %r6122 = load i64, ptr %t6121
-  %r6123 = call i64 @rt_err(i64 %r6122)
-  store i64 %r6123, ptr %t6124
-  store i64 100, ptr %t6125
-  %r6126 = load i64, ptr %t6125
-  %r6127 = call i64 @rt_err(i64 %r6126)
-  store i64 %r6127, ptr %t6128
+  %t6011 = alloca i64
+  %t6014 = alloca i64
+  %t6015 = alloca i64
+  %t6018 = alloca i64
+  %t6019 = alloca i64
+  %t6022 = alloca i64
+  %t6023 = alloca i64
+  %t6026 = alloca i64
+  %t6027 = alloca i64
+  %t6030 = alloca i64
+  %t6031 = alloca i64
+  %t6034 = alloca i64
+  %t6035 = alloca i64
+  %t6038 = alloca i64
+  %t6039 = alloca i64
+  %t6042 = alloca i64
+  %t6043 = alloca i64
+  %t6046 = alloca i64
+  %t6047 = alloca i64
+  %t6050 = alloca i64
+  %t6051 = alloca i64
+  %t6054 = alloca i64
+  %t6055 = alloca i64
+  %t6058 = alloca i64
+  %t6059 = alloca i64
+  %t6062 = alloca i64
+  %t6063 = alloca i64
+  %t6066 = alloca i64
+  %t6067 = alloca i64
+  %t6070 = alloca i64
+  %t6071 = alloca i64
+  %t6074 = alloca i64
+  %t6075 = alloca i64
+  %t6078 = alloca i64
+  %t6079 = alloca i64
+  %t6082 = alloca i64
+  %t6083 = alloca i64
+  %t6086 = alloca i64
+  %t6087 = alloca i64
+  %t6090 = alloca i64
+  %t6091 = alloca i64
+  %t6094 = alloca i64
+  %t6095 = alloca i64
+  %t6098 = alloca i64
+  %t6099 = alloca i64
+  %t6102 = alloca i64
+  %t6103 = alloca i64
+  %t6106 = alloca i64
+  %t6107 = alloca i64
+  %t6110 = alloca i64
+  %t6111 = alloca i64
+  %t6114 = alloca i64
+  %t6115 = alloca i64
+  %t6118 = alloca i64
+  %t6119 = alloca i64
+  %t6122 = alloca i64
+  %t6123 = alloca i64
+  %t6126 = alloca i64
+  %t6127 = alloca i64
+  %t6130 = alloca i64
+  %t6131 = alloca i64
+  %t6134 = alloca i64
+  store i64 116, ptr %t6011
+  %r6012 = load i64, ptr %t6011
+  %r6013 = call i64 @rt_err(i64 %r6012)
+  store i64 %r6013, ptr %t6014
+  store i64 97, ptr %t6015
+  %r6016 = load i64, ptr %t6015
+  %r6017 = call i64 @rt_err(i64 %r6016)
+  store i64 %r6017, ptr %t6018
+  store i64 115, ptr %t6019
+  %r6020 = load i64, ptr %t6019
+  %r6021 = call i64 @rt_err(i64 %r6020)
+  store i64 %r6021, ptr %t6022
+  store i64 107, ptr %t6023
+  %r6024 = load i64, ptr %t6023
+  %r6025 = call i64 @rt_err(i64 %r6024)
+  store i64 %r6025, ptr %t6026
+  store i64 32, ptr %t6027
+  %r6028 = load i64, ptr %t6027
+  %r6029 = call i64 @rt_err(i64 %r6028)
+  store i64 %r6029, ptr %t6030
+  store i64 97, ptr %t6031
+  %r6032 = load i64, ptr %t6031
+  %r6033 = call i64 @rt_err(i64 %r6032)
+  store i64 %r6033, ptr %t6034
+  store i64 114, ptr %t6035
+  %r6036 = load i64, ptr %t6035
+  %r6037 = call i64 @rt_err(i64 %r6036)
+  store i64 %r6037, ptr %t6038
+  store i64 103, ptr %t6039
+  %r6040 = load i64, ptr %t6039
+  %r6041 = call i64 @rt_err(i64 %r6040)
+  store i64 %r6041, ptr %t6042
+  store i64 117, ptr %t6043
+  %r6044 = load i64, ptr %t6043
+  %r6045 = call i64 @rt_err(i64 %r6044)
+  store i64 %r6045, ptr %t6046
+  store i64 109, ptr %t6047
+  %r6048 = load i64, ptr %t6047
+  %r6049 = call i64 @rt_err(i64 %r6048)
+  store i64 %r6049, ptr %t6050
+  store i64 101, ptr %t6051
+  %r6052 = load i64, ptr %t6051
+  %r6053 = call i64 @rt_err(i64 %r6052)
+  store i64 %r6053, ptr %t6054
+  store i64 110, ptr %t6055
+  %r6056 = load i64, ptr %t6055
+  %r6057 = call i64 @rt_err(i64 %r6056)
+  store i64 %r6057, ptr %t6058
+  store i64 116, ptr %t6059
+  %r6060 = load i64, ptr %t6059
+  %r6061 = call i64 @rt_err(i64 %r6060)
+  store i64 %r6061, ptr %t6062
+  store i64 32, ptr %t6063
+  %r6064 = load i64, ptr %t6063
+  %r6065 = call i64 @rt_err(i64 %r6064)
+  store i64 %r6065, ptr %t6066
+  store i64 97, ptr %t6067
+  %r6068 = load i64, ptr %t6067
+  %r6069 = call i64 @rt_err(i64 %r6068)
+  store i64 %r6069, ptr %t6070
+  store i64 108, ptr %t6071
+  %r6072 = load i64, ptr %t6071
+  %r6073 = call i64 @rt_err(i64 %r6072)
+  store i64 %r6073, ptr %t6074
+  store i64 108, ptr %t6075
+  %r6076 = load i64, ptr %t6075
+  %r6077 = call i64 @rt_err(i64 %r6076)
+  store i64 %r6077, ptr %t6078
+  store i64 111, ptr %t6079
+  %r6080 = load i64, ptr %t6079
+  %r6081 = call i64 @rt_err(i64 %r6080)
+  store i64 %r6081, ptr %t6082
+  store i64 99, ptr %t6083
+  %r6084 = load i64, ptr %t6083
+  %r6085 = call i64 @rt_err(i64 %r6084)
+  store i64 %r6085, ptr %t6086
+  store i64 97, ptr %t6087
+  %r6088 = load i64, ptr %t6087
+  %r6089 = call i64 @rt_err(i64 %r6088)
+  store i64 %r6089, ptr %t6090
+  store i64 116, ptr %t6091
+  %r6092 = load i64, ptr %t6091
+  %r6093 = call i64 @rt_err(i64 %r6092)
+  store i64 %r6093, ptr %t6094
+  store i64 105, ptr %t6095
+  %r6096 = load i64, ptr %t6095
+  %r6097 = call i64 @rt_err(i64 %r6096)
+  store i64 %r6097, ptr %t6098
+  store i64 111, ptr %t6099
+  %r6100 = load i64, ptr %t6099
+  %r6101 = call i64 @rt_err(i64 %r6100)
+  store i64 %r6101, ptr %t6102
+  store i64 110, ptr %t6103
+  %r6104 = load i64, ptr %t6103
+  %r6105 = call i64 @rt_err(i64 %r6104)
+  store i64 %r6105, ptr %t6106
+  store i64 32, ptr %t6107
+  %r6108 = load i64, ptr %t6107
+  %r6109 = call i64 @rt_err(i64 %r6108)
+  store i64 %r6109, ptr %t6110
+  store i64 102, ptr %t6111
+  %r6112 = load i64, ptr %t6111
+  %r6113 = call i64 @rt_err(i64 %r6112)
+  store i64 %r6113, ptr %t6114
+  store i64 97, ptr %t6115
+  %r6116 = load i64, ptr %t6115
+  %r6117 = call i64 @rt_err(i64 %r6116)
+  store i64 %r6117, ptr %t6118
+  store i64 105, ptr %t6119
+  %r6120 = load i64, ptr %t6119
+  %r6121 = call i64 @rt_err(i64 %r6120)
+  store i64 %r6121, ptr %t6122
+  store i64 108, ptr %t6123
+  %r6124 = load i64, ptr %t6123
+  %r6125 = call i64 @rt_err(i64 %r6124)
+  store i64 %r6125, ptr %t6126
+  store i64 101, ptr %t6127
+  %r6128 = load i64, ptr %t6127
+  %r6129 = call i64 @rt_err(i64 %r6128)
+  store i64 %r6129, ptr %t6130
+  store i64 100, ptr %t6131
+  %r6132 = load i64, ptr %t6131
+  %r6133 = call i64 @rt_err(i64 %r6132)
+  store i64 %r6133, ptr %t6134
   ret i64 0
 }
 define i64 @rt_m_task_start() {
 entry:
-  %t6129 = alloca i64
-  %t6132 = alloca i64
-  %t6133 = alloca i64
-  %t6136 = alloca i64
-  %t6137 = alloca i64
-  %t6140 = alloca i64
-  %t6141 = alloca i64
-  %t6144 = alloca i64
-  %t6145 = alloca i64
-  %t6148 = alloca i64
-  %t6149 = alloca i64
-  %t6152 = alloca i64
-  %t6153 = alloca i64
-  %t6156 = alloca i64
-  %t6157 = alloca i64
-  %t6160 = alloca i64
-  %t6161 = alloca i64
-  %t6164 = alloca i64
-  %t6165 = alloca i64
-  %t6168 = alloca i64
-  %t6169 = alloca i64
-  %t6172 = alloca i64
-  %t6173 = alloca i64
-  %t6176 = alloca i64
-  %t6177 = alloca i64
-  %t6180 = alloca i64
-  %t6181 = alloca i64
-  %t6184 = alloca i64
-  %t6185 = alloca i64
-  %t6188 = alloca i64
-  %t6189 = alloca i64
-  %t6192 = alloca i64
-  %t6193 = alloca i64
-  %t6196 = alloca i64
-  %t6197 = alloca i64
-  %t6200 = alloca i64
-  %t6201 = alloca i64
-  %t6204 = alloca i64
-  %t6205 = alloca i64
-  %t6208 = alloca i64
-  %t6209 = alloca i64
-  %t6212 = alloca i64
-  %t6213 = alloca i64
-  %t6216 = alloca i64
-  store i64 119, ptr %t6129
-  %r6130 = load i64, ptr %t6129
-  %r6131 = call i64 @rt_err(i64 %r6130)
-  store i64 %r6131, ptr %t6132
-  store i64 111, ptr %t6133
-  %r6134 = load i64, ptr %t6133
-  %r6135 = call i64 @rt_err(i64 %r6134)
-  store i64 %r6135, ptr %t6136
-  store i64 114, ptr %t6137
-  %r6138 = load i64, ptr %t6137
-  %r6139 = call i64 @rt_err(i64 %r6138)
-  store i64 %r6139, ptr %t6140
-  store i64 107, ptr %t6141
-  %r6142 = load i64, ptr %t6141
-  %r6143 = call i64 @rt_err(i64 %r6142)
-  store i64 %r6143, ptr %t6144
-  store i64 101, ptr %t6145
-  %r6146 = load i64, ptr %t6145
-  %r6147 = call i64 @rt_err(i64 %r6146)
-  store i64 %r6147, ptr %t6148
-  store i64 114, ptr %t6149
-  %r6150 = load i64, ptr %t6149
-  %r6151 = call i64 @rt_err(i64 %r6150)
-  store i64 %r6151, ptr %t6152
-  store i64 32, ptr %t6153
-  %r6154 = load i64, ptr %t6153
-  %r6155 = call i64 @rt_err(i64 %r6154)
-  store i64 %r6155, ptr %t6156
-  store i64 99, ptr %t6157
-  %r6158 = load i64, ptr %t6157
-  %r6159 = call i64 @rt_err(i64 %r6158)
-  store i64 %r6159, ptr %t6160
-  store i64 114, ptr %t6161
-  %r6162 = load i64, ptr %t6161
-  %r6163 = call i64 @rt_err(i64 %r6162)
-  store i64 %r6163, ptr %t6164
-  store i64 101, ptr %t6165
-  %r6166 = load i64, ptr %t6165
-  %r6167 = call i64 @rt_err(i64 %r6166)
-  store i64 %r6167, ptr %t6168
-  store i64 97, ptr %t6169
-  %r6170 = load i64, ptr %t6169
-  %r6171 = call i64 @rt_err(i64 %r6170)
-  store i64 %r6171, ptr %t6172
-  store i64 116, ptr %t6173
-  %r6174 = load i64, ptr %t6173
-  %r6175 = call i64 @rt_err(i64 %r6174)
-  store i64 %r6175, ptr %t6176
-  store i64 105, ptr %t6177
-  %r6178 = load i64, ptr %t6177
-  %r6179 = call i64 @rt_err(i64 %r6178)
-  store i64 %r6179, ptr %t6180
-  store i64 111, ptr %t6181
-  %r6182 = load i64, ptr %t6181
-  %r6183 = call i64 @rt_err(i64 %r6182)
-  store i64 %r6183, ptr %t6184
-  store i64 110, ptr %t6185
-  %r6186 = load i64, ptr %t6185
-  %r6187 = call i64 @rt_err(i64 %r6186)
-  store i64 %r6187, ptr %t6188
-  store i64 32, ptr %t6189
-  %r6190 = load i64, ptr %t6189
-  %r6191 = call i64 @rt_err(i64 %r6190)
-  store i64 %r6191, ptr %t6192
-  store i64 102, ptr %t6193
-  %r6194 = load i64, ptr %t6193
-  %r6195 = call i64 @rt_err(i64 %r6194)
-  store i64 %r6195, ptr %t6196
-  store i64 97, ptr %t6197
-  %r6198 = load i64, ptr %t6197
-  %r6199 = call i64 @rt_err(i64 %r6198)
-  store i64 %r6199, ptr %t6200
-  store i64 105, ptr %t6201
-  %r6202 = load i64, ptr %t6201
-  %r6203 = call i64 @rt_err(i64 %r6202)
-  store i64 %r6203, ptr %t6204
-  store i64 108, ptr %t6205
-  %r6206 = load i64, ptr %t6205
-  %r6207 = call i64 @rt_err(i64 %r6206)
-  store i64 %r6207, ptr %t6208
-  store i64 101, ptr %t6209
-  %r6210 = load i64, ptr %t6209
-  %r6211 = call i64 @rt_err(i64 %r6210)
-  store i64 %r6211, ptr %t6212
-  store i64 100, ptr %t6213
-  %r6214 = load i64, ptr %t6213
-  %r6215 = call i64 @rt_err(i64 %r6214)
-  store i64 %r6215, ptr %t6216
+  %t6135 = alloca i64
+  %t6138 = alloca i64
+  %t6139 = alloca i64
+  %t6142 = alloca i64
+  %t6143 = alloca i64
+  %t6146 = alloca i64
+  %t6147 = alloca i64
+  %t6150 = alloca i64
+  %t6151 = alloca i64
+  %t6154 = alloca i64
+  %t6155 = alloca i64
+  %t6158 = alloca i64
+  %t6159 = alloca i64
+  %t6162 = alloca i64
+  %t6163 = alloca i64
+  %t6166 = alloca i64
+  %t6167 = alloca i64
+  %t6170 = alloca i64
+  %t6171 = alloca i64
+  %t6174 = alloca i64
+  %t6175 = alloca i64
+  %t6178 = alloca i64
+  %t6179 = alloca i64
+  %t6182 = alloca i64
+  %t6183 = alloca i64
+  %t6186 = alloca i64
+  %t6187 = alloca i64
+  %t6190 = alloca i64
+  %t6191 = alloca i64
+  %t6194 = alloca i64
+  %t6195 = alloca i64
+  %t6198 = alloca i64
+  %t6199 = alloca i64
+  %t6202 = alloca i64
+  %t6203 = alloca i64
+  %t6206 = alloca i64
+  %t6207 = alloca i64
+  %t6210 = alloca i64
+  %t6211 = alloca i64
+  %t6214 = alloca i64
+  %t6215 = alloca i64
+  %t6218 = alloca i64
+  %t6219 = alloca i64
+  %t6222 = alloca i64
+  store i64 119, ptr %t6135
+  %r6136 = load i64, ptr %t6135
+  %r6137 = call i64 @rt_err(i64 %r6136)
+  store i64 %r6137, ptr %t6138
+  store i64 111, ptr %t6139
+  %r6140 = load i64, ptr %t6139
+  %r6141 = call i64 @rt_err(i64 %r6140)
+  store i64 %r6141, ptr %t6142
+  store i64 114, ptr %t6143
+  %r6144 = load i64, ptr %t6143
+  %r6145 = call i64 @rt_err(i64 %r6144)
+  store i64 %r6145, ptr %t6146
+  store i64 107, ptr %t6147
+  %r6148 = load i64, ptr %t6147
+  %r6149 = call i64 @rt_err(i64 %r6148)
+  store i64 %r6149, ptr %t6150
+  store i64 101, ptr %t6151
+  %r6152 = load i64, ptr %t6151
+  %r6153 = call i64 @rt_err(i64 %r6152)
+  store i64 %r6153, ptr %t6154
+  store i64 114, ptr %t6155
+  %r6156 = load i64, ptr %t6155
+  %r6157 = call i64 @rt_err(i64 %r6156)
+  store i64 %r6157, ptr %t6158
+  store i64 32, ptr %t6159
+  %r6160 = load i64, ptr %t6159
+  %r6161 = call i64 @rt_err(i64 %r6160)
+  store i64 %r6161, ptr %t6162
+  store i64 99, ptr %t6163
+  %r6164 = load i64, ptr %t6163
+  %r6165 = call i64 @rt_err(i64 %r6164)
+  store i64 %r6165, ptr %t6166
+  store i64 114, ptr %t6167
+  %r6168 = load i64, ptr %t6167
+  %r6169 = call i64 @rt_err(i64 %r6168)
+  store i64 %r6169, ptr %t6170
+  store i64 101, ptr %t6171
+  %r6172 = load i64, ptr %t6171
+  %r6173 = call i64 @rt_err(i64 %r6172)
+  store i64 %r6173, ptr %t6174
+  store i64 97, ptr %t6175
+  %r6176 = load i64, ptr %t6175
+  %r6177 = call i64 @rt_err(i64 %r6176)
+  store i64 %r6177, ptr %t6178
+  store i64 116, ptr %t6179
+  %r6180 = load i64, ptr %t6179
+  %r6181 = call i64 @rt_err(i64 %r6180)
+  store i64 %r6181, ptr %t6182
+  store i64 105, ptr %t6183
+  %r6184 = load i64, ptr %t6183
+  %r6185 = call i64 @rt_err(i64 %r6184)
+  store i64 %r6185, ptr %t6186
+  store i64 111, ptr %t6187
+  %r6188 = load i64, ptr %t6187
+  %r6189 = call i64 @rt_err(i64 %r6188)
+  store i64 %r6189, ptr %t6190
+  store i64 110, ptr %t6191
+  %r6192 = load i64, ptr %t6191
+  %r6193 = call i64 @rt_err(i64 %r6192)
+  store i64 %r6193, ptr %t6194
+  store i64 32, ptr %t6195
+  %r6196 = load i64, ptr %t6195
+  %r6197 = call i64 @rt_err(i64 %r6196)
+  store i64 %r6197, ptr %t6198
+  store i64 102, ptr %t6199
+  %r6200 = load i64, ptr %t6199
+  %r6201 = call i64 @rt_err(i64 %r6200)
+  store i64 %r6201, ptr %t6202
+  store i64 97, ptr %t6203
+  %r6204 = load i64, ptr %t6203
+  %r6205 = call i64 @rt_err(i64 %r6204)
+  store i64 %r6205, ptr %t6206
+  store i64 105, ptr %t6207
+  %r6208 = load i64, ptr %t6207
+  %r6209 = call i64 @rt_err(i64 %r6208)
+  store i64 %r6209, ptr %t6210
+  store i64 108, ptr %t6211
+  %r6212 = load i64, ptr %t6211
+  %r6213 = call i64 @rt_err(i64 %r6212)
+  store i64 %r6213, ptr %t6214
+  store i64 101, ptr %t6215
+  %r6216 = load i64, ptr %t6215
+  %r6217 = call i64 @rt_err(i64 %r6216)
+  store i64 %r6217, ptr %t6218
+  store i64 100, ptr %t6219
+  %r6220 = load i64, ptr %t6219
+  %r6221 = call i64 @rt_err(i64 %r6220)
+  store i64 %r6221, ptr %t6222
   ret i64 0
 }
 define i64 @rt_m_task_join() {
 entry:
-  %t6217 = alloca i64
-  %t6220 = alloca i64
-  %t6221 = alloca i64
-  %t6224 = alloca i64
-  %t6225 = alloca i64
-  %t6228 = alloca i64
-  %t6229 = alloca i64
-  %t6232 = alloca i64
-  %t6233 = alloca i64
-  %t6236 = alloca i64
-  %t6237 = alloca i64
-  %t6240 = alloca i64
-  %t6241 = alloca i64
-  %t6244 = alloca i64
-  %t6245 = alloca i64
-  %t6248 = alloca i64
-  %t6249 = alloca i64
-  %t6252 = alloca i64
-  %t6253 = alloca i64
-  %t6256 = alloca i64
-  %t6257 = alloca i64
-  %t6260 = alloca i64
-  store i64 106, ptr %t6217
-  %r6218 = load i64, ptr %t6217
-  %r6219 = call i64 @rt_err(i64 %r6218)
-  store i64 %r6219, ptr %t6220
-  store i64 111, ptr %t6221
-  %r6222 = load i64, ptr %t6221
-  %r6223 = call i64 @rt_err(i64 %r6222)
-  store i64 %r6223, ptr %t6224
-  store i64 105, ptr %t6225
-  %r6226 = load i64, ptr %t6225
-  %r6227 = call i64 @rt_err(i64 %r6226)
-  store i64 %r6227, ptr %t6228
-  store i64 110, ptr %t6229
-  %r6230 = load i64, ptr %t6229
-  %r6231 = call i64 @rt_err(i64 %r6230)
-  store i64 %r6231, ptr %t6232
-  store i64 32, ptr %t6233
-  %r6234 = load i64, ptr %t6233
-  %r6235 = call i64 @rt_err(i64 %r6234)
-  store i64 %r6235, ptr %t6236
-  store i64 102, ptr %t6237
-  %r6238 = load i64, ptr %t6237
-  %r6239 = call i64 @rt_err(i64 %r6238)
-  store i64 %r6239, ptr %t6240
-  store i64 97, ptr %t6241
-  %r6242 = load i64, ptr %t6241
-  %r6243 = call i64 @rt_err(i64 %r6242)
-  store i64 %r6243, ptr %t6244
-  store i64 105, ptr %t6245
-  %r6246 = load i64, ptr %t6245
-  %r6247 = call i64 @rt_err(i64 %r6246)
-  store i64 %r6247, ptr %t6248
-  store i64 108, ptr %t6249
-  %r6250 = load i64, ptr %t6249
-  %r6251 = call i64 @rt_err(i64 %r6250)
-  store i64 %r6251, ptr %t6252
-  store i64 101, ptr %t6253
-  %r6254 = load i64, ptr %t6253
-  %r6255 = call i64 @rt_err(i64 %r6254)
-  store i64 %r6255, ptr %t6256
-  store i64 100, ptr %t6257
-  %r6258 = load i64, ptr %t6257
-  %r6259 = call i64 @rt_err(i64 %r6258)
-  store i64 %r6259, ptr %t6260
+  %t6223 = alloca i64
+  %t6226 = alloca i64
+  %t6227 = alloca i64
+  %t6230 = alloca i64
+  %t6231 = alloca i64
+  %t6234 = alloca i64
+  %t6235 = alloca i64
+  %t6238 = alloca i64
+  %t6239 = alloca i64
+  %t6242 = alloca i64
+  %t6243 = alloca i64
+  %t6246 = alloca i64
+  %t6247 = alloca i64
+  %t6250 = alloca i64
+  %t6251 = alloca i64
+  %t6254 = alloca i64
+  %t6255 = alloca i64
+  %t6258 = alloca i64
+  %t6259 = alloca i64
+  %t6262 = alloca i64
+  %t6263 = alloca i64
+  %t6266 = alloca i64
+  store i64 106, ptr %t6223
+  %r6224 = load i64, ptr %t6223
+  %r6225 = call i64 @rt_err(i64 %r6224)
+  store i64 %r6225, ptr %t6226
+  store i64 111, ptr %t6227
+  %r6228 = load i64, ptr %t6227
+  %r6229 = call i64 @rt_err(i64 %r6228)
+  store i64 %r6229, ptr %t6230
+  store i64 105, ptr %t6231
+  %r6232 = load i64, ptr %t6231
+  %r6233 = call i64 @rt_err(i64 %r6232)
+  store i64 %r6233, ptr %t6234
+  store i64 110, ptr %t6235
+  %r6236 = load i64, ptr %t6235
+  %r6237 = call i64 @rt_err(i64 %r6236)
+  store i64 %r6237, ptr %t6238
+  store i64 32, ptr %t6239
+  %r6240 = load i64, ptr %t6239
+  %r6241 = call i64 @rt_err(i64 %r6240)
+  store i64 %r6241, ptr %t6242
+  store i64 102, ptr %t6243
+  %r6244 = load i64, ptr %t6243
+  %r6245 = call i64 @rt_err(i64 %r6244)
+  store i64 %r6245, ptr %t6246
+  store i64 97, ptr %t6247
+  %r6248 = load i64, ptr %t6247
+  %r6249 = call i64 @rt_err(i64 %r6248)
+  store i64 %r6249, ptr %t6250
+  store i64 105, ptr %t6251
+  %r6252 = load i64, ptr %t6251
+  %r6253 = call i64 @rt_err(i64 %r6252)
+  store i64 %r6253, ptr %t6254
+  store i64 108, ptr %t6255
+  %r6256 = load i64, ptr %t6255
+  %r6257 = call i64 @rt_err(i64 %r6256)
+  store i64 %r6257, ptr %t6258
+  store i64 101, ptr %t6259
+  %r6260 = load i64, ptr %t6259
+  %r6261 = call i64 @rt_err(i64 %r6260)
+  store i64 %r6261, ptr %t6262
+  store i64 100, ptr %t6263
+  %r6264 = load i64, ptr %t6263
+  %r6265 = call i64 @rt_err(i64 %r6264)
+  store i64 %r6265, ptr %t6266
   ret i64 0
 }
 define i64 @rt_m_sig_alloc() {
 entry:
-  %t6261 = alloca i64
-  %t6264 = alloca i64
-  %t6265 = alloca i64
-  %t6268 = alloca i64
-  %t6269 = alloca i64
-  %t6272 = alloca i64
-  %t6273 = alloca i64
-  %t6276 = alloca i64
-  %t6277 = alloca i64
-  %t6280 = alloca i64
-  %t6281 = alloca i64
-  %t6284 = alloca i64
-  %t6285 = alloca i64
-  %t6288 = alloca i64
-  %t6289 = alloca i64
-  %t6292 = alloca i64
-  %t6293 = alloca i64
-  %t6296 = alloca i64
-  %t6297 = alloca i64
-  %t6300 = alloca i64
-  %t6301 = alloca i64
-  %t6304 = alloca i64
-  %t6305 = alloca i64
-  %t6308 = alloca i64
-  %t6309 = alloca i64
-  %t6312 = alloca i64
-  %t6313 = alloca i64
-  %t6316 = alloca i64
-  %t6317 = alloca i64
-  %t6320 = alloca i64
-  %t6321 = alloca i64
-  %t6324 = alloca i64
-  %t6325 = alloca i64
-  %t6328 = alloca i64
-  %t6329 = alloca i64
-  %t6332 = alloca i64
-  %t6333 = alloca i64
-  %t6336 = alloca i64
-  %t6337 = alloca i64
-  %t6340 = alloca i64
-  %t6341 = alloca i64
-  %t6344 = alloca i64
-  %t6345 = alloca i64
-  %t6348 = alloca i64
-  %t6349 = alloca i64
-  %t6352 = alloca i64
-  %t6353 = alloca i64
-  %t6356 = alloca i64
-  store i64 115, ptr %t6261
-  %r6262 = load i64, ptr %t6261
-  %r6263 = call i64 @rt_err(i64 %r6262)
-  store i64 %r6263, ptr %t6264
-  store i64 105, ptr %t6265
-  %r6266 = load i64, ptr %t6265
-  %r6267 = call i64 @rt_err(i64 %r6266)
-  store i64 %r6267, ptr %t6268
-  store i64 103, ptr %t6269
-  %r6270 = load i64, ptr %t6269
-  %r6271 = call i64 @rt_err(i64 %r6270)
-  store i64 %r6271, ptr %t6272
-  store i64 110, ptr %t6273
-  %r6274 = load i64, ptr %t6273
-  %r6275 = call i64 @rt_err(i64 %r6274)
-  store i64 %r6275, ptr %t6276
-  store i64 97, ptr %t6277
-  %r6278 = load i64, ptr %t6277
-  %r6279 = call i64 @rt_err(i64 %r6278)
-  store i64 %r6279, ptr %t6280
-  store i64 108, ptr %t6281
-  %r6282 = load i64, ptr %t6281
-  %r6283 = call i64 @rt_err(i64 %r6282)
-  store i64 %r6283, ptr %t6284
-  store i64 32, ptr %t6285
-  %r6286 = load i64, ptr %t6285
-  %r6287 = call i64 @rt_err(i64 %r6286)
-  store i64 %r6287, ptr %t6288
-  store i64 97, ptr %t6289
-  %r6290 = load i64, ptr %t6289
-  %r6291 = call i64 @rt_err(i64 %r6290)
-  store i64 %r6291, ptr %t6292
-  store i64 108, ptr %t6293
-  %r6294 = load i64, ptr %t6293
-  %r6295 = call i64 @rt_err(i64 %r6294)
-  store i64 %r6295, ptr %t6296
-  store i64 108, ptr %t6297
-  %r6298 = load i64, ptr %t6297
-  %r6299 = call i64 @rt_err(i64 %r6298)
-  store i64 %r6299, ptr %t6300
-  store i64 111, ptr %t6301
-  %r6302 = load i64, ptr %t6301
-  %r6303 = call i64 @rt_err(i64 %r6302)
-  store i64 %r6303, ptr %t6304
-  store i64 99, ptr %t6305
-  %r6306 = load i64, ptr %t6305
-  %r6307 = call i64 @rt_err(i64 %r6306)
-  store i64 %r6307, ptr %t6308
-  store i64 97, ptr %t6309
-  %r6310 = load i64, ptr %t6309
-  %r6311 = call i64 @rt_err(i64 %r6310)
-  store i64 %r6311, ptr %t6312
-  store i64 116, ptr %t6313
-  %r6314 = load i64, ptr %t6313
-  %r6315 = call i64 @rt_err(i64 %r6314)
-  store i64 %r6315, ptr %t6316
-  store i64 105, ptr %t6317
-  %r6318 = load i64, ptr %t6317
-  %r6319 = call i64 @rt_err(i64 %r6318)
-  store i64 %r6319, ptr %t6320
-  store i64 111, ptr %t6321
-  %r6322 = load i64, ptr %t6321
-  %r6323 = call i64 @rt_err(i64 %r6322)
-  store i64 %r6323, ptr %t6324
-  store i64 110, ptr %t6325
-  %r6326 = load i64, ptr %t6325
-  %r6327 = call i64 @rt_err(i64 %r6326)
-  store i64 %r6327, ptr %t6328
-  store i64 32, ptr %t6329
-  %r6330 = load i64, ptr %t6329
-  %r6331 = call i64 @rt_err(i64 %r6330)
-  store i64 %r6331, ptr %t6332
-  store i64 102, ptr %t6333
-  %r6334 = load i64, ptr %t6333
-  %r6335 = call i64 @rt_err(i64 %r6334)
-  store i64 %r6335, ptr %t6336
-  store i64 97, ptr %t6337
-  %r6338 = load i64, ptr %t6337
-  %r6339 = call i64 @rt_err(i64 %r6338)
-  store i64 %r6339, ptr %t6340
-  store i64 105, ptr %t6341
-  %r6342 = load i64, ptr %t6341
-  %r6343 = call i64 @rt_err(i64 %r6342)
-  store i64 %r6343, ptr %t6344
-  store i64 108, ptr %t6345
-  %r6346 = load i64, ptr %t6345
-  %r6347 = call i64 @rt_err(i64 %r6346)
-  store i64 %r6347, ptr %t6348
-  store i64 101, ptr %t6349
-  %r6350 = load i64, ptr %t6349
-  %r6351 = call i64 @rt_err(i64 %r6350)
-  store i64 %r6351, ptr %t6352
-  store i64 100, ptr %t6353
-  %r6354 = load i64, ptr %t6353
-  %r6355 = call i64 @rt_err(i64 %r6354)
-  store i64 %r6355, ptr %t6356
+  %t6267 = alloca i64
+  %t6270 = alloca i64
+  %t6271 = alloca i64
+  %t6274 = alloca i64
+  %t6275 = alloca i64
+  %t6278 = alloca i64
+  %t6279 = alloca i64
+  %t6282 = alloca i64
+  %t6283 = alloca i64
+  %t6286 = alloca i64
+  %t6287 = alloca i64
+  %t6290 = alloca i64
+  %t6291 = alloca i64
+  %t6294 = alloca i64
+  %t6295 = alloca i64
+  %t6298 = alloca i64
+  %t6299 = alloca i64
+  %t6302 = alloca i64
+  %t6303 = alloca i64
+  %t6306 = alloca i64
+  %t6307 = alloca i64
+  %t6310 = alloca i64
+  %t6311 = alloca i64
+  %t6314 = alloca i64
+  %t6315 = alloca i64
+  %t6318 = alloca i64
+  %t6319 = alloca i64
+  %t6322 = alloca i64
+  %t6323 = alloca i64
+  %t6326 = alloca i64
+  %t6327 = alloca i64
+  %t6330 = alloca i64
+  %t6331 = alloca i64
+  %t6334 = alloca i64
+  %t6335 = alloca i64
+  %t6338 = alloca i64
+  %t6339 = alloca i64
+  %t6342 = alloca i64
+  %t6343 = alloca i64
+  %t6346 = alloca i64
+  %t6347 = alloca i64
+  %t6350 = alloca i64
+  %t6351 = alloca i64
+  %t6354 = alloca i64
+  %t6355 = alloca i64
+  %t6358 = alloca i64
+  %t6359 = alloca i64
+  %t6362 = alloca i64
+  store i64 115, ptr %t6267
+  %r6268 = load i64, ptr %t6267
+  %r6269 = call i64 @rt_err(i64 %r6268)
+  store i64 %r6269, ptr %t6270
+  store i64 105, ptr %t6271
+  %r6272 = load i64, ptr %t6271
+  %r6273 = call i64 @rt_err(i64 %r6272)
+  store i64 %r6273, ptr %t6274
+  store i64 103, ptr %t6275
+  %r6276 = load i64, ptr %t6275
+  %r6277 = call i64 @rt_err(i64 %r6276)
+  store i64 %r6277, ptr %t6278
+  store i64 110, ptr %t6279
+  %r6280 = load i64, ptr %t6279
+  %r6281 = call i64 @rt_err(i64 %r6280)
+  store i64 %r6281, ptr %t6282
+  store i64 97, ptr %t6283
+  %r6284 = load i64, ptr %t6283
+  %r6285 = call i64 @rt_err(i64 %r6284)
+  store i64 %r6285, ptr %t6286
+  store i64 108, ptr %t6287
+  %r6288 = load i64, ptr %t6287
+  %r6289 = call i64 @rt_err(i64 %r6288)
+  store i64 %r6289, ptr %t6290
+  store i64 32, ptr %t6291
+  %r6292 = load i64, ptr %t6291
+  %r6293 = call i64 @rt_err(i64 %r6292)
+  store i64 %r6293, ptr %t6294
+  store i64 97, ptr %t6295
+  %r6296 = load i64, ptr %t6295
+  %r6297 = call i64 @rt_err(i64 %r6296)
+  store i64 %r6297, ptr %t6298
+  store i64 108, ptr %t6299
+  %r6300 = load i64, ptr %t6299
+  %r6301 = call i64 @rt_err(i64 %r6300)
+  store i64 %r6301, ptr %t6302
+  store i64 108, ptr %t6303
+  %r6304 = load i64, ptr %t6303
+  %r6305 = call i64 @rt_err(i64 %r6304)
+  store i64 %r6305, ptr %t6306
+  store i64 111, ptr %t6307
+  %r6308 = load i64, ptr %t6307
+  %r6309 = call i64 @rt_err(i64 %r6308)
+  store i64 %r6309, ptr %t6310
+  store i64 99, ptr %t6311
+  %r6312 = load i64, ptr %t6311
+  %r6313 = call i64 @rt_err(i64 %r6312)
+  store i64 %r6313, ptr %t6314
+  store i64 97, ptr %t6315
+  %r6316 = load i64, ptr %t6315
+  %r6317 = call i64 @rt_err(i64 %r6316)
+  store i64 %r6317, ptr %t6318
+  store i64 116, ptr %t6319
+  %r6320 = load i64, ptr %t6319
+  %r6321 = call i64 @rt_err(i64 %r6320)
+  store i64 %r6321, ptr %t6322
+  store i64 105, ptr %t6323
+  %r6324 = load i64, ptr %t6323
+  %r6325 = call i64 @rt_err(i64 %r6324)
+  store i64 %r6325, ptr %t6326
+  store i64 111, ptr %t6327
+  %r6328 = load i64, ptr %t6327
+  %r6329 = call i64 @rt_err(i64 %r6328)
+  store i64 %r6329, ptr %t6330
+  store i64 110, ptr %t6331
+  %r6332 = load i64, ptr %t6331
+  %r6333 = call i64 @rt_err(i64 %r6332)
+  store i64 %r6333, ptr %t6334
+  store i64 32, ptr %t6335
+  %r6336 = load i64, ptr %t6335
+  %r6337 = call i64 @rt_err(i64 %r6336)
+  store i64 %r6337, ptr %t6338
+  store i64 102, ptr %t6339
+  %r6340 = load i64, ptr %t6339
+  %r6341 = call i64 @rt_err(i64 %r6340)
+  store i64 %r6341, ptr %t6342
+  store i64 97, ptr %t6343
+  %r6344 = load i64, ptr %t6343
+  %r6345 = call i64 @rt_err(i64 %r6344)
+  store i64 %r6345, ptr %t6346
+  store i64 105, ptr %t6347
+  %r6348 = load i64, ptr %t6347
+  %r6349 = call i64 @rt_err(i64 %r6348)
+  store i64 %r6349, ptr %t6350
+  store i64 108, ptr %t6351
+  %r6352 = load i64, ptr %t6351
+  %r6353 = call i64 @rt_err(i64 %r6352)
+  store i64 %r6353, ptr %t6354
+  store i64 101, ptr %t6355
+  %r6356 = load i64, ptr %t6355
+  %r6357 = call i64 @rt_err(i64 %r6356)
+  store i64 %r6357, ptr %t6358
+  store i64 100, ptr %t6359
+  %r6360 = load i64, ptr %t6359
+  %r6361 = call i64 @rt_err(i64 %r6360)
+  store i64 %r6361, ptr %t6362
   ret i64 0
 }
 define i64 @rt_m_sig_wait() {
 entry:
-  %t6357 = alloca i64
-  %t6360 = alloca i64
-  %t6361 = alloca i64
-  %t6364 = alloca i64
-  %t6365 = alloca i64
-  %t6368 = alloca i64
-  %t6369 = alloca i64
-  %t6372 = alloca i64
-  %t6373 = alloca i64
-  %t6376 = alloca i64
-  %t6377 = alloca i64
-  %t6380 = alloca i64
-  %t6381 = alloca i64
-  %t6384 = alloca i64
-  %t6385 = alloca i64
-  %t6388 = alloca i64
-  %t6389 = alloca i64
-  %t6392 = alloca i64
-  %t6393 = alloca i64
-  %t6396 = alloca i64
-  %t6397 = alloca i64
-  %t6400 = alloca i64
-  %t6401 = alloca i64
-  %t6404 = alloca i64
-  %t6405 = alloca i64
-  %t6408 = alloca i64
-  %t6409 = alloca i64
-  %t6412 = alloca i64
-  %t6413 = alloca i64
-  %t6416 = alloca i64
-  %t6417 = alloca i64
-  %t6420 = alloca i64
-  %t6421 = alloca i64
-  %t6424 = alloca i64
-  %t6425 = alloca i64
-  %t6428 = alloca i64
-  store i64 115, ptr %t6357
-  %r6358 = load i64, ptr %t6357
-  %r6359 = call i64 @rt_err(i64 %r6358)
-  store i64 %r6359, ptr %t6360
-  store i64 105, ptr %t6361
-  %r6362 = load i64, ptr %t6361
-  %r6363 = call i64 @rt_err(i64 %r6362)
-  store i64 %r6363, ptr %t6364
-  store i64 103, ptr %t6365
-  %r6366 = load i64, ptr %t6365
-  %r6367 = call i64 @rt_err(i64 %r6366)
-  store i64 %r6367, ptr %t6368
-  store i64 110, ptr %t6369
-  %r6370 = load i64, ptr %t6369
-  %r6371 = call i64 @rt_err(i64 %r6370)
-  store i64 %r6371, ptr %t6372
-  store i64 97, ptr %t6373
-  %r6374 = load i64, ptr %t6373
-  %r6375 = call i64 @rt_err(i64 %r6374)
-  store i64 %r6375, ptr %t6376
-  store i64 108, ptr %t6377
-  %r6378 = load i64, ptr %t6377
-  %r6379 = call i64 @rt_err(i64 %r6378)
-  store i64 %r6379, ptr %t6380
-  store i64 32, ptr %t6381
-  %r6382 = load i64, ptr %t6381
-  %r6383 = call i64 @rt_err(i64 %r6382)
-  store i64 %r6383, ptr %t6384
-  store i64 119, ptr %t6385
-  %r6386 = load i64, ptr %t6385
-  %r6387 = call i64 @rt_err(i64 %r6386)
-  store i64 %r6387, ptr %t6388
-  store i64 97, ptr %t6389
-  %r6390 = load i64, ptr %t6389
-  %r6391 = call i64 @rt_err(i64 %r6390)
-  store i64 %r6391, ptr %t6392
-  store i64 105, ptr %t6393
-  %r6394 = load i64, ptr %t6393
-  %r6395 = call i64 @rt_err(i64 %r6394)
-  store i64 %r6395, ptr %t6396
-  store i64 116, ptr %t6397
-  %r6398 = load i64, ptr %t6397
-  %r6399 = call i64 @rt_err(i64 %r6398)
-  store i64 %r6399, ptr %t6400
-  store i64 32, ptr %t6401
-  %r6402 = load i64, ptr %t6401
-  %r6403 = call i64 @rt_err(i64 %r6402)
-  store i64 %r6403, ptr %t6404
-  store i64 102, ptr %t6405
-  %r6406 = load i64, ptr %t6405
-  %r6407 = call i64 @rt_err(i64 %r6406)
-  store i64 %r6407, ptr %t6408
-  store i64 97, ptr %t6409
-  %r6410 = load i64, ptr %t6409
-  %r6411 = call i64 @rt_err(i64 %r6410)
-  store i64 %r6411, ptr %t6412
-  store i64 105, ptr %t6413
-  %r6414 = load i64, ptr %t6413
-  %r6415 = call i64 @rt_err(i64 %r6414)
-  store i64 %r6415, ptr %t6416
-  store i64 108, ptr %t6417
-  %r6418 = load i64, ptr %t6417
-  %r6419 = call i64 @rt_err(i64 %r6418)
-  store i64 %r6419, ptr %t6420
-  store i64 101, ptr %t6421
-  %r6422 = load i64, ptr %t6421
-  %r6423 = call i64 @rt_err(i64 %r6422)
-  store i64 %r6423, ptr %t6424
-  store i64 100, ptr %t6425
-  %r6426 = load i64, ptr %t6425
-  %r6427 = call i64 @rt_err(i64 %r6426)
-  store i64 %r6427, ptr %t6428
+  %t6363 = alloca i64
+  %t6366 = alloca i64
+  %t6367 = alloca i64
+  %t6370 = alloca i64
+  %t6371 = alloca i64
+  %t6374 = alloca i64
+  %t6375 = alloca i64
+  %t6378 = alloca i64
+  %t6379 = alloca i64
+  %t6382 = alloca i64
+  %t6383 = alloca i64
+  %t6386 = alloca i64
+  %t6387 = alloca i64
+  %t6390 = alloca i64
+  %t6391 = alloca i64
+  %t6394 = alloca i64
+  %t6395 = alloca i64
+  %t6398 = alloca i64
+  %t6399 = alloca i64
+  %t6402 = alloca i64
+  %t6403 = alloca i64
+  %t6406 = alloca i64
+  %t6407 = alloca i64
+  %t6410 = alloca i64
+  %t6411 = alloca i64
+  %t6414 = alloca i64
+  %t6415 = alloca i64
+  %t6418 = alloca i64
+  %t6419 = alloca i64
+  %t6422 = alloca i64
+  %t6423 = alloca i64
+  %t6426 = alloca i64
+  %t6427 = alloca i64
+  %t6430 = alloca i64
+  %t6431 = alloca i64
+  %t6434 = alloca i64
+  store i64 115, ptr %t6363
+  %r6364 = load i64, ptr %t6363
+  %r6365 = call i64 @rt_err(i64 %r6364)
+  store i64 %r6365, ptr %t6366
+  store i64 105, ptr %t6367
+  %r6368 = load i64, ptr %t6367
+  %r6369 = call i64 @rt_err(i64 %r6368)
+  store i64 %r6369, ptr %t6370
+  store i64 103, ptr %t6371
+  %r6372 = load i64, ptr %t6371
+  %r6373 = call i64 @rt_err(i64 %r6372)
+  store i64 %r6373, ptr %t6374
+  store i64 110, ptr %t6375
+  %r6376 = load i64, ptr %t6375
+  %r6377 = call i64 @rt_err(i64 %r6376)
+  store i64 %r6377, ptr %t6378
+  store i64 97, ptr %t6379
+  %r6380 = load i64, ptr %t6379
+  %r6381 = call i64 @rt_err(i64 %r6380)
+  store i64 %r6381, ptr %t6382
+  store i64 108, ptr %t6383
+  %r6384 = load i64, ptr %t6383
+  %r6385 = call i64 @rt_err(i64 %r6384)
+  store i64 %r6385, ptr %t6386
+  store i64 32, ptr %t6387
+  %r6388 = load i64, ptr %t6387
+  %r6389 = call i64 @rt_err(i64 %r6388)
+  store i64 %r6389, ptr %t6390
+  store i64 119, ptr %t6391
+  %r6392 = load i64, ptr %t6391
+  %r6393 = call i64 @rt_err(i64 %r6392)
+  store i64 %r6393, ptr %t6394
+  store i64 97, ptr %t6395
+  %r6396 = load i64, ptr %t6395
+  %r6397 = call i64 @rt_err(i64 %r6396)
+  store i64 %r6397, ptr %t6398
+  store i64 105, ptr %t6399
+  %r6400 = load i64, ptr %t6399
+  %r6401 = call i64 @rt_err(i64 %r6400)
+  store i64 %r6401, ptr %t6402
+  store i64 116, ptr %t6403
+  %r6404 = load i64, ptr %t6403
+  %r6405 = call i64 @rt_err(i64 %r6404)
+  store i64 %r6405, ptr %t6406
+  store i64 32, ptr %t6407
+  %r6408 = load i64, ptr %t6407
+  %r6409 = call i64 @rt_err(i64 %r6408)
+  store i64 %r6409, ptr %t6410
+  store i64 102, ptr %t6411
+  %r6412 = load i64, ptr %t6411
+  %r6413 = call i64 @rt_err(i64 %r6412)
+  store i64 %r6413, ptr %t6414
+  store i64 97, ptr %t6415
+  %r6416 = load i64, ptr %t6415
+  %r6417 = call i64 @rt_err(i64 %r6416)
+  store i64 %r6417, ptr %t6418
+  store i64 105, ptr %t6419
+  %r6420 = load i64, ptr %t6419
+  %r6421 = call i64 @rt_err(i64 %r6420)
+  store i64 %r6421, ptr %t6422
+  store i64 108, ptr %t6423
+  %r6424 = load i64, ptr %t6423
+  %r6425 = call i64 @rt_err(i64 %r6424)
+  store i64 %r6425, ptr %t6426
+  store i64 101, ptr %t6427
+  %r6428 = load i64, ptr %t6427
+  %r6429 = call i64 @rt_err(i64 %r6428)
+  store i64 %r6429, ptr %t6430
+  store i64 100, ptr %t6431
+  %r6432 = load i64, ptr %t6431
+  %r6433 = call i64 @rt_err(i64 %r6432)
+  store i64 %r6433, ptr %t6434
+  ret i64 0
+}
+define i64 @rt_m_task_leak() {
+entry:
+  %t6435 = alloca i64
+  %t6438 = alloca i64
+  %t6439 = alloca i64
+  %t6442 = alloca i64
+  %t6443 = alloca i64
+  %t6446 = alloca i64
+  %t6447 = alloca i64
+  %t6450 = alloca i64
+  %t6451 = alloca i64
+  %t6454 = alloca i64
+  %t6455 = alloca i64
+  %t6458 = alloca i64
+  %t6459 = alloca i64
+  %t6462 = alloca i64
+  %t6463 = alloca i64
+  %t6466 = alloca i64
+  %t6467 = alloca i64
+  %t6470 = alloca i64
+  %t6471 = alloca i64
+  %t6474 = alloca i64
+  %t6475 = alloca i64
+  %t6478 = alloca i64
+  %t6479 = alloca i64
+  %t6482 = alloca i64
+  %t6483 = alloca i64
+  %t6486 = alloca i64
+  %t6487 = alloca i64
+  %t6490 = alloca i64
+  %t6491 = alloca i64
+  %t6494 = alloca i64
+  %t6495 = alloca i64
+  %t6498 = alloca i64
+  %t6499 = alloca i64
+  %t6502 = alloca i64
+  %t6503 = alloca i64
+  %t6506 = alloca i64
+  %t6507 = alloca i64
+  %t6510 = alloca i64
+  %t6511 = alloca i64
+  %t6514 = alloca i64
+  %t6515 = alloca i64
+  %t6518 = alloca i64
+  %t6519 = alloca i64
+  %t6522 = alloca i64
+  %t6523 = alloca i64
+  %t6526 = alloca i64
+  %t6527 = alloca i64
+  %t6530 = alloca i64
+  %t6531 = alloca i64
+  %t6534 = alloca i64
+  %t6535 = alloca i64
+  %t6538 = alloca i64
+  %t6539 = alloca i64
+  %t6542 = alloca i64
+  %t6543 = alloca i64
+  %t6546 = alloca i64
+  %t6547 = alloca i64
+  %t6550 = alloca i64
+  %t6551 = alloca i64
+  %t6554 = alloca i64
+  %t6555 = alloca i64
+  %t6558 = alloca i64
+  store i64 116, ptr %t6435
+  %r6436 = load i64, ptr %t6435
+  %r6437 = call i64 @rt_err(i64 %r6436)
+  store i64 %r6437, ptr %t6438
+  store i64 114, ptr %t6439
+  %r6440 = load i64, ptr %t6439
+  %r6441 = call i64 @rt_err(i64 %r6440)
+  store i64 %r6441, ptr %t6442
+  store i64 97, ptr %t6443
+  %r6444 = load i64, ptr %t6443
+  %r6445 = call i64 @rt_err(i64 %r6444)
+  store i64 %r6445, ptr %t6446
+  store i64 105, ptr %t6447
+  %r6448 = load i64, ptr %t6447
+  %r6449 = call i64 @rt_err(i64 %r6448)
+  store i64 %r6449, ptr %t6450
+  store i64 110, ptr %t6451
+  %r6452 = load i64, ptr %t6451
+  %r6453 = call i64 @rt_err(i64 %r6452)
+  store i64 %r6453, ptr %t6454
+  store i64 45, ptr %t6455
+  %r6456 = load i64, ptr %t6455
+  %r6457 = call i64 @rt_err(i64 %r6456)
+  store i64 %r6457, ptr %t6458
+  store i64 115, ptr %t6459
+  %r6460 = load i64, ptr %t6459
+  %r6461 = call i64 @rt_err(i64 %r6460)
+  store i64 %r6461, ptr %t6462
+  store i64 116, ptr %t6463
+  %r6464 = load i64, ptr %t6463
+  %r6465 = call i64 @rt_err(i64 %r6464)
+  store i64 %r6465, ptr %t6466
+  store i64 97, ptr %t6467
+  %r6468 = load i64, ptr %t6467
+  %r6469 = call i64 @rt_err(i64 %r6468)
+  store i64 %r6469, ptr %t6470
+  store i64 116, ptr %t6471
+  %r6472 = load i64, ptr %t6471
+  %r6473 = call i64 @rt_err(i64 %r6472)
+  store i64 %r6473, ptr %t6474
+  store i64 115, ptr %t6475
+  %r6476 = load i64, ptr %t6475
+  %r6477 = call i64 @rt_err(i64 %r6476)
+  store i64 %r6477, ptr %t6478
+  store i64 58, ptr %t6479
+  %r6480 = load i64, ptr %t6479
+  %r6481 = call i64 @rt_err(i64 %r6480)
+  store i64 %r6481, ptr %t6482
+  store i64 32, ptr %t6483
+  %r6484 = load i64, ptr %t6483
+  %r6485 = call i64 @rt_err(i64 %r6484)
+  store i64 %r6485, ptr %t6486
+  store i64 116, ptr %t6487
+  %r6488 = load i64, ptr %t6487
+  %r6489 = call i64 @rt_err(i64 %r6488)
+  store i64 %r6489, ptr %t6490
+  store i64 97, ptr %t6491
+  %r6492 = load i64, ptr %t6491
+  %r6493 = call i64 @rt_err(i64 %r6492)
+  store i64 %r6493, ptr %t6494
+  store i64 115, ptr %t6495
+  %r6496 = load i64, ptr %t6495
+  %r6497 = call i64 @rt_err(i64 %r6496)
+  store i64 %r6497, ptr %t6498
+  store i64 107, ptr %t6499
+  %r6500 = load i64, ptr %t6499
+  %r6501 = call i64 @rt_err(i64 %r6500)
+  store i64 %r6501, ptr %t6502
+  store i64 32, ptr %t6503
+  %r6504 = load i64, ptr %t6503
+  %r6505 = call i64 @rt_err(i64 %r6504)
+  store i64 %r6505, ptr %t6506
+  store i64 108, ptr %t6507
+  %r6508 = load i64, ptr %t6507
+  %r6509 = call i64 @rt_err(i64 %r6508)
+  store i64 %r6509, ptr %t6510
+  store i64 101, ptr %t6511
+  %r6512 = load i64, ptr %t6511
+  %r6513 = call i64 @rt_err(i64 %r6512)
+  store i64 %r6513, ptr %t6514
+  store i64 97, ptr %t6515
+  %r6516 = load i64, ptr %t6515
+  %r6517 = call i64 @rt_err(i64 %r6516)
+  store i64 %r6517, ptr %t6518
+  store i64 107, ptr %t6519
+  %r6520 = load i64, ptr %t6519
+  %r6521 = call i64 @rt_err(i64 %r6520)
+  store i64 %r6521, ptr %t6522
+  store i64 32, ptr %t6523
+  %r6524 = load i64, ptr %t6523
+  %r6525 = call i64 @rt_err(i64 %r6524)
+  store i64 %r6525, ptr %t6526
+  store i64 115, ptr %t6527
+  %r6528 = load i64, ptr %t6527
+  %r6529 = call i64 @rt_err(i64 %r6528)
+  store i64 %r6529, ptr %t6530
+  store i64 116, ptr %t6531
+  %r6532 = load i64, ptr %t6531
+  %r6533 = call i64 @rt_err(i64 %r6532)
+  store i64 %r6533, ptr %t6534
+  store i64 114, ptr %t6535
+  %r6536 = load i64, ptr %t6535
+  %r6537 = call i64 @rt_err(i64 %r6536)
+  store i64 %r6537, ptr %t6538
+  store i64 105, ptr %t6539
+  %r6540 = load i64, ptr %t6539
+  %r6541 = call i64 @rt_err(i64 %r6540)
+  store i64 %r6541, ptr %t6542
+  store i64 110, ptr %t6543
+  %r6544 = load i64, ptr %t6543
+  %r6545 = call i64 @rt_err(i64 %r6544)
+  store i64 %r6545, ptr %t6546
+  store i64 103, ptr %t6547
+  %r6548 = load i64, ptr %t6547
+  %r6549 = call i64 @rt_err(i64 %r6548)
+  store i64 %r6549, ptr %t6550
+  store i64 115, ptr %t6551
+  %r6552 = load i64, ptr %t6551
+  %r6553 = call i64 @rt_err(i64 %r6552)
+  store i64 %r6553, ptr %t6554
+  store i64 61, ptr %t6555
+  %r6556 = load i64, ptr %t6555
+  %r6557 = call i64 @rt_err(i64 %r6556)
+  store i64 %r6557, ptr %t6558
   ret i64 0
 }
 define i64 @rt_task_fail() {
 entry:
-  %t6430 = alloca i64
-  %r6429 = call i64 @rt_die()
-  store i64 %r6429, ptr %t6430
-  %r6431 = load i64, ptr %t6430
-  ret i64 %r6431
+  %t6560 = alloca i64
+  %r6559 = call i64 @rt_die()
+  store i64 %r6559, ptr %t6560
+  %r6561 = load i64, ptr %t6560
+  ret i64 %r6561
 }
 define i64 @rt_shared(i64 %a123) {
 entry:
-  %t6432 = alloca i64
-  %t6434 = alloca i64
-  %t6436 = alloca i64
-  %t6438 = alloca i64
-  %t6440 = alloca i64
-  %t6441 = alloca i64
-  %t6445 = alloca i64
-  %t6449 = alloca i64
-  %t6452 = alloca i64
-  store i64 %a123, ptr %t6432
-  %r6433 = call i64 @tr_shared()
-  store i64 %r6433, ptr %t6434
-  %r6435 = load i64, ptr %t6434
-  store i64 %r6435, ptr %t6436
-  %r6437 = load i64, ptr %t6436
-  store i64 %r6437, ptr %t6438
-  %r6439 = load i64, ptr %t6432
-  store i64 %r6439, ptr %t6440
-  store i64 8, ptr %t6441
-  %r6442 = load i64, ptr %t6440
-  %r6443 = load i64, ptr %t6441
-  %r6444 = call i64 @rt_wmul(i64 %r6442, i64 %r6443, i64 7)
-  store i64 %r6444, ptr %t6445
-  %r6446 = load i64, ptr %t6438
-  %r6447 = load i64, ptr %t6445
-  %r6448 = call i64 @rt_wadd(i64 %r6446, i64 %r6447, i64 7)
-  store i64 %r6448, ptr %t6449
-  %r6450 = load i64, ptr %t6449
-  %r6451 = call i64 @rt_peek(i64 %r6450)
-  store i64 %r6451, ptr %t6452
-  %r6453 = load i64, ptr %t6452
-  ret i64 %r6453
+  %t6562 = alloca i64
+  %t6564 = alloca i64
+  %t6566 = alloca i64
+  %t6568 = alloca i64
+  %t6570 = alloca i64
+  %t6571 = alloca i64
+  %t6575 = alloca i64
+  %t6579 = alloca i64
+  %t6582 = alloca i64
+  store i64 %a123, ptr %t6562
+  %r6563 = call i64 @tr_shared()
+  store i64 %r6563, ptr %t6564
+  %r6565 = load i64, ptr %t6564
+  store i64 %r6565, ptr %t6566
+  %r6567 = load i64, ptr %t6566
+  store i64 %r6567, ptr %t6568
+  %r6569 = load i64, ptr %t6562
+  store i64 %r6569, ptr %t6570
+  store i64 8, ptr %t6571
+  %r6572 = load i64, ptr %t6570
+  %r6573 = load i64, ptr %t6571
+  %r6574 = call i64 @rt_wmul(i64 %r6572, i64 %r6573, i64 7)
+  store i64 %r6574, ptr %t6575
+  %r6576 = load i64, ptr %t6568
+  %r6577 = load i64, ptr %t6575
+  %r6578 = call i64 @rt_wadd(i64 %r6576, i64 %r6577, i64 7)
+  store i64 %r6578, ptr %t6579
+  %r6580 = load i64, ptr %t6579
+  %r6581 = call i64 @rt_peek(i64 %r6580)
+  store i64 %r6581, ptr %t6582
+  %r6583 = load i64, ptr %t6582
+  ret i64 %r6583
 }
 define i64 @rt_set_shared(i64 %a124,i64 %a125) {
 entry:
-  %t6454 = alloca i64
-  %t6455 = alloca i64
-  %t6457 = alloca i64
-  %t6459 = alloca i64
-  %t6461 = alloca i64
-  %t6463 = alloca i64
-  %t6464 = alloca i64
-  %t6468 = alloca i64
-  %t6472 = alloca i64
-  %t6475 = alloca i64
-  %t6478 = alloca i64
-  store i64 %a124, ptr %t6454
-  store i64 %a125, ptr %t6455
-  %r6456 = call i64 @tr_shared()
-  store i64 %r6456, ptr %t6457
-  %r6458 = load i64, ptr %t6457
-  store i64 %r6458, ptr %t6459
-  %r6460 = load i64, ptr %t6459
-  store i64 %r6460, ptr %t6461
-  %r6462 = load i64, ptr %t6454
-  store i64 %r6462, ptr %t6463
-  store i64 8, ptr %t6464
-  %r6465 = load i64, ptr %t6463
-  %r6466 = load i64, ptr %t6464
-  %r6467 = call i64 @rt_wmul(i64 %r6465, i64 %r6466, i64 7)
-  store i64 %r6467, ptr %t6468
-  %r6469 = load i64, ptr %t6461
-  %r6470 = load i64, ptr %t6468
-  %r6471 = call i64 @rt_wadd(i64 %r6469, i64 %r6470, i64 7)
-  store i64 %r6471, ptr %t6472
-  %r6473 = load i64, ptr %t6472
-  %r6474 = load i64, ptr %t6455
-  store i64 %r6474, ptr %t6475
-  %r6476 = load i64, ptr %t6475
-  %r6477 = call i64 @rt_poke(i64 %r6473,i64 %r6476)
-  store i64 %r6477, ptr %t6478
+  %t6584 = alloca i64
+  %t6585 = alloca i64
+  %t6587 = alloca i64
+  %t6589 = alloca i64
+  %t6591 = alloca i64
+  %t6593 = alloca i64
+  %t6594 = alloca i64
+  %t6598 = alloca i64
+  %t6602 = alloca i64
+  %t6605 = alloca i64
+  %t6608 = alloca i64
+  store i64 %a124, ptr %t6584
+  store i64 %a125, ptr %t6585
+  %r6586 = call i64 @tr_shared()
+  store i64 %r6586, ptr %t6587
+  %r6588 = load i64, ptr %t6587
+  store i64 %r6588, ptr %t6589
+  %r6590 = load i64, ptr %t6589
+  store i64 %r6590, ptr %t6591
+  %r6592 = load i64, ptr %t6584
+  store i64 %r6592, ptr %t6593
+  store i64 8, ptr %t6594
+  %r6595 = load i64, ptr %t6593
+  %r6596 = load i64, ptr %t6594
+  %r6597 = call i64 @rt_wmul(i64 %r6595, i64 %r6596, i64 7)
+  store i64 %r6597, ptr %t6598
+  %r6599 = load i64, ptr %t6591
+  %r6600 = load i64, ptr %t6598
+  %r6601 = call i64 @rt_wadd(i64 %r6599, i64 %r6600, i64 7)
+  store i64 %r6601, ptr %t6602
+  %r6603 = load i64, ptr %t6602
+  %r6604 = load i64, ptr %t6585
+  store i64 %r6604, ptr %t6605
+  %r6606 = load i64, ptr %t6605
+  %r6607 = call i64 @rt_poke(i64 %r6603,i64 %r6606)
+  store i64 %r6607, ptr %t6608
   ret i64 0
 }
 define i64 @rt_lock() {
@@ -9650,1306 +9849,1449 @@ entry:
 }
 define i64 @rt_task_ready() {
 entry:
-  %t6479 = alloca i64
-  %t6482 = alloca i64
-  %t6483 = alloca i64
-  %t6488 = alloca i64
-  %t6495 = alloca i64
-  %t6497 = alloca i64
-  %t6500 = alloca i64
-  %t6491 = alloca i64
-  store i64 2, ptr %t6479
-  %r6480 = load i64, ptr %t6479
-  %r6481 = call i64 @rt_shared(i64 %r6480)
-  store i64 %r6481, ptr %t6482
-  store i64 0, ptr %t6483
-  %r6484 = load i64, ptr %t6482
-  %r6485 = load i64, ptr %t6483
-  %r6486 = icmp eq i64 %r6484, %r6485
-  %r6487 = zext i1 %r6486 to i64
-  store i64 %r6487, ptr %t6488
-  %r6489 = load i64, ptr %t6488
-  %r6490 = icmp ne i64 %r6489, 0
-  store i64 zeroinitializer, ptr %t6491
-  br i1 %r6490, label %L6492, label %L6494
-L6492:
+  %t6609 = alloca i64
+  %t6612 = alloca i64
+  %t6613 = alloca i64
+  %t6618 = alloca i64
+  %t6625 = alloca i64
+  %t6627 = alloca i64
+  %t6630 = alloca i64
+  %t6621 = alloca i64
+  store i64 2, ptr %t6609
+  %r6610 = load i64, ptr %t6609
+  %r6611 = call i64 @rt_shared(i64 %r6610)
+  store i64 %r6611, ptr %t6612
+  store i64 0, ptr %t6613
+  %r6614 = load i64, ptr %t6612
+  %r6615 = load i64, ptr %t6613
+  %r6616 = icmp eq i64 %r6614, %r6615
+  %r6617 = zext i1 %r6616 to i64
+  store i64 %r6617, ptr %t6618
+  %r6619 = load i64, ptr %t6618
+  %r6620 = icmp ne i64 %r6619, 0
+  store i64 zeroinitializer, ptr %t6621
+  br i1 %r6620, label %L6622, label %L6624
+L6622:
   call void @tr_sync_init()
-  store i64 2, ptr %t6495
-  %r6496 = load i64, ptr %t6495
-  store i64 1, ptr %t6497
-  %r6498 = load i64, ptr %t6497
-  %r6499 = call i64 @rt_set_shared(i64 %r6496,i64 %r6498)
-  store i64 %r6499, ptr %t6500
-  store i64 0, ptr %t6491
-  br label %L6494
-L6494:
-  %r6501 = load i64, ptr %t6491
-  ret i64 %r6501
+  store i64 2, ptr %t6625
+  %r6626 = load i64, ptr %t6625
+  store i64 1, ptr %t6627
+  %r6628 = load i64, ptr %t6627
+  %r6629 = call i64 @rt_set_shared(i64 %r6626,i64 %r6628)
+  store i64 %r6629, ptr %t6630
+  store i64 0, ptr %t6621
+  br label %L6624
+L6624:
+  %r6631 = load i64, ptr %t6621
+  ret i64 %r6631
 }
 define i64 @rt_task_spawn(i64 %a126,i64 %a127,i64 %a128) {
 entry:
-  %t6502 = alloca i64
-  %t6503 = alloca i64
-  %t6504 = alloca i64
-  %t6506 = alloca i64
-  %t6507 = alloca i64
-  %t6512 = alloca i64
-  %t6514 = alloca i64
-  %t6520 = alloca i64
-  %t6521 = alloca i64
-  %t6526 = alloca i64
-  %t6529 = alloca i64
-  %t6535 = alloca i64
-  %t6536 = alloca i64
-  %t6541 = alloca i64
-  %t6543 = alloca i64
-  %t6549 = alloca i64
-  %t6550 = alloca i64
-  %t6555 = alloca i64
-  %t6565 = alloca i64
-  %t6567 = alloca i64
-  %t6569 = alloca i64
-  %t6560 = alloca i64
-  %t6573 = alloca i64
-  %t6574 = alloca i64
-  %t6578 = alloca i64
-  %t6580 = alloca i64
-  %t6582 = alloca i64
-  %t6583 = alloca i64
-  %t6588 = alloca i64
-  %t6596 = alloca i64
-  %t6598 = alloca i64
-  %t6600 = alloca i64
-  %t6591 = alloca i64
-  %t6604 = alloca i64
-  %t6606 = alloca i64
-  %t6609 = alloca i64
-  %t6611 = alloca i64
-  %t6612 = alloca i64
-  %t6616 = alloca i64
-  %t6618 = alloca i64
-  %t6621 = alloca i64
-  %t6623 = alloca i64
-  %t6624 = alloca i64
-  %t6628 = alloca i64
-  %t6630 = alloca i64
+  %t6632 = alloca i64
   %t6633 = alloca i64
-  %t6635 = alloca i64
+  %t6634 = alloca i64
   %t6636 = alloca i64
-  %t6640 = alloca i64
+  %t6637 = alloca i64
   %t6642 = alloca i64
-  %t6645 = alloca i64
-  %t6647 = alloca i64
-  %t6648 = alloca i64
-  %t6652 = alloca i64
-  %t6655 = alloca i64
-  %t6658 = alloca i64
-  %t6660 = alloca i64
-  %t6661 = alloca i64
+  %t6644 = alloca i64
+  %t6650 = alloca i64
+  %t6651 = alloca i64
+  %t6656 = alloca i64
+  %t6659 = alloca i64
+  %t6665 = alloca i64
   %t6666 = alloca i64
-  %t6674 = alloca i64
-  %t6675 = alloca i64
+  %t6671 = alloca i64
+  %t6673 = alloca i64
   %t6679 = alloca i64
-  %t6683 = alloca i64
+  %t6680 = alloca i64
   %t6685 = alloca i64
-  %t6687 = alloca i64
-  %t6688 = alloca i64
-  %t6693 = alloca i64
-  %t6701 = alloca i64
+  %t6695 = alloca i64
+  %t6697 = alloca i64
+  %t6699 = alloca i64
+  %t6690 = alloca i64
   %t6703 = alloca i64
-  %t6705 = alloca i64
-  %t6696 = alloca i64
-  %t6709 = alloca i64
+  %t6704 = alloca i64
+  %t6708 = alloca i64
+  %t6710 = alloca i64
   %t6712 = alloca i64
-  %t6715 = alloca i64
-  %t6716 = alloca i64
-  %t6720 = alloca i64
+  %t6713 = alloca i64
+  %t6718 = alloca i64
   %t6726 = alloca i64
   %t6728 = alloca i64
-  %t6729 = alloca i64
-  %t6733 = alloca i64
+  %t6730 = alloca i64
+  %t6721 = alloca i64
+  %t6734 = alloca i64
   %t6736 = alloca i64
   %t6739 = alloca i64
-  %t6669 = alloca i64
   %t6741 = alloca i64
-  %t6744 = alloca i64
-  %t6749 = alloca i64
+  %t6742 = alloca i64
+  %t6746 = alloca i64
+  %t6748 = alloca i64
   %t6751 = alloca i64
   %t6753 = alloca i64
   %t6754 = alloca i64
-  %t6759 = alloca i64
-  %t6767 = alloca i64
-  %t6769 = alloca i64
-  %t6771 = alloca i64
-  %t6762 = alloca i64
+  %t6758 = alloca i64
+  %t6760 = alloca i64
+  %t6763 = alloca i64
+  %t6765 = alloca i64
+  %t6766 = alloca i64
+  %t6770 = alloca i64
+  %t6772 = alloca i64
   %t6775 = alloca i64
+  %t6777 = alloca i64
   %t6778 = alloca i64
-  %t6781 = alloca i64
-  %t6783 = alloca i64
-  store i64 %a126, ptr %t6502
-  store i64 %a127, ptr %t6503
-  store i64 %a128, ptr %t6504
-  %r6505 = load i64, ptr %t6504
-  store i64 %r6505, ptr %t6506
-  store i64 0, ptr %t6507
-  %r6508 = load i64, ptr %t6506
-  %r6509 = load i64, ptr %t6507
-  %r6510 = icmp slt i64 %r6508, %r6509
-  %r6511 = zext i1 %r6510 to i64
-  store i64 %r6511, ptr %t6512
-  %r6513 = load i64, ptr %t6512
-  store i64 %r6513, ptr %t6514
-  %r6515 = load i64, ptr %t6514
-  %r6516 = icmp ne i64 %r6515, 0
-  br i1 %r6516, label %L6518, label %L6517
-L6517:
-  %r6519 = load i64, ptr %t6504
-  store i64 %r6519, ptr %t6520
-  store i64 64, ptr %t6521
-  %r6522 = load i64, ptr %t6520
-  %r6523 = load i64, ptr %t6521
-  %r6524 = icmp sgt i64 %r6522, %r6523
-  %r6525 = zext i1 %r6524 to i64
-  store i64 %r6525, ptr %t6526
-  %r6527 = load i64, ptr %t6526
-  store i64 %r6527, ptr %t6514
-  br label %L6518
-L6518:
-  %r6528 = load i64, ptr %t6514
-  store i64 %r6528, ptr %t6529
-  %r6530 = load i64, ptr %t6529
-  %r6531 = icmp ne i64 %r6530, 0
-  br i1 %r6531, label %L6533, label %L6532
-L6532:
-  %r6534 = load i64, ptr %t6504
-  store i64 %r6534, ptr %t6535
-  store i64 0, ptr %t6536
-  %r6537 = load i64, ptr %t6535
-  %r6538 = load i64, ptr %t6536
-  %r6539 = icmp sgt i64 %r6537, %r6538
-  %r6540 = zext i1 %r6539 to i64
-  store i64 %r6540, ptr %t6541
-  %r6542 = load i64, ptr %t6541
-  store i64 %r6542, ptr %t6543
-  %r6544 = load i64, ptr %t6543
-  %r6545 = icmp ne i64 %r6544, 0
-  br i1 %r6545, label %L6546, label %L6547
-L6546:
-  %r6548 = load i64, ptr %t6503
-  store i64 %r6548, ptr %t6549
-  store i64 0, ptr %t6550
-  %r6551 = load i64, ptr %t6549
-  %r6552 = load i64, ptr %t6550
-  %r6553 = icmp eq i64 %r6551, %r6552
-  %r6554 = zext i1 %r6553 to i64
-  store i64 %r6554, ptr %t6555
-  %r6556 = load i64, ptr %t6555
-  store i64 %r6556, ptr %t6543
-  br label %L6547
-L6547:
-  %r6557 = load i64, ptr %t6543
-  store i64 %r6557, ptr %t6529
-  br label %L6533
-L6533:
-  %r6558 = load i64, ptr %t6529
-  %r6559 = icmp ne i64 %r6558, 0
-  store i64 zeroinitializer, ptr %t6560
-  br i1 %r6559, label %L6561, label %L6563
-L6561:
-  %r6564 = call i64 @rt_m_prefix()
-  store i64 %r6564, ptr %t6565
-  %r6566 = call i64 @rt_m_task_args()
-  store i64 %r6566, ptr %t6567
-  %r6568 = call i64 @rt_task_fail()
-  store i64 %r6568, ptr %t6569
-  %r6570 = load i64, ptr %t6569
-  ret i64 %r6570
-L6571:
-  store i64 0, ptr %t6560
-  br label %L6563
-L6563:
-  %r6572 = call i64 @rt_task_ready()
-  store i64 %r6572, ptr %t6573
-  store i64 40, ptr %t6574
-  %r6575 = load i64, ptr %t6574
-  %r6576 = load i64, ptr %t6574
-  %r6577 = call i64 @malloc(i64 %r6576)
-  store i64 %r6577, ptr %t6578
-  %r6579 = load i64, ptr %t6578
-  store i64 %r6579, ptr %t6580
-  %r6581 = load i64, ptr %t6580
-  store i64 %r6581, ptr %t6582
-  store i64 0, ptr %t6583
-  %r6584 = load i64, ptr %t6582
-  %r6585 = load i64, ptr %t6583
-  %r6586 = icmp eq i64 %r6584, %r6585
-  %r6587 = zext i1 %r6586 to i64
-  store i64 %r6587, ptr %t6588
-  %r6589 = load i64, ptr %t6588
-  %r6590 = icmp ne i64 %r6589, 0
-  store i64 zeroinitializer, ptr %t6591
-  br i1 %r6590, label %L6592, label %L6594
-L6592:
-  %r6595 = call i64 @rt_m_prefix()
-  store i64 %r6595, ptr %t6596
-  %r6597 = call i64 @rt_m_task_alloc()
-  store i64 %r6597, ptr %t6598
-  %r6599 = call i64 @rt_task_fail()
-  store i64 %r6599, ptr %t6600
-  %r6601 = load i64, ptr %t6600
-  ret i64 %r6601
-L6602:
-  store i64 0, ptr %t6591
-  br label %L6594
-L6594:
-  %r6603 = load i64, ptr %t6580
-  store i64 %r6603, ptr %t6604
-  %r6605 = load i64, ptr %t6604
-  store i64 0, ptr %t6606
-  %r6607 = load i64, ptr %t6606
-  %r6608 = call i64 @rt_poke(i64 %r6605,i64 %r6607)
-  store i64 %r6608, ptr %t6609
-  %r6610 = load i64, ptr %t6580
-  store i64 %r6610, ptr %t6611
-  store i64 8, ptr %t6612
-  %r6613 = load i64, ptr %t6611
-  %r6614 = load i64, ptr %t6612
-  %r6615 = call i64 @rt_wadd(i64 %r6613, i64 %r6614, i64 7)
-  store i64 %r6615, ptr %t6616
-  %r6617 = load i64, ptr %t6616
-  store i64 0, ptr %t6618
-  %r6619 = load i64, ptr %t6618
-  %r6620 = call i64 @rt_poke(i64 %r6617,i64 %r6619)
-  store i64 %r6620, ptr %t6621
-  %r6622 = load i64, ptr %t6580
-  store i64 %r6622, ptr %t6623
-  store i64 16, ptr %t6624
-  %r6625 = load i64, ptr %t6623
-  %r6626 = load i64, ptr %t6624
-  %r6627 = call i64 @rt_wadd(i64 %r6625, i64 %r6626, i64 7)
-  store i64 %r6627, ptr %t6628
-  %r6629 = load i64, ptr %t6628
-  store i64 0, ptr %t6630
-  %r6631 = load i64, ptr %t6630
-  %r6632 = call i64 @rt_poke(i64 %r6629,i64 %r6631)
-  store i64 %r6632, ptr %t6633
-  %r6634 = load i64, ptr %t6580
-  store i64 %r6634, ptr %t6635
-  store i64 24, ptr %t6636
-  %r6637 = load i64, ptr %t6635
+  %t6782 = alloca i64
+  %t6785 = alloca i64
+  %t6788 = alloca i64
+  %t6790 = alloca i64
+  %t6791 = alloca i64
+  %t6796 = alloca i64
+  %t6804 = alloca i64
+  %t6805 = alloca i64
+  %t6809 = alloca i64
+  %t6813 = alloca i64
+  %t6815 = alloca i64
+  %t6817 = alloca i64
+  %t6818 = alloca i64
+  %t6823 = alloca i64
+  %t6831 = alloca i64
+  %t6833 = alloca i64
+  %t6835 = alloca i64
+  %t6826 = alloca i64
+  %t6839 = alloca i64
+  %t6842 = alloca i64
+  %t6845 = alloca i64
+  %t6846 = alloca i64
+  %t6850 = alloca i64
+  %t6856 = alloca i64
+  %t6858 = alloca i64
+  %t6859 = alloca i64
+  %t6863 = alloca i64
+  %t6866 = alloca i64
+  %t6869 = alloca i64
+  %t6799 = alloca i64
+  %t6871 = alloca i64
+  %t6874 = alloca i64
+  %t6879 = alloca i64
+  %t6881 = alloca i64
+  %t6883 = alloca i64
+  %t6884 = alloca i64
+  %t6889 = alloca i64
+  %t6897 = alloca i64
+  %t6899 = alloca i64
+  %t6901 = alloca i64
+  %t6892 = alloca i64
+  %t6905 = alloca i64
+  %t6908 = alloca i64
+  %t6911 = alloca i64
+  %t6913 = alloca i64
+  store i64 %a126, ptr %t6632
+  store i64 %a127, ptr %t6633
+  store i64 %a128, ptr %t6634
+  %r6635 = load i64, ptr %t6634
+  store i64 %r6635, ptr %t6636
+  store i64 0, ptr %t6637
   %r6638 = load i64, ptr %t6636
-  %r6639 = call i64 @rt_wadd(i64 %r6637, i64 %r6638, i64 7)
-  store i64 %r6639, ptr %t6640
-  %r6641 = load i64, ptr %t6640
-  store i64 0, ptr %t6642
+  %r6639 = load i64, ptr %t6637
+  %r6640 = icmp slt i64 %r6638, %r6639
+  %r6641 = zext i1 %r6640 to i64
+  store i64 %r6641, ptr %t6642
   %r6643 = load i64, ptr %t6642
-  %r6644 = call i64 @rt_poke(i64 %r6641,i64 %r6643)
-  store i64 %r6644, ptr %t6645
-  %r6646 = load i64, ptr %t6580
-  store i64 %r6646, ptr %t6647
-  store i64 32, ptr %t6648
-  %r6649 = load i64, ptr %t6647
-  %r6650 = load i64, ptr %t6648
-  %r6651 = call i64 @rt_wadd(i64 %r6649, i64 %r6650, i64 7)
-  store i64 %r6651, ptr %t6652
-  %r6653 = load i64, ptr %t6652
-  %r6654 = load i64, ptr %t6504
-  store i64 %r6654, ptr %t6655
-  %r6656 = load i64, ptr %t6655
-  %r6657 = call i64 @rt_poke(i64 %r6653,i64 %r6656)
-  store i64 %r6657, ptr %t6658
-  %r6659 = load i64, ptr %t6504
-  store i64 %r6659, ptr %t6660
-  store i64 0, ptr %t6661
-  %r6662 = load i64, ptr %t6660
-  %r6663 = load i64, ptr %t6661
-  %r6664 = icmp sgt i64 %r6662, %r6663
-  %r6665 = zext i1 %r6664 to i64
-  store i64 %r6665, ptr %t6666
-  %r6667 = load i64, ptr %t6666
-  %r6668 = icmp ne i64 %r6667, 0
-  store i64 zeroinitializer, ptr %t6669
-  br i1 %r6668, label %L6670, label %L6672
-L6670:
-  %r6673 = load i64, ptr %t6504
-  store i64 %r6673, ptr %t6674
-  store i64 8, ptr %t6675
-  %r6676 = load i64, ptr %t6674
-  %r6677 = load i64, ptr %t6675
-  %r6678 = call i64 @rt_wmul(i64 %r6676, i64 %r6677, i64 7)
+  store i64 %r6643, ptr %t6644
+  %r6645 = load i64, ptr %t6644
+  %r6646 = icmp ne i64 %r6645, 0
+  br i1 %r6646, label %L6648, label %L6647
+L6647:
+  %r6649 = load i64, ptr %t6634
+  store i64 %r6649, ptr %t6650
+  store i64 64, ptr %t6651
+  %r6652 = load i64, ptr %t6650
+  %r6653 = load i64, ptr %t6651
+  %r6654 = icmp sgt i64 %r6652, %r6653
+  %r6655 = zext i1 %r6654 to i64
+  store i64 %r6655, ptr %t6656
+  %r6657 = load i64, ptr %t6656
+  store i64 %r6657, ptr %t6644
+  br label %L6648
+L6648:
+  %r6658 = load i64, ptr %t6644
+  store i64 %r6658, ptr %t6659
+  %r6660 = load i64, ptr %t6659
+  %r6661 = icmp ne i64 %r6660, 0
+  br i1 %r6661, label %L6663, label %L6662
+L6662:
+  %r6664 = load i64, ptr %t6634
+  store i64 %r6664, ptr %t6665
+  store i64 0, ptr %t6666
+  %r6667 = load i64, ptr %t6665
+  %r6668 = load i64, ptr %t6666
+  %r6669 = icmp sgt i64 %r6667, %r6668
+  %r6670 = zext i1 %r6669 to i64
+  store i64 %r6670, ptr %t6671
+  %r6672 = load i64, ptr %t6671
+  store i64 %r6672, ptr %t6673
+  %r6674 = load i64, ptr %t6673
+  %r6675 = icmp ne i64 %r6674, 0
+  br i1 %r6675, label %L6676, label %L6677
+L6676:
+  %r6678 = load i64, ptr %t6633
   store i64 %r6678, ptr %t6679
-  %r6680 = load i64, ptr %t6679
+  store i64 0, ptr %t6680
   %r6681 = load i64, ptr %t6679
-  %r6682 = call i64 @malloc(i64 %r6681)
-  store i64 %r6682, ptr %t6683
-  %r6684 = load i64, ptr %t6683
+  %r6682 = load i64, ptr %t6680
+  %r6683 = icmp eq i64 %r6681, %r6682
+  %r6684 = zext i1 %r6683 to i64
   store i64 %r6684, ptr %t6685
   %r6686 = load i64, ptr %t6685
-  store i64 %r6686, ptr %t6687
-  store i64 0, ptr %t6688
-  %r6689 = load i64, ptr %t6687
-  %r6690 = load i64, ptr %t6688
-  %r6691 = icmp eq i64 %r6689, %r6690
-  %r6692 = zext i1 %r6691 to i64
-  store i64 %r6692, ptr %t6693
-  %r6694 = load i64, ptr %t6693
-  %r6695 = icmp ne i64 %r6694, 0
-  store i64 zeroinitializer, ptr %t6696
-  br i1 %r6695, label %L6697, label %L6699
-L6697:
-  %r6700 = call i64 @rt_m_prefix()
-  store i64 %r6700, ptr %t6701
-  %r6702 = call i64 @rt_m_task_input()
+  store i64 %r6686, ptr %t6673
+  br label %L6677
+L6677:
+  %r6687 = load i64, ptr %t6673
+  store i64 %r6687, ptr %t6659
+  br label %L6663
+L6663:
+  %r6688 = load i64, ptr %t6659
+  %r6689 = icmp ne i64 %r6688, 0
+  store i64 zeroinitializer, ptr %t6690
+  br i1 %r6689, label %L6691, label %L6693
+L6691:
+  %r6694 = call i64 @rt_m_prefix()
+  store i64 %r6694, ptr %t6695
+  %r6696 = call i64 @rt_m_task_args()
+  store i64 %r6696, ptr %t6697
+  %r6698 = call i64 @rt_task_fail()
+  store i64 %r6698, ptr %t6699
+  %r6700 = load i64, ptr %t6699
+  ret i64 %r6700
+L6701:
+  store i64 0, ptr %t6690
+  br label %L6693
+L6693:
+  %r6702 = call i64 @rt_task_ready()
   store i64 %r6702, ptr %t6703
-  %r6704 = call i64 @rt_task_fail()
-  store i64 %r6704, ptr %t6705
-  %r6706 = load i64, ptr %t6705
-  ret i64 %r6706
-L6707:
-  store i64 0, ptr %t6696
-  br label %L6699
-L6699:
-  %r6708 = load i64, ptr %t6685
-  store i64 %r6708, ptr %t6709
-  %r6710 = load i64, ptr %t6709
-  %r6711 = load i64, ptr %t6503
+  store i64 40, ptr %t6704
+  %r6705 = load i64, ptr %t6704
+  %r6706 = load i64, ptr %t6704
+  %r6707 = call i64 @malloc(i64 %r6706)
+  store i64 %r6707, ptr %t6708
+  %r6709 = load i64, ptr %t6708
+  store i64 %r6709, ptr %t6710
+  %r6711 = load i64, ptr %t6710
   store i64 %r6711, ptr %t6712
-  %r6713 = load i64, ptr %t6712
-  %r6714 = load i64, ptr %t6504
-  store i64 %r6714, ptr %t6715
-  store i64 8, ptr %t6716
-  %r6717 = load i64, ptr %t6715
-  %r6718 = load i64, ptr %t6716
-  %r6719 = call i64 @rt_wmul(i64 %r6717, i64 %r6718, i64 7)
-  store i64 %r6719, ptr %t6720
-  %r6721 = load i64, ptr %t6720
-  %r6722 = load i64, ptr %t6709
-  %r6723 = load i64, ptr %t6712
-  %r6724 = load i64, ptr %t6720
-  %r6725 = call i64 @memcpy(i64 %r6722, i64 %r6723, i64 %r6724)
+  store i64 0, ptr %t6713
+  %r6714 = load i64, ptr %t6712
+  %r6715 = load i64, ptr %t6713
+  %r6716 = icmp eq i64 %r6714, %r6715
+  %r6717 = zext i1 %r6716 to i64
+  store i64 %r6717, ptr %t6718
+  %r6719 = load i64, ptr %t6718
+  %r6720 = icmp ne i64 %r6719, 0
+  store i64 zeroinitializer, ptr %t6721
+  br i1 %r6720, label %L6722, label %L6724
+L6722:
+  %r6725 = call i64 @rt_m_prefix()
   store i64 %r6725, ptr %t6726
-  %r6727 = load i64, ptr %t6580
+  %r6727 = call i64 @rt_m_task_alloc()
   store i64 %r6727, ptr %t6728
-  store i64 8, ptr %t6729
-  %r6730 = load i64, ptr %t6728
-  %r6731 = load i64, ptr %t6729
-  %r6732 = call i64 @rt_wadd(i64 %r6730, i64 %r6731, i64 7)
-  store i64 %r6732, ptr %t6733
-  %r6734 = load i64, ptr %t6733
-  %r6735 = load i64, ptr %t6685
-  store i64 %r6735, ptr %t6736
+  %r6729 = call i64 @rt_task_fail()
+  store i64 %r6729, ptr %t6730
+  %r6731 = load i64, ptr %t6730
+  ret i64 %r6731
+L6732:
+  store i64 0, ptr %t6721
+  br label %L6724
+L6724:
+  %r6733 = load i64, ptr %t6710
+  store i64 %r6733, ptr %t6734
+  %r6735 = load i64, ptr %t6734
+  store i64 0, ptr %t6736
   %r6737 = load i64, ptr %t6736
-  %r6738 = call i64 @rt_poke(i64 %r6734,i64 %r6737)
+  %r6738 = call i64 @rt_poke(i64 %r6735,i64 %r6737)
   store i64 %r6738, ptr %t6739
-  store i64 0, ptr %t6669
-  br label %L6672
-L6672:
-  %r6740 = load i64, ptr %t6502
+  %r6740 = load i64, ptr %t6710
   store i64 %r6740, ptr %t6741
-  %r6742 = load i64, ptr %t6741
-  %r6743 = load i64, ptr %t6580
-  store i64 %r6743, ptr %t6744
-  %r6745 = load i64, ptr %t6744
-  %r6746 = load i64, ptr %t6741
-  %r6747 = load i64, ptr %t6744
-  %r6748 = call i64 @tr_thread_start(i64 %r6746, i64 %r6747)
-  store i64 %r6748, ptr %t6749
-  %r6750 = load i64, ptr %t6749
+  store i64 8, ptr %t6742
+  %r6743 = load i64, ptr %t6741
+  %r6744 = load i64, ptr %t6742
+  %r6745 = call i64 @rt_wadd(i64 %r6743, i64 %r6744, i64 7)
+  store i64 %r6745, ptr %t6746
+  %r6747 = load i64, ptr %t6746
+  store i64 0, ptr %t6748
+  %r6749 = load i64, ptr %t6748
+  %r6750 = call i64 @rt_poke(i64 %r6747,i64 %r6749)
   store i64 %r6750, ptr %t6751
-  %r6752 = load i64, ptr %t6751
+  %r6752 = load i64, ptr %t6710
   store i64 %r6752, ptr %t6753
-  store i64 0, ptr %t6754
+  store i64 16, ptr %t6754
   %r6755 = load i64, ptr %t6753
   %r6756 = load i64, ptr %t6754
-  %r6757 = icmp eq i64 %r6755, %r6756
-  %r6758 = zext i1 %r6757 to i64
-  store i64 %r6758, ptr %t6759
-  %r6760 = load i64, ptr %t6759
-  %r6761 = icmp ne i64 %r6760, 0
-  store i64 zeroinitializer, ptr %t6762
-  br i1 %r6761, label %L6763, label %L6765
-L6763:
-  %r6766 = call i64 @rt_m_prefix()
-  store i64 %r6766, ptr %t6767
-  %r6768 = call i64 @rt_m_task_start()
-  store i64 %r6768, ptr %t6769
-  %r6770 = call i64 @rt_task_fail()
-  store i64 %r6770, ptr %t6771
-  %r6772 = load i64, ptr %t6771
-  ret i64 %r6772
-L6773:
-  store i64 0, ptr %t6762
-  br label %L6765
-L6765:
-  %r6774 = load i64, ptr %t6580
+  %r6757 = call i64 @rt_wadd(i64 %r6755, i64 %r6756, i64 7)
+  store i64 %r6757, ptr %t6758
+  %r6759 = load i64, ptr %t6758
+  store i64 0, ptr %t6760
+  %r6761 = load i64, ptr %t6760
+  %r6762 = call i64 @rt_poke(i64 %r6759,i64 %r6761)
+  store i64 %r6762, ptr %t6763
+  %r6764 = load i64, ptr %t6710
+  store i64 %r6764, ptr %t6765
+  store i64 24, ptr %t6766
+  %r6767 = load i64, ptr %t6765
+  %r6768 = load i64, ptr %t6766
+  %r6769 = call i64 @rt_wadd(i64 %r6767, i64 %r6768, i64 7)
+  store i64 %r6769, ptr %t6770
+  %r6771 = load i64, ptr %t6770
+  store i64 0, ptr %t6772
+  %r6773 = load i64, ptr %t6772
+  %r6774 = call i64 @rt_poke(i64 %r6771,i64 %r6773)
   store i64 %r6774, ptr %t6775
-  %r6776 = load i64, ptr %t6775
-  %r6777 = load i64, ptr %t6751
-  store i64 %r6777, ptr %t6778
-  %r6779 = load i64, ptr %t6778
-  %r6780 = call i64 @rt_poke(i64 %r6776,i64 %r6779)
-  store i64 %r6780, ptr %t6781
-  %r6782 = load i64, ptr %t6580
-  store i64 %r6782, ptr %t6783
-  %r6784 = load i64, ptr %t6783
-  ret i64 %r6784
+  %r6776 = load i64, ptr %t6710
+  store i64 %r6776, ptr %t6777
+  store i64 32, ptr %t6778
+  %r6779 = load i64, ptr %t6777
+  %r6780 = load i64, ptr %t6778
+  %r6781 = call i64 @rt_wadd(i64 %r6779, i64 %r6780, i64 7)
+  store i64 %r6781, ptr %t6782
+  %r6783 = load i64, ptr %t6782
+  %r6784 = load i64, ptr %t6634
+  store i64 %r6784, ptr %t6785
+  %r6786 = load i64, ptr %t6785
+  %r6787 = call i64 @rt_poke(i64 %r6783,i64 %r6786)
+  store i64 %r6787, ptr %t6788
+  %r6789 = load i64, ptr %t6634
+  store i64 %r6789, ptr %t6790
+  store i64 0, ptr %t6791
+  %r6792 = load i64, ptr %t6790
+  %r6793 = load i64, ptr %t6791
+  %r6794 = icmp sgt i64 %r6792, %r6793
+  %r6795 = zext i1 %r6794 to i64
+  store i64 %r6795, ptr %t6796
+  %r6797 = load i64, ptr %t6796
+  %r6798 = icmp ne i64 %r6797, 0
+  store i64 zeroinitializer, ptr %t6799
+  br i1 %r6798, label %L6800, label %L6802
+L6800:
+  %r6803 = load i64, ptr %t6634
+  store i64 %r6803, ptr %t6804
+  store i64 8, ptr %t6805
+  %r6806 = load i64, ptr %t6804
+  %r6807 = load i64, ptr %t6805
+  %r6808 = call i64 @rt_wmul(i64 %r6806, i64 %r6807, i64 7)
+  store i64 %r6808, ptr %t6809
+  %r6810 = load i64, ptr %t6809
+  %r6811 = load i64, ptr %t6809
+  %r6812 = call i64 @malloc(i64 %r6811)
+  store i64 %r6812, ptr %t6813
+  %r6814 = load i64, ptr %t6813
+  store i64 %r6814, ptr %t6815
+  %r6816 = load i64, ptr %t6815
+  store i64 %r6816, ptr %t6817
+  store i64 0, ptr %t6818
+  %r6819 = load i64, ptr %t6817
+  %r6820 = load i64, ptr %t6818
+  %r6821 = icmp eq i64 %r6819, %r6820
+  %r6822 = zext i1 %r6821 to i64
+  store i64 %r6822, ptr %t6823
+  %r6824 = load i64, ptr %t6823
+  %r6825 = icmp ne i64 %r6824, 0
+  store i64 zeroinitializer, ptr %t6826
+  br i1 %r6825, label %L6827, label %L6829
+L6827:
+  %r6830 = call i64 @rt_m_prefix()
+  store i64 %r6830, ptr %t6831
+  %r6832 = call i64 @rt_m_task_input()
+  store i64 %r6832, ptr %t6833
+  %r6834 = call i64 @rt_task_fail()
+  store i64 %r6834, ptr %t6835
+  %r6836 = load i64, ptr %t6835
+  ret i64 %r6836
+L6837:
+  store i64 0, ptr %t6826
+  br label %L6829
+L6829:
+  %r6838 = load i64, ptr %t6815
+  store i64 %r6838, ptr %t6839
+  %r6840 = load i64, ptr %t6839
+  %r6841 = load i64, ptr %t6633
+  store i64 %r6841, ptr %t6842
+  %r6843 = load i64, ptr %t6842
+  %r6844 = load i64, ptr %t6634
+  store i64 %r6844, ptr %t6845
+  store i64 8, ptr %t6846
+  %r6847 = load i64, ptr %t6845
+  %r6848 = load i64, ptr %t6846
+  %r6849 = call i64 @rt_wmul(i64 %r6847, i64 %r6848, i64 7)
+  store i64 %r6849, ptr %t6850
+  %r6851 = load i64, ptr %t6850
+  %r6852 = load i64, ptr %t6839
+  %r6853 = load i64, ptr %t6842
+  %r6854 = load i64, ptr %t6850
+  %r6855 = call i64 @memcpy(i64 %r6852, i64 %r6853, i64 %r6854)
+  store i64 %r6855, ptr %t6856
+  %r6857 = load i64, ptr %t6710
+  store i64 %r6857, ptr %t6858
+  store i64 8, ptr %t6859
+  %r6860 = load i64, ptr %t6858
+  %r6861 = load i64, ptr %t6859
+  %r6862 = call i64 @rt_wadd(i64 %r6860, i64 %r6861, i64 7)
+  store i64 %r6862, ptr %t6863
+  %r6864 = load i64, ptr %t6863
+  %r6865 = load i64, ptr %t6815
+  store i64 %r6865, ptr %t6866
+  %r6867 = load i64, ptr %t6866
+  %r6868 = call i64 @rt_poke(i64 %r6864,i64 %r6867)
+  store i64 %r6868, ptr %t6869
+  store i64 0, ptr %t6799
+  br label %L6802
+L6802:
+  %r6870 = load i64, ptr %t6632
+  store i64 %r6870, ptr %t6871
+  %r6872 = load i64, ptr %t6871
+  %r6873 = load i64, ptr %t6710
+  store i64 %r6873, ptr %t6874
+  %r6875 = load i64, ptr %t6874
+  %r6876 = load i64, ptr %t6871
+  %r6877 = load i64, ptr %t6874
+  %r6878 = call i64 @tr_thread_start(i64 %r6876, i64 %r6877)
+  store i64 %r6878, ptr %t6879
+  %r6880 = load i64, ptr %t6879
+  store i64 %r6880, ptr %t6881
+  %r6882 = load i64, ptr %t6881
+  store i64 %r6882, ptr %t6883
+  store i64 0, ptr %t6884
+  %r6885 = load i64, ptr %t6883
+  %r6886 = load i64, ptr %t6884
+  %r6887 = icmp eq i64 %r6885, %r6886
+  %r6888 = zext i1 %r6887 to i64
+  store i64 %r6888, ptr %t6889
+  %r6890 = load i64, ptr %t6889
+  %r6891 = icmp ne i64 %r6890, 0
+  store i64 zeroinitializer, ptr %t6892
+  br i1 %r6891, label %L6893, label %L6895
+L6893:
+  %r6896 = call i64 @rt_m_prefix()
+  store i64 %r6896, ptr %t6897
+  %r6898 = call i64 @rt_m_task_start()
+  store i64 %r6898, ptr %t6899
+  %r6900 = call i64 @rt_task_fail()
+  store i64 %r6900, ptr %t6901
+  %r6902 = load i64, ptr %t6901
+  ret i64 %r6902
+L6903:
+  store i64 0, ptr %t6892
+  br label %L6895
+L6895:
+  %r6904 = load i64, ptr %t6710
+  store i64 %r6904, ptr %t6905
+  %r6906 = load i64, ptr %t6905
+  %r6907 = load i64, ptr %t6881
+  store i64 %r6907, ptr %t6908
+  %r6909 = load i64, ptr %t6908
+  %r6910 = call i64 @rt_poke(i64 %r6906,i64 %r6909)
+  store i64 %r6910, ptr %t6911
+  %r6912 = load i64, ptr %t6710
+  store i64 %r6912, ptr %t6913
+  %r6914 = load i64, ptr %t6913
+  ret i64 %r6914
 }
 define i64 @rt_task_join(i64 %a129) {
 entry:
-  %t6785 = alloca i64
-  %t6787 = alloca i64
-  %t6790 = alloca i64
-  %t6794 = alloca i64
-  %t6796 = alloca i64
-  %t6798 = alloca i64
-  %t6799 = alloca i64
-  %t6804 = alloca i64
-  %t6812 = alloca i64
-  %t6814 = alloca i64
-  %t6816 = alloca i64
-  %t6807 = alloca i64
-  %t6820 = alloca i64
-  %t6821 = alloca i64
-  %t6825 = alloca i64
-  %t6828 = alloca i64
-  %t6830 = alloca i64
-  %t6832 = alloca i64
-  %t6833 = alloca i64
-  %t6837 = alloca i64
-  %t6840 = alloca i64
-  %t6841 = alloca i64
-  %t6846 = alloca i64
-  %t6854 = alloca i64
-  %t6855 = alloca i64
-  %t6859 = alloca i64
-  %t6862 = alloca i64
-  %t6849 = alloca i64
-  %t6866 = alloca i64
-  %t6870 = alloca i64
-  store i64 %a129, ptr %t6785
-  %r6786 = load i64, ptr %t6785
-  store i64 %r6786, ptr %t6787
-  %r6788 = load i64, ptr %t6787
-  %r6789 = call i64 @rt_peek(i64 %r6788)
-  store i64 %r6789, ptr %t6790
-  %r6791 = load i64, ptr %t6790
-  %r6792 = load i64, ptr %t6790
-  %r6793 = call i64 @tr_thread_join(i64 %r6792)
-  store i64 %r6793, ptr %t6794
-  %r6795 = load i64, ptr %t6794
-  store i64 %r6795, ptr %t6796
-  %r6797 = load i64, ptr %t6796
-  store i64 %r6797, ptr %t6798
-  store i64 0, ptr %t6799
-  %r6800 = load i64, ptr %t6798
-  %r6801 = load i64, ptr %t6799
-  %r6802 = icmp eq i64 %r6800, %r6801
-  %r6803 = zext i1 %r6802 to i64
-  store i64 %r6803, ptr %t6804
-  %r6805 = load i64, ptr %t6804
-  %r6806 = icmp ne i64 %r6805, 0
-  store i64 zeroinitializer, ptr %t6807
-  br i1 %r6806, label %L6808, label %L6810
-L6808:
-  %r6811 = call i64 @rt_m_prefix()
-  store i64 %r6811, ptr %t6812
-  %r6813 = call i64 @rt_m_task_join()
-  store i64 %r6813, ptr %t6814
-  %r6815 = call i64 @rt_task_fail()
-  store i64 %r6815, ptr %t6816
-  %r6817 = load i64, ptr %t6816
-  ret i64 %r6817
-L6818:
-  store i64 0, ptr %t6807
-  br label %L6810
-L6810:
-  %r6819 = load i64, ptr %t6785
-  store i64 %r6819, ptr %t6820
-  store i64 16, ptr %t6821
-  %r6822 = load i64, ptr %t6820
-  %r6823 = load i64, ptr %t6821
-  %r6824 = call i64 @rt_wadd(i64 %r6822, i64 %r6823, i64 7)
-  store i64 %r6824, ptr %t6825
-  %r6826 = load i64, ptr %t6825
-  %r6827 = call i64 @rt_peek(i64 %r6826)
-  store i64 %r6827, ptr %t6828
-  %r6829 = load i64, ptr %t6828
-  store i64 %r6829, ptr %t6830
-  %r6831 = load i64, ptr %t6785
-  store i64 %r6831, ptr %t6832
-  store i64 8, ptr %t6833
-  %r6834 = load i64, ptr %t6832
-  %r6835 = load i64, ptr %t6833
-  %r6836 = call i64 @rt_wadd(i64 %r6834, i64 %r6835, i64 7)
-  store i64 %r6836, ptr %t6837
-  %r6838 = load i64, ptr %t6837
-  %r6839 = call i64 @rt_peek(i64 %r6838)
-  store i64 %r6839, ptr %t6840
-  store i64 0, ptr %t6841
-  %r6842 = load i64, ptr %t6840
-  %r6843 = load i64, ptr %t6841
-  %r6844 = icmp ne i64 %r6842, %r6843
-  %r6845 = zext i1 %r6844 to i64
-  store i64 %r6845, ptr %t6846
-  %r6847 = load i64, ptr %t6846
-  %r6848 = icmp ne i64 %r6847, 0
-  store i64 zeroinitializer, ptr %t6849
-  br i1 %r6848, label %L6850, label %L6852
-L6850:
-  %r6853 = load i64, ptr %t6785
-  store i64 %r6853, ptr %t6854
-  store i64 8, ptr %t6855
-  %r6856 = load i64, ptr %t6854
-  %r6857 = load i64, ptr %t6855
-  %r6858 = call i64 @rt_wadd(i64 %r6856, i64 %r6857, i64 7)
-  store i64 %r6858, ptr %t6859
-  %r6860 = load i64, ptr %t6859
-  %r6861 = call i64 @rt_peek(i64 %r6860)
-  store i64 %r6861, ptr %t6862
-  %r6863 = load i64, ptr %t6862
-  %r6864 = load i64, ptr %t6862
-  call void @free(i64 %r6864)
-  store i64 0, ptr %t6849
-  br label %L6852
-L6852:
-  %r6865 = load i64, ptr %t6785
-  store i64 %r6865, ptr %t6866
-  %r6867 = load i64, ptr %t6866
-  %r6868 = load i64, ptr %t6866
-  call void @free(i64 %r6868)
-  %r6869 = load i64, ptr %t6830
-  store i64 %r6869, ptr %t6870
-  %r6871 = load i64, ptr %t6870
-  ret i64 %r6871
+  %t6915 = alloca i64
+  %t6917 = alloca i64
+  %t6920 = alloca i64
+  %t6924 = alloca i64
+  %t6926 = alloca i64
+  %t6928 = alloca i64
+  %t6929 = alloca i64
+  %t6934 = alloca i64
+  %t6942 = alloca i64
+  %t6944 = alloca i64
+  %t6946 = alloca i64
+  %t6937 = alloca i64
+  %t6950 = alloca i64
+  %t6951 = alloca i64
+  %t6955 = alloca i64
+  %t6958 = alloca i64
+  %t6960 = alloca i64
+  %t6962 = alloca i64
+  %t6963 = alloca i64
+  %t6967 = alloca i64
+  %t6970 = alloca i64
+  %t6971 = alloca i64
+  %t6976 = alloca i64
+  %t6984 = alloca i64
+  %t6985 = alloca i64
+  %t6989 = alloca i64
+  %t6992 = alloca i64
+  %t6979 = alloca i64
+  %t6996 = alloca i64
+  %t7000 = alloca i64
+  store i64 %a129, ptr %t6915
+  %r6916 = load i64, ptr %t6915
+  store i64 %r6916, ptr %t6917
+  %r6918 = load i64, ptr %t6917
+  %r6919 = call i64 @rt_peek(i64 %r6918)
+  store i64 %r6919, ptr %t6920
+  %r6921 = load i64, ptr %t6920
+  %r6922 = load i64, ptr %t6920
+  %r6923 = call i64 @tr_thread_join(i64 %r6922)
+  store i64 %r6923, ptr %t6924
+  %r6925 = load i64, ptr %t6924
+  store i64 %r6925, ptr %t6926
+  %r6927 = load i64, ptr %t6926
+  store i64 %r6927, ptr %t6928
+  store i64 0, ptr %t6929
+  %r6930 = load i64, ptr %t6928
+  %r6931 = load i64, ptr %t6929
+  %r6932 = icmp eq i64 %r6930, %r6931
+  %r6933 = zext i1 %r6932 to i64
+  store i64 %r6933, ptr %t6934
+  %r6935 = load i64, ptr %t6934
+  %r6936 = icmp ne i64 %r6935, 0
+  store i64 zeroinitializer, ptr %t6937
+  br i1 %r6936, label %L6938, label %L6940
+L6938:
+  %r6941 = call i64 @rt_m_prefix()
+  store i64 %r6941, ptr %t6942
+  %r6943 = call i64 @rt_m_task_join()
+  store i64 %r6943, ptr %t6944
+  %r6945 = call i64 @rt_task_fail()
+  store i64 %r6945, ptr %t6946
+  %r6947 = load i64, ptr %t6946
+  ret i64 %r6947
+L6948:
+  store i64 0, ptr %t6937
+  br label %L6940
+L6940:
+  %r6949 = load i64, ptr %t6915
+  store i64 %r6949, ptr %t6950
+  store i64 16, ptr %t6951
+  %r6952 = load i64, ptr %t6950
+  %r6953 = load i64, ptr %t6951
+  %r6954 = call i64 @rt_wadd(i64 %r6952, i64 %r6953, i64 7)
+  store i64 %r6954, ptr %t6955
+  %r6956 = load i64, ptr %t6955
+  %r6957 = call i64 @rt_peek(i64 %r6956)
+  store i64 %r6957, ptr %t6958
+  %r6959 = load i64, ptr %t6958
+  store i64 %r6959, ptr %t6960
+  %r6961 = load i64, ptr %t6915
+  store i64 %r6961, ptr %t6962
+  store i64 8, ptr %t6963
+  %r6964 = load i64, ptr %t6962
+  %r6965 = load i64, ptr %t6963
+  %r6966 = call i64 @rt_wadd(i64 %r6964, i64 %r6965, i64 7)
+  store i64 %r6966, ptr %t6967
+  %r6968 = load i64, ptr %t6967
+  %r6969 = call i64 @rt_peek(i64 %r6968)
+  store i64 %r6969, ptr %t6970
+  store i64 0, ptr %t6971
+  %r6972 = load i64, ptr %t6970
+  %r6973 = load i64, ptr %t6971
+  %r6974 = icmp ne i64 %r6972, %r6973
+  %r6975 = zext i1 %r6974 to i64
+  store i64 %r6975, ptr %t6976
+  %r6977 = load i64, ptr %t6976
+  %r6978 = icmp ne i64 %r6977, 0
+  store i64 zeroinitializer, ptr %t6979
+  br i1 %r6978, label %L6980, label %L6982
+L6980:
+  %r6983 = load i64, ptr %t6915
+  store i64 %r6983, ptr %t6984
+  store i64 8, ptr %t6985
+  %r6986 = load i64, ptr %t6984
+  %r6987 = load i64, ptr %t6985
+  %r6988 = call i64 @rt_wadd(i64 %r6986, i64 %r6987, i64 7)
+  store i64 %r6988, ptr %t6989
+  %r6990 = load i64, ptr %t6989
+  %r6991 = call i64 @rt_peek(i64 %r6990)
+  store i64 %r6991, ptr %t6992
+  %r6993 = load i64, ptr %t6992
+  %r6994 = load i64, ptr %t6992
+  call void @free(i64 %r6994)
+  store i64 0, ptr %t6979
+  br label %L6982
+L6982:
+  %r6995 = load i64, ptr %t6915
+  store i64 %r6995, ptr %t6996
+  %r6997 = load i64, ptr %t6996
+  %r6998 = load i64, ptr %t6996
+  call void @free(i64 %r6998)
+  %r6999 = load i64, ptr %t6960
+  store i64 %r6999, ptr %t7000
+  %r7001 = load i64, ptr %t7000
+  ret i64 %r7001
 }
 define i64 @rt_task_cancel(i64 %a130) {
 entry:
-  %t6872 = alloca i64
-  %t6874 = alloca i64
-  %t6876 = alloca i64
-  %t6877 = alloca i64
-  %t6881 = alloca i64
-  %t6883 = alloca i64
-  %t6886 = alloca i64
-  %t6888 = alloca i64
-  %t6890 = alloca i64
-  %t6893 = alloca i64
-  %t6894 = alloca i64
-  store i64 %a130, ptr %t6872
-  %r6873 = call i64 @rt_lock()
-  store i64 %r6873, ptr %t6874
-  %r6875 = load i64, ptr %t6872
-  store i64 %r6875, ptr %t6876
-  store i64 24, ptr %t6877
-  %r6878 = load i64, ptr %t6876
-  %r6879 = load i64, ptr %t6877
-  %r6880 = call i64 @rt_wadd(i64 %r6878, i64 %r6879, i64 7)
-  store i64 %r6880, ptr %t6881
-  %r6882 = load i64, ptr %t6881
-  store i64 1, ptr %t6883
-  %r6884 = load i64, ptr %t6883
-  %r6885 = call i64 @rt_poke(i64 %r6882,i64 %r6884)
-  store i64 %r6885, ptr %t6886
-  %r6887 = call i64 @rt_unlock()
-  store i64 %r6887, ptr %t6888
-  %r6889 = load i64, ptr %t6872
-  store i64 %r6889, ptr %t6890
-  %r6891 = load i64, ptr %t6890
-  %r6892 = call i64 @rt_task_join(i64 %r6891)
-  store i64 %r6892, ptr %t6893
-  store i64 0, ptr %t6894
-  %r6895 = load i64, ptr %t6894
-  ret i64 %r6895
+  %t7002 = alloca i64
+  %t7004 = alloca i64
+  %t7006 = alloca i64
+  %t7007 = alloca i64
+  %t7011 = alloca i64
+  %t7013 = alloca i64
+  %t7016 = alloca i64
+  %t7018 = alloca i64
+  %t7020 = alloca i64
+  %t7023 = alloca i64
+  %t7024 = alloca i64
+  store i64 %a130, ptr %t7002
+  %r7003 = call i64 @rt_lock()
+  store i64 %r7003, ptr %t7004
+  %r7005 = load i64, ptr %t7002
+  store i64 %r7005, ptr %t7006
+  store i64 24, ptr %t7007
+  %r7008 = load i64, ptr %t7006
+  %r7009 = load i64, ptr %t7007
+  %r7010 = call i64 @rt_wadd(i64 %r7008, i64 %r7009, i64 7)
+  store i64 %r7010, ptr %t7011
+  %r7012 = load i64, ptr %t7011
+  store i64 1, ptr %t7013
+  %r7014 = load i64, ptr %t7013
+  %r7015 = call i64 @rt_poke(i64 %r7012,i64 %r7014)
+  store i64 %r7015, ptr %t7016
+  %r7017 = call i64 @rt_unlock()
+  store i64 %r7017, ptr %t7018
+  %r7019 = load i64, ptr %t7002
+  store i64 %r7019, ptr %t7020
+  %r7021 = load i64, ptr %t7020
+  %r7022 = call i64 @rt_task_join(i64 %r7021)
+  store i64 %r7022, ptr %t7023
+  store i64 0, ptr %t7024
+  %r7025 = load i64, ptr %t7024
+  ret i64 %r7025
 }
 define i64 @rt_task_cancelled() {
 entry:
-  %t6896 = alloca i64
-  %t6899 = alloca i64
-  %t6901 = alloca i64
-  %t6903 = alloca i64
-  %t6904 = alloca i64
-  %t6909 = alloca i64
-  %t6916 = alloca i64
-  %t6912 = alloca i64
-  %t6920 = alloca i64
-  %t6922 = alloca i64
-  %t6923 = alloca i64
-  %t6927 = alloca i64
-  %t6930 = alloca i64
-  %t6932 = alloca i64
-  %t6934 = alloca i64
-  %t6936 = alloca i64
-  %t6937 = alloca i64
-  %t6942 = alloca i64
-  %t6949 = alloca i64
-  %t6945 = alloca i64
-  %t6952 = alloca i64
-  store i64 14, ptr %t6896
-  %r6897 = load i64, ptr %t6896
-  %r6898 = call i64 @rt_st(i64 %r6897)
-  store i64 %r6898, ptr %t6899
-  %r6900 = load i64, ptr %t6899
-  store i64 %r6900, ptr %t6901
-  %r6902 = load i64, ptr %t6901
-  store i64 %r6902, ptr %t6903
-  store i64 0, ptr %t6904
-  %r6905 = load i64, ptr %t6903
-  %r6906 = load i64, ptr %t6904
-  %r6907 = icmp eq i64 %r6905, %r6906
-  %r6908 = zext i1 %r6907 to i64
-  store i64 %r6908, ptr %t6909
-  %r6910 = load i64, ptr %t6909
-  %r6911 = icmp ne i64 %r6910, 0
-  store i64 zeroinitializer, ptr %t6912
-  br i1 %r6911, label %L6913, label %L6915
-L6913:
-  store i64 0, ptr %t6916
-  %r6917 = load i64, ptr %t6916
-  ret i64 %r6917
-L6918:
-  store i64 0, ptr %t6912
-  br label %L6915
-L6915:
-  %r6919 = call i64 @rt_lock()
-  store i64 %r6919, ptr %t6920
-  %r6921 = load i64, ptr %t6901
-  store i64 %r6921, ptr %t6922
-  store i64 24, ptr %t6923
-  %r6924 = load i64, ptr %t6922
-  %r6925 = load i64, ptr %t6923
-  %r6926 = call i64 @rt_wadd(i64 %r6924, i64 %r6925, i64 7)
-  store i64 %r6926, ptr %t6927
-  %r6928 = load i64, ptr %t6927
-  %r6929 = call i64 @rt_peek(i64 %r6928)
-  store i64 %r6929, ptr %t6930
-  %r6931 = load i64, ptr %t6930
-  store i64 %r6931, ptr %t6932
-  %r6933 = call i64 @rt_unlock()
-  store i64 %r6933, ptr %t6934
-  %r6935 = load i64, ptr %t6932
-  store i64 %r6935, ptr %t6936
-  store i64 0, ptr %t6937
-  %r6938 = load i64, ptr %t6936
-  %r6939 = load i64, ptr %t6937
-  %r6940 = icmp ne i64 %r6938, %r6939
-  %r6941 = zext i1 %r6940 to i64
-  store i64 %r6941, ptr %t6942
-  %r6943 = load i64, ptr %t6942
-  %r6944 = icmp ne i64 %r6943, 0
-  store i64 zeroinitializer, ptr %t6945
-  br i1 %r6944, label %L6946, label %L6948
-L6946:
-  store i64 1, ptr %t6949
-  %r6950 = load i64, ptr %t6949
-  ret i64 %r6950
-L6951:
-  store i64 0, ptr %t6945
-  br label %L6948
-L6948:
-  store i64 0, ptr %t6952
-  %r6953 = load i64, ptr %t6952
-  ret i64 %r6953
-}
-define i64 @rt_task_enter(i64 %a131) {
-entry:
-  %t6954 = alloca i64
-  %t6955 = alloca i64
-  %t6958 = alloca i64
-  %t6961 = alloca i64
-  %t6962 = alloca i64
-  store i64 %a131, ptr %t6954
-  store i64 14, ptr %t6955
-  %r6956 = load i64, ptr %t6955
-  %r6957 = load i64, ptr %t6954
-  store i64 %r6957, ptr %t6958
-  %r6959 = load i64, ptr %t6958
-  %r6960 = call i64 @rt_set_st(i64 %r6956,i64 %r6959)
-  store i64 %r6960, ptr %t6961
-  store i64 0, ptr %t6962
-  %r6963 = load i64, ptr %t6962
-  ret i64 %r6963
-}
-define i64 @rt_task_cells(i64 %a132) {
-entry:
-  %t6964 = alloca i64
-  %t6966 = alloca i64
-  %t6967 = alloca i64
-  %t6971 = alloca i64
-  %t6974 = alloca i64
-  store i64 %a132, ptr %t6964
-  %r6965 = load i64, ptr %t6964
-  store i64 %r6965, ptr %t6966
-  store i64 8, ptr %t6967
-  %r6968 = load i64, ptr %t6966
-  %r6969 = load i64, ptr %t6967
-  %r6970 = call i64 @rt_wadd(i64 %r6968, i64 %r6969, i64 7)
-  store i64 %r6970, ptr %t6971
-  %r6972 = load i64, ptr %t6971
-  %r6973 = call i64 @rt_peek(i64 %r6972)
-  store i64 %r6973, ptr %t6974
-  %r6975 = load i64, ptr %t6974
-  ret i64 %r6975
-}
-define i64 @rt_task_leave(i64 %a133,i64 %a134) {
-entry:
-  %t6976 = alloca i64
-  %t6977 = alloca i64
-  %t6979 = alloca i64
-  %t6980 = alloca i64
-  %t6984 = alloca i64
-  %t6987 = alloca i64
-  %t6990 = alloca i64
-  %t6991 = alloca i64
-  %t6994 = alloca i64
-  %t6995 = alloca i64
-  %t7000 = alloca i64
-  %t7007 = alloca i64
-  %t7010 = alloca i64
-  %t7003 = alloca i64
-  %t7013 = alloca i64
-  %t7016 = alloca i64
-  %t7017 = alloca i64
-  %t7022 = alloca i64
+  %t7026 = alloca i64
   %t7029 = alloca i64
-  %t7032 = alloca i64
-  %t7025 = alloca i64
-  %t7035 = alloca i64
-  %t7037 = alloca i64
-  %t7040 = alloca i64
-  %t7041 = alloca i64
-  %t7043 = alloca i64
+  %t7031 = alloca i64
+  %t7033 = alloca i64
+  %t7034 = alloca i64
+  %t7039 = alloca i64
   %t7046 = alloca i64
-  %t7047 = alloca i64
-  store i64 %a133, ptr %t6976
-  store i64 %a134, ptr %t6977
-  %r6978 = load i64, ptr %t6976
-  store i64 %r6978, ptr %t6979
-  store i64 16, ptr %t6980
-  %r6981 = load i64, ptr %t6979
-  %r6982 = load i64, ptr %t6980
-  %r6983 = call i64 @rt_wadd(i64 %r6981, i64 %r6982, i64 7)
-  store i64 %r6983, ptr %t6984
-  %r6985 = load i64, ptr %t6984
-  %r6986 = load i64, ptr %t6977
-  store i64 %r6986, ptr %t6987
-  %r6988 = load i64, ptr %t6987
-  %r6989 = call i64 @rt_poke(i64 %r6985,i64 %r6988)
-  store i64 %r6989, ptr %t6990
-  store i64 0, ptr %t6991
-  %r6992 = load i64, ptr %t6991
-  %r6993 = call i64 @rt_st(i64 %r6992)
-  store i64 %r6993, ptr %t6994
-  store i64 0, ptr %t6995
-  %r6996 = load i64, ptr %t6994
-  %r6997 = load i64, ptr %t6995
-  %r6998 = icmp ne i64 %r6996, %r6997
-  %r6999 = zext i1 %r6998 to i64
-  store i64 %r6999, ptr %t7000
-  %r7001 = load i64, ptr %t7000
-  %r7002 = icmp ne i64 %r7001, 0
-  store i64 zeroinitializer, ptr %t7003
-  br i1 %r7002, label %L7004, label %L7006
-L7004:
-  store i64 0, ptr %t7007
-  %r7008 = load i64, ptr %t7007
-  %r7009 = call i64 @rt_st(i64 %r7008)
-  store i64 %r7009, ptr %t7010
-  %r7011 = load i64, ptr %t7010
-  %r7012 = load i64, ptr %t7010
-  call void @free(i64 %r7012)
-  store i64 0, ptr %t7003
-  br label %L7006
-L7006:
-  store i64 5, ptr %t7013
-  %r7014 = load i64, ptr %t7013
-  %r7015 = call i64 @rt_st(i64 %r7014)
-  store i64 %r7015, ptr %t7016
-  store i64 0, ptr %t7017
-  %r7018 = load i64, ptr %t7016
-  %r7019 = load i64, ptr %t7017
-  %r7020 = icmp ne i64 %r7018, %r7019
-  %r7021 = zext i1 %r7020 to i64
-  store i64 %r7021, ptr %t7022
-  %r7023 = load i64, ptr %t7022
-  %r7024 = icmp ne i64 %r7023, 0
-  store i64 zeroinitializer, ptr %t7025
-  br i1 %r7024, label %L7026, label %L7028
-L7026:
-  store i64 5, ptr %t7029
-  %r7030 = load i64, ptr %t7029
-  %r7031 = call i64 @rt_st(i64 %r7030)
-  store i64 %r7031, ptr %t7032
-  %r7033 = load i64, ptr %t7032
-  %r7034 = load i64, ptr %t7032
-  call void @free(i64 %r7034)
-  store i64 0, ptr %t7025
-  br label %L7028
-L7028:
-  store i64 0, ptr %t7035
-  %r7036 = load i64, ptr %t7035
-  store i64 0, ptr %t7037
-  %r7038 = load i64, ptr %t7037
-  %r7039 = call i64 @rt_set_st(i64 %r7036,i64 %r7038)
-  store i64 %r7039, ptr %t7040
-  store i64 5, ptr %t7041
-  %r7042 = load i64, ptr %t7041
-  store i64 0, ptr %t7043
-  %r7044 = load i64, ptr %t7043
-  %r7045 = call i64 @rt_set_st(i64 %r7042,i64 %r7044)
-  store i64 %r7045, ptr %t7046
-  store i64 0, ptr %t7047
-  %r7048 = load i64, ptr %t7047
-  ret i64 %r7048
-}
-define i64 @rt_task_emit(i64 %a135,i64 %a136) {
-entry:
-  %t7049 = alloca i64
+  %t7042 = alloca i64
   %t7050 = alloca i64
   %t7052 = alloca i64
   %t7053 = alloca i64
   %t7057 = alloca i64
-  %t7059 = alloca i64
-  %t7061 = alloca i64
+  %t7060 = alloca i64
   %t7062 = alloca i64
+  %t7064 = alloca i64
+  %t7066 = alloca i64
   %t7067 = alloca i64
-  %t7075 = alloca i64
-  %t7077 = alloca i64
+  %t7072 = alloca i64
   %t7079 = alloca i64
-  %t7070 = alloca i64
-  %t7083 = alloca i64
-  %t7086 = alloca i64
-  %t7089 = alloca i64
-  %t7091 = alloca i64
-  %t7092 = alloca i64
-  %t7096 = alloca i64
-  %t7099 = alloca i64
-  %t7102 = alloca i64
-  %t7104 = alloca i64
-  %t7105 = alloca i64
-  %t7109 = alloca i64
-  %t7111 = alloca i64
-  %t7114 = alloca i64
-  %t7116 = alloca i64
-  %t7117 = alloca i64
-  %t7120 = alloca i64
-  %t7121 = alloca i64
-  %t7126 = alloca i64
-  %t7133 = alloca i64
-  %t7136 = alloca i64
-  %t7139 = alloca i64
-  %t7140 = alloca i64
-  %t7143 = alloca i64
-  %t7144 = alloca i64
-  %t7148 = alloca i64
-  %t7151 = alloca i64
-  %t7154 = alloca i64
-  %t7129 = alloca i64
-  %t7155 = alloca i64
-  %t7158 = alloca i64
-  %t7161 = alloca i64
-  %t7163 = alloca i64
-  %t7164 = alloca i64
-  store i64 %a135, ptr %t7049
-  store i64 %a136, ptr %t7050
-  %r7051 = call i64 @rt_task_ready()
+  %t7075 = alloca i64
+  %t7082 = alloca i64
+  store i64 14, ptr %t7026
+  %r7027 = load i64, ptr %t7026
+  %r7028 = call i64 @rt_st(i64 %r7027)
+  store i64 %r7028, ptr %t7029
+  %r7030 = load i64, ptr %t7029
+  store i64 %r7030, ptr %t7031
+  %r7032 = load i64, ptr %t7031
+  store i64 %r7032, ptr %t7033
+  store i64 0, ptr %t7034
+  %r7035 = load i64, ptr %t7033
+  %r7036 = load i64, ptr %t7034
+  %r7037 = icmp eq i64 %r7035, %r7036
+  %r7038 = zext i1 %r7037 to i64
+  store i64 %r7038, ptr %t7039
+  %r7040 = load i64, ptr %t7039
+  %r7041 = icmp ne i64 %r7040, 0
+  store i64 zeroinitializer, ptr %t7042
+  br i1 %r7041, label %L7043, label %L7045
+L7043:
+  store i64 0, ptr %t7046
+  %r7047 = load i64, ptr %t7046
+  ret i64 %r7047
+L7048:
+  store i64 0, ptr %t7042
+  br label %L7045
+L7045:
+  %r7049 = call i64 @rt_lock()
+  store i64 %r7049, ptr %t7050
+  %r7051 = load i64, ptr %t7031
   store i64 %r7051, ptr %t7052
   store i64 24, ptr %t7053
-  %r7054 = load i64, ptr %t7053
+  %r7054 = load i64, ptr %t7052
   %r7055 = load i64, ptr %t7053
-  %r7056 = call i64 @malloc(i64 %r7055)
+  %r7056 = call i64 @rt_wadd(i64 %r7054, i64 %r7055, i64 7)
   store i64 %r7056, ptr %t7057
   %r7058 = load i64, ptr %t7057
-  store i64 %r7058, ptr %t7059
-  %r7060 = load i64, ptr %t7059
-  store i64 %r7060, ptr %t7061
-  store i64 0, ptr %t7062
-  %r7063 = load i64, ptr %t7061
-  %r7064 = load i64, ptr %t7062
-  %r7065 = icmp eq i64 %r7063, %r7064
-  %r7066 = zext i1 %r7065 to i64
-  store i64 %r7066, ptr %t7067
-  %r7068 = load i64, ptr %t7067
-  %r7069 = icmp ne i64 %r7068, 0
-  store i64 zeroinitializer, ptr %t7070
-  br i1 %r7069, label %L7071, label %L7073
-L7071:
-  %r7074 = call i64 @rt_m_prefix()
-  store i64 %r7074, ptr %t7075
-  %r7076 = call i64 @rt_m_sig_alloc()
-  store i64 %r7076, ptr %t7077
-  %r7078 = call i64 @rt_task_fail()
-  store i64 %r7078, ptr %t7079
+  %r7059 = call i64 @rt_peek(i64 %r7058)
+  store i64 %r7059, ptr %t7060
+  %r7061 = load i64, ptr %t7060
+  store i64 %r7061, ptr %t7062
+  %r7063 = call i64 @rt_unlock()
+  store i64 %r7063, ptr %t7064
+  %r7065 = load i64, ptr %t7062
+  store i64 %r7065, ptr %t7066
+  store i64 0, ptr %t7067
+  %r7068 = load i64, ptr %t7066
+  %r7069 = load i64, ptr %t7067
+  %r7070 = icmp ne i64 %r7068, %r7069
+  %r7071 = zext i1 %r7070 to i64
+  store i64 %r7071, ptr %t7072
+  %r7073 = load i64, ptr %t7072
+  %r7074 = icmp ne i64 %r7073, 0
+  store i64 zeroinitializer, ptr %t7075
+  br i1 %r7074, label %L7076, label %L7078
+L7076:
+  store i64 1, ptr %t7079
   %r7080 = load i64, ptr %t7079
   ret i64 %r7080
 L7081:
-  store i64 0, ptr %t7070
-  br label %L7073
-L7073:
-  %r7082 = load i64, ptr %t7059
-  store i64 %r7082, ptr %t7083
-  %r7084 = load i64, ptr %t7083
-  %r7085 = load i64, ptr %t7049
-  store i64 %r7085, ptr %t7086
-  %r7087 = load i64, ptr %t7086
-  %r7088 = call i64 @rt_poke(i64 %r7084,i64 %r7087)
-  store i64 %r7088, ptr %t7089
-  %r7090 = load i64, ptr %t7059
+  store i64 0, ptr %t7075
+  br label %L7078
+L7078:
+  store i64 0, ptr %t7082
+  %r7083 = load i64, ptr %t7082
+  ret i64 %r7083
+}
+define i64 @rt_task_enter(i64 %a131) {
+entry:
+  %t7084 = alloca i64
+  %t7085 = alloca i64
+  %t7088 = alloca i64
+  %t7091 = alloca i64
+  %t7092 = alloca i64
+  store i64 %a131, ptr %t7084
+  store i64 14, ptr %t7085
+  %r7086 = load i64, ptr %t7085
+  %r7087 = load i64, ptr %t7084
+  store i64 %r7087, ptr %t7088
+  %r7089 = load i64, ptr %t7088
+  %r7090 = call i64 @rt_set_st(i64 %r7086,i64 %r7089)
   store i64 %r7090, ptr %t7091
-  store i64 8, ptr %t7092
-  %r7093 = load i64, ptr %t7091
-  %r7094 = load i64, ptr %t7092
-  %r7095 = call i64 @rt_wadd(i64 %r7093, i64 %r7094, i64 7)
+  store i64 0, ptr %t7092
+  %r7093 = load i64, ptr %t7092
+  ret i64 %r7093
+}
+define i64 @rt_task_cells(i64 %a132) {
+entry:
+  %t7094 = alloca i64
+  %t7096 = alloca i64
+  %t7097 = alloca i64
+  %t7101 = alloca i64
+  %t7104 = alloca i64
+  store i64 %a132, ptr %t7094
+  %r7095 = load i64, ptr %t7094
   store i64 %r7095, ptr %t7096
-  %r7097 = load i64, ptr %t7096
-  %r7098 = load i64, ptr %t7050
-  store i64 %r7098, ptr %t7099
-  %r7100 = load i64, ptr %t7099
-  %r7101 = call i64 @rt_poke(i64 %r7097,i64 %r7100)
-  store i64 %r7101, ptr %t7102
-  %r7103 = load i64, ptr %t7059
+  store i64 8, ptr %t7097
+  %r7098 = load i64, ptr %t7096
+  %r7099 = load i64, ptr %t7097
+  %r7100 = call i64 @rt_wadd(i64 %r7098, i64 %r7099, i64 7)
+  store i64 %r7100, ptr %t7101
+  %r7102 = load i64, ptr %t7101
+  %r7103 = call i64 @rt_peek(i64 %r7102)
   store i64 %r7103, ptr %t7104
-  store i64 16, ptr %t7105
-  %r7106 = load i64, ptr %t7104
-  %r7107 = load i64, ptr %t7105
-  %r7108 = call i64 @rt_wadd(i64 %r7106, i64 %r7107, i64 7)
+  %r7105 = load i64, ptr %t7104
+  ret i64 %r7105
+}
+define i64 @rt_task_leave(i64 %a133,i64 %a134) {
+entry:
+  %t7106 = alloca i64
+  %t7107 = alloca i64
+  %t7109 = alloca i64
+  %t7110 = alloca i64
+  %t7114 = alloca i64
+  %t7117 = alloca i64
+  %t7120 = alloca i64
+  %t7121 = alloca i64
+  %t7124 = alloca i64
+  %t7125 = alloca i64
+  %t7130 = alloca i64
+  %t7132 = alloca i64
+  %t7137 = alloca i64
+  %t7140 = alloca i64
+  %t7141 = alloca i64
+  %t7146 = alloca i64
+  %t7148 = alloca i64
+  %t7153 = alloca i64
+  %t7156 = alloca i64
+  %t7157 = alloca i64
+  %t7162 = alloca i64
+  %t7165 = alloca i64
+  %t7170 = alloca i64
+  %t7173 = alloca i64
+  %t7174 = alloca i64
+  %t7179 = alloca i64
+  %t7189 = alloca i64
+  %t7190 = alloca i64
+  %t7193 = alloca i64
+  %t7196 = alloca i64
+  %t7198 = alloca i64
+  %t7199 = alloca i64
+  %t7202 = alloca i64
+  %t7205 = alloca i64
+  %t7207 = alloca i64
+  %t7208 = alloca i64
+  %t7211 = alloca i64
+  %t7214 = alloca i64
+  %t7215 = alloca i64
+  %t7218 = alloca i64
+  %t7184 = alloca i64
+  %t7219 = alloca i64
+  %t7222 = alloca i64
+  %t7223 = alloca i64
+  %t7228 = alloca i64
+  %t7235 = alloca i64
+  %t7238 = alloca i64
+  %t7231 = alloca i64
+  %t7241 = alloca i64
+  %t7244 = alloca i64
+  %t7245 = alloca i64
+  %t7250 = alloca i64
+  %t7257 = alloca i64
+  %t7260 = alloca i64
+  %t7253 = alloca i64
+  %t7263 = alloca i64
+  %t7265 = alloca i64
+  %t7268 = alloca i64
+  %t7269 = alloca i64
+  %t7271 = alloca i64
+  %t7274 = alloca i64
+  %t7275 = alloca i64
+  store i64 %a133, ptr %t7106
+  store i64 %a134, ptr %t7107
+  %r7108 = load i64, ptr %t7106
   store i64 %r7108, ptr %t7109
-  %r7110 = load i64, ptr %t7109
-  store i64 0, ptr %t7111
-  %r7112 = load i64, ptr %t7111
-  %r7113 = call i64 @rt_poke(i64 %r7110,i64 %r7112)
+  store i64 16, ptr %t7110
+  %r7111 = load i64, ptr %t7109
+  %r7112 = load i64, ptr %t7110
+  %r7113 = call i64 @rt_wadd(i64 %r7111, i64 %r7112, i64 7)
   store i64 %r7113, ptr %t7114
-  %r7115 = call i64 @rt_lock()
-  store i64 %r7115, ptr %t7116
-  store i64 1, ptr %t7117
+  %r7115 = load i64, ptr %t7114
+  %r7116 = load i64, ptr %t7107
+  store i64 %r7116, ptr %t7117
   %r7118 = load i64, ptr %t7117
-  %r7119 = call i64 @rt_shared(i64 %r7118)
+  %r7119 = call i64 @rt_poke(i64 %r7115,i64 %r7118)
   store i64 %r7119, ptr %t7120
-  store i64 0, ptr %t7121
-  %r7122 = load i64, ptr %t7120
-  %r7123 = load i64, ptr %t7121
-  %r7124 = icmp eq i64 %r7122, %r7123
-  %r7125 = zext i1 %r7124 to i64
-  store i64 %r7125, ptr %t7126
-  %r7127 = load i64, ptr %t7126
-  %r7128 = icmp ne i64 %r7127, 0
-  store i64 zeroinitializer, ptr %t7129
-  br i1 %r7128, label %L7130, label %L7131
-L7130:
-  store i64 0, ptr %t7133
-  %r7134 = load i64, ptr %t7133
-  %r7135 = load i64, ptr %t7059
-  store i64 %r7135, ptr %t7136
-  %r7137 = load i64, ptr %t7136
-  %r7138 = call i64 @rt_set_shared(i64 %r7134,i64 %r7137)
-  store i64 %r7138, ptr %t7139
-  store i64 0, ptr %t7129
-  br label %L7132
-L7131:
-  store i64 1, ptr %t7140
-  %r7141 = load i64, ptr %t7140
-  %r7142 = call i64 @rt_shared(i64 %r7141)
-  store i64 %r7142, ptr %t7143
-  store i64 16, ptr %t7144
-  %r7145 = load i64, ptr %t7143
-  %r7146 = load i64, ptr %t7144
-  %r7147 = call i64 @rt_wadd(i64 %r7145, i64 %r7146, i64 7)
+  store i64 3, ptr %t7121
+  %r7122 = load i64, ptr %t7121
+  %r7123 = call i64 @rt_shared(i64 %r7122)
+  store i64 %r7123, ptr %t7124
+  store i64 0, ptr %t7125
+  %r7126 = load i64, ptr %t7124
+  %r7127 = load i64, ptr %t7125
+  %r7128 = icmp ne i64 %r7126, %r7127
+  %r7129 = zext i1 %r7128 to i64
+  store i64 %r7129, ptr %t7130
+  %r7131 = load i64, ptr %t7130
+  store i64 %r7131, ptr %t7132
+  %r7133 = load i64, ptr %t7132
+  %r7134 = icmp ne i64 %r7133, 0
+  br i1 %r7134, label %L7135, label %L7136
+L7135:
+  store i64 4, ptr %t7137
+  %r7138 = load i64, ptr %t7137
+  %r7139 = call i64 @rt_st(i64 %r7138)
+  store i64 %r7139, ptr %t7140
+  store i64 0, ptr %t7141
+  %r7142 = load i64, ptr %t7140
+  %r7143 = load i64, ptr %t7141
+  %r7144 = icmp ne i64 %r7142, %r7143
+  %r7145 = zext i1 %r7144 to i64
+  store i64 %r7145, ptr %t7146
+  %r7147 = load i64, ptr %t7146
   store i64 %r7147, ptr %t7148
   %r7149 = load i64, ptr %t7148
-  %r7150 = load i64, ptr %t7059
-  store i64 %r7150, ptr %t7151
-  %r7152 = load i64, ptr %t7151
-  %r7153 = call i64 @rt_poke(i64 %r7149,i64 %r7152)
-  store i64 %r7153, ptr %t7154
-  store i64 0, ptr %t7129
-  br label %L7132
-L7132:
-  store i64 1, ptr %t7155
-  %r7156 = load i64, ptr %t7155
-  %r7157 = load i64, ptr %t7059
-  store i64 %r7157, ptr %t7158
-  %r7159 = load i64, ptr %t7158
-  %r7160 = call i64 @rt_set_shared(i64 %r7156,i64 %r7159)
-  store i64 %r7160, ptr %t7161
+  %r7150 = icmp ne i64 %r7149, 0
+  br i1 %r7150, label %L7152, label %L7151
+L7151:
+  store i64 9, ptr %t7153
+  %r7154 = load i64, ptr %t7153
+  %r7155 = call i64 @rt_st(i64 %r7154)
+  store i64 %r7155, ptr %t7156
+  store i64 0, ptr %t7157
+  %r7158 = load i64, ptr %t7156
+  %r7159 = load i64, ptr %t7157
+  %r7160 = icmp ne i64 %r7158, %r7159
+  %r7161 = zext i1 %r7160 to i64
+  store i64 %r7161, ptr %t7162
+  %r7163 = load i64, ptr %t7162
+  store i64 %r7163, ptr %t7148
+  br label %L7152
+L7152:
+  %r7164 = load i64, ptr %t7148
+  store i64 %r7164, ptr %t7165
+  %r7166 = load i64, ptr %t7165
+  %r7167 = icmp ne i64 %r7166, 0
+  br i1 %r7167, label %L7169, label %L7168
+L7168:
+  store i64 10, ptr %t7170
+  %r7171 = load i64, ptr %t7170
+  %r7172 = call i64 @rt_st(i64 %r7171)
+  store i64 %r7172, ptr %t7173
+  store i64 0, ptr %t7174
+  %r7175 = load i64, ptr %t7173
+  %r7176 = load i64, ptr %t7174
+  %r7177 = icmp ne i64 %r7175, %r7176
+  %r7178 = zext i1 %r7177 to i64
+  store i64 %r7178, ptr %t7179
+  %r7180 = load i64, ptr %t7179
+  store i64 %r7180, ptr %t7165
+  br label %L7169
+L7169:
+  %r7181 = load i64, ptr %t7165
+  store i64 %r7181, ptr %t7132
+  br label %L7136
+L7136:
+  %r7182 = load i64, ptr %t7132
+  %r7183 = icmp ne i64 %r7182, 0
+  store i64 zeroinitializer, ptr %t7184
+  br i1 %r7183, label %L7185, label %L7187
+L7185:
+  %r7188 = call i64 @rt_m_task_leak()
+  store i64 %r7188, ptr %t7189
+  store i64 4, ptr %t7190
+  %r7191 = load i64, ptr %t7190
+  %r7192 = call i64 @rt_st(i64 %r7191)
+  store i64 %r7192, ptr %t7193
+  %r7194 = load i64, ptr %t7193
+  %r7195 = call i64 @rt_err_int(i64 %r7194)
+  store i64 %r7195, ptr %t7196
+  %r7197 = call i64 @rt_m_stats_b()
+  store i64 %r7197, ptr %t7198
+  store i64 9, ptr %t7199
+  %r7200 = load i64, ptr %t7199
+  %r7201 = call i64 @rt_st(i64 %r7200)
+  store i64 %r7201, ptr %t7202
+  %r7203 = load i64, ptr %t7202
+  %r7204 = call i64 @rt_err_int(i64 %r7203)
+  store i64 %r7204, ptr %t7205
+  %r7206 = call i64 @rt_m_stats_c()
+  store i64 %r7206, ptr %t7207
+  store i64 10, ptr %t7208
+  %r7209 = load i64, ptr %t7208
+  %r7210 = call i64 @rt_st(i64 %r7209)
+  store i64 %r7210, ptr %t7211
+  %r7212 = load i64, ptr %t7211
+  %r7213 = call i64 @rt_err_int(i64 %r7212)
+  store i64 %r7213, ptr %t7214
+  store i64 10, ptr %t7215
+  %r7216 = load i64, ptr %t7215
+  %r7217 = call i64 @rt_err(i64 %r7216)
+  store i64 %r7217, ptr %t7218
+  store i64 0, ptr %t7184
+  br label %L7187
+L7187:
+  store i64 0, ptr %t7219
+  %r7220 = load i64, ptr %t7219
+  %r7221 = call i64 @rt_st(i64 %r7220)
+  store i64 %r7221, ptr %t7222
+  store i64 0, ptr %t7223
+  %r7224 = load i64, ptr %t7222
+  %r7225 = load i64, ptr %t7223
+  %r7226 = icmp ne i64 %r7224, %r7225
+  %r7227 = zext i1 %r7226 to i64
+  store i64 %r7227, ptr %t7228
+  %r7229 = load i64, ptr %t7228
+  %r7230 = icmp ne i64 %r7229, 0
+  store i64 zeroinitializer, ptr %t7231
+  br i1 %r7230, label %L7232, label %L7234
+L7232:
+  store i64 0, ptr %t7235
+  %r7236 = load i64, ptr %t7235
+  %r7237 = call i64 @rt_st(i64 %r7236)
+  store i64 %r7237, ptr %t7238
+  %r7239 = load i64, ptr %t7238
+  %r7240 = load i64, ptr %t7238
+  call void @free(i64 %r7240)
+  store i64 0, ptr %t7231
+  br label %L7234
+L7234:
+  store i64 5, ptr %t7241
+  %r7242 = load i64, ptr %t7241
+  %r7243 = call i64 @rt_st(i64 %r7242)
+  store i64 %r7243, ptr %t7244
+  store i64 0, ptr %t7245
+  %r7246 = load i64, ptr %t7244
+  %r7247 = load i64, ptr %t7245
+  %r7248 = icmp ne i64 %r7246, %r7247
+  %r7249 = zext i1 %r7248 to i64
+  store i64 %r7249, ptr %t7250
+  %r7251 = load i64, ptr %t7250
+  %r7252 = icmp ne i64 %r7251, 0
+  store i64 zeroinitializer, ptr %t7253
+  br i1 %r7252, label %L7254, label %L7256
+L7254:
+  store i64 5, ptr %t7257
+  %r7258 = load i64, ptr %t7257
+  %r7259 = call i64 @rt_st(i64 %r7258)
+  store i64 %r7259, ptr %t7260
+  %r7261 = load i64, ptr %t7260
+  %r7262 = load i64, ptr %t7260
+  call void @free(i64 %r7262)
+  store i64 0, ptr %t7253
+  br label %L7256
+L7256:
+  store i64 0, ptr %t7263
+  %r7264 = load i64, ptr %t7263
+  store i64 0, ptr %t7265
+  %r7266 = load i64, ptr %t7265
+  %r7267 = call i64 @rt_set_st(i64 %r7264,i64 %r7266)
+  store i64 %r7267, ptr %t7268
+  store i64 5, ptr %t7269
+  %r7270 = load i64, ptr %t7269
+  store i64 0, ptr %t7271
+  %r7272 = load i64, ptr %t7271
+  %r7273 = call i64 @rt_set_st(i64 %r7270,i64 %r7272)
+  store i64 %r7273, ptr %t7274
+  store i64 0, ptr %t7275
+  %r7276 = load i64, ptr %t7275
+  ret i64 %r7276
+}
+define i64 @rt_task_emit(i64 %a135,i64 %a136) {
+entry:
+  %t7277 = alloca i64
+  %t7278 = alloca i64
+  %t7280 = alloca i64
+  %t7281 = alloca i64
+  %t7285 = alloca i64
+  %t7287 = alloca i64
+  %t7289 = alloca i64
+  %t7290 = alloca i64
+  %t7295 = alloca i64
+  %t7303 = alloca i64
+  %t7305 = alloca i64
+  %t7307 = alloca i64
+  %t7298 = alloca i64
+  %t7311 = alloca i64
+  %t7314 = alloca i64
+  %t7317 = alloca i64
+  %t7319 = alloca i64
+  %t7320 = alloca i64
+  %t7324 = alloca i64
+  %t7327 = alloca i64
+  %t7330 = alloca i64
+  %t7332 = alloca i64
+  %t7333 = alloca i64
+  %t7337 = alloca i64
+  %t7339 = alloca i64
+  %t7342 = alloca i64
+  %t7344 = alloca i64
+  %t7345 = alloca i64
+  %t7348 = alloca i64
+  %t7349 = alloca i64
+  %t7354 = alloca i64
+  %t7361 = alloca i64
+  %t7364 = alloca i64
+  %t7367 = alloca i64
+  %t7368 = alloca i64
+  %t7371 = alloca i64
+  %t7372 = alloca i64
+  %t7376 = alloca i64
+  %t7379 = alloca i64
+  %t7382 = alloca i64
+  %t7357 = alloca i64
+  %t7383 = alloca i64
+  %t7386 = alloca i64
+  %t7389 = alloca i64
+  %t7391 = alloca i64
+  %t7392 = alloca i64
+  store i64 %a135, ptr %t7277
+  store i64 %a136, ptr %t7278
+  %r7279 = call i64 @rt_task_ready()
+  store i64 %r7279, ptr %t7280
+  store i64 24, ptr %t7281
+  %r7282 = load i64, ptr %t7281
+  %r7283 = load i64, ptr %t7281
+  %r7284 = call i64 @malloc(i64 %r7283)
+  store i64 %r7284, ptr %t7285
+  %r7286 = load i64, ptr %t7285
+  store i64 %r7286, ptr %t7287
+  %r7288 = load i64, ptr %t7287
+  store i64 %r7288, ptr %t7289
+  store i64 0, ptr %t7290
+  %r7291 = load i64, ptr %t7289
+  %r7292 = load i64, ptr %t7290
+  %r7293 = icmp eq i64 %r7291, %r7292
+  %r7294 = zext i1 %r7293 to i64
+  store i64 %r7294, ptr %t7295
+  %r7296 = load i64, ptr %t7295
+  %r7297 = icmp ne i64 %r7296, 0
+  store i64 zeroinitializer, ptr %t7298
+  br i1 %r7297, label %L7299, label %L7301
+L7299:
+  %r7302 = call i64 @rt_m_prefix()
+  store i64 %r7302, ptr %t7303
+  %r7304 = call i64 @rt_m_sig_alloc()
+  store i64 %r7304, ptr %t7305
+  %r7306 = call i64 @rt_task_fail()
+  store i64 %r7306, ptr %t7307
+  %r7308 = load i64, ptr %t7307
+  ret i64 %r7308
+L7309:
+  store i64 0, ptr %t7298
+  br label %L7301
+L7301:
+  %r7310 = load i64, ptr %t7287
+  store i64 %r7310, ptr %t7311
+  %r7312 = load i64, ptr %t7311
+  %r7313 = load i64, ptr %t7277
+  store i64 %r7313, ptr %t7314
+  %r7315 = load i64, ptr %t7314
+  %r7316 = call i64 @rt_poke(i64 %r7312,i64 %r7315)
+  store i64 %r7316, ptr %t7317
+  %r7318 = load i64, ptr %t7287
+  store i64 %r7318, ptr %t7319
+  store i64 8, ptr %t7320
+  %r7321 = load i64, ptr %t7319
+  %r7322 = load i64, ptr %t7320
+  %r7323 = call i64 @rt_wadd(i64 %r7321, i64 %r7322, i64 7)
+  store i64 %r7323, ptr %t7324
+  %r7325 = load i64, ptr %t7324
+  %r7326 = load i64, ptr %t7278
+  store i64 %r7326, ptr %t7327
+  %r7328 = load i64, ptr %t7327
+  %r7329 = call i64 @rt_poke(i64 %r7325,i64 %r7328)
+  store i64 %r7329, ptr %t7330
+  %r7331 = load i64, ptr %t7287
+  store i64 %r7331, ptr %t7332
+  store i64 16, ptr %t7333
+  %r7334 = load i64, ptr %t7332
+  %r7335 = load i64, ptr %t7333
+  %r7336 = call i64 @rt_wadd(i64 %r7334, i64 %r7335, i64 7)
+  store i64 %r7336, ptr %t7337
+  %r7338 = load i64, ptr %t7337
+  store i64 0, ptr %t7339
+  %r7340 = load i64, ptr %t7339
+  %r7341 = call i64 @rt_poke(i64 %r7338,i64 %r7340)
+  store i64 %r7341, ptr %t7342
+  %r7343 = call i64 @rt_lock()
+  store i64 %r7343, ptr %t7344
+  store i64 1, ptr %t7345
+  %r7346 = load i64, ptr %t7345
+  %r7347 = call i64 @rt_shared(i64 %r7346)
+  store i64 %r7347, ptr %t7348
+  store i64 0, ptr %t7349
+  %r7350 = load i64, ptr %t7348
+  %r7351 = load i64, ptr %t7349
+  %r7352 = icmp eq i64 %r7350, %r7351
+  %r7353 = zext i1 %r7352 to i64
+  store i64 %r7353, ptr %t7354
+  %r7355 = load i64, ptr %t7354
+  %r7356 = icmp ne i64 %r7355, 0
+  store i64 zeroinitializer, ptr %t7357
+  br i1 %r7356, label %L7358, label %L7359
+L7358:
+  store i64 0, ptr %t7361
+  %r7362 = load i64, ptr %t7361
+  %r7363 = load i64, ptr %t7287
+  store i64 %r7363, ptr %t7364
+  %r7365 = load i64, ptr %t7364
+  %r7366 = call i64 @rt_set_shared(i64 %r7362,i64 %r7365)
+  store i64 %r7366, ptr %t7367
+  store i64 0, ptr %t7357
+  br label %L7360
+L7359:
+  store i64 1, ptr %t7368
+  %r7369 = load i64, ptr %t7368
+  %r7370 = call i64 @rt_shared(i64 %r7369)
+  store i64 %r7370, ptr %t7371
+  store i64 16, ptr %t7372
+  %r7373 = load i64, ptr %t7371
+  %r7374 = load i64, ptr %t7372
+  %r7375 = call i64 @rt_wadd(i64 %r7373, i64 %r7374, i64 7)
+  store i64 %r7375, ptr %t7376
+  %r7377 = load i64, ptr %t7376
+  %r7378 = load i64, ptr %t7287
+  store i64 %r7378, ptr %t7379
+  %r7380 = load i64, ptr %t7379
+  %r7381 = call i64 @rt_poke(i64 %r7377,i64 %r7380)
+  store i64 %r7381, ptr %t7382
+  store i64 0, ptr %t7357
+  br label %L7360
+L7360:
+  store i64 1, ptr %t7383
+  %r7384 = load i64, ptr %t7383
+  %r7385 = load i64, ptr %t7287
+  store i64 %r7385, ptr %t7386
+  %r7387 = load i64, ptr %t7386
+  %r7388 = call i64 @rt_set_shared(i64 %r7384,i64 %r7387)
+  store i64 %r7388, ptr %t7389
   call void @tr_wake()
-  %r7162 = call i64 @rt_unlock()
-  store i64 %r7162, ptr %t7163
-  store i64 0, ptr %t7164
-  %r7165 = load i64, ptr %t7164
-  ret i64 %r7165
+  %r7390 = call i64 @rt_unlock()
+  store i64 %r7390, ptr %t7391
+  store i64 0, ptr %t7392
+  %r7393 = load i64, ptr %t7392
+  ret i64 %r7393
 }
 define i64 @rt_task_listen(i64 %a137) {
 entry:
-  %t7166 = alloca i64
-  %t7168 = alloca i64
-  %t7170 = alloca i64
-  %t7173 = alloca i64
-  %t7175 = alloca i64
-  %t7176 = alloca i64
-  %t7179 = alloca i64
-  %t7181 = alloca i64
-  %t7186 = alloca i64
-  %t7187 = alloca i64
-  %t7192 = alloca i64
-  %t7196 = alloca i64
-  %t7199 = alloca i64
-  %t7201 = alloca i64
-  %t7206 = alloca i64
-  %t7214 = alloca i64
-  %t7215 = alloca i64
-  %t7220 = alloca i64
-  %t7227 = alloca i64
-  %t7230 = alloca i64
-  %t7231 = alloca i64
-  %t7235 = alloca i64
-  %t7238 = alloca i64
-  %t7241 = alloca i64
-  %t7243 = alloca i64
-  %t7244 = alloca i64
-  %t7248 = alloca i64
-  %t7251 = alloca i64
-  %t7252 = alloca i64
-  %t7256 = alloca i64
-  %t7259 = alloca i64
-  %t7262 = alloca i64
-  %t7223 = alloca i64
-  %t7263 = alloca i64
-  %t7266 = alloca i64
-  %t7268 = alloca i64
-  %t7273 = alloca i64
-  %t7280 = alloca i64
-  %t7283 = alloca i64
-  %t7286 = alloca i64
-  %t7276 = alloca i64
-  %t7288 = alloca i64
-  %t7289 = alloca i64
-  %t7293 = alloca i64
-  %t7296 = alloca i64
-  %t7298 = alloca i64
-  %t7300 = alloca i64
-  %t7304 = alloca i64
-  %t7306 = alloca i64
-  %t7209 = alloca i64
-  %t7310 = alloca i64
-  %t7313 = alloca i64
-  %t7314 = alloca i64
-  %t7318 = alloca i64
-  %t7321 = alloca i64
-  %t7324 = alloca i64
-  %t7326 = alloca i64
-  %t7328 = alloca i64
-  %t7329 = alloca i64
-  %t7334 = alloca i64
-  %t7342 = alloca i64
-  %t7344 = alloca i64
-  %t7346 = alloca i64
-  %t7348 = alloca i64
-  %t7337 = alloca i64
-  store i64 %a137, ptr %t7166
-  %r7167 = call i64 @rt_task_ready()
-  store i64 %r7167, ptr %t7168
-  %r7169 = call i64 @rt_lock()
-  store i64 %r7169, ptr %t7170
-  br label %L7171
-L7171:
-  store i64 0, ptr %t7173
-  %r7174 = load i64, ptr %t7173
-  store i64 %r7174, ptr %t7175
-  store i64 0, ptr %t7176
-  %r7177 = load i64, ptr %t7176
-  %r7178 = call i64 @rt_shared(i64 %r7177)
-  store i64 %r7178, ptr %t7179
-  %r7180 = load i64, ptr %t7179
-  store i64 %r7180, ptr %t7181
-  br label %L7182
-L7182:
-  %r7185 = load i64, ptr %t7181
-  store i64 %r7185, ptr %t7186
-  store i64 0, ptr %t7187
-  %r7188 = load i64, ptr %t7186
-  %r7189 = load i64, ptr %t7187
-  %r7190 = icmp ne i64 %r7188, %r7189
-  %r7191 = zext i1 %r7190 to i64
-  store i64 %r7191, ptr %t7192
-  %r7193 = load i64, ptr %t7192
-  %r7194 = icmp ne i64 %r7193, 0
-  br i1 %r7194, label %L7183, label %L7184
-L7183:
-  %r7195 = load i64, ptr %t7181
-  store i64 %r7195, ptr %t7196
-  %r7197 = load i64, ptr %t7196
-  %r7198 = call i64 @rt_peek(i64 %r7197)
-  store i64 %r7198, ptr %t7199
-  %r7200 = load i64, ptr %t7166
-  store i64 %r7200, ptr %t7201
-  %r7202 = load i64, ptr %t7199
-  %r7203 = load i64, ptr %t7201
-  %r7204 = icmp eq i64 %r7202, %r7203
-  %r7205 = zext i1 %r7204 to i64
-  store i64 %r7205, ptr %t7206
-  %r7207 = load i64, ptr %t7206
-  %r7208 = icmp ne i64 %r7207, 0
-  store i64 zeroinitializer, ptr %t7209
-  br i1 %r7208, label %L7210, label %L7212
-L7210:
-  %r7213 = load i64, ptr %t7175
-  store i64 %r7213, ptr %t7214
-  store i64 0, ptr %t7215
-  %r7216 = load i64, ptr %t7214
-  %r7217 = load i64, ptr %t7215
-  %r7218 = icmp eq i64 %r7216, %r7217
-  %r7219 = zext i1 %r7218 to i64
-  store i64 %r7219, ptr %t7220
-  %r7221 = load i64, ptr %t7220
-  %r7222 = icmp ne i64 %r7221, 0
-  store i64 zeroinitializer, ptr %t7223
-  br i1 %r7222, label %L7224, label %L7225
-L7224:
-  store i64 0, ptr %t7227
-  %r7228 = load i64, ptr %t7227
-  %r7229 = load i64, ptr %t7181
-  store i64 %r7229, ptr %t7230
-  store i64 16, ptr %t7231
-  %r7232 = load i64, ptr %t7230
-  %r7233 = load i64, ptr %t7231
-  %r7234 = call i64 @rt_wadd(i64 %r7232, i64 %r7233, i64 7)
-  store i64 %r7234, ptr %t7235
-  %r7236 = load i64, ptr %t7235
-  %r7237 = call i64 @rt_peek(i64 %r7236)
-  store i64 %r7237, ptr %t7238
-  %r7239 = load i64, ptr %t7238
-  %r7240 = call i64 @rt_set_shared(i64 %r7228,i64 %r7239)
-  store i64 %r7240, ptr %t7241
-  store i64 0, ptr %t7223
-  br label %L7226
-L7225:
-  %r7242 = load i64, ptr %t7175
-  store i64 %r7242, ptr %t7243
-  store i64 16, ptr %t7244
-  %r7245 = load i64, ptr %t7243
-  %r7246 = load i64, ptr %t7244
-  %r7247 = call i64 @rt_wadd(i64 %r7245, i64 %r7246, i64 7)
-  store i64 %r7247, ptr %t7248
-  %r7249 = load i64, ptr %t7248
-  %r7250 = load i64, ptr %t7181
-  store i64 %r7250, ptr %t7251
-  store i64 16, ptr %t7252
-  %r7253 = load i64, ptr %t7251
-  %r7254 = load i64, ptr %t7252
-  %r7255 = call i64 @rt_wadd(i64 %r7253, i64 %r7254, i64 7)
-  store i64 %r7255, ptr %t7256
-  %r7257 = load i64, ptr %t7256
-  %r7258 = call i64 @rt_peek(i64 %r7257)
-  store i64 %r7258, ptr %t7259
-  %r7260 = load i64, ptr %t7259
-  %r7261 = call i64 @rt_poke(i64 %r7249,i64 %r7260)
-  store i64 %r7261, ptr %t7262
-  store i64 0, ptr %t7223
-  br label %L7226
-L7226:
-  store i64 1, ptr %t7263
-  %r7264 = load i64, ptr %t7263
-  %r7265 = call i64 @rt_shared(i64 %r7264)
-  store i64 %r7265, ptr %t7266
-  %r7267 = load i64, ptr %t7181
-  store i64 %r7267, ptr %t7268
-  %r7269 = load i64, ptr %t7266
-  %r7270 = load i64, ptr %t7268
-  %r7271 = icmp eq i64 %r7269, %r7270
-  %r7272 = zext i1 %r7271 to i64
-  store i64 %r7272, ptr %t7273
-  %r7274 = load i64, ptr %t7273
-  %r7275 = icmp ne i64 %r7274, 0
-  store i64 zeroinitializer, ptr %t7276
-  br i1 %r7275, label %L7277, label %L7279
-L7277:
-  store i64 1, ptr %t7280
-  %r7281 = load i64, ptr %t7280
-  %r7282 = load i64, ptr %t7175
-  store i64 %r7282, ptr %t7283
-  %r7284 = load i64, ptr %t7283
-  %r7285 = call i64 @rt_set_shared(i64 %r7281,i64 %r7284)
-  store i64 %r7285, ptr %t7286
-  store i64 0, ptr %t7276
-  br label %L7279
-L7279:
-  %r7287 = load i64, ptr %t7181
-  store i64 %r7287, ptr %t7288
-  store i64 8, ptr %t7289
-  %r7290 = load i64, ptr %t7288
-  %r7291 = load i64, ptr %t7289
-  %r7292 = call i64 @rt_wadd(i64 %r7290, i64 %r7291, i64 7)
-  store i64 %r7292, ptr %t7293
-  %r7294 = load i64, ptr %t7293
-  %r7295 = call i64 @rt_peek(i64 %r7294)
-  store i64 %r7295, ptr %t7296
-  %r7297 = load i64, ptr %t7296
-  store i64 %r7297, ptr %t7298
-  %r7299 = load i64, ptr %t7181
-  store i64 %r7299, ptr %t7300
-  %r7301 = load i64, ptr %t7300
-  %r7302 = load i64, ptr %t7300
-  call void @free(i64 %r7302)
-  %r7303 = call i64 @rt_unlock()
-  store i64 %r7303, ptr %t7304
-  %r7305 = load i64, ptr %t7298
-  store i64 %r7305, ptr %t7306
-  %r7307 = load i64, ptr %t7306
-  ret i64 %r7307
-L7308:
-  store i64 0, ptr %t7209
-  br label %L7212
-L7212:
-  %r7309 = load i64, ptr %t7181
-  store i64 %r7309, ptr %t7310
-  %r7311 = load i64, ptr %t7310
-  store i64 %r7311, ptr %t7175
-  %r7312 = load i64, ptr %t7181
-  store i64 %r7312, ptr %t7313
-  store i64 16, ptr %t7314
-  %r7315 = load i64, ptr %t7313
-  %r7316 = load i64, ptr %t7314
-  %r7317 = call i64 @rt_wadd(i64 %r7315, i64 %r7316, i64 7)
-  store i64 %r7317, ptr %t7318
-  %r7319 = load i64, ptr %t7318
-  %r7320 = call i64 @rt_peek(i64 %r7319)
-  store i64 %r7320, ptr %t7321
-  %r7322 = load i64, ptr %t7321
-  store i64 %r7322, ptr %t7181
-  br label %L7182
-L7184:
-  %r7323 = call i64 @tr_wait()
-  store i64 %r7323, ptr %t7324
-  %r7325 = load i64, ptr %t7324
-  store i64 %r7325, ptr %t7326
-  %r7327 = load i64, ptr %t7326
-  store i64 %r7327, ptr %t7328
-  store i64 0, ptr %t7329
-  %r7330 = load i64, ptr %t7328
-  %r7331 = load i64, ptr %t7329
-  %r7332 = icmp eq i64 %r7330, %r7331
-  %r7333 = zext i1 %r7332 to i64
-  store i64 %r7333, ptr %t7334
-  %r7335 = load i64, ptr %t7334
-  %r7336 = icmp ne i64 %r7335, 0
-  store i64 zeroinitializer, ptr %t7337
-  br i1 %r7336, label %L7338, label %L7340
-L7338:
-  %r7341 = call i64 @rt_unlock()
-  store i64 %r7341, ptr %t7342
-  %r7343 = call i64 @rt_m_prefix()
-  store i64 %r7343, ptr %t7344
-  %r7345 = call i64 @rt_m_sig_wait()
-  store i64 %r7345, ptr %t7346
-  %r7347 = call i64 @rt_task_fail()
-  store i64 %r7347, ptr %t7348
-  %r7349 = load i64, ptr %t7348
-  ret i64 %r7349
-L7350:
-  store i64 0, ptr %t7337
-  br label %L7340
-L7340:
-  br label %L7171
-L7172:
+  %t7394 = alloca i64
+  %t7396 = alloca i64
+  %t7398 = alloca i64
+  %t7401 = alloca i64
+  %t7403 = alloca i64
+  %t7404 = alloca i64
+  %t7407 = alloca i64
+  %t7409 = alloca i64
+  %t7414 = alloca i64
+  %t7415 = alloca i64
+  %t7420 = alloca i64
+  %t7424 = alloca i64
+  %t7427 = alloca i64
+  %t7429 = alloca i64
+  %t7434 = alloca i64
+  %t7442 = alloca i64
+  %t7443 = alloca i64
+  %t7448 = alloca i64
+  %t7455 = alloca i64
+  %t7458 = alloca i64
+  %t7459 = alloca i64
+  %t7463 = alloca i64
+  %t7466 = alloca i64
+  %t7469 = alloca i64
+  %t7471 = alloca i64
+  %t7472 = alloca i64
+  %t7476 = alloca i64
+  %t7479 = alloca i64
+  %t7480 = alloca i64
+  %t7484 = alloca i64
+  %t7487 = alloca i64
+  %t7490 = alloca i64
+  %t7451 = alloca i64
+  %t7491 = alloca i64
+  %t7494 = alloca i64
+  %t7496 = alloca i64
+  %t7501 = alloca i64
+  %t7508 = alloca i64
+  %t7511 = alloca i64
+  %t7514 = alloca i64
+  %t7504 = alloca i64
+  %t7516 = alloca i64
+  %t7517 = alloca i64
+  %t7521 = alloca i64
+  %t7524 = alloca i64
+  %t7526 = alloca i64
+  %t7528 = alloca i64
+  %t7532 = alloca i64
+  %t7534 = alloca i64
+  %t7437 = alloca i64
+  %t7538 = alloca i64
+  %t7541 = alloca i64
+  %t7542 = alloca i64
+  %t7546 = alloca i64
+  %t7549 = alloca i64
+  %t7552 = alloca i64
+  %t7554 = alloca i64
+  %t7556 = alloca i64
+  %t7557 = alloca i64
+  %t7562 = alloca i64
+  %t7570 = alloca i64
+  %t7572 = alloca i64
+  %t7574 = alloca i64
+  %t7576 = alloca i64
+  %t7565 = alloca i64
+  store i64 %a137, ptr %t7394
+  %r7395 = call i64 @rt_task_ready()
+  store i64 %r7395, ptr %t7396
+  %r7397 = call i64 @rt_lock()
+  store i64 %r7397, ptr %t7398
+  br label %L7399
+L7399:
+  store i64 0, ptr %t7401
+  %r7402 = load i64, ptr %t7401
+  store i64 %r7402, ptr %t7403
+  store i64 0, ptr %t7404
+  %r7405 = load i64, ptr %t7404
+  %r7406 = call i64 @rt_shared(i64 %r7405)
+  store i64 %r7406, ptr %t7407
+  %r7408 = load i64, ptr %t7407
+  store i64 %r7408, ptr %t7409
+  br label %L7410
+L7410:
+  %r7413 = load i64, ptr %t7409
+  store i64 %r7413, ptr %t7414
+  store i64 0, ptr %t7415
+  %r7416 = load i64, ptr %t7414
+  %r7417 = load i64, ptr %t7415
+  %r7418 = icmp ne i64 %r7416, %r7417
+  %r7419 = zext i1 %r7418 to i64
+  store i64 %r7419, ptr %t7420
+  %r7421 = load i64, ptr %t7420
+  %r7422 = icmp ne i64 %r7421, 0
+  br i1 %r7422, label %L7411, label %L7412
+L7411:
+  %r7423 = load i64, ptr %t7409
+  store i64 %r7423, ptr %t7424
+  %r7425 = load i64, ptr %t7424
+  %r7426 = call i64 @rt_peek(i64 %r7425)
+  store i64 %r7426, ptr %t7427
+  %r7428 = load i64, ptr %t7394
+  store i64 %r7428, ptr %t7429
+  %r7430 = load i64, ptr %t7427
+  %r7431 = load i64, ptr %t7429
+  %r7432 = icmp eq i64 %r7430, %r7431
+  %r7433 = zext i1 %r7432 to i64
+  store i64 %r7433, ptr %t7434
+  %r7435 = load i64, ptr %t7434
+  %r7436 = icmp ne i64 %r7435, 0
+  store i64 zeroinitializer, ptr %t7437
+  br i1 %r7436, label %L7438, label %L7440
+L7438:
+  %r7441 = load i64, ptr %t7403
+  store i64 %r7441, ptr %t7442
+  store i64 0, ptr %t7443
+  %r7444 = load i64, ptr %t7442
+  %r7445 = load i64, ptr %t7443
+  %r7446 = icmp eq i64 %r7444, %r7445
+  %r7447 = zext i1 %r7446 to i64
+  store i64 %r7447, ptr %t7448
+  %r7449 = load i64, ptr %t7448
+  %r7450 = icmp ne i64 %r7449, 0
+  store i64 zeroinitializer, ptr %t7451
+  br i1 %r7450, label %L7452, label %L7453
+L7452:
+  store i64 0, ptr %t7455
+  %r7456 = load i64, ptr %t7455
+  %r7457 = load i64, ptr %t7409
+  store i64 %r7457, ptr %t7458
+  store i64 16, ptr %t7459
+  %r7460 = load i64, ptr %t7458
+  %r7461 = load i64, ptr %t7459
+  %r7462 = call i64 @rt_wadd(i64 %r7460, i64 %r7461, i64 7)
+  store i64 %r7462, ptr %t7463
+  %r7464 = load i64, ptr %t7463
+  %r7465 = call i64 @rt_peek(i64 %r7464)
+  store i64 %r7465, ptr %t7466
+  %r7467 = load i64, ptr %t7466
+  %r7468 = call i64 @rt_set_shared(i64 %r7456,i64 %r7467)
+  store i64 %r7468, ptr %t7469
+  store i64 0, ptr %t7451
+  br label %L7454
+L7453:
+  %r7470 = load i64, ptr %t7403
+  store i64 %r7470, ptr %t7471
+  store i64 16, ptr %t7472
+  %r7473 = load i64, ptr %t7471
+  %r7474 = load i64, ptr %t7472
+  %r7475 = call i64 @rt_wadd(i64 %r7473, i64 %r7474, i64 7)
+  store i64 %r7475, ptr %t7476
+  %r7477 = load i64, ptr %t7476
+  %r7478 = load i64, ptr %t7409
+  store i64 %r7478, ptr %t7479
+  store i64 16, ptr %t7480
+  %r7481 = load i64, ptr %t7479
+  %r7482 = load i64, ptr %t7480
+  %r7483 = call i64 @rt_wadd(i64 %r7481, i64 %r7482, i64 7)
+  store i64 %r7483, ptr %t7484
+  %r7485 = load i64, ptr %t7484
+  %r7486 = call i64 @rt_peek(i64 %r7485)
+  store i64 %r7486, ptr %t7487
+  %r7488 = load i64, ptr %t7487
+  %r7489 = call i64 @rt_poke(i64 %r7477,i64 %r7488)
+  store i64 %r7489, ptr %t7490
+  store i64 0, ptr %t7451
+  br label %L7454
+L7454:
+  store i64 1, ptr %t7491
+  %r7492 = load i64, ptr %t7491
+  %r7493 = call i64 @rt_shared(i64 %r7492)
+  store i64 %r7493, ptr %t7494
+  %r7495 = load i64, ptr %t7409
+  store i64 %r7495, ptr %t7496
+  %r7497 = load i64, ptr %t7494
+  %r7498 = load i64, ptr %t7496
+  %r7499 = icmp eq i64 %r7497, %r7498
+  %r7500 = zext i1 %r7499 to i64
+  store i64 %r7500, ptr %t7501
+  %r7502 = load i64, ptr %t7501
+  %r7503 = icmp ne i64 %r7502, 0
+  store i64 zeroinitializer, ptr %t7504
+  br i1 %r7503, label %L7505, label %L7507
+L7505:
+  store i64 1, ptr %t7508
+  %r7509 = load i64, ptr %t7508
+  %r7510 = load i64, ptr %t7403
+  store i64 %r7510, ptr %t7511
+  %r7512 = load i64, ptr %t7511
+  %r7513 = call i64 @rt_set_shared(i64 %r7509,i64 %r7512)
+  store i64 %r7513, ptr %t7514
+  store i64 0, ptr %t7504
+  br label %L7507
+L7507:
+  %r7515 = load i64, ptr %t7409
+  store i64 %r7515, ptr %t7516
+  store i64 8, ptr %t7517
+  %r7518 = load i64, ptr %t7516
+  %r7519 = load i64, ptr %t7517
+  %r7520 = call i64 @rt_wadd(i64 %r7518, i64 %r7519, i64 7)
+  store i64 %r7520, ptr %t7521
+  %r7522 = load i64, ptr %t7521
+  %r7523 = call i64 @rt_peek(i64 %r7522)
+  store i64 %r7523, ptr %t7524
+  %r7525 = load i64, ptr %t7524
+  store i64 %r7525, ptr %t7526
+  %r7527 = load i64, ptr %t7409
+  store i64 %r7527, ptr %t7528
+  %r7529 = load i64, ptr %t7528
+  %r7530 = load i64, ptr %t7528
+  call void @free(i64 %r7530)
+  %r7531 = call i64 @rt_unlock()
+  store i64 %r7531, ptr %t7532
+  %r7533 = load i64, ptr %t7526
+  store i64 %r7533, ptr %t7534
+  %r7535 = load i64, ptr %t7534
+  ret i64 %r7535
+L7536:
+  store i64 0, ptr %t7437
+  br label %L7440
+L7440:
+  %r7537 = load i64, ptr %t7409
+  store i64 %r7537, ptr %t7538
+  %r7539 = load i64, ptr %t7538
+  store i64 %r7539, ptr %t7403
+  %r7540 = load i64, ptr %t7409
+  store i64 %r7540, ptr %t7541
+  store i64 16, ptr %t7542
+  %r7543 = load i64, ptr %t7541
+  %r7544 = load i64, ptr %t7542
+  %r7545 = call i64 @rt_wadd(i64 %r7543, i64 %r7544, i64 7)
+  store i64 %r7545, ptr %t7546
+  %r7547 = load i64, ptr %t7546
+  %r7548 = call i64 @rt_peek(i64 %r7547)
+  store i64 %r7548, ptr %t7549
+  %r7550 = load i64, ptr %t7549
+  store i64 %r7550, ptr %t7409
+  br label %L7410
+L7412:
+  %r7551 = call i64 @tr_wait()
+  store i64 %r7551, ptr %t7552
+  %r7553 = load i64, ptr %t7552
+  store i64 %r7553, ptr %t7554
+  %r7555 = load i64, ptr %t7554
+  store i64 %r7555, ptr %t7556
+  store i64 0, ptr %t7557
+  %r7558 = load i64, ptr %t7556
+  %r7559 = load i64, ptr %t7557
+  %r7560 = icmp eq i64 %r7558, %r7559
+  %r7561 = zext i1 %r7560 to i64
+  store i64 %r7561, ptr %t7562
+  %r7563 = load i64, ptr %t7562
+  %r7564 = icmp ne i64 %r7563, 0
+  store i64 zeroinitializer, ptr %t7565
+  br i1 %r7564, label %L7566, label %L7568
+L7566:
+  %r7569 = call i64 @rt_unlock()
+  store i64 %r7569, ptr %t7570
+  %r7571 = call i64 @rt_m_prefix()
+  store i64 %r7571, ptr %t7572
+  %r7573 = call i64 @rt_m_sig_wait()
+  store i64 %r7573, ptr %t7574
+  %r7575 = call i64 @rt_task_fail()
+  store i64 %r7575, ptr %t7576
+  %r7577 = load i64, ptr %t7576
+  ret i64 %r7577
+L7578:
+  store i64 0, ptr %t7565
+  br label %L7568
+L7568:
+  br label %L7399
+L7400:
   ret i64 0
 }
 @train_zero = private constant [1 x i64] zeroinitializer

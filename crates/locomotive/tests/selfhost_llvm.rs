@@ -587,7 +587,7 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
     if expected.status.code() == Some(101) && comparable && want_line != panic_line(&got_err) {
         return Outcome::Failed(format!("panic message differs: {want_err} / {got_err}"));
     }
-    if leak_check && !got_err.contains("live strings=0 vecs=0 boxes=0") {
+    if leak_check && (!got_err.contains("live strings=0 vecs=0 boxes=0") || got_err.contains("task leak")) {
         return Outcome::Failed(format!("leak: {got_err}"));
     }
     Outcome::Passed
@@ -717,7 +717,10 @@ fn llvm_tasks_stress_runs() {
             let err = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(0), "{name} run {run}: {err}");
             assert_eq!(got, want, "{name} run {run}");
-            assert!(err.contains("live strings=0 vecs=0 boxes=0"), "{name} run {run} leaked: {err}");
+            assert!(
+                err.contains("live strings=0 vecs=0 boxes=0") && !err.contains("task leak"),
+                "{name} run {run} leaked: {err}"
+            );
         }
     }
     let _ = std::fs::remove_dir_all(&tools.dir);
