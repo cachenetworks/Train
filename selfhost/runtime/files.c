@@ -68,3 +68,13 @@ void loco_file_close(void) {
     if (loco_file) fclose(loco_file);
     loco_file = NULL;
 }
+
+/* Byte `index` of the TRAIN_RAILWAY environment variable (the Railway
+ * standard library directory), or -1 past its end or when it is unset. */
+int loco_env_railway(int index) {
+    const char *dir = getenv("TRAIN_RAILWAY");
+    if (!dir || index < 0) return -1;
+    size_t length = strlen(dir);
+    if ((size_t)index >= length) return -1;
+    return (unsigned char)dir[index];
+}

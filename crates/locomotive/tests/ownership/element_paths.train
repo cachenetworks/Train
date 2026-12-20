@@ -1,0 +1,46 @@
+struct P {
+    x: i64,
+    name: String,
+    tags: Vec<i64>,
+}
+
+struct Box {
+    items: Vec<P>,
+    count: i64,
+}
+
+impl Box {
+    fn bump(&mut self, i: u64) {
+        self.items[i].x += 1;
+        self.items[i].tags.push(self.count);
+        self.count += 1;
+    }
+}
+
+depart {
+    let mut v: Vec<P> = Vec.new();
+    v.push(P { x: 1, name: String.from("a"), tags: Vec.new() });
+    v.push(P { x: 2, name: String.from("b"), tags: Vec.new() });
+    v[0].x = 10;
+    v[1].name.push_str("!");
+    v[1].name = String.from("zz");
+    v[0].tags.push(7);
+    v[0].tags.push(8);
+    let snap = v;
+    v[0].x += 5;
+    say(v[0].x);
+    say(snap[0].x);
+    say(v[1].name);
+    say(v[0].tags.len());
+    let mut b = Box { items: v, count: 0 };
+    b.bump(1);
+    b.bump(1);
+    b.bump(0);
+    say(b.items[1].x);
+    say(b.items[1].tags.len());
+    say(b.items[0].tags[2]);
+    say(b.count);
+    b.items[0].tags[0] = 70;
+    say(b.items[0].tags[0]);
+    say(snap[0].tags[0]);
+}

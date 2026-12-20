@@ -1,0 +1,76 @@
+struct Tok {
+    kind: i64,
+    text: String,
+}
+
+enum Shape {
+    Dot,
+    Line(Tok, i64),
+    Pair(Tok, Tok),
+}
+
+struct P {
+    x: i64,
+    y: i64,
+}
+
+enum Maybe {
+    Nothing,
+    Just(P),
+}
+
+fn first(s: Shape) -> Option<Tok> {
+    match s {
+        Shape.Dot => Option.None,
+        Shape.Line(t, n) => Option.Some(t),
+        Shape.Pair(a, b) => Option.Some(b),
+    }
+}
+
+fn wrap(o: Option<P>) -> Option<Option<P>> {
+    Option.Some(o)
+}
+
+depart {
+    let t = Tok { kind: 3, text: String.from("hello") };
+    let s = Shape.Line(t, 7);
+    match first(s) {
+        Option.Some(k) => { say(k.kind); say(k.text); },
+        Option.None => say("none"),
+    }
+    match first(Shape.Pair(t, Tok { kind: 9, text: String.from("b") })) {
+        Option.Some(k) => { say(k.kind); say(k.text); },
+        Option.None => say("none"),
+    }
+    match first(Shape.Dot) {
+        Option.Some(k) => say(k.kind),
+        Option.None => say("none"),
+    }
+    let a = Maybe.Just(P { x: 1, y: 2 });
+    let b = Maybe.Just(P { x: 1, y: 2 });
+    let c = Maybe.Just(P { x: 1, y: 3 });
+    say(a == b);
+    say(a == c);
+    say(a == Maybe.Nothing);
+    match wrap(Option.Some(P { x: 4, y: 5 })) {
+        Option.Some(inner) => {
+            match inner {
+                Option.Some(p) => say(p.x + p.y),
+                Option.None => say("inner none"),
+            }
+        },
+        Option.None => say("outer none"),
+    }
+    let mut v: Vec<Maybe> = Vec.new();
+    v.push(a);
+    v.push(Maybe.Nothing);
+    v.push(c);
+    let mut sum: i64 = 0;
+    for m in v {
+        match m {
+            Maybe.Just(p) => { sum += p.y; },
+            Maybe.Nothing => { sum += 100; },
+        }
+    }
+    say(sum);
+}

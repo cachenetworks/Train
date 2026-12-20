@@ -1,5 +1,19 @@
 # Known Issues and Limitations
 
+- The self-hosted compiler (`selfhost/`) reads Railway from a directory named
+  on the second line of its input or by `TRAIN_RAILWAY` (T0089 when a program
+  boards `railway.*` and neither is given). It has no install-location
+  search and does not read `railway.toml`, so library versions are not
+  checked. It still builds `Option`/`Result` from its own
+  `selfhost/src/prelude.carriage` and does not read `core/`.
+- Railway and the core library are found at compile time by directory. The
+  language server only supports `TRAIN_RAILWAY`/`TRAIN_CORE` and the default
+  places, not flags. A custom core library can add or change public types in
+  the prelude but the checker still requires `Option` and `Result` for `?` and
+  built-in features; there is no compilation mode without the core prelude.
+- `String`, `Vec`, `Slice`, `say`, `assert` and interpolation remain compiler
+  built-ins backed by the C runtime; see [docs/INTRINSICS.md](docs/INTRINSICS.md).
+
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
   It supports one explicit carriage, fixed scalar arrays, functions over
   `bool` and the integer types `i8` to `i64` and `u8` to `u64`, and owned
@@ -18,8 +32,7 @@
   generation is capped differently from `trainc`: type instances nest at most
   64 deep and the struct and enum tables hold fewer than 990 entries (both
   report T0071), and generic function instances are capped at 1000 as in
-  `trainc`. A generic enum whose payload is a struct or enum checks but is
-  rejected by the C backend with T0099, like non-generic ones. Trait-bounded
+  `trainc`. Trait-bounded
   generic functions (`<T: Trait>`) are supported (D-057); explicit type
   arguments, generic methods and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
@@ -31,11 +44,17 @@
   freed handle number is reused; the runtime panics on a double free or a use
   of a freed handle. No C sanitizer has been run over the generated code; the
   `TRAIN_STATS` live-object counts are the leak check.
-- Self-hosted methods cover inherent and trait `impl` blocks on non-generic
-  structs. Impls on enums, built-in types (`impl Trait for u8`) and generic
-  types (`impl<T> Trait for Pair<T>`) are rejected with T0099 (the parity cases
-  `run-pass/traits` and `run-pass/trait_defaults` stay UNSUPPORTED for this
-  reason), as are trait-bound generic methods. In the C backend a method call
+- Self-hosted methods cover inherent and trait `impl` blocks on structs, enums,
+  built-in scalar types (`bool`, `char`, integers) and generic types
+  (`impl<T> Name<T>`, D-062). Methods with their own type parameters, unsafe,
+  async or native methods, and impls on `String`/`Vec` (T0062) or floats stay
+  rejected. An associated function of a generic impl whose type arguments no
+  argument or expected result fixes (`Pair.mk()` with an unused `T`) is T0070
+  in the checker; trainc accepts it. An impl on a generic type is checked once
+  with opaque parameters (not re-checked per instance, so a body error that
+  only appears for one instance is not found by the checker). In the C backend
+  a built-in receiver is dispatched on its integer width, so impls on `u8` and
+  `i64` may share method names. A method call
   on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
   `&self` receivers. `pub` visibility across modules
   and unsafe/native/async/generic methods are rejected with T0099. A
@@ -46,7 +65,7 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (`railway.*` modules come from embedded sources; no Freight packages; board names are
+  carriages (`railway.*` modules come from the external Railway directory; no Freight packages; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.
@@ -79,14 +98,14 @@
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
   (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
   and struct or enum `Vec` elements are boxed on the heap (freed with the Vec).
-  Not supported: `Vec<Vec<T>>` and `Vec<Slice<T>>` (rejected `T0099` by the
-  backend), `for` over arrays or strings, a `Vec` held in a struct field
-  or enum payload (it loses its element kind, so only integer elements read
-  back correctly), mutating a struct inside a `Vec` in place, and enums
-  with struct payloads as elements. Owned values are `I` handles; `let b = a`, arguments, fields and
-  element reads copy deeply as in trainc (D-058). The checker rejects pushing
-  to a `Vec` or `String` held in a struct field in place (T0022), and an `if`
-  or `match` cannot yield a struct or enum value (the C emitter rejects it).
+  Nested `Vec<Vec<T>>`, a `Vec` in a struct field or enum payload, struct and
+  enum payloads (boxed on the heap), struct- or enum-valued `if`/`match`,
+  nested patterns in `match` arms and element paths such as
+  `v[i].field = x` are supported (D-063). Collections nest at most five
+  levels deep (T0099 beyond that). Not supported: `for` over arrays or
+  strings. Owned values are `I` handles; `let b = a`, by-value arguments,
+  fields and element reads copy deeply as in trainc (D-058); a `&self`
+  receiver is lent without a copy.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.
@@ -214,8 +233,8 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness after the round-3 merge, 78
-  MATCH, 3 MISMATCH, 53 UNSUPPORTED of 134 cases): `run-fail/cast_overflow` and
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 83
+  MATCH, 3 MISMATCH, 49 UNSUPPORTED of 135 cases): `run-fail/cast_overflow` and
   `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
   integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
   not checked for exhaustiveness; T0060 missing).

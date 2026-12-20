@@ -226,7 +226,7 @@ that already span lines. It never reorders or rewrites tokens. Each output is
 re-lexed and must equal the input token for token, with the same comments,
 or the file is left alone. That check stands in for a semantic guarantee.
 
-## D-028: Railway is embedded Train source under a reserved prefix (2026-12-19)
+## D-028: Railway is Train source under a reserved prefix (2026-12-19; embedding superseded by D-064)
 
 The standard library is written in Train and compiled with each program, like
 any boarded carriage. The sources are embedded with `include_str!`, so a
@@ -770,3 +770,73 @@ Private field access through `.` needs types, so it lives in `check.carriage`:
 reports T0033 on reads and `local.field = ..` writes when the field is not
 `pub`. The path drivers continue to the type checker after T0033-only resolver
 errors so every private access is reported, as in trainc.
+
+## D-062: Self-hosted impls on enums, built-in and generic types
+
+*Proposed.* A method is filed under an owner code (`check.owner_of`): the
+type's `ty_code`, with an instance of a generic type mapped to its template, so
+`impl<T> Pair<T>` serves every `Pair<..>`. `Method` records `selfty` (the code
+of `Self`, for a generic impl the instance `Pair<T>` over the impl's own
+parameters) and the impl's `gnames`/`gparams`; `self_ty` is now a type code.
+Like trainc, an impl's generics must be exactly the type's parameters in order
+(else T0013), bounds on struct, enum and impl parameters are T0013, an
+inherent method may not share a variant's name (T0025) and `impl` on a
+non-scalar built-in is T0062. A call substitutes the impl's parameters with the
+receiver's type arguments, or infers them from the arguments and the expected
+type for an associated function. Generic-impl bodies are checked once with
+opaque parameters. In the C emitter `EMeth.key` is the same code; a value finds
+its methods through `owner_key` (struct or enum index, template for instances,
+else the integer kind, which carries the width), `Self` is a shape
+(`cur_selfv`) rather than a struct index, and each instance of a generic impl's
+method (`MInst`) gets its prototype immediately and its body from `run`'s
+top level, because nesting instance bodies overflows the 1 MiB stack of the
+compiled self-hosted compiler.
+
+## D-063: Self-hosted boxed payloads, nested collections and lent `&self`
+
+*Proposed.* In the self-hosted C emitter an enum payload that is a struct or
+an enum is stored as a pointer to a heap box (`box_mem`), so every enum keeps
+a fixed layout of `I` words and recursive types such as an expression tree
+work. Copy, drop and equality helpers dereference the box. A `Vec` element
+code of `1000000 + inner` (`vbase()`) marks a nested `Vec`, and the runtime's
+`vec_copy_elem`/`vec_drop_elem` recurse on it; the checker encodes `Vec` and
+`Slice` in `ty_code` the same way and rejects more than five levels (T0099),
+which keeps `Ty` a plain comparable integer.
+
+A `&self` receiver is passed as a shallow alias: the caller keeps ownership
+and the callee neither copies nor frees it. The borrow checker already
+guarantees the receiver is not written during the call. Before this, each
+`&self` call deep-copied the receiver, which made the compiler quadratic on
+its own source (every lexer `peek` copied the source buffer). By-value
+`self` is copied by the caller and freed by the callee. Alternative
+considered: reference counting every handle; rejected for now because the
+lent receiver removes the dominant cost with no runtime change.
+
+## D-064: Railway and the core prelude are external libraries (2026-12-20)
+
+Railway moved from `crates/locomotive/railway` (embedded with `include_str!`,
+a hard-coded module list, virtual `<railway>/` paths) to a top-level `railway/`
+directory, and the `Option`/`Result` declarations moved from a Rust function in
+`train-types` to `core/prelude.carriage`. Each directory has a manifest
+(`railway.toml`, `core.toml`: name, version, supported compiler version
+prefixes). `trainc` finds them at run time: `--railway`/`--core`, then
+`TRAIN_RAILWAY`/`TRAIN_CORE`, then `railway/`/`core/` beside the executable or
+`../lib/train/<name>`, then the repository copy next to the compiler's source
+tree if it exists on disk. A flag or variable that names a missing directory is
+an error rather than a fall-through, so a typo cannot silently select a
+different library. `railway.a.b` is `a/b.carriage`; the module set is whatever
+files exist. Diagnostics show the real path.
+
+Compatibility rule: the manifest's `compiler` is a list of version prefixes
+(`1`, `1.2`); the compiler's version must match one, else `T0089` names both
+versions. The format is a flat `key = "value"` file so the compiler needs no
+TOML dependency. `--no-railway` rejects `board railway.*` (`T0089`) but keeps
+the core library, because the checker and built-in operations need
+`Option`/`Result`. `railway.*` still cannot be shadowed by project files.
+`train_types::check_modules` now takes the prelude module as an argument and
+exposes every `pub` enum or struct in it, not a fixed pair of names.
+Release archives and Junction toolchains carry `lib/train/{railway,core}`.
+
+The self-hosted compiler keeps its embedded byte-array copy of Railway
+(D-060); `railway_embed_is_current` now compares against the top-level
+`railway/`. Moving it to read the directory is future work.

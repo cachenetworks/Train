@@ -110,6 +110,8 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `manifest.freight` reader
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
 - [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
+- [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
+- [ ] Move `String`/`Vec` runtime operations out of the compiler (needs raw storage primitives; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`
@@ -122,8 +124,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Junction toolchain manager (local installs, default, per-directory pins; no downloads)
 - [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
 - [x] Remote Depot: protocol, `train login`, publish and fetch over HTTPS, reference server (`scripts/depot_server.py`), tests
-  - [ ] Deploy the registry at trainlang.xyz (not done; the site is outside this repository)
-  - [ ] *Proposed* Package signing for Depot
+  - Registry deployment and package signing are tracked under [Needs the project owner](#needs-the-project-owner).
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
 
@@ -138,83 +139,64 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Published documentation and tutorials (https://trainlang.xyz/learn.html and /docs/, rendered from this repository)
 - [x] Stable release ([v1.0.0](https://github.com/cachenetworks/Train/releases/tag/v1.0.0): Windows and Linux x86-64 archives)
 
-## Phase 8 - Self-hosting (v2.0)
+## Phase 8 — Self-hosting (v2.0)
 
-Scope: [native bootstrap subset](bootstrap/README.md).
+Two compilers written in Train exist. The first is the
+[native bootstrap subset](bootstrap/README.md), a small reference compiler
+that reached a fixed point on Linux x86-64. The second, and the active one
+(D-048), is the port of `trainc` in [selfhost/](selfhost/): it is built by
+`trainc`, emits C over `selfhost/runtime/`, and is checked against `trainc`
+by differential tests in `crates/locomotive/tests/`.
 
-- [x] Build a Train-written arithmetic subset compiler and bytecode VM with native differential tests
+### Bootstrap subset (reference, complete)
+- [x] Arithmetic subset compiler and bytecode VM with native differential tests
 - [x] Token spans, comments, identifiers and source diagnostics
-- [x] Functions, control flow, type checking and aggregate values (fixed i64 arrays)
-- [x] Compiler runtime, modules, file I/O and executable emission (one carriage, Python driver and C runtime)
-- [x] Compile the compiler with itself and verify a fixed-point rebuild (identical C and ELF on Linux x86-64)
+- [x] Functions, control flow, type checking and fixed i64 arrays
+- [x] Compiler runtime, modules, file I/O and executable emission
+- [x] Self-compile with a verified fixed point (identical C and ELF on Linux x86-64)
 
-## Self-hosted port (`selfhost/`)
+### Self-hosted port: done
+- [x] Lexer with recovery and UTF-8 decoding (`token.carriage`, `lexer.carriage`)
+- [x] Parser and arena AST: items, types, expressions, `struct`/`enum`, `match`, `for`, traits, impls, closures, foreign functions (`ast.carriage`, `parser.carriage`)
+- [x] Type checker with literal inference: all integer widths, `bool`, `char`, `String`, `Vec`, `Slice`, structs, enums, exhaustive `match`, generics, traits and bounds, closures (`check.carriage`)
+- [x] Ownership and borrow checking for the supported language (T0080–T0082, D-052)
+- [x] C emitter with value-copy semantics and deterministic frees (`emit.carriage`, D-058)
+- [x] Source from stdin or a named path; module loading with trainc's `board` lookup order (D-053)
+- [x] Multiple carriages, `pub` visibility, private fields, `railway.*` modules (D-055, D-060)
+- [x] Generic functions, structs and enums, monomorphised (D-054)
+- [x] Traits: declarations, default methods, bounds, impls on structs, enums, built-in scalars and generic types (D-057, D-062)
+- [x] Closures and `fn` values (D-059)
+- [x] Foreign functions, `unsafe fn` and `unsafe("reason")` blocks
+- [x] `Option`/`Result` prelude
+- [x] Nested `Vec<Vec<T>>`, struct and enum payloads, element-path assignment, struct- and enum-valued `if`/`match`, nested patterns (D-063)
+- [x] Parity harness and scoreboard against every `tests/` case (D-051)
 
-The active self-hosting approach (D-048): port the Rust `trainc` into the full
-Train language as an ordinary Freight project in [selfhost/](selfhost/), built
-by `trainc`, growing to parity and then compiling itself. This supersedes
-growing the `bootstrap/self` subset below; that subset is kept as a reference.
+### Self-hosted port: open
+- [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
+- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 83 of 135 match, 3 mismatch, 49 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
+  - [ ] `f32`/`f64` (blocks `railway.math`)
+  - [ ] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`)
+  - [ ] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`)
+  - [ ] `for` over arrays and strings; fixed-size arrays
+  - [ ] Generic methods; `unsafe`, `async` and native methods in impls
+  - [ ] Tasks: `track`, `spawn`/`await`/`cancel`, signals
+- [ ] Freight dependency packages in the module loader
+- [ ] File names on resolver and checker diagnostics (loader diagnostics already name the file)
+- [ ] A native backend, so the self-hosted compiler needs no C compiler
+- [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
 
-- [x] Lexer: token kinds and a byte-buffer lexer with recovery, ported from
-  `crates/train-lexer` ([selfhost/src/token.carriage](selfhost/src/token.carriage),
-  [selfhost/src/lexer.carriage](selfhost/src/lexer.carriage)), with a ticket of
-  lexer tests and UTF-8 scalar decoding
-- [~] Parser and AST: an arena AST
-  ([selfhost/src/ast.carriage](selfhost/src/ast.carriage)) and a
-  recursive-descent/Pratt parser
-  ([selfhost/src/parser.carriage](selfhost/src/parser.carriage)) with recovery,
-  and an S-expression pretty printer. Stage 2a: items (`fn`, `depart`, `board`,
-  `carriage`), types, blocks, `let`/expression statements, and the full
-  expression grammar with precedence. Stage 2b: `struct` and `enum`
-  declarations, struct and array literals, `match` with patterns, and `for`
-  loops (ranges and iterables). Also parses traits, impls, closures,
-  move/borrow initializers and string-interpolation decoding. Remaining work
-  includes FFI syntax.
-- [~] Type checker and literal inference
-  ([selfhost/src/check.carriage](selfhost/src/check.carriage)): scalar subset
-  (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-  `struct`s, `enum`s and `match` with exhaustiveness
-  checking, generic functions, structs and enums without trait bounds (type
-  arguments inferred as in `trainc`, T0070/T0071/T0072), functions, `if`/`else`,
-  `while`, `loop`/`break`/`continue`, blocks,
-  `let`, assignment, `say`/`assert`) with literal inference. Floats, traits,
-  trait-bounded generics and non-scalar enum payloads (in codegen) are rejected
-  with a diagnostic (T0099).
-- [~] Ownership and borrow checking: moves and shared/exclusive borrows in the
-  scalar subset (T0080/T0081/T0082), including cross-iteration move detection
-  in `while` bodies.
-- [~] Lowering and a C emitter
-  ([selfhost/src/emit.carriage](selfhost/src/emit.carriage)): a scalar C
-  backend over [selfhost/runtime/checked.h](selfhost/runtime/checked.h).
-  `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
-  checker (diagnostics, exit status) and codegen (program output) against
-  `trainc`.
-- [ ] Self-compile fixed point and full differential test against `trainc`
-  (needs aggregates, strings, generics and the rest of the language first)
-- [x] Read redirected source bytes from stdin and report frontend errors
-- [x] Named source paths and module file loading: `selfhost/src/load.train` reads an entry path from stdin and loads it and every boarded carriage through a read-only file shim, with trainc's `board` lookup order and T0006/T0012/T0025/T0032/T0034/T0036 diagnostics (D-053). Checking and code generation across carriages is still open (see below)
+## Architecture: separate compiler, core, Railway and runtime
 
-## Beyond the bootstrap subset
+- [x] Railway and the core prelude load from directories on disk, selected by flag, environment or install location, with no library source embedded in `trainc` (D-064)
+- [x] `--no-railway` minimal mode (the core prelude is still loaded)
+- [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
+- [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
+- [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
+- [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
+- [ ] A mode that skips the core prelude
+- [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test)
 
-- [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.
-  - [x] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
-  - [x] *Proposed* Owned `String` in the self-hosted subset: `String.new`/`String.from`, `len`, `push_str`, `push`, `==`, `say` and interpolation, checker + codegen, checked against trainc by differential tests
-  - [x] *Proposed* `Vec<scalar>` in the self-hosted subset, checker and codegen: `Vec.new`/`Vec.from`, `len`, `push`, indexing, element assignment (incl. compound), element-type and mutability checks, `vec_*` runtime, checked against trainc by the differential checker and codegen suites
-  - [x] *Proposed* `Vec.pop()` and integer-range `for` loops (`for i in a..b`/`a..=b`) in the self-hosted subset, checker + codegen, checked against trainc
-  - [x] *Proposed* `Vec.slice`/`String.slice`, `Slice<T>` (`len`, indexing, `T0030` on writes), `for x in v` over a `Vec` or `Slice`, and `String`/struct/enum `Vec` elements in the self-hosted subset, checker + codegen, checked against trainc
-  - [x] *Proposed* Value-copy semantics and freeing for owned values in the self-hosted C emitter (D-058): deep copies at every copy point, `move` transfers, scope-end frees, handle reuse; `selfhost_ownership.rs` checks output against trainc and zero live objects at exit
-  - [x] *Proposed* All integer widths (`i8`–`i64`, `u8`–`u64`) in the self-hosted C backend as locals, parameters, returns, struct fields, enum payloads and `Vec` elements, with per-width checked arithmetic and comparison (`runtime/checked.h`), checked `as` casts between integers, `bool`, `char` (checker T0069/T0027), the checker's per-expression types handed to the emitter, and the `while i < v.len()` loop, checked against trainc by differential codegen cases including overflow run-fail cases
-  - [ ] *Proposed* Owned strings and growable arrays, remainder: nested `Vec<Vec<T>>` and a struct- or enum-valued `if`/`match`
-  - [x] *Proposed* Structs, enums and match
-  - [x] *Proposed* Inherent `impl` methods on non-generic structs in the self-hosted subset (associated functions, `self`/`&self`/`&mut self`, `Self`), checker + codegen, checked against trainc; trait and generic impls stay T0099
-  - [x] *Proposed* Multiple carriages: qualified `module.name` resolution for functions, structs, enums, struct literals, types and patterns, `pub` visibility (T0032/T0033) and one module-qualified C program (`modules.carriage`, `check_paths.train`, `compile_paths.train`, D-055)
-  - [x] *Proposed* Private field access through `.` across carriages (T0033, `check.carriage` `field_visible`) and `railway.*` modules (embedded sources in `selfhost/src/railway.carriage`, D-060); `railway.math` is rejected with T0099 until `f64` is supported (`railway.vec` compiles with integer widths)
-  - [ ] *Proposed* Remaining module work: Freight dependency packages and file names on resolver/checker diagnostics (loader diagnostics already name the file)
-  - [x] *Proposed* Generic functions, structs and enums without trait bounds: checker (inference, instance re-check) and C backend (monomorphization), checked against trainc by `crates/locomotive/tests/selfhost_generics.rs`
-  - [x] *Proposed* Traits in the self-hosted subset: trait declarations (signatures and default methods), `impl Trait for Struct` for non-generic structs, `<T: A + B>` on generic functions with method calls on `T` resolved per instantiation, and trainc's trait diagnostics (T0024, T0025, T0013, T0039, T0062, T0073, T0074), checked by `crates/locomotive/tests/selfhost_traits.rs` (D-057)
-  - [ ] *Proposed* Traits, remainder: impls on enums, built-in types and generic types (`impl<T> Trait for Pair<T>`), bounds on struct/enum parameters; each stays T0099
-  - [x] *Proposed* Closures in the self-hosted subset: `fn` types, closure literals with annotated or contextually inferred parameters, named functions as values, indirect calls, copy captures, T0088/T0023/T0084 diagnostics, environment-block codegen (D-059), checked against trainc. Open: `move` closures (trainc has none), function values in collections/struct fields, `let f = |x| ...` parameter inference
-  - [x] *Proposed* Ownership and borrow checking (parity with train-types) for the supported subset: exact branch/`match` merges, `break`/`continue` flow, field and element writes to moved variables, write conflicts with live loans, and method-receiver reservations; inventory in [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md), 90 differential cases. Closure, task and slice rules (T0088, T0087, T0030) stay open with those constructs
-  - [x] *Proposed* Foreign functions in the self-hosted subset: `unsafe extern "C"` imports with integer/`bool` parameters and integer/`bool`/unit results (T0085, including conflicting signatures), `unsafe fn`, and `unsafe("reason")` blocks gating calls (T0083), checker + C backend, checked against trainc. `f64`/`str` import parameters are rejected (T0099) because the subset has no floats or borrowed `str`
-  - [ ] *Proposed* Tasks and the Cranelift-equivalent backend or a native emitter for Windows
-  - [~] *Proposed* Harness and scoreboard done (D-051); 47 of 134 cases match (2026-12-20). Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case
+## Needs the project owner
+
+- [ ] Deploy the registry at trainlang.xyz (the site is outside this repository)
+- [ ] *Proposed* Package signing for Depot (design decision pending)

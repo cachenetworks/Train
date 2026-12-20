@@ -59,6 +59,7 @@ codes are never reused.
 | T0086 | checker | Direct async call or unresolved worker or signal |
 | T0087 | checker | Task handle not awaited or cancelled exactly once on every path, or used as a value |
 | T0088 | checker | Invalid closure value: untyped parameter, write to or alias capture, or `return` without a known result type |
+| T0089 | loader | Core library or Railway missing, unreadable, incompatible with this compiler, or disabled by `--no-railway` |
 
 T0040-T0059 remain reserved; ownership diagnostics use T0080-T0083.
 

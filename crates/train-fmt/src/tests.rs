@@ -78,11 +78,12 @@ fn repository_files_are_idempotent() {
     assert!(seen > 50, "only {seen} files formatted");
 }
 
-/// The embedded standard library is already in Rail style.
+/// The external standard library and core prelude are already in Rail style.
 #[test]
 fn railway_sources_are_formatted() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../locomotive/railway");
-    for e in std::fs::read_dir(dir).unwrap().flatten() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = ["railway", "core"].iter().flat_map(|d| std::fs::read_dir(root.join(d)).unwrap().flatten());
+    for e in files.filter(|e| e.path().extension().is_some_and(|x| x == "carriage")) {
         let src = std::fs::read_to_string(e.path()).unwrap().replace("\r\n", "\n");
         assert_eq!(format(&src).unwrap(), src, "{}", e.path().display());
     }

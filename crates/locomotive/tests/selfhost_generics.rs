@@ -79,7 +79,7 @@ const CHECK: &[(&str, &str)] = &[
     ("fn swap<A, B>(a: A, b: B) -> B { b } fn go<X>(x: X) -> X { swap(1, x) } depart { say(go(true)); }", ""),
     ("fn show<T>(x: T) { say(x); } depart { show(1); }", "T0021"),
     ("fn show<T: Show>(x: T) -> T { x } depart { say(show(1)); }", "T0024"),
-    ("struct Boxed<T: Show> { v: T } depart { }", "T0099"),
+    ("struct Boxed<T: Show> { v: T } depart { }", "T0013"),
     ("fn bad<T>(x: U) -> T { x } depart { }", "T0024"),
     ("struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 1, second: true }; say(p.first); say(p.second); }", ""),
     ("struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 1, second: true }; say(p.second + 1); }", "T0028"),
@@ -226,12 +226,12 @@ fn generics_codegen_matches_trainc() {
             ));
         }
     }
-    // Unsupported by the backend: reported as T0099 without partial C.
+    // A generic enum with a struct payload compiles: the payload is boxed (D-063).
     {
         let source = "enum Opt<T> { Nothing, Just(T) } struct P { x: i64 } depart { let o = Opt.Just(P { x: 1 }); }";
-        let (status, error) = run(&tools.compile, source.as_bytes());
-        if status != Some(1) || !error.contains("T0099") || error.contains("#include") {
-            failures.push(format!("{source}\n    expected T0099, got {status:?}: {error}"));
+        let (status, code) = run(&tools.compile, source.as_bytes());
+        if status != Some(0) || !code.contains("#include") {
+            failures.push(format!("{source}\n    expected C, got {status:?}: {code}"));
         }
     }
     let _ = std::fs::remove_dir_all(&tools.dir);

@@ -7,6 +7,7 @@
 # $TRAIN_HOME (default ~/.train), and puts `train`, `trainc`, `signal` and
 # `junction` launchers in $TRAIN_HOME/bin. With --modify-path, that directory
 # is appended to PATH in ~/.profile; otherwise the command to do so is printed.
+# Railway (railway/) and the core library (core/) are copied to the toolchain's lib/train/.
 set -eu
 cd "$(dirname "$0")/.."
 TRAIN_HOME=${TRAIN_HOME:-$HOME/.train}

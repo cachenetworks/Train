@@ -679,8 +679,9 @@ fn parse_piped_source() {
         assert!(error.contains("T0099") && !error.contains("#include"), "{source}: {error}");
     }
     let (status, error) = run(b"struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }");
-    assert_eq!(status, Some(1));
-    assert!(error.contains("T0099") && !error.contains("#include"));
+    // Struct payloads are boxed and supported (D-063).
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -890,8 +891,27 @@ fn multi_carriage_resolution() {
     let checker = build("check_paths.train", "check_paths");
     let compiler = build("compile_paths.train", "compile_paths");
     let drive = |exe: &Path, entry: &Path| {
-        let mut child = Command::new(exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        // The Railway directory is the repository's `railway/`, named by TRAIN_RAILWAY.
+        let mut child = Command::new(exe)
+            .env("TRAIN_RAILWAY", root.join("../railway"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         child.stdin.take().unwrap().write_all(entry.to_str().unwrap().replace('\\', "/").as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
+    };
+    // Like `drive`, with an explicit request: the entry path, then optionally
+    // a newline and a Railway directory. TRAIN_RAILWAY is set only if given.
+    let drive_with = |exe: &Path, request: String, env: Option<&Path>| {
+        let mut command = Command::new(exe);
+        command.env_remove("TRAIN_RAILWAY").stdin(Stdio::piped()).stdout(Stdio::piped());
+        if let Some(dir) = env {
+            command.env("TRAIN_RAILWAY", dir);
+        }
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(request.as_bytes()).unwrap();
         let result = child.wait_with_output().unwrap();
         (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
     };
@@ -997,7 +1017,7 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.status.code(), expected.status.code(), "{name}");
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
-    // Railway modules load from the embedded sources. `railway.math` has `f64`
+    // Railway modules load from the external `railway/` directory. `railway.math` has `f64`
     // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
     // accepts it), never a crash or generated C. `railway.vec` returns
     // `Option<u64>`, which the integer-width backend now compiles.
@@ -1016,18 +1036,48 @@ fn multi_carriage_resolution() {
         assert_eq!(status, Some(1), "{text}");
         assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// The embedded `railway.*` sources must match the real files.
-#[test]
-fn railway_embed_is_current() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let embed = std::fs::read_to_string(manifest.join("../../selfhost/src/railway.carriage")).unwrap();
-    for name in ["math", "text", "vec"] {
-        let source = std::fs::read(manifest.join(format!("railway/{name}.carriage"))).unwrap();
-        let list: Vec<String> = source.iter().map(u8::to_string).collect();
-        let want = format!("pub fn {name}_source() -> Vec<i64> {{\n    Vec.from([{}])\n}}", list.join(", "));
-        assert!(embed.contains(&want), "selfhost/src/railway.carriage is stale for {name}; regenerate it");
+    // Railway is not embedded: the already-built self-hosted compiler picks up
+    // a modified copy of the library, named on the second input line or by
+    // TRAIN_RAILWAY, and reports T0089 when no directory is given.
+    let custom = dir.join("custom_railway");
+    std::fs::create_dir_all(custom.join("deep")).unwrap();
+    std::fs::write(custom.join("extra.carriage"), "carriage railway.extra;\npub fn nine() -> i64 { 9 }\n").unwrap();
+    std::fs::write(custom.join("deep/well.carriage"), "carriage railway.deep.well;\npub fn depth() -> i64 { 40 }\n")
+        .unwrap();
+    std::fs::write(
+        &entry,
+        "board railway.extra; board railway.deep.well; depart { say(extra.nine() + well.depth()); }",
+    )
+    .unwrap();
+    let slash = |p: &Path| p.to_str().unwrap().replace('\\', "/");
+    let (status, c_code) = drive_with(&compiler, format!("{}\n{}\n", slash(&entry), slash(&custom)), None);
+    assert_eq!(status, Some(0), "{c_code}");
+    std::fs::write(dir.join("program.c"), &c_code).unwrap();
+    let program = dir.join(locomotive::exe_name("generated"));
+    let mut cc = tool.to_command();
+    cc.current_dir(&dir).arg("program.c");
+    if tool.is_like_msvc() {
+        cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
+    } else {
+        cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
     }
+    assert!(cc.status().unwrap().success(), "{c_code}");
+    let ran = Command::new(&program).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "49");
+    // The same through the environment variable.
+    assert_eq!(drive_with(&checker, slash(&entry), Some(&custom)).0, Some(0));
+    // The stock library has no `railway.extra`.
+    let (status, text) = drive_with(&checker, slash(&entry), Some(&root.join("../railway")));
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("T0032"), "{text}");
+    // No directory at all.
+    for exe in [&checker, &compiler] {
+        let (status, text) = drive_with(exe, slash(&entry), None);
+        assert_eq!(status, Some(1), "{text}");
+        assert!(text.contains("T0089") && !text.contains("#include"), "{text}");
+    }
+    // A program that boards no Railway module needs no directory.
+    std::fs::write(&entry, "depart { say(1); }").unwrap();
+    assert_eq!(drive_with(&compiler, slash(&entry), None).0, Some(0));
+    std::fs::remove_dir_all(dir).unwrap();
 }

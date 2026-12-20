@@ -55,6 +55,12 @@ const COPY_PROGRAMS: &[&str] = &[
     r#"struct W<T> { v: T } fn mk<T>(x: T) -> W<T> { W { v: x } } depart { let a = mk(String.from("hi")); let b = a; say(a.v); say(b.v); let c = mk(Vec.from([1, 2])); say(c.v.len()); }"#,
     r#"fn pick<T>(a: T, b: T, first: bool) -> T { if first { a } else { b } } depart { let x = String.from("l"); let y = String.from("r"); say(pick(x, y, false)); say(x); say(y); }"#,
     r#"enum Option<T> { Some(T), None } depart { let o = Option.Some(String.from("s")); match o { Option.Some(s) => { say(s); }, Option.None => { say(0); } } let p: Option<String> = Option.None; match p { Option.Some(s) => { say(s); }, Option.None => { say(1); } } }"#,
+    // Struct and enum payloads in enums (boxed), nested Vecs, struct- and
+    // enum-valued `if`/`match`, and assignment through element paths.
+    include_str!("ownership/enum_payloads.train"),
+    include_str!("ownership/nested_vec.train"),
+    include_str!("ownership/aggregate_branches.train"),
+    include_str!("ownership/element_paths.train"),
 ];
 
 const LEAK_FREE_PROGRAMS: &[&str] = &[

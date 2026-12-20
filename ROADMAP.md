@@ -22,6 +22,11 @@ reflects the code in this repository.
 | v1.5.0 | Transcontinental | Expanded platform support | — |
 | v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64, active port parses stdin, full language parity pending |
 
+Toward v2.0.0: Railway and the core prelude are now external libraries
+(D-064). Remaining decoupling work: make the self-hosted compiler read them
+instead of its embedded copy, and move more of the runtime and built-ins into
+Train once the language has raw storage primitives ([intrinsics](docs/INTRINSICS.md)).
+
 The pre-1.0 rows record historical milestones. For current support and
 limitations see [Progress](PROGRESS.md) and [Known issues](KNOWN_ISSUES.md).
 

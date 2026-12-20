@@ -13,7 +13,12 @@ fuzz_target!(|data: &[u8]| {
         .spawn(move || {
             let parsed = train_parser::parse_source(FileId(0), &src);
             if parsed.diagnostics.is_empty() {
-                let _ = train_types::check(&parsed.program, parsed.expr_count);
+                let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/prelude.carriage");
+                let text = std::fs::read_to_string(path).expect("core/prelude.carriage");
+                let core = train_parser::parse_source(FileId(0), &text);
+                let prelude =
+                    train_ast::Module { name: "core.prelude".into(), file: FileId(0), items: core.program.items };
+                let _ = train_types::check(&parsed.program, parsed.expr_count, &prelude);
             }
         })
         .expect("failed to spawn checker thread")

@@ -5,6 +5,35 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: Railway is loaded from a directory (second input line
+  or `TRAIN_RAILWAY`) instead of byte arrays compiled into the compiler;
+  `selfhost/src/railway.carriage` is removed. Boarding `railway.*` with no
+  directory gives T0089. Nested Railway modules work.
+- Self-hosted compiler: self-compile fixed point. The compiler built by
+  `trainc` and the compiler built from its own C output emit identical C for
+  the compiler's source (`selfhost_fixed_point` test, ignored by default).
+- Self-hosted compiler: struct and enum payloads in enums (boxed on the
+  heap), nested `Vec<Vec<T>>` (up to five levels), a `Vec` in a struct field or
+  enum payload with its element type kept, struct- and enum-valued `if`/`match`,
+  nested patterns in `match` arms, assignment through element paths
+  (`v[i].field = x`), functions whose tail expression diverges in every arm,
+  and foreign functions declared in a boarded carriage (their C names are no
+  longer module-qualified). A `&self` receiver is now lent to the callee
+  instead of deep-copied (D-063). New ownership tests
+  `enum_payloads`, `nested_vec`, `aggregate_branches` and `element_paths`.
+
+- Railway and the core prelude are external to the compiler (D-064). Railway
+  moved to `railway/` (with `railway.toml`) and the `Option`/`Result`
+  declarations to `core/prelude.carriage` (with `core.toml`). `trainc` and
+  `train` accept `--railway <dir>`, `--core <dir>` and `--no-railway`, and read
+  `TRAIN_RAILWAY` / `TRAIN_CORE`, directories beside the executable, then the
+  repository copy. Manifests declare compatible compiler versions; problems
+  are new error `T0089`. Editing Railway needs no compiler rebuild. Release
+  archives and Junction toolchains ship `lib/train/railway` and
+  `lib/train/core`. `locomotive::RAILWAY` is gone (use `list_modules`), and
+  `train_types::check`/`check_modules` take the prelude module. New
+  `docs/INTRINSICS.md` lists what remains built into the compiler.
+
 - trainc runtime: unshared strings and vectors are now updated in place with
   doubling capacity, so `push`, `pop` and element writes are amortised O(1)
   instead of copying the whole buffer (D-061). Copies still behave as
@@ -29,6 +58,14 @@ minor versions may contain breaking changes.
   train-types. A comparison's right operand now takes the left operand's type
   as its expected type, so `x == Option.None` infers `T` in the checker and
   the emitter.
+- Self-hosted port (`selfhost/`): trait remainder (D-062). Inherent and trait
+  impls on enums, on built-in scalar types (`impl Trait for u8`) and on generic
+  types (`impl<T> Trait for Pair<T>`, `impl<T> Pair<T>`), with method calls,
+  associated functions (type arguments inferred from arguments or the expected
+  type), default methods and trait bounds satisfied by them. Bounds on struct,
+  enum and impl type parameters are T0013 and `impl` on `String`/`Vec` is T0062,
+  as in trainc. `run-pass/traits` and `run-pass/trait_defaults` now compile with
+  output identical to trainc.
 - Self-hosted port (`selfhost/`): traits. Trait declarations with default
   methods, `impl Trait for Struct`, `<T: A + B>` bounds on generic functions
   (method calls on `T` resolved per instantiation, so static dispatch through
@@ -36,8 +73,7 @@ minor versions may contain breaking changes.
   trait, `Self` outside impls), T0025, T0013, T0039 (no method through the
   bounds), T0062 (inherent impl on a built-in), T0073 (missing, extra or
   mismatched impl method) and T0074 (bound not satisfied). Checker diagnostics
-  are now ordered by source position like trainc's. Impls on enums, built-ins
-  and generic types stay T0099. Differential tests in
+  are now ordered by source position like trainc's. Differential tests in
   `crates/locomotive/tests/selfhost_traits.rs`; parity cases
   `compile-fail/trait_errors` and `trait_self_errors` now MATCH.
 - Self-hosted parity fixes: mutating built-in methods (`push`, `push_str`, `pop`)

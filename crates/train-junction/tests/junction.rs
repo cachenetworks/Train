@@ -82,3 +82,24 @@ fn install_switch_pin_and_run() {
     assert!(!ok && err.contains("no toolchain is active"), "{err}");
     std::fs::remove_dir_all(env.home.parent().unwrap()).unwrap();
 }
+
+/// Railway and the core library are installed beside `bin/`, where trainc finds them.
+#[test]
+fn install_copies_libraries_next_to_bin() {
+    let env = Env::new("libs");
+    let pkg = env.work.join("pkg");
+    fake_tools(&pkg.join("bin"));
+    for lib in ["railway", "core"] {
+        let dir = pkg.join("lib/train").join(lib);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join(format!("{lib}.toml")), "x").unwrap();
+        std::fs::write(dir.join("sub/m.carriage"), "y").unwrap();
+    }
+    let (ok, out, err) = env.run(&env.work, &["install", pkg.join("bin").to_str().unwrap(), "--name", "t"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("railway") && out.contains("core"), "{out}");
+    let installed = env.home.join("toolchains/t/lib/train");
+    assert!(installed.join("railway/railway.toml").is_file());
+    assert!(installed.join("railway/sub/m.carriage").is_file());
+    assert!(installed.join("core/core.toml").is_file());
+}

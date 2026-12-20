@@ -8,13 +8,13 @@ board token;
 board lexer;
 board ast;
 board parser;
-board railway;
 
 unsafe extern "C" fn loco_path_clear();
 unsafe extern "C" fn loco_path_push(byte: i32);
 unsafe extern "C" fn loco_file_open() -> i32;
 unsafe extern "C" fn loco_file_next() -> i32;
 unsafe extern "C" fn loco_file_close();
+unsafe extern "C" fn loco_env_railway(index: i32) -> i32;
 
 pub fn max_modules() -> u64 {
     4096
@@ -269,6 +269,9 @@ struct Loader {
     diags: Vec<LDiag>,
     // Entry directory, used as the second place `board` looks.
     root: Vec<i64>,
+    // Directory of the Railway standard library, ending in `/`; empty when
+    // none was given.
+    railway: Vec<i64>,
     // Arena sizes at the start of each module (stride 8: exprs, types, pats,
     // items, lets, params, fors, closure params), plus one closing record.
     marks: Vec<u64>,
@@ -425,12 +428,21 @@ impl Loader {
         if self.names.find(target) >= 0 { return; }
         let wanted = text(target);
         if starts_with(target, railway_prefix()) {
-            let which = text(target);
-            let mut body: Vec<i64> = Vec.new();
-            if which == String.from("railway.math") { body = railway.math_source(); }
-            if which == String.from("railway.text") { body = railway.text_source(); }
-            if which == String.from("railway.vec") { body = railway.vec_source(); }
-            if body.len() == 0 {
+            if self.railway.len() == 0 {
+                self.diag(String.from("T0089"), "cannot board `{wanted}`: no Railway directory was given (second input line or TRAIN_RAILWAY)", m, start, end);
+                return;
+            }
+            // `railway.a.b` is `<railway dir>/a/b.carriage`.
+            let inner = slashed(target);
+            let mut real = self.railway;
+            let mut k: u64 = railway_prefix().len();
+            while k < inner.len() {
+                real.push(inner[k]);
+                k += 1;
+            }
+            real = concat(real, ext());
+            let lib = read_file(real);
+            if !lib.found {
                 self.diag(String.from("T0032"), "no Railway module `{wanted}`", m, start, end);
                 return;
             }
@@ -438,11 +450,9 @@ impl Loader {
                 self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
                 return;
             }
-            let mut shown_path = concat(Vec.from([60, 114, 97, 105, 108, 119, 97, 121, 62, 47]), slashed(target));
-            shown_path = concat(shown_path, ext());
             self.names.add(target);
-            self.paths.add(shown_path);
-            self.srcs.add(body);
+            self.paths.add(real);
+            self.srcs.add(lib.bytes);
             return;
         }
         let file_name = concat(slashed(target), ext());
@@ -480,14 +490,50 @@ pub struct LoadOut {
     pub marks: Vec<u64>,
 }
 
-// Load the entry file at `entry` and every carriage it reaches.
-pub fn load(entry: Vec<i64>) -> LoadOut {
+// The Railway directory named by the TRAIN_RAILWAY environment variable, or
+// empty when it is unset.
+fn env_railway() -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("loco_env_railway reads one byte of TRAIN_RAILWAY") { loco_env_railway(i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    out
+}
+
+// Load the entry file and every carriage it reaches. `request` is the entry
+// path, optionally followed by a newline and the Railway directory; without
+// that second line the TRAIN_RAILWAY environment variable is used. Railway is
+// never embedded in the compiler.
+pub fn load(request: Vec<i64>) -> LoadOut {
+    let mut first: Vec<i64> = Vec.new();
+    let mut second: Vec<i64> = Vec.new();
+    let mut seen = false;
+    let mut at: u64 = 0;
+    while at < request.len() {
+        let c = request[at];
+        if !seen && c == 10 { seen = true; }
+        else if seen { second.push(c); }
+        else { first.push(c); }
+        at += 1;
+    }
+    let entry = trim(first);
+    let mut lib = trim(second);
+    if lib.len() == 0 { lib = env_railway(); }
+    if lib.len() > 0 {
+        let last = lib[lib.len() - 1];
+        if last != 47 && last != 92 { lib.push(47); }
+    }
     let mut l = Loader {
         names: new_table(),
         paths: new_table(),
         srcs: new_table(),
         diags: Vec.new(),
         root: dir_of(entry),
+        railway: lib,
         marks: Vec.new(),
     };
     let mut shared = ast.new_ast();
