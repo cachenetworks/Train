@@ -1,5 +1,17 @@
 # Known Issues and Limitations
 
+- The self-hosted LLVM backend (`selfhost/src/llvm.carriage`, D-065) needs
+  LLVM (clang) to turn IR into an executable and still links the C runtime
+  (`rt_export.c`, `input.c`, `files.c`); nothing is rewritten in Train yet. It
+  ports every construct the C backend supports and rejects the same ones with
+  T0099 (no `f32`/`f64`, tasks, generic methods, closures in collections or
+  struct fields). The `rt_` symbol prefix differs from the C names. Checked
+  arithmetic is a runtime call per operation, so generated code is slower than
+  it could be. The runtime words some panics differently from `trainc` (casts,
+  negation, slice bounds); the backend shares those messages with the C
+  backend. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
+  minutes to compile itself); the clang-built compiler takes 3 seconds.
+
 - The self-hosted compiler (`selfhost/`) reads Railway from a directory named
   on the second line of its input or by `TRAIN_RAILWAY` (T0089 when a program
   boards `railway.*` and neither is given). It has no install-location

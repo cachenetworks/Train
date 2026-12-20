@@ -10,6 +10,14 @@ minor versions may contain breaking changes.
   (`mem.ll` and a per-platform file). Tested by `selfhost_rt` (needs clang).
   Checked arithmetic is ported to LLVM IR with overflow intrinsics
   (`arith.ll`). No backend uses either yet (D-066).
+
+- Self-hosted compiler: an LLVM IR backend (`selfhost/src/llvm.carriage`,
+  drivers `compile_llvm.train` and `compile_paths_llvm.train`, D-065). It
+  covers everything the C backend does (scalars, structs, enums, strings,
+  vecs, ownership, generics, traits, closures, foreign functions, multiple
+  carriages) over the C runtime exported by `selfhost/runtime/rt_export.c`,
+  and compiles itself to a fixed point. Tests: `selfhost_llvm` and the ignored
+  `selfhost_llvm_fixed_point`.
 - Self-hosted compiler: Railway is loaded from a directory (second input line
   or `TRAIN_RAILWAY`) instead of byte arrays compiled into the compiler;
   `selfhost/src/railway.carriage` is removed. Boarding `railway.*` with no

@@ -182,7 +182,17 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Tasks: `track`, `spawn`/`await`/`cancel`, signals
 - [ ] Freight dependency packages in the module loader
 - [ ] File names on resolver and checker diagnostics (loader diagnostics already name the file)
-- [ ] A native backend, so the self-hosted compiler needs no C compiler
+- [ ] A native backend, so the self-hosted compiler needs no C compiler (the LLVM backend below removes the C *emitter*; the runtime shims are still C)
+- [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)
+  - [x] Scalars, control flow, checked arithmetic and casts, `say`, `assert`
+  - [x] Structs, enums, nested `match`, methods, equality
+  - [x] `String`, `Vec`, `Slice`, boxed payloads, nested Vecs, ownership (copy/drop), leak-free under `TRAIN_STATS`
+  - [x] Generics, traits, closures, foreign functions, multi-carriage programs
+  - [x] Self-compile fixed point of the LLVM driver (`selfhost_llvm_fixed_point`, ignored test)
+  - [ ] Rewrite the C runtime (`checked.h`, `strvec.h`, `rt_export.c`) in Train
+  - [ ] Checked arithmetic as IR (overflow intrinsics) instead of runtime calls
+  - [ ] Emit objects or executables directly (no clang) once the runtime is Train
+  - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
 
 ## Architecture: separate compiler, core, Railway and runtime
