@@ -7,11 +7,41 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32) }
 
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
 // allows (scalars, String, structs and enums).
+// train-types' rule for `unsafe extern "C"` imports: a symbol that is not
+// reserved by the runtime (identifiers are ASCII by construction), integer or
+// `bool` parameters, and an integer, `bool` or unit result. trainc also allows
+// `f64` and `str` (`const char*`) parameters; the self-hosted subset has no
+// floats and no borrowed `str`, so those are rejected earlier as unsupported.
+fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
+    if sig.ret != ret || sig.params.len() != params.len() { return false; }
+    let mut i: u64 = 0;
+    while i < params.len() {
+        if sig.params[i] != params[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
+    let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
+        || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
+        || name == String.from("__stdio_common_vsprintf");
+    if reserved { return false; }
+    if name.len() >= 6 && name.slice(0, 6) == String.from("train_") { return false; }
+    if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
+    let mut i: u64 = 0;
+    while i < params.len() {
+        if !int_type(params[i]) && params[i] != Ty.Bool { return false; }
+        i += 1;
+    }
+    int_type(ret) || ret == Ty.Bool || ret == Ty.Unit
+}
+
 fn ty_code(ty: Ty) -> u32 {
     match ty {
         Ty.Bool => 1,
@@ -27,6 +57,7 @@ fn ty_code(ty: Ty) -> u32 {
         Ty.U64 => 11,
         Ty.Struct(i) => 1000 + i,
         Ty.Enum(i) => 2000 + i,
+        Ty.Param(i) => 3000 + i,
         _ => 0,
     }
 }
@@ -43,9 +74,17 @@ fn ty_from_code(c: u32) -> Ty {
     if c == 9 { return Ty.U16; }
     if c == 10 { return Ty.U32; }
     if c == 11 { return Ty.U64; }
+    if c >= 3000 { return Ty.Param(c - 3000); }
     if c >= 2000 { return Ty.Enum(c - 2000); }
     if c >= 1000 { return Ty.Struct(c - 1000); }
     Ty.Error
+}
+
+fn is_builtin_type(text: String) -> bool {
+    text == String.from("bool") || text == String.from("char") || text == String.from("String")
+        || text == String.from("i8") || text == String.from("i16") || text == String.from("i32") || text == String.from("i64")
+        || text == String.from("u8") || text == String.from("u16") || text == String.from("u32") || text == String.from("u64")
+        || text == String.from("str") || text == String.from("f32") || text == String.from("f64")
 }
 
 fn name(ty: Ty) -> String {
@@ -68,6 +107,7 @@ fn name(ty: Ty) -> String {
         Ty.Struct(_) => String.from("a struct value"),
         Ty.Enum(_) => String.from("an enum value"),
         Ty.Vec(_) => String.from("a Vec value"),
+        Ty.Param(_) => String.from("a type parameter"),
         Ty.Slice(_) => String.from("a Slice value"),
     }
 }
@@ -110,20 +150,34 @@ fn displayable(ty: Ty) -> bool {
     int_type(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
 }
 
+// `unsafe_fn` marks `unsafe fn` and native imports: calling one needs an
+// enclosing `unsafe("reason") { ... }` block. `foreign` marks an
+// `unsafe extern "C"` import, which has no body.
 struct Signature {
     name: String,
     node: u32,
     params: Vec<Ty>,
     ret: Ty,
+    unsafe_fn: bool,
+    foreign: bool,
 }
 
 // A registered struct declaration: field names paired with their resolved
 // types, in declaration order.
+//
+// A generic struct is a template: `generics` holds its `Ty.Param`s and its
+// fields mention them. Each `Name<args>` use is an instance (`tmpl` names the
+// template, `targs` the arguments) with fields substituted once, so instances
+// are ordinary structs everywhere else. Templates are never values.
 struct StructInfo {
     name: String,
     node: u32,
     field_names: Vec<String>,
     field_types: Vec<Ty>,
+    generics: Vec<Ty>,
+    tmpl: u32,
+    targs: Vec<Ty>,
+    filled: bool,
 }
 
 // A registered enum: each variant's name paired with its payload field types
@@ -137,6 +191,34 @@ struct EnumInfo {
     name: String,
     node: u32,
     variants: Vec<VariantInfo>,
+    generics: Vec<Ty>,
+    tmpl: u32,
+    targs: Vec<Ty>,
+    filled: bool,
+}
+
+// A generic function: its signature lives in `functions[fidx]` with `params`
+// standing for the type parameters. Each distinct set of concrete type
+// arguments becomes one `InstFn`, whose body is re-checked with the arguments.
+struct GenFn {
+    fidx: u64,
+    params: Vec<Ty>,
+    names: Vec<String>,
+    failed: bool,
+}
+
+struct InstFn {
+    gen: u64,
+    args: Vec<Ty>,
+    key: String,
+}
+
+// The result of matching a parameter type against an argument type: whether
+// they agree, and the (possibly extended) type-argument map. `Ty.Infer` marks
+// an argument not inferred yet.
+struct Unif {
+    ok: bool,
+    map: Vec<Ty>,
 }
 
 // What a pattern contributes to exhaustiveness. `wild` marks an irrefutable
@@ -172,7 +254,15 @@ struct Checker {
     ret: Ty,
     depth: u32,
     loops: u64,
+    // Number of enclosing `unsafe("reason")` blocks in the current function.
+    unsafe_depth: u64,
     broke: bool,
+    gens: Vec<GenFn>,
+    insts: Vec<InstFn>,
+    pnames: Vec<String>,
+    scope_names: Vec<String>,
+    scope_tys: Vec<Ty>,
+    types_defined: bool,
     // Ownership flow state (see the "ownership flow" section below).
     reserved: Vec<u32>,
     brk: Vec<bool>,
@@ -210,10 +300,26 @@ impl Checker {
             if elem == Ty.Error { return Ty.Error; }
             return Ty.Slice(ty_code(elem));
         }
-        if n.is_array || n.module.len() != 0 || n.args.len() != 0 {
-            return self.unsupported(String.from("array, qualified or generic types"), n.span);
+        if n.is_array || n.module.len() != 0 {
+            return self.unsupported(String.from("array or qualified types"), n.span);
         }
         let text = n.name;
+        if text == String.from("Vec") {
+            self.diag(String.from("T0072"), String.from("`Vec` takes 1 type argument"), n.span);
+            return Ty.Error;
+        }
+        let pk = self.scope_index(text);
+        if pk != ast.none_id() {
+            if n.args.len() != 0 {
+                self.diag(String.from("T0072"), "`{text}` takes no type arguments", n.span);
+                return Ty.Error;
+            }
+            return self.scope_tys[pk as u64];
+        }
+        if n.args.len() != 0 && is_builtin_type(text) {
+            self.diag(String.from("T0072"), "`{text}` takes no type arguments", n.span);
+            return Ty.Error;
+        }
         if text == String.from("bool") { return Ty.Bool; }
         if text == String.from("char") { return Ty.Char; }
         if text == String.from("i8") { return Ty.I8; }
@@ -231,9 +337,9 @@ impl Checker {
         }
         if text == String.from("Self") && self.self_ty != ast.none_id() { return Ty.Struct(self.self_ty); }
         let si = self.struct_index(text);
-        if si != ast.none_id() { return Ty.Struct(si); }
+        if si != ast.none_id() { return self.apply_type_args(Ty.Struct(si), n.args, text, n.span); }
         let ei = self.enum_index(text);
-        if ei != ast.none_id() { return Ty.Enum(ei); }
+        if ei != ast.none_id() { return self.apply_type_args(Ty.Enum(ei), n.args, text, n.span); }
         self.diag(String.from("T0024"), "unknown type `{text}`", n.span);
         Ty.Error
     }
@@ -296,13 +402,16 @@ impl Checker {
 
     fn signature(&mut self, id: u32) {
         let f = self.tree.fns[id as u64];
-        if f.is_unsafe || f.is_foreign || f.is_async || f.receiver != 0 || f.generics.len() > 0 || f.body == ast.none_id() {
-            self.unsupported(String.from("unsafe, native, async, generic or receiver functions and declarations without bodies"), f.span);
+        if f.is_async || f.receiver != 0 || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
+            self.unsupported(String.from("async, receiver or generic native functions and declarations without bodies"), f.span);
             return;
         }
-        if f.name == String.from("say") || f.name == String.from("assert") || self.function(f.name) != ast.none_id() {
-            self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
-            return;
+        let mut gparams: Vec<Ty> = Vec.new();
+        if f.generics.len() > 0 {
+            if self.tree.is_bounded(f.span.start) {
+                self.unsupported(String.from("trait-bounded generics"), f.span);
+            }
+            gparams = self.enter_generics(f.generics, f.span);
         }
         let mut params: Vec<Ty> = Vec.new();
         let mut i: u64 = 0;
@@ -312,33 +421,80 @@ impl Checker {
         }
         let mut ret = Ty.Unit;
         if f.has_ret { ret = self.resolve(f.ret); }
-        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret });
+        self.leave_generics();
+        let existing = self.function(f.name);
+        // As in train-types, an import is validated, then checked against an
+        // earlier import of the same symbol, before the duplicate-name check.
+        if f.is_foreign {
+            if !native_import_ok(f.name, params, ret) {
+                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
+                return;
+            }
+            if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
+                self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
+                return;
+            }
+        }
+        if f.name == String.from("say") || f.name == String.from("assert") || existing != ast.none_id() {
+            self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
+            return;
+        }
+        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret, unsafe_fn: f.is_unsafe || f.is_foreign, foreign: f.is_foreign });
+        if f.generics.len() > 0 {
+            self.gens.push(GenFn { fidx: self.functions.len() - 1, params: gparams, names: f.generics, failed: false });
+        }
     }
 
     fn body(&mut self, id: u32, ret: Ty) {
         self.ret = ret;
+        // An `unsafe fn` body is not itself an unsafe context, as in trainc.
+        self.unsafe_depth = 0;
         let actual = self.block(id, ret);
         self.expect(actual, ret, self.tree.blocks[id as u64].span);
     }
 
     fn check_fn(&mut self, index: u64) {
         let sig = self.functions[index];
-        let f = self.tree.fns[sig.node as u64];
+        if sig.foreign { return; }
+        let gi = self.generic_of(index);
+        let before = self.diags.len();
+        if gi != ast.none_id() {
+            self.scope_names = self.gens[gi as u64].names;
+            self.scope_tys = self.gens[gi as u64].params;
+        }
+        self.check_with(sig.node, sig.params, sig.ret);
+        if gi != ast.none_id() {
+            self.leave_generics();
+            if self.diags.len() > before {
+                let mut g = self.gens[gi as u64];
+                g.failed = true;
+                self.gens[gi as u64] = g;
+            }
+        }
+    }
+
+    fn check_with(&mut self, node: u32, params: Vec<Ty>, ret: Ty) {
+        let f = self.tree.fns[node as u64];
         let mut i: u64 = 0;
         while i < f.params.len() {
             let p = self.tree.params[f.params[i] as u64];
-            self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: sig.params[i], mutable: p.mutable });
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
-        self.body(f.body, sig.ret);
+        self.body(f.body, ret);
         self.locals = Vec.new();
     }
 
     fn block(&mut self, id: u32, hint: Ty) -> Ty {
         let b = self.tree.blocks[id as u64];
-        if b.unsafe_reason.len() > 0 {
-            return self.unsupported(String.from("unsafe blocks"), b.span);
-        }
+        let boundary: u64 = if b.unsafe_reason.len() > 0 { 1 } else { 0 };
+        self.unsafe_depth += boundary;
+        let result = self.block_inner(b, hint);
+        self.unsafe_depth -= boundary;
+        result
+    }
+
+    fn block_inner(&mut self, b: ast.BlockNode, hint: Ty) -> Ty {
         let base = self.locals.len();
         let mut diverges = false;
         let mut i: u64 = 0;
@@ -522,9 +678,9 @@ impl Checker {
             ast.EKind.Binary(op, left, right) => self.binary(op, left, right, span, hint),
             ast.EKind.Assign(target, value) => self.assign(target, value, false, span),
             ast.EKind.AssignOp(_, target, value) => self.assign(target, value, true, span),
-            ast.EKind.Call(id, args) => self.call(id, args, span),
-            ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span),
-            ast.EKind.Field(base, fname) => self.field_access(base, fname, span),
+            ast.EKind.Call(id, args) => self.call(id, args, span, hint),
+            ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span, hint),
+            ast.EKind.Field(base, fname) => self.field_access(base, fname, span, hint),
             ast.EKind.MethodCall(recv, mname, margs) => {
                 let depth = self.reserved.len();
                 let t = self.method_or_variant(recv, mname, margs, span, hint);
@@ -811,7 +967,7 @@ impl Checker {
         yes_type
     }
 
-    fn struct_lit(&mut self, module: String, sname: String, inits: Vec<u32>, span: token.Span) -> Ty {
+    fn struct_lit(&mut self, module: String, sname: String, inits: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         if module.len() > 0 { return self.unsupported(String.from("qualified struct literals"), span); }
         let mut idx = self.struct_index(sname);
         if sname == String.from("Self") && self.self_ty != ast.none_id() { idx = self.self_ty; }
@@ -825,6 +981,9 @@ impl Checker {
             return Ty.Error;
         }
         let info = self.structs[idx as u64];
+        let params = info.generics;
+        let generic = params.len() > 0;
+        let mut map = self.map_from_hint(Ty.Struct(idx), hint, params.len());
         let mut seen: Vec<bool> = Vec.new();
         let mut s: u64 = 0;
         while s < info.field_names.len() { seen.push(false); s += 1; }
@@ -838,7 +997,14 @@ impl Checker {
             } else {
                 if seen[fidx as u64] { self.diag(String.from("T0038"), "field `{fi.name}` is given more than once", fi.span); }
                 seen[fidx as u64] = true;
-                self.check_expr(fi.value, info.field_types[fidx as u64]);
+                if generic {
+                    let declared = info.field_types[fidx as u64];
+                    let want = self.subst(declared, params, map, fi.span);
+                    let actual = self.expr(fi.value, want);
+                    map = self.unify_report(declared, actual, want, params, map, self.tree.exprs[fi.value as u64].span);
+                } else {
+                    self.check_expr(fi.value, info.field_types[fidx as u64]);
+                }
             }
             i += 1;
         }
@@ -847,17 +1013,18 @@ impl Checker {
             if !seen[k] { self.diag(String.from("T0038"), "missing field `{info.field_names[k]}` for struct `{sname}`", span); }
             k += 1;
         }
+        if generic { return self.finish_inference(Ty.Struct(idx), params, map, sname, span); }
         Ty.Struct(idx)
     }
 
-    fn field_access(&mut self, base: u32, fname: String, span: token.Span) -> Ty {
+    fn field_access(&mut self, base: u32, fname: String, span: token.Span, hint: Ty) -> Ty {
         // `E.Variant` on an enum type name is a unit-variant value, not a field.
         let be = self.tree.exprs[base as u64];
         match be.kind {
             ast.EKind.Ident(n) => {
                 if self.local(n) == ast.none_id() {
                     let eidx = self.enum_index(n);
-                    if eidx != ast.none_id() { return self.enum_unit(eidx, n, fname, span); }
+                    if eidx != ast.none_id() { return self.enum_unit(eidx, n, fname, span, hint); }
                 }
             },
             _ => {},
@@ -882,7 +1049,7 @@ impl Checker {
         }
     }
 
-    fn enum_unit(&mut self, eidx: u32, ename: String, vname: String, span: token.Span) -> Ty {
+    fn enum_unit(&mut self, eidx: u32, ename: String, vname: String, span: token.Span, hint: Ty) -> Ty {
         let vidx = self.variant_index(eidx, vname);
         if vidx == ast.none_id() {
             self.diag(String.from("T0039"), "enum `{ename}` has no variant `{vname}`", span);
@@ -891,6 +1058,11 @@ impl Checker {
         let info = self.enums[eidx as u64];
         if info.variants[vidx as u64].payload.len() != 0 {
             self.diag(String.from("T0023"), "variant `{vname}` takes arguments", span);
+        }
+        let params = info.generics;
+        if params.len() > 0 {
+            let map = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
+            return self.finish_inference(Ty.Enum(eidx), params, map, "{ename}.{vname}", span);
         }
         Ty.Enum(eidx)
     }
@@ -986,7 +1158,7 @@ impl Checker {
                     if n == String.from("String") { return self.string_ctor(mname, margs, span); }
                     if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, hint); }
                     let vidx = self.enum_index(n);
-                    if vidx != ast.none_id() { return self.enum_payload(vidx, n, mname, margs, span); }
+                    if vidx != ast.none_id() { return self.enum_payload(vidx, n, mname, margs, span, hint); }
                     let sidx_a = self.struct_index(n);
                     if sidx_a != ast.none_id() {
                         let mi = self.method_index(sidx_a, mname);
@@ -1214,7 +1386,7 @@ impl Checker {
         self.unsupported("`String.{mname}`", span)
     }
 
-    fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+    fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let vidx = self.variant_index(eidx, vname);
         if vidx == ast.none_id() {
             self.diag(String.from("T0039"), "enum `{ename}` has no variant `{vname}`", span);
@@ -1227,12 +1399,28 @@ impl Checker {
         if margs.len() != payload.len() {
             self.diag(String.from("T0023"), "variant `{vname}` takes {payload.len()} argument(s) but {margs.len()} were supplied", span);
         }
+        let params = info.generics;
+        let generic = params.len() > 0 && payload.len() > 0;
+        let mut map = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
         let mut i: u64 = 0;
         while i < margs.len() {
             let mut want = Ty.Infer;
             if i < payload.len() { want = payload[i]; }
-            self.check_expr(margs[i], want);
+            if generic {
+                if i < payload.len() { want = self.subst(payload[i], params, map, span); }
+                let actual = self.expr(margs[i], want);
+                if i < payload.len() {
+                    map = self.unify_report(payload[i], actual, want, params, map, self.tree.exprs[margs[i] as u64].span);
+                }
+            } else {
+                self.check_expr(margs[i], want);
+            }
             i += 1;
+        }
+        if generic { return self.finish_inference(Ty.Enum(eidx), params, map, "{ename}.{vname}", span); }
+        if params.len() > 0 {
+            let none = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
+            return self.finish_inference(Ty.Enum(eidx), params, none, "{ename}.{vname}", span);
         }
         Ty.Enum(eidx)
     }
@@ -1607,7 +1795,7 @@ impl Checker {
         self.reserved.push(index);
     }
 
-    fn call(&mut self, id: String, args: Vec<u32>, span: token.Span) -> Ty {
+    fn call(&mut self, id: String, args: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let say = id == String.from("say");
         let assert_call = id == String.from("assert");
         let mut parameters: Vec<Ty> = Vec.new();
@@ -1622,9 +1810,14 @@ impl Checker {
                 self.diag(String.from("T0020"), "cannot find function `{id}` in this scope", span);
                 return Ty.Error;
             }
+            let gi = self.generic_of(index as u64);
+            if gi != ast.none_id() { return self.generic_call(gi as u64, id, args, span, hint); }
             let f = self.functions[index as u64];
             parameters = f.params;
             ret = f.ret;
+            if f.unsafe_fn && self.unsafe_depth == 0 {
+                self.diag(String.from("T0083"), "call to unsafe function `{id}` requires an unsafe block with a reason", span);
+            }
         }
         let count = parameters.len();
         if args.len() != count {
@@ -1647,19 +1840,28 @@ impl Checker {
     // Field types are resolved in a later pass, once every name is known.
     fn register_struct_name(&mut self, id: u32, span: token.Span) {
         let decl = self.tree.structs[id as u64];
-        if decl.generics.len() > 0 {
-            self.unsupported(String.from("generic structs"), decl.span);
-            return;
-        }
         if self.type_name_taken(decl.name) {
             self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
             return;
         }
-        self.structs.push(StructInfo { name: decl.name, node: id, field_names: Vec.new(), field_types: Vec.new() });
+        let mut gparams: Vec<Ty> = Vec.new();
+        if decl.generics.len() > 0 {
+            if self.tree.is_bounded(decl.span.start) {
+                self.unsupported(String.from("trait-bounded generics"), decl.span);
+            }
+            gparams = self.enter_generics(decl.generics, decl.span);
+            self.leave_generics();
+        }
+        self.structs.push(StructInfo {
+            name: decl.name, node: id, field_names: Vec.new(), field_types: Vec.new(),
+            generics: gparams, tmpl: ast.none_id(), targs: Vec.new(), filled: true,
+        });
     }
 
     fn resolve_struct_fields(&mut self, i: u64) {
         let decl = self.tree.structs[self.structs[i].node as u64];
+        self.scope_names = decl.generics;
+        self.scope_tys = self.structs[i].generics;
         let mut names: Vec<String> = Vec.new();
         let mut types: Vec<Ty> = Vec.new();
         let mut k: u64 = 0;
@@ -1681,6 +1883,7 @@ impl Checker {
         info.field_names = names;
         info.field_types = types;
         self.structs[i] = info;
+        self.leave_generics();
     }
 
     fn type_name_taken(&self, name: String) -> bool {
@@ -1689,19 +1892,28 @@ impl Checker {
 
     fn register_enum_name(&mut self, id: u32) {
         let decl = self.tree.enums[id as u64];
-        if decl.generics.len() > 0 {
-            self.unsupported(String.from("generic enums"), decl.span);
-            return;
-        }
         if self.type_name_taken(decl.name) {
             self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
             return;
         }
-        self.enums.push(EnumInfo { name: decl.name, node: id, variants: Vec.new() });
+        let mut gparams: Vec<Ty> = Vec.new();
+        if decl.generics.len() > 0 {
+            if self.tree.is_bounded(decl.span.start) {
+                self.unsupported(String.from("trait-bounded generics"), decl.span);
+            }
+            gparams = self.enter_generics(decl.generics, decl.span);
+            self.leave_generics();
+        }
+        self.enums.push(EnumInfo {
+            name: decl.name, node: id, variants: Vec.new(),
+            generics: gparams, tmpl: ast.none_id(), targs: Vec.new(), filled: true,
+        });
     }
 
     fn resolve_enum_variants(&mut self, i: u64) {
         let decl = self.tree.enums[self.enums[i].node as u64];
+        self.scope_names = decl.generics;
+        self.scope_tys = self.enums[i].generics;
         let mut variants: Vec<VariantInfo> = Vec.new();
         let mut k: u64 = 0;
         while k < decl.variants.len() {
@@ -1718,6 +1930,543 @@ impl Checker {
         let mut info = self.enums[i];
         info.variants = variants;
         self.enums[i] = info;
+        self.leave_generics();
+    }
+
+    // ---- generics: scope, instances, substitution and inference -------------
+
+    fn scope_index(&self, id: String) -> u32 {
+        let mut i = self.scope_names.len();
+        while i > 0 {
+            i -= 1;
+            if self.scope_names[i] == id { return i as u32; }
+        }
+        ast.none_id()
+    }
+
+    fn new_param(&mut self, id: String) -> Ty {
+        let t = Ty.Param(self.pnames.len() as u32);
+        self.pnames.push(id);
+        t
+    }
+
+    // Bring a declaration's type parameters into scope as fresh `Ty.Param`s.
+    fn enter_generics(&mut self, names: Vec<String>, span: token.Span) -> Vec<Ty> {
+        let mut tys: Vec<Ty> = Vec.new();
+        let mut seen: Vec<String> = Vec.new();
+        let mut i: u64 = 0;
+        while i < names.len() {
+            let mut j: u64 = 0;
+            while j < seen.len() {
+                if seen[j] == names[i] {
+                    self.diag(String.from("T0025"), "type parameter `{names[i]}` is declared twice", span);
+                }
+                j += 1;
+            }
+            seen.push(names[i]);
+            tys.push(self.new_param(names[i]));
+            i += 1;
+        }
+        self.scope_names = names;
+        self.scope_tys = tys;
+        tys
+    }
+
+    fn leave_generics(&mut self) {
+        self.scope_names = Vec.new();
+        self.scope_tys = Vec.new();
+    }
+
+    fn generic_of(&self, fidx: u64) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.gens.len() {
+            if self.gens[i].fidx == fidx { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn tname(&self, ty: Ty) -> String {
+        match ty {
+            Ty.Struct(i) => self.structs[i as u64].name,
+            Ty.Enum(i) => self.enums[i as u64].name,
+            Ty.Vec(c) => "Vec<{self.tname(ty_from_code(c))}>",
+            Ty.Slice(c) => "Slice<{self.tname(ty_from_code(c))}>",
+            Ty.Param(i) => self.pnames[i as u64],
+            _ => name(ty),
+        }
+    }
+
+    fn args_label(&self, args: Vec<Ty>) -> String {
+        let mut out = String.new();
+        let mut i: u64 = 0;
+        while i < args.len() {
+            if i > 0 { out.push_str(", "); }
+            out.push_str(self.tname(args[i]));
+            i += 1;
+        }
+        out
+    }
+
+    fn same_args(&self, a: Vec<Ty>, b: Vec<Ty>) -> bool {
+        if a.len() != b.len() { return false; }
+        let mut i: u64 = 0;
+        while i < a.len() {
+            if a[i] != b[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    fn template_params(&self, ty: Ty) -> Vec<Ty> {
+        match ty {
+            Ty.Struct(i) => self.structs[i as u64].generics,
+            Ty.Enum(i) => self.enums[i as u64].generics,
+            _ => { let none: Vec<Ty> = Vec.new(); none },
+        }
+    }
+
+    fn instance_args(&self, ty: Ty) -> Vec<Ty> {
+        match ty {
+            Ty.Struct(i) => self.structs[i as u64].targs,
+            Ty.Enum(i) => self.enums[i as u64].targs,
+            _ => { let none: Vec<Ty> = Vec.new(); none },
+        }
+    }
+
+    // The template an instantiated generic type came from (`Ty.Error` when
+    // `ty` is not an instance).
+    fn instance_template(&self, ty: Ty) -> Ty {
+        match ty {
+            Ty.Struct(i) => {
+                let t = self.structs[i as u64].tmpl;
+                if t == ast.none_id() { return Ty.Error; }
+                Ty.Struct(t)
+            },
+            Ty.Enum(i) => {
+                let t = self.enums[i as u64].tmpl;
+                if t == ast.none_id() { return Ty.Error; }
+                Ty.Enum(t)
+            },
+            _ => Ty.Error,
+        }
+    }
+
+    // How deeply instances nest (`Wrap<Wrap<i32>>` is 2). Bounded so the
+    // recursive helpers below cannot overflow the stack on a type that keeps
+    // growing, as in polymorphic recursion.
+    fn type_depth(&self, ty: Ty) -> u64 {
+        match ty {
+            Ty.Vec(c) => self.type_depth(ty_from_code(c)),
+            Ty.Slice(c) => self.type_depth(ty_from_code(c)),
+            Ty.Struct(i) => self.args_depth(self.structs[i as u64].targs),
+            Ty.Enum(i) => self.args_depth(self.enums[i as u64].targs),
+            _ => 0,
+        }
+    }
+
+    fn args_depth(&self, args: Vec<Ty>) -> u64 {
+        if args.len() == 0 { return 0; }
+        let mut deepest: u64 = 0;
+        let mut i: u64 = 0;
+        while i < args.len() {
+            let d = self.type_depth(args[i]);
+            if d > deepest { deepest = d; }
+            i += 1;
+        }
+        deepest + 1
+    }
+
+    fn args_have_param(&self, args: Vec<Ty>) -> bool {
+        let mut i: u64 = 0;
+        while i < args.len() {
+            if self.contains_param(args[i]) { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    fn contains_param(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Param(_) => true,
+            Ty.Vec(c) => self.contains_param(ty_from_code(c)),
+            Ty.Slice(c) => self.contains_param(ty_from_code(c)),
+            Ty.Struct(i) => self.args_have_param(self.structs[i as u64].targs),
+            Ty.Enum(i) => self.args_have_param(self.enums[i as u64].targs),
+            _ => false,
+        }
+    }
+
+    fn apply_type_args(&mut self, template: Ty, arg_ids: Vec<u32>, text: String, span: token.Span) -> Ty {
+        let params = self.template_params(template);
+        if params.len() != arg_ids.len() {
+            if params.len() == 0 {
+                self.diag(String.from("T0072"), "`{text}` takes no type arguments", span);
+            } else {
+                self.diag(String.from("T0072"), "`{text}` takes {params.len()} type argument(s) but {arg_ids.len()} were given", span);
+            }
+            return Ty.Error;
+        }
+        if params.len() == 0 { return template; }
+        let mut args: Vec<Ty> = Vec.new();
+        let mut bad = false;
+        let mut k: u64 = 0;
+        while k < arg_ids.len() {
+            let a = self.resolve(arg_ids[k]);
+            if a == Ty.Error { bad = true; }
+            args.push(a);
+            k += 1;
+        }
+        if bad { return Ty.Error; }
+        self.instantiate(template, args, span)
+    }
+
+    // `template<args>`, created on first use. Instance indices are allocated in
+    // first-use order, so names and codes are deterministic. Struct and enum
+    // indices must stay below 1000 for `ty_code`, so the cap is a little lower.
+    fn instantiate(&mut self, template: Ty, args: Vec<Ty>, span: token.Span) -> Ty {
+        if self.args_depth(args) > 64 {
+            self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+            return Ty.Error;
+        }
+        match template {
+            Ty.Struct(t) => {
+                let mut i: u64 = 0;
+                while i < self.structs.len() {
+                    if self.structs[i].tmpl == t && self.same_args(self.structs[i].targs, args) { return Ty.Struct(i as u32); }
+                    i += 1;
+                }
+                if self.structs.len() >= 990 {
+                    self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+                    return Ty.Error;
+                }
+                let label = self.args_label(args);
+                let base = self.structs[t as u64].name;
+                let node = self.structs[t as u64].node;
+                self.structs.push(StructInfo {
+                    name: "{base}<{label}>", node: node, field_names: Vec.new(), field_types: Vec.new(),
+                    generics: Vec.new(), tmpl: t, targs: args, filled: false,
+                });
+                let at = self.structs.len() - 1;
+                if self.types_defined { self.fill_struct(at, span); }
+                Ty.Struct(at as u32)
+            },
+            Ty.Enum(t) => {
+                let mut i: u64 = 0;
+                while i < self.enums.len() {
+                    if self.enums[i].tmpl == t && self.same_args(self.enums[i].targs, args) { return Ty.Enum(i as u32); }
+                    i += 1;
+                }
+                if self.enums.len() >= 990 {
+                    self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
+                    return Ty.Error;
+                }
+                let label = self.args_label(args);
+                let base = self.enums[t as u64].name;
+                let node = self.enums[t as u64].node;
+                self.enums.push(EnumInfo {
+                    name: "{base}<{label}>", node: node, variants: Vec.new(),
+                    generics: Vec.new(), tmpl: t, targs: args, filled: false,
+                });
+                let at = self.enums.len() - 1;
+                if self.types_defined { self.fill_enum(at, span); }
+                Ty.Enum(at as u32)
+            },
+            _ => Ty.Error,
+        }
+    }
+
+    // Compute an instance's fields from its template's.
+    fn fill_struct(&mut self, at: u64, span: token.Span) {
+        let mut inst = self.structs[at];
+        inst.filled = true;
+        self.structs[at] = inst;
+        let tpl = self.structs[inst.tmpl as u64];
+        let mut types: Vec<Ty> = Vec.new();
+        let mut k: u64 = 0;
+        while k < tpl.field_types.len() {
+            types.push(self.subst(tpl.field_types[k], tpl.generics, inst.targs, span));
+            k += 1;
+        }
+        let mut done = self.structs[at];
+        done.field_names = tpl.field_names;
+        done.field_types = types;
+        self.structs[at] = done;
+    }
+
+    fn fill_enum(&mut self, at: u64, span: token.Span) {
+        let mut inst = self.enums[at];
+        inst.filled = true;
+        self.enums[at] = inst;
+        let tpl = self.enums[inst.tmpl as u64];
+        let mut variants: Vec<VariantInfo> = Vec.new();
+        let mut k: u64 = 0;
+        while k < tpl.variants.len() {
+            let mut payload: Vec<Ty> = Vec.new();
+            let mut j: u64 = 0;
+            while j < tpl.variants[k].payload.len() {
+                payload.push(self.subst(tpl.variants[k].payload[j], tpl.generics, inst.targs, span));
+                j += 1;
+            }
+            variants.push(VariantInfo { name: tpl.variants[k].name, payload: payload });
+            k += 1;
+        }
+        let mut done = self.enums[at];
+        done.variants = variants;
+        self.enums[at] = done;
+    }
+
+    // Once every template's fields are known, fill the instances created
+    // while they were being resolved; later instances fill on creation.
+    fn fill_pending(&mut self) {
+        self.types_defined = true;
+        let span = token.Span { start: 0, end: 0 };
+        let mut i: u64 = 0;
+        while i < self.structs.len() {
+            if self.structs[i].tmpl != ast.none_id() && !self.structs[i].filled { self.fill_struct(i, span); }
+            i += 1;
+        }
+        i = 0;
+        while i < self.enums.len() {
+            if self.enums[i].tmpl != ast.none_id() && !self.enums[i].filled { self.fill_enum(i, span); }
+            i += 1;
+        }
+    }
+
+    // `ty` with each of `params` replaced by the matching `map` entry. The
+    // result is `Ty.Infer` when it mentions a parameter not inferred yet.
+    fn subst(&mut self, ty: Ty, params: Vec<Ty>, map: Vec<Ty>, span: token.Span) -> Ty {
+        match ty {
+            Ty.Param(_) => {
+                let mut k: u64 = 0;
+                while k < params.len() {
+                    if params[k] == ty { return map[k]; }
+                    k += 1;
+                }
+                ty
+            },
+            Ty.Vec(c) => {
+                let elem = ty_from_code(c);
+                if !self.contains_param(elem) { return ty; }
+                let s = self.subst(elem, params, map, span);
+                if s == Ty.Infer || s == Ty.Error { return s; }
+                Ty.Vec(ty_code(s))
+            },
+            Ty.Slice(c) => {
+                let elem = ty_from_code(c);
+                if !self.contains_param(elem) { return ty; }
+                let s = self.subst(elem, params, map, span);
+                if s == Ty.Infer || s == Ty.Error { return s; }
+                Ty.Slice(ty_code(s))
+            },
+            Ty.Struct(_) => self.subst_instance(ty, params, map, span),
+            Ty.Enum(_) => self.subst_instance(ty, params, map, span),
+            _ => ty,
+        }
+    }
+
+    fn subst_instance(&mut self, ty: Ty, params: Vec<Ty>, map: Vec<Ty>, span: token.Span) -> Ty {
+        let args = self.instance_args(ty);
+        if !self.args_have_param(args) { return ty; }
+        let mut next: Vec<Ty> = Vec.new();
+        let mut k: u64 = 0;
+        while k < args.len() {
+            let s = self.subst(args[k], params, map, span);
+            if s == Ty.Infer || s == Ty.Error { return s; }
+            next.push(s);
+            k += 1;
+        }
+        self.instantiate(self.instance_template(ty), next, span)
+    }
+
+    // Match a parameter type against an argument type, binding type parameters.
+    fn unify(&self, param: Ty, arg: Ty, params: Vec<Ty>, map: Vec<Ty>) -> Unif {
+        if arg == Ty.Never || arg == Ty.Error { return Unif { ok: true, map: map }; }
+        let mut k: u64 = 0;
+        while k < params.len() {
+            if params[k] == param {
+                if map[k] == Ty.Infer {
+                    let mut bound = map;
+                    bound[k] = arg;
+                    return Unif { ok: true, map: bound };
+                }
+                return Unif { ok: map[k] == arg, map: map };
+            }
+            k += 1;
+        }
+        if !self.contains_param(param) { return Unif { ok: param == arg, map: map }; }
+        match param {
+            Ty.Vec(pc) => {
+                match arg {
+                    Ty.Vec(ac) => { return self.unify(ty_from_code(pc), ty_from_code(ac), params, map); },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            Ty.Slice(pc) => {
+                match arg {
+                    Ty.Slice(ac) => { return self.unify(ty_from_code(pc), ty_from_code(ac), params, map); },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            _ => {},
+        }
+        let pt = self.instance_template(param);
+        if pt != Ty.Error && pt == self.instance_template(arg) {
+            let pa = self.instance_args(param);
+            let aa = self.instance_args(arg);
+            let mut cur = map;
+            let mut j: u64 = 0;
+            while j < pa.len() {
+                let r = self.unify(pa[j], aa[j], params, cur);
+                if !r.ok { return Unif { ok: false, map: map }; }
+                cur = r.map;
+                j += 1;
+            }
+            return Unif { ok: true, map: cur };
+        }
+        Unif { ok: false, map: map }
+    }
+
+    fn unify_report(&mut self, param: Ty, actual: Ty, want: Ty, params: Vec<Ty>, map: Vec<Ty>, span: token.Span) -> Vec<Ty> {
+        let r = self.unify(param, actual, params, map);
+        if !r.ok {
+            let mut shown = param;
+            if want != Ty.Infer { shown = want; }
+            self.diag(String.from("T0021"), "type mismatch: expected `{self.tname(shown)}`, found `{self.tname(actual)}`", span);
+            return map;
+        }
+        r.map
+    }
+
+    // Type arguments already known from an expected type.
+    fn map_from_hint(&self, template: Ty, hint: Ty, n: u64) -> Vec<Ty> {
+        let mut map: Vec<Ty> = Vec.new();
+        let known = self.instance_template(hint) == template;
+        let hargs = self.instance_args(hint);
+        let mut k: u64 = 0;
+        while k < n {
+            if known && k < hargs.len() { map.push(hargs[k]); } else { map.push(Ty.Infer); }
+            k += 1;
+        }
+        map
+    }
+
+    fn finish_inference(&mut self, template: Ty, params: Vec<Ty>, map: Vec<Ty>, what: String, span: token.Span) -> Ty {
+        let mut k: u64 = 0;
+        while k < map.len() {
+            if map[k] == Ty.Infer {
+                self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(params[k])}` of `{what}`", span);
+                return Ty.Error;
+            }
+            k += 1;
+        }
+        k = 0;
+        while k < map.len() {
+            if map[k] == Ty.Error { return Ty.Error; }
+            k += 1;
+        }
+        self.instantiate(template, map, span)
+    }
+
+    fn generic_call(&mut self, gi: u64, id: String, args: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        let g = self.gens[gi];
+        let sig = self.functions[g.fidx];
+        if args.len() != sig.params.len() {
+            self.diag(String.from("T0023"), "`{id}` takes {sig.params.len()} argument(s) but {args.len()} were supplied", span);
+        }
+        let mut map: Vec<Ty> = Vec.new();
+        let mut k: u64 = 0;
+        while k < g.params.len() { map.push(Ty.Infer); k += 1; }
+        // The expected result type informs inference first, so literal
+        // arguments adopt it (`let x: u8 = pick(true, 200, 7)`).
+        if hint != Ty.Infer {
+            let trial = self.unify(sig.ret, hint, g.params, map);
+            if trial.ok { map = trial.map; }
+        }
+        let mut i: u64 = 0;
+        while i < args.len() {
+            let has_p = i < sig.params.len();
+            let mut want = Ty.Infer;
+            if has_p { want = self.subst(sig.params[i], g.params, map, span); }
+            let actual = self.expr(args[i], want);
+            if has_p {
+                map = self.unify_report(sig.params[i], actual, want, g.params, map, self.tree.exprs[args[i] as u64].span);
+            }
+            i += 1;
+        }
+        k = 0;
+        while k < map.len() {
+            if map[k] == Ty.Infer {
+                self.diag(String.from("T0070"), "cannot infer type parameter `{g.names[k]}` of `{id}`", span);
+                return Ty.Error;
+            }
+            k += 1;
+        }
+        k = 0;
+        while k < map.len() {
+            if map[k] == Ty.Error { return Ty.Error; }
+            k += 1;
+        }
+        let ret = self.subst(sig.ret, g.params, map, span);
+        // A call inside another generic body is instantiated later, once the
+        // enclosing function is instantiated with concrete types.
+        if self.args_have_param(map) { return ret; }
+        if !self.add_instance(gi, id, map, span) { return Ty.Error; }
+        ret
+    }
+
+    fn add_instance(&mut self, gi: u64, id: String, tys: Vec<Ty>, span: token.Span) -> bool {
+        let key: String = "{id}<{self.args_label(tys)}>";
+        let mut k: u64 = 0;
+        while k < self.insts.len() {
+            if self.insts[k].key == key { return true; }
+            k += 1;
+        }
+        if self.insts.len() >= 1000 {
+            self.diag(String.from("T0071"), "too many instantiations of generic functions at `{id}`", span);
+            return false;
+        }
+        self.insts.push(InstFn { gen: gi, args: tys, key: key });
+        true
+    }
+
+    // Re-check a generic body with concrete type arguments. Repeats of
+    // diagnostics the generic check already gave are dropped.
+    fn check_inst(&mut self, p: u64) {
+        let inst = self.insts[p];
+        let g = self.gens[inst.gen];
+        if g.failed { return; }
+        let sig = self.functions[g.fidx];
+        let span = self.tree.fns[sig.node as u64].span;
+        let first = self.diags.len();
+        self.scope_names = g.names;
+        self.scope_tys = inst.args;
+        let mut params: Vec<Ty> = Vec.new();
+        let mut i: u64 = 0;
+        while i < sig.params.len() {
+            params.push(self.subst(sig.params[i], g.params, inst.args, span));
+            i += 1;
+        }
+        let ret = self.subst(sig.ret, g.params, inst.args, span);
+        self.check_with(sig.node, params, ret);
+        self.leave_generics();
+        let all = self.diags;
+        let mut kept: Vec<token.Diag> = Vec.new();
+        i = 0;
+        while i < all.len() {
+            let d = all[i];
+            let mut dup = false;
+            if i >= first {
+                let mut j: u64 = 0;
+                while j < kept.len() {
+                    if kept[j].code == d.code && kept[j].start == d.start && kept[j].end == d.end { dup = true; }
+                    j += 1;
+                }
+            }
+            if !dup { kept.push(d); }
+            i += 1;
+        }
+        self.diags = kept;
     }
 
     fn run(&mut self) {
@@ -1731,16 +2480,21 @@ impl Checker {
             }
             i += 1;
         }
+        // Instances created while resolving fields are appended; only the
+        // declared types (and templates) resolve their own fields.
+        let declared_structs = self.structs.len();
+        let declared_enums = self.enums.len();
         i = 0;
-        while i < self.structs.len() {
+        while i < declared_structs {
             self.resolve_struct_fields(i);
             i += 1;
         }
         i = 0;
-        while i < self.enums.len() {
+        while i < declared_enums {
             self.resolve_enum_variants(i);
             i += 1;
         }
+        self.fill_pending();
         let mut entry = ast.none_id();
         i = 0;
         while i < self.tree.items.len() {
@@ -1778,6 +2532,13 @@ impl Checker {
             i += 1;
         }
         if entry != ast.none_id() { self.body(entry, Ty.Unit); }
+        // Instances are discovered while checking bodies (including other
+        // instances' bodies), so this loop grows as it runs.
+        i = 0;
+        while i < self.insts.len() {
+            self.check_inst(i);
+            i += 1;
+        }
     }
 }
 
@@ -1820,7 +2581,14 @@ fn check_with(tree: ast.Ast, resolved: bool) -> Typed {
         ret: Ty.Unit,
         depth: 0,
         loops: 0,
+        unsafe_depth: 0,
         broke: false,
+        gens: Vec.new(),
+        insts: Vec.new(),
+        pnames: Vec.new(),
+        scope_names: Vec.new(),
+        scope_tys: Vec.new(),
+        types_defined: false,
         reserved: Vec.new(),
         brk: Vec.new(),
         cnt: Vec.new(),

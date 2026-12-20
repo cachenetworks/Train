@@ -5,6 +5,25 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
+  with `trainc` and the runtime shims instead of `train run` (which could not
+  link the stdin shim, so every case looked like an empty diagnostic list),
+  and compiles emitted C with the host toolchain (MSVC on Windows) against
+  `selfhost/runtime`. First real result: 47 of 134 cases match.
+- Self-hosted native imports and `unsafe`: `unsafe extern "C" fn` declarations
+  validated with train-types' rule (T0085, conflicting signatures for one
+  symbol also T0085), `unsafe fn`, and `unsafe("reason")` blocks, outside of
+  which calling an unsafe function is T0083 (an `unsafe fn` body is not itself
+  an unsafe context). The C backend declares each import with the C library's
+  own parameter types (`int`, `long long`, ...) and calls it directly.
+- Self-hosted port (`selfhost/`): generic functions, structs and enums without
+  trait bounds. The checker infers type arguments like `trainc` (T0070 cannot
+  infer, T0071 too many instantiations, T0072 wrong number of type arguments),
+  checks each generic body once generically and once per instance, and the C
+  backend monomorphizes (one C function and typedef per instance, named in
+  first-use order). Result values of `if` and `match` now carry their struct
+  or enum type in the C backend. Differential tests in
+  `crates/locomotive/tests/selfhost_generics.rs` (D-054).
 - Self-hosted checker: ownership and borrow parity with `trainc` for the
   supported subset. `match` arms are checked independently and merged
   exactly, `break` and `continue` carry their move state to the loop exit and

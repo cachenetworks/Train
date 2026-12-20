@@ -173,11 +173,13 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
 - [~] Type checker and literal inference
   ([selfhost/src/check.carriage](selfhost/src/check.carriage)): scalar subset
   (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-  non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
-  checking, functions, `if`/`else`, `while`, `loop`/`break`/`continue`, blocks,
-  `let`, assignment, `say`/`assert`) with literal inference. `Vec`, floats,
-  generics, traits and non-scalar enum payloads (in codegen) are rejected with a
-  diagnostic (T0099).
+  `struct`s, `enum`s and `match` with exhaustiveness
+  checking, generic functions, structs and enums without trait bounds (type
+  arguments inferred as in `trainc`, T0070/T0071/T0072), functions, `if`/`else`,
+  `while`, `loop`/`break`/`continue`, blocks,
+  `let`, assignment, `say`/`assert`) with literal inference. Floats, traits,
+  trait-bounded generics and non-scalar enum payloads (in codegen) are rejected
+  with a diagnostic (T0099).
 - [~] Ownership and borrow checking: moves and shared/exclusive borrows in the
   scalar subset (T0080/T0081/T0082), including cross-iteration move detection
   in `while` bodies.
@@ -206,7 +208,9 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* Inherent `impl` methods on non-generic structs in the self-hosted subset (associated functions, `self`/`&self`/`&mut self`, `Self`), checker + codegen, checked against trainc; trait and generic impls stay T0099
   - [x] *Proposed* Multiple carriages: qualified `module.name` resolution for functions, structs, enums, struct literals, types and patterns, `pub` visibility (T0032/T0033) and one module-qualified C program (`modules.carriage`, `check_paths.train`, `compile_paths.train`, D-055)
   - [ ] *Proposed* Remaining module work: private field access through `.`, `railway.*` modules and Freight dependency packages, file names on checker diagnostics
-  - [ ] *Proposed* Generics, traits and closures
+  - [x] *Proposed* Generic functions, structs and enums without trait bounds: checker (inference, instance re-check) and C backend (monomorphization), checked against trainc by `crates/locomotive/tests/selfhost_generics.rs`
+  - [ ] *Proposed* Trait-bounded generics, traits and closures (closures in progress)
   - [x] *Proposed* Ownership and borrow checking (parity with train-types) for the supported subset: exact branch/`match` merges, `break`/`continue` flow, field and element writes to moved variables, write conflicts with live loans, and method-receiver reservations; inventory in [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md), 90 differential cases. Closure, task and slice rules (T0088, T0087, T0030) stay open with those constructs
-  - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
-  - [~] *Proposed* Harness and scoreboard done (D-051); parity itself is 0 of 131 until drivers exist. Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case
+  - [x] *Proposed* Foreign functions in the self-hosted subset: `unsafe extern "C"` imports with integer/`bool` parameters and integer/`bool`/unit results (T0085, including conflicting signatures), `unsafe fn`, and `unsafe("reason")` blocks gating calls (T0083), checker + C backend, checked against trainc. `f64`/`str` import parameters are rejected (T0099) because the subset has no floats or borrowed `str`
+  - [ ] *Proposed* Tasks and the Cranelift-equivalent backend or a native emitter for Windows
+  - [~] *Proposed* Harness and scoreboard done (D-051); 47 of 134 cases match (2026-12-20). Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case

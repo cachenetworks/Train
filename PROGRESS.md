@@ -7,15 +7,12 @@
 ### Differential parity scoreboard
 
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
-`trainc` and the self-hosted compiler. On this branch the self-host has only a
-lexer and parser: there is no `validate.train` or `compile.train` driver, no
-checker, no C emitter and no source input, so the harness has nothing to run.
-Measured result over 131 cases: 0 MATCH, 0 MISMATCH, 131 UNSUPPORTED
-(run-pass 33, run-fail 14, compile-fail 84; all "no self-hosted driver yet").
-The driver path of the harness (diagnostic-code comparison, emit C, compile,
-run) is written but has not been exercised against a real driver on this
-branch. `tests/parity-baseline.txt` is empty and will list MATCH cases as they
-appear.
+`trainc` and the self-hosted path drivers (`check_paths`/`compile_paths`, built
+once by `trainc`; emitted C compiled with the host toolchain). Measured on main
+at 87a6bc1 (2026-12-20), before the generics and integer-width merges, over
+134 cases: 47 MATCH, 9 MISMATCH, 78 UNSUPPORTED (run-pass 5/2/27, run-fail
+2/3/11, compile-fail 40/4/40). The MISMATCHes are listed in KNOWN_ISSUES.
+`tests/parity-baseline.txt` is not yet populated.
 
 ### Self-hosted port (`selfhost/`, in progress)
 
@@ -24,10 +21,11 @@ offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and
 explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-non-generic `struct`s with inherent `impl` methods, non-generic `enum`s and `match` with exhaustiveness
-checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
+`struct`s with inherent `impl` methods, `enum`s and `match` with exhaustiveness
+checking, generic functions, structs and enums without trait bounds (inferred type arguments, checked per instance; monomorphized in the C backend), `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
 element assignment, `pop`, `slice`, `for` over a `Vec`/`Slice`, `Slice<T>`,
 and `String`/struct/enum elements), `String.slice`, `==`/`!=` on structs and enums of scalars,
+`unsafe extern "C"` imports, `unsafe fn` and `unsafe("reason")` blocks,
 functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
@@ -42,8 +40,9 @@ width (`i8`-`i64`, `u8`-`u64`), using the checker's per-expression types
 file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
 shim), validated against `trainc` on multi-file projects; the `check_paths.train`/`compile_paths.train` drivers check and
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
-T0099. Generics, traits, closures, the full semantic pass over them, and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`) type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
+T0099. Generic functions, structs and enums without bounds are monomorphized
+(D-054). Trait-bounded generics, traits, closures, the full semantic pass over them, and
+self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

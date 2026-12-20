@@ -253,6 +253,20 @@ fn parse_piped_source() {
         ("enum S { M(String) } depart { say(S.M(String.from(\"x\")) == S.M(String.from(\"x\"))); }", "T0028"),
         ("struct S { s: String } depart { let a = S { s: String.from(\"x\") }; say(a == S { s: String.from(\"x\") }); }", "T0028"),
         ("enum E { A } depart { say(E.A == 3); }", "T0028"),
+        // Native imports and unsafe blocks (T0083/T0085/T0025 as in trainc).
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#, ""),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = abs(-5); }"#, "T0083"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; fn h() -> i32 { abs(1) } depart { say(unsafe("x") { h() }); }"#, "T0083"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe fn g() -> i32 { abs(-3) } depart { say(unsafe("l") { g() }); }"#, "T0083"),
+        ("unsafe fn g() -> i64 { 4 } depart { say(g()); }", "T0083"),
+        (r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#, ""),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { if true { say(abs(-4)); } }; }"#, ""),
+        (r#"unsafe extern "C" fn main() -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn train_x() -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn f(s: String) -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i64) -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
+        (r#"fn abs(x: i32) -> i32 { x } unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
         ("depart { let x = 300 as u8; }", "T0027"),
         ("depart { let x: u8 = 3; say(x as char); say(65 as u32 as char); say(true as i32); say('a' as u32); }", ""),
@@ -434,6 +448,12 @@ fn parse_piped_source() {
         "depart { let v: Vec<u8> = Vec.from([200, 50, 6]); let mut t: u8 = 0; for x in v { t += x; } say(t); }",
         "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 2]); let s = v.slice(0, 2); say(s[0]); say(s[1] + 1); }",
         "struct P { a: u64, b: u8 } depart { let p = P { a: 18446744073709551615, b: 3 }; say(p == P { a: 18446744073709551615, b: 3 }); say(p == P { a: 1, b: 3 }); say(p != P { a: 18446744073709551615, b: 4 }); }",
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#,
+        r#"unsafe extern "C" fn putchar(c: i32) -> i32; depart { unsafe("libc") { putchar(65); putchar(10); }; say(1); }"#,
+        r#"unsafe extern "C" fn llabs(x: i64) -> i64; depart { say(unsafe("libc") { llabs(-7) }); }"#,
+        r#"unsafe extern "C" fn srand(s: u32); depart { unsafe("libc") { srand(1); }; say(2); }"#,
+        r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#,
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { let f = { abs(-1) }; say(f); }; }"#,
     ] {
         let (status, code) = run(source.as_bytes());
         if status != Some(0) {

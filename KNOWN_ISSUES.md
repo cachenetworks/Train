@@ -12,6 +12,18 @@
   and `f64` are rejected by the checker (T0099). Checked width arithmetic uses
   table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
   intrinsics.
+- Self-hosted generics (no trait bounds) are monomorphized per distinct
+  argument *shape* in the C backend: every integer width is part of the shape, so
+  `Pair<i32, i64>` and `Pair<i64, i64>` are distinct instances. Instance
+  generation is capped differently from `trainc`: type instances nest at most
+  64 deep and the struct and enum tables hold fewer than 990 entries (both
+  report T0071), and generic function instances are capped at 1000 as in
+  `trainc`. A generic enum whose payload is a struct or enum checks but is
+  rejected by the C backend with T0099, like non-generic ones. Trait-bounded
+  generics (`<T: Trait>`), explicit type arguments and generic methods stay
+  rejected (T0099). The backend infers type arguments from argument values and
+  the expected type of a `let` annotation, function result or `return`; a type
+  argument only a later use would determine is rejected.
 - Self-hosted owned values are never freed before the process exits. Loops
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
@@ -35,6 +47,14 @@
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
+- Self-hosted native imports: `f64` and `str` parameters and `str` results are
+  rejected with T0099 (trainc accepts them; the subset has no floats or
+  borrowed `str`). The C backend declares an import with the C library's
+  natural types (`int` for `i32`, `long long` for `i64`, `_Bool` for `bool`),
+  so declaring a libc function with a different signature than its header
+  (for example `abs(x: i64)`) fails at C compile time rather than being
+  accepted. `extern "C" fn` without `unsafe` reports T0012 first where trainc
+  reports T0010 (a parser recovery difference).
 - Self-hosted ownership checking covers the supported subset only
   ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
   task handles (T0087) and slice writes (T0030) are not checked because those
@@ -180,11 +200,14 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity is 0 of 131 cases.** The parity harness
-  (`cargo test -p locomotive --test parity -- --ignored`) reports every
-  `tests/` case UNSUPPORTED because the self-host has no `validate.train` or
-  `compile.train` driver, checker or C emitter yet. There are no MISMATCHes
-  to list. The harness's driver path is untested against a real driver.
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 47 of 134 cases
+  match): `run-pass/ownership` (self-host reports T0022), `run-pass/railway`
+  (`railway.*` modules unsupported, T0032), `run-fail/assert` and
+  `run-fail/vector_pop` (panic message differs), `run-fail/vector_index`
+  (self-host reports T0021), `compile-fail/pattern_type` (T0021 instead of
+  T0061), `compile-fail/private_field` (field access through `.` not checked;
+  1 of 3 T0033), `compile-fail/recursive_struct` (T0037 missing),
+  `compile-fail/unimplemented_unsafe` (T0010 instead of T0013).
 - Self-hosted multi-carriage limits: private struct field access through `.` on
   another module's value is not rejected (only struct literals are), `railway.*`
   and Freight package modules are rejected, a local variable named like a

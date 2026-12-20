@@ -588,3 +588,37 @@ change while other agents edit it) and remapping ids when merging arenas.
 Limits: private field access through `.` (needs types) and `railway.*` or
 package modules are not handled; diagnostics from the resolver and checker
 carry spans without a file name.
+
+## D-054 Self-hosted generics by monomorphization
+
+The self-hosted checker and C backend support generic functions, structs and
+enums without trait bounds. Bounds (`<T: Trait>`) are detected by the parser
+(`Ast.bounded_starts`) and rejected with T0099; trait bounds, `impl<T>` and
+generic methods are left to the traits work.
+
+Checker: `Ty` gains `Param(u32)` (code `3000 + i`, extending the flat integer
+`ty_code` encoding so `Ty` stays `==`-able). A generic struct or enum is a
+*template* entry in the ordinary `structs`/`enums` tables whose fields mention
+its `Param`s. Each `Name<args>` is an *instance*: another ordinary table entry
+(`tmpl`, `targs`) created on first use, cached by `(template, args)`, with
+fields substituted from the template once the templates' own fields are
+resolved (`fill_pending`), so every other check sees instances as plain types.
+A generic function keeps one signature over `Param`s plus a `GenFn`; a call
+unifies parameter types with argument types, first seeding from the expected
+type as `trainc` does, reporting T0070/T0021/T0071. Its body is checked once
+generically (opaque `Param`s) and once per distinct instance (`check_inst`),
+dropping repeated diagnostics, which is what catches polymorphic recursion
+(T0071). A body whose generic check failed is not instantiated.
+
+C backend: the emitter has no type table, only value *shapes* (display kind,
+struct, enum, element kind), so it monomorphizes on shapes. A call evaluates its
+arguments, binds type parameters by unifying declared type expressions with the
+shapes (and with an expected shape from a `let` annotation, function result or
+`return`, propagated through `if`/`match`/blocks), then emits at most one C
+function `fn_<name>__g<n>` per distinct shape tuple, in a separate buffer so
+it can be nested inside the function being emitted. Struct and enum instances
+are laid out on demand (`St<n>`/`En<n>` appended after declared types) and
+typedefs are emitted last, in dependency order. Instance numbers follow
+first-use order, so output is deterministic. The result of `if`/`match` is now
+declared after its branches so it can have a struct or enum C type.
+
