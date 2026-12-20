@@ -342,7 +342,10 @@ fn resolution_errors_have_the_rust_tools_messages() {
                 move |ws| {
                     write(&ws.join("app/manifest.freight"), &m);
                     write(&ws.join("units2/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
-                    write(&ws.join("units2/src/lib.carriage"), "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k }\n");
+                    write(
+                        &ws.join("units2/src/lib.carriage"),
+                        "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k }\n",
+                    );
                 }
             }),
             "resolves to two directories",
@@ -438,7 +441,8 @@ fn manifest_reader_reports_the_rust_tools_errors() {
         let a = run_in(Which::Rust, tool, &dir, None, &["inspect", "-q"]);
         let b = run_in(Which::Train, tool, &dir, None, &["inspect", "-q"]);
         // Depot dependencies are not resolvable here; compare the manifest's own messages.
-        let manifest_error = |r: &Run| r.err.lines().find(|l| l.starts_with("train: manifest.freight:")).map(str::to_string);
+        let manifest_error =
+            |r: &Run| r.err.lines().find(|l| l.starts_with("train: manifest.freight:")).map(str::to_string);
         if a.code == 2 && manifest_error(&a).is_some() && !a.err.contains("Depot") {
             assert_eq!(manifest_error(&a), manifest_error(&b), "{text:?}");
             assert_eq!(b.code, 2, "{text:?}");
@@ -625,7 +629,9 @@ fn tickets_run_like_the_rust_tool() {
     let (a, b) = (base.join("rust"), base.join("train"));
     project(&a);
     project(&b);
-    for args in [&["test", "--timeout", "2"][..], &["test", "--timeout", "2", "adds", "plain"], &["test", "nothing-matches"]] {
+    for args in
+        [&["test", "--timeout", "2"][..], &["test", "--timeout", "2", "adds", "plain"], &["test", "nothing-matches"]]
+    {
         let ra = run_in(Which::Rust, tool, &a, None, args);
         let rb = run_in(Which::Train, tool, &b, None, args);
         assert_eq!(ra.code, rb.code, "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
@@ -656,7 +662,10 @@ fn native_inputs_in_the_manifest_reach_the_linker() {
     let base = scratch("native");
     let project = base.join("native project");
     std::fs::create_dir_all(project.join("native code")).unwrap();
-    write(&project.join("native code/fixture.c"), "long long fixture_add(long long a, long long b) { return a + b; }\n");
+    write(
+        &project.join("native code/fixture.c"),
+        "long long fixture_add(long long a, long long b) { return a + b; }\n",
+    );
     let object = if cfg!(windows) { "fixture.obj" } else { "fixture.o" };
     let cc = Command::new(&tool.clang)
         .args(["-c", "-O1"])
@@ -693,7 +702,10 @@ fn native_inputs_in_the_manifest_reach_the_linker() {
     }
     // A native input that is not an object or library, and one that is missing.
     write(&project.join("native code/text.txt"), "x");
-    for (value, needle) in [("native code/text.txt", "use a target object or static library"), ("native code/nothing.obj", "is not a file")] {
+    for (value, needle) in [
+        ("native code/text.txt", "use a target object or static library"),
+        ("native code/nothing.obj", "is not a file"),
+    ] {
         let value = if cfg!(windows) { value.to_string() } else { value.replace(".obj", ".o") };
         write(
             &project.join("manifest.freight"),
@@ -718,7 +730,10 @@ fn native_inputs_in_the_manifest_reach_the_linker() {
 fn dependency_names_with_dashes_are_boarded_with_underscores() {
     let Some(tool) = tool() else { return };
     let base = scratch("dashes");
-    write(&base.join("app/manifest.freight"), "freight { name: \"app\", version: \"0.1.0\", dependencies { unit-kit { path: \"../unit-kit\" } } }");
+    write(
+        &base.join("app/manifest.freight"),
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { unit-kit { path: \"../unit-kit\" } } }",
+    );
     write(&base.join("app/src/main.train"), "board unit_kit;\ndepart { say(unit_kit.twice(21)); }\n");
     write(&base.join("unit-kit/manifest.freight"), "freight { name: \"unit-kit\", version: \"2.0.0\" }");
     write(&base.join("unit-kit/src/lib.carriage"), "carriage unit_kit;\npub fn twice(x: i64) -> i64 { x + x }\n");

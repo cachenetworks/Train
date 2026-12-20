@@ -5,6 +5,20 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- The project tool in Train (D-072): `selfhost/src/train.train` is a port of
+  `crates/train-cli` built by `trainself` (`scripts/trainself_bootstrap.py
+  --install DIR` builds it as `DIR/train`). It reads `manifest.freight`
+  (same messages as the Rust reader), resolves path and Depot dependencies,
+  writes `freight.lock` byte-identically (SHA-256 included), compiles in
+  process with the Train-written compiler and links with clang, and offers
+  `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean`,
+  `publish --local`, `version` and `help`. New LLVM IR services
+  `selfhost/rt/fs.ll` (files, directories, environment, SHA-256, redirected
+  output, process with timeout) and `fs_windows.ll` / `fs_unix.ll` (Unix
+  untested). Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`,
+  `speedtest`, `debug`, `login`, the HTTP registry client, JSON messages.
+  Test: `crates/train-cli/tests/selfhost_train_tool.rs`.
+
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a

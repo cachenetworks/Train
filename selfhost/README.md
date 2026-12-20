@@ -19,6 +19,14 @@ boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
 [rt/README.md](rt/README.md) for what the runtime is made of.
 
+`install` also builds the project tool `train` (`src/train.train`, D-072) with
+that compiler: `build/train/train new demo`, `train depart`, `train test`. It
+reads `manifest.freight`, resolves dependencies, writes `freight.lock` and
+compiles in process; it needs the extra IR files `rt/fs.ll`, `rt/fs_windows.ll`
+(or `fs_unix.ll`), `rt/io.ll` and `rt/cli.ll`. The Rust `train` still has
+`fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login` and the
+registry client.
+
 The stdin drivers remain for tests: build one with `trainc`, linking the
 objects clang makes from `rt/io.ll` and the platform file.
 

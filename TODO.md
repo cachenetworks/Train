@@ -181,7 +181,8 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Generic methods; `unsafe`, `async` and native methods in impls
   - [ ] Tasks: `track`, `spawn`/`await`/`cancel`, signals
 - [x] Dependency packages in the module loader: `trainself --package NAME=DIR` (D-070)
-- [ ] Freight in Train: `trainself` reads `manifest.freight`, resolves dependencies and writes `freight.lock` itself (today the Rust `train` tool does this)
+- [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
+  - [ ] Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry client and `--message-format json`
 - [ ] File names on resolver and checker diagnostics (loader diagnostics already name the file)
 - [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
 - [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)

@@ -19,6 +19,7 @@ language cannot express:
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics |
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
+| `fs.ll` | for the project tool: file and directory services, environment, SHA-256, writing files, redirecting standard output, a process with a time limit, exit with a chosen status (`fs_windows.ll` / `fs_unix.ll` hold the system-dependent part) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
 | `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file is untested. |
 
