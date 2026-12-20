@@ -122,6 +122,9 @@ pub struct Diag {
     pub code: String,
     pub msg: String,
     pub help: String,
+    // What trainc draws under the carets, and its notes.
+    pub label: String,
+    pub notes: Vec<String>,
     // False for a diagnostic of the code generator, whose file is not known.
     pub located: bool,
     pub file: u64,
@@ -156,7 +159,7 @@ struct Acc {
 }
 
 impl Acc {
-    fn add(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64, named: bool) {
+    fn add(&mut self, code: String, msg: String, help: String, label: String, notes: Vec<String>, file: u64, start: u64, end: u64, named: bool) {
         if named {
             let path = loader.text(self.paths.get(file));
             self.lines.push("{code} in {path} at {start}..{end}: {msg}");
@@ -164,7 +167,7 @@ impl Acc {
             self.lines.push("{code} at {start}..{end}: {msg}");
         }
         if code == String.from("T0089") && help.len() > 0 { self.lines.push("  = help: {help}"); }
-        self.list.push(Diag { code: code, msg: msg, help: help, located: true, file: file, start: start, end: end });
+        self.list.push(Diag { code: code, msg: msg, help: help, label: label, notes: notes, located: true, file: file, start: start, end: end });
     }
 
 }
@@ -235,8 +238,8 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
         acc.srcs.add(text.bytes);
         acc.paths.add(found.core_path);
         acc.srcs.add(found.core);
-        if found.at_core { acc.add(found.code, found.message, found.help, 1, found.start, found.end, true); }
-        else { acc.add(found.code, found.message, found.help, 0, 0, 0, true); }
+        if found.at_core { acc.add(found.code, found.message, found.help, String.new(), Vec.new(), 1, found.start, found.end, true); }
+        else { acc.add(found.code, found.message, found.help, String.new(), Vec.new(), 0, 0, 0, true); }
         return done(acc, false, String.new());
     }
     let out = loader.load_with(request, ov_keys, ov_srcs, fold);
@@ -268,7 +271,7 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
             message = found.railway_message;
             help = found.railway_help;
         }
-        acc.add(d.code, message, help, d.file, d.start, d.end, true);
+        acc.add(d.code, message, help, d.label, d.notes, d.file, d.start, d.end, true);
         i += 1;
     }
     if out.diags.len() > 0 { return done(acc, false, String.new()); }
@@ -284,13 +287,19 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
     i = 0;
     while i < resolved.diags.len() {
         let d = resolved.diags[rorder[i]];
-        acc.add(d.code, d.msg, String.new(), resolved.files[rorder[i]], d.start, d.end, false);
+        acc.add(d.code, d.msg, d.help, d.label, d.notes, resolved.files[rorder[i]], d.start, d.end, false);
         i += 1;
     }
     if fatal { return done(acc, false, String.new()); }
 
     let program = prelude.add_from(resolved.ast, found.core);
-    let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+    let mut module_names: Vec<String> = Vec.new();
+    let mut mn: u64 = 0;
+    while mn < out.names.size() {
+        module_names.push(loader.text(out.names.get(mn)));
+        mn += 1;
+    }
+    let checked = check.check_program_named(program, resolved.marks, resolved.owners, module_names);
     let errors = checked.diags;
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
@@ -298,7 +307,7 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
     i = 0;
     while i < errors.len() {
         let d = errors[corder[i]];
-        acc.add(d.code, d.msg, String.new(), checked.files[corder[i]], d.start, d.end, false);
+        acc.add(d.code, d.msg, d.help, d.label, d.notes, checked.files[corder[i]], d.start, d.end, false);
         i += 1;
     }
     if errors.len() > 0 || resolved.diags.len() > 0 { return done(acc, false, String.new()); }
@@ -313,7 +322,7 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
     let generated = llvm.generate_at(program, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
         acc.lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
-        acc.list.push(Diag { code: d.code, msg: d.msg, help: String.new(), located: false, file: 0, start: d.start, end: d.end });
+        acc.list.push(Diag { code: d.code, msg: d.msg, help: String.new(), label: String.new(), notes: Vec.new(), located: false, file: 0, start: d.start, end: d.end });
     }
     if generated.diags.len() > 0 { return done(acc, false, String.new()); }
     done(acc, true, generated.code)

@@ -105,6 +105,16 @@ pub struct Diag {
     pub msg: String,
     pub start: u64,
     pub end: u64,
+    // What trainc prints under the carets, its `= note:` lines and its
+    // `= help:` line; empty when there is none.
+    pub label: String,
+    pub notes: Vec<String>,
+    pub help: String,
+}
+
+// A diagnostic with no label, note or help.
+pub fn diag(code: String, msg: String, start: u64, end: u64) -> Diag {
+    Diag { code: code, msg: msg, start: start, end: end, label: String.new(), notes: Vec.new(), help: String.new() }
 }
 
 pub struct LexOut {

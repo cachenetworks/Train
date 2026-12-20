@@ -860,10 +860,7 @@ impl Emitter {
     }
 
     fn reject(&mut self, s: token.Span) -> Value {
-        self.diags.push(token.Diag {
-            code: String.from("T0099"), msg: String.from("unsupported by the LLVM backend"),
-            start: s.start, end: s.end,
-        });
+        self.diags.push(token.diag(String.from("T0099"), String.from("unsupported by the LLVM backend"), s.start, s.end));
         zero()
     }
 

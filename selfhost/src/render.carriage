@@ -5,9 +5,8 @@ carriage render;
 // up to two lines of context, the source line, carets, then the advice) and
 // `json` is `render_json` (one object per line, keys in alphabetical order as
 // serde_json writes them). Both return bytes, so source lines keep their
-// non-ASCII text. Labels and notes do not exist in the Train-written compiler
-// or linter: no label line is drawn, and the JSON carries `"label":""` and
-// `"notes":[]`.
+// non-ASCII text. The linter has no labels or notes: its `label` is empty (no
+// label line is drawn, `"label":""`) and its `notes` are empty (`"notes":[]`).
 board sys;
 
 pub struct D {
@@ -16,6 +15,9 @@ pub struct D {
     pub msg: String,
     // Empty when there is no advice.
     pub help: String,
+    // The text under the carets (empty for none) and the notes.
+    pub label: String,
+    pub notes: Vec<String>,
     // The file as it is shown (see `shown_path`) and its bytes.
     pub path: Vec<i64>,
     pub src: Vec<i64>,
@@ -181,6 +183,21 @@ pub fn human(d: D, themed: bool, color: bool) -> Vec<i64> {
     out = sys.cat(out, paint(color, blue(), repeat(124, 1)));
     out.push(32);
     out = line_of(sys.cat(out, paint(color, sev, sys.cat(repeat(32, at.col - 1), repeat(94, width)))));
+    if d.label.len() > 0 {
+        out = sys.cat(out, pad);
+        out.push(32);
+        out = sys.cat(out, paint(color, blue(), repeat(124, 1)));
+        out.push(32);
+        out = sys.cat(out, repeat(32, at.col - 1));
+        out = line_of(sys.cat(out, paint(color, sev, sys.b(d.label))));
+    }
+    let mut ni: u64 = 0;
+    while ni < d.notes.len() {
+        out = sys.cat(out, pad);
+        out = sys.cat(out, sys.b(String.from(" = note: ")));
+        out = line_of(sys.cat(out, sys.b(d.notes[ni])));
+        ni += 1;
+    }
     if d.help.len() > 0 {
         let help = sys.b(d.help);
         if themed {
@@ -280,10 +297,19 @@ pub fn json(d: D) -> Vec<i64> {
     out = field(out, String.from("file"), quoted(d.path));
     if d.help.len() > 0 { out = field(out, String.from("help"), quoted(sys.b(d.help))); }
     else { out = field(out, String.from("help"), sys.b(String.from("null"))); }
-    out = field(out, String.from("label"), quoted(Vec.new()));
+    out = field(out, String.from("label"), quoted(sys.b(d.label)));
     out = field(out, String.from("line"), sys.number(at.line));
     out = field(out, String.from("message"), quoted(sys.b(d.msg)));
-    out = field(out, String.from("notes"), sys.b(String.from("[]")));
+    let mut notes: Vec<i64> = Vec.new();
+    notes.push(91);
+    let mut ni: u64 = 0;
+    while ni < d.notes.len() {
+        if ni > 0 { notes.push(44); }
+        notes = sys.cat(notes, quoted(sys.b(d.notes[ni])));
+        ni += 1;
+    }
+    notes.push(93);
+    out = field(out, String.from("notes"), notes);
     if d.warning { out = field(out, String.from("severity"), quoted(sys.b(String.from("warning")))); }
     else { out = field(out, String.from("severity"), quoted(sys.b(String.from("error")))); }
     let mut span = sys.b(String.from("{{\"end\":"));
