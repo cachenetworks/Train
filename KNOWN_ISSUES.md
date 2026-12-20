@@ -7,10 +7,12 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
-- Self-hosted owned values are never freed before the process exits. Loops
-  that copy or push owned values grow the heap until allocation fails with
-  `train: panic: allocation failed` (status 101), where trainc frees them.
-  Freeing waits for scope-based drops, which depend on the ownership checks.
+- Self-hosted owned values are freed at scope end, on early exit and on
+  overwrite (D-054). A panic exits without freeing. Reads of an owned value
+  that is stored copy it, so a copy costs time proportional to its size. A
+  freed handle number is reused; the runtime panics on a double free or a use
+  of a freed handle. No C sanitizer has been run over the generated code; the
+  `TRAIN_STATS` live-object counts are the leak check.
 - Self-hosted methods cover only inherent `impl` blocks on non-generic structs.
   Methods on enums, trait or generic impls, `pub` visibility across modules
   and unsafe/native/async/generic methods are rejected with T0099. A
@@ -37,17 +39,15 @@
   `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
   (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
-  and struct or enum `Vec` elements are boxed on the heap and never freed.
+  and struct or enum `Vec` elements are boxed on the heap (freed with the Vec).
   Not supported: `Vec<Vec<T>>` and `Vec<Slice<T>>` (rejected `T0099` by the
   backend), `for` over arrays or strings, a `Vec` held in a struct field
   or enum payload (it loses its element kind, so only integer elements read
   back correctly), mutating a struct inside a `Vec` in place, and enums
-  with struct payloads as elements. Owned values are `I` handles, so
-  `let b = a` on a `String` or `Vec` shares the handle instead of copying
-  it as trainc does; a later mutation through either name is visible
-  through both. The port has no ownership or move checks beyond the
-  checker's loan and `move` rules. `move` is an undefined name. Reads copy owned values, so every read
-  of a String costs time proportional to its length.
+  with struct payloads as elements. Owned values are `I` handles; `let b = a`, arguments, fields and
+  element reads copy deeply as in trainc (D-054). The checker rejects pushing
+  to a `Vec` or `String` held in a struct field in place (T0022), and an `if`
+  or `match` cannot yield a struct or enum value (the C emitter rejects it).
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.
