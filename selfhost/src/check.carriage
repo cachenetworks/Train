@@ -269,9 +269,38 @@ struct Checker {
     cnt: Vec<bool>,
     // Set by `check_program`: board/carriage items were already resolved.
     resolved: bool,
+    // Per-module expression id offsets and struct owners (see `check_program_in`).
+    marks: Vec<u64>,
+    owners: Vec<u64>,
 }
 
 impl Checker {
+    // Module whose source holds expression `id` (0 = entry when unknown).
+    fn module_of_expr(&self, id: u32) -> u64 {
+        let mut m: u64 = 0;
+        let mut found: u64 = 0;
+        while (m + 1) * 8 < self.marks.len() {
+            if self.marks[m * 8] <= id as u64 { found = m; }
+            m += 1;
+        }
+        found
+    }
+
+    // T0033 when `at` (an expression inside the accessing code) reads or
+    // writes a private field of a struct declared in another carriage.
+    fn field_visible(&mut self, si: u32, fidx: u32, at: u32, span: token.Span) {
+        if self.marks.len() == 0 { return; }
+        let node = self.structs[si as u64].node;
+        if (node as u64) >= self.owners.len() { return; }
+        if self.owners[node as u64] == self.module_of_expr(at) { return; }
+        let decl = self.tree.structs[node as u64];
+        let fd = self.tree.field_decls[decl.fields[fidx as u64]];
+        if !fd.public {
+            let sname = self.structs[si as u64].name;
+            self.diag(String.from("T0033"), "field `{fd.name}` of `{sname}` is private", span);
+        }
+    }
+
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
         self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
     }
@@ -865,6 +894,7 @@ impl Checker {
                                     if fidx == ast.none_id() {
                                         self.diag(String.from("T0039"), "struct has no field `{fname}`", span);
                                     } else {
+                                        self.field_visible(si, fidx, base, span);
                                         ty = self.structs[si as u64].field_types[fidx as u64];
                                     }
                                 },
@@ -1015,6 +1045,7 @@ impl Checker {
                     self.diag(String.from("T0039"), "struct has no field `{fname}`", span);
                     Ty.Error
                 } else {
+                    self.field_visible(si, fidx, base, span);
                     let info = self.structs[si as u64];
                     info.field_types[fidx as u64]
                 }
@@ -2517,14 +2548,21 @@ impl Checker {
 
 // Check a program whose carriages were flattened by `modules.resolve`.
 pub fn check_program(tree: ast.Ast) -> Vec<token.Diag> {
-    check_with(tree, true)
+    check_with(tree, true, Vec.new(), Vec.new())
+}
+
+// As `check_program`, also rejecting private field access across carriages
+// (T0033). `marks` are the loader's arena offsets, `owners` the module owning
+// each struct node (`modules.resolve`).
+pub fn check_program_in(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>) -> Vec<token.Diag> {
+    check_with(tree, true, marks, owners)
 }
 
 pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
-    check_with(tree, false)
+    check_with(tree, false, Vec.new(), Vec.new())
 }
 
-fn check_with(tree: ast.Ast, resolved: bool) -> Vec<token.Diag> {
+fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) -> Vec<token.Diag> {
     let mut checker = Checker {
         tree: tree,
         diags: Vec.new(),
@@ -2549,6 +2587,8 @@ fn check_with(tree: ast.Ast, resolved: bool) -> Vec<token.Diag> {
         brk: Vec.new(),
         cnt: Vec.new(),
         resolved: resolved,
+        marks: marks,
+        owners: owners,
     };
     checker.run();
     checker.diags

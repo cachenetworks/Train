@@ -33,7 +33,7 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (no `railway.*` modules or Freight packages; board names are
+  carriages (`railway.*` modules come from embedded sources; no Freight packages; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.
@@ -195,17 +195,19 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 47 of 134 cases
-  match): `run-pass/ownership` (self-host reports T0022), `run-pass/railway`
-  (`railway.*` modules unsupported, T0032), `run-fail/assert` and
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 46 MATCH, 8
+  MISMATCH, 80 UNSUPPORTED of 134 cases): `run-pass/ownership` (self-host
+  reports T0022), `run-fail/assert` and
   `run-fail/vector_pop` (panic message differs), `run-fail/vector_index`
   (self-host reports T0021), `compile-fail/pattern_type` (T0021 instead of
-  T0061), `compile-fail/private_field` (field access through `.` not checked;
-  1 of 3 T0033), `compile-fail/recursive_struct` (T0037 missing),
+  T0061), `compile-fail/recursive_struct` (T0037 missing),
   `compile-fail/unimplemented_unsafe` (T0010 instead of T0013).
-- Self-hosted multi-carriage limits: private struct field access through `.` on
-  another module's value is not rejected (only struct literals are), `railway.*`
-  and Freight package modules are rejected, a local variable named like a
+- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) and `railway.vec`
+  (`Option<u64>` results) are rejected with T0099 and `railway.text` is untested
+  against the backend, Freight package modules are rejected, private field
+  access is checked on field reads and `local.field = ..` writes only,
+  `compile-fail/private_field` and `run-pass/railway` are UNSUPPORTED (T0099 on
+  `str` fields and floats), a local variable named like a
   boarded module hides the module in that carriage, module names that differ
   only by `.` versus `_` can collide after mangling, and resolver/checker
   diagnostics carry byte spans without a file name.

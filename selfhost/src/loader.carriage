@@ -8,6 +8,7 @@ board token;
 board lexer;
 board ast;
 board parser;
+board railway;
 
 unsafe extern "C" fn loco_path_clear();
 unsafe extern "C" fn loco_path_push(byte: i32);
@@ -424,7 +425,24 @@ impl Loader {
         if self.names.find(target) >= 0 { return; }
         let wanted = text(target);
         if starts_with(target, railway_prefix()) {
-            self.diag(String.from("T0032"), "Railway module `{wanted}` is not supported by the self-hosted compiler yet", m, start, end);
+            let which = text(target);
+            let mut body: Vec<i64> = Vec.new();
+            if which == String.from("railway.math") { body = railway.math_source(); }
+            if which == String.from("railway.text") { body = railway.text_source(); }
+            if which == String.from("railway.vec") { body = railway.vec_source(); }
+            if body.len() == 0 {
+                self.diag(String.from("T0032"), "no Railway module `{wanted}`", m, start, end);
+                return;
+            }
+            if self.names.size() >= max_modules() {
+                self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+                return;
+            }
+            let mut shown_path = concat(Vec.from([60, 114, 97, 105, 108, 119, 97, 121, 62, 47]), slashed(target));
+            shown_path = concat(shown_path, ext());
+            self.names.add(target);
+            self.paths.add(shown_path);
+            self.srcs.add(body);
             return;
         }
         let file_name = concat(slashed(target), ext());
