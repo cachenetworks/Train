@@ -20,8 +20,10 @@ board loader;
 //         --link -Wl,/STACK:268435456 -o trainlsp
 //
 // Diagnostics come from the Train-written front end in this process
-// (`lsp_front`). Railway is found like `trainself` does: TRAIN_RAILWAY, else
-// `railway/` beside this executable. D-077 lists where it differs from signal.
+// (`lsp_front`). The core library and Railway are found like `trainself`
+// does (`lsp_front.find_libs`): TRAIN_CORE / TRAIN_RAILWAY, else `core/` and
+// `railway/` beside this executable. The checker's file tables place each
+// diagnostic in its own file. D-077 lists where it differs from signal.
 
 unsafe extern "C" fn loco_input_next() -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
@@ -173,7 +175,6 @@ struct Server {
     texts: Vec<Vec<i64>>,
     // URIs that were sent diagnostics, so they can be cleared later.
     published: Vec<Vec<i64>>,
-    railway: Vec<i64>,
     fold: bool,
     exit: bool,
     shutdown: bool,
@@ -266,12 +267,15 @@ impl Server {
             srcs.add(self.texts[i]);
             i += 1;
         }
-        let empty = lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold);
-        if !self.readable(entry) { return Prog { ok: false, a: empty }; }
+        if !self.readable(entry) { return Prog { ok: false, a: lsp_front.empty() }; }
+        // The libraries are found on every check, as `trainself` finds them
+        // (`--core` is not available: TRAIN_CORE, then beside the executable).
+        let found = lsp_front.find_libs(Vec.new(), Vec.new(), false, own_dir());
         let mut request = entry;
         request.push(10);
-        request = lsp_text.join(request, self.railway);
-        Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold) }
+        request = lsp_text.join(request, found.railway);
+        request = lsp_text.join(request, found.tail);
+        Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold, found) }
     }
 
     fn reply_head(&self, d: lsp_json.Doc, id: i64) -> lsp_text.Out {
@@ -318,6 +322,8 @@ impl Server {
             files.push(lsp_text.path_to_uri(a.paths.get(m)));
             m += 1;
         }
+        // The core prelude is a file too (Signal publishes it as well).
+        if a.core_path.len() > 0 { files.push(lsp_text.path_to_uri(a.core_path)); }
         // Files that had diagnostics before and have none now are cleared.
         let mut extra: Vec<Vec<i64>> = Vec.new();
         let mut i: u64 = 0;
@@ -334,7 +340,9 @@ impl Server {
         self.published = Vec.new();
         m = 0;
         while m < files.len() {
-            let t = lsp_text.new_text(a.srcs.get(m));
+            let mut text = a.core_src;
+            if m < a.srcs.size() { text = a.srcs.get(m); }
+            let t = lsp_text.new_text(text);
             let mut o = lsp_text.new_out();
             o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":"));
             o.string(files[m]);
@@ -351,7 +359,11 @@ impl Server {
                     o.lit(String.from(",\"severity\":1,\"code\":"));
                     o.string(lsp_text.lit(d.code));
                     o.lit(String.from(",\"source\":\"train\",\"message\":"));
-                    o.string(lsp_text.lit(d.msg));
+                    let mut message = lsp_text.lit(d.msg);
+                    if d.help.len() > 0 {
+                        message = lsp_text.join(message, lsp_text.lit("\nhelp: {d.help}"));
+                    }
+                    o.string(message);
                     o.byte(125);
                 }
                 i += 1;
@@ -374,7 +386,7 @@ impl Server {
 
     // The program containing the document `uri`, and the document's module.
     fn check(&self, uri: Vec<i64>) -> Checked {
-        let none = Checked { ok: false, file: 0, a: lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold) };
+        let none = Checked { ok: false, file: 0, a: lsp_front.empty() };
         let at = self.find_doc(uri);
         if at < 0 { return none; }
         let prog = self.program(self.paths[at as u64]);
@@ -386,7 +398,7 @@ impl Server {
 
     // The checked program and the offset of the request's position in the document.
     fn at(&self, d: lsp_json.Doc, params: i64) -> At {
-        let none = At { ok: false, offset: 0, c: Checked { ok: false, file: 0, a: lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold) } };
+        let none = At { ok: false, offset: 0, c: Checked { ok: false, file: 0, a: lsp_front.empty() } };
         let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
         if !d.is_string(uri) { return none; }
         let c = self.check(d.string(uri));
@@ -576,12 +588,9 @@ struct At { ok: bool, offset: u64, c: Checked }
 
 depart {
     unsafe("switches standard output to binary mode") { loco_stdout_binary(); };
-    let mut railway: Vec<i64> = Vec.new();
-    let beside = in_dir(own_dir(), String.from("railway"));
-    if loader.exists(in_dir(beside, String.from("railway.toml"))) { railway = beside; }
     let mut s = Server {
         uris: Vec.new(), paths: Vec.new(), texts: Vec.new(), published: Vec.new(),
-        railway: railway, fold: windows(), exit: false, shutdown: false,
+        fold: windows(), exit: false, shutdown: false,
     };
     loop {
         let m = read_message();

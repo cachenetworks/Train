@@ -13,82 +13,263 @@ board modules;
 board prelude;
 board check;
 board lsp_text;
+board libs;
 
-// A diagnostic and the module (file) it belongs to. The resolver and checker
-// do not say which file a diagnostic is in, so theirs are attributed to the
-// entry module (module 0).
+unsafe extern "C" fn loco_env_byte(which: i32, index: i32) -> i32;
+
+// The libraries a check uses (`find_libs`).
+pub struct Libs {
+    // The core library is usable: `core` is the prelude source read from
+    // `core_path`. Otherwise `code`, `message` and `help` say why not, and
+    // `at_core` says the problem is in the prelude file itself (at `start`).
+    pub core_ok: bool,
+    pub core_path: Vec<i64>,
+    pub core: Vec<i64>,
+    pub code: String,
+    pub message: String,
+    pub help: String,
+    pub at_core: bool,
+    pub start: u64,
+    pub end: u64,
+    // The Railway directory for the loader's request (empty when there is
+    // none), and the request lines that say why (`!no-railway`,
+    // `!unavailable`), each starting with a newline.
+    pub railway: Vec<i64>,
+    pub tail: Vec<i64>,
+    // Why Railway cannot be used; reported at the first `board railway.*`.
+    pub railway_message: String,
+    pub railway_help: String,
+}
+
+fn no_core(code: String, message: String, help: String) -> Libs {
+    Libs {
+        core_ok: false,
+        core_path: Vec.new(),
+        core: Vec.new(),
+        code: code,
+        message: message,
+        help: help,
+        at_core: false,
+        start: 0,
+        end: 0,
+        railway: Vec.new(),
+        tail: Vec.new(),
+        railway_message: String.new(),
+        railway_help: String.new(),
+    }
+}
+
+// Libraries that were not looked for (a placeholder value).
+pub fn no_libs() -> Libs {
+    no_core(String.from("T0089"), String.from("the core library was not found"), String.new())
+}
+
+// Find and check the core library and Railway exactly as `trainself` does:
+// the flag (`core_flag`, `railway_flag`; empty when absent), then
+// TRAIN_CORE / TRAIN_RAILWAY, then `core/` / `railway/` beside the executable
+// (`here`, ending in a separator), then `../lib/train/<name>`. With
+// `no_railway` every `board railway.*` is rejected.
+pub fn find_libs(core_flag: Vec<i64>, railway_flag: Vec<i64>, no_railway: bool, here: Vec<i64>) -> Libs {
+    let core_env = variable(2);
+    let found = libs.resolve(0, core_flag, core_env, here);
+    let mut out = no_core(String.from("T0089"), found.message, found.help);
+    if found.ok {
+        let path = libs.join(found.dir, libs.k_prelude());
+        let read = loader.read_file(path);
+        if !read.found {
+            out = no_core(
+                String.from("T0089"),
+                "cannot read the core prelude `{loader.text(path)}`",
+                String.from("A core library directory must contain `core.toml` and `prelude.carriage`.")
+            );
+        } else {
+            let problems = prelude.problems(read.bytes);
+            if problems.len() > 0 {
+                let d = problems[0];
+                out = no_core(d.code, d.msg, String.new());
+                out.at_core = true;
+                out.start = d.start;
+                out.end = d.end;
+            } else {
+                out.core_ok = true;
+            }
+            out.core_path = path;
+            out.core = read.bytes;
+        }
+    }
+    if no_railway {
+        out.tail = lsp_text.lit(String.from("\n!no-railway"));
+    } else {
+        let railway_env = variable(3);
+        let railway = libs.resolve(1, railway_flag, railway_env, here);
+        if railway.ok {
+            out.railway = railway.dir;
+        } else {
+            out.railway_message = railway.message;
+            out.railway_help = railway.help;
+            out.tail = lsp_text.lit(String.from("\n!unavailable"));
+        }
+    }
+    out
+}
+
+// An environment variable by trainself's code: 2 TRAIN_CORE, 3 TRAIN_RAILWAY.
+fn variable(which: i32) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of an environment variable") { loco_env_byte(which, i) };
+        if byte < 0 || out.len() >= 4096 { break; }
+        out.push(byte as i64);
+        i += 1;
+    }
+    out
+}
+
+// A diagnostic and the module (file) it belongs to: an index into the
+// program's modules, or one past them for the core prelude.
 pub struct FDiag {
     pub file: u64,
     pub start: u64,
     pub end: u64,
     pub code: String,
     pub msg: String,
+    pub help: String,
 }
 
 pub struct Analysis {
     pub names: loader.Table,
     pub paths: loader.Table,
     pub srcs: loader.Table,
+    // The core prelude's file and text (read from disk, D-076); empty when
+    // the core library was not found.
+    pub core_path: Vec<i64>,
+    pub core_src: Vec<i64>,
     // Every module parsed into one arena, as the loader left it (names are
     // not yet prefixed by their carriage).
     pub tree: ast.Ast,
     pub marks: Vec<u64>,
     // The checker's type code of every expression; empty if checking did not run.
     pub types: Vec<u32>,
+    // The same as text, as trainc shows types (empty string where none was recorded).
+    pub shown: Vec<String>,
+    // In the order trainc prints them: by file in its load order, then position.
     pub diags: Vec<FDiag>,
+}
+
+// Stable sort by trainc's file number, then start (insertion sort).
+fn sort_diags(list: Vec<FDiag>, ranks: Vec<u64>) -> Vec<FDiag> {
+    let mut out: Vec<FDiag> = Vec.new();
+    let mut i: u64 = 0;
+    while i < list.len() {
+        out.push(list[i]);
+        let mut j = out.len() - 1;
+        while j > 0 && later(out[j - 1], out[j], ranks) {
+            let hold = out[j - 1];
+            out[j - 1] = out[j];
+            out[j] = hold;
+            j -= 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn later(a: FDiag, b: FDiag, ranks: Vec<u64>) -> bool {
+    let ra = ranks[a.file];
+    let rb = ranks[b.file];
+    if ra != rb { return ra > rb; }
+    a.start > b.start
 }
 
 fn add(diags: Vec<FDiag>, file: u64, d: token.Diag) -> Vec<FDiag> {
     let mut out = diags;
-    out.push(FDiag { file: file, start: d.start, end: d.end, code: d.code, msg: d.msg });
+    out.push(FDiag { file: file, start: d.start, end: d.end, code: d.code, msg: d.msg, help: d.help });
     out
 }
 
-// Load, resolve and check the program. `request` is the loader's request:
-// the entry path, then the Railway directory. `ov_keys` and `ov_srcs` are the
-// open buffers (see `loader.load_with`).
-pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool) -> Analysis {
+// An empty analysis (nothing loaded).
+pub fn empty() -> Analysis {
+    Analysis {
+        names: loader.new_table(), paths: loader.new_table(), srcs: loader.new_table(),
+        core_path: Vec.new(), core_src: Vec.new(),
+        tree: ast.new_ast(), marks: Vec.new(), types: Vec.new(), shown: Vec.new(), diags: Vec.new(),
+    }
+}
+
+// Load, resolve and check the program. `request` is the loader's request
+// (see `driver.compile`): the entry path, the Railway directory, then the
+// lines of `found.tail`. `ov_keys` and `ov_srcs` are the open buffers (see
+// `loader.load_with`); `found` the core library and Railway as `trainself`
+// finds them.
+pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, found: Libs) -> Analysis {
     let out = loader.load_with(request, ov_keys, ov_srcs, fold);
+    let count = out.names.size();
     let mut diags: Vec<FDiag> = Vec.new();
     let mut types: Vec<u32> = Vec.new();
+    let mut shown: Vec<String> = Vec.new();
     let mut i: u64 = 0;
     while i < out.diags.len() {
         let d = out.diags[i];
-        diags.push(FDiag { file: d.file, start: d.start, end: d.end, code: d.code, msg: d.msg });
+        let mut message = d.msg;
+        let mut help = d.help;
+        if d.code == String.from("T0089") && message == String.from("unavailable") {
+            message = found.railway_message;
+            help = found.railway_help;
+        }
+        diags.push(FDiag { file: d.file, start: d.start, end: d.end, code: d.code, msg: message, help: help });
         i += 1;
     }
     if out.diags.len() == 0 {
-        let resolved = modules.resolve(out.ast, out.marks, out.names);
-        let mut fatal = false;
-        i = 0;
-        while i < resolved.diags.len() {
-            let d = resolved.diags[i];
-            if d.code != String.from("T0033") { fatal = true; }
-            diags = add(diags, resolved.files[i], d);
-            i += 1;
-        }
-        if !fatal {
-            let program = prelude.add(resolved.ast);
-            let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+        if !found.core_ok {
+            // An unusable core library belongs to the start of the entry file,
+            // a prelude that does not parse to the prelude itself.
+            let mut at: u64 = 0;
+            if found.at_core { at = count; }
+            diags.push(FDiag { file: at, start: found.start, end: found.end, code: found.code, msg: found.message, help: found.help });
+        } else {
+            let resolved = modules.resolve(out.ast, out.marks, out.names);
+            let mut fatal = false;
             i = 0;
-            while i < checked.diags.len() {
-                diags = add(diags, checked.files[i], checked.diags[i]);
+            while i < resolved.diags.len() {
+                let d = resolved.diags[i];
+                if d.code != String.from("T0033") { fatal = true; }
+                diags = add(diags, resolved.files[i], d);
                 i += 1;
             }
-            types = checked.types;
+            if !fatal {
+                let program = prelude.add_from(resolved.ast, found.core);
+                let mut module_names: Vec<String> = Vec.new();
+                let mut mn: u64 = 0;
+                while mn < count {
+                    module_names.push(loader.text(out.names.get(mn)));
+                    mn += 1;
+                }
+                let checked = check.check_program_shown(program, resolved.marks, resolved.owners, module_names);
+                i = 0;
+                while i < checked.diags.len() {
+                    diags = add(diags, checked.files[i], checked.diags[i]);
+                    i += 1;
+                }
+                // Like Signal, types are available only for a program without errors.
+                if checked.diags.len() == 0 && resolved.diags.len() == 0 {
+                    types = checked.types;
+                    shown = checked.shown;
+                }
+            }
         }
     }
-    // In trainc's order: by file, then position.
-    let mut files: Vec<u64> = Vec.new();
-    let mut starts: Vec<u64> = Vec.new();
-    for d in diags.slice(0, diags.len()) {
-        files.push(d.file);
-        starts.push(d.start);
+    // The prelude is a file of the program only once loading succeeded.
+    let mut core_path = found.core_path;
+    let mut core_src = found.core;
+    if out.diags.len() > 0 {
+        core_path = Vec.new();
+        core_src = Vec.new();
     }
-    let order = loader.print_order(files, starts, out.ranks);
-    let mut sorted: Vec<FDiag> = Vec.new();
-    for k in order.slice(0, order.len()) { sorted.push(diags[k]); }
-    Analysis { names: out.names, paths: out.paths, srcs: out.srcs, tree: out.ast, marks: out.marks, types: types, diags: sorted }
+    Analysis {
+        names: out.names, paths: out.paths, srcs: out.srcs, core_path: core_path, core_src: core_src,
+        tree: out.ast, marks: out.marks, types: types, shown: shown, diags: sort_diags(diags, out.ranks),
+    }
 }
 
 // Keyword codes the queries look for.
@@ -103,6 +284,7 @@ fn kw_code(k: token.Kw) -> i64 {
         token.Kw.Pub => 7,
         token.Kw.Unsafe => 8,
         token.Kw.Async => 9,
+        token.Kw.For => 10,
         _ => 0,
     }
 }
@@ -137,6 +319,32 @@ impl Toks {
         }
     }
 
+    // The end of the first `;` at or after `from`.
+    fn statement_end(&self, from: u64) -> u64 {
+        let mut i = self.first_at(from);
+        while i + 1 < self.t.len() {
+            match self.t[i].kind {
+                token.TokKind.Semi => { return self.t[i].span.end; },
+                _ => {},
+            }
+            i += 1;
+        }
+        self.t[self.t.len() - 1].span.end
+    }
+
+    fn is_for(&self, i: u64) -> bool {
+        if i >= self.t.len() { return false; }
+        self.kw(i) == 10
+    }
+
+    fn is_question(&self, i: u64) -> bool {
+        if i >= self.t.len() { return false; }
+        match self.t[i].kind {
+            token.TokKind.Question => true,
+            _ => false,
+        }
+    }
+
     fn is_amp(&self, i: u64) -> bool {
         match self.t[i].kind {
             token.TokKind.Amp => true,
@@ -158,6 +366,24 @@ impl Toks {
             token.TokKind.Gt => 7,
             token.TokKind.Ident(_) => 8,
             _ => 0,
+        }
+    }
+
+    // Whether the tokens just outside `a..b` are the `(` and `)` of a
+    // parenthesised expression (not of a call's arguments).
+    fn wrapped(&self, a: u64, b: u64) -> bool {
+        let ia = self.first_at(a);
+        if ia == 0 || ia >= self.t.len() || self.t[ia].span.start != a { return false; }
+        if self.tag(ia - 1) != 4 { return false; }
+        if ia >= 2 {
+            let g = self.tag(ia - 2);
+            if g == 8 || g == 2 { return false; }
+        }
+        let ib = self.first_at(b);
+        if ib >= self.t.len() { return false; }
+        match self.t[ib].kind {
+            token.TokKind.RParen => { return true; },
+            _ => { return false; },
         }
     }
 
@@ -222,7 +448,11 @@ impl Toks {
     fn decl_start(&self, start: u64) -> u64 {
         let mut i = self.first_at(start);
         if i >= self.t.len() { return start; }
-        while i > 0 && self.kw(i - 1) >= 7 { i -= 1; }
+        let at = i;
+        while i > 0 && self.kw(i - 1) >= 7 && self.kw(i - 1) <= 9 { i -= 1; }
+        // trainc's parser consumes a leading `unsafe` or `async` before it
+        // starts the item's span, so only a `pub` in front moves it.
+        if self.kw(i) == 8 || self.kw(i) == 9 { i = at; }
         self.t[i].span.start
     }
 
@@ -690,8 +920,12 @@ impl Analysis {
                 ast.EKind.Binary(_, l, r) => { a = x.start(l); b = x.end(r); },
                 ast.EKind.Assign(l, r) => { a = x.start(l); b = x.end(r); },
                 ast.EKind.AssignOp(_, l, r) => { a = x.start(l); b = x.end(r); },
-                ast.EKind.Cast(c, _) => { a = x.start(c); b = t.type_end(x.end(c)); },
-                ast.EKind.Call(_, _) => { b = t.group_end(s0.start, 4); },
+                ast.EKind.Cast(c, _) => { a = x.start(c); b = t.type_end(t.t[t.first_at(x.end(c)) + 1].span.start); },
+                ast.EKind.Call(cn, _) => {
+                    b = t.group_end(s0.start, 4);
+                    // `let h = spawn f(..);` is lowered to a call with the span of the whole statement.
+                    if ast.has_prefix(cn, String.from("@")) && t.kw(t.first_at(s0.start)) == 2 { b = t.statement_end(s0.start); }
+                },
                 ast.EKind.MethodCall(r, _, _) => {
                     a = x.start(r);
                     let i = t.first_at(s0.start);
@@ -703,7 +937,7 @@ impl Analysis {
                     b = t.t[i + 1].span.end;
                 },
                 ast.EKind.Index(c, _) => { a = x.start(c); b = t.group_end(s0.start, 1); },
-                ast.EKind.Try(c) => { a = x.start(c); },
+                ast.EKind.Try(c) => { a = x.start(c); b = t.t[t.first_at(x.end(c))].span.end; },
                 ast.EKind.If(c, th, el) => {
                     b = t.group_end(x.end(c), 3);
                     if el != ast.none_id() && (el as u64) < id { b = x.end(el); }
@@ -713,13 +947,20 @@ impl Analysis {
                 ast.EKind.Block(bid) => {
                     let open = self.tree.blocks[bid as u64].span.start;
                     if open < a { a = open; }
-                    b = t.group_end(open, 3);
+                    // A call of a local closure is lowered to a block with the
+                    // call's span (it starts at the closure's name): it extends over the call.
+                    // (A `for` over an iterator is lowered to a block starting at `for`.)
+                    if t.tag(t.first_at(open)) == 8 { b = t.group_end(open, 4); } else { b = t.group_end(open, 3); }
                 },
                 ast.EKind.Return(c) => { if c != ast.none_id() { b = x.end(c); } },
                 ast.EKind.StructLit(_, _, _) => { b = t.group_end(s0.start, 3); },
                 ast.EKind.ArrayLit(_) => { b = t.group_end(s0.start, 1); },
                 ast.EKind.ArrayRepeat(_, _) => { b = t.group_end(s0.start, 1); },
-                ast.EKind.Match(c, _) => { b = t.group_end(x.end(c), 3); },
+                ast.EKind.Match(c, _) => {
+                    // `c?` is lowered to a `match` over `c` that has no braces.
+                    let q = t.first_at(x.end(c));
+                    if t.is_question(q) { b = t.t[q].span.end; } else { b = t.group_end(x.end(c), 3); }
+                },
                 ast.EKind.For(fid) => {
                     let f = self.tree.fors[fid as u64];
                     let mut at = f.iterable;
@@ -731,6 +972,25 @@ impl Analysis {
                 _ => {},
             }
             if b < a { b = a; }
+            // Everything a `for .. in iter(..)` is lowered to carries the span
+            // of the whole loop (trainc lowers it the same way).
+            let lowered = t.is_for(t.first_at(s0.start)) && t.t[t.first_at(s0.start)].span.start == s0.start;
+            if lowered {
+                match e.kind {
+                    ast.EKind.For(_) => {},
+                    _ => { a = s0.start; b = t.group_end(s0.start, 3); },
+                }
+            }
+            // trainc's span of a parenthesised expression includes the
+            // parentheses; the arena keeps none, so they are found here.
+            while t.wrapped(a, b) {
+                let ia = t.first_at(a);
+                let ib = t.first_at(b);
+                a = t.t[ia - 1].span.start;
+                b = t.t[ib].span.end;
+            }
+            let w = self.tree.wide[id];
+            if w.end > w.start { a = w.start; b = w.end; }
             x.lo.push(a);
             x.hi.push(b);
             id += 1;
@@ -787,7 +1047,16 @@ impl Analysis {
     fn is_str_literal(&self, e: u32) -> bool {
         let x = self.tree.exprs[e as u64];
         match x.kind {
-            ast.EKind.Str(_) => { return true; },
+            ast.EKind.Str(parts) => {
+                // Text with `{..}` holes is an owned `String`.
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(_) => { return false; },
+                        _ => {},
+                    }
+                }
+                return true;
+            },
             ast.EKind.Match(_, arms) => {
                 if arms.len() == 0 { return false; }
                 return self.is_str_literal(self.tree.arms[arms[0] as u64].body);
@@ -803,14 +1072,73 @@ impl Analysis {
         blk.has_tail && self.is_str_literal(blk.tail)
     }
 
+    // The operand `e` of a unary operator (`-1`, `&n`): the checker types the
+    // whole and not the operand; the operand has the same type. -1 if none.
+    fn negated_by(&self, e: u32) -> i64 {
+        let mut i = e as u64;
+        while i < self.tree.exprs.len() {
+            match self.tree.exprs[i].kind {
+                ast.EKind.Unary(_, c) => { if c == e { return i as i64; } },
+                _ => {},
+            }
+            i += 1;
+        }
+        return -1;
+    }
+
+    // The value assigned to expression `e` by `e = v` or `e op= v` (-1 if none).
+    fn assigned(&self, e: u32) -> i64 {
+        let mut i = e as u64;
+        while i < self.tree.exprs.len() {
+            match self.tree.exprs[i].kind {
+                ast.EKind.Assign(l, r) => { if l == e { return r as i64; } },
+                ast.EKind.AssignOp(_, l, r) => { if l == e { return r as i64; } },
+                _ => {},
+            }
+            i += 1;
+        }
+        return -1;
+    }
+
     // The type shown for expression `e`: the checker's type code, with the
     // few cases the code cannot tell apart settled from the expression itself
     // (a string literal is `str`, a statement-like expression is `()`).
     fn expr_type(&self, e: u32) -> Vec<i64> {
         let x = self.tree.exprs[e as u64];
         let code = self.types[e as u64];
+        if self.shown[e as u64].len() == 0 {
+            // The target of an assignment is not an expression the checker
+            // types; it has the type of the value assigned to it.
+            let v = self.assigned(e);
+            if v >= 0 && self.shown[v as u64].len() > 0 { return lsp_text.lit(self.shown[v as u64]); }
+            match x.kind {
+                ast.EKind.Int(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
+                ast.EKind.Float(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
+                ast.EKind.Ident(_) => { let u = self.negated_by(e); if u >= 0 && self.shown[u as u64].len() > 0 { return lsp_text.lit(self.shown[u as u64]); } },
+                _ => {},
+            }
+        }
+        if self.shown[e as u64].len() > 0 {
+            let name = self.shown[e as u64];
+            let mut literal = false;
+            match x.kind {
+                ast.EKind.Str(_) => {},
+                _ => { literal = self.is_str_literal(e); },
+            }
+            if name == String.from("String") && literal { return lsp_text.lit(String.from("str")); }
+            return lsp_text.lit(name);
+        }
         if code == 3 && self.is_str_literal(e) { return lsp_text.lit(String.from("str")); }
         if code != 0 { return self.type_name(code); }
+        // `Vec.from([..])` checks its array argument without recording it.
+        match x.kind {
+            ast.EKind.ArrayLit(items) => {
+                if items.len() > 0 && self.shown.len() > 0 && self.shown[items[0] as u64].len() > 0 {
+                    return lsp_text.lit("[{self.shown[items[0] as u64]}; {items.len()}]");
+                }
+            },
+            _ => {},
+        }
         match x.kind {
             ast.EKind.Ident(n) => {
                 if n == String.from("self") { return self.self_type(x.span.start); }
@@ -854,7 +1182,14 @@ impl Analysis {
         let end = self.expr_end(m);
         while i < end {
             let s = token.Span { start: x.start(i as u32), end: x.end(i as u32) };
-            if covers(s, offset) {
+            // `iter(source)` of a `for` is not an expression in trainc's tree
+            // (the loop's lowering takes `source` directly).
+            let mut skip = false;
+            match self.tree.exprs[i].kind {
+                ast.EKind.Call(n, _) => { if n == String.from("iter") && self.shown.len() > 0 && self.shown[i].len() == 0 { skip = true; } },
+                _ => {},
+            }
+            if covers(s, offset) && !skip {
                 let len = s.end - s.start;
                 if best < 0 || len <= best_len {
                     best = i as i64;
@@ -911,7 +1246,7 @@ impl Analysis {
                 match self.tree.items[i].kind {
                     ast.IKind.ImplItem(id) => {
                         let b = self.tree.impls[id as u64];
-                        if !b.has_trait && self.tree.types[b.ty as u64].name == ty {
+                        if self.tree.types[b.ty as u64].name == ty {
                             let mut k: u64 = 0;
                             while k < b.methods.len() {
                                 if self.tree.fns[b.methods[k] as u64].name == name { return self.fn_name_span(m, b.methods[k]); }
@@ -957,6 +1292,11 @@ impl Analysis {
     pub fn definition_at(&self, m: u64, offset: u64) -> Found {
         let x = self.extents(m, toks(self.srcs.get(m)));
         let target = self.innermost(m, offset, x);
+        self.definition_of(m, target)
+    }
+
+    // The declaration of what expression `target` (-1: none) refers to.
+    fn definition_of(&self, m: u64, target: i64) -> Found {
         if target < 0 { return nothing(); }
         let e = self.tree.exprs[target as u64];
         // Scope at the target, from the function that holds it.
@@ -995,6 +1335,28 @@ impl Analysis {
                 if !w.hit || w.hit_let < 0 { return nothing(); }
                 let l = self.tree.lets[w.hit_let as u64];
                 let t = toks(self.srcs.get(m));
+                // A closure's parameter is bound by a `let` that stands at the
+                // call; it has no name of its own: the call is the definition.
+                if ast.has_prefix(l.name, String.from("@")) {
+                    // A captured variable is bound by a hidden `let` that copies
+                    // the variable: its declaration is the variable's.
+                    let init = self.tree.exprs[l.init as u64];
+                    match init.kind {
+                        ast.EKind.Ident(_) => {
+                            // (A parameter's binding has the call's span, not its argument's.)
+                            if init.span.start == l.span.start && init.span.end == l.span.end { return self.definition_of(m, l.init as i64); }
+                        },
+                        _ => {},
+                    }
+                    return Found { found: true, file: m, start: l.span.start, end: t.group_end(l.span.start, 4), text: Vec.new() };
+                }
+                // A scoped alias (`let r = &x;`) is the variable it borrows.
+                if l.binding == ast.Binding.Shared || l.binding == ast.Binding.Exclusive {
+                    match self.tree.exprs[l.init as u64].kind {
+                        ast.EKind.Ident(_) => { return self.definition_of(m, l.init as i64); },
+                        _ => {},
+                    }
+                }
                 let n = t.name_after(l.span.start, 2);
                 return Found { found: true, file: m, start: n.start, end: n.end, text: Vec.new() };
             },
@@ -1020,7 +1382,8 @@ impl Analysis {
                 if tn.len() == 0 { return nothing(); }
                 let mut ty = String.new();
                 let mut k: u64 = 0;
-                while k < tn.len() {
+                // An instance of a generic type is found by its template's name.
+                while k < tn.len() && tn[k] != 60 {
                     ty.push(tn[k] as u8 as char);
                     k += 1;
                 }

@@ -1,0 +1,16 @@
+fn run(base: i64) -> i64 {
+    let k = 3;
+    let add = |x: i64| x + k + base;
+    let mut total = 0;
+    for i in 0..4 {
+        let add_i = |x: i64| x + i;
+        total += add_i(1) + add(2);
+    }
+    total
+}
+depart {
+    let r = run(2);
+    let n = 5;
+    let twice = |a: i64| a * n;
+    say(twice(r));
+}

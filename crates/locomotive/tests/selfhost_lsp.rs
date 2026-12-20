@@ -4,14 +4,16 @@
 //! `trainlsp` is built by a `trainself` that was itself built from the IR seeds
 //! with clang alone. Both servers are then driven with the same scripted
 //! sessions over standard input and output, and their replies are compared as
-//! JSON. Only the differences documented in D-077 are allowed:
+//! JSON. Nothing is normalised except `serverInfo.name` (`trainlsp`, not
+//! `signal`) and the order of the `publishDiagnostics` notifications of one
+//! request (`signal` sends them in hash order): every diagnostic has the same
+//! message (with its `help:` line), range, code, severity and file, in the same
+//! order; the core prelude is published as a file as well; hover, definition and
+//! outline answers are equal at every identifier of several programs.
 //!
-//! * `serverInfo.name` (`trainlsp`, not `signal`);
-//! * `signal` also publishes (empty) diagnostics for the core library file;
-//! * a `help:` line that `signal` appends to a diagnostic message;
-//! * syntax errors (T0010, T0011): wording, column and number of errors, where only the line of the first is compared;
-//! * `cannot find` errors (T0020, T0032) in programs of several carriages: wording and range (only the line is compared);
-//! * the order of the `publishDiagnostics` notifications of one request.
+//! Known differences that the sessions avoid (see KNOWN_ISSUES.md): `track`
+//! groups, and definitions of task handles declared in a loop, where `signal`
+//! answers with another expression or nothing.
 //!
 //! Without clang the test prints a notice and passes without checking.
 use serde_json::{json, Value};
@@ -47,6 +49,14 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
     let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
     for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
+    }
+    // The core library beside the executable, where `trainlsp` looks for it.
+    std::fs::create_dir_all(home.join("core")).unwrap();
+    for entry in std::fs::read_dir(root.join("core")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::copy(&path, home.join("core").join(path.file_name().unwrap())).unwrap();
+        }
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
     for entry in std::fs::read_dir(root.join("railway")).unwrap() {
@@ -128,8 +138,22 @@ fn frame(v: &Value) -> Vec<u8> {
 }
 
 /// Run one session: write the framed messages, read every framed reply.
-fn drive(server: &Path, input: Vec<u8>) -> Vec<Value> {
-    let mut child = Command::new(server)
+fn drive(server: &Path, input: Vec<u8>, core: Option<&Path>) -> Vec<Value> {
+    run_server(server, input, Some(core.map_or_else(|| repo().join("core"), Path::to_path_buf)))
+}
+
+/// A session with neither `TRAIN_CORE` nor a development checkout to find the core library in.
+fn drive_without_core(server: &Path, input: Vec<u8>) -> Vec<Value> {
+    run_server(server, input, None)
+}
+
+fn run_server(server: &Path, input: Vec<u8>, core: Option<PathBuf>) -> Vec<Value> {
+    let mut command = Command::new(server);
+    command.env_remove("TRAIN_CORE");
+    if let Some(dir) = core {
+        command.env("TRAIN_CORE", dir);
+    }
+    let mut child = command
         .env("TRAIN_RAILWAY", repo().join("railway"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -169,28 +193,7 @@ fn normalise(replies: &[Value]) -> (Vec<(String, Value)>, Vec<Value>) {
     for r in replies {
         if r["method"] == "textDocument/publishDiagnostics" {
             let uri = r["params"]["uri"].as_str().unwrap().to_string();
-            if uri.contains("/core/") {
-                continue;
-            }
-            let mut list = r["params"]["diagnostics"].clone();
-            let syntax = |d: &Value| matches!(d["code"].as_str(), Some("T0010" | "T0011"));
-            for d in list.as_array_mut().unwrap() {
-                let message = d["message"].as_str().unwrap();
-                d["message"] = json!(message.split("\nhelp:").next().unwrap());
-                // Where a name or carriage cannot be found the Train front end names
-                // the item differently (`util__double`) and marks another range.
-                if matches!(d["code"].as_str(), Some("T0020" | "T0032"))
-                    && d["message"].as_str().unwrap().contains("cannot find")
-                {
-                    d["message"] = json!("");
-                    d["range"] = json!(d["range"]["start"]["line"]);
-                }
-            }
-            // The Train parser words syntax errors differently, recovers at another token
-            // and may report more of them: only the line of the first one must agree.
-            if let Some(first) = list.as_array().unwrap().iter().find(|d| syntax(d)) {
-                list = json!([{"syntax error on line": first["range"]["start"]["line"]}]);
-            }
+            let list = r["params"]["diagnostics"].clone();
             diagnostics.push((uri, list));
         } else {
             let mut r = r.clone();
@@ -279,14 +282,76 @@ impl Session {
 }
 
 fn compare(name: &str, trainlsp: &Path, signal: &Path, input: Vec<u8>) -> (Vec<(String, Value)>, Vec<Value>) {
-    let want = normalise(&drive(signal, input.clone()));
-    let got = normalise(&drive(trainlsp, input));
-    assert_eq!(got.0, want.0, "{name}: published diagnostics differ (left trainlsp, right signal)");
+    compare_with(name, trainlsp, signal, input, None)
+}
+
+/// `compare`, with both servers told to use the core library in `core`.
+fn compare_with(
+    name: &str,
+    trainlsp: &Path,
+    signal: &Path,
+    input: Vec<u8>,
+    core: Option<&Path>,
+) -> (Vec<(String, Value)>, Vec<Value>) {
+    let want = normalise(&drive(signal, input.clone(), core));
+    let got = normalise(&drive(trainlsp, input, core));
+    if got.0 != want.0 {
+        let differing = |a: &[(String, Value)], b: &[(String, Value)]| -> Vec<String> {
+            a.iter()
+                .filter(|x| !b.contains(x))
+                .map(|(u, d)| format!("{}: {d}", u.rsplit('/').next().unwrap()))
+                .collect()
+        };
+        panic!(
+            "{name}: published diagnostics differ\n only in trainlsp: {:#?}\n only in signal: {:#?}",
+            differing(&got.0, &want.0),
+            differing(&want.0, &got.0)
+        );
+    }
     assert_eq!(got.1.len(), want.1.len(), "{name}: number of responses");
     for (g, w) in got.1.iter().zip(&want.1) {
         assert_eq!(g, w, "{name}: response differs (left trainlsp, right signal)");
     }
     want
+}
+
+/// UTF-16 positions of the start of every word (identifier or number) of `text`
+/// and of the character after it, where hover and definition are asked.
+fn word_positions(text: &str, second: bool) -> Vec<Value> {
+    let mut out = Vec::new();
+    let (mut line, mut col) = (0, 0);
+    let mut in_word = false;
+    let mut after = false;
+    for c in text.chars() {
+        let word = c.is_alphanumeric() || c == '_';
+        if (word && !in_word) || (second && after) {
+            out.push(json!({"line": line, "character": col}));
+        }
+        after = second && word && !in_word;
+        in_word = word;
+        if c == '\n' {
+            line += 1;
+            col = 0;
+        } else {
+            col += c.len_utf16();
+        }
+    }
+    out
+}
+
+/// A session that opens `text` as `uri` and asks hover and definition at every
+/// word, then the outline. Returns how many hover answers were not null.
+fn sweep(name: &str, trainlsp: &Path, signal: &Path, uri: &str, text: &str, second: bool) -> usize {
+    let mut s = Session::new();
+    s.open(uri, text);
+    for pos in word_positions(text, second) {
+        s.query("textDocument/hover", uri, Some(pos.clone()));
+        s.query("textDocument/definition", uri, Some(pos));
+    }
+    s.query("textDocument/documentSymbol", uri, None);
+    let (diags, responses) = compare(name, trainlsp, signal, s.finish());
+    assert!(diags.iter().all(|(_, d)| d.as_array().unwrap().is_empty()), "{name}: the program must be clean");
+    responses.iter().filter(|r| r["result"]["contents"].is_object()).count()
 }
 
 #[test]
@@ -399,7 +464,277 @@ fn trainlsp_answers_like_signal() {
     raw.extend(format!("Content-Length: {}\r\n\r\n{exit}", exit.len()).bytes());
     let (diags, responses) = compare("framing", &trainlsp, &signal, raw);
     assert_eq!(responses[0]["id"], "abc");
-    assert_eq!(diags[0].1[0]["range"]["start"], json!({"line": 2, "character": 15}));
+    let first = diags.iter().find(|(_, d)| !d.as_array().unwrap().is_empty()).unwrap();
+    assert_eq!(first.1[0]["range"]["start"], json!({"line": 2, "character": 15}));
+
+    // 4. Hover, definition and outline at every word of programs that use
+    // generics, closures, floats, arrays, assignments to fields and elements,
+    // `?`, `for .. in iter(..)`, `Option` and `Result` from the core prelude,
+    // trait impls and tasks.
+    let mut answered = 0;
+    for name in ["hover_basics", "hover_types", "hover_closures", "hover_tasks"] {
+        let text = std::fs::read_to_string(repo().join(format!("crates/locomotive/tests/lsp/{name}.src"))).unwrap();
+        answered += sweep(name, &trainlsp, &signal, &uri_of(&docs.join(format!("{name}.train"))), &text, true);
+    }
+    for name in ["advanced", "generic_methods", "structs_enums", "closures_generic", "ownership"] {
+        let path = repo().join(format!("tests/run-pass/{name}.train")).canonicalize().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        answered += sweep(name, &trainlsp, &signal, &uri_of(&path), &text, false);
+    }
+    assert!(answered > 600, "only {answered} hover answers: the sweeps are not testing much");
+
+    // 5. Errors in one file: parser, resolver and checker diagnostics, with
+    // their `help:` lines, in the order trainc prints them.
+    let mut s = Session::new();
+    let singles: &[(&str, &str)] = &[
+        ("let_semi", "depart { let a = 1 }"),
+        ("missing_paren", "fn f( { }\ndepart { }"),
+        ("unclosed", "depart { say(1);"),
+        ("bad_expr", "depart { let a = ; }"),
+        ("extra_brace", "depart { } }"),
+        ("no_name", "fn () {}\ndepart {}"),
+        ("struct_field", "struct S { x i64 }\ndepart {}"),
+        ("if_no_brace", "depart { if true say(1); }"),
+        ("stray_char", "depart { let a = 1 @ 2; }"),
+        ("open_string", "depart { say(\"abc); }"),
+        ("match_arm", "depart { match 1 { 1 => , } }"),
+        ("enum_variants", "enum E { A B }\ndepart {}"),
+        ("return_type", "fn f() -> { 1 }\ndepart {}"),
+        ("two_syntax_errors", "fn f( {}\nfn g( {}\ndepart {}"),
+        ("undefined", "depart { say(zzz); }"),
+        ("mismatch", "depart { let a: i32 = true; }"),
+        ("arguments", "fn f(a: i64) -> i64 { a }\ndepart { say(f(1, 2)); }"),
+        ("no_method", "struct P { x: i64 }\ndepart { let p = P { x: 1 }; p.nothing(); }"),
+        ("immutable", "depart { let a = 1; a = 2; }"),
+        ("moved", "depart { let s = String.from(\"a\"); let t = s; say(s); }"),
+        ("duplicate", "fn f() {}\nfn f() {}\ndepart {}"),
+        ("unknown_type", "fn f(a: Nope) {}\ndepart {}"),
+        ("break_outside", "depart { break; }"),
+        ("no_depart", "fn f() {}"),
+        ("missing_board", "board nothere;\ndepart {}"),
+        ("carriage_in_entry", "carriage x;\ndepart {}"),
+        ("call_a_value", "depart { let a = 1; a(); }"),
+        ("condition", "depart { if 1 { } }"),
+        ("negative_unsigned", "depart { let a: u8 = -1; }"),
+        ("out_of_range", "depart { let a: i32 = 99999999999; }"),
+        ("several_checker_errors", "fn f(a: i64) -> bool { a }\ndepart { let x: u8 = 300; say(q); let y: bool = 1; }"),
+    ];
+    for (name, text) in singles {
+        s.open(&uri_of(&docs.join(format!("e_{name}.train"))), text);
+    }
+    let (diags, _) = compare("single file errors", &trainlsp, &signal, s.finish());
+    let with_errors = diags.iter().filter(|(_, d)| !d.as_array().unwrap().is_empty()).count();
+    assert!(with_errors >= singles.len() - 1, "{with_errors} of {} programs had diagnostics", singles.len());
+
+    // 6. Programs of several files: every diagnostic is published for its own
+    // file with trainc's message and range; unsaved edits count.
+    #[allow(clippy::type_complexity)]
+    let scenarios: &[(&str, &[(&str, &str)], &[&str])] = &[
+        (
+            "clean",
+            &[
+                ("main.train", "board util;\ndepart { say(util.triple(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n * 3 }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "checker_error_in_carriage",
+            &[
+                ("main.train", "board util;\ndepart { say(util.triple(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n * true }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "errors_in_both",
+            &[
+                ("main.train", "board util;\ndepart { let a: i32 = true; say(util.triple(3)); }\n"),
+                (
+                    "util.carriage",
+                    "carriage util;\n\npub fn triple(n: i64) -> i64 { n * true }\nfn other() { let q: u8 = 300; }\n",
+                ),
+            ],
+            &["main.train"],
+        ),
+        (
+            "private_function",
+            &[
+                ("main.train", "board util;\ndepart { say(util.hidden(3)); }\n"),
+                ("util.carriage", "carriage util;\n\nfn hidden(n: i64) -> i64 { n }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "private_field",
+            &[
+                ("main.train", "board util;\ndepart { let p = util.make(); say(p.secret); }\n"),
+                (
+                    "util.carriage",
+                    "carriage util;\n\npub struct P { secret: i64 }\npub fn make() -> P { P { secret: 1 } }\n",
+                ),
+            ],
+            &["main.train"],
+        ),
+        (
+            "syntax_error_in_carriage",
+            &[
+                ("main.train", "board util;\ndepart { say(util.triple(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n * }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "missing_declaration",
+            &[("main.train", "board util;\ndepart { }\n"), ("util.carriage", "pub fn triple(n: i64) -> i64 { n }\n")],
+            &["main.train"],
+        ),
+        (
+            "wrong_declaration",
+            &[
+                ("main.train", "board util;\ndepart { }\n"),
+                ("util.carriage", "carriage other;\npub fn triple(n: i64) -> i64 { n }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "two_carriages",
+            &[
+                ("main.train", "board a;\nboard b;\ndepart { say(a.fa(1) + b.fb(2)); }\n"),
+                ("a.carriage", "carriage a;\nboard b;\npub fn fa(n: i64) -> i64 { b.fb(n) + true }\n"),
+                ("b.carriage", "carriage b;\npub fn fb(n: i64) -> i64 { n + \"x\" }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "unknown_name_in_carriage",
+            &[
+                ("main.train", "board util;\ndepart { say(util.f(1)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn f(n: i64) -> i64 { zzz(n) }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "unknown_function_in_carriage",
+            &[
+                ("main.train", "board util;\ndepart { say(util.double(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "duplicates_in_two_files",
+            &[
+                ("main.train", "board util;\nfn t(n: i64) -> i64 { n }\nfn t(n: i64) -> i64 { n }\ndepart { }\n"),
+                ("util.carriage", "carriage util;\n\npub fn t(n: i64) -> i64 { n }\npub fn t(n: i64) -> i64 { n }\n"),
+            ],
+            &["main.train"],
+        ),
+        (
+            "both_open",
+            &[
+                ("main.train", "board util;\ndepart { let a: i32 = true; say(util.triple(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n * true }\n"),
+            ],
+            &["main.train", "util.carriage"],
+        ),
+        (
+            "carriage_open_only",
+            &[
+                ("main.train", "board util;\ndepart { say(util.triple(3)); }\n"),
+                ("util.carriage", "carriage util;\n\npub fn triple(n: i64) -> i64 { n * true }\n"),
+            ],
+            &["util.carriage"],
+        ),
+        ("railway_and_error", &[("main.train", "board railway.text;\ndepart { say(1 + true); }\n")], &["main.train"]),
+        ("missing_board_and_name", &[("main.train", "board nothing;\ndepart { say(zzz); }\n")], &["main.train"]),
+    ];
+    for (name, files, open) in scenarios {
+        let dir = work.join(format!("scenario_{name}"));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("manifest.freight"), "freight { name: \"p\", version: \"0.1.0\" }").unwrap();
+        for (file, text) in *files {
+            std::fs::write(dir.join("src").join(file), text).unwrap();
+        }
+        let mut s = Session::new();
+        for file in *open {
+            let text = files.iter().find(|(f, _)| f == file).unwrap().1;
+            s.open(&uri_of(&dir.join("src").join(file)), text);
+        }
+        compare(name, &trainlsp, &signal, s.finish());
+    }
+    // Unsaved edits: the open buffer, not the file on disk, is what is checked.
+    let dir = work.join("scenario_clean");
+    let main = uri_of(&dir.join("src/main.train"));
+    let lib = uri_of(&dir.join("src/util.carriage"));
+    let mut s = Session::new();
+    s.open(&main, "board util;\ndepart { say(util.triple(3)); }\n");
+    s.open(&lib, "carriage util;\n\npub fn triple(n: i64) -> i64 { n * 3 }\n");
+    s.change(&lib, "carriage util;\n\npub fn triple(n: i64) -> i64 { n * true }\n");
+    s.change(&lib, "carriage util;\n\npub fn triple(n: i64) -> i64 { n * }\n");
+    s.change(&lib, "carriage util;\n\npub fn triple(n: i64) -> i64 { n * 3 }\npub fn extra() -> bool { 1 }\n");
+    s.change(&main, "board util;\ndepart { say(util.triple(3)); let a: u8 = 300; }\n");
+    s.query(
+        "textDocument/hover",
+        &main,
+        Some(at("board util;\ndepart { say(util.triple(3)); let a: u8 = 300; }\n", "triple", 1)),
+    );
+    s.change(&lib, "carriage util;\n\npub fn triple(n: i64) -> i64 { n * 3 }\n");
+    s.change(&main, "board util;\ndepart { say(util.triple(3)); }\n");
+    s.query("textDocument/hover", &main, Some(at("board util;\ndepart { say(util.triple(3)); }\n", "triple", 1)));
+    s.query("textDocument/definition", &main, Some(at("board util;\ndepart { say(util.triple(3)); }\n", "triple", 1)));
+    compare("unsaved edits", &trainlsp, &signal, s.finish());
+
+    // 7. The core library comes from disk: TRAIN_CORE, else `core/` beside the
+    // executable. A broken one is reported as `signal` reports it.
+    let good = std::fs::read_to_string(repo().join("core/prelude.carriage")).unwrap();
+    let toml = std::fs::read_to_string(repo().join("core/core.toml")).unwrap();
+    let make = |name: &str, prelude: Option<&str>, manifest: bool| {
+        let dir = work.join(format!("core_{name}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        if manifest {
+            std::fs::write(dir.join("core.toml"), &toml).unwrap();
+        }
+        if let Some(p) = prelude {
+            std::fs::write(dir.join("prelude.carriage"), p).unwrap();
+        }
+        dir
+    };
+    let broken: Vec<(&str, PathBuf)> = vec![
+        ("syntax", make("syntax", Some(&format!("{good}\nfn broken( {{\n")), true)),
+        ("no_prelude", make("no_prelude", None, true)),
+        ("missing", work.join("core_missing")),
+        ("fine", make("fine", Some(&good), true)),
+    ];
+    for (name, dir) in &broken {
+        let mut s = Session::new();
+        s.open(&uri_of(&docs.join(format!("core_{name}.train"))), "depart { say(1); }\n");
+        let (diags, _) = compare_with(&format!("core {name}"), &trainlsp, &signal, s.finish(), Some(dir));
+        assert_eq!(*name == "fine", diags.iter().all(|(_, d)| d.as_array().unwrap().is_empty()), "core {name}");
+    }
+    // Both report a missing manifest; only the operating system's wording of why differs.
+    let no_manifest = make("no_manifest", Some(&good), false);
+    let mut s = Session::new();
+    s.open(&uri_of(&docs.join("core_no_manifest.train")), "depart { say(1); }\n");
+    let input = s.finish();
+    for server in [&trainlsp, &signal] {
+        let (diags, _) = normalise(&drive(server, input.clone(), Some(&no_manifest)));
+        let message = diags.iter().flat_map(|(_, d)| d.as_array().unwrap().iter()).find_map(|d| d["message"].as_str());
+        assert!(
+            message.is_some_and(|m| m.starts_with("cannot read the core library manifest")
+                && m.contains("help: A core library directory must contain `core.toml`.")),
+            "{server:?}: {message:?}"
+        );
+    }
+    // With nothing set, `trainlsp` finds `core/` next to itself and publishes it.
+    let mut s = Session::new();
+    s.open(&uri_of(&docs.join("beside.train")), "depart { let a: i32 = true; }\n");
+    let out = drive_without_core(&trainlsp, s.finish());
+    let beside = uri_of(&work.join("home/core/prelude.carriage"));
+    assert!(
+        out.iter().any(|r| r["method"] == "textDocument/publishDiagnostics" && r["params"]["uri"] == beside.as_str()),
+        "the prelude beside the executable was not used: {out:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&work);
 }
