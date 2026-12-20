@@ -2162,7 +2162,6 @@ fn repl_evaluates_like_the_rust_tool() {
     }
     let rb = repl_session(Which::Train, tool, sessions[0]);
     assert_eq!(rb.out.lines().take(3).collect::<Vec<_>>(), ["42", "400", "hi 20"]);
-
 }
 
 /// `run_in` with `PATH` replaced.

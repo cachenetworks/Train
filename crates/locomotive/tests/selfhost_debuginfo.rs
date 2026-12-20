@@ -245,10 +245,8 @@ fn trainself_g_emits_debug_information() {
     let plain_ir = std::fs::read_to_string(&plain).unwrap();
     assert!(!plain_ir.contains("!dbg") && !plain_ir.contains("llvm.dbg"), "debug metadata without -g");
     let dbg = work.join("dbg.ll");
-    let out = ts.run(
-        &[entry.as_os_str(), OsStr::new("-g"), OsStr::new("--emit-ir"), OsStr::new("-o"), dbg.as_os_str()],
-        &work,
-    );
+    let out = ts
+        .run(&[entry.as_os_str(), OsStr::new("-g"), OsStr::new("--emit-ir"), OsStr::new("-o"), dbg.as_os_str()], &work);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     let ir = std::fs::read_to_string(&dbg).unwrap();
     for want in [
@@ -344,7 +342,18 @@ fn trainself_g_emits_debug_information() {
     }
     let session = Command::new("gdb")
         .args(["-batch", "-nx", "-ex", "set debuginfod enabled off"])
-        .args(["-ex", "break main.train:19", "-ex", "run", "-ex", "print acc", "-ex", "print flag", "-ex", "print ratio"])
+        .args([
+            "-ex",
+            "break main.train:19",
+            "-ex",
+            "run",
+            "-ex",
+            "print acc",
+            "-ex",
+            "print flag",
+            "-ex",
+            "print ratio",
+        ])
         .args(["-ex", "break shapes.carriage:5", "-ex", "continue", "-ex", "print product", "-ex", "bt", "-ex", "kill"])
         .arg(&exe0)
         .current_dir(&work)
@@ -352,7 +361,11 @@ fn trainself_g_emits_debug_information() {
         .unwrap();
     let text = String::from_utf8_lossy(&session.stdout);
     for want in ["main.train:19", "$1 = 110", "$2 = true", "$3 = 0.5", "shapes.carriage:5", "$4 = 6", "total ("] {
-        assert!(text.contains(want), "gdb session lacks `{want}`:\n{text}\n{}", String::from_utf8_lossy(&session.stderr));
+        assert!(
+            text.contains(want),
+            "gdb session lacks `{want}`:\n{text}\n{}",
+            String::from_utf8_lossy(&session.stderr)
+        );
     }
 }
 
