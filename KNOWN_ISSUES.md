@@ -27,7 +27,7 @@
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports, adds floats (D-068),
   fixed-size arrays and `str` (D-069) and tasks (D-071), and rejects the rest
-  with T0099 (no generic methods, closures in collections or struct fields). Checked arithmetic is a call into `arith.ll` per operation,
+  with T0099. Checked arithmetic is a call into `arith.ll` per operation,
   not inline IR. Cast and negation panics read as in `trainc` (D-068); slice
   bound panics are still worded differently. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
@@ -74,7 +74,7 @@
   report T0071), and generic function instances are capped at 1000 as in
   `trainc`. Trait-bounded
   generic functions (`<T: Trait>`) are supported (D-057); explicit type
-  arguments, generic methods and bounds on struct or enum parameters stay
+  arguments and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
   the expected type of a `let` annotation, function result or `return`; a type
   argument only a later use would determine is rejected.
@@ -86,18 +86,17 @@
   `TRAIN_STATS` live-object counts are the leak check.
 - Self-hosted methods cover inherent and trait `impl` blocks on structs, enums,
   built-in scalar types (`bool`, `char`, integers) and generic types
-  (`impl<T> Name<T>`, D-062). Methods with their own type parameters, unsafe,
-  async or native methods, and impls on `String`/`Vec` (T0062) or floats stay
-  rejected. An associated function of a generic impl whose type arguments no
-  argument or expected result fixes (`Pair.mk()` with an unused `T`) is T0070
-  in the checker; trainc accepts it. An impl on a generic type is checked once
-  with opaque parameters (not re-checked per instance, so a body error that
-  only appears for one instance is not found by the checker). In the C backend
+  (`impl<T> Name<T>`, D-062), and methods with their own type parameters,
+  bounds included (D-080; LLVM backend only, the frozen C backend rejects them
+  with T0099). `unsafe`, native and `async` methods are not part of the
+  language: both parsers reject them with T0010. Impls on `String`/`Vec` are
+  T0062. Method bodies of generic impls and generic methods are checked once
+  with opaque parameters and once per instance. `pub` on methods is enforced
+  across carriages (T0033; the message shows the mangled type name). In the C backend
   a built-in receiver is dispatched on its integer width, so impls on `u8` and
   `i64` may share method names. A method call
   on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
-  `&self` receivers. `pub` visibility across modules
-  and unsafe/native/async/generic methods are rejected with T0099. A
+  `&self` receivers. A
   `&mut self` call needs a local or field-path receiver in the backend, and
   `self` by value does not check use-after-move (trainc does not either).
 - The active selfhost parser handles traits, impls, closures and explicit
@@ -135,7 +134,8 @@
   cascaded code in unusual shapes (a closure name used as a `match` arm pattern
   gives trainc `T0084 T0010`, the self-host `T0084`). The frozen C backend
   rejects function values in collections, struct fields and enum payloads, and
-  `fn` parameters of generic callees, with T0099. The self-hosted checker does
+  `fn` parameters of generic callees and methods with their own type
+  parameters, with T0099. The self-hosted checker does
   not report trainc's T0031 for `s.push_str("{x}")`.
 - Self-hosted ownership checking covers the supported subset only
   ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on the syntax tree, not on TIR (D-071). A parser difference remains: `say(move x)`,
@@ -294,8 +294,9 @@
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
 - **Self-host parity** (parity harness through `trainself`, 2026-12-21, Linux
-  x86-64: 187 MATCH, 0 MISMATCH, 1 UNSUPPORTED of 188 cases). UNSUPPORTED:
-  `run-pass/generic_methods` (generic methods).
+  x86-64): 199 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 199 cases. The harness
+  compares diagnostic codes, program output and exit status; the rendering of
+  diagnostics is not compared by it.
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`
@@ -315,10 +316,14 @@
 - **`trainlint` (linter in Train, D-074)**: files that use tasks, `spawn`/`await`, `track` or signals are reported `unsupported` (trainc lowers
   those before linting; the Train linter does not model them), as is a comparison with a boolean literal inside a string interpolation. It prints a
   line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).
-- **The Train-written `train` tool is partial** (D-072, D-078). Not ported:
-  `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry client (a
-  Depot dependency with no matching local copy fails with "is not in the Depot
-  at ..." and a note). Human compiler diagnostics print in a one-line form with
+- **The Train-written `train` tool lacks `debug`** (D-072, D-078, D-081).
+  Conductor is not ported because the Train-written compiler emits no debug
+  information. `speedtest`'s build time includes a second front-end pass.
+  Registry requests (`login`, `publish`, fetching on resolve) need the system
+  `curl`; the wording of a network failure after "cannot reach the registry at
+  URL: " differs from the Rust tool's. The Windows halves of the new runtime
+  services (clock, private files, terminal check, unlimited wait) are
+  untested. Human compiler diagnostics print in a one-line form with
   no source snippets and no warnings (lints are drawn in full, like the Rust
   tool). With `--message-format json` the objects have the Rust tool's shape,
   but `label` is always empty, `notes` is always `[]`, some spans end a few
@@ -334,7 +339,7 @@
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`
   `--timeout` kills the program through `CreateProcess` on Windows and
   `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths have been run
-  on Linux x86-64 only (`selfhost_train_tool`, 13 tests, 2026-12-20).
+  on Linux x86-64 only (`selfhost_train_tool`, 18 tests, 2026-12-21).
   The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
   unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
   linker search path (`LIB` on Windows) when clang links.

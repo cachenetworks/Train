@@ -97,10 +97,13 @@ are skipped and listed as unsupported.
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
 `trainc` and `trainself`, built once from the IR seeds with clang (`--check`
 for diagnostics; run cases through LLVM IR and the Train runtime). Measured on
-main after the closures merge (D-079; 2026-12-21, Linux x86-64), over 188
-cases: 187 MATCH, 0 MISMATCH, 1 UNSUPPORTED (run-pass 44/0/1, run-fail 20/0/0,
-compile-fail 123/0/0). The UNSUPPORTED case is listed in
-KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 187 MATCH cases.
+main after the generic-methods merge (D-080; 2026-12-21, Linux x86-64), over
+199 cases: 199 MATCH, 0 MISMATCH, 0 UNSUPPORTED (run-pass 47, run-fail 20,
+compile-fail 132). `tests/parity-baseline.txt` holds all 199 cases.
+
+Generic methods (D-080): methods with their own type parameters, bounds and
+inference, re-checked per instance and monomorphised in the LLVM backend;
+`pub` methods are enforced across carriages.
 
 Closures in the self-hosted compiler are at parity with trainc (D-079).
 Function values are owned, reference-counted blocks that can live in
@@ -169,8 +172,12 @@ lint` and `train repair` run Rail and the Inspector in process and match the
 Rust tool's messages, exit codes and resulting files on the differential tests
 (13 tests in all, run on Linux x86-64). It writes JSON diagnostics and reads
 the core library and Railway from disk with the same discovery and version
-checks as `trainself`. Left in Rust: `repl`, `doc`, `speedtest`, `debug`,
-`login` and the registry client (see KNOWN_ISSUES).
+checks as `trainself`.
+
+Since D-081 it also has `doc` (byte-identical pages), `speedtest`, `repl`,
+`login`, `publish` to the registry and fetching on resolve, the last three
+through the system `curl` (18 differential tests in all, Linux x86-64). Left in
+Rust: `debug`, because the LLVM backend emits no debug information.
 
 ### Bootstrap subset (`bootstrap/self`)
 
