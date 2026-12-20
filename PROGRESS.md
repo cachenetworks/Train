@@ -206,7 +206,8 @@ Since D-081 it also has `doc` (byte-identical pages), `speedtest`, `repl`,
 `login`, `publish` to the registry and fetching on resolve, the last three
 through the system `curl` (Linux x86-64). Since D-086 it has `debug` too
 (Conductor, with `-O0 -g` builds), so the Train-written tool has every command
-of the Rust tool.
+of the Rust tool. Since D-090 its debug-profile `assemble`/`depart` builds
+carry debug information, and `trainself -g` names functions as trainc does.
 
 ### Bootstrap subset (`bootstrap/self`)
 

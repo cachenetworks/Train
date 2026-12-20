@@ -194,7 +194,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`)
   - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`)
   - [x] `train debug` (Conductor) ported; `trainself -g` emits LLVM debug metadata: line tables for every module, functions, primitive scalar locals and parameters (D-086; `selfhost_debuginfo`, checked with llvm-dwarfdump and gdb on Linux)
-  - [ ] `trainself -g`: per-file compile units, qualified method and generic names, debug information in ordinary debug builds of the Train-written tool
+  - [x] `trainself -g`: trainc-qualified subprogram names (methods, generic instances, Railway, closures, `depart`), every function scoped to its own file under one compile unit, debug information in debug-profile `assemble`/`depart` of the Train-written tool (D-090; `selfhost_debuginfo`, `selfhost_train_tool`)
   - [x] The tool draws compiler diagnostics with source snippets, labels and notes; JSON carries `label` and `notes` (D-084)
   - [x] `trainself` diagnostics identical to trainc's plain output (`selfhost_diagnostics`: every compile-fail case byte-identical, empty allow-list; D-084, D-088)
   - [x] `trainself`: T0087 follows trainc's control-flow graph, with the same reasons, closure names, spans and help (D-088)

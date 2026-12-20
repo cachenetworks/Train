@@ -1628,3 +1628,16 @@ rebuild) were removed, because `selfhost_llvm_fixed_point` and
 The C input shims `selfhost/runtime/input.c` and `files.c` stay, because the
 trainc-built front-end test drivers (`main`, `validate`, `load`, `check_paths`)
 link them, which keeps those tests independent of clang.
+
+## D-090: Self-hosted debug names, file scopes and debug-profile builds (2026-12-21)
+
+`trainself -g` names subprograms as trainc does (`MODULE.NAME`,
+`MODULE.Type.method`, type arguments in `<>`, `MODULE.@closureN` from the AST's
+trainc-compatible expression ids, `depart` for the entry) and keeps the IR
+symbol as `linkageName`. Module names come from each module's `carriage` line.
+We keep one `DICompileUnit` per IR module, as LLVM does and as trainc's single
+DWARF unit does; each `DISubprogram` and its locations use the function's own
+`DIFile`, which is enough for line tables and `break file:line` in every file.
+The Train-written `train` mirrors the Rust tool: the debug profile of
+`assemble`/`depart` builds with debug information, unoptimised (`-O0 -g`),
+`--release` without, and `test`/`speedtest` builds without.

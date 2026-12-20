@@ -23,6 +23,12 @@ minor versions may contain breaking changes.
 
 ### Changed
 
+- Self-hosted: `trainself -g` names functions like trainc (type-qualified
+  methods, generic instance arguments, Railway modules) and scopes each to its
+  own source file; `train assemble`/`depart` of the Train-written tool now
+  include debug information in debug builds (`-O0 -g`), like the Rust tool
+  (D-090).
+
 - `trainlsp`: hover in `track` groups and definitions of handles declared in
   loops match Signal, and analyses are cached between edits (D-077 addendum
   2). Signal fixes: hover on a track task shows its result type, and

@@ -328,14 +328,14 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
-- **The Train-written compiler's debug information (`-g`, D-086) has been
-  checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows) and
-  Mach-O output are emitted but untested. `trainself -g` keeps `-O1`, so
-  locals can be optimised out (Conductor builds of the Train-written tool use
-  `-O0`). Methods and generic instances are named without their type or type
-  arguments, and there is one compile unit for all files. Ordinary
-  `train assemble` in the Train-written tool does not add debug information,
-  unlike the Rust tool.
+- **The Train-written compiler's debug information (`-g`, D-086, D-090) has
+  been checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows)
+  and Mach-O output are emitted but untested. `trainself -g` alone keeps `-O1`,
+  so locals can be optimised out; pass `--link -O0` (debug-profile builds of
+  the Train-written `train` use `-O0 -g`). Instance names are built from value
+  shapes: `str` prints as `String` and a function type as `fn`. gdb looks
+  C-language functions up by their linkage (IR) names, so `break NAME` and
+  frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
 - **The Train-written `train` tool** (D-072, D-078, D-081):
   `speedtest`'s build time includes a second front-end pass.
   Registry requests (`login`, `publish`, fetching on resolve) need the system
