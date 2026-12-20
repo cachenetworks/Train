@@ -153,12 +153,17 @@ def main():
             shutil.copytree(CORE, core)
             print("installed: %s" % final)
             # The formatter, compiled by the compiler just installed. It needs
-            # the io and cli shims linked in as well as the runtime.
+            # the file system, io and cli shims linked in as well as the runtime.
             formatter = os.path.join(target, "trainfmt" + SUFFIX)
             env = dict(os.environ, TRAIN_CLANG=clang)
             for name in ("TRAIN_RT", "TRAIN_RAILWAY"):
                 env.pop(name, None)
-            command = [final, FMT_ENTRY, "-o", formatter, "--link", os.path.join(target, "rt", "io.ll"), "--link", os.path.join(target, "rt", "cli.ll")]
+            fmt_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
+            command = [final, FMT_ENTRY, "-o", formatter]
+            for name in ("fs.ll", fmt_platform, "io.ll", "cli.ll"):
+                command += ["--link", os.path.join(target, "rt", name)]
+            if WINDOWS:
+                command += ["--link", "-Wl,/STACK:268435456"]
             if not WINDOWS:
                 command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
             done = subprocess.run(command, capture_output=True, text=True, env=env)

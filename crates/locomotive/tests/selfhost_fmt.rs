@@ -100,6 +100,13 @@ fn cases() -> Vec<(String, Vec<u8>)> {
         "x \u{20ac}",
         "x \u{1f682}",
         "a @ b",
+        "fn a() { let x=18446744073709551616; }",
+        "fn a() { let x=340282366920938463463374607431768211455; }",
+        "fn a() { let x=340282366920938463463374607431768211456; }",
+        "fn a() { let x=1e999; let y=18446744073709551616; }",
+        "fn a() { let x=18446744073709551616; let y=1e999; }",
+        "fn a() { let x=18446744073709551616u8; }",
+        "fn a() { let x=0xFF; }",
     ];
     texts.iter().enumerate().map(|(i, t)| (format!("case{i}"), t.as_bytes().to_vec())).collect()
 }
@@ -118,7 +125,8 @@ fn trainfmt_matches_the_rust_formatter() {
     std::fs::create_dir_all(home.join("rt")).unwrap();
     std::fs::create_dir_all(home.join("railway")).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
@@ -154,6 +162,10 @@ fn trainfmt_matches_the_rust_formatter() {
         .arg(root.join("selfhost/src/trainfmt.train"))
         .arg("-o")
         .arg(&trainfmt)
+        .arg("--link")
+        .arg(home.join("rt/fs.ll"))
+        .arg("--link")
+        .arg(home.join("rt").join(fs_platform))
         .arg("--link")
         .arg(home.join("rt/io.ll"))
         .arg("--link")
@@ -297,5 +309,49 @@ fn trainfmt_matches_the_rust_formatter() {
     assert_eq!(run(&[&missing]).status.code(), Some(2));
     assert_eq!(run(&[]).status.code(), Some(2));
     assert_eq!(run(&[Path::new("--bogus")]).status.code(), Some(2));
+    // Directory arguments: walked in sorted order, only `.train`, `.carriage`
+    // and `.ticket` files, with the messages of `train fmt` (compared with the
+    // Rust command in crates/train-cli/tests/selfhost_train_tool.rs).
+    let tree = home.join("tree");
+    let layout: [(&str, &str); 6] = [
+        ("b/z.train", "fn z(){}\n"),
+        ("a/y.carriage", "carriage y;\nfn y(){}\n"),
+        ("a/deep/x.ticket", "fn x( ){ }\n"),
+        ("a/bad.train", "fn a( { $ \n"),
+        ("a/notes.txt", "fn n(){}\n"),
+        ("c.train.bak", "fn n(){}\n"),
+    ];
+    for (rel, text) in layout {
+        let path = tree.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let out = run(&[Path::new("--check"), &tree]);
+    let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let base = tree.display().to_string().replace('\\', "/");
+    let lines: Vec<String> = stderr.lines().map(|l| l.replace('\\', "/").replace(&base, "T")).collect();
+    let expected_lines = [
+        "trainfmt: skipped T/a/bad.train: T0001: unexpected character `$`",
+        "would reformat T/a/deep/x.ticket",
+        "would reformat T/a/y.carriage",
+        "would reformat T/b/z.train",
+        "4 file(s) checked, 3 need formatting.",
+    ];
+    assert_eq!(lines, expected_lines, "{stderr}");
+    let out = run(&[&tree]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(tree.join("b/z.train")).unwrap(), "fn z() {}\n");
+    assert_eq!(std::fs::read_to_string(tree.join("a/notes.txt")).unwrap(), "fn n(){}\n");
+    assert_eq!(std::fs::read_to_string(tree.join("a/bad.train")).unwrap(), "fn a( { $ \n");
+    // A file that is not UTF-8 is a tool error (2), as in `train fmt`.
+    std::fs::write(tree.join("b/zz.train"), b"// \xff\n").unwrap();
+    let out = run(&[&tree]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("stream did not contain valid UTF-8"));
+    // No arguments outside a project: a tool error naming the manifest.
+    let out = run(&[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no `manifest.freight` found"));
     let _ = std::fs::remove_dir_all(&home);
 }
