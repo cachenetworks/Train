@@ -622,3 +622,36 @@ typedefs are emitted last, in dependency order. Instance numbers follow
 first-use order, so output is deterministic. The result of `if`/`match` is now
 declared after its branches so it can have a struct or enum C type.
 
+
+## D-061: In-place collection updates with copy marking (2026-12-20)
+
+trainc's runtime (`crates/locomotive/collections.c`) treated every buffer as
+an immutable snapshot: `push`, `pop` and each element write copied the whole
+buffer. Building a vector of n elements cost O(n^2) time, and the self-hosted
+compiler built by trainc could not type-check its own parser in two minutes.
+
+Buffers are now updated in place unless they may be named twice. Code
+generation marks the buffers named by a copied value shared (op 19) wherever
+a value is duplicated: `let`/assignment from a place, struct, enum and array
+construction, closure captures and by-value arguments. The runtime marks the
+inner buffers of a clone, a slice, `Vec.from` and a pushed element. A
+`&mut self` receiver is not marked, because the caller's copy is overwritten
+by the writeback; instead the receiver's path is made unique before the call.
+Mutation of a shared buffer clones it first (op 18 for element writes). The
+shared flag is sticky, so a buffer copied once costs one clone later.
+
+The frame collector had relied on callees never writing into caller buffers.
+Frames are now identified by depth instead of by a list node, records form a
+doubly linked list ordered by depth, and a pointer stored into a buffer in
+place moves every newer buffer it reaches into that buffer's frame (op 17,
+"adopt"). A sweep therefore still only follows the current frame's records.
+Pointer-free buffers are never scanned, and sweeps run only after the bytes
+allocated since the last sweep reach twice the surviving size (at least
+1 MiB), so their cost is amortised.
+
+Alternatives rejected: reference counting needs increments and decrements at
+every copy and drop in generated code; a persistent vector changes the buffer
+layout that generated string printing reads directly.
+
+Measured on the development machine (Windows, release build): 160,000 pushes
+went from 33.9 s to 0.23 s.

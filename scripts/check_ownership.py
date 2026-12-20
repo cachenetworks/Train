@@ -22,7 +22,7 @@ def main():
     sanitized("runtime_ownership", ["tests/runtime_ownership.c"])
     sanitized("runtime_tasks", ["tests/runtime_tasks.c", "crates/locomotive/tasks.c"])
     print("runtime ownership and tasks ok")
-    for name in ("ownership", "lifetimes", "collections", "advanced", "tasks", "foreign"):
+    for name in ("ownership", "lifetimes", "collections", "value_semantics", "advanced", "tasks", "foreign"):
         stem = "tests/run-pass/" + name
         for profile in ([], ["--release"]):
             obj = "target/" + name + "-audit.o"

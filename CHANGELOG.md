@@ -5,6 +5,16 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- trainc runtime: unshared strings and vectors are now updated in place with
+  doubling capacity, so `push`, `pop` and element writes are amortised O(1)
+  instead of copying the whole buffer (D-061). Copies still behave as
+  independent values: a copied pointer marks its buffer shared, and the next
+  write clones it. Buffers stored into an older frame's buffer join that
+  frame; sweeps skip pointer-free buffers and are paced by allocation. Code
+  generation reuses one scratch stack slot per size for runtime-call
+  arguments, which keeps deep recursion within the default stack. New
+  `run-pass/value_semantics` test; `tests/runtime_ownership.c` covers the new
+  contract and passes under AddressSanitizer (MSVC).
 - Self-hosted prelude: `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`,
   `Err`) are added to every program that does not declare its own type of that
   name (`selfhost/src/prelude.carriage`, used by all four drivers), as in

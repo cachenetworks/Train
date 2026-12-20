@@ -14,6 +14,9 @@ use train_types::{BuiltinOp as Op, LocalId, Ty};
 
 use crate::{field_range, scalar_ty, FnGen, Gen, Place, Vals, R};
 
+/// Flag in a collection op's width: elements may hold buffer pointers.
+const SCAN: usize = 1 << 62;
+
 // Each thunk has the same native signature, independent of its Train worker.
 // The runtime owns the packed argument array until the worker has joined.
 impl Gen<'_> {
@@ -105,13 +108,16 @@ impl Gen<'_> {
                 is_main: body.is_main,
                 calls: Default::default(),
                 slots: Default::default(),
+                scratch: Default::default(),
                 tir_types: body.locals.iter().map(|l| l.ty).collect(),
             };
             if let Some(loc) = fg.g.srcloc(body.span) {
                 b.set_srcloc(loc);
             }
-            // The marker precedes all local allocations. Calls only pass
-            // snapshots, so a callee cannot mutate a caller-owned buffer.
+            // The marker is this frame's depth in the runtime's buffer list.
+            // A callee only updates a caller's buffer in place through a
+            // `&mut self` receiver; buffers it stores there join the
+            // caller's frame (see collections.c).
             let frame = if body.locals.iter().any(|l| fg.info().needs_drop(l.ty)) {
                 let zero = b.ins().iconst(types::I64, 0);
                 Some(fg.collection(&mut b, 14, [zero; 3], 0)?)
@@ -136,7 +142,7 @@ impl Gen<'_> {
                         for local in locals {
                             roots.extend(fg.read_local(&mut b, LocalId(local.0)));
                         }
-                        fg.release(&mut b, frame.unwrap(), roots)?;
+                        fg.release(&mut b, frame.unwrap(), roots, false)?;
                     }
                     let Some(s) = block.stmts.get(index) else { break };
                     if let Some(loc) = fg.g.srcloc(s.span) {
@@ -188,19 +194,64 @@ fn unpack_scalar(b: &mut FunctionBuilder, bits: Value, ty: Ty) -> R<Value> {
 }
 
 impl FnGen<'_, '_> {
-    fn release(&mut self, b: &mut FunctionBuilder, marker: Value, mut roots: Vals) -> R<()> {
+    /// Free the frame's unreachable buffers; on `exit` the survivors pass to
+    /// the caller's frame.
+    fn release(&mut self, b: &mut FunctionBuilder, marker: Value, mut roots: Vals, exit: bool) -> R<()> {
         // All pointer leaves, including packed enum payloads, are 64-bit cells.
         roots.retain(|&v| b.func.dfg.value_type(v) == types::I64);
         let count = b.ins().iconst(types::I64, roots.len() as i64);
         let address = if roots.is_empty() {
             count
         } else {
-            let slot = Self::new_slot(b, roots.len());
-            let addr = b.ins().stack_addr(types::I64, slot, 0);
+            let addr = self.scratch(b, roots.len());
             Self::store_cells(b, addr, &roots);
             addr
         };
-        self.collection(b, 15, [marker, address, count], 0)?;
+        self.collection(b, if exit { 16 } else { 15 }, [marker, address, count], 0)?;
+        Ok(())
+    }
+
+    /// A stack slot of `cells` cells whose contents only live until the next
+    /// runtime call.
+    fn scratch(&mut self, b: &mut FunctionBuilder, cells: usize) -> Value {
+        let cells = cells.max(1);
+        let slot = match self.scratch.get(&cells) {
+            Some(&s) => s,
+            None => {
+                let s = Self::new_slot(b, cells);
+                self.scratch.insert(cells, s);
+                s
+            }
+        };
+        b.ins().stack_addr(types::I64, slot, 0)
+    }
+
+    /// Mark the buffers named by copied pointer leaves shared, so the next
+    /// write through either copy works on a clone. Scalar leaves that equal a
+    /// buffer address only cost an extra clone.
+    fn share(&mut self, b: &mut FunctionBuilder, vals: &[Value]) -> R<()> {
+        let cells: Vals = vals.iter().copied().filter(|&v| b.func.dfg.value_type(v) == types::I64).collect();
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let addr = self.scratch(b, cells.len());
+        Self::store_cells(b, addr, &cells);
+        let count = b.ins().iconst(types::I64, cells.len() as i64);
+        self.collection(b, 19, [addr, count, count], 0)?;
+        Ok(())
+    }
+
+    /// Write a place. Pointers stored into a buffer element must live as long
+    /// as that buffer, so the runtime moves what they reach into its frame.
+    fn store(&mut self, b: &mut FunctionBuilder, place: &Place, vals: &[Value]) -> R<()> {
+        self.write_place(b, place, vals);
+        if let Some((addr, t, buf)) = place.heap {
+            if self.info().needs_drop(t) && vals.iter().any(|&v| b.func.dfg.value_type(v) == types::I64) {
+                let ptr = Self::heap_addr(b, addr, place);
+                let count = b.ins().iconst(types::I64, vals.len() as i64);
+                self.collection(b, 17, [buf, ptr, count], 0)?;
+            }
+        }
         Ok(())
     }
     fn collection(&mut self, b: &mut FunctionBuilder, op: i64, args: [Value; 3], width: usize) -> R<Value> {
@@ -215,6 +266,12 @@ impl FnGen<'_, '_> {
     }
     fn width(&self, t: Ty) -> usize {
         self.info().elem(t).map_or(1, |e| self.leaves(e).len() * 8)
+    }
+    /// The runtime's width operand: element bytes, plus [`SCAN`] when the
+    /// elements may hold buffer pointers the collector must follow.
+    fn layout(&self, t: Ty) -> usize {
+        let scan = self.info().elem(t).is_some_and(|e| self.info().needs_drop(e));
+        self.width(t) | if scan { SCAN } else { 0 }
     }
     fn wide(b: &mut FunctionBuilder, v: Value, t: Ty) -> Value {
         if t.is_float() {
@@ -250,8 +307,7 @@ impl FnGen<'_, '_> {
                     let at = body.operand_ty(self.info(), a);
                     let vals = self.tir_operand(b, body, a, at)?;
                     if matches!(op, Intrinsic::Op(Op::VecPush)) {
-                        let slot = Self::new_slot(b, vals.len());
-                        let addr = b.ins().stack_addr(types::I64, slot, 0);
+                        let addr = self.scratch(b, vals.len());
                         Self::store_buffer_cells(b, addr, &vals);
                         (7, addr)
                     } else {
@@ -266,22 +322,28 @@ impl FnGen<'_, '_> {
                         (code, Self::wide(b, *vals.first().ok_or("missing display operand")?, at))
                     }
                 } else {
-                    let slot = Self::new_slot(b, self.width(ty) / 8);
-                    (3, b.ins().stack_addr(types::I64, slot, 0))
+                    let cells = self.width(ty) / 8;
+                    (3, self.scratch(b, cells))
                 };
-                let new = self.collection(b, code, [ptr, arg, z], self.width(ty))?;
-                self.write_place(b, &target, &[new]);
+                let new = self.collection(b, code, [ptr, arg, z], self.layout(ty))?;
+                self.store(b, &target, &[new])?;
                 if let Some(dst) = dest {
                     let vals = Self::load_cells(b, arg, &self.leaves(body.place_ty(self.info(), dst)));
                     let out = self.tir_place(b, body, dst)?;
-                    self.write_place(b, &out, &vals);
+                    self.store(b, &out, &vals)?;
                 }
             }
             StmtKind::Assign(p, rv) => {
                 let ty = body.place_ty(self.info(), p);
                 let vals = self.tir_rvalue(b, body, rv, ty)?;
+                // A copied value now has two owners.
+                if matches!(rv, Rvalue::Use(_) | Rvalue::Aggregate(..) | Rvalue::Repeat(..) | Rvalue::Capture(_))
+                    && self.info().needs_drop(ty)
+                {
+                    self.share(b, &vals)?;
+                }
                 let place = self.tir_place(b, body, p)?;
-                self.write_place(b, &place, &vals);
+                self.store(b, &place, &vals)?;
             }
             StmtKind::Print(op) => {
                 let ty = body.operand_ty(self.info(), op);
@@ -381,7 +443,11 @@ impl FnGen<'_, '_> {
                 let f = self.tir_read(b, body, callee)?;
                 let mut vals = vec![f[1]];
                 for (a, &p) in args.iter().zip(&params) {
-                    vals.extend(self.tir_operand(b, body, a, p)?);
+                    let v = self.tir_operand(b, body, a, p)?;
+                    if self.info().needs_drop(p) {
+                        self.share(b, &v)?;
+                    }
+                    vals.extend(v);
                 }
                 let mut param_tys = vec![types::I64];
                 for &p in &params {
@@ -392,7 +458,7 @@ impl FnGen<'_, '_> {
                 let call = b.ins().call_indirect(sig, f[0], &vals);
                 let results = b.inst_results(call).to_vec();
                 let place = self.tir_place(b, body, dest)?;
-                self.write_place(b, &place, &results);
+                self.store(b, &place, &results)?;
                 b.ins().jump(blocks[next.0 as usize], &[]);
             }
             Terminator::Call { func, args, dest, writeback, next, .. } => {
@@ -403,9 +469,19 @@ impl FnGen<'_, '_> {
                 if foreign {
                     self.g.emit_flush(b);
                 }
+                // A `&mut self` receiver is written back after the call, so
+                // the callee may update its buffers in place. Make the path to
+                // the receiver unique first, so no other value sees that.
+                let by_ref = matches!(sig.receiver, Some((Receiver::Ref | Receiver::RefMut, _)));
+                if let (Some(w), Some((Receiver::RefMut, _))) = (writeback, sig.receiver) {
+                    self.tir_place(b, body, w)?;
+                }
                 let mut vals = Vec::new();
-                for (a, &w) in args.iter().zip(&wants) {
+                for (i, (a, &w)) in args.iter().zip(&wants).enumerate() {
                     let v = self.tir_operand(b, body, a, w)?;
+                    if !(i == 0 && by_ref) && self.info().needs_drop(w) {
+                        self.share(b, &v)?;
+                    }
                     // A `str` points at `[len: u64][bytes][0]`; C gets the bytes.
                     if foreign && w == Ty::Str {
                         vals.push(b.ins().iadd_imm_s(v[0], 8));
@@ -427,10 +503,10 @@ impl FnGen<'_, '_> {
                     let n = self.leaves(sig.ret).len();
                     let updated = results.split_off(n);
                     let place = self.tir_place(b, body, w)?;
-                    self.write_place(b, &place, &updated);
+                    self.store(b, &place, &updated)?;
                 }
                 let place = self.tir_place(b, body, dest)?;
-                self.write_place(b, &place, &results);
+                self.store(b, &place, &results)?;
                 b.ins().jump(blocks[next.0 as usize], &[]);
             }
             Terminator::Assert { cond, message, next, .. } => {
@@ -451,7 +527,7 @@ impl FnGen<'_, '_> {
                             roots.extend(self.read_local(b, id));
                         }
                     }
-                    self.release(b, marker, roots)?;
+                    self.release(b, marker, roots, true)?;
                 }
                 self.emit_return(b, vals);
             }
@@ -484,11 +560,12 @@ impl FnGen<'_, '_> {
                     let mut ptr = self.read_place(b, &place)[0];
                     let width = self.width(t);
                     if writing {
-                        ptr = self.collection(b, 6, [ptr, index, index], width)?;
-                        self.write_place(b, &place, &[ptr]);
+                        // The buffer itself when no copy of it exists, else a clone.
+                        ptr = self.collection(b, 18, [ptr, index, index], self.layout(t))?;
+                        self.store(b, &place, &[ptr])?;
                     }
                     let addr = self.collection(b, 4, [ptr, index, index], width)?;
-                    place = Place { heap: Some((addr, elem)), local, offset: 0, dynamic: None, count: width / 8 };
+                    place = Place { heap: Some((addr, elem, ptr)), local, offset: 0, dynamic: None, count: width / 8 };
                     ty = elem;
                 }
                 (Proj::Index(il), t) => {
@@ -574,8 +651,7 @@ impl FnGen<'_, '_> {
                     let at = body.operand_ty(self.info(), o);
                     let vals = self.tir_operand(b, body, o, at)?;
                     if let Some((_, len)) = self.info().array(at) {
-                        let slot = Self::new_slot(b, vals.len());
-                        params[1] = b.ins().stack_addr(types::I64, slot, 0);
+                        params[1] = self.scratch(b, vals.len());
                         Self::store_buffer_cells(b, params[1], &vals);
                         params[2] = b.ins().iconst(types::I64, len as i64);
                     } else {
@@ -589,7 +665,7 @@ impl FnGen<'_, '_> {
                     Op::StringSlice | Op::VecSlice => 2,
                     _ => return Err("mutation requires a place".into()),
                 };
-                vec![self.collection(b, code, params, self.width(ty))?]
+                vec![self.collection(b, code, params, self.layout(ty))?]
             }
             Rvalue::Use(o) => self.tir_operand(b, body, o, ty)?,
             Rvalue::Binary(op, l, r) => {
@@ -675,12 +751,11 @@ impl FnGen<'_, '_> {
                 let env = if cells.is_empty() {
                     b.ins().iconst(types::I64, 0)
                 } else {
-                    let slot = Self::new_slot(b, cells.len());
-                    let addr = b.ins().stack_addr(types::I64, slot, 0);
+                    let addr = self.scratch(b, cells.len());
                     Self::store_cells(b, addr, &cells);
                     let none = b.ins().iconst(types::I64, 0);
                     let count = b.ins().iconst(types::I64, cells.len() as i64);
-                    self.collection(b, 0, [none, addr, count], 8)?
+                    self.collection(b, 0, [none, addr, count], 8 | SCAN)?
                 };
                 let f = self.func_ref(b, self.g.fns[key]);
                 let code = b.ins().func_addr(types::I64, f);

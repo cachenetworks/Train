@@ -328,7 +328,8 @@ fn field_range(info: &TypeInfo, struct_id: u32, index: u32) -> (usize, usize) {
 /// `dynamic` further leaves computed at run time (array indexing). A dynamic
 /// part only occurs for locals kept in memory.
 struct Place {
-    heap: Option<(Value, Ty)>,
+    /// Element address, element type and the buffer holding the element.
+    heap: Option<(Value, Ty, Value)>,
     local: LocalId,
     offset: usize,
     dynamic: Option<Value>,
@@ -971,6 +972,7 @@ impl Gen<'_> {
                 is_main: false,
                 calls: HashMap::new(),
                 slots: HashMap::new(),
+                scratch: HashMap::new(),
                 tir_types: Vec::new(),
             };
             let mut args = b.block_params(entry).to_vec().into_iter();
@@ -1007,6 +1009,7 @@ impl Gen<'_> {
                 is_main: true,
                 calls: HashMap::new(),
                 slots: HashMap::new(),
+                scratch: HashMap::new(),
                 tir_types: Vec::new(),
             };
             fg.block(&mut b, body)?;
@@ -1034,6 +1037,9 @@ struct FnGen<'g, 'a> {
     calls: HashMap<FuncId, FuncRef>,
     /// Stack slots of memory-backed locals (see the module docs).
     slots: HashMap<LocalId, StackSlot>,
+    /// Scratch slots by size in cells, for values handed to one runtime call
+    /// and dead after it. Reusing them keeps recursive frames small.
+    scratch: HashMap<usize, StackSlot>,
     /// TIR backend: local types by TIR local index (empty for the AST backend,
     /// which uses the checker's locals).
     tir_types: Vec<Ty>,
@@ -1113,7 +1119,7 @@ impl FnGen<'_, '_> {
     }
 
     fn read_place(&mut self, b: &mut FunctionBuilder, p: &Place) -> Vals {
-        if let Some((addr, t)) = p.heap {
+        if let Some((addr, t, _)) = p.heap {
             let ptr = Self::heap_addr(b, addr, p);
             return Self::load_cells(b, ptr, &self.leaves(t)[p.offset..p.offset + p.count]);
         }
@@ -1140,7 +1146,7 @@ impl FnGen<'_, '_> {
         }
     }
     fn write_place(&mut self, b: &mut FunctionBuilder, p: &Place, vals: &[Value]) {
-        if let Some((addr, _)) = p.heap {
+        if let Some((addr, _, _)) = p.heap {
             let ptr = Self::heap_addr(b, addr, p);
             Self::store_cells(b, ptr, vals);
             return;

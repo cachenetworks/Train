@@ -102,7 +102,9 @@ See the [bootstrap instructions](bootstrap/README.md).
   buffer cleanup and guarded unsafe calls. See the [audit](docs/MEMORY_SAFETY_AUDIT.md)
   for the Windows and Linux runtime checks and outstanding limitations.
 
-- Owned strings, vectors and snapshot slices use a native runtime.
+- Owned strings, vectors and snapshot slices use a native runtime. Unshared
+  buffers are updated in place (amortised O(1) push and element writes); a
+  copy marks its buffer shared and the next write clones it (D-061).
 - TIR validation, printing and native lowering are exercised by the suite.
 - The Windows x64 PDB was inspected with LLVM. A Linux collection program
   ran under WSL. Mach-O DWARF was tested at the object level only.
