@@ -1,0 +1,534 @@
+carriage sys;
+
+// Operating-system services for the project tool (`train.train`): byte-vector
+// text helpers, files, directories, environment, output redirection, SHA-256
+// and process exit. Text is a `Vec<i64>` of bytes (Train strings have no byte
+// access); `b("...")` makes one from a literal and `t(bytes)` turns one back
+// into a `String` for messages (bytes outside ASCII show as `?`). The `loco_fs_*`
+// functions are in selfhost/rt/fs.ll, `loco_run` in cli.ll and the file reader
+// in io.ll.
+board loader;
+
+unsafe extern "C" fn tr_err(byte: i64);
+unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_fs_pick(which: i32);
+unsafe extern "C" fn loco_fs_clear();
+unsafe extern "C" fn loco_fs_push(byte: i32);
+unsafe extern "C" fn loco_fs_res(index: i32) -> i32;
+unsafe extern "C" fn loco_fs_kind() -> i32;
+unsafe extern "C" fn loco_fs_canon() -> i32;
+unsafe extern "C" fn loco_fs_cwd() -> i32;
+unsafe extern "C" fn loco_fs_getenv() -> i32;
+unsafe extern "C" fn loco_fs_list_open() -> i32;
+unsafe extern "C" fn loco_fs_list_next() -> i32;
+unsafe extern "C" fn loco_fs_list_close();
+unsafe extern "C" fn loco_fs_mkdir() -> i32;
+unsafe extern "C" fn loco_fs_rmdir() -> i32;
+unsafe extern "C" fn loco_fs_remove() -> i32;
+unsafe extern "C" fn loco_fs_rename() -> i32;
+unsafe extern "C" fn loco_fs_w_open() -> i32;
+unsafe extern "C" fn loco_fs_w_put(byte: i32);
+unsafe extern "C" fn loco_fs_w_close() -> i32;
+unsafe extern "C" fn loco_fs_out_begin() -> i32;
+unsafe extern "C" fn loco_fs_out_end() -> i32;
+unsafe extern "C" fn loco_fs_exit(status: i32);
+unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
+unsafe extern "C" fn loco_fs_flush();
+unsafe extern "C" fn loco_sha_init();
+unsafe extern "C" fn loco_sha_byte(byte: i32);
+unsafe extern "C" fn loco_sha_finish();
+unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
+unsafe extern "C" fn loco_text_clear();
+unsafe extern "C" fn loco_text_push(byte: i32);
+unsafe extern "C" fn loco_run() -> i32;
+
+fn alphabet() -> String {
+    String.from(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{{|}}~")
+}
+
+// The bytes of a printable-ASCII literal (`\n` and `\t` too).
+pub fn b(s: String) -> Vec<i64> {
+    let table = alphabet();
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s.slice(i, i + 1);
+        let mut found: i64 = 63;
+        let mut k: u64 = 0;
+        while k < table.len() {
+            if table.slice(k, k + 1) == c {
+                found = (k as i64) + 32;
+                break;
+            }
+            k += 1;
+        }
+        if found == 63 && c == String.from("\n") { found = 10; }
+        if found == 63 && c == String.from("\t") { found = 9; }
+        if found == 63 && c == String.from("\r") { found = 13; }
+        out.push(found);
+        i += 1;
+    }
+    out
+}
+
+// A message form of `bytes`: every byte outside printable ASCII shows as `?`.
+pub fn t(bytes: Vec<i64>) -> String {
+    loader.text(bytes)
+}
+
+pub fn cat(a: Vec<i64>, c: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < a.len() { out.push(a[i]); i += 1; }
+    i = 0;
+    while i < c.len() { out.push(c[i]); i += 1; }
+    out
+}
+
+pub fn eq(a: Vec<i64>, c: Vec<i64>) -> bool {
+    if a.len() != c.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] != c[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Whether `a` sorts before `c`, byte by byte.
+pub fn less(a: Vec<i64>, c: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < a.len() && i < c.len() {
+        if a[i] != c[i] { return a[i] < c[i]; }
+        i += 1;
+    }
+    a.len() < c.len()
+}
+
+pub fn starts_with(a: Vec<i64>, head: Vec<i64>) -> bool {
+    if head.len() > a.len() { return false; }
+    let mut i: u64 = 0;
+    while i < head.len() {
+        if a[i] != head[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn ends_with(a: Vec<i64>, tail: Vec<i64>) -> bool {
+    if tail.len() > a.len() { return false; }
+    let base = a.len() - tail.len();
+    let mut i: u64 = 0;
+    while i < tail.len() {
+        if a[base + i] != tail[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// `a[from..to]`.
+pub fn sub(a: Vec<i64>, from: u64, to: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = from;
+    while i < to && i < a.len() { out.push(a[i]); i += 1; }
+    out
+}
+
+pub fn has(a: Vec<i64>, byte: i64) -> bool {
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] == byte { return true; }
+        i += 1;
+    }
+    false
+}
+
+// Index of the first `byte`, or -1.
+pub fn index_of(a: Vec<i64>, byte: i64) -> i64 {
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] == byte { return i as i64; }
+        i += 1;
+    }
+    return -1;
+}
+
+pub fn replace(a: Vec<i64>, from: i64, to: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] == from { out.push(to); } else { out.push(a[i]); }
+        i += 1;
+    }
+    out
+}
+
+// Decimal text of a non-negative number.
+pub fn number(n: u64) -> Vec<i64> {
+    let mut digits: Vec<i64> = Vec.new();
+    let mut v = n;
+    loop {
+        digits.push(48 + ((v % 10) as i64));
+        v = v / 10;
+        if v == 0 { break; }
+    }
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+    out
+}
+
+// ---- output ----
+
+pub fn err(s: String) {
+    let bytes = b(s);
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        unsafe("writes one byte to standard error") { tr_err(c); };
+        i += 1;
+    }
+    unsafe("writes a newline to standard error") { tr_err(10); };
+}
+
+pub fn exit(status: i32) {
+    unsafe("flushes and ends the process") { loco_fs_exit(status); };
+}
+
+// ---- paths ----
+
+fn set_path(which: i32, path: Vec<i64>) {
+    unsafe("selects a path buffer") { loco_fs_pick(which); };
+    unsafe("empties the path buffer") { loco_fs_clear(); };
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let c = path[i] as i32;
+        unsafe("appends one byte to the path buffer") { loco_fs_push(c); };
+        i += 1;
+    }
+}
+
+fn result() -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let c = unsafe("reads one byte of the result buffer") { loco_fs_res(i) };
+        if c < 0 { break; }
+        out.push(c as i64);
+        i += 1;
+    }
+    out
+}
+
+// 0 missing, 1 file, 2 directory.
+pub fn kind(path: Vec<i64>) -> i64 {
+    set_path(0, path);
+    let k = unsafe("asks what a path is") { loco_fs_kind() };
+    k as i64
+}
+
+pub fn is_file(path: Vec<i64>) -> bool { kind(path) == 1 }
+
+pub fn is_dir(path: Vec<i64>) -> bool { kind(path) == 2 }
+
+pub struct Text {
+    pub ok: bool,
+    pub text: Vec<i64>,
+}
+
+// The canonical absolute path (`\\?\C:\...` on Windows, as Rust's `canonicalize`).
+pub fn canonicalize(path: Vec<i64>) -> Text {
+    set_path(0, path);
+    let r = unsafe("canonicalizes the path") { loco_fs_canon() };
+    if r == 1 { return Text { ok: true, text: result() }; }
+    Text { ok: false, text: Vec.new() }
+}
+
+pub fn cwd() -> Text {
+    let r = unsafe("asks for the working directory") { loco_fs_cwd() };
+    if r == 1 { return Text { ok: true, text: result() }; }
+    Text { ok: false, text: Vec.new() }
+}
+
+pub fn env(name: Vec<i64>) -> Text {
+    set_path(0, name);
+    let r = unsafe("reads an environment variable") { loco_fs_getenv() };
+    if r == 1 { return Text { ok: true, text: result() }; }
+    Text { ok: false, text: Vec.new() }
+}
+
+pub struct Names {
+    pub ok: bool,
+    pub names: Vec<Vec<i64>>,
+}
+
+// Entries of a directory, sorted by name.
+pub fn list(path: Vec<i64>) -> Names {
+    set_path(0, path);
+    let opened = unsafe("opens a directory") { loco_fs_list_open() };
+    let mut names: Vec<Vec<i64>> = Vec.new();
+    if opened != 1 { return Names { ok: false, names: names }; }
+    loop {
+        let more = unsafe("reads a directory entry") { loco_fs_list_next() };
+        if more != 1 { break; }
+        names.push(result());
+    }
+    unsafe("closes the directory") { loco_fs_list_close(); };
+    // Insertion sort: directories are small.
+    let mut i: u64 = 1;
+    while i < names.len() {
+        let mut j = i;
+        while j > 0 && less(names[j], names[j - 1]) {
+            let tmp = names[j];
+            names[j] = names[j - 1];
+            names[j - 1] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+    Names { ok: true, names: names }
+}
+
+pub fn join_slash(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
+    if dir.len() == 0 { return name; }
+    let last = dir[dir.len() - 1];
+    let mut out = dir;
+    if last != 47 && last != 92 { out.push(47); }
+    cat(out, name)
+}
+
+pub fn mkdir(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("creates a directory") { loco_fs_mkdir() };
+    r == 1
+}
+
+pub fn rmdir(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("removes a directory") { loco_fs_rmdir() };
+    r == 1
+}
+
+pub fn remove(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("deletes a file") { loco_fs_remove() };
+    r == 1
+}
+
+pub fn rename(from: Vec<i64>, to: Vec<i64>) -> bool {
+    set_path(0, from);
+    set_path(1, to);
+    let r = unsafe("renames a file") { loco_fs_rename() };
+    r == 1
+}
+
+// Create `path` and any missing parents.
+pub fn mkdir_all(path: Vec<i64>) -> bool {
+    if is_dir(path) { return true; }
+    let mut i: u64 = 1;
+    while i < path.len() {
+        if path[i] == 47 || path[i] == 92 {
+            let head = sub(path, 0, i);
+            if !is_dir(head) && !(head.len() == 2 && head[1] == 58) { mkdir(head); }
+        }
+        i += 1;
+    }
+    mkdir(path);
+    is_dir(path)
+}
+
+// ---- files ----
+
+pub fn read(path: Vec<i64>) -> loader.Read {
+    loader.read_file(path)
+}
+
+pub fn write(path: Vec<i64>, bytes: Vec<i64>) -> bool {
+    set_path(0, path);
+    let opened = unsafe("opens a file for writing") { loco_fs_w_open() };
+    if opened != 1 { return false; }
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as i32;
+        unsafe("writes one byte to the file") { loco_fs_w_put(c); };
+        i += 1;
+    }
+    let closed = unsafe("finishes the file") { loco_fs_w_close() };
+    closed == 1
+}
+
+// Send standard output to `path` (replacing it) until `finish_output`.
+pub fn redirect_output(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("sends standard output to a file") { loco_fs_out_begin() };
+    r == 1
+}
+
+pub fn finish_output() -> bool {
+    let r = unsafe("puts standard output back") { loco_fs_out_end() };
+    r == 1
+}
+
+// ---- SHA-256 ----
+
+pub fn sha_start() {
+    unsafe("starts a digest") { loco_sha_init(); };
+}
+
+pub fn sha_add(bytes: Vec<i64>) {
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as i32;
+        unsafe("hashes one byte") { loco_sha_byte(c); };
+        i += 1;
+    }
+}
+
+// The 8 bytes of `n`, least significant first.
+pub fn sha_add_u64(n: u64) {
+    let mut v = n;
+    let mut i: u64 = 0;
+    while i < 8 {
+        let c = (v % 256) as i32;
+        unsafe("hashes one byte") { loco_sha_byte(c); };
+        v = v / 256;
+        i += 1;
+    }
+}
+
+pub fn sha_hex() -> Vec<i64> {
+    unsafe("finishes the digest") { loco_sha_finish(); };
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    while i < 64 {
+        let c = unsafe("reads a digest digit") { loco_sha_hex(i) };
+        out.push(c as i64);
+        i += 1;
+    }
+    out
+}
+
+// ---- processes ----
+
+// Run `command` through the shell; its exit status, or -1.
+pub fn run(command: Vec<i64>) -> i32 {
+    unsafe("empties the command buffer") { loco_text_clear(); };
+    let mut i: u64 = 0;
+    while i < command.len() {
+        let c = command[i] as i32;
+        unsafe("appends one byte to the command") { loco_text_push(c); };
+        i += 1;
+    }
+    unsafe("runs the command") { loco_run() }
+}
+
+// The native path separator.
+pub fn sep() -> i64 {
+    let w = unsafe("asks which platform this is") { loco_is_windows() };
+    if w == 1 { return 92; }
+    47
+}
+
+// Like Rust's `Path::join` for a relative `name`.
+pub fn join_native(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
+    if is_verbatim(dir) && name.len() > 0 && name[0] != 47 && name[0] != 92 && !(name.len() > 1 && name[1] == 58) { return join_verbatim(dir, name); }
+    if dir.len() == 0 { return name; }
+    let last = dir[dir.len() - 1];
+    let mut out = dir;
+    if last != 47 && last != 92 { out.push(sep()); }
+    cat(out, name)
+}
+
+// The operating system's wording for a path that cannot be opened.
+pub fn open_error(path: Vec<i64>) -> String {
+    let w = unsafe("asks which platform this is") { loco_is_windows() };
+    if w != 1 { return String.from("No such file or directory (os error 2)"); }
+    // The parent decides between ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND.
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < path.len() {
+        if path[i] == 47 || path[i] == 92 { cut = i; }
+        i += 1;
+    }
+    if cut > 0 && kind(sub(path, 0, cut)) == 2 { return String.from("The system cannot find the file specified. (os error 2)"); }
+    String.from("The system cannot find the path specified. (os error 3)")
+}
+
+pub fn flush() {
+    unsafe("flushes standard output") { loco_fs_flush(); };
+}
+
+// Standard error: `bytes` and a newline.
+pub fn err_bytes(bytes: Vec<i64>) {
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        unsafe("writes one byte to standard error") { tr_err(c); };
+        i += 1;
+    }
+    unsafe("writes a newline to standard error") { tr_err(10); };
+}
+
+fn is_verbatim(p: Vec<i64>) -> bool {
+    p.len() > 4 && p[0] == 92 && p[1] == 92 && p[2] == 63 && p[3] == 92
+}
+
+// `Path::join` on a verbatim (`\\?\`) base: `.` and `..` in `name` are
+// resolved against the base, as Rust's `PathBuf::push` does.
+fn join_verbatim(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
+    // Components of `dir` after `\\?\X:` (index 4 starts the drive).
+    let mut parts: Vec<Vec<i64>> = Vec.new();
+    let mut cur: Vec<i64> = Vec.new();
+    let mut i: u64 = 4;
+    while i <= dir.len() {
+        if i == dir.len() || dir[i] == 92 || dir[i] == 47 {
+            if cur.len() > 0 { parts.push(cur); }
+            cur = Vec.new();
+        } else {
+            cur.push(dir[i]);
+        }
+        i += 1;
+    }
+    // parts[0] is the drive (`X:`); the rest are normal components.
+    let mut k: u64 = 0;
+    let mut piece: Vec<i64> = Vec.new();
+    while k <= name.len() {
+        if k == name.len() || name[k] == 92 || name[k] == 47 {
+            if piece.len() == 0 || (piece.len() == 1 && piece[0] == 46) { }
+            else if piece.len() == 2 && piece[0] == 46 && piece[1] == 46 {
+                if parts.len() > 1 { parts.pop(); }
+            } else {
+                parts.push(piece);
+            }
+            piece = Vec.new();
+        } else {
+            piece.push(name[k]);
+        }
+        k += 1;
+    }
+    let mut out: Vec<i64> = Vec.new();
+    out.push(92);
+    out.push(92);
+    out.push(63);
+    out.push(92);
+    let mut j: u64 = 0;
+    while j < parts.len() {
+        if j > 0 { out.push(92); }
+        out = cat(out, parts[j]);
+        j += 1;
+    }
+    if parts.len() == 1 { out.push(92); }
+    out
+}
+
+// Run the program at `exe` with output discarded and standard error written
+// to `errfile`; its exit status, -2 if it was killed after `seconds`, -1 if it
+// could not start. Windows only (Unix goes through the shell, see the caller).
+pub fn spawn(exe: Vec<i64>, errfile: Vec<i64>, seconds: i32) -> i32 {
+    set_path(0, exe);
+    set_path(1, errfile);
+    unsafe("runs a program with a time limit") { loco_fs_spawn(seconds) }
+}

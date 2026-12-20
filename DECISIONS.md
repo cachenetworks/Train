@@ -1098,3 +1098,57 @@ Choices:
 Consequences: 14 of the repository's files are unsupported until the Train
 front end lowers or models those constructs. Exit status: 0, or 1 with
 `--strict` and warnings, or on any read or parse error.
+## D-072: The project tool `train` in Train
+
+Status: accepted, implemented (the compiling commands, Freight and the Depot);
+the parts listed under "Left in Rust" are not ported.
+
+`selfhost/src/train.train` is a port of `crates/train-cli`, built by
+`trainself` and linked with `rt/fs.ll`, `rt/fs_windows.ll` (or `fs_unix.ll`),
+`io.ll` and `cli.ll`. It is made of carriages beside it: `sys` (byte-vector text
+helpers, files, directories, environment, SHA-256, redirection, processes),
+`manifest` (the `manifest.freight` reader, same grammar and messages as
+`manifest.rs`), `freight` (version requirements, path and Depot resolution,
+checksums, `freight.lock`, local publishing, as `freight.rs`) and `driver` (the
+compiler pipeline of `trainself.train`, called in process).
+
+Ported: `new`, `init`, `inspect`/`check`, `assemble`/`build`, `depart`/`run`,
+`test` (tickets, named `fn test_*()` cases, `--timeout`, filters), `clean`,
+`publish --local`, `version`, `help`, and the options of `train help` that
+apply (`--release`, `--locked`, `--quiet`, `--verbose`, `--strict`,
+`--professional`, `--color`, `--target`, `--railway`, `--timeout`, `--runs`,
+`--registry` parsing). The manifest's `native` inputs go to clang. The Rust
+tool is the oracle: `crates/train-cli/tests/selfhost_train_tool.rs` builds the
+tool from the IR seeds and compares manifest errors, every resolution error,
+the SHA-256 checksums and `freight.lock` bytes, the Depot flow (publish,
+resolve, lock pinning, tamper detection), `new`/`init` output, exit codes and
+tickets with the Rust `train` on the same trees.
+
+OS services. Train has no C strings, so `fs.ll` keeps two path buffers and a
+result buffer filled byte by byte (`loco_fs_*`), with the system-dependent
+parts (`GetFileAttributes`, `GetFinalPathNameByHandle`, `FindFirstFile`,
+`CreateProcess`, `_dup2`, or POSIX equivalents in `fs_unix.ll`, untested) behind
+`tr_fs_*`. Canonical paths are `\\?\X:\...` on Windows, as Rust's
+`canonicalize` returns them, and `join_native` resolves `..` after a verbatim
+prefix the way `PathBuf::push` does; both are needed for identical messages.
+SHA-256 is written in IR because Train has no bitwise operators. Standard
+output is redirected to the IR file with `dup2` (not `freopen`), so the tool
+can print afterwards and the child process keeps a working standard output.
+Tickets run with a time limit through `CreateProcess` and
+`WaitForSingleObject`; on Unix `timeout -s KILL` is used.
+
+Tickets and `board`. The loader resolves `board` relative to the entry file, but
+Freight resolves against the project's `src/`; a ticket (or the publish check)
+is therefore copied to `src/ticket-entry.train` for the compile and removed
+afterwards, with its real path reported in diagnostics and panic messages
+(`driver.compile`'s `shown` argument).
+
+Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`,
+`login`, the HTTP registry client (`registry.rs`: fetching into the Depot,
+`publish` to a registry), `tar.rs` (only used by that client),
+`--message-format json`, and `--no-railway`. They need the formatter,
+linter, HTTP and TLS, none of which exist in Train. Without a matching local
+copy a Depot dependency reports "is not in the Depot at ..." and says the
+registry client is missing. Compiler diagnostics are printed in `trainself`'s
+one-line form (`T0021 in file at a..b: message`), not as Rust's source
+snippets, and warnings do not exist yet (the summary says `0 warnings`).

@@ -1,0 +1,827 @@
+carriage freight;
+
+// Freight: dependency resolution, `freight.lock` and the Depot, a port of
+// crates/train-cli/src/freight.rs. A dependency is a local directory (`path`)
+// or a version requirement resolved against a Depot directory registry
+// holding immutable published packages at `<depot>/<name>/<version>/`. The
+// dependency graph must be acyclic and each package name must resolve to one
+// directory. Fetching from the network registry is not part of this port.
+board sys;
+board manifest;
+
+pub struct Resolved {
+    pub name: Vec<i64>,
+    pub version: Vec<i64>,
+    // Canonical package directory.
+    pub root: Vec<i64>,
+    pub checksum: Vec<i64>,
+    pub depot: bool,
+}
+
+// A Depot package recorded in an existing lockfile.
+pub struct Locked {
+    pub name: Vec<i64>,
+    pub version: Vec<i64>,
+    pub sum: Vec<i64>,
+}
+
+pub struct Resolution {
+    pub ok: bool,
+    pub err: String,
+    pub pkgs: Vec<Resolved>,
+}
+
+fn manifest_name() -> Vec<i64> { sys.b("manifest.freight") }
+
+pub fn lock_name() -> Vec<i64> { sys.b("freight.lock") }
+
+// ---- the Depot directory ----
+
+pub struct Depot {
+    pub ok: bool,
+    pub err: String,
+    pub dir: Vec<i64>,
+}
+
+// `$TRAIN_DEPOT`, else `$TRAIN_HOME/depot`, else `~/.train/depot`.
+pub fn depot() -> Depot {
+    let a = sys.env(sys.b("TRAIN_DEPOT"));
+    if a.ok { return Depot { ok: true, err: String.new(), dir: a.text }; }
+    let h = sys.env(sys.b("TRAIN_HOME"));
+    if h.ok { return Depot { ok: true, err: String.new(), dir: sys.join_native(h.text, sys.b("depot")) }; }
+    let mut var = sys.b("HOME");
+    if sys.sep() == 92 { var = sys.b("USERPROFILE"); }
+    let u = sys.env(var);
+    if !u.ok { return Depot { ok: false, err: String.from("cannot find the home directory; set TRAIN_DEPOT"), dir: Vec.new() }; }
+    let dot = sys.join_native(u.text, sys.b(".train"));
+    Depot { ok: true, err: String.new(), dir: sys.join_native(dot, sys.b("depot")) }
+}
+
+// ---- lockfile reading ----
+
+// `key = "value"` on `line` (which must start with `key`), else not found.
+fn field(line: Vec<i64>, key: String) -> sys.Text {
+    let k = sys.b(key);
+    if !sys.starts_with(line, k) { return sys.Text { ok: false, text: Vec.new() }; }
+    let rest = loader_trim(sys.sub(line, k.len(), line.len()));
+    if rest.len() == 0 || rest[0] != 61 { return sys.Text { ok: false, text: Vec.new() }; }
+    let mut v = loader_trim(sys.sub(rest, 1, rest.len()));
+    // `trim_matches('"')`.
+    let mut lo: u64 = 0;
+    let mut hi = v.len();
+    while lo < hi && v[lo] == 34 { lo += 1; }
+    while hi > lo && v[hi - 1] == 34 { hi -= 1; }
+    v = sys.sub(v, lo, hi);
+    sys.Text { ok: true, text: v }
+}
+
+fn is_space(c: i64) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 11 || c == 12 || c == 13
+}
+
+fn loader_trim(bytes: Vec<i64>) -> Vec<i64> {
+    let mut lo: u64 = 0;
+    let mut hi = bytes.len();
+    while lo < hi && is_space(bytes[lo]) { lo += 1; }
+    while hi > lo && is_space(bytes[hi - 1]) { hi -= 1; }
+    sys.sub(bytes, lo, hi)
+}
+
+// The lines of `text`, without their terminators.
+fn lines(text: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let mut cur: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < text.len() {
+        if text[i] == 10 {
+            if cur.len() > 0 && cur[cur.len() - 1] == 13 { cur = sys.sub(cur, 0, cur.len() - 1); }
+            out.push(cur);
+            cur = Vec.new();
+        } else {
+            cur.push(text[i]);
+        }
+        i += 1;
+    }
+    if cur.len() > 0 {
+        if cur[cur.len() - 1] == 13 { cur = sys.sub(cur, 0, cur.len() - 1); }
+        out.push(cur);
+    }
+    out
+}
+
+// Depot packages recorded in an existing lockfile, in name order.
+pub fn locked_versions(lock: Vec<i64>) -> Vec<Locked> {
+    let mut out: Vec<Locked> = Vec.new();
+    let mut has_name = false;
+    let mut has_version = false;
+    let mut has_source = false;
+    let mut name: Vec<i64> = Vec.new();
+    let mut version: Vec<i64> = Vec.new();
+    let mut source: Vec<i64> = Vec.new();
+    let mut sum: Vec<i64> = Vec.new();
+    let mut all = lines(lock);
+    all.push(sys.b("[[package]]"));
+    let mut i: u64 = 0;
+    while i < all.len() {
+        let line = all[i];
+        i += 1;
+        if sys.eq(loader_trim(line), sys.b("[[package]]")) {
+            if has_name && has_version && has_source && sys.eq(source, sys.b("depot")) {
+                // Replace an earlier entry of the same name, else keep name order.
+                let mut at: u64 = 0;
+                while at < out.len() && sys.less(out[at].name, name) { at += 1; }
+                if at < out.len() && sys.eq(out[at].name, name) {
+                    out[at] = Locked { name: name, version: version, sum: sum };
+                } else {
+                    out.push(Locked { name: name, version: version, sum: sum });
+                    let mut j = out.len() - 1;
+                    while j > at {
+                        let tmp = out[j];
+                        out[j] = out[j - 1];
+                        out[j - 1] = tmp;
+                        j -= 1;
+                    }
+                }
+            }
+            has_name = false;
+            has_version = false;
+            has_source = false;
+            sum = Vec.new();
+        } else {
+            let n = field(line, String.from("name"));
+            let v = field(line, String.from("version"));
+            let s = field(line, String.from("source"));
+            let c = field(line, String.from("checksum"));
+            if n.ok { has_name = true; name = n.text; }
+            else if v.ok { has_version = true; version = v.text; }
+            else if s.ok { has_source = true; source = s.text; }
+            else if c.ok { sum = c.text; }
+        }
+    }
+    out
+}
+
+fn locked_find(locked: Vec<Locked>, name: Vec<i64>) -> i64 {
+    let mut i: u64 = 0;
+    while i < locked.len() {
+        if sys.eq(locked[i].name, name) { return i as i64; }
+        i += 1;
+    }
+    return -1;
+}
+
+// ---- versions ----
+
+pub struct Ver {
+    pub ok: bool,
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+}
+
+fn number(s: Vec<i64>) -> sys.Text {
+    // `u64::from_str`: an optional `+`, then digits.
+    let mut from: u64 = 0;
+    if s.len() > 1 && s[0] == 43 { from = 1; }
+    if s.len() == from || s.len() - from > 19 { return sys.Text { ok: false, text: Vec.new() }; }
+    let mut i = from;
+    while i < s.len() {
+        if s[i] < 48 || s[i] > 57 { return sys.Text { ok: false, text: Vec.new() }; }
+        i += 1;
+    }
+    sys.Text { ok: true, text: sys.sub(s, from, s.len()) }
+}
+
+fn value(s: Vec<i64>) -> u64 {
+    let mut n: u64 = 0;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        n = n * 10 + ((s[i] - 48) as u64);
+        i += 1;
+    }
+    n
+}
+
+fn bad_ver() -> Ver {
+    Ver { ok: false, major: 0, minor: 0, patch: 0 }
+}
+
+// `major.minor.patch`; missing parts are 0.
+pub fn parse_version(s: Vec<i64>) -> Ver {
+    let mut parts: Vec<Vec<i64>> = Vec.new();
+    let mut cur: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if s[i] == 46 { parts.push(cur); cur = Vec.new(); } else { cur.push(s[i]); }
+        i += 1;
+    }
+    parts.push(cur);
+    if parts.len() > 3 { return bad_ver(); }
+    let a = number(parts[0]);
+    if !a.ok { return bad_ver(); }
+    let mut b: u64 = 0;
+    let mut c: u64 = 0;
+    if parts.len() > 1 {
+        let n = number(parts[1]);
+        if !n.ok { return bad_ver(); }
+        b = value(n.text);
+    }
+    if parts.len() > 2 {
+        let n = number(parts[2]);
+        if !n.ok { return bad_ver(); }
+        c = value(n.text);
+    }
+    Ver { ok: true, major: value(a.text), minor: b, patch: c }
+}
+
+fn ver_at_least(v: Ver, r: Ver) -> bool {
+    if v.major != r.major { return v.major > r.major; }
+    if v.minor != r.minor { return v.minor > r.minor; }
+    v.patch >= r.patch
+}
+
+fn ver_greater(v: Ver, r: Ver) -> bool {
+    if v.major != r.major { return v.major > r.major; }
+    if v.minor != r.minor { return v.minor > r.minor; }
+    v.patch > r.patch
+}
+
+pub struct Sat {
+    pub ok: bool,
+    pub err: String,
+    pub yes: bool,
+}
+
+fn bad_version(s: Vec<i64>) -> Sat {
+    let shown = sys.t(s);
+    Sat { ok: false, err: "invalid version `{shown}`: expected `major.minor.patch`", yes: false }
+}
+
+// `^1.2` accepts compatible versions (same leftmost non-zero part, not
+// older); anything else must match exactly.
+pub fn satisfies(version: Vec<i64>, req: Vec<i64>) -> Sat {
+    let v = parse_version(version);
+    if !v.ok { return bad_version(version); }
+    if req.len() > 0 && req[0] == 94 {
+        let r = parse_version(sys.sub(req, 1, req.len()));
+        if !r.ok { return bad_version(req); }
+        let mut same_line = false;
+        if r.major > 0 { same_line = v.major == r.major; }
+        else if r.minor > 0 { same_line = v.major == 0 && v.minor == r.minor; }
+        else { same_line = v.major == 0 && v.minor == 0 && v.patch == r.patch; }
+        return Sat { ok: true, err: String.new(), yes: same_line && ver_at_least(v, r) };
+    }
+    let mut from: u64 = 0;
+    while from < req.len() && req[from] == 61 { from += 1; }
+    let r = parse_version(sys.sub(req, from, req.len()));
+    if !r.ok { return bad_version(req); }
+    Sat { ok: true, err: String.new(), yes: v.major == r.major && v.minor == r.minor && v.patch == r.patch }
+}
+
+// ---- checksums ----
+
+// The `.carriage` / `.train` files under `dir`, as relative `/` paths
+// prefixed with `rel`, in sorted order.
+fn collect(dir: Vec<i64>, rel: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let names = sys.list(dir);
+    if !names.ok { return out; }
+    let mut i: u64 = 0;
+    while i < names.names.len() {
+        let name = names.names[i];
+        i += 1;
+        let path = sys.join_native(dir, name);
+        let here = sys.cat(rel, name);
+        if sys.is_dir(path) {
+            let inner = collect(path, sys.cat(here, sys.b("/")));
+            let mut k: u64 = 0;
+            while k < inner.len() { out.push(inner[k]); k += 1; }
+        } else if has_source_extension(name) {
+            out.push(here);
+        }
+    }
+    out
+}
+
+// `Path::extension` is `carriage` or `train`.
+fn has_source_extension(name: Vec<i64>) -> bool {
+    let mut at: i64 = -1;
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name[i] == 46 { at = i as i64; }
+        i += 1;
+    }
+    if at <= 0 { return false; }
+    let ext = sys.sub(name, (at as u64) + 1, name.len());
+    sys.eq(ext, sys.b("carriage")) || sys.eq(ext, sys.b("train"))
+}
+
+// The manifest and every source under `src/`, as relative `/` paths.
+pub fn package_paths(pkg: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut files: Vec<Vec<i64>> = Vec.new();
+    files.push(manifest_name());
+    let inner = collect(sys.join_native(pkg, sys.b("src")), sys.b("src/"));
+    let mut k: u64 = 0;
+    while k < inner.len() { files.push(inner[k]); k += 1; }
+    files
+}
+
+// The package directory plus a `/` path relative to it.
+fn at(pkg: Vec<i64>, rel: Vec<i64>) -> Vec<i64> {
+    let mut path = pkg;
+    let mut start: u64 = 0;
+    let mut i: u64 = 0;
+    while i <= rel.len() {
+        if i == rel.len() || rel[i] == 47 {
+            path = sys.join_native(path, sys.sub(rel, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    path
+}
+
+pub struct Sum {
+    pub ok: bool,
+    pub err: String,
+    pub value: Vec<i64>,
+}
+
+// SHA-256 over the manifest and every source under `src/`, in sorted order.
+// Each file contributes its length-prefixed relative path and contents
+// (carriage returns removed), so the encoding is unambiguous.
+pub fn checksum(pkg: Vec<i64>) -> Sum {
+    let files = package_paths(pkg);
+    sys.sha_start();
+    let mut i: u64 = 0;
+    while i < files.len() {
+        let rel = files[i];
+        i += 1;
+        let path = at(pkg, rel);
+        let read = sys.read(path);
+        if !read.found {
+            let shown = sys.t(path);
+            let why = sys.open_error(path);
+            return Sum { ok: false, err: "cannot read `{shown}`: {why}", value: Vec.new() };
+        }
+        let mut body: Vec<i64> = Vec.new();
+        let mut k: u64 = 0;
+        while k < read.bytes.len() {
+            if read.bytes[k] != 13 { body.push(read.bytes[k]); }
+            k += 1;
+        }
+        sys.sha_add_u64(rel.len());
+        sys.sha_add(rel);
+        sys.sha_add_u64(body.len());
+        sys.sha_add(body);
+    }
+    Sum { ok: true, err: String.new(), value: sys.cat(sys.b("sha256:"), sys.sha_hex()) }
+}
+
+// ---- resolution ----
+
+fn fail(msg: String) -> Resolution {
+    Resolution { ok: false, err: msg, pkgs: Vec.new() }
+}
+
+struct Version {
+    parsed: Ver,
+    text: Vec<i64>,
+}
+
+struct Versions {
+    ok: bool,
+    err: String,
+    list: Vec<Version>,
+}
+
+// Depot versions of `name` that satisfy `req`; a missing package directory
+// gives an empty list.
+fn local_versions(depot_dir: Vec<i64>, name: Vec<i64>, req: Vec<i64>) -> Versions {
+    let mut list: Vec<Version> = Vec.new();
+    let dir = sys.join_native(depot_dir, name);
+    let names = sys.list(dir);
+    if !names.ok { return Versions { ok: true, err: String.new(), list: list }; }
+    let mut i: u64 = 0;
+    while i < names.names.len() {
+        let v = names.names[i];
+        i += 1;
+        let parsed = parse_version(v);
+        if parsed.ok {
+            let s = satisfies(v, req);
+            if !s.ok { return Versions { ok: false, err: s.err, list: Vec.new() }; }
+            if s.yes { list.push(Version { parsed: parsed, text: v }); }
+        }
+    }
+    Versions { ok: true, err: String.new(), list: list }
+}
+
+fn contains_version(list: Vec<Version>, text: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < list.len() {
+        if sys.eq(list[i].text, text) { return true; }
+        i += 1;
+    }
+    false
+}
+
+struct Picked {
+    ok: bool,
+    err: String,
+    dir: Vec<i64>,
+}
+
+fn picked_fail(msg: String) -> Picked {
+    Picked { ok: false, err: msg, dir: Vec.new() }
+}
+
+// The published version of `name` to use for requirement `req`.
+fn pick(name: Vec<i64>, req: Vec<i64>, locked: Vec<Locked>) -> Picked {
+    let shown = sys.t(name);
+    let d = depot();
+    if !d.ok { return picked_fail(d.err); }
+    let dir = sys.join_native(d.dir, name);
+    let li = locked_find(locked, name);
+    // Fetching from the registry is not part of this port: a copy matching
+    // the requirement (and the locked version, if any) must be in the Depot.
+    let local = local_versions(d.dir, name, req);
+    let mut pinned = false;
+    if li >= 0 {
+        let s = satisfies(locked[li as u64].version, req);
+        pinned = s.ok && s.yes;
+    }
+    let mut cached = false;
+    if local.ok {
+        if pinned { cached = contains_version(local.list, locked[li as u64].version); }
+        else { cached = local.list.len() > 0; }
+    }
+    if !sys.is_dir(dir) {
+        let at_dir = sys.t(dir);
+        return picked_fail("package `{shown}` is not in the Depot at {at_dir}");
+    }
+    if !cached && manifest.valid_name(name) {
+        let at_dir = sys.t(dir);
+        return picked_fail("package `{shown}` is not in the Depot at {at_dir} (no copy there fits the requirement) and the registry client is not part of the Train-written tool yet; publish it with `train publish --local`");
+    }
+    if !local.ok { return picked_fail(local.err); }
+    let versions = local.list;
+    let mut is_pinned = false;
+    let mut pinned_sum: Vec<i64> = Vec.new();
+    let mut chosen: Vec<i64> = Vec.new();
+    if li >= 0 && contains_version(versions, locked[li as u64].version) {
+        is_pinned = true;
+        pinned_sum = locked[li as u64].sum;
+        chosen = locked[li as u64].version;
+    } else {
+        if versions.len() == 0 {
+            let r = sys.t(req);
+            return picked_fail("no published version of `{shown}` matches `{r}`");
+        }
+        // The newest by number, then by text.
+        let mut best: u64 = 0;
+        let mut k: u64 = 1;
+        while k < versions.len() {
+            let a = versions[k];
+            let c = versions[best];
+            if ver_greater(a.parsed, c.parsed) { best = k; }
+            else if !ver_greater(c.parsed, a.parsed) && sys.less(c.text, a.text) { best = k; }
+            k += 1;
+        }
+        chosen = versions[best].text;
+    }
+    let pkg = sys.join_native(dir, chosen);
+    let actual = checksum(pkg);
+    if !actual.ok { return picked_fail(actual.err); }
+    let ver = sys.t(chosen);
+    // Published versions are immutable: a locked version whose contents
+    // changed was tampered with, whatever its `.checksum` file now says.
+    if is_pinned && pinned_sum.len() > 0 && !sys.eq(pinned_sum, actual.value) {
+        return picked_fail("Depot package `{shown}` {ver} differs from the version recorded in freight.lock; published versions cannot change, so the Depot copy was modified");
+    }
+    let read = sys.read(sys.join_native(pkg, sys.b(".checksum")));
+    let mut recorded: Vec<i64> = Vec.new();
+    if read.found { recorded = loader_trim(read.bytes); }
+    if !sys.eq(recorded, actual.value) {
+        return picked_fail("Depot package `{shown}` {ver} does not match its published checksum; it was modified or corrupted");
+    }
+    Picked { ok: true, err: String.new(), dir: pkg }
+}
+
+struct Resolver {
+    locked: Vec<Locked>,
+    chain: Vec<Vec<i64>>,
+    done: Vec<Resolved>,
+    err: String,
+}
+
+fn chain_text(chain: Vec<Vec<i64>>) -> String {
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < chain.len() {
+        if i > 0 { out.push_str(" -> "); }
+        out.push_str(sys.t(chain[i]));
+        i += 1;
+    }
+    out
+}
+
+impl Resolver {
+    fn find_done(&self, name: Vec<i64>) -> i64 {
+        let mut i: u64 = 0;
+        while i < self.done.len() {
+            if sys.eq(self.done[i].name, name) { return i as i64; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    fn visit(&mut self, dir: Vec<i64>, deps: Vec<manifest.Dep>) -> bool {
+        let mut i: u64 = 0;
+        while i < deps.len() {
+            let dep = deps[i];
+            i += 1;
+            let name = dep.name;
+            let shown = sys.t(name);
+            let mut k: u64 = 0;
+            while k < self.chain.len() {
+                if sys.eq(self.chain[k], name) {
+                    let c = chain_text(self.chain);
+                    self.err = "dependency cycle: {c} -> {shown}";
+                    return false;
+                }
+                k += 1;
+            }
+            let mut pkg: Vec<i64> = Vec.new();
+            let mut depot_source = false;
+            if dep.has_path {
+                let joined = sys.join_native(dir, dep.path);
+                let canon = sys.canonicalize(joined);
+                if !canon.ok {
+                    let j = sys.t(joined);
+                    let why = sys.open_error(joined);
+                    self.err = "dependency `{shown}`: cannot open `{j}`: {why}";
+                    return false;
+                }
+                pkg = canon.text;
+            } else if dep.has_version {
+                let p = pick(name, dep.version, self.locked);
+                if !p.ok { self.err = p.err; return false; }
+                pkg = p.dir;
+                depot_source = true;
+            } else {
+                self.err = "dependency `{shown}` needs a `path` or a version";
+                return false;
+            }
+            let manifest_path = sys.join_native(pkg, manifest_name());
+            let read = sys.read(manifest_path);
+            if !read.found {
+                let shown_path = sys.t(manifest_path);
+                let why = sys.open_error(manifest_path);
+                self.err = "dependency `{shown}`: cannot read `{shown_path}`: {why}";
+                return false;
+            }
+            let dm = manifest.parse(read.bytes);
+            if !dm.ok {
+                let e = dm.err;
+                self.err = "dependency `{shown}`: {e}";
+                return false;
+            }
+            if !sys.eq(dm.m.name, name) {
+                let other = sys.t(dm.m.name);
+                self.err = "dependency `{shown}` points at package `{other}`";
+                return false;
+            }
+            if dep.has_version {
+                let s = satisfies(dm.m.version, dep.version);
+                if !s.ok { self.err = s.err; return false; }
+                if !s.yes {
+                    let req = sys.t(dep.version);
+                    let at_pkg = sys.t(pkg);
+                    let have = sys.t(dm.m.version);
+                    self.err = "dependency `{shown}` requires version `{req}`, but `{at_pkg}` is {have}";
+                    return false;
+                }
+            }
+            if dm.m.native.len() > 0 {
+                self.err = "dependency `{shown}`: native inputs in dependencies are not supported yet";
+                return false;
+            }
+            let prev = self.find_done(name);
+            if prev >= 0 {
+                let before = self.done[prev as u64];
+                if before.depot != depot_source {
+                    self.err = "package `{shown}` is used both from the Depot and from a path";
+                    return false;
+                }
+                if !sys.eq(before.root, pkg) {
+                    let a = sys.t(before.root);
+                    let c = sys.t(pkg);
+                    self.err = "package `{shown}` resolves to two directories: `{a}` and `{c}`";
+                    return false;
+                }
+                continue;
+            }
+            let sum = checksum(pkg);
+            if !sum.ok { self.err = sum.err; return false; }
+            // Insert keeping the names sorted.
+            let mut at_index: u64 = 0;
+            while at_index < self.done.len() && sys.less(self.done[at_index].name, name) { at_index += 1; }
+            self.done.push(Resolved { name: name, version: dm.m.version, root: pkg, checksum: sum.value, depot: depot_source });
+            let mut j = self.done.len() - 1;
+            while j > at_index {
+                let tmp = self.done[j];
+                self.done[j] = self.done[j - 1];
+                self.done[j - 1] = tmp;
+                j -= 1;
+            }
+            self.chain.push(name);
+            if !self.visit(pkg, dm.m.deps) { return false; }
+            self.chain.pop();
+        }
+        true
+    }
+}
+
+// Resolve every dependency of the project at `root`, in name order. `locked`
+// holds Depot versions from the existing lockfile, which are kept while they
+// still satisfy the requirements.
+pub fn resolve(root: Vec<i64>, m: manifest.Manifest, locked: Vec<Locked>) -> Resolution {
+    let canon = sys.canonicalize(root);
+    if !canon.ok {
+        let shown = sys.t(root);
+        let why = sys.open_error(root);
+        return fail("{shown}: {why}");
+    }
+    let mut chain: Vec<Vec<i64>> = Vec.new();
+    chain.push(m.name);
+    let mut r = Resolver { locked: locked, chain: chain, done: Vec.new(), err: String.new() };
+    if !r.visit(canon.text, m.deps) { return fail(r.err); }
+    Resolution { ok: true, err: String.new(), pkgs: r.done }
+}
+
+// ---- lockfile ----
+
+fn components(path: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let mut cur: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i <= path.len() {
+        if i == path.len() || path[i] == 47 || path[i] == 92 {
+            if cur.len() > 0 { out.push(cur); }
+            cur = Vec.new();
+        } else {
+            cur.push(path[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+// `to` relative to `from`, with `/` separators.
+pub fn relative(from: Vec<i64>, to: Vec<i64>) -> Vec<i64> {
+    let a = components(from);
+    let b = components(to);
+    let mut common: u64 = 0;
+    while common < a.len() && common < b.len() && sys.eq(a[common], b[common]) { common += 1; }
+    let mut parts: Vec<Vec<i64>> = Vec.new();
+    let mut i = common;
+    while i < a.len() { parts.push(sys.b("..")); i += 1; }
+    i = common;
+    while i < b.len() { parts.push(b[i]); i += 1; }
+    if parts.len() == 0 { return sys.b("."); }
+    let mut out: Vec<i64> = Vec.new();
+    i = 0;
+    while i < parts.len() {
+        if i > 0 { out.push(47); }
+        out = sys.cat(out, parts[i]);
+        i += 1;
+    }
+    out
+}
+
+// The lockfile text for `pkgs`, with paths relative to the project root.
+pub fn lockfile(root: Vec<i64>, pkgs: Vec<Resolved>) -> Vec<i64> {
+    let mut base = root;
+    let canon = sys.canonicalize(root);
+    if canon.ok { base = canon.text; }
+    let mut s = sys.b("# Generated by `train`. Do not edit by hand.\nlock-version = 2\n");
+    let mut i: u64 = 0;
+    while i < pkgs.len() {
+        let p = pkgs[i];
+        i += 1;
+        s = sys.cat(s, sys.b("\n[[package]]\nname = \""));
+        s = sys.cat(s, p.name);
+        s = sys.cat(s, sys.b("\"\nversion = \""));
+        s = sys.cat(s, p.version);
+        s = sys.cat(s, sys.b("\"\n"));
+        if p.depot {
+            s = sys.cat(s, sys.b("source = \"depot\""));
+        } else {
+            s = sys.cat(s, sys.b("path = \""));
+            s = sys.cat(s, relative(base, p.root));
+            s = sys.cat(s, sys.b("\""));
+        }
+        s = sys.cat(s, sys.b("\nchecksum = \""));
+        s = sys.cat(s, p.checksum);
+        s = sys.cat(s, sys.b("\"\n"));
+    }
+    s
+}
+
+// ---- publishing ----
+
+pub struct Check {
+    pub ok: bool,
+    pub err: String,
+}
+
+// Whether `m` may be published: a `major.minor.patch` version, no path
+// dependencies and no native inputs.
+pub fn check_publishable(m: manifest.Manifest) -> Check {
+    if !parse_version(m.version).ok {
+        let v = sys.t(m.version);
+        return Check { ok: false, err: "version `{v}` is not `major.minor.patch`" };
+    }
+    let mut i: u64 = 0;
+    while i < m.deps.len() {
+        if m.deps[i].has_path {
+            let n = sys.t(m.deps[i].name);
+            return Check { ok: false, err: "cannot publish with path dependency `{n}`; depend on a published version instead" };
+        }
+        i += 1;
+    }
+    if m.native.len() > 0 { return Check { ok: false, err: String.from("cannot publish a package with native inputs") }; }
+    Check { ok: true, err: String.new() }
+}
+
+pub struct Published {
+    pub ok: bool,
+    pub err: String,
+    pub dir: Vec<i64>,
+}
+
+fn published_fail(msg: String) -> Published {
+    Published { ok: false, err: msg, dir: Vec.new() }
+}
+
+// Remove a staging directory tree (files, then directories, deepest first).
+fn remove_tree(dir: Vec<i64>) {
+    let names = sys.list(dir);
+    if names.ok {
+        let mut i: u64 = 0;
+        while i < names.names.len() {
+            let path = sys.join_native(dir, names.names[i]);
+            if sys.is_dir(path) { remove_tree(path); } else { sys.remove(path); }
+            i += 1;
+        }
+    }
+    sys.rmdir(dir);
+}
+
+// Copy the package at `root` into the local Depot. Published versions are
+// immutable, and a published package may only depend on Depot packages.
+pub fn publish(root: Vec<i64>, m: manifest.Manifest) -> Published {
+    let ok = check_publishable(m);
+    if !ok.ok { return published_fail(ok.err); }
+    let d = depot();
+    if !d.ok { return published_fail(d.err); }
+    let dir = sys.join_native(d.dir, m.name);
+    let target = sys.join_native(dir, m.version);
+    if sys.kind(target) != 0 {
+        let n = sys.t(m.name);
+        let v = sys.t(m.version);
+        return published_fail("`{n}` {v} is already published; published versions cannot change");
+    }
+    let staging = sys.join_native(dir, sys.cat(sys.cat(sys.b("."), m.version), sys.b(".partial")));
+    remove_tree(staging);
+    let files = package_paths(root);
+    let mut i: u64 = 0;
+    while i < files.len() {
+        let from = at(root, files[i]);
+        let to = at(staging, files[i]);
+        i += 1;
+        // The parent directory of `to`.
+        let mut cut: u64 = 0;
+        let mut k: u64 = 0;
+        while k < to.len() { if to[k] == 47 || to[k] == 92 { cut = k; } k += 1; }
+        if !sys.mkdir_all(sys.sub(to, 0, cut)) {
+            let shown = sys.t(to);
+            return published_fail("cannot create the directory for `{shown}`");
+        }
+        let read = sys.read(from);
+        if !read.found {
+            let shown = sys.t(from);
+            let why = sys.open_error(from);
+            return published_fail("copying {shown}: {why}");
+        }
+        if !sys.write(to, read.bytes) {
+            let shown = sys.t(to);
+            return published_fail("copying to {shown}: cannot write");
+        }
+    }
+    let sum = checksum(staging);
+    if !sum.ok { return published_fail(sum.err); }
+    if !sys.write(at(staging, sys.b(".checksum")), sum.value) { return published_fail(String.from("cannot write the checksum file")); }
+    if !sys.rename(staging, target) { return published_fail(String.from("cannot move the published package into place")); }
+    Published { ok: true, err: String.new(), dir: target }
+}

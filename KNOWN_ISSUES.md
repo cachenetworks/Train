@@ -289,3 +289,16 @@
   `let f = |x| ...;` closure statements are reported `unsupported` (trainc lowers those before linting; the
   Train parser does not), as is a comparison with a boolean literal inside a string interpolation. It prints a
   line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).
+- **The Train-written `train` tool is partial** (D-072). Not ported: `fmt`,
+  `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP
+  registry client (a Depot dependency with no matching local copy fails with
+  "is not in the Depot at ..." and a note), `--message-format json` and
+  `--no-railway`. Compiler diagnostics print in `trainself`'s one-line form,
+  with no source snippets and no warnings. Names and paths in messages show
+  non-ASCII bytes as `?`. A ticket is compiled from a temporary
+  `src/ticket-entry.train` so `board` finds the project's carriages. `test`
+  `--timeout` kills the program through `CreateProcess` on Windows and
+  `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths are untested.
+  The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
+  unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
+  linker search path (`LIB` on Windows) when clang links.

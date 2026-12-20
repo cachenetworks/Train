@@ -112,6 +112,19 @@ T0099. Generic functions, structs and enums without bounds are monomorphized
 indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported; the full semantic pass and
 self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060) and cross-carriage private field checks. The LLVM path also compiles `f32`/`f64` and float casts (D-068; the C emitter still rejects floats). See [build instructions](selfhost/README.md).
 
+### Project tool in Train (D-072)
+
+`selfhost/src/train.train` (with `sys`, `manifest`, `freight`, `driver`
+carriages) ports the Rust `train` tool's manifest reader, Freight resolution,
+`freight.lock`, Depot, `new`/`init`/`inspect`/`assemble`/`depart`/`test`/
+`clean`/`publish --local`. Built by `trainself` (`trainself_bootstrap.py
+--install DIR` produces `DIR/train`) and tested against the Rust tool on the
+same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (8 tests:
+lockfile bytes, every resolution and manifest error, Depot flow, scaffolding,
+exit codes, tickets with timeouts, native inputs). Not ported: `fmt`, `lint`,
+`repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry
+client, JSON messages (see KNOWN_ISSUES).
+
 ### Bootstrap subset (`bootstrap/self`)
 
 The [native subset compiler](bootstrap/self/compiler.train) rebuilt itself
