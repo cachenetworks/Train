@@ -632,6 +632,11 @@ impl Parser {
                 }
                 let pstart = self.cur_span();
                 let pname = self.expect_ident(String.from("expected a closure parameter"));
+                for seen in params.slice(0, params.len()) {
+                    if self.ast.closure_params[seen as u64].name == pname {
+                        self.clos_err(String.from("duplicate closure parameter"), pstart);
+                    }
+                }
                 let mut has_ty = false;
                 let mut ty: u32 = ast.none_id();
                 if self.eat(18) {

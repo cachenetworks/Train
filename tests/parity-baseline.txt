@@ -16,6 +16,7 @@ compile-fail/borrow_arithmetic
 compile-fail/cast_errors
 compile-fail/char_errors
 compile-fail/char_type_errors
+compile-fail/closure_and_syntax
 compile-fail/closure_arity
 compile-fail/closure_body_control
 compile-fail/closure_borrow
@@ -25,6 +26,7 @@ compile-fail/closure_capture_alias
 compile-fail/closure_capture_unknown
 compile-fail/closure_capture_write
 compile-fail/closure_compare
+compile-fail/closure_dup_and_syntax
 compile-fail/closure_duplicate
 compile-fail/closure_element_type
 compile-fail/closure_expand_type
@@ -44,6 +46,7 @@ compile-fail/closure_stored_capture_write
 compile-fail/closure_stored_compare
 compile-fail/closure_unsafe_value
 compile-fail/closure_value_arity
+compile-fail/closure_value_dup_and_syntax
 compile-fail/float_errors
 compile-fail/float_lexer_errors
 compile-fail/float_more_errors
@@ -103,8 +106,11 @@ compile-fail/nested_module_errors
 compile-fail/nested_not_exhaustive
 compile-fail/no_such_field
 compile-fail/out_of_range
+compile-fail/parse_broken_fn
+compile-fail/parse_dangling_operator
 compile-fail/parse_error
 compile-fail/parse_item_keywords
+compile-fail/parse_missing_semicolon
 compile-fail/parse_recovery
 compile-fail/pattern_type
 compile-fail/private_field
@@ -208,6 +214,7 @@ run-pass/integers
 run-pass/interpolation_typed
 run-pass/large_frame
 run-pass/lifetimes
+run-pass/module_local_name
 run-pass/module_methods
 run-pass/module_types
 run-pass/modules
