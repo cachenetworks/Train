@@ -15,6 +15,20 @@ Railway from disk (its embedded copy is gone); it keeps its own prelude
 (KNOWN_ISSUES). The self-hosted compiler compiles itself to a fixed point:
 three stages emit byte-identical C (`selfhost_fixed_point` test, D-063). What stays built in: docs/INTRINSICS.md.
 
+## LLVM backend (D-065)
+
+`selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR; the C
+runtime is exported through `selfhost/runtime/rt_export.c`. Measured with
+`cargo test -p locomotive --test selfhost_llvm -- --nocapture` (clang 23): 291
+programs go through LLVM and match `trainc` (179 scalar/closure, 6 panic, 42
+ownership with no live strings, vecs or boxes, 2 leak-free loops, 24 generics,
+15 traits, 23 `tests/` run-pass and run-fail cases from the parity baseline), 0
+rejected with T0099, 0 failed. The LLVM driver compiles itself to a fixed
+point: three stages emit byte-identical IR (8,091,538 bytes), checked by hand
+and by the ignored `selfhost_llvm_fixed_point` test. Stage 0 (built by
+`trainc`) needs about 7.5 minutes to compile the driver; the LLVM-built
+compiler needs 3 seconds.
+
 ## Self-hosting work
 
 ### Differential parity scoreboard

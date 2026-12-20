@@ -840,3 +840,45 @@ Release archives and Junction toolchains carry `lib/train/{railway,core}`.
 The self-hosted compiler keeps its embedded byte-array copy of Railway
 (D-060); `railway_embed_is_current` now compares against the top-level
 `railway/`. Moving it to read the directory is future work.
+
+
+## D-065: The self-hosted compiler emits LLVM IR (2026-12-20)
+
+The project owner decided that the Train-written compiler must stop emitting C
+and target LLVM, "whatever Rust does". `selfhost/src/llvm.carriage` is a
+mechanical port of `emit.carriage` that emits textual LLVM IR with opaque
+pointers and no target triple or data layout (clang supplies them). The C
+backend, its drivers and the seed are unchanged; `compile_llvm.train` and
+`compile_paths_llvm.train` mirror the C drivers.
+
+Value model, kept identical to the C emitter so the port stays checkable:
+every scalar is an `i64`; a struct is `%StN = type { ... }` and an enum
+`%EnN = type { i64, i64... }` with the C typedef's layout; functions pass and
+return them by value; function, method, generic-instance, closure and helper
+names follow the C scheme. A `Value`'s `code` is the *address* of the value: an
+entry-block `alloca`, a field `getelementptr`, or the `%self` pointer of a
+`&mut self` method. Every temporary and local is such a slot, read with a
+`load` right before use, so no SSA value lives across control flow and
+dominance is never an issue; LLVM's mem2reg turns the slots into registers.
+After `ret`, `br` (break/continue) an unreachable block is opened so the code
+that follows stays well formed. Patterns are branch-free: a boxed payload's
+address goes through `select` to a zero block when the tag does not match.
+Ownership (copy, drop, kill helpers, `cp_elem`/`dr_elem` hooks, `eq_` helpers)
+is generated as IR by the emitter itself.
+
+Runtime plan: the runtime is still C. `selfhost/runtime/rt_export.c` includes
+`checked.h` and `strvec.h` and exports every function the IR calls as an
+external `rt_` symbol (`rt_wadd`, `rt_vec_get`, `rt_str_new`, ...; all take
+and return 64-bit words). The `rt_` prefix is the one deviation from the C
+names: the originals are `static inline` and live in the same translation unit.
+The emitted `main` installs the copy/drop hooks and calls `rt_runtime_init`,
+so `TRAIN_STATS` (built into `rt_export.c`) reports leaks as before. The plan
+is to rewrite the runtime in Train behind the same entry points, then replace
+the C shims (`input.c`, `files.c`) the same way. Checked arithmetic could move
+into IR with overflow intrinsics; it is deliberately left in the runtime so the
+panic messages stay identical to the C backend.
+
+Consequences: LLVM (clang) and a C compiler for the runtime are required to
+produce an executable; the self-compile fixed point is checked by an ignored
+test (`selfhost_llvm_fixed_point`). Unsupported constructs still report T0099
+and emit no IR (none of the corpus is rejected today).

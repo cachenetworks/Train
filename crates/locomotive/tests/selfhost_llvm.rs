@@ -200,12 +200,12 @@ const SCALAR_PROGRAMS: &[&str] = &[
 ];
 
 const PANIC_PROGRAMS: &[&str] = &[
-        "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
-        "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
-        "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
-        r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
-        r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
-        "depart { let f: fn(i64) -> i64 = |x| x * 9223372036854775807; say(f(2)); }",
+    "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
+    "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
+    "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
+    r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
+    r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
+    "depart { let f: fn(i64) -> i64 = |x| x * 9223372036854775807; say(f(2)); }",
 ];
 
 const OWNERSHIP_PROGRAMS: &[&str] = &[
@@ -494,7 +494,11 @@ fn panic_line(stderr: &str) -> String {
 fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> Outcome {
     let (status, ir) = run_driver(&tools.compile, source.as_bytes(), &tools.root);
     if status != Some(0) {
-        return if ir.contains("T0099") { Outcome::Rejected } else { Outcome::Failed(format!("driver exit {status:?}: {ir}")) };
+        return if ir.contains("T0099") {
+            Outcome::Rejected
+        } else {
+            Outcome::Failed(format!("driver exit {status:?}: {ir}"))
+        };
     }
     let exe = match build_ir(tools, &ir, stem) {
         Ok(exe) => exe,
@@ -542,7 +546,11 @@ fn check_case(tools: &Tools, id: &str, file: &Path) -> Outcome {
     let path = file.to_string_lossy().replace('\\', "/");
     let (status, ir) = run_driver(&tools.compile_paths, path.as_bytes(), &railway);
     if status != Some(0) {
-        return if ir.contains("T0099") { Outcome::Rejected } else { Outcome::Failed(format!("driver exit {status:?}: {ir}")) };
+        return if ir.contains("T0099") {
+            Outcome::Rejected
+        } else {
+            Outcome::Failed(format!("driver exit {status:?}: {ir}"))
+        };
     }
     let stem = id.replace('/', "_");
     let exe = match build_ir(tools, &ir, &stem) {
@@ -605,14 +613,22 @@ fn llvm_backend_matches_trainc() {
             let outcome = check_program(&tools, source, &format!("{label}_{i}"), leak);
             tally.add(label, outcome, source);
         }
-        println!("{label}: {} passed through LLVM, {} rejected (T0099)", tally.passed - before.0, tally.rejected - before.1);
+        println!(
+            "{label}: {} passed through LLVM, {} rejected (T0099)",
+            tally.passed - before.0,
+            tally.rejected - before.1
+        );
     }
     let before = (tally.passed, tally.rejected);
     for (id, file) in baseline_cases() {
         let outcome = check_case(&tools, &id, &file);
         tally.add("tests/", outcome, &id);
     }
-    println!("tests/ cases: {} passed through LLVM, {} rejected (T0099)", tally.passed - before.0, tally.rejected - before.1);
+    println!(
+        "tests/ cases: {} passed through LLVM, {} rejected (T0099)",
+        tally.passed - before.0,
+        tally.rejected - before.1
+    );
     let Tally { passed, rejected, failures } = tally;
     println!("LLVM backend total: {passed} passed, {rejected} rejected with T0099, {} failed", failures.len());
     let _ = std::fs::remove_dir_all(&tools.dir);

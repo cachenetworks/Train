@@ -73,3 +73,14 @@ The checker resolves lexical aliases and unsafe call boundaries. The
 [typed CFG](TIR.md) checks explicit moves before emission and computes
 live collection roots for the native runtime. The [audit](MEMORY_SAFETY_AUDIT.md)
 describes validation and remaining limits.
+
+## Self-hosted backends
+
+`selfhost/` has two backends over the same checked tree. `emit.carriage` emits
+C over `runtime/checked.h` and `strvec.h`. `llvm.carriage` (D-065) emits
+textual LLVM IR with the same value model (`i64` scalars, `%StN`/`%EnN`
+aggregates passed by value, a `Value` naming the memory slot that holds it) and
+calls the same runtime through the exported `rt_*` symbols of
+`runtime/rt_export.c`. `clang program.ll rt_export.o -o program` produces the
+executable. The runtime is the remaining C; rewriting it in Train, and then
+emitting objects without clang, is the path to a compiler with no C or Rust.
