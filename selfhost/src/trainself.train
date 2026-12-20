@@ -261,6 +261,33 @@ fn load_core(entry: Vec<i64>, flag: Vec<i64>, here: Vec<i64>) -> Core {
     Core { path: path, bytes: read.bytes }
 }
 
+// The order trainc prints diagnostics in: by file (in its load order), then
+// position, stable. `files[i]` and `starts[i]` belong to diagnostic `i`.
+fn print_order(files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> Vec<u64> {
+    let mut order: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < files.len() {
+        order.push(i);
+        let mut j = order.len() - 1;
+        while j > 0 && later(order[j - 1], order[j], files, starts, ranks) {
+            let hold = order[j - 1];
+            order[j - 1] = order[j];
+            order[j] = hold;
+            j -= 1;
+        }
+        i += 1;
+    }
+    order
+}
+
+// Whether diagnostic `a` sorts after diagnostic `b`.
+fn later(a: u64, b: u64, files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> bool {
+    let ra = ranks[files[a]];
+    let rb = ranks[files[b]];
+    if ra != rb { return ra > rb; }
+    starts[a] > starts[b]
+}
+
 // Print the diagnostic `d` of module `file`: a loaded module, or (one past
 // them) the core prelude.
 fn show_in(d: token.Diag, file: u64, help: String, out: loader.LoadOut, core_path: Vec<i64>, core: Vec<i64>) {
@@ -459,9 +486,16 @@ depart {
         return;
     }
     let out = loader.load(request);
+    let mut lfiles: Vec<u64> = Vec.new();
+    let mut lstarts: Vec<u64> = Vec.new();
+    for d in out.diags.slice(0, out.diags.len()) {
+        lfiles.push(d.file);
+        lstarts.push(d.start);
+    }
+    let lorder = print_order(lfiles, lstarts, out.ranks);
     let mut i: u64 = 0;
     while i < out.diags.len() {
-        let d = out.diags[i];
+        let d = out.diags[lorder[i]];
         let mut message = d.msg;
         let mut help = d.help;
         if d.code == String.from("T0089") && message == String.from("unavailable") {
@@ -473,9 +507,12 @@ depart {
     }
     if out.diags.len() > 0 { stop(); }
     let resolved = modules.resolve(out.ast, out.marks, out.names);
+    let mut rstarts: Vec<u64> = Vec.new();
+    for d in resolved.diags.slice(0, resolved.diags.len()) { rstarts.push(d.start); }
+    let rorder = print_order(resolved.files, rstarts, out.ranks);
     i = 0;
     while i < resolved.diags.len() {
-        show_in(resolved.diags[i], resolved.files[i], String.new(), out, core_path, core);
+        show_in(resolved.diags[rorder[i]], resolved.files[rorder[i]], String.new(), out, core_path, core);
         i += 1;
     }
     let mut fatal = false;
@@ -486,9 +523,12 @@ depart {
     let program = prelude.add_from(resolved.ast, core);
     let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
     let errors = checked.diags;
+    let mut cstarts: Vec<u64> = Vec.new();
+    for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
+    let corder = print_order(checked.files, cstarts, out.ranks);
     i = 0;
     while i < errors.len() {
-        show_in(errors[i], checked.files[i], String.new(), out, core_path, core);
+        show_in(errors[corder[i]], checked.files[corder[i]], String.new(), out, core_path, core);
         i += 1;
     }
     if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }
