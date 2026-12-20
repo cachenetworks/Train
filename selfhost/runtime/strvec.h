@@ -213,9 +213,13 @@ static VObj *vec_obj(I h) {
 }
 
 // Element kind `ek`: 3 a String handle, 1000 and up a boxed struct or enum,
-// anything else a plain word. Set by the first push.
+// 1000000 and up a nested Vec handle, anything else a plain word. Set by the
+// first push.
+static I vec_free(I h);
+static I vec_copy(I h);
 static void vec_drop_elem(I ek, I w) {
     if (ek == 3) str_free(w);
+    else if (ek >= 1000000) vec_free(w);
     else if (ek >= 1000) {
         if (!train_drop_hook) panic_train("missing drop hook");
         train_drop_hook(ek, w);
@@ -224,6 +228,7 @@ static void vec_drop_elem(I ek, I w) {
 
 static I vec_copy_elem(I ek, I w) {
     if (ek == 3) return str_copy(w);
+    if (ek >= 1000000) return vec_copy(w);
     if (ek >= 1000) {
         if (!train_copy_hook) panic_train("missing copy hook");
         return train_copy_hook(ek, w);

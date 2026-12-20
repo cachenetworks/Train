@@ -1,0 +1,62 @@
+struct P {
+    x: i64,
+    name: String,
+}
+
+enum E {
+    A,
+    B(i64),
+    C(Vec<String>),
+    D(Vec<P>),
+}
+
+fn pick(n: i64) -> P {
+    let p = if n > 0 { P { x: n, name: String.from("pos") } } else { P { x: 0 - n, name: String.from("neg") } };
+    p
+}
+
+fn classify(n: i64) -> E {
+    let e = match n {
+        0 => E.A,
+        1 => E.B(5),
+        2 => E.C(Vec.from([String.from("u"), String.from("v")])),
+        _ => E.D(Vec.from([pick(n), pick(0 - n)])),
+    };
+    e
+}
+
+fn describe(e: E) -> i64 {
+    match e {
+        E.A => 0,
+        E.B(n) => n,
+        E.C(names) => {
+            let mut t: i64 = 0;
+            for s in names { t += s.len() as i64; }
+            t
+        },
+        E.D(ps) => {
+            let mut t: i64 = 0;
+            for p in ps { t += p.x; say(p.name); }
+            t
+        },
+    }
+}
+
+depart {
+    say(pick(3).name);
+    say(pick(-4).x);
+    say(describe(classify(0)));
+    say(describe(classify(1)));
+    say(describe(classify(2)));
+    say(describe(classify(9)));
+    let o: Option<Vec<i64>> = Option.Some(Vec.from([4, 5, 6]));
+    match o {
+        Option.Some(v) => say(v[1] + v[2]),
+        Option.None => say(0),
+    }
+    let r: Result<P, String> = Result.Ok(pick(2));
+    match r {
+        Result.Ok(p) => say(p.name),
+        Result.Err(m) => say(m),
+    }
+}

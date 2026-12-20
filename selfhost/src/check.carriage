@@ -78,8 +78,23 @@ fn ty_code(ty: Ty) -> u32 {
         Ty.Enum(i) => 2000 + i,
         Ty.Fn(i) => 6000 + i,
         Ty.Param(i) => 3000 + i,
+        // A collection as an element: even codes are Vecs, odd ones Slices.
+        // Each level doubles the code, so `resolve` limits the nesting depth.
+        Ty.Vec(c) => 20000000 + 2 * c,
+        Ty.Slice(c) => 20000001 + 2 * c,
         _ => 0,
     }
+}
+
+// How many collection levels a type code carries.
+fn code_depth(c: u32) -> u64 {
+    let mut d: u64 = 0;
+    let mut cur = c;
+    while cur >= 20000000 {
+        cur = (cur - 20000000) / 2;
+        d += 1;
+    }
+    d
 }
 
 fn ty_from_code(c: u32) -> Ty {
@@ -94,6 +109,11 @@ fn ty_from_code(c: u32) -> Ty {
     if c == 9 { return Ty.U16; }
     if c == 10 { return Ty.U32; }
     if c == 11 { return Ty.U64; }
+    if c >= 20000000 {
+        let d = c - 20000000;
+        if d % 2 == 0 { return Ty.Vec(d / 2); }
+        return Ty.Slice(d / 2);
+    }
     if c >= 6000 { return Ty.Fn(c - 6000); }
     if c >= 3000 { return Ty.Param(c - 3000); }
     if c >= 2000 { return Ty.Enum(c - 2000); }
@@ -372,6 +392,7 @@ impl Checker {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
             if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
+            if code_depth(ty_code(elem)) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), n.span); }
             return Ty.Vec(ty_code(elem));
         }
         if n.name == String.from("Slice") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
@@ -984,6 +1005,84 @@ impl Checker {
         operand
     }
 
+    // A field or element path below its root variable, as in `a.b[i].c`.
+    fn is_path(&self, id: u32) -> bool {
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Field(_, _) => true,
+            ast.EKind.Index(_, _) => true,
+            _ => false,
+        }
+    }
+
+    fn place_field(&mut self, bt: Ty, fname: String, span: token.Span) -> Ty {
+        match bt {
+            Ty.Struct(si) => {
+                let fidx = self.field_index(si, fname);
+                if fidx == ast.none_id() {
+                    self.diag(String.from("T0039"), "struct has no field `{fname}`", span);
+                    return Ty.Error;
+                }
+                self.structs[si as u64].field_types[fidx as u64]
+            },
+            Ty.Error => Ty.Error,
+            _ => {
+                self.diag(String.from("T0039"), "`{name(bt)}` has no fields", span);
+                Ty.Error
+            },
+        }
+    }
+
+    // The type of an assignable place made of fields and Vec elements of a
+    // mutable variable, with the root checked like a direct assignment.
+    fn place_ty(&mut self, id: u32, span: token.Span) -> Ty {
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => {
+                let index = self.local(n);
+                if index == ast.none_id() {
+                    self.diag(String.from("T0020"), "cannot find `{n}` in this scope", e.span);
+                    return Ty.Error;
+                }
+                let local = self.locals[index as u64];
+                if !local.mutable {
+                    self.diag(String.from("T0022"), "cannot assign to a part of immutable `{n}`", span);
+                }
+                if self.write_conflict(index) {
+                    self.diag(String.from("T0081"), "cannot assign to a part of `{n}` while it is borrowed", span);
+                }
+                if local.moved {
+                    self.diag(String.from("T0080"), "use of possibly moved value {n}", span);
+                }
+                local.ty
+            },
+            ast.EKind.Field(base, fname) => {
+                let bt = self.place_ty(base, span);
+                self.place_field(bt, fname, span)
+            },
+            ast.EKind.Index(base, idx) => {
+                let bt = self.place_ty(base, span);
+                self.check_index_type(idx);
+                match bt {
+                    Ty.Vec(code) => ty_from_code(code),
+                    Ty.Slice(_) => {
+                        self.diag(String.from("T0030"), String.from("cannot assign through a `Slice`"), span);
+                        Ty.Error
+                    },
+                    Ty.Error => Ty.Error,
+                    _ => {
+                        self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
+                        Ty.Error
+                    },
+                }
+            },
+            _ => {
+                self.diag(String.from("T0030"), String.from("cannot assign to this field path"), e.span);
+                Ty.Error
+            },
+        }
+    }
+
     fn assign(&mut self, target: u32, value: u32, compound: bool, span: token.Span) -> Ty {
         let t = self.tree.exprs[target as u64];
         self.note_write(target);
@@ -1040,11 +1139,16 @@ impl Checker {
                             }
                         }
                     },
-                    _ => { self.diag(String.from("T0030"), String.from("cannot assign to this field path"), b.span); },
+                    _ => {
+                        let bt = self.place_ty(base, span);
+                        ty = self.place_field(bt, fname, span);
+                    },
                 }
             },
             ast.EKind.Index(base, idx) => {
-                let bt = self.expr(base, Ty.Infer);
+                let mut bt = Ty.Error;
+                if self.is_path(base) { bt = self.place_ty(base, span); }
+                else { bt = self.expr(base, Ty.Infer); }
                 self.check_index_type(idx);
                 match bt {
                     Ty.Vec(code) => {
@@ -1662,6 +1766,7 @@ impl Checker {
             i += 1;
         }
         if elem == Ty.Infer || elem == Ty.Error { return Ty.Error; }
+        if code_depth(ty_code(elem)) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), span); }
         Ty.Vec(ty_code(elem))
     }
 

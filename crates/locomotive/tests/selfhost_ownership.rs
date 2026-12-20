@@ -19,7 +19,13 @@ const COPY_PROGRAMS: &[&str] = &[
     r#"fn grow(s: String) -> String { let mut t = s; t.push('!'); t } depart { let a = String.from("hi"); let b = grow(a); say(a); say(b); }"#,
     r#"fn total(v: Vec<i64>) -> i64 { let mut w = v; w.push(100); w[2] } depart { let a = Vec.from([1, 2]); say(total(a)); say(a.len()); }"#,
     // Vec element reads and writes.
-    r#"depart { let v = Vec.from([String.from("p"), String.from("q")]); let mut t = v[0]; t.push('!'); say(v[0]); say(t); }"#,
+    r#"depart { let v = Vec.from([String.from("p"), String.from("q")]); let mut t = v[0    // Struct and enum payloads in enums (boxed), nested Vecs, struct- and
+    // enum-valued `if`/`match`, and assignment through element paths.
+    include_str!("ownership/enum_payloads.train"),
+    include_str!("ownership/nested_vec.train"),
+    include_str!("ownership/aggregate_branches.train"),
+    include_str!("ownership/element_paths.train"),
+]; t.push('!'); say(v[0]); say(t); }"#,
     r#"depart { let mut v = Vec.from([String.from("p")]); let mut a = String.from("n"); v[0] = a; a.push('x'); say(v[0]); say(a); }"#,
     r#"depart { let mut v: Vec<String> = Vec.new(); let mut a = String.from("n"); v.push(a); a.push('x'); say(v[0]); say(a); }"#,
     r#"depart { let mut v: Vec<String> = Vec.new(); v.push(String.from("a")); let w = v; v.push(String.from("b")); say(w.len()); say(v.len()); }"#,
