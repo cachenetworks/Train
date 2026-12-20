@@ -444,6 +444,11 @@ pub struct Ast {
     // Per pattern: the last segment of a variant path and the one before it.
     pub pat_names: Vec<token.Span>,
     pub pat_types: Vec<token.Span>,
+    // Per expression: trainc's expression number (`ExprId`), which counts
+    // expressions and patterns in creation order; it names closure bodies
+    // (`main.@closure8`) in task-handle diagnostics.
+    pub eids: Vec<u32>,
+    pub next_eid: u32,
 }
 
 pub fn new_ast() -> Ast {
@@ -481,6 +486,8 @@ pub fn new_ast() -> Ast {
         bound_spans: Vec.new(),
         pat_names: Vec.new(),
         pat_types: Vec.new(),
+        eids: Vec.new(),
+        next_eid: 0,
     }
 }
 
@@ -499,6 +506,8 @@ impl Ast {
         self.exprs.push(Expr { kind: kind, span: span });
         self.wide.push(span);
         self.named.push(span);
+        self.eids.push(self.next_eid);
+        self.next_eid += 1;
         id
     }
 
@@ -562,6 +571,7 @@ impl Ast {
         let id = self.pats.len() as u32;
         self.pat_names.push(n.span);
         self.pat_types.push(n.span);
+        self.next_eid += 1;
         self.pats.push(n);
         id
     }

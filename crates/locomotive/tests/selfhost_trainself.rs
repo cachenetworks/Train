@@ -49,7 +49,9 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
     std::fs::create_dir_all(home.join("railway")).unwrap();
     std::fs::create_dir_all(home.join("core")).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    // trainself lists the Railway directory for an unknown `board railway.*`.
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();

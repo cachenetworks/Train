@@ -18,35 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Cases whose output is known to differ from trainc's, and why.
-const ALLOWED: &[(&str, &str)] = &[
-    (
-        "railway_unknown.train",
-        "trainc adds the notes `available: ...` and `Railway directory: ...`; they need a directory listing, and \
-         trainself is linked without the file-system shims (selfhost/rt/fs.ll)",
-    ),
-    (
-        "task_break_live.train",
-        "T0087: the reason after the colon comes from trainc's control-flow graph of the lowered body (`return with \
-         unjoined tasks`); the self-hosted analysis walks the syntax tree and names the `break` itself",
-    ),
-    (
-        "task_loop_carry.train",
-        "T0087: same cause; trainc reaches the end of the handle's storage first (`duplicated, missing or overwritten \
-         live task handle`), the self-hosted analysis reports the loop's back edge",
-    ),
-    (
-        "tasks_closure_loop.train",
-        "T0087: same cause as task_loop_carry (the reason text follows trainc's control-flow graph)",
-    ),
-    (
-        "tasks_closure_argument.train",
-        "T0087 inside a closure value: trainc names the closure by its parser expression number (`main.@closure8`), \
-         gives the reason from the lowered closure body and points at the closure; the self-hosted analysis reports \
-         `a closure in depart` at the enclosing body",
-    ),
-    ("tasks_closure_leak.train", "T0087 inside a closure value: same cause as tasks_closure_argument"),
-    ("tasks_closure_value.train", "T0087 inside a closure value: same cause as tasks_closure_argument"),
-];
+const ALLOWED: &[(&str, &str)] = &[];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -69,10 +41,12 @@ fn build_trainself(clang: &Path, root: &Path, home: &Path) -> PathBuf {
     let seed = root.join("selfhost/seed");
     std::fs::create_dir_all(home).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    // trainself lists the Railway directory for an unknown `board railway.*`.
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll")).arg(seed.join("rt.ll"));
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(rt.join(name));
     }
     link.arg("-o").arg(&trainself);

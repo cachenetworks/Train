@@ -46,6 +46,8 @@ RUNTIME = os.path.join(RT, "rt.carriage")
 CORE = os.path.join(ROOT, "core")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
+# trainself lists the Railway directory for an unknown `board railway.*`.
+FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
 
 
@@ -64,7 +66,7 @@ def find_clang():
 
 def link(clang, compiler_ir, runtime_ir, exe):
     """Build a compiler from its IR, the runtime IR and the IR files in rt/."""
-    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", PLATFORM)]
+    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", FS_PLATFORM, PLATFORM)]
     command = [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
     if WINDOWS:
         # The compiler recurses deeply on its own source.
