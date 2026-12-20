@@ -200,6 +200,16 @@ const SCALAR_PROGRAMS: &[&str] = &[
         r#"depart { let mut s = String.from("ab"); let f: fn(String) -> String = |t| { let mut r = String.from(""); r.push_str(s); r.push_str(t); r }; s.push('z'); say(f(String.from("cd"))); say(f(String.from("!"))); say(s); }"#,
         r#"depart { let mut v = Vec.from([1, 2]); let f: fn(i64) -> i64 = |i| v[1] + i; v.push(9); say(f(1)); say(v.len()); }"#,
         r#"fn mk(n: String) -> fn(String) -> String { |g| { let mut s = String.from(""); s.push_str(g); s.push_str(n); s } } depart { let a = mk(String.from("x")); let b = mk(String.from("y")); say(a(String.from("1"))); say(b(String.from("2"))); say(a(String.from("3"))); }"#,
+    "depart { let a = [1, 2, 3]; say(a.len()); say(a[1]); }",
+    "depart { let mut a = [0; 4]; a[2] = 7; say(a[2]); say(a[0]); }",
+    "depart { let a = [10, 20, 30]; let mut t = 0; for x in a { t = t + x; } say(t); }",
+    "depart { let a = [1, 2]; let b = a; say(a == b); say(a != [1, 3]); }",
+    "depart { let g = [[1, 2], [3, 4]]; say(g[1][0]); }",
+    "fn first(a: [i64; 3]) -> i64 { a[0] } depart { say(first([5, 6, 7])); }",
+    "fn mk() -> [i64; 2] { [8, 9] } depart { let a = mk(); say(a[1]); }",
+    "struct B { v: [i64; 2] } depart { let b = B { v: [1, 2] }; say(b.v[1]); }",
+    "depart { let s: str = \"hi\"; say(s); }",
+    "fn half(v: i64) -> Result<i64, String> { if v < 0 { return Result.Err(String.from(\"neg\")); } Result.Ok(v / 2) } fn go(v: i64) -> Result<i64, String> { let h = half(v)?; Result.Ok(h + 1) } depart { match go(8) { Result.Ok(x) => say(x), Result.Err(e) => say(e) } match go(-1) { Result.Ok(x) => say(x), Result.Err(e) => say(e) } }",
 ];
 
 const PANIC_PROGRAMS: &[&str] = &[
@@ -209,6 +219,8 @@ const PANIC_PROGRAMS: &[&str] = &[
     r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
     r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
     "depart { let f: fn(i64) -> i64 = |x| x * 9223372036854775807; say(f(2)); }",
+    "depart { let a = [1, 2, 3]; let i = a.len(); say(a[i]); }",
+    "depart { let x: i64 = -9223372036854775807 - 1; say(-x); }",
 ];
 
 const OWNERSHIP_PROGRAMS: &[&str] = &[

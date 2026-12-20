@@ -877,9 +877,11 @@ impl Parser {
                     e = self.ast.add_expr(ast.EKind.Field(e, name), start);
                 }
             } else if t == 47 {
-                let start = self.cur_span();
+                // `x?` lowers to a `match` that returns the `Err` (train-parser).
+                let es = self.ast.exprs[e as u64].span;
+                let whole = token.Span { start: es.start, end: self.cur_span().end };
                 self.bump();
-                e = self.ast.add_expr(ast.EKind.Try(e), start);
+                e = self.propagate(e, whole);
             } else if t == 14 {
                 let start = self.cur_span();
                 self.bump();
@@ -1272,6 +1274,85 @@ impl Parser {
         self.ast.add_expr(ast.EKind.ArrayLit(items), start)
     }
 
+    fn mk_ident(&mut self, name: String, span: token.Span) -> u32 {
+        self.ast.add_expr(ast.EKind.Ident(name), span)
+    }
+
+    // An arm `Ty.Variant(bind) => body`; `bind` empty means no arguments and
+    // `_` a wildcard.
+    fn mk_arm(&mut self, ty: String, variant: String, bind: String, body: u32, span: token.Span) -> u32 {
+        let mut args: Vec<u32> = Vec.new();
+        let has_args = bind.len() > 0;
+        if has_args {
+            let mut kind = ast.PatKind.Ident(bind);
+            if bind == String.from("_") { kind = ast.PatKind.Wild; }
+            args.push(self.ast.add_pat(ast.Pat { kind: kind, span: span }));
+        }
+        let mut path: Vec<String> = Vec.new();
+        path.push(ty);
+        path.push(variant);
+        let pat = self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, has_args, args), span: span });
+        self.ast.add_arm(ast.Arm { pat: pat, body: body, span: span })
+    }
+
+    // `source?`: `match source { Result.Ok(@ok) => @ok,
+    // Result.Err(@err) => return Result.Err(@err) }`.
+    fn propagate(&mut self, source: u32, span: token.Span) -> u32 {
+        let value = self.mk_ident(String.from("@ok"), span);
+        let ok = self.mk_arm(String.from("Result"), String.from("Ok"), String.from("@ok"), value, span);
+        let err = self.mk_ident(String.from("@err"), span);
+        let result = self.mk_ident(String.from("Result"), span);
+        let mut cargs: Vec<u32> = Vec.new();
+        cargs.push(err);
+        let wrapped = self.ast.add_expr(ast.EKind.MethodCall(result, String.from("Err"), cargs), span);
+        let ret = self.ast.add_expr(ast.EKind.Return(wrapped), span);
+        let bad = self.mk_arm(String.from("Result"), String.from("Err"), String.from("@err"), ret, span);
+        let mut arms: Vec<u32> = Vec.new();
+        arms.push(ok);
+        arms.push(bad);
+        self.ast.add_expr(ast.EKind.Match(source, arms), span)
+    }
+
+    // `for name in iter(source) { body }` lowers to a block that keeps the
+    // iterator in a hidden `mut` binding and loops on its `next()`.
+    fn iterator(&mut self, name: String, source: u32, body: u32, span: token.Span) -> u32 {
+        let init = self.ast.add_let(ast.LetNode {
+            binding: ast.Binding.Value,
+            mutable: true,
+            name: String.from("@iter"),
+            has_ty: false,
+            ty: ast.none_id(),
+            init: source,
+            span: span,
+        });
+        let init_stmt = self.ast.add_stmt(ast.SKind.Let(init), span);
+        let it = self.mk_ident(String.from("@iter"), span);
+        let next = self.ast.add_expr(ast.EKind.MethodCall(it, String.from("next"), Vec.new()), span);
+        let action = self.ast.add_expr(ast.EKind.Block(body), span);
+        let mut bind = name;
+        if bind.len() == 0 { bind = String.from("_"); }
+        let some = self.mk_arm(String.from("Option"), String.from("Some"), bind, action, span);
+        let stop = self.ast.add_expr(ast.EKind.Break, span);
+        let none = self.mk_arm(String.from("Option"), String.from("None"), String.new(), stop, span);
+        let mut arms: Vec<u32> = Vec.new();
+        arms.push(some);
+        arms.push(none);
+        let step = self.ast.add_expr(ast.EKind.Match(next, arms), span);
+        let step_stmt = self.ast.add_stmt(ast.SKind.ExprStmt(step), span);
+        let mut loop_stmts: Vec<u32> = Vec.new();
+        loop_stmts.push(step_stmt);
+        let loop_block = self.ast.add_block(ast.BlockNode {
+            unsafe_reason: String.new(), stmts: loop_stmts, has_tail: false, tail: ast.none_id(), span: span,
+        });
+        let run = self.ast.add_expr(ast.EKind.Loop(loop_block), span);
+        let mut outer_stmts: Vec<u32> = Vec.new();
+        outer_stmts.push(init_stmt);
+        let outer = self.ast.add_block(ast.BlockNode {
+            unsafe_reason: String.new(), stmts: outer_stmts, has_tail: true, tail: run, span: span,
+        });
+        self.ast.add_expr(ast.EKind.Block(outer), span)
+    }
+
     fn for_expr(&mut self) -> u32 {
         let start = self.cur_span();
         self.bump();
@@ -1301,6 +1382,21 @@ impl Parser {
         }
         self.no_struct = saved;
         let body = self.block();
+        if iterable != ast.none_id() {
+            let ie = self.ast.exprs[iterable as u64];
+            match ie.kind {
+                ast.EKind.Call(callee, cargs) => {
+                    if callee == String.from("iter") {
+                        if cargs.len() != 1 {
+                            self.err(String.from("T0084"), String.from("iter expects one iterator value"));
+                        } else {
+                            return self.iterator(name, cargs[0], body, self.span_to(start));
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
         let f = self.ast.add_for(ast.ForNode {
             name: name,
             is_range: is_range,

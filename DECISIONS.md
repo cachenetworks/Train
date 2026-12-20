@@ -984,3 +984,19 @@ Consequences: LLVM (clang) and a C compiler for the runtime are required to
 produce an executable; the self-compile fixed point is checked by an ignored
 test (`selfhost_llvm_fixed_point`). Unsupported constructs still report T0099
 and emit no IR (none of the corpus is rejected today).
+
+## D-069: Arrays, `str`, `?`/`iter` lowering and nested exhaustiveness in the self-hosted compiler
+
+Fixed-size arrays `[T; N]` are checked with their own type (`Ty.Array`, interned
+length and element) and lowered in the LLVM backend as heap handles shaped like
+`Vec<T>`; value semantics come from the existing deep-copy-on-alias ownership.
+`str` is a distinct checker type (`Ty.Text`) backed by a String handle; foreign
+`str` arguments go through `rt_str_cstr`. The parser lowers `x?` and
+`for x in iter(src)` as `trainc`'s parser does. Match exhaustiveness is a port of
+`rows_exhaustive` over a cover arena (T0060 for nested patterns). Diagnostics
+are deduplicated by (code, span, message). Negation overflow uses `rt_wneg`.
+Seeds were refreshed by iterating the bootstrap to a fixed point by hand
+because the backend output changed (gen2 equals gen3). Still rejected: generic
+methods, function values in struct fields, floats, tasks, async, signals,
+array equality over boxed elements in the backend; `emit.carriage` rejects
+arrays and `str` with T0099.
