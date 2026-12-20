@@ -196,9 +196,11 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
 
 - [ ] *Proposed* Reach full trainc language and tooling parity before replacing the Rust compiler.
   - [x] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
-  - [x] *Proposed* Owned strings and growable arrays in the self-hosted subset: `String` and `Vec<scalar>` with construction, `len`, `push_str`, `push`, `pop`, indexing, element assignment, `==` on strings, `say` and interpolation, checked against trainc by differential tests
-  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, iteration, owned elements, character `push`, freeing, and move and ownership checks in the self-hosted subset
-  - [ ] *Proposed* Structs, enums and match
+  - [x] *Proposed* Owned `String` in the self-hosted subset: `String.new`/`String.from`, `len`, `push_str`, `push`, `==`, `say` and interpolation, checker + codegen, checked against trainc by differential tests
+  - [x] *Proposed* `Vec<scalar>` type checking in the self-hosted subset: `Vec.new`/`Vec.from`, `len`, `push`, indexing, element assignment, element-type and mutability checks, checked against trainc by the differential checker suite
+  - [ ] *Proposed* `Vec<scalar>` codegen in the self-hosted subset: `vec_*` runtime, `Value` element-kind tracking, differential codegen cases, then `pop`
+  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, iteration, owned elements, freeing, and move and ownership checks in the self-hosted subset
+  - [x] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
   - [ ] *Proposed* Generics, traits and closures
   - [ ] *Proposed* Ownership and borrow checking (parity with train-types)

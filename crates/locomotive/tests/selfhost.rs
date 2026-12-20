@@ -116,6 +116,13 @@ fn parse_piped_source() {
         (r#"depart { let s = String.from("x"); say(s == String.from("x")); }"#, ""),
         (r#"depart { let x = 7; say("n={x}"); }"#, ""),
         (r#"depart { let mut s = String.from("a"); s.push('z'); say(s); }"#, ""),
+        ("depart { let v = Vec.from([1, 2, 3]); say(v.len()); say(v[0]); }", ""),
+        ("depart { let mut v = Vec.from([1]); v.push(2); say(v[1]); }", ""),
+        ("depart { let v: Vec<i64> = Vec.new(); say(v.len()); }", ""),
+        ("depart { let v = Vec.from([1]); v.push(2); }", "T0022"),
+        ("depart { let v = Vec.from([1]); say(v); }", "T0021"),
+        ("depart { let v = Vec.from([1, true]); }", "T0021"),
+        ("depart { let x = 5; say(x[0]); }", "T0066"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();

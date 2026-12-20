@@ -276,6 +276,41 @@ fn test_string_immutable_push_rejects() {
     assert(diags[0].code == String.from("T0022"));
 }
 
+// depart { let v = Vec.from([1, 2, 3]); say(v.len()); }
+fn test_vec_from_and_len_accepts() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('v'), b(' '), b('='), b(' '), b('V'), b('e'), b('c'), b('.'), b('f'), b('r'), b('o'),
+        b('m'), b('('), b('['), b('1'), b(','), b(' '), b('2'), b(','), b(' '), b('3'), b(']'), b(')'),
+        b(';'), b(' '), b('s'), b('a'), b('y'), b('('), b('v'), b('.'), b('l'), b('e'), b('n'), b('('),
+        b(')'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { let v = Vec.from([1]); v.push(2); }
+fn test_vec_immutable_push_rejects() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('v'), b(' '), b('='), b(' '), b('V'), b('e'), b('c'), b('.'), b('f'), b('r'), b('o'),
+        b('m'), b('('), b('['), b('1'), b(']'), b(')'), b(';'), b(' '), b('v'), b('.'), b('p'), b('u'),
+        b('s'), b('h'), b('('), b('2'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0022"));
+}
+
+// depart { let x = 5; say(x[0]); }
+fn test_index_non_vec_rejects() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('x'), b(' '), b('='), b(' '), b('5'), b(';'), b(' '), b('s'), b('a'), b('y'), b('('),
+        b('x'), b('['), b('0'), b(']'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0066"));
+}
+
 depart {
     say("checker ticket");
 }

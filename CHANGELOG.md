@@ -46,13 +46,20 @@ minor versions may contain breaking changes.
   checked arithmetic.
   `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
   checker and codegen against `trainc` (diagnostics, exit status and program
-  output); 40 self-hosted ticket tests pass. Constructs outside the
+  output); 43 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
-- Self-hosted subset: owned `String` and `Vec<T>` (scalar `T`) with
-  `String.new`, `String.from`, `Vec.new`, `Vec.from`, `len`, `push_str`,
-  `push`, `pop`, indexing, element assignment, `==` on strings, `say` and
-  interpolated literals. Values copy on read and are not freed before exit.
+- Self-hosted type checking for `Vec<T>` (scalar `T`): `Vec.new` (annotated),
+  `Vec.from([...])` with element-type inference and homogeneity checks, `len`
+  (`u64`), `push` (element type, `&mut` receiver via T0022), indexing reads
+  and element assignment, with T0066 for indexing a non-`Vec` and T0021 for
+  `say` of a `Vec`. The element type is carried in `Ty.Vec(code)` via a
+  reversible encoding so `Ty` stays `==`-comparable. Verified against `trainc`
+  by the differential checker suite; `Vec` codegen is not yet emitted (programs
+  using `Vec` are rejected at emit with T0099).
+- Self-hosted subset: owned `String` with `String.new`, `String.from`, `len`,
+  `push_str`, `push`, `==` on strings, `say` and interpolated literals. Values
+  copy on read and are not freed before exit.
   The runtime heap and allocation failure (status 101) are in bootstrap/self/rt.h.
   Unsupported forms are rejected with diagnostics.
 - Self-hosted subset: `bool`, `i8` to `i64` and `u8` to `u64` in parameters,

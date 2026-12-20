@@ -7,7 +7,46 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32) }
+
+// A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
+// value. `ty_code`/`ty_from_code` are inverse for every element type the subset
+// allows (scalars, String, structs and enums).
+fn ty_code(ty: Ty) -> u32 {
+    match ty {
+        Ty.Bool => 1,
+        Ty.Char => 2,
+        Ty.Str => 3,
+        Ty.I8 => 4,
+        Ty.I16 => 5,
+        Ty.I32 => 6,
+        Ty.I64 => 7,
+        Ty.U8 => 8,
+        Ty.U16 => 9,
+        Ty.U32 => 10,
+        Ty.U64 => 11,
+        Ty.Struct(i) => 1000 + i,
+        Ty.Enum(i) => 2000 + i,
+        _ => 0,
+    }
+}
+
+fn ty_from_code(c: u32) -> Ty {
+    if c == 1 { return Ty.Bool; }
+    if c == 2 { return Ty.Char; }
+    if c == 3 { return Ty.Str; }
+    if c == 4 { return Ty.I8; }
+    if c == 5 { return Ty.I16; }
+    if c == 6 { return Ty.I32; }
+    if c == 7 { return Ty.I64; }
+    if c == 8 { return Ty.U8; }
+    if c == 9 { return Ty.U16; }
+    if c == 10 { return Ty.U32; }
+    if c == 11 { return Ty.U64; }
+    if c >= 2000 { return Ty.Enum(c - 2000); }
+    if c >= 1000 { return Ty.Struct(c - 1000); }
+    Ty.Error
+}
 
 fn name(ty: Ty) -> String {
     match ty {
@@ -28,6 +67,7 @@ fn name(ty: Ty) -> String {
         Ty.U64 => String.from("u64"),
         Ty.Struct(_) => String.from("a struct value"),
         Ty.Enum(_) => String.from("an enum value"),
+        Ty.Vec(_) => String.from("a Vec value"),
     }
 }
 
@@ -138,6 +178,11 @@ impl Checker {
 
     fn resolve(&mut self, id: u32) -> Ty {
         let n = self.tree.types[id as u64];
+        if n.name == String.from("Vec") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
+            let elem = self.resolve(n.args[0]);
+            if elem == Ty.Error { return Ty.Error; }
+            return Ty.Vec(ty_code(elem));
+        }
         if n.is_array || n.module.len() != 0 || n.args.len() != 0 {
             return self.unsupported(String.from("array, qualified or generic types"), n.span);
         }
@@ -451,7 +496,8 @@ impl Checker {
             ast.EKind.Call(id, args) => self.call(id, args, span),
             ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span),
             ast.EKind.Field(base, fname) => self.field_access(base, fname, span),
-            ast.EKind.MethodCall(recv, mname, margs) => self.method_or_variant(recv, mname, margs, span),
+            ast.EKind.MethodCall(recv, mname, margs) => self.method_or_variant(recv, mname, margs, span, hint),
+            ast.EKind.Index(base, idx) => self.index_expr(base, idx, span),
             ast.EKind.Match(scrut, arms) => self.match_expr(scrut, arms, span, hint),
             ast.EKind.If(cond, yes, no) => self.conditional(cond, yes, no, hint),
             ast.EKind.While(cond, body) => self.loop_while(cond, body),
@@ -597,6 +643,30 @@ impl Checker {
                     _ => { self.diag(String.from("T0030"), String.from("cannot assign to this field path"), b.span); },
                 }
             },
+            ast.EKind.Index(base, idx) => {
+                let bt = self.expr(base, Ty.Infer);
+                self.check_expr(idx, Ty.U64);
+                match bt {
+                    Ty.Vec(code) => {
+                        ty = ty_from_code(code);
+                        let be = self.tree.exprs[base as u64];
+                        match be.kind {
+                            ast.EKind.Ident(bn) => {
+                                let bi = self.local(bn);
+                                if bi != ast.none_id() && !self.locals[bi as u64].mutable {
+                                    self.diag(String.from("T0022"), "cannot assign to an element of immutable `{bn}`", span);
+                                }
+                            },
+                            _ => {},
+                        }
+                    },
+                    _ => {
+                        if bt != Ty.Error && bt != Ty.Never {
+                            self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
+                        }
+                    },
+                }
+            },
             _ => {
                 self.diag(String.from("T0030"), String.from("cannot assign to this expression"), t.span);
             },
@@ -719,12 +789,13 @@ impl Checker {
         Ty.Enum(eidx)
     }
 
-    fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+    fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let re = self.tree.exprs[recv as u64];
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.local(n) == ast.none_id() {
                     if n == String.from("String") { return self.string_ctor(mname, margs, span); }
+                    if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, hint); }
                     let vidx = self.enum_index(n);
                     if vidx != ast.none_id() { return self.enum_payload(vidx, n, mname, margs, span); }
                 }
@@ -733,10 +804,80 @@ impl Checker {
         }
         let rt = self.expr(recv, Ty.Infer);
         if rt == Ty.Str { return self.string_method(recv, mname, margs, span); }
+        match rt {
+            Ty.Vec(code) => { return self.vec_method(recv, code, mname, margs, span); },
+            _ => {},
+        }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
         if rt == Ty.Error { return Ty.Error; }
         self.unsupported(String.from("method calls"), span)
+    }
+
+    fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        if mname == String.from("new") {
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`Vec.new` takes no arguments"), span); }
+            match hint {
+                Ty.Vec(_) => { return hint; },
+                _ => { return self.unsupported(String.from("`Vec.new` without a known element type"), span); },
+            }
+        }
+        if mname == String.from("from") {
+            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`Vec.from` takes one argument"), span); return Ty.Error; }
+            let arg = self.tree.exprs[margs[0] as u64];
+            match arg.kind {
+                ast.EKind.ArrayLit(elems) => { return self.vec_from_array(elems, hint, span); },
+                _ => { return self.unsupported(String.from("`Vec.from` of a non-array"), span); },
+            }
+        }
+        self.unsupported("`Vec.{mname}`", span)
+    }
+
+    fn vec_from_array(&mut self, elems: Vec<u32>, hint: Ty, span: token.Span) -> Ty {
+        let mut elem = Ty.Infer;
+        match hint { Ty.Vec(code) => { elem = ty_from_code(code); }, _ => {} }
+        if elems.len() == 0 {
+            if elem == Ty.Infer { return self.unsupported(String.from("an empty `Vec.from` without a known element type"), span); }
+            return Ty.Vec(ty_code(elem));
+        }
+        let mut i: u64 = 0;
+        while i < elems.len() {
+            let t = self.check_expr(elems[i], elem);
+            if elem == Ty.Infer && t != Ty.Error && t != Ty.Never { elem = t; }
+            i += 1;
+        }
+        if elem == Ty.Infer || elem == Ty.Error { return Ty.Error; }
+        Ty.Vec(ty_code(elem))
+    }
+
+    fn vec_method(&mut self, recv: u32, code: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        let elem = ty_from_code(code);
+        if mname == String.from("len") {
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            return Ty.U64;
+        }
+        if mname == String.from("push") {
+            self.require_mut_receiver(recv, span);
+            if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push` takes one argument"), span); }
+            if margs.len() > 0 { self.check_expr(margs[0], elem); }
+            return Ty.Unit;
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.unsupported("`Vec.{mname}`", span)
+    }
+
+    fn index_expr(&mut self, base: u32, idx: u32, span: token.Span) -> Ty {
+        let bt = self.expr(base, Ty.Infer);
+        self.check_expr(idx, Ty.U64);
+        match bt {
+            Ty.Vec(code) => ty_from_code(code),
+            _ => {
+                if bt == Ty.Error || bt == Ty.Never { return bt; }
+                self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
+                Ty.Error
+            },
+        }
     }
 
     fn string_literal(&mut self, parts: Vec<ast.StrPart>) -> Ty {
