@@ -215,7 +215,8 @@ declare i32 @GetExitCodeProcess(ptr, ptr)
 
 ; Run the program at `exe` with standard input and output on NUL and standard
 ; error in the file `errfile`. Returns its exit status, -2 when it was killed
-; after `seconds`, -1 when it could not be started.
+; after `seconds` (no limit when `seconds` is 0 or less), -1 when it could not
+; be started.
 define i32 @tr_fs_spawn(ptr %exe, ptr %errfile, i32 %seconds) {
 entry:
   %sa = alloca [24 x i8], align 8
@@ -278,7 +279,10 @@ launch:
   br i1 %started, label %wait, label %fail_both
 wait:
   %proc = load ptr, ptr %pi, align 8
-  %ms = mul i32 %seconds, 1000
+  %ms1 = mul i32 %seconds, 1000
+  ; INFINITE (0xFFFFFFFF) without a limit.
+  %unlimited = icmp sle i32 %seconds, 0
+  %ms = select i1 %unlimited, i32 -1, i32 %ms1
   %w = call i32 @WaitForSingleObject(ptr %proc, i32 %ms)
   %timed = icmp eq i32 %w, 258
   br i1 %timed, label %kill, label %exit
@@ -313,3 +317,61 @@ fail:
 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
+; A directory or an empty file; see `loco_fs_private`. Windows keeps a
+; user's profile private already, as the Rust tool assumes. 1 on success.
+; Untested: written without a Windows machine.
+define i32 @tr_fs_private(ptr %path, i32 %dir) {
+entry:
+  %isdir = icmp ne i32 %dir, 0
+  br i1 %isdir, label %mk, label %file
+mk:
+  %m = call i32 @_mkdir(ptr %path)
+  %mok = icmp eq i32 %m, 0
+  %mv = zext i1 %mok to i32
+  ret i32 %mv
+file:
+  ; _O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY, _S_IREAD|_S_IWRITE.
+  %fd = call i32 @_open(ptr %path, i32 33537, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %c = call i32 @_close(i32 %fd)
+  ret i32 1
+no:
+  ret i32 0
+}
+
+declare i32 @_isatty(i32)
+
+; Untested: written without a Windows machine.
+define i32 @tr_fs_stdin_tty() {
+  %r = call i32 @_isatty(i32 0)
+  %t = icmp ne i32 %r, 0
+  %v = zext i1 %t to i32
+  ret i32 %v
+}
+
+; ---------------------------------------------------------------- clock
+
+declare i32 @QueryPerformanceCounter(ptr)
+declare i32 @QueryPerformanceFrequency(ptr)
+
+; Nanoseconds on the performance counter (monotonic). Untested: written
+; without a Windows machine.
+define i64 @tr_fs_clock() {
+  %c = alloca i64, align 8
+  %f = alloca i64, align 8
+  %r1 = call i32 @QueryPerformanceCounter(ptr %c)
+  %r2 = call i32 @QueryPerformanceFrequency(ptr %f)
+  %count = load i64, ptr %c, align 8
+  %freq = load i64, ptr %f, align 8
+  ; count / freq seconds, split to avoid overflowing count * 10^9.
+  %whole = udiv i64 %count, %freq
+  %part = urem i64 %count, %freq
+  %a = mul i64 %whole, 1000000000
+  %b = mul i64 %part, 1000000000
+  %c2 = udiv i64 %b, %freq
+  %t = add i64 %a, %c2
+  ret i64 %t
+}

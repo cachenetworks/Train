@@ -34,6 +34,10 @@ unsafe extern "C" fn loco_fs_out_end() -> i32;
 unsafe extern "C" fn loco_fs_exit(status: i32);
 unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
 unsafe extern "C" fn loco_fs_flush();
+unsafe extern "C" fn loco_fs_clock() -> i64;
+unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
+unsafe extern "C" fn loco_fs_out_byte(byte: i32);
+unsafe extern "C" fn loco_fs_stdin_tty() -> i32;
 unsafe extern "C" fn loco_sha_init();
 unsafe extern "C" fn loco_sha_byte(byte: i32);
 unsafe extern "C" fn loco_sha_finish();
@@ -306,6 +310,22 @@ pub fn mkdir(path: Vec<i64>) -> bool {
     r == 1
 }
 
+// Create a directory only this user can use (mode 0700 on Unix).
+pub fn mkdir_private(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("creates a private directory") { loco_fs_private(1) };
+    r == 1
+}
+
+// Write `bytes` to a file only this user can read (mode 0600 on Unix): the
+// file is created (or emptied) and restricted before anything is written.
+pub fn write_private(path: Vec<i64>, bytes: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("creates a private file") { loco_fs_private(0) };
+    if r != 1 { return false; }
+    write(path, bytes)
+}
+
 pub fn rmdir(path: Vec<i64>) -> bool {
     set_path(0, path);
     let r = unsafe("removes a directory") { loco_fs_rmdir() };
@@ -425,6 +445,28 @@ pub fn run(command: Vec<i64>) -> i32 {
     unsafe("runs the command") { loco_run() }
 }
 
+// Write `bytes` to standard output as they are.
+pub fn out_bytes(bytes: Vec<i64>) {
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as i32;
+        unsafe("writes one byte to standard output") { loco_fs_out_byte(c); };
+        i += 1;
+    }
+}
+
+// Whether standard input is a terminal.
+pub fn stdin_is_tty() -> bool {
+    let r = unsafe("asks whether standard input is a terminal") { loco_fs_stdin_tty() };
+    r == 1
+}
+
+// Nanoseconds on a monotonic clock.
+pub fn clock() -> u64 {
+    let t = unsafe("reads the monotonic clock") { loco_fs_clock() };
+    t as u64
+}
+
 // The native path separator.
 pub fn sep() -> i64 {
     let w = unsafe("asks which platform this is") { loco_is_windows() };
@@ -525,8 +567,8 @@ fn join_verbatim(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
 }
 
 // Run the program at `exe` with output discarded and standard error written
-// to `errfile`; its exit status, -2 if it was killed after `seconds`, -1 if it
-// could not start. Windows only (Unix goes through the shell, see the caller).
+// to `errfile`; its exit status, -3 if a signal ended it (Unix), -2 if it was
+// killed after `seconds` (no limit for 0), -1 if it could not start.
 pub fn spawn(exe: Vec<i64>, errfile: Vec<i64>, seconds: i32) -> i32 {
     set_path(0, exe);
     set_path(1, errfile);

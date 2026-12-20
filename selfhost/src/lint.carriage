@@ -9,12 +9,14 @@ carriage lint;
 //   L0003 non-snake_case name    L0004 non-UpperCamelCase type or variant
 //   L0005 comparison with a boolean literal
 //
-// The Train parser keeps `?`, `track`, tasks and closure statements as nodes
-// of their own where trainc's parser lowers them to ordinary expressions
-// (D-074). Of those, only `?` has a lowering that cannot change a lint; for
-// the others, and for any name or text this port cannot reproduce byte for
-// byte, `Linted.why` says why and the caller reports the file as unsupported
-// instead of printing lints that might differ.
+// The Train parser keeps `?`, `track` and tasks as nodes of their own where
+// trainc's parser lowers them to ordinary expressions (D-074). Of those,
+// only `?` has a lowering that cannot change a lint; for the others, and for
+// any name or text this port cannot reproduce byte for byte, `Linted.why`
+// says why and the caller reports the file as unsupported instead of
+// printing lints that might differ. A closure statement `let f = |x| ...;`
+// is lowered by the Train parser exactly as trainc lowers it (hidden
+// `@closureN.name` bindings and a block per call), so it lints the same.
 //
 // Name spans are not stored in the arena, so they are recovered from the
 // token stream: the identifier after `let [mut]`, `fn`, `struct`, `enum`,
@@ -754,16 +756,6 @@ impl Linter {
 
     fn let_stmt(&mut self, li: u64) {
         let l = self.a.lets[li];
-        // trainc lowers `let f = |x| ...;` to inlined code; not ported.
-        if !l.mutable && !l.has_ty {
-            let init = self.a.exprs[l.init as u64];
-            match init.kind {
-                ast.EKind.Closure(ps, body) => {
-                    self.unsupported(String.from("a closure bound with `let` (trainc inlines it)"));
-                }
-                _ => {}
-            }
-        }
         self.expr(l.init);
         let exclusive = match l.binding {
             ast.Binding.Exclusive => true,
@@ -776,7 +768,10 @@ impl Linter {
                 if at >= 0 { self.vars[at as u64].mutated = true; }
             }
         }
-        let f = self.locate(l.span.start, 4, l.name);
+        // A hidden binding of a lowered closure statement has no name in the
+        // source: it is tracked but never linted, as in trainc.
+        let mut f = Found { ok: false, start: l.span.start, end: l.span.start };
+        if !ast.has_prefix(l.name, String.from("@closure")) { f = self.locate(l.span.start, 4, l.name); }
         self.vars.push(Var {
             name: l.name,
             name_start: f.start,

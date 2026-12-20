@@ -3909,7 +3909,8 @@ impl Checker {
             }
         }
         if let Some(i) = map.iter().position(|m| m.is_none()) {
-            let name = &g.decl.generics[i].0;
+            // `names` covers an impl's own parameters too (`impl<T> P<T> { fn mk() }`).
+            let name = &g.names[i];
             self.err(
                 Diagnostic::error("T0070", format!("cannot infer type parameter `{name}` of `{callee}`"), span)
                     .label("type unknown")

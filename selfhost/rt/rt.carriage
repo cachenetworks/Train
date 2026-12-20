@@ -687,6 +687,31 @@ pub fn box_free(w: i64) -> i64 {
     0
 }
 
+// A function value is a box `[code, count, drop function, captures...]`
+// built by compiled code. Copying one shares the box and counts the holder;
+// the last drop calls the drop function (0 when there is nothing to free),
+// which frees the captured copies, and then frees the box. A moved-from
+// holder is -1, which is ignored like a moved-from String.
+pub fn fn_copy(h: i64) -> i64 {
+    if h == 0 || h == -1 { return h; }
+    poke(h + 8, peek(h + 8) + 1);
+    h
+}
+
+pub fn fn_free(h: i64) -> i64 {
+    if h == 0 || h == -1 { return 0; }
+    let n = peek(h + 8) - 1;
+    if n > 0 {
+        poke(h + 8, n);
+        return 0;
+    }
+    let d = peek(h + 16);
+    if d != 0 {
+        unsafe("calls the drop function the closure was built with") { tr_call2v(d, h, 0); };
+    }
+    box_free(h)
+}
+
 // Install the element copy and drop hooks (function addresses).
 pub fn set_hooks(copy_hook: i64, drop_hook: i64) {
     set_st(11, copy_hook);

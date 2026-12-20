@@ -28,6 +28,21 @@ pub fn bare_name(g: String) -> String {
 }
 
 impl Ast {
+    // The span of type parameter `name` at or after `from`, skipping `skip`
+    // earlier ones of that name.
+    pub fn gen_span(&self, name: String, from: token.Span, skip: u64) -> token.Span {
+        let mut left = skip;
+        let mut i: u64 = 0;
+        while i < self.gen_names.len() {
+            if self.gen_spans[i].start >= from.start && self.gen_names[i] == name {
+                if left == 0 { return self.gen_spans[i]; }
+                left -= 1;
+            }
+            i += 1;
+        }
+        from
+    }
+
     // The span of the bound `name` written at or after `from`.
     pub fn bound_span(&self, name: String, from: token.Span) -> token.Span {
         let mut i: u64 = 0;
@@ -422,6 +437,9 @@ pub struct Ast {
     pub let_names: Vec<token.Span>,
     // Every trait bound of a type parameter, in source order.
     pub bound_names: Vec<String>,
+    // Every type parameter, in source order.
+    pub gen_names: Vec<String>,
+    pub gen_spans: Vec<token.Span>,
     pub bound_spans: Vec<token.Span>,
     // Per pattern: the last segment of a variant path and the one before it.
     pub pat_names: Vec<token.Span>,
@@ -458,6 +476,8 @@ pub fn new_ast() -> Ast {
         trait_names: Vec.new(),
         let_names: Vec.new(),
         bound_names: Vec.new(),
+        gen_names: Vec.new(),
+        gen_spans: Vec.new(),
         bound_spans: Vec.new(),
         pat_names: Vec.new(),
         pat_types: Vec.new(),

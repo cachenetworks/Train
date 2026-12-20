@@ -1,0 +1,18 @@
+// error: T0070 T0070 T0070
+struct Pair<T> { a: T, b: T }
+struct C { n: i64 }
+
+impl<T> Pair<T> {
+    // Nothing in a call fixes `T`.
+    fn mk() -> i64 { 4 }
+    fn get(&self) -> i64 { Pair.mk() }
+}
+
+impl C {
+    fn dflt<U>() -> i64 { 1 }
+}
+
+depart {
+    say(Pair.mk());
+    say(C.dflt());
+}

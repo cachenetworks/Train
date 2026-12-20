@@ -1,0 +1,623 @@
+carriage registry;
+
+// The remote Depot client, a port of crates/train-cli/src/registry.rs:
+// publishing to and installing from a registry (docs/FREIGHT.md, "Remote
+// registry"). Train has no sockets or TLS, so every request is made by the
+// system `curl`, run as a child process:
+//
+//   - all of curl's settings, the URL and the `Authorization` header are
+//     written to a config file in a private (0700) work directory, as a
+//     private (0600) file, and curl reads it with `-K`; nothing from the
+//     package, the registry or the token is put on a command line, where
+//     the shell would interpret it or another process could read it;
+//   - curl does not follow redirects (so a token is never sent to a host the
+//     user did not name), only http and https are allowed, and the time and
+//     size limits are the Rust client's;
+//   - the response body is read back from a file and its size checked again
+//     here, whatever curl's version enforces.
+//
+// Plain `http://` is accepted only for localhost, as in the Rust tool.
+board sys;
+board lsp_text;
+board lsp_json;
+board tar;
+
+pub fn default_registry() -> Vec<i64> { sys.b(String.from("https://trainlang.xyz")) }
+
+fn api() -> Vec<i64> { sys.b(String.from("/depot/api/v1")) }
+
+fn index_limit() -> u64 { 1048576 }
+
+fn error_limit() -> u64 { 65536 }
+
+pub struct Text {
+    pub ok: bool,
+    pub err: String,
+    pub text: Vec<i64>,
+}
+
+fn text_ok(t: Vec<i64>) -> Text { Text { ok: true, err: String.new(), text: t } }
+
+fn text_fail(msg: String) -> Text { Text { ok: false, err: msg, text: Vec.new() } }
+
+fn space(c: i64) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+fn trim(s: Vec<i64>) -> Vec<i64> {
+    let mut a: u64 = 0;
+    let mut b = s.len();
+    while a < b && space(s[a]) { a += 1; }
+    while b > a && space(s[b - 1]) { b -= 1; }
+    sys.sub(s, a, b)
+}
+
+fn lit(s: String) -> Vec<i64> { sys.b(s) }
+
+// The registry base URL: `explicit` (from `--registry`, when `has`), else
+// `$TRAIN_REGISTRY` (when not blank), else the default. No trailing slash.
+pub fn registry_url(explicit: Vec<i64>, has: bool) -> Text {
+    let mut url = default_registry();
+    if has { url = explicit; } else {
+        let e = sys.env(lit(String.from("TRAIN_REGISTRY")));
+        if e.ok && trim(e.text).len() > 0 { url = e.text; }
+    }
+    url = trim(url);
+    while url.len() > 0 && url[url.len() - 1] == 47 { url = sys.sub(url, 0, url.len() - 1); }
+    let https = sys.starts_with(url, lit(String.from("https://"))) && url.len() > 8;
+    let mut loopback = false;
+    let hosts = Vec.from([lit(String.from("http://127.0.0.1")), lit(String.from("http://localhost"))]);
+    let mut i: u64 = 0;
+    while i < hosts.len() {
+        let h = hosts[i];
+        i += 1;
+        if sys.starts_with(url, h) {
+            if url.len() == h.len() || url[h.len()] == 58 || url[h.len()] == 47 { loopback = true; }
+        }
+    }
+    let mut white = false;
+    let mut k: u64 = 0;
+    while k < url.len() {
+        if space(url[k]) { white = true; }
+        k += 1;
+    }
+    if white || !(https || loopback) {
+        let shown = sys.t(url);
+        return text_fail("registry `{shown}` must be an https:// URL (plain http is allowed only for localhost)");
+    }
+    text_ok(url)
+}
+
+fn alnum(c: i64) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+// Package names the registry accepts: 1 to 64 ASCII letters, digits, `-`
+// or `_`, starting with a letter or digit.
+pub fn valid_name(name: Vec<i64>) -> bool {
+    if name.len() == 0 || name.len() > 64 || !alnum(name[0]) { return false; }
+    let mut i: u64 = 1;
+    while i < name.len() {
+        let c = name[i];
+        if !alnum(c) && c != 45 && c != 95 { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Exactly `major.minor.patch`, numeric, without leading zeros.
+pub fn valid_version(v: Vec<i64>) -> bool {
+    let mut parts: u64 = 0;
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i <= v.len() {
+        if i == v.len() || v[i] == 46 {
+            let p = sys.sub(v, from, i);
+            if p.len() == 0 || p.len() > 9 { return false; }
+            let mut k: u64 = 0;
+            while k < p.len() {
+                if p[k] < 48 || p[k] > 57 { return false; }
+                k += 1;
+            }
+            if p.len() > 1 && p[0] == 48 { return false; }
+            parts += 1;
+            from = i + 1;
+        }
+        i += 1;
+    }
+    parts == 3
+}
+
+fn valid_token(t: Vec<i64>) -> bool {
+    if t.len() < 20 || t.len() > 256 || !sys.starts_with(t, lit(String.from("trn_"))) { return false; }
+    let mut i: u64 = 4;
+    while i < t.len() {
+        let c = t[i];
+        if !alnum(c) && c != 45 && c != 95 { return false; }
+        i += 1;
+    }
+    true
+}
+
+// ---- HTTP through curl ----
+
+pub struct Reply {
+    pub ok: bool,
+    pub err: String,
+    pub status: u64,
+    pub body: Vec<i64>,
+}
+
+fn reply_fail(msg: String) -> Reply { Reply { ok: false, err: msg, status: 0, body: Vec.new() } }
+
+fn windows() -> bool { sys.sep() == 92 }
+
+// A private work directory for one request.
+fn work_dir() -> Text {
+    let mut base = lit(String.from("/tmp"));
+    let mut var = lit(String.from("TMPDIR"));
+    if windows() { var = lit(String.from("TEMP")); }
+    let e = sys.env(var);
+    if e.ok && e.text.len() > 0 { base = e.text; }
+    // The paths are put on curl's command line between double quotes, so
+    // they may hold nothing the shell (or cmd.exe) would interpret there.
+    let mut i: u64 = 0;
+    while i < base.len() {
+        let c = base[i];
+        if c < 32 || c == 34 || c == 36 || c == 96 || c == 37 || c == 33 || (c == 92 && !windows()) {
+            let shown = sys.t(base);
+            return text_fail("the temporary directory `{shown}` holds characters that cannot be passed to curl safely; set TMPDIR (TEMP on Windows) to another directory");
+        }
+        i += 1;
+    }
+    let mut tries: u64 = 0;
+    while tries < 10 {
+        tries += 1;
+        let n = sys.clock();
+        let dir = sys.join_native(base, sys.cat(lit(String.from("train-registry-")), sys.number(n)));
+        if sys.mkdir_private(dir) { return text_ok(dir); }
+    }
+    let shown = sys.t(base);
+    text_fail("cannot create a private work directory in `{shown}`")
+}
+
+fn remove_tree(dir: Vec<i64>) {
+    let names = sys.list(dir);
+    if names.ok {
+        let mut i: u64 = 0;
+        while i < names.names.len() {
+            let path = sys.join_native(dir, names.names[i]);
+            if sys.is_dir(path) { remove_tree(path); } else { sys.remove(path); }
+            i += 1;
+        }
+    }
+    sys.rmdir(dir);
+}
+
+// A curl config line `key = "value"`, with `\` and `"` escaped.
+fn setting(key: String, value: Vec<i64>) -> Vec<i64> {
+    let mut out = sys.cat(lit(key), lit(String.from(" = \"")));
+    let mut i: u64 = 0;
+    while i < value.len() {
+        let c = value[i];
+        if c == 92 || c == 34 { out.push(92); }
+        out.push(c);
+        i += 1;
+    }
+    sys.cat(out, lit(String.from("\"\n")))
+}
+
+fn printable(s: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if s[i] < 32 || s[i] == 127 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn quoted(command: Vec<i64>, path: Vec<i64>) -> Vec<i64> {
+    let mut out = command;
+    out.push(32);
+    out.push(34);
+    out = sys.cat(out, path);
+    out.push(34);
+    out
+}
+
+// curl's own message from its standard error, without `curl: (N) `.
+fn curl_message(errfile: Vec<i64>) -> Vec<i64> {
+    let read = sys.read(errfile);
+    if !read.found { return lit(String.from("curl failed")); }
+    let mut text = trim(read.bytes);
+    // The last line holds the error.
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < text.len() {
+        if text[i] == 10 { cut = i + 1; }
+        i += 1;
+    }
+    text = trim(sys.sub(text, cut, text.len()));
+    if sys.starts_with(text, lit(String.from("curl: "))) { text = sys.sub(text, 6, text.len()); }
+    if text.len() > 0 && text[0] == 40 {
+        let close = sys.index_of(text, 41);
+        if close > 0 { text = trim(sys.sub(text, (close as u64) + 1, text.len())); }
+    }
+    if text.len() == 0 { return lit(String.from("curl failed")); }
+    text
+}
+
+fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
+    let shown = sys.t(url);
+    if !printable(url) || !printable(token) {
+        return reply_fail(String.from("a registry URL or token holds control characters"));
+    }
+    let cfg = sys.join_native(work, lit(String.from("request.cfg")));
+    let body = sys.join_native(work, lit(String.from("body")));
+    let status = sys.join_native(work, lit(String.from("status")));
+    let errors = sys.join_native(work, lit(String.from("errors")));
+    let mut c = lit(String.from("silent\nshow-error\n"));
+    c = sys.cat(c, setting(String.from("url"), url));
+    c = sys.cat(c, setting(String.from("proto"), lit(String.from("=http,https"))));
+    c = sys.cat(c, setting(String.from("connect-timeout"), lit(String.from("15"))));
+    c = sys.cat(c, setting(String.from("max-time"), lit(String.from("120"))));
+    c = sys.cat(c, setting(String.from("max-filesize"), sys.number(limit)));
+    c = sys.cat(c, setting(String.from("output"), body));
+    c = sys.cat(c, setting(String.from("write-out"), lit(String.from("%{{http_code}}"))));
+    if token.len() > 0 {
+        c = sys.cat(c, setting(String.from("header"), sys.cat(lit(String.from("Authorization: Bearer ")), token)));
+    }
+    if put {
+        let archive = sys.join_native(work, lit(String.from("upload.tar")));
+        if !sys.write_private(archive, upload) { return reply_fail(String.from("cannot write the archive to upload")); }
+        c = sys.cat(c, setting(String.from("request"), lit(String.from("PUT"))));
+        c = sys.cat(c, setting(String.from("header"), lit(String.from("Content-Type: application/x-tar"))));
+        c = sys.cat(c, setting(String.from("header"), lit(String.from("Expect:"))));
+        c = sys.cat(c, setting(String.from("data-binary"), sys.cat(lit(String.from("@")), archive)));
+    }
+    if !sys.write_private(cfg, c) { return reply_fail(String.from("cannot write the request for curl")); }
+    // `-q` (first) keeps curl from reading a user's .curlrc.
+    let mut command: Vec<i64> = Vec.new();
+    if windows() { command.push(34); }
+    command = sys.cat(command, lit(String.from("curl -q -K")));
+    command = quoted(command, cfg);
+    command = sys.cat(command, lit(String.from(" >")));
+    command = quoted(command, status);
+    command = sys.cat(command, lit(String.from(" 2>")));
+    command = quoted(command, errors);
+    if windows() { command.push(34); }
+    sys.flush();
+    let code = sys.run(command);
+    if code == 127 || code == 9009 || code < 0 {
+        return reply_fail(String.from("the registry client runs `curl`, which was not found; install curl, or use the Rust `train`"));
+    }
+    if code != 0 {
+        let why = sys.t(curl_message(errors));
+        if code == 18 || code == 23 || code == 56 || code == 61 || code == 63 {
+            return reply_fail("reading the registry response from {shown} failed: {why}");
+        }
+        return reply_fail("cannot reach the registry at {shown}: {why}");
+    }
+    let got = sys.read(status);
+    let mut n: u64 = 0;
+    let mut digits: u64 = 0;
+    if got.found {
+        let s = trim(got.bytes);
+        let mut i: u64 = 0;
+        while i < s.len() && s[i] >= 48 && s[i] <= 57 && digits < 4 {
+            n = n * 10 + ((s[i] - 48) as u64);
+            digits += 1;
+            i += 1;
+        }
+    }
+    if digits != 3 || n < 100 { return reply_fail("cannot reach the registry at {shown}: no HTTP response"); }
+    let read = sys.read(body);
+    let mut bytes: Vec<i64> = Vec.new();
+    if read.found { bytes = read.bytes; }
+    if bytes.len() as u64 > limit {
+        return reply_fail("reading the registry response from {shown} failed: the body is larger than {limit} bytes");
+    }
+    Reply { ok: true, err: String.new(), status: n, body: bytes }
+}
+
+// One request: GET, or PUT of `upload` when `put`; `token` (when not
+// empty) is sent as a bearer token. The body is limited to `limit` bytes.
+pub fn request(put: bool, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
+    let w = work_dir();
+    if !w.ok { return reply_fail(w.err); }
+    let r = exchange(w.text, put, url, upload, token, limit);
+    remove_tree(w.text);
+    r
+}
+
+// The `error` text of a registry JSON reply, or the bare status.
+pub fn server_message(r: Reply) -> String {
+    let d = lsp_json.parse(r.body);
+    if d.ok {
+        let e = d.get(0, String.from("error"));
+        if d.is_string(e) { return sys.t(d.string(e)); }
+    }
+    let s = r.status;
+    "registry answered HTTP {s}"
+}
+
+// ---- the index and downloads ----
+
+pub struct Remote {
+    pub version: Vec<i64>,
+    pub sha256: Vec<i64>,
+}
+
+pub struct Index {
+    pub ok: bool,
+    pub err: String,
+    pub list: Vec<Remote>,
+}
+
+fn hex(c: i64) -> bool { (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70) }
+
+fn lower(s: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c >= 65 && c <= 90 { out.push(c + 32); } else { out.push(c); }
+        i += 1;
+    }
+    out
+}
+
+fn url_for(base: Vec<i64>, tail: Vec<i64>) -> Vec<i64> {
+    sys.cat(sys.cat(base, api()), tail)
+}
+
+// Versions of `name` listed by the registry; an unknown package gives an
+// empty list.
+pub fn index(base: Vec<i64>, name: Vec<i64>) -> Index {
+    let url = url_for(base, sys.cat(sys.cat(lit(String.from("/")), name), lit(String.from("/index"))));
+    let r = request(false, url, Vec.new(), Vec.new(), index_limit());
+    if !r.ok { return Index { ok: false, err: r.err, list: Vec.new() }; }
+    if r.status == 404 { return Index { ok: true, err: String.new(), list: Vec.new() }; }
+    if r.status != 200 { return Index { ok: false, err: server_message(r), list: Vec.new() }; }
+    let d = lsp_json.parse(r.body);
+    if !d.ok {
+        let shown = sys.t(name);
+        return Index { ok: false, err: "registry index for `{shown}` is not valid JSON", list: Vec.new() };
+    }
+    let versions = d.get(0, String.from("versions"));
+    if !d.is_array(versions) {
+        return Index { ok: false, err: String.from("registry index has no `versions` list"), list: Vec.new() };
+    }
+    let mut list: Vec<Remote> = Vec.new();
+    let mut i: u64 = 0;
+    loop {
+        let entry = d.at(versions, i);
+        if entry < 0 { break; }
+        i += 1;
+        let v = d.string(d.get(entry, String.from("version")));
+        let sha = d.string(d.get(entry, String.from("sha256")));
+        let mut sha_ok = sha.len() == 64;
+        let mut k: u64 = 0;
+        while k < sha.len() {
+            if !hex(sha[k]) { sha_ok = false; }
+            k += 1;
+        }
+        if valid_version(v) && sha_ok { list.push(Remote { version: v, sha256: lower(sha) }); }
+    }
+    Index { ok: true, err: String.new(), list: list }
+}
+
+pub fn sha256_hex(data: Vec<i64>) -> Vec<i64> {
+    sys.sha_start();
+    sys.sha_add(data);
+    sys.sha_hex()
+}
+
+// Download the archive of `name` `version`, check it against `sha256` from
+// the registry index, and unpack it in memory with the archive safety rules
+// (tar.carriage). Nothing is written here.
+pub fn download(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, sha256: Vec<i64>) -> tar.Files {
+    let n = sys.t(name);
+    let v = sys.t(version);
+    let url = url_for(base, sys.cat(sys.cat(sys.cat(lit(String.from("/")), name), lit(String.from("/"))), sys.cat(version, lit(String.from(".tar")))));
+    let r = request(false, url, Vec.new(), Vec.new(), tar.max_archive_bytes());
+    if !r.ok { return tar.Files { ok: false, err: r.err, files: Vec.new() }; }
+    if r.status != 200 {
+        let m = server_message(r);
+        return tar.Files { ok: false, err: "downloading `{n}` {v}: {m}", files: Vec.new() };
+    }
+    let actual = sha256_hex(r.body);
+    if !sys.eq(actual, sha256) {
+        let want = sys.t(sha256);
+        let got = sys.t(actual);
+        return tar.Files { ok: false, err: "checksum mismatch for `{n}` {v}: the archive does not match the sha256 in the registry index (index {want}, archive {got}); refusing to install", files: Vec.new() };
+    }
+    let files = tar.read(r.body);
+    if !files.ok {
+        let e = files.err;
+        return tar.Files { ok: false, err: "`{n}` {v}: {e}", files: Vec.new() };
+    }
+    files
+}
+
+// Upload `archive` as `name` `version` with the token stored for `base`.
+// The sha256 the registry reports.
+pub fn upload(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, archive: Vec<i64>) -> Text {
+    let token = token_for(base);
+    if !token.ok { return token; }
+    let url = url_for(base, sys.cat(sys.cat(sys.cat(lit(String.from("/")), name), lit(String.from("/"))), version));
+    let r = request(true, url, archive, token.text, error_limit());
+    if !r.ok { return text_fail(r.err); }
+    if r.status == 201 {
+        let d = lsp_json.parse(r.body);
+        if !d.ok { return text_fail(String.from("registry reply is not JSON")); }
+        return text_ok(d.string(d.get(0, String.from("sha256"))));
+    }
+    let m = server_message(r);
+    if r.status == 401 { return text_fail("{m}; create a new token and run `train login <token>`"); }
+    text_fail(m)
+}
+
+// ---- credentials ----
+
+// `$TRAIN_HOME` (the `.train` directory), else `~/.train`.
+fn train_home() -> Text {
+    let h = sys.env(lit(String.from("TRAIN_HOME")));
+    if h.ok { return text_ok(h.text); }
+    let mut var = lit(String.from("HOME"));
+    if windows() { var = lit(String.from("USERPROFILE")); }
+    let u = sys.env(var);
+    if !u.ok { return text_fail(String.from("cannot find the home directory; set TRAIN_HOME")); }
+    text_ok(sys.join_native(u.text, lit(String.from(".train"))))
+}
+
+// Where `train login` keeps tokens: `~/.train/credentials`.
+pub fn credentials_path() -> Text {
+    let h = train_home();
+    if !h.ok { return h; }
+    text_ok(sys.join_native(h.text, lit(String.from("credentials"))))
+}
+
+struct Creds {
+    ok: bool,
+    err: String,
+    urls: Vec<Vec<i64>>,
+    tokens: Vec<Vec<i64>>,
+}
+
+fn creds_fail(msg: String) -> Creds { Creds { ok: false, err: msg, urls: Vec.new(), tokens: Vec.new() } }
+
+// Insert or replace, keeping the URLs sorted.
+fn creds_put(c: Creds, url: Vec<i64>, token: Vec<i64>) -> Creds {
+    let mut out = c;
+    let mut i: u64 = 0;
+    while i < out.urls.len() {
+        if sys.eq(out.urls[i], url) {
+            out.tokens[i] = token;
+            return out;
+        }
+        i += 1;
+    }
+    out.urls.push(url);
+    out.tokens.push(token);
+    let mut j = out.urls.len() - 1;
+    while j > 0 && sys.less(out.urls[j], out.urls[j - 1]) {
+        let u = out.urls[j - 1];
+        out.urls[j - 1] = out.urls[j];
+        out.urls[j] = u;
+        let t = out.tokens[j - 1];
+        out.tokens[j - 1] = out.tokens[j];
+        out.tokens[j] = t;
+        j -= 1;
+    }
+    out
+}
+
+fn trim_quotes(s: Vec<i64>) -> Vec<i64> {
+    let mut a: u64 = 0;
+    let mut b = s.len();
+    while a < b && s[a] == 34 { a += 1; }
+    while b > a && s[b - 1] == 34 { b -= 1; }
+    sys.sub(s, a, b)
+}
+
+// Tokens keyed by registry URL: `[url]` sections, each with `token = "..."`.
+fn read_credentials(path: Vec<i64>) -> Creds {
+    let mut c = Creds { ok: true, err: String.new(), urls: Vec.new(), tokens: Vec.new() };
+    let read = sys.read(path);
+    if !read.found { return c; }
+    if !tar.valid_utf8(read.bytes) {
+        let shown = sys.t(path);
+        return creds_fail("cannot read {shown}: stream did not contain valid UTF-8");
+    }
+    let text = read.bytes;
+    let mut section: Vec<i64> = Vec.new();
+    let mut has_section = false;
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i <= text.len() {
+        if i == text.len() || text[i] == 10 {
+            let last = i == text.len();
+            let line = trim(sys.sub(text, from, i));
+            from = i + 1;
+            i += 1;
+            if last && line.len() == 0 { break; }
+            if line.len() == 0 || line[0] == 35 { continue; }
+            if line[0] == 91 && line[line.len() - 1] == 93 && line.len() >= 2 {
+                section = trim(sys.sub(line, 1, line.len() - 1));
+                has_section = true;
+                continue;
+            }
+            if sys.starts_with(line, lit(String.from("token"))) {
+                let mut rest = sys.sub(line, 5, line.len());
+                let mut k: u64 = 0;
+                while k < rest.len() && space(rest[k]) { k += 1; }
+                rest = sys.sub(rest, k, rest.len());
+                if rest.len() > 0 && rest[0] == 61 && has_section {
+                    c = creds_put(c, section, trim_quotes(trim(sys.sub(rest, 1, rest.len()))));
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    c
+}
+
+fn write_credentials(path: Vec<i64>, c: Creds) -> String {
+    let mut text = lit(String.from("# Written by `train login`. Keep this file private.\n"));
+    let mut i: u64 = 0;
+    while i < c.urls.len() {
+        text = sys.cat(text, lit(String.from("\n[")));
+        text = sys.cat(text, c.urls[i]);
+        text = sys.cat(text, lit(String.from("]\ntoken = \"")));
+        text = sys.cat(text, c.tokens[i]);
+        text = sys.cat(text, lit(String.from("\"\n")));
+        i += 1;
+    }
+    // The parent directory.
+    let mut cut: u64 = 0;
+    let mut k: u64 = 0;
+    while k < path.len() {
+        if path[k] == 47 || path[k] == 92 { cut = k; }
+        k += 1;
+    }
+    if cut > 0 {
+        let dir = sys.sub(path, 0, cut);
+        if !sys.mkdir_all(dir) {
+            let shown = sys.t(dir);
+            return "cannot create {shown}";
+        }
+    }
+    if !sys.write_private(path, text) {
+        let shown = sys.t(path);
+        return "cannot write {shown}";
+    }
+    String.new()
+}
+
+// Store `token` for the registry at `base`; the credentials file.
+pub fn login(base: Vec<i64>, token: Vec<i64>) -> Text {
+    if !valid_token(token) {
+        return text_fail(String.from("a Depot token starts with `trn_` and contains only letters, digits, `-` and `_`"));
+    }
+    let path = credentials_path();
+    if !path.ok { return path; }
+    let c = read_credentials(path.text);
+    if !c.ok { return text_fail(c.err); }
+    let failed = write_credentials(path.text, creds_put(c, base, token));
+    if failed.len() > 0 { return text_fail(failed); }
+    path
+}
+
+fn token_for(base: Vec<i64>) -> Text {
+    let path = credentials_path();
+    if !path.ok { return path; }
+    let c = read_credentials(path.text);
+    if !c.ok { return text_fail(c.err); }
+    let mut i: u64 = 0;
+    while i < c.urls.len() {
+        if sys.eq(c.urls[i], base) { return text_ok(c.tokens[i]); }
+        i += 1;
+    }
+    let shown = sys.t(base);
+    text_fail("no token for {shown}; run `train login <token> --registry {shown}` first")
+}

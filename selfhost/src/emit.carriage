@@ -704,7 +704,11 @@ impl Emitter {
         while i < margs.len() {
             if i < f.params.len() {
                 let pt = self.tree.params[f.params[i] as u64].ty;
-                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                if self.tree.types[pt as u64].name == String.from("fn") {
+                    // A function type over an impl's type parameters is not resolved here.
+                    if m.gnames.len() > 0 { self.reject(span); }
+                    self.want = self.fn_desc(pt);
+                }
             }
             let ov = self.expr(margs[i]);
             let v = self.own(ov);
@@ -980,6 +984,9 @@ impl Emitter {
             if ty.args.len() > 0 {
                 let inner = self.tree.types[ty.args[0] as u64];
                 let e = self.type_value(ty.args[0], report);
+                // Function values inside collections, struct fields and enum
+                // payloads are the LLVM backend's: this backend is frozen.
+                if e.kind == 5 { self.reject(ty.span); }
                 out.ecode = self.value_ecode(e);
             }
             return out;
@@ -1047,6 +1054,7 @@ impl Emitter {
         while k < decl.fields.len() {
             let fd = self.tree.field_decls[decl.fields[k] as u64];
             let fv = self.type_value(fd.ty, true);
+            if fv.kind == 5 { self.reject(fd.span); }
             fnames.push(fd.name);
             fsidx.push(fv.sidx);
             feidx.push(fv.eidx);
@@ -1078,6 +1086,7 @@ impl Emitter {
             let mut j: u64 = 0;
             while j < vd.fields.len() {
                 let pv = self.type_value(vd.fields[j], true);
+                if pv.kind == 5 { self.reject(vd.span); }
                 if pv.sidx != ast.none_id() || pv.eidx != ast.none_id() { ok = false; pk.push(0); pe.push(self.value_ecode(pv)); }
                 else { pk.push(pv.kind); pe.push(pv.ecode); }
                 j += 1;
@@ -1563,6 +1572,7 @@ impl Emitter {
                     while j < items.len() {
                         let ov = self.expr(items[j]);
                         let v = self.own(ov);
+                        if v.kind == 5 { self.reject(span); }
                         if j == 0 { h.ecode = self.value_ecode(v); }
                         let w = self.store_word(v);
                         let ek = self.value_ecode(v);
@@ -1582,6 +1592,7 @@ impl Emitter {
         if mname == String.from("push") && margs.len() == 1 {
             let ov = self.expr(margs[0]);
             let a = self.own(ov);
+            if a.kind == 5 { self.reject(span); }
             let w = self.store_word(a);
             let ek = self.value_ecode(a);
             self.line("vec_pushk({rv.code},{w},{ek});");
@@ -1893,7 +1904,11 @@ impl Emitter {
         for id in args.slice(0, args.len()) {
             if callee != ast.none_id() && ai < self.tree.fns[callee as u64].params.len() {
                 let pt = self.tree.params[self.tree.fns[callee as u64].params[ai] as u64].ty;
-                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                if self.tree.types[pt as u64].name == String.from("fn") {
+                    // A function type over a generic callee's type parameters is not resolved here.
+                    if self.tree.fns[callee as u64].generics.len() > 0 { self.reject(self.tree.exprs[cid as u64].span); }
+                    self.want = self.fn_desc(pt);
+                }
             }
             ai += 1;
             let mut v = self.expr(id);
@@ -2109,6 +2124,7 @@ impl Emitter {
                     let cur = self.elem_value("vec_get({b.code},{iv.code})", b.ecode);
                     v = self.operation(op, cur, v);
                 } else { v = self.own(v); }
+                if v.kind == 5 { self.reject(t.span); }
                 let w = self.store_word(v);
                 let ek = self.value_ecode(v);
                 self.line("vec_set_own({b.code},{iv.code},{w},{ek});");
@@ -2476,6 +2492,8 @@ impl Emitter {
                 let mut j: u64 = 0;
                 while j < im.methods.len() {
                     let name = self.tree.fns[im.methods[j] as u64].name;
+                    // Methods with their own type parameters are LLVM-backend only.
+                    if self.tree.fns[im.methods[j] as u64].generics.len() > 0 { self.reject(self.tree.fns[im.methods[j] as u64].span); }
                     self.emeths.push(EMeth { key: key, name: name, node: im.methods[j], gnames: gnames, ity: im.ty });
                     j += 1;
                 }

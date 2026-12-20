@@ -29,3 +29,9 @@ pub fn read_source() -> Vec<i64> {
     while reader.batch() {}
     reader.source
 }
+
+// The next byte of standard input, or -1 at its end.
+pub fn next_byte() -> i64 {
+    let byte = unsafe("loco_input_next reads one byte from stdin") { loco_input_next() };
+    byte as i64
+}

@@ -1,0 +1,12 @@
+// error: T0071
+struct W<T> { v: T }
+
+impl<T> W<T> {
+    // Each call instantiates `deep` for a larger `W<W<..>>`.
+    fn deep(self, n: i64) -> i64 { if n > 0 { W { v: self }.deep(n - 1) } else { 0 } }
+}
+
+depart {
+    let w = W { v: 1 };
+    say(w.deep(3));
+}

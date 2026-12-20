@@ -366,6 +366,8 @@ struct InstFn {
     gen: u64,
     args: Vec<Ty>,
     key: String,
+    // The method this instantiates (`gen` is then unused), else `none_id()`.
+    meth: u32,
 }
 
 // The result of matching a parameter type against an argument type: whether
@@ -403,6 +405,17 @@ struct Method {
     ret: Ty,
     // `Trait.method` for a default method copied into an impl, else empty.
     origin: String,
+    // The method's own type parameters (`fn map<U>(..)`), which follow the
+    // impl's in every type-argument list, and their trait bounds: `bk[j]`
+    // indexes that combined list, `bt[j]` is the trait.
+    mnames: Vec<String>,
+    mparams: Vec<Ty>,
+    bk: Vec<u64>,
+    bt: Vec<u32>,
+    // Callable from other carriages: `pub`, or part of a trait impl.
+    public: bool,
+    // The generic check of the body failed, so it is not instantiated.
+    failed: bool,
 }
 
 struct Checker {
@@ -453,12 +466,6 @@ struct Checker {
     captured: Vec<Vec<u32>>,
     clos_bad: Vec<bool>,
     clos_ret: Vec<bool>,
-    // `let name = |..| body;` (no `mut`, no type) is the older local-expansion
-    // form: the name must be called directly and may not be shadowed while it
-    // is in scope. `legacy_at` is each name's local slot.
-    legacy: Vec<String>,
-    legacy_at: Vec<u32>,
-    legacy_now: bool,
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
@@ -639,20 +646,17 @@ impl Checker {
         if n.name == String.from("Vec") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             if code_depth(ty_code(elem)) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), n.span); }
             return Ty.Vec(ty_code(elem));
         }
         if n.name == String.from("Slice") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return Ty.Slice(ty_code(elem));
         }
         if n.is_array {
             let elem = self.resolve(n.elem);
             if elem == Ty.Error { return Ty.Error; }
-            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return self.array_ty(elem, n.arr_len, n.span);
         }
         if n.module.len() != 0 {
@@ -991,8 +995,6 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
-        self.legacy = Vec.new();
-        self.legacy_at = Vec.new();
         self.body(f.body, ret);
         self.locals = Vec.new();
     }
@@ -1022,19 +1024,12 @@ impl Checker {
         let mut result = Ty.Unit;
         if b.has_tail { result = self.expr(b.tail, hint); }
         while self.locals.len() > base { self.locals.pop(); }
-        while self.legacy.len() > 0 && self.legacy_at[self.legacy_at.len() - 1] >= base as u32 {
-            self.legacy.pop();
-            self.legacy_at.pop();
-        }
         if diverges { return Ty.Never; }
         result
     }
 
     fn let_stmt(&mut self, id: u32) -> Ty {
         let l = self.tree.lets[id as u64];
-        if self.legacy_active(l.name) {
-            self.diag(String.from("T0084"), String.from("cannot shadow an active closure"), self.tree.let_names[id as u64]);
-        }
         if l.binding != ast.Binding.Value {
             return self.transfer(l);
         }
@@ -1049,19 +1044,7 @@ impl Checker {
                 forced = true;
             }
         }
-        let mut legacy_form = false;
-        if !l.mutable && !l.has_ty {
-            match self.tree.exprs[l.init as u64].kind {
-                ast.EKind.Closure(_, cbody) => {
-                    legacy_form = true;
-                    self.legacy_now = true;
-                    self.legacy_body(cbody);
-                },
-                _ => {},
-            }
-        }
         let actual = self.expr(l.init, wanted);
-        self.legacy_now = false;
         if actual == Ty.Unit {
             self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", l.span);
         } else {
@@ -1070,10 +1053,6 @@ impl Checker {
         let mut ty = actual;
         if forced { ty = wanted; }
         if ty == Ty.Unit { ty = Ty.Error; }
-        if legacy_form && self.is_fn(ty) {
-            self.legacy.push(l.name);
-            self.legacy_at.push(self.locals.len() as u32);
-        }
         self.locals.push(Local { owner: ast.none_id(), moved: false, name: l.name, ty: ty, mutable: l.mutable });
         actual
     }
@@ -1124,10 +1103,6 @@ impl Checker {
         let index = self.local(source);
         if index == ast.none_id() {
             self.not_found(source, e.span);
-            return Ty.Error;
-        }
-        if self.legacy_active(source) {
-            self.diag(String.from("T0084"), String.from("local closures cannot be moved or borrowed as values"), e.span);
             return Ty.Error;
         }
         let mut owner = self.locals[index as u64];
@@ -1249,12 +1224,16 @@ impl Checker {
                             self.not_found(id, span);
                             return Ty.Error;
                         }
+                        // Only a plain function is a value: not an unsafe
+                        // function, a native import or a generic one.
+                        let fidx = self.function(id);
+                        if self.functions[fidx as u64].unsafe_fn || self.functions[fidx as u64].foreign || self.generic_of(fidx as u64) != ast.none_id() {
+                            self.not_found(id, span);
+                            return Ty.Error;
+                        }
                         return self.fn_value(id);
                     }
                     self.not_found(id, span);
-                    Ty.Error
-                } else if self.legacy_active(id) {
-                    self.diag(String.from("T0084"), String.from("a local closure must be called directly"), span);
                     Ty.Error
                 } else {
                     self.read(index, span)
@@ -1964,7 +1943,7 @@ impl Checker {
                 continue;
             }
             if f.generics.len() > 0 {
-                self.diag(String.from("T0013"), String.from("generic trait methods are not implemented yet"), f.span);
+                self.diag(String.from("T0013"), String.from("generic trait methods are not implemented yet"), self.tree.gen_span(ast.bare_name(f.generics[0]), f.span, 0));
                 continue;
             }
             let mut dup = false;
@@ -2042,7 +2021,7 @@ impl Checker {
         if f.has_ret { ret = self.resolve(f.ret); }
         self.leave_generics();
         self.drop_diags(keep);
-        Method { owner: owner, selfty: ty_code(selfty), gnames: gnames, gparams: gparams, name: tm.name, node: tm.node, receiver: tm.receiver, params: params, ret: ret, origin: String.new() }
+        Method { owner: owner, selfty: ty_code(selfty), gnames: gnames, gparams: gparams, name: tm.name, node: tm.node, receiver: tm.receiver, params: params, ret: ret, origin: String.new(), mnames: Vec.new(), mparams: Vec.new(), bk: Vec.new(), bt: Vec.new(), public: true, failed: false }
     }
 
     fn register_impl(&mut self, impl_id: u32, span: token.Span) {
@@ -2135,7 +2114,7 @@ impl Checker {
         }
         let mut j: u64 = 0;
         while j < im.methods.len() {
-            self.register_method(owner, ty, gnames, gparams, im.methods[j]);
+            self.register_method(owner, ty, gnames, gparams, im.methods[j], im.has_trait);
             j += 1;
         }
         if tidx == ast.none_id() {
@@ -2174,7 +2153,7 @@ impl Checker {
             if mi == ast.none_id() { continue; }
             let have = self.methods[mi as u64];
             if have.node != im.methods[at as u64] { continue; }
-            if have.receiver != want.receiver || !self.same_args(have.params, want.params) || have.ret != want.ret {
+            if have.receiver != want.receiver || !self.same_args(have.params, want.params) || have.ret != want.ret || f.generics.len() > 0 {
                 self.diag(String.from("T0073"), "method `{tm.name}` does not match its declaration in trait `{tinfo.name}`", self.tree.fn_names[im.methods[at as u64] as u64]);
                 self.label(String.from("different signature"));
                 let mut shown = String.from("self");
@@ -2201,10 +2180,11 @@ impl Checker {
         self.leave_generics();
     }
 
-    fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32) {
+    fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32, in_trait: bool) {
         let f = self.tree.fns[node as u64];
-        if f.is_unsafe || f.is_foreign || f.is_async || f.generics.len() > 0 || f.body == ast.none_id() {
-            self.unsupported(String.from("unsafe, native, async, generic or bodiless methods"), f.span);
+        // The parser gives none of these (T0010, as in trainc); kept as a guard.
+        if f.is_unsafe || f.is_foreign || f.is_async || f.body == ast.none_id() {
+            self.unsupported(String.from("unsafe, native, async or bodiless methods"), f.span);
             return;
         }
         if self.method_index(owner, f.name) != ast.none_id() {
@@ -2222,6 +2202,54 @@ impl Checker {
             },
             _ => {},
         }
+        // A method's own type parameters join the impl's while its signature
+        // is resolved; the impl's scope is restored for the next method.
+        let mut mnames: Vec<String> = Vec.new();
+        let mut mparams: Vec<Ty> = Vec.new();
+        let mut bk: Vec<u64> = Vec.new();
+        let mut bt: Vec<u32> = Vec.new();
+        if f.generics.len() > 0 {
+            let mut names = gnames;
+            let mut tys = gparams;
+            let mut gi: u64 = 0;
+            while gi < f.generics.len() {
+                let bn = ast.bare_name(f.generics[gi]);
+                let mut j: u64 = 0;
+                let mut earlier: u64 = 0;
+                while j < gi {
+                    if ast.bare_name(f.generics[j]) == bn { earlier += 1; }
+                    j += 1;
+                }
+                j = 0;
+                while j < names.len() {
+                    if names[j] == bn { self.diag(String.from("T0025"), "type parameter `{bn}` is declared twice", self.tree.gen_span(bn, f.span, earlier)); }
+                    j += 1;
+                }
+                let p = self.new_param(bn);
+                names.push(bn);
+                tys.push(p);
+                mnames.push(bn);
+                mparams.push(p);
+                let bounds = ast.bound_names(f.generics[gi]);
+                let mut bj: u64 = 0;
+                while bj < bounds.len() {
+                    let ti = self.trait_index(bounds[bj]);
+                    if ti == ast.none_id() {
+                        self.diag(String.from("T0024"), "unknown trait `{bounds[bj]}`", self.tree.bound_span(bounds[bj], f.span));
+                        self.label(String.from("not a known trait"));
+                    } else {
+                        self.pb_param.push(p);
+                        self.pb_trait.push(ti);
+                        bk.push(gparams.len() + gi);
+                        bt.push(ti);
+                    }
+                    bj += 1;
+                }
+                gi += 1;
+            }
+            self.scope_names = names;
+            self.scope_tys = tys;
+        }
         self.self_ty = ty_code(selfty);
         let mut params: Vec<Ty> = Vec.new();
         let mut i: u64 = 0;
@@ -2229,7 +2257,26 @@ impl Checker {
         let mut ret = Ty.Unit;
         if f.has_ret { ret = self.resolve(f.ret); }
         self.self_ty = ast.none_id();
-        self.methods.push(Method { owner: owner, selfty: ty_code(selfty), gnames: gnames, gparams: gparams, name: f.name, node: node, receiver: f.receiver, params: params, ret: ret, origin: String.new() });
+        if f.generics.len() > 0 {
+            self.scope_names = gnames;
+            self.scope_tys = gparams;
+        }
+        self.methods.push(Method { owner: owner, selfty: ty_code(selfty), gnames: gnames, gparams: gparams, name: f.name, node: node, receiver: f.receiver, params: params, ret: ret, origin: String.new(), mnames: mnames, mparams: mparams, bk: bk, bt: bt, public: f.public || in_trait, failed: false });
+    }
+
+    // A method's type parameters: the impl's, then its own.
+    fn method_names(&self, m: Method) -> Vec<String> {
+        let mut names = m.gnames;
+        let mut k: u64 = 0;
+        while k < m.mnames.len() { names.push(m.mnames[k]); k += 1; }
+        names
+    }
+
+    fn method_params(&self, m: Method) -> Vec<Ty> {
+        let mut tys = m.gparams;
+        let mut k: u64 = 0;
+        while k < m.mparams.len() { tys.push(m.mparams[k]); k += 1; }
+        tys
     }
 
     fn check_method(&mut self, index: u64) {
@@ -2237,10 +2284,11 @@ impl Checker {
         self.cur_mod = lookup_mod(self.fn_mod, m.node);
         if m.origin.len() > 0 && self.is_failed_default(m.origin) { return; }
         let f = self.tree.fns[m.node as u64];
+        let before = self.diags.len();
         self.locals = Vec.new();
         self.self_ty = m.selfty;
-        self.scope_names = m.gnames;
-        self.scope_tys = m.gparams;
+        self.scope_names = self.method_names(m);
+        self.scope_tys = self.method_params(m);
         if m.receiver != 0 {
             let mutable = m.receiver == 3;
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: String.from("self"), ty: ty_from_code(m.selfty), mutable: mutable });
@@ -2255,6 +2303,73 @@ impl Checker {
         self.self_ty = ast.none_id();
         self.leave_generics();
         self.locals = Vec.new();
+        if self.diags.len() > before && (m.gparams.len() > 0 || m.mparams.len() > 0) {
+            let mut failed = self.methods[index];
+            failed.failed = true;
+            self.methods[index] = failed;
+        }
+    }
+
+    // Re-check a method body with concrete type arguments (the impl's, then
+    // the method's own), as `check_inst` does for a generic function.
+    fn check_method_inst(&mut self, p: u64) {
+        let inst = self.insts[p];
+        let m = self.methods[inst.meth as u64];
+        if m.failed { return; }
+        if m.origin.len() > 0 && self.is_failed_default(m.origin) { return; }
+        self.cur_mod = lookup_mod(self.fn_mod, m.node);
+        let f = self.tree.fns[m.node as u64];
+        let gp = self.method_params(m);
+        let first = self.diags.len();
+        let selfty = self.subst(ty_from_code(m.selfty), gp, inst.args, f.span);
+        let mut params: Vec<Ty> = Vec.new();
+        let mut i: u64 = 0;
+        while i < m.params.len() {
+            params.push(self.subst(m.params[i], gp, inst.args, f.span));
+            i += 1;
+        }
+        let ret = self.subst(m.ret, gp, inst.args, f.span);
+        self.locals = Vec.new();
+        self.self_ty = ty_code(selfty);
+        self.scope_names = self.method_names(m);
+        self.scope_tys = inst.args;
+        if m.receiver != 0 {
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: String.from("self"), ty: selfty, mutable: m.receiver == 3 });
+        }
+        i = 0;
+        while i < f.params.len() {
+            let p = self.tree.params[f.params[i] as u64];
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
+            i += 1;
+        }
+        self.body(f.body, ret);
+        self.self_ty = ast.none_id();
+        self.leave_generics();
+        self.locals = Vec.new();
+        // Drop repeats of what the generic check (or another instance) said.
+        let all = self.diags;
+        let mods = self.diag_mods;
+        let mut kept: Vec<token.Diag> = Vec.new();
+        let mut kept_mods: Vec<u64> = Vec.new();
+        i = 0;
+        while i < all.len() {
+            let d = all[i];
+            let mut dup = false;
+            if i >= first {
+                let mut j: u64 = 0;
+                while j < kept.len() {
+                    if kept[j].code == d.code && kept[j].start == d.start && kept[j].end == d.end { dup = true; }
+                    j += 1;
+                }
+            }
+            if !dup {
+                kept.push(d);
+                if i < mods.len() { kept_mods.push(mods[i]); }
+            }
+            i += 1;
+        }
+        self.diags = kept;
+        self.diag_mods = kept_mods;
     }
 
     fn is_failed_default(&self, key: String) -> bool {
@@ -2335,7 +2450,8 @@ impl Checker {
         }
         if tm.receiver == 3 { self.require_mut_place(recv, span, mname, true); }
         if margs.len() != tm.params.len() {
-            self.diag(String.from("T0023"), "`{mname}` takes {tm.params.len()} argument(s)", span);
+            self.diag(String.from("T0023"), "method `{mname}` takes {tm.params.len()} argument(s) but {margs.len()} were supplied", span);
+            self.label(String.from("wrong number of arguments"));
         }
         let mut from: Vec<Ty> = Vec.new();
         from.push(selfp);
@@ -2358,18 +2474,29 @@ impl Checker {
     fn method_call(&mut self, mi: u32, recv: u32, margs: Vec<u32>, span: token.Span, hint: Ty, rt: Ty) -> Ty {
         let m = self.methods[mi as u64];
         if m.receiver == 3 && recv != ast.none_id() { self.require_mut_place(recv, span, m.name, true); }
-        if margs.len() != m.params.len() {
-            self.diag(String.from("T0023"), "`{m.name}` takes {m.params.len()} argument(s)", span);
+        if !m.public && lookup_mod(self.fn_mod, m.node) != self.cur_mod {
+            self.diag(String.from("T0033"), "`{self.tname(ty_from_code(m.owner))}.{m.name}` is private", self.tree.named[self.at as u64]);
+            self.label(String.from("not visible outside its carriage"));
+            let home = lookup_mod(self.fn_mod, m.node);
+            if home < self.mod_names.len() { self.help("Mark it public in `{self.mod_names[home]}.carriage`: `pub fn {m.name}(...)`."); }
         }
-        let gp = m.gparams;
+        if margs.len() != m.params.len() {
+            let mut what: String = "method `{m.name}`";
+            if recv == ast.none_id() { what = "`{self.tname(ty_from_code(m.owner))}.{m.name}`"; }
+            if m.gparams.len() + m.mparams.len() > 0 { what = "`{m.name}`"; }
+            self.diag(String.from("T0023"), "{what} takes {m.params.len()} argument(s) but {margs.len()} were supplied", span);
+            self.label(String.from("wrong number of arguments"));
+        }
+        let gp = self.method_params(m);
         let mut map: Vec<Ty> = Vec.new();
         let mut k: u64 = 0;
         let rargs = self.instance_args(rt);
         while k < gp.len() {
-            if k < rargs.len() { map.push(rargs[k]); } else { map.push(Ty.Infer); }
+            if k < rargs.len() && k < m.gparams.len() { map.push(rargs[k]); } else { map.push(Ty.Infer); }
             k += 1;
         }
-        if gp.len() > 0 && hint != Ty.Infer && rt == Ty.Infer {
+        // The expected result type informs inference first, as in trainc.
+        if gp.len() > 0 && hint != Ty.Infer {
             let trial = self.unify(m.ret, hint, gp, map);
             if trial.ok { map = trial.map; }
         }
@@ -2392,12 +2519,47 @@ impl Checker {
         while k < map.len() {
             if map[k] == Ty.Infer {
                 self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(gp[k])}` of `{m.name}`", span);
+                self.label(String.from("type unknown"));
+                self.help(String.from("Pass arguments that determine it, or annotate the variable that receives the result."));
                 return Ty.Error;
             }
+            k += 1;
+        }
+        k = 0;
+        while k < map.len() {
             if map[k] == Ty.Error { return Ty.Error; }
             k += 1;
         }
-        self.subst(m.ret, gp, map, span)
+        let ret = self.subst(m.ret, gp, map, span);
+        let mut bounds_ok = true;
+        k = 0;
+        while k < m.bk.len() {
+            let t = map[m.bk[k]];
+            if !self.implements(t, m.bt[k]) {
+                bounds_ok = false;
+                let trait_name = plain_name(self.traits[m.bt[k] as u64].name);
+                self.diag(String.from("T0074"), "`{self.tname(t)}` does not implement trait `{trait_name}`", span);
+                self.label("required by the bound `{self.tname(gp[m.bk[k]])}: {trait_name}` of `{m.name}`");
+                self.help("Add `impl {trait_name} for {self.tname(t)} {{ ... }}`.");
+            }
+            k += 1;
+        }
+        // As for a generic function: no instance after a failed bound, and a
+        // call inside another generic body is instantiated with its caller.
+        if !bounds_ok { return ret; }
+        if self.args_have_param(map) { return ret; }
+        let key: String = "{self.tname(ty_from_code(m.owner))}.{m.name}<{self.args_label(map)}>";
+        k = 0;
+        while k < self.insts.len() {
+            if self.insts[k].meth == mi && self.insts[k].key == key { return ret; }
+            k += 1;
+        }
+        if self.insts.len() >= 1000 {
+            self.diag(String.from("T0071"), "too many instantiations of generic functions at `{m.name}`", span);
+            return Ty.Error;
+        }
+        self.insts.push(InstFn { gen: 0, args: map, key: key, meth: mi });
+        ret
     }
 
     fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
@@ -2920,7 +3082,7 @@ impl Checker {
             // Later arms take the first arm's integer type as a hint, so a bare
             // literal arm adopts it (as `if`/`else` does).
             let mut arm_hint = hint;
-            if have && int_type(result) { arm_hint = result; }
+            if have && (int_type(result) || self.is_fn(result)) { arm_hint = result; }
             let bty = self.expr(arm.body, arm_hint);
             while self.locals.len() > base { self.locals.pop(); }
             if bty != Ty.Never {
@@ -3530,8 +3692,7 @@ impl Checker {
                 j += 1;
             }
             if dup { self.diag(String.from("T0038"), "field `{fd.name}` is declared more than once", fd.span); }
-            let mut ty = self.resolve(fd.ty);
-            if self.is_fn(ty) { ty = self.unsupported(String.from("function values in struct fields"), fd.span); }
+            let ty = self.resolve(fd.ty);
             names.push(fd.name);
             types.push(ty);
             k += 1;
@@ -3589,8 +3750,7 @@ impl Checker {
             let mut payload: Vec<Ty> = Vec.new();
             let mut j: u64 = 0;
             while j < vd.fields.len() {
-                let mut pty = self.resolve(vd.fields[j]);
-                if self.is_fn(pty) { pty = self.unsupported(String.from("function values in enum payloads"), vd.span); }
+                let pty = self.resolve(vd.fields[j]);
                 payload.push(pty);
                 j += 1;
             }
@@ -3783,6 +3943,7 @@ impl Checker {
             Ty.Array(i) => self.contains_param(ty_from_code(self.arrays[i as u64].elem)),
             Ty.Struct(i) => self.args_have_param(self.structs[i as u64].targs),
             Ty.Enum(i) => self.args_have_param(self.enums[i as u64].targs),
+            Ty.Fn(i) => self.args_have_param(self.fn_types[i as u64].params) || self.contains_param(self.fn_types[i as u64].ret),
             _ => false,
         }
     }
@@ -3964,6 +4125,21 @@ impl Checker {
             },
             Ty.Struct(_) => self.subst_instance(ty, params, map, span),
             Ty.Enum(_) => self.subst_instance(ty, params, map, span),
+            Ty.Fn(fi) => {
+                if !self.contains_param(ty) { return ty; }
+                let ft = self.fn_types[fi as u64];
+                let mut next: Vec<Ty> = Vec.new();
+                let mut k: u64 = 0;
+                while k < ft.params.len() {
+                    let s = self.subst(ft.params[k], params, map, span);
+                    if s == Ty.Infer || s == Ty.Error { return s; }
+                    next.push(s);
+                    k += 1;
+                }
+                let r = self.subst(ft.ret, params, map, span);
+                if r == Ty.Infer || r == Ty.Error { return r; }
+                self.intern_fn(next, r)
+            },
             _ => ty,
         }
     }
@@ -4016,6 +4192,27 @@ impl Checker {
                     Ty.Array(ai) => {
                         if self.arrays[pi as u64].len != self.arrays[ai as u64].len { return Unif { ok: false, map: map }; }
                         return self.unify(self.array_elem(pi), self.array_elem(ai), params, map);
+                    },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            Ty.Fn(pf) => {
+                match arg {
+                    Ty.Fn(af) => {
+                        let pt = self.fn_types[pf as u64];
+                        let at = self.fn_types[af as u64];
+                        if pt.params.len() != at.params.len() { return Unif { ok: false, map: map }; }
+                        let mut cur = map;
+                        let mut j: u64 = 0;
+                        while j < pt.params.len() {
+                            let r = self.unify(pt.params[j], at.params[j], params, cur);
+                            if !r.ok { return Unif { ok: false, map: map }; }
+                            cur = r.map;
+                            j += 1;
+                        }
+                        let r = self.unify(pt.ret, at.ret, params, cur);
+                        if !r.ok { return Unif { ok: false, map: map }; }
+                        return r;
                     },
                     _ => { return Unif { ok: false, map: map }; },
                 }
@@ -4160,7 +4357,7 @@ impl Checker {
             self.note(String.from("the limit is 1000; a generic function that calls itself with ever larger types never stops"));
             return false;
         }
-        self.insts.push(InstFn { gen: gi, args: tys, key: key });
+        self.insts.push(InstFn { gen: gi, args: tys, key: key, meth: ast.none_id() });
         true
     }
 
@@ -4387,63 +4584,9 @@ impl Checker {
         }
     }
 
-    fn legacy_active(&self, name: String) -> bool {
-        let mut i: u64 = 0;
-        while i < self.legacy.len() {
-            if self.legacy[i] == name { return true; }
-            i += 1;
-        }
-        false
-    }
-
-    // The older local-expansion form accepts only value expressions: no
-    // blocks, `if`, `match`, loops, closures, struct literals or assignments.
-    // Reports the first expression outside that set and returns.
-    fn legacy_body(&mut self, id: u32) {
-        let e = self.tree.exprs[id as u64];
-        match e.kind {
-            ast.EKind.Ident(_) => {},
-            ast.EKind.Int(_) => {},
-            ast.EKind.Char(_) => {},
-            ast.EKind.Float(_) => {},
-            ast.EKind.Bool(_) => {},
-            ast.EKind.Unary(_, x) => { self.legacy_body(x); },
-            ast.EKind.Cast(x, _) => { self.legacy_body(x); },
-            ast.EKind.Field(x, _) => { self.legacy_body(x); },
-            ast.EKind.Binary(_, a, b) => { self.legacy_body(a); self.legacy_body(b); },
-            ast.EKind.Index(a, b) => { self.legacy_body(a); self.legacy_body(b); },
-            ast.EKind.Call(_, args) => { self.legacy_list(args); },
-            ast.EKind.ArrayLit(args) => { self.legacy_list(args); },
-            ast.EKind.MethodCall(r, _, args) => { self.legacy_body(r); self.legacy_list(args); },
-            ast.EKind.Str(parts) => {
-                for part in parts.slice(0, parts.len()) {
-                    match part {
-                        ast.StrPart.Hole(x) => { self.legacy_body(x); },
-                        _ => {},
-                    }
-                }
-            },
-            _ => {
-                self.diag(String.from("T0084"), String.from("closure bodies must be value expressions without control flow"), e.span);
-            },
-        }
-    }
-
-    fn legacy_list(&mut self, args: Vec<u32>) {
-        let mut i: u64 = 0;
-        while i < args.len() {
-            self.legacy_body(args[i]);
-            i += 1;
-        }
-    }
-
     fn indirect_call(&mut self, li: u32, fi: u32, args: Vec<u32>, span: token.Span, id: String) -> Ty {
         let ft = self.fn_types[fi as u64];
         self.read(li, span);
-        if ft.params.len() != args.len() && self.legacy_active(id) {
-            self.diag(String.from("T0084"), String.from("wrong number of closure arguments"), span);
-            return Ty.Error;
-        }
         if ft.params.len() != args.len() {
             self.diag(String.from("T0023"), "`{id}` takes {ft.params.len()} argument(s) but {args.len()} were supplied", span);
             return Ty.Error;
@@ -4457,8 +4600,6 @@ impl Checker {
     }
 
     fn closure(&mut self, params: Vec<u32>, body: u32, span: token.Span, hint: Ty) -> Ty {
-        let legacy_form = self.legacy_now;
-        self.legacy_now = false;
         // Duplicate parameter names are a syntax-level error in trainc.
         let mut di: u64 = 0;
         while di < params.len() {
@@ -4499,8 +4640,6 @@ impl Checker {
                 t = self.resolve(cp.ty);
             } else if have_want {
                 t = want_params[i];
-            } else if legacy_form {
-                self.unsupported(String.from("inferred parameter types in a local closure"), cp.span);
             } else {
                 self.diag(String.from("T0088"), "closure parameter `{cp.name}` needs a type", cp.span);
                 self.help("Write `{cp.name}: i64` (or the right type), or pass the closure where a `fn` type is expected.");
@@ -4681,7 +4820,7 @@ impl Checker {
         // instances' bodies), so this loop grows as it runs.
         i = 0;
         while i < self.insts.len() {
-            self.check_inst(i);
+            if self.insts[i].meth != ast.none_id() { self.check_method_inst(i); } else { self.check_inst(i); }
             i += 1;
         }
     }
@@ -4784,9 +4923,6 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, 
         captured: Vec.new(),
         clos_bad: Vec.new(),
         clos_ret: Vec.new(),
-        legacy: Vec.new(),
-        legacy_at: Vec.new(),
-        legacy_now: false,
         sig_names: Vec.new(),
         sig_tys: Vec.new(),
         uses_tasks: false,

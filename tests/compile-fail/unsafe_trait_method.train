@@ -1,0 +1,8 @@
+// error: T0010 T0010
+trait Poke {
+    unsafe fn poke(&self) -> i64 { 1 }
+}
+
+depart {
+    say(1);
+}

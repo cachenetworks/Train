@@ -25,6 +25,9 @@ declare i32 @tr_fs_list_open(ptr)
 declare i32 @tr_fs_list_next(ptr, i64)
 declare void @tr_fs_list_close()
 declare i32 @tr_fs_spawn(ptr, ptr, i32)
+declare i64 @tr_fs_clock()
+declare i32 @tr_fs_private(ptr, i32)
+declare i32 @tr_fs_stdin_tty()
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
 declare i32 @tr_fs_open_out(ptr)
@@ -250,6 +253,22 @@ go:
   %z = icmp eq i32 %r, 0
   %v = zext i1 %z to i32
   ret i32 %v
+no:
+  ret i32 0
+}
+
+; Create the directory (`dir` 1) or the empty file (`dir` 0) named by path
+; buffer 0, readable and writable by this user only (mode 0700 or 0600 on
+; Unix; an ordinary directory or file on Windows, which keeps the user's
+; profile private). A file that exists is emptied and restricted. 1 on
+; success, else 0.
+define i32 @loco_fs_private(i32 %dir) {
+entry:
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %go, label %no
+go:
+  %r = call i32 @tr_fs_private(ptr @fs.p0, i32 %dir)
+  ret i32 %r
 no:
   ret i32 0
 }
@@ -662,9 +681,30 @@ define void @loco_fs_flush() {
   ret void
 }
 
-; Run the program named by path buffer 0 with standard input and output
-; discarded and standard error written to the file named by path buffer 1.
-; Its exit status; -2 if it was killed after `seconds`; -1 if it did not start.
+; Write one byte to standard output (the stream `say` writes to).
+define void @loco_fs_out_byte(i32 %byte) {
+  %out = call ptr @tr_stdout()
+  %r = call i32 @fputc(i32 %byte, ptr %out)
+  ret void
+}
+
+; 1 when standard input is a terminal, else 0.
+define i32 @loco_fs_stdin_tty() {
+  %r = call i32 @tr_fs_stdin_tty()
+  ret i32 %r
+}
+
+; Nanoseconds on a monotonic clock, for measuring how long things take.
+define i64 @loco_fs_clock() {
+  %t = call i64 @tr_fs_clock()
+  ret i64 %t
+}
+
+; Run the program named by path buffer 0 with standard output discarded
+; (standard input too on Windows) and standard error written to the file
+; named by path buffer 1. Its exit status; -3 if a signal ended it (Unix);
+; -2 if it was killed after `seconds` (no limit for 0); -1 if it did not
+; start.
 define i32 @loco_fs_spawn(i32 %seconds) {
 entry:
   %a = call i1 @fs.usable(i32 0)

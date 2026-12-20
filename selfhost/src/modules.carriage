@@ -249,6 +249,10 @@ impl Res {
                 ast.EKind.Ident(x) => {
                     if m != 0 && self.own_kind(x) == 3 {
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
+                    } else if m != 0 && self.own_kind(x) == 2 && !self.is_local(x) {
+                        // A struct named as a value is the receiver of an
+                        // associated function call (`Engine.make()`).
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
                     }
                 },
                 ast.EKind.StructLit(module, sname, inits) => {

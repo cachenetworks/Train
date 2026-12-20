@@ -344,6 +344,13 @@ fn parse_piped_source() {
         (r#"depart { let f = 9; let f = || 1; let x = move f; }"#, "T0084"),
         (r#"depart { let g: fn(i64) -> i64 = |x| x; let g = |y: i64| y; say(g(1)); }"#, ""),
         (r#"depart { let n = 1; let g = |x: i64| x + n; let n = 5; say(g(1)); }"#, ""),
+        // The local-expansion form is lowered by the parser as trainc lowers
+        // it: parameter types come from each call, an unused body is not checked.
+        (r#"depart { let f = |x| x + 1; say(f(2)); }"#, ""),
+        (r#"depart { let k = 2; let same = |a, b| a == b; say(same(k, 2)); say(same('a', 'b')); let unused = |z| z.nope + missing(z); }"#, ""),
+        (r#"depart { let f = |x| x + 1; say(f(true)); }"#, "T0028"),
+        (r#"depart { let f = |x| x + nope; }"#, "T0020"),
+        (r#"depart { let f = |x| x + 1; for f in 0..2 { } }"#, "T0084"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -668,9 +675,10 @@ fn parse_piped_source() {
         };
         assert_eq!(strip(tail(&got)), strip(tail(&want)), "{source}");
     }
-    // Closure forms the self-host does not support are rejected, not guessed.
+    // Function values inside collections and struct fields belong to the
+    // LLVM backend; the frozen C backend rejects them, it does not guess.
     for source in [
-        "depart { let f = |x| x + 1; say(f(2)); }",
+        "fn d(x: i64) -> i64 { x } depart { let v = Vec.from([d]); }",
         "depart { let v: Vec<fn(i64) -> i64> = Vec.new(); }",
         "struct S { f: fn(i64) -> i64 } depart { say(1); }",
     ] {

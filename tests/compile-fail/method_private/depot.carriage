@@ -1,0 +1,13 @@
+carriage depot;
+
+pub struct Engine {
+    fuel: u32,
+}
+
+impl Engine {
+    pub fn make() -> Engine { Engine { fuel: 10 } }
+    fn secret(&self) -> u32 { self.fuel + 1 }
+    fn hidden() -> u32 { 5 }
+    fn pick<T>(&self, a: T) -> T { a }
+    pub fn both(&self) -> u32 { self.secret() + Engine.hidden() + self.pick(1) }
+}
