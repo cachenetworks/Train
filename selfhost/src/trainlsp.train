@@ -1,0 +1,594 @@
+board lsp_text;
+board lsp_json;
+board lsp_front;
+board lsp_fmt;
+board loader;
+
+// Signal's counterpart written in Train: the language server over standard
+// input and output (JSON-RPC with `Content-Length` framing), a port of
+// `crates/train-lsp`. It answers the same requests with the same
+// capabilities: diagnostics on open, change and save; hover types; go to
+// definition; document symbols; whole-document formatting with Rail. A file
+// inside a project (a directory with `manifest.freight`) is checked through
+// the project's `src/main.train`, with unsaved editor buffers taking
+// precedence over files on disk.
+//
+// Built by `trainself`, with the input and command-line shims and a large
+// stack:
+//
+//     trainself trainlsp.train --link rt/io.ll --link rt/cli.ll \
+//         --link -Wl,/STACK:268435456 -o trainlsp
+//
+// Diagnostics come from the Train-written front end in this process
+// (`lsp_front`). Railway is found like `trainself` does: TRAIN_RAILWAY, else
+// `railway/` beside this executable. D-077 lists where it differs from signal.
+
+unsafe extern "C" fn loco_input_next() -> i32;
+unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
+unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_stdout_binary();
+unsafe extern "C" fn loco_flush();
+unsafe extern "C" fn putchar(byte: i32) -> i32;
+
+fn version() -> String { String.from("1.0.0") }
+
+// The next byte of standard input, or -1 at the end.
+fn next_byte() -> i64 {
+    let b = unsafe("reads one byte of standard input") { loco_input_next() };
+    b as i64
+}
+
+// A header line without its line ending and trailing blanks, or `found`
+// false at the end of input.
+struct Line { found: bool, bytes: Vec<i64> }
+
+fn read_line() -> Line {
+    let mut bytes: Vec<i64> = Vec.new();
+    loop {
+        let c = next_byte();
+        if c < 0 { return Line { found: false, bytes: Vec.new() }; }
+        if c == 10 { break; }
+        bytes.push(c);
+    }
+    while bytes.len() > 0 && (bytes[bytes.len() - 1] == 13 || bytes[bytes.len() - 1] == 32 || bytes[bytes.len() - 1] == 9) {
+        bytes.pop();
+    }
+    Line { found: true, bytes: bytes }
+}
+
+// One framed message body; `found` is false at the end of input or when a
+// header block carries no usable `Content-Length`.
+struct Message { found: bool, body: Vec<i64> }
+
+fn read_message() -> Message {
+    let none = Message { found: false, body: Vec.new() };
+    let mut len: i64 = -1;
+    let header = lsp_text.lit(String.from("Content-Length:"));
+    loop {
+        let line = read_line();
+        if !line.found { return none; }
+        if line.bytes.len() == 0 { break; }
+        if lsp_text.starts_with(line.bytes, header) {
+            let mut v: i64 = 0;
+            let mut digits: u64 = 0;
+            let mut ok = true;
+            let mut i = header.len();
+            while i < line.bytes.len() && (line.bytes[i] == 32 || line.bytes[i] == 9) { i += 1; }
+            while i < line.bytes.len() {
+                let c = line.bytes[i];
+                if c >= 48 && c <= 57 && v < 100000000000 {
+                    v = v * 10 + (c - 48);
+                    digits += 1;
+                } else {
+                    ok = false;
+                }
+                i += 1;
+            }
+            if ok && digits > 0 { len = v; } else { len = -1; }
+        }
+    }
+    if len < 0 { return none; }
+    let mut body: Vec<i64> = Vec.new();
+    let mut n: i64 = 0;
+    while n < len {
+        let c = next_byte();
+        if c < 0 { return none; }
+        body.push(c);
+        n += 1;
+    }
+    Message { found: true, body: body }
+}
+
+// Write one framed message and flush it.
+fn send(o: lsp_text.Out) {
+    let mut head = lsp_text.new_out();
+    head.lit(String.from("Content-Length: "));
+    head.num(o.b.len() as i64);
+    head.lit(String.from("\r\n\r\n"));
+    let mut i: u64 = 0;
+    while i < head.b.len() {
+        let c = head.b[i] as i32;
+        unsafe("writes one byte to standard output") { putchar(c); };
+        i += 1;
+    }
+    i = 0;
+    while i < o.b.len() {
+        let c = o.b[i] as i32;
+        unsafe("writes one byte to standard output") { putchar(c); };
+        i += 1;
+    }
+    unsafe("flushes standard output") { loco_flush(); };
+}
+
+fn windows() -> bool {
+    let w = unsafe("asks which platform this is") { loco_is_windows() };
+    w == 1
+}
+
+// The directory holding this executable, ending in a separator.
+fn own_dir() -> Vec<i64> {
+    let mut path: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of this executable's path") { loco_self_byte(i) };
+        if byte < 0 || path.len() >= 4096 { break; }
+        path.push(byte as i64);
+        i += 1;
+    }
+    let mut cut: u64 = 0;
+    let mut k: u64 = 0;
+    while k < path.len() {
+        if path[k] == 47 || path[k] == 92 { cut = k + 1; }
+        k += 1;
+    }
+    lsp_text.part(path, 0, cut)
+}
+
+// The directory part of a path, without its last separator; `found` is false
+// when there is none.
+struct Parent { found: bool, dir: Vec<i64> }
+
+fn parent_of(path: Vec<i64>) -> Parent {
+    let mut cut: i64 = -1;
+    let mut k: u64 = 0;
+    while k < path.len() {
+        if path[k] == 47 || path[k] == 92 { cut = k as i64; }
+        k += 1;
+    }
+    if cut < 0 { return Parent { found: false, dir: Vec.new() }; }
+    if cut == 0 { return Parent { found: path.len() > 1, dir: lsp_text.lit(String.from("/")) }; }
+    Parent { found: true, dir: lsp_text.part(path, 0, cut as u64) }
+}
+
+fn in_dir(dir: Vec<i64>, name: String) -> Vec<i64> {
+    let mut out = dir;
+    if out.len() == 0 || (out[out.len() - 1] != 47 && out[out.len() - 1] != 92) { out.push(47); }
+    lsp_text.join(out, lsp_text.lit(name))
+}
+
+struct Server {
+    // Open buffers: URI, path and text of each.
+    uris: Vec<Vec<i64>>,
+    paths: Vec<Vec<i64>>,
+    texts: Vec<Vec<i64>>,
+    // URIs that were sent diagnostics, so they can be cleared later.
+    published: Vec<Vec<i64>>,
+    railway: Vec<i64>,
+    fold: bool,
+    exit: bool,
+    shutdown: bool,
+}
+
+// A program being analysed: `ok` is false when its entry file cannot be read.
+struct Prog { ok: bool, a: lsp_front.Analysis }
+
+impl Server {
+    fn find_doc(&self, uri: Vec<i64>) -> i64 {
+        let mut i: u64 = 0;
+        while i < self.uris.len() {
+            if lsp_text.same(self.uris[i], uri) { return i as i64; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    fn open(&mut self, uri: Vec<i64>, text: Vec<i64>) {
+        let p = lsp_text.uri_to_path(uri);
+        if !p.ok { return; }
+        let at = self.find_doc(uri);
+        if at >= 0 {
+            self.paths[at as u64] = p.bytes;
+            self.texts[at as u64] = text;
+        } else {
+            self.uris.push(uri);
+            self.paths.push(p.bytes);
+            self.texts.push(text);
+        }
+    }
+
+    fn close(&mut self, uri: Vec<i64>) {
+        let at = self.find_doc(uri);
+        if at < 0 { return; }
+        let mut uris: Vec<Vec<i64>> = Vec.new();
+        let mut paths: Vec<Vec<i64>> = Vec.new();
+        let mut texts: Vec<Vec<i64>> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.uris.len() {
+            if i != (at as u64) {
+                uris.push(self.uris[i]);
+                paths.push(self.paths[i]);
+                texts.push(self.texts[i]);
+            }
+            i += 1;
+        }
+        self.uris = uris;
+        self.paths = paths;
+        self.texts = texts;
+    }
+
+    fn key(&self, path: Vec<i64>) -> Vec<i64> {
+        loader.path_key(path, self.fold)
+    }
+
+    // Is there a file, an open buffer or a file on disk, at `path`?
+    fn readable(&self, path: Vec<i64>) -> bool {
+        let key = self.key(path);
+        let mut i: u64 = 0;
+        while i < self.paths.len() {
+            if lsp_text.same(self.key(self.paths[i]), key) { return true; }
+            i += 1;
+        }
+        loader.exists(path)
+    }
+
+    // The entry file for a document: the project's `src/main.train` when the
+    // document is inside a project, else the document itself.
+    fn entry_for(&self, path: Vec<i64>) -> Vec<i64> {
+        let mut at = parent_of(path);
+        while at.found {
+            if loader.exists(in_dir(at.dir, String.from("manifest.freight"))) {
+                let main = in_dir(in_dir(at.dir, String.from("src")), String.from("main.train"));
+                if loader.exists(main) { return main; }
+            }
+            at = parent_of(at.dir);
+        }
+        path
+    }
+
+    // Check the program containing `path`, with open buffers overriding disk.
+    fn program(&self, path: Vec<i64>) -> Prog {
+        let entry = self.entry_for(path);
+        let mut keys = loader.new_table();
+        let mut srcs = loader.new_table();
+        let mut i: u64 = 0;
+        while i < self.paths.len() {
+            keys.add(self.key(self.paths[i]));
+            srcs.add(self.texts[i]);
+            i += 1;
+        }
+        let empty = lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold);
+        if !self.readable(entry) { return Prog { ok: false, a: empty }; }
+        let mut request = entry;
+        request.push(10);
+        request = lsp_text.join(request, self.railway);
+        Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold) }
+    }
+
+    fn reply_head(&self, d: lsp_json.Doc, id: i64) -> lsp_text.Out {
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":"));
+        o = d.write(id, o);
+        o.lit(String.from(",\"result\":"));
+        o
+    }
+
+    fn reply(&self, d: lsp_json.Doc, id: i64, result: lsp_text.Out) {
+        let mut o = self.reply_head(d, id);
+        o.bytes(result.b);
+        o.byte(125);
+        send(o);
+    }
+
+    fn reply_null(&self, d: lsp_json.Doc, id: i64) {
+        let mut r = lsp_text.new_out();
+        r.lit(String.from("null"));
+        self.reply(d, id, r);
+    }
+
+    fn range(&self, o: lsp_text.Out, t: lsp_text.Text, s: u64, e: u64) -> lsp_text.Out {
+        let mut out = o;
+        out.lit(String.from("{{\"start\":"));
+        out.pos(t.position(s));
+        out.lit(String.from(",\"end\":"));
+        out.pos(t.position(e));
+        out.byte(125);
+        out
+    }
+
+    fn diagnose(&mut self, uri: Vec<i64>) {
+        let at = self.find_doc(uri);
+        if at < 0 { return; }
+        let prog = self.program(self.paths[at as u64]);
+        if !prog.ok { return; }
+        let a = prog.a;
+        // Every file of the program, with the diagnostics it has.
+        let mut files: Vec<Vec<i64>> = Vec.new();
+        let mut m: u64 = 0;
+        while m < a.paths.size() {
+            files.push(lsp_text.path_to_uri(a.paths.get(m)));
+            m += 1;
+        }
+        // Files that had diagnostics before and have none now are cleared.
+        let mut extra: Vec<Vec<i64>> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.published.len() {
+            let mut known = false;
+            let mut k: u64 = 0;
+            while k < files.len() {
+                if lsp_text.same(files[k], self.published[i]) { known = true; }
+                k += 1;
+            }
+            if !known { extra.push(self.published[i]); }
+            i += 1;
+        }
+        self.published = Vec.new();
+        m = 0;
+        while m < files.len() {
+            let t = lsp_text.new_text(a.srcs.get(m));
+            let mut o = lsp_text.new_out();
+            o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":"));
+            o.string(files[m]);
+            o.lit(String.from(",\"diagnostics\":["));
+            let mut count: u64 = 0;
+            i = 0;
+            while i < a.diags.len() {
+                let d = a.diags[i];
+                if d.file == m {
+                    if count > 0 { o.byte(44); }
+                    count += 1;
+                    o.lit(String.from("{{\"range\":"));
+                    o = self.range(o, t, d.start, d.end);
+                    o.lit(String.from(",\"severity\":1,\"code\":"));
+                    o.string(lsp_text.lit(d.code));
+                    o.lit(String.from(",\"source\":\"train\",\"message\":"));
+                    o.string(lsp_text.lit(d.msg));
+                    o.byte(125);
+                }
+                i += 1;
+            }
+            o.lit(String.from("]}}}}"));
+            send(o);
+            if count > 0 { self.published.push(files[m]); }
+            m += 1;
+        }
+        i = 0;
+        while i < extra.len() {
+            let mut o = lsp_text.new_out();
+            o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":"));
+            o.string(extra[i]);
+            o.lit(String.from(",\"diagnostics\":[]}}}}"));
+            send(o);
+            i += 1;
+        }
+    }
+
+    // The program containing the document `uri`, and the document's module.
+    fn check(&self, uri: Vec<i64>) -> Checked {
+        let none = Checked { ok: false, file: 0, a: lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold) };
+        let at = self.find_doc(uri);
+        if at < 0 { return none; }
+        let prog = self.program(self.paths[at as u64]);
+        if !prog.ok { return none; }
+        let m = prog.a.module_of(self.paths[at as u64], self.fold);
+        if m < 0 { return none; }
+        Checked { ok: true, file: m as u64, a: prog.a }
+    }
+
+    // The checked program and the offset of the request's position in the document.
+    fn at(&self, d: lsp_json.Doc, params: i64) -> At {
+        let none = At { ok: false, offset: 0, c: Checked { ok: false, file: 0, a: lsp_front.analyze(Vec.new(), loader.new_table(), loader.new_table(), self.fold) } };
+        let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
+        if !d.is_string(uri) { return none; }
+        let c = self.check(d.string(uri));
+        if !c.ok { return none; }
+        let pos = d.get(params, String.from("position"));
+        let line = d.get(pos, String.from("line"));
+        let ch = d.get(pos, String.from("character"));
+        if !d.is_uint(line) || !d.is_uint(ch) { return none; }
+        let t = lsp_text.new_text(c.a.srcs.get(c.file));
+        let offset = t.offset(d.num[line as u64] as u64, d.num[ch as u64] as u64);
+        At { ok: true, offset: offset, c: c }
+    }
+
+    fn hover(&self, d: lsp_json.Doc, id: i64, params: i64) {
+        let r = self.at(d, params);
+        if !r.ok {
+            self.reply_null(d, id);
+            return;
+        }
+        let f = r.c.a.type_at(r.c.file, r.offset);
+        if !f.found {
+            self.reply_null(d, id);
+            return;
+        }
+        let t = lsp_text.new_text(r.c.a.srcs.get(r.c.file));
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"contents\":{{\"kind\":\"markdown\",\"value\":"));
+        let mut v = lsp_text.lit(String.from("```train\n"));
+        v = lsp_text.join(v, f.text);
+        v = lsp_text.join(v, lsp_text.lit(String.from("\n```")));
+        o.string(v);
+        o.lit(String.from("}},\"range\":"));
+        o = self.range(o, t, f.start, f.end);
+        o.byte(125);
+        self.reply(d, id, o);
+    }
+
+    fn definition(&self, d: lsp_json.Doc, id: i64, params: i64) {
+        let r = self.at(d, params);
+        if !r.ok {
+            self.reply_null(d, id);
+            return;
+        }
+        let f = r.c.a.definition_at(r.c.file, r.offset);
+        if !f.found {
+            self.reply_null(d, id);
+            return;
+        }
+        let t = lsp_text.new_text(r.c.a.srcs.get(f.file));
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"uri\":"));
+        o.string(lsp_text.path_to_uri(r.c.a.paths.get(f.file)));
+        o.lit(String.from(",\"range\":"));
+        o = self.range(o, t, f.start, f.end);
+        o.byte(125);
+        self.reply(d, id, o);
+    }
+
+    fn symbols(&self, d: lsp_json.Doc, id: i64, params: i64) {
+        let mut empty = lsp_text.new_out();
+        empty.lit(String.from("[]"));
+        let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
+        if !d.is_string(uri) {
+            self.reply(d, id, empty);
+            return;
+        }
+        let c = self.check(d.string(uri));
+        if !c.ok {
+            self.reply(d, id, empty);
+            return;
+        }
+        let list = c.a.symbols(c.file);
+        let t = lsp_text.new_text(c.a.srcs.get(c.file));
+        let mut o = lsp_text.new_out();
+        o.byte(91);
+        let mut i: u64 = 0;
+        while i < list.len() {
+            let s = list[i];
+            if i > 0 { o.byte(44); }
+            o.lit(String.from("{{\"name\":"));
+            o.string(s.name);
+            o.lit(String.from(",\"kind\":"));
+            o.num(s.kind);
+            o.lit(String.from(",\"range\":"));
+            o = self.range(o, t, s.start, s.end);
+            o.lit(String.from(",\"selectionRange\":"));
+            o = self.range(o, t, s.n0, s.n1);
+            o.byte(125);
+            i += 1;
+        }
+        o.byte(93);
+        self.reply(d, id, o);
+    }
+
+    fn format(&self, d: lsp_json.Doc, id: i64, params: i64) {
+        let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
+        if !d.is_string(uri) {
+            self.reply_null(d, id);
+            return;
+        }
+        let at = self.find_doc(d.string(uri));
+        if at < 0 {
+            self.reply_null(d, id);
+            return;
+        }
+        let text = self.texts[at as u64];
+        let f = lsp_fmt.format(text);
+        if !f.ok {
+            self.reply_null(d, id);
+            return;
+        }
+        let mut o = lsp_text.new_out();
+        if lsp_text.same(f.text, text) {
+            o.lit(String.from("[]"));
+        } else {
+            let t = lsp_text.new_text(text);
+            o.lit(String.from("[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":"));
+            o.pos(t.position(text.len()));
+            o.lit(String.from("}},\"newText\":"));
+            o.string(f.text);
+            o.lit(String.from("}}]"));
+        }
+        self.reply(d, id, o);
+    }
+
+    fn initialize(&self, d: lsp_json.Doc, id: i64) {
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,"));
+        o.lit(String.from("\"documentSymbolProvider\":true,\"documentFormattingProvider\":true}},"));
+        o.lit(String.from("\"serverInfo\":{{\"name\":\"trainlsp\",\"version\":\""));
+        o.lit(version());
+        o.lit(String.from("\"}}}}"));
+        self.reply(d, id, o);
+    }
+
+    fn handle(&mut self, d: lsp_json.Doc) {
+        let method = d.string(d.get(0, String.from("method")));
+        let id = d.get(0, String.from("id"));
+        let params = d.get(0, String.from("params"));
+        let doc = d.get(params, String.from("textDocument"));
+        let uri = d.string(d.get(doc, String.from("uri")));
+        if lsp_text.same(method, lsp_text.lit(String.from("initialize"))) {
+            self.initialize(d, id);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("shutdown"))) {
+            self.shutdown = true;
+            self.reply_null(d, id);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("exit"))) {
+            self.exit = true;
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didOpen"))) {
+            self.open(uri, d.string(d.get(doc, String.from("text"))));
+            self.diagnose(uri);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didChange"))) {
+            let change = d.last_child(d.get(params, String.from("contentChanges")));
+            let text = d.get(change, String.from("text"));
+            if d.is_string(text) { self.open(uri, d.string(text)); }
+            self.diagnose(uri);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didSave"))) {
+            self.diagnose(uri);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didClose"))) {
+            self.close(uri);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/hover"))) {
+            self.hover(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/definition"))) {
+            self.definition(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/documentSymbol"))) {
+            self.symbols(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/formatting"))) {
+            self.format(d, id, params);
+        } else if id >= 0 {
+            let mut o = lsp_text.new_out();
+            o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":"));
+            o = d.write(id, o);
+            o.lit(String.from(",\"error\":{{\"code\":-32601,\"message\":"));
+            let mut m = lsp_text.lit(String.from("unsupported method `"));
+            m = lsp_text.join(m, method);
+            m.push(96);
+            o.string(m);
+            o.lit(String.from("}}}}"));
+            send(o);
+        }
+    }
+}
+
+struct Checked { ok: bool, file: u64, a: lsp_front.Analysis }
+
+struct At { ok: bool, offset: u64, c: Checked }
+
+depart {
+    unsafe("switches standard output to binary mode") { loco_stdout_binary(); };
+    let mut railway: Vec<i64> = Vec.new();
+    let beside = in_dir(own_dir(), String.from("railway"));
+    if loader.exists(in_dir(beside, String.from("railway.toml"))) { railway = beside; }
+    let mut s = Server {
+        uris: Vec.new(), paths: Vec.new(), texts: Vec.new(), published: Vec.new(),
+        railway: railway, fold: windows(), exit: false, shutdown: false,
+    };
+    loop {
+        let m = read_message();
+        if !m.found { break; }
+        let d = lsp_json.parse(m.body);
+        if !d.ok { break; }
+        s.handle(d);
+        if s.exit { break; }
+    }
+}

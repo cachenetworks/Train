@@ -1,0 +1,444 @@
+carriage lsp_fmt;
+
+// Rail, the Train formatter, in Train: a port of `crates/train-fmt` that works
+// on the token stream, so comments survive untouched. Every result is
+// verified: it must lex to the same tokens and comments as the input, or the
+// text is left unformatted (`ok` is false).
+board token;
+board lexer;
+
+pub struct Formatted {
+    pub ok: bool,
+    pub text: Vec<i64>,
+}
+
+// A distinct code for each kind of token (the payload is compared by text).
+fn kc(k: token.TokKind) -> i64 {
+    match k {
+        token.TokKind.Ident(_) => 1,
+        token.TokKind.Int(_) => 2,
+        token.TokKind.Char(_) => 3,
+        token.TokKind.Float(_) => 4,
+        token.TokKind.Str(_, _) => 5,
+        token.TokKind.LParen => 6,
+        token.TokKind.RParen => 7,
+        token.TokKind.LBrace => 8,
+        token.TokKind.RBrace => 9,
+        token.TokKind.LBracket => 10,
+        token.TokKind.RBracket => 11,
+        token.TokKind.Comma => 12,
+        token.TokKind.Semi => 13,
+        token.TokKind.Colon => 14,
+        token.TokKind.ColonColon => 15,
+        token.TokKind.Dot => 16,
+        token.TokKind.DotDot => 17,
+        token.TokKind.DotDotEq => 18,
+        token.TokKind.Arrow => 19,
+        token.TokKind.FatArrow => 20,
+        token.TokKind.Plus => 21,
+        token.TokKind.Minus => 22,
+        token.TokKind.Star => 23,
+        token.TokKind.Slash => 24,
+        token.TokKind.Percent => 25,
+        token.TokKind.Eq => 26,
+        token.TokKind.EqEq => 27,
+        token.TokKind.Ne => 28,
+        token.TokKind.Lt => 29,
+        token.TokKind.Le => 30,
+        token.TokKind.Gt => 31,
+        token.TokKind.Ge => 32,
+        token.TokKind.AndAnd => 33,
+        token.TokKind.OrOr => 34,
+        token.TokKind.Bang => 35,
+        token.TokKind.Amp => 36,
+        token.TokKind.PlusEq => 37,
+        token.TokKind.MinusEq => 38,
+        token.TokKind.StarEq => 39,
+        token.TokKind.SlashEq => 40,
+        token.TokKind.PercentEq => 41,
+        token.TokKind.Pipe => 42,
+        token.TokKind.Question => 43,
+        token.TokKind.Eof => 44,
+        token.TokKind.Keyword(w) => {
+            match w {
+                token.Kw.Fn => 100,
+                token.Kw.Let => 101,
+                token.Kw.Mut => 102,
+                token.Kw.If => 103,
+                token.Kw.Else => 104,
+                token.Kw.While => 105,
+                token.Kw.For => 106,
+                token.Kw.In => 107,
+                token.Kw.Loop => 108,
+                token.Kw.Break => 109,
+                token.Kw.Continue => 110,
+                token.Kw.Return => 111,
+                token.Kw.True => 112,
+                token.Kw.False => 113,
+                token.Kw.Struct => 114,
+                token.Kw.Enum => 115,
+                token.Kw.Impl => 116,
+                token.Kw.Trait => 117,
+                token.Kw.Match => 118,
+                token.Kw.Pub => 119,
+                token.Kw.As => 120,
+                token.Kw.Unsafe => 121,
+                token.Kw.Async => 122,
+                token.Kw.Await => 123,
+                token.Kw.Depart => 124,
+                token.Kw.Board => 125,
+                token.Kw.Carriage => 126,
+                token.Kw.Track => 127,
+            }
+        },
+    }
+}
+
+fn is_operand_end(c: i64) -> bool {
+    c == 1 || c == 2 || c == 3 || c == 4 || c == 5 || c == 7 || c == 11 || c == 9 || c == 43 || c == 112 || c == 113
+}
+
+fn is_closer(c: i64) -> bool { c == 7 || c == 9 || c == 11 }
+
+fn is_opener(c: i64) -> bool { c == 6 || c == 8 || c == 10 }
+
+// The text between two tokens, split into line breaks and comments.
+struct Piece {
+    comment: bool,
+    // Number of line breaks when not a comment.
+    lines: u64,
+    s: u64,
+    e: u64,
+}
+
+fn gap(src: Vec<i64>, from: u64, to: u64) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec.new();
+    let mut i = from;
+    let mut lines: u64 = 0;
+    while i < to {
+        let c = src[i];
+        if c == 10 {
+            lines += 1;
+            i += 1;
+        } else if c == 47 && i + 1 < to && src[i + 1] == 47 {
+            let mut end = i;
+            while end < to && src[end] != 10 { end += 1; }
+            out.push(Piece { comment: false, lines: lines, s: 0, e: 0 });
+            lines = 0;
+            out.push(Piece { comment: true, lines: 0, s: i, e: end });
+            i = end;
+        } else if c == 47 && i + 1 < to && src[i + 1] == 42 {
+            let start = i;
+            let mut depth: u64 = 0;
+            while i < to {
+                if src[i] == 47 && i + 1 < to && src[i + 1] == 42 {
+                    depth += 1;
+                    i += 2;
+                } else if src[i] == 42 && i + 1 < to && src[i + 1] == 47 {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 { break; }
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(Piece { comment: false, lines: lines, s: 0, e: 0 });
+            lines = 0;
+            out.push(Piece { comment: true, lines: 0, s: start, e: i });
+        } else {
+            i += 1;
+        }
+    }
+    out.push(Piece { comment: false, lines: lines, s: 0, e: 0 });
+    out
+}
+
+// `src[s..e]` without trailing whitespace (Rust's `trim_end`).
+fn trim_end(src: Vec<i64>, s: u64, e: u64) -> u64 {
+    let mut end = e;
+    while end > s && (src[end - 1] == 32 || src[end - 1] == 9 || src[end - 1] == 10 || src[end - 1] == 13) { end -= 1; }
+    end
+}
+
+struct Printer {
+    src: Vec<i64>,
+    toks: Vec<token.Token>,
+    codes: Vec<i64>,
+    out: Vec<i64>,
+    brace: Vec<bool>,
+    broke: Vec<bool>,
+    need_break: bool,
+}
+
+impl Printer {
+    fn depth(&self) -> u64 {
+        let mut broken: u64 = 0;
+        let mut i: u64 = 0;
+        while i < self.broke.len() {
+            if self.broke[i] { broken += 1; }
+            i += 1;
+        }
+        let n = self.brace.len();
+        if n > 0 && !self.brace[n - 1] && !self.broke[n - 1] { broken += 1; }
+        broken
+    }
+
+    fn ends_with_nl(&self) -> bool {
+        self.out.len() > 0 && self.out[self.out.len() - 1] == 10
+    }
+
+    fn newline(&mut self, blank: bool) {
+        while self.out.len() > 0 && self.out[self.out.len() - 1] == 32 { self.out.pop(); }
+        if self.out.len() == 0 { return; }
+        if !self.ends_with_nl() { self.out.push(10); }
+        if blank && !(self.out.len() >= 2 && self.out[self.out.len() - 2] == 10) { self.out.push(10); }
+        let d = self.depth();
+        let mut k: u64 = 0;
+        while k < d {
+            self.out.push(32);
+            self.out.push(32);
+            self.out.push(32);
+            self.out.push(32);
+            k += 1;
+        }
+        self.need_break = false;
+    }
+
+    fn at_line_start(&self) -> bool {
+        if self.out.len() == 0 { return true; }
+        let mut i = self.out.len();
+        while i > 0 && self.out[i - 1] == 32 { i -= 1; }
+        i > 0 && self.out[i - 1] == 10
+    }
+
+    fn text(&mut self, t: token.Token) {
+        let mut i = t.span.start;
+        while i < t.span.end {
+            self.out.push(self.src[i]);
+            i += 1;
+        }
+    }
+
+    fn breaks_after(&self, prev: u64, next: u64) -> bool {
+        let n = self.brace.len();
+        if n == 0 { return false; }
+        let top_broke = self.broke[n - 1];
+        let top_brace = self.brace[n - 1];
+        let p = self.codes[prev];
+        let q = self.codes[next];
+        if p == 8 { return top_broke && q != 9; }
+        if p == 13 { return top_brace && top_broke; }
+        if p == 9 {
+            return top_brace && top_broke && q != 104 && q != 13 && q != 12 && q != 7 && q != 16 && q != 9 && q != 43;
+        }
+        false
+    }
+
+    // Whether a space separates `prev` and `next`; `before` precedes `prev`.
+    fn space(&self, before: i64, prev: u64, next: u64, prev_end: u64) -> bool {
+        let source_space = prev_end < self.toks[next].span.start;
+        let p = self.codes[prev];
+        let q = self.codes[next];
+        if q == 12 || q == 13 || q == 7 || q == 11 || q == 16 || q == 43 || q == 14 || q == 15 { return false; }
+        if p == 6 || p == 10 || p == 16 || p == 15 || p == 36 || p == 35 { return false; }
+        if q == 17 || q == 18 || p == 17 || p == 18 { return false; }
+        if p == 8 && q == 9 { return false; }
+        if is_operand_end(p) && (q == 6 || q == 10) { return false; }
+        if p == 121 && q == 6 { return false; }
+        if p == 29 || p == 31 || p == 42 || p == 34 || q == 29 || q == 31 || q == 42 || q == 34 { return source_space; }
+        if p == 22 { return before >= 0 && is_operand_end(self.codes[before as u64]); }
+        true
+    }
+
+    fn run(&mut self) {
+        // Index of each opening bracket's matching closer.
+        let mut closers: Vec<i64> = Vec.new();
+        let mut stack: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.toks.len() {
+            closers.push(-1);
+            i += 1;
+        }
+        i = 0;
+        while i < self.toks.len() {
+            let c = self.codes[i];
+            if is_opener(c) {
+                stack.push(i);
+            } else if is_closer(c) {
+                if stack.len() > 0 {
+                    let o = stack.pop();
+                    closers[o] = i as i64;
+                }
+            }
+            i += 1;
+        }
+        let mut prev: i64 = -1;
+        let mut before: i64 = -1;
+        let mut end: u64 = 0;
+        i = 0;
+        while i < self.toks.len() {
+            let t = self.toks[i];
+            let kind = self.codes[i];
+            let pieces = gap(self.src, end, t.span.start);
+            let is_eof = kind == 44;
+            let mut trailing: u64 = 0;
+            // A comment written on this line keeps the token beside it.
+            let mut beside = false;
+            let mut k: u64 = 0;
+            while k < pieces.len() {
+                let p = pieces[k];
+                if !p.comment {
+                    trailing = p.lines;
+                    beside = beside && p.lines == 0;
+                } else {
+                    if trailing > 0 || self.need_break {
+                        let after_open = prev >= 0 && self.codes[prev as u64] == 8;
+                        self.newline(trailing > 1 && !after_open);
+                    } else if !self.at_line_start() {
+                        self.out.push(32);
+                    }
+                    let stop = trim_end(self.src, p.s, p.e);
+                    let mut j = p.s;
+                    while j < stop {
+                        self.out.push(self.src[j]);
+                        j += 1;
+                    }
+                    self.need_break = stop >= p.s + 2 && self.src[p.s] == 47 && self.src[p.s + 1] == 47;
+                    beside = true;
+                    trailing = 0;
+                }
+                k += 1;
+            }
+            if is_eof { break; }
+            // A closer leaves its frame first; in a broken frame it starts its own line.
+            let mut forced = self.need_break;
+            if !forced && !beside && prev >= 0 && self.breaks_after(prev as u64, i) { forced = true; }
+            if is_closer(kind) && self.brace.len() > 0 {
+                self.brace.pop();
+                if self.broke.pop() { forced = true; }
+            }
+            if self.out.len() > 0 && (trailing > 0 || forced) {
+                let blank = trailing > 1 && kind != 9 && !(prev >= 0 && self.codes[prev as u64] == 8);
+                self.newline(blank);
+            } else if prev >= 0 {
+                if !self.at_line_start() && self.space(before, prev as u64, i, end) { self.out.push(32); }
+            }
+            self.text(t);
+            if is_opener(kind) {
+                let next = self.toks[i + 1];
+                let nc = self.codes[i + 1];
+                let closes_immediately = nc == 9 || nc == 7 || nc == 11;
+                // A brace block written across lines is expanded; other
+                // brackets break only where the author broke after the opener.
+                let mut until = next.span.start;
+                if kind == 8 && closers[i] >= 0 { until = self.toks[closers[i] as u64].span.start; }
+                let mut newline_between = false;
+                let mut j = t.span.end;
+                while j < until {
+                    if self.src[j] == 10 { newline_between = true; break; }
+                    j += 1;
+                }
+                self.brace.push(kind == 8);
+                self.broke.push(newline_between && !closes_immediately);
+            }
+            before = prev;
+            prev = i as i64;
+            end = t.span.end;
+            i += 1;
+        }
+        while self.out.len() > 0 && (self.out[self.out.len() - 1] == 32 || self.out[self.out.len() - 1] == 10) { self.out.pop(); }
+        self.out.push(10);
+    }
+}
+
+fn codes_of(toks: Vec<token.Token>) -> Vec<i64> {
+    let mut codes: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < toks.len() {
+        codes.push(kc(toks[i].kind));
+        i += 1;
+    }
+    codes
+}
+
+// The token kinds and texts of `src`, flattened, as one comparable vector.
+fn token_signature(src: Vec<i64>, toks: Vec<token.Token>) -> Vec<i64> {
+    let mut sig: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < toks.len() {
+        let t = toks[i];
+        sig.push(kc(t.kind));
+        let mut j = t.span.start;
+        while j < t.span.end {
+            sig.push(src[j]);
+            j += 1;
+        }
+        sig.push(-1);
+        i += 1;
+    }
+    sig
+}
+
+// Every comment of `src` (trailing whitespace trimmed), flattened.
+fn comment_signature(src: Vec<i64>, toks: Vec<token.Token>) -> Vec<i64> {
+    let mut sig: Vec<i64> = Vec.new();
+    let mut end: u64 = 0;
+    let mut i: u64 = 0;
+    while i < toks.len() {
+        let t = toks[i];
+        let pieces = gap(src, end, t.span.start);
+        let mut k: u64 = 0;
+        while k < pieces.len() {
+            let p = pieces[k];
+            if p.comment {
+                let stop = trim_end(src, p.s, p.e);
+                let mut j = p.s;
+                while j < stop {
+                    sig.push(src[j]);
+                    j += 1;
+                }
+                sig.push(-1);
+            }
+            k += 1;
+        }
+        end = t.span.end;
+        i += 1;
+    }
+    sig
+}
+
+fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Format `src`. Not ok if it does not lex, or if the result would not be
+// token-for-token equivalent to the input.
+pub fn format(src: Vec<i64>) -> Formatted {
+    let lexed = lexer.lex(src);
+    if lexed.diags.len() > 0 { return Formatted { ok: false, text: Vec.new() }; }
+    let mut p = Printer {
+        src: src,
+        toks: lexed.tokens,
+        codes: codes_of(lexed.tokens),
+        out: Vec.new(),
+        brace: Vec.new(),
+        broke: Vec.new(),
+        need_break: false,
+    };
+    p.run();
+    let again = lexer.lex(p.out);
+    if again.diags.len() > 0 { return Formatted { ok: false, text: Vec.new() }; }
+    if !same(token_signature(src, lexed.tokens), token_signature(p.out, again.tokens)) {
+        return Formatted { ok: false, text: Vec.new() };
+    }
+    if !same(comment_signature(src, lexed.tokens), comment_signature(p.out, again.tokens)) {
+        return Formatted { ok: false, text: Vec.new() };
+    }
+    Formatted { ok: true, text: p.out }
+}

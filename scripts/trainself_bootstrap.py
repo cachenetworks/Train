@@ -19,7 +19,8 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py --install DIR  # also install
 
 --install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
-compiler looks for its runtime and standard library.
+compiler looks for its runtime and standard library, and builds the language
+server DIR/trainlsp with it.
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -131,6 +132,18 @@ def main():
                 shutil.rmtree(railway)
             shutil.copytree(os.path.join(ROOT, "railway"), railway)
             print("installed: %s" % final)
+            # The language server, written in Train and built by the compiler just installed.
+            server = os.path.join(target, "trainlsp" + SUFFIX)
+            command = [final, os.path.join(SELF, "src", "trainlsp.train"), "--rt", os.path.join(target, "rt"), "--clang", clang]
+            for name in ("io.ll", "cli.ll"):
+                command += ["--link", os.path.join(RT, name)]
+            if WINDOWS:
+                command += ["--link", "-Wl,/STACK:268435456"]
+            command += ["-o", server]
+            done = subprocess.run(command, capture_output=True, text=True)
+            if done.returncode != 0:
+                sys.exit("trainself_bootstrap: building trainlsp failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
+            print("installed: %s" % server)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

@@ -530,6 +530,7 @@ dependencies = [
  "cc",
  "object",
  "proptest",
+ "serde_json",
  "train-ast",
  "train-codegen",
  "train-diagnostics",

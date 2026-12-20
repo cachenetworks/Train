@@ -1,0 +1,1022 @@
+carriage lsp_front;
+
+// The Train front end as the language server (`trainlsp`) uses it: load a
+// program with editor buffers standing in for files on disk, resolve and
+// check it in process, and answer the editor queries (outline, hover type,
+// definition) from the syntax tree and the checker's per-expression types.
+// Port of `crates/locomotive/src/ide.rs`; see D-077 for what differs.
+board token;
+board lexer;
+board ast;
+board loader;
+board modules;
+board prelude;
+board check;
+board lsp_text;
+
+// A diagnostic and the module (file) it belongs to. The resolver and checker
+// do not say which file a diagnostic is in, so theirs are attributed to the
+// entry module (module 0).
+pub struct FDiag {
+    pub file: u64,
+    pub start: u64,
+    pub end: u64,
+    pub code: String,
+    pub msg: String,
+}
+
+pub struct Analysis {
+    pub names: loader.Table,
+    pub paths: loader.Table,
+    pub srcs: loader.Table,
+    // Every module parsed into one arena, as the loader left it (names are
+    // not yet prefixed by their carriage).
+    pub tree: ast.Ast,
+    pub marks: Vec<u64>,
+    // The checker's type code of every expression; empty if checking did not run.
+    pub types: Vec<u32>,
+    pub diags: Vec<FDiag>,
+}
+
+fn add(diags: Vec<FDiag>, file: u64, d: token.Diag) -> Vec<FDiag> {
+    let mut out = diags;
+    out.push(FDiag { file: file, start: d.start, end: d.end, code: d.code, msg: d.msg });
+    out
+}
+
+// Load, resolve and check the program. `request` is the loader's request:
+// the entry path, then the Railway directory. `ov_keys` and `ov_srcs` are the
+// open buffers (see `loader.load_with`).
+pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool) -> Analysis {
+    let out = loader.load_with(request, ov_keys, ov_srcs, fold);
+    let mut diags: Vec<FDiag> = Vec.new();
+    let mut types: Vec<u32> = Vec.new();
+    let mut i: u64 = 0;
+    while i < out.diags.len() {
+        let d = out.diags[i];
+        diags.push(FDiag { file: d.file, start: d.start, end: d.end, code: d.code, msg: d.msg });
+        i += 1;
+    }
+    if out.diags.len() == 0 {
+        let resolved = modules.resolve(out.ast, out.marks, out.names);
+        let mut fatal = false;
+        i = 0;
+        while i < resolved.diags.len() {
+            let d = resolved.diags[i];
+            if d.code != String.from("T0033") { fatal = true; }
+            diags = add(diags, 0, d);
+            i += 1;
+        }
+        if !fatal {
+            let program = prelude.add(resolved.ast);
+            let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+            i = 0;
+            while i < checked.diags.len() {
+                diags = add(diags, 0, checked.diags[i]);
+                i += 1;
+            }
+            types = checked.types;
+        }
+    }
+    Analysis { names: out.names, paths: out.paths, srcs: out.srcs, tree: out.ast, marks: out.marks, types: types, diags: diags }
+}
+
+// Keyword codes the queries look for.
+fn kw_code(k: token.Kw) -> i64 {
+    match k {
+        token.Kw.Fn => 1,
+        token.Kw.Let => 2,
+        token.Kw.Mut => 3,
+        token.Kw.Struct => 4,
+        token.Kw.Enum => 5,
+        token.Kw.Trait => 6,
+        token.Kw.Pub => 7,
+        token.Kw.Unsafe => 8,
+        token.Kw.Async => 9,
+        _ => 0,
+    }
+}
+
+// The tokens of one module, to find the spans of declared names (the syntax
+// tree keeps only whole-declaration spans).
+struct Toks { t: Vec<token.Token> }
+
+impl Toks {
+    // Index of the first token starting at or after `from`.
+    fn first_at(&self, from: u64) -> u64 {
+        let mut lo: u64 = 0;
+        let mut hi = self.t.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.t[mid].span.start < from { lo = mid + 1; } else { hi = mid; }
+        }
+        lo
+    }
+
+    fn kw(&self, i: u64) -> i64 {
+        match self.t[i].kind {
+            token.TokKind.Keyword(k) => kw_code(k),
+            _ => 0,
+        }
+    }
+
+    fn is_ident(&self, i: u64) -> bool {
+        match self.t[i].kind {
+            token.TokKind.Ident(_) => true,
+            _ => false,
+        }
+    }
+
+    fn is_amp(&self, i: u64) -> bool {
+        match self.t[i].kind {
+            token.TokKind.Amp => true,
+            _ => false,
+        }
+    }
+
+    // 1 opening bracket, 2 closing bracket, 3 `{`, 4 `(`, 5 `.`, 6 `<`, 7 `>`, 8 name.
+    fn tag(&self, i: u64) -> i64 {
+        match self.t[i].kind {
+            token.TokKind.LParen => 4,
+            token.TokKind.LBrace => 3,
+            token.TokKind.LBracket => 1,
+            token.TokKind.RParen => 2,
+            token.TokKind.RBrace => 2,
+            token.TokKind.RBracket => 2,
+            token.TokKind.Dot => 5,
+            token.TokKind.Lt => 6,
+            token.TokKind.Gt => 7,
+            token.TokKind.Ident(_) => 8,
+            _ => 0,
+        }
+    }
+
+    // The end of the bracket group opened by token `from`.
+    fn close_end(&self, from: u64) -> u64 {
+        let mut depth: u64 = 0;
+        let mut i = from;
+        while i < self.t.len() {
+            let g = self.tag(i);
+            if g == 1 || g == 3 || g == 4 { depth += 1; }
+            if g == 2 {
+                if depth <= 1 { return self.t[i].span.end; }
+                depth -= 1;
+            }
+            i += 1;
+        }
+        self.t[self.t.len() - 1].span.end
+    }
+
+    // Index of the first token with tag `want` starting at or after `from`.
+    fn find_tag(&self, from: u64, want: i64) -> u64 {
+        let mut i = self.first_at(from);
+        while i + 1 < self.t.len() && self.tag(i) != want { i += 1; }
+        i
+    }
+
+    // The end of the group opened by the first token tagged `want` at or after `from`.
+    fn group_end(&self, from: u64, want: i64) -> u64 {
+        self.close_end(self.find_tag(from, want))
+    }
+
+    // The end of a type written from token `i` on: a name, its `.` parts and
+    // `<..>` arguments.
+    fn type_end(&self, from: u64) -> u64 {
+        let mut i = self.first_at(from);
+        if self.tag(i) != 8 { return from; }
+        let mut end = self.t[i].span.end;
+        i += 1;
+        while i + 1 < self.t.len() {
+            let g = self.tag(i);
+            if g == 5 && self.tag(i + 1) == 8 {
+                end = self.t[i + 1].span.end;
+                i += 2;
+            } else if g == 6 {
+                let mut depth: u64 = 0;
+                while i + 1 < self.t.len() {
+                    let h = self.tag(i);
+                    if h == 6 { depth += 1; }
+                    if h == 7 { depth -= 1; }
+                    end = self.t[i].span.end;
+                    i += 1;
+                    if depth == 0 { break; }
+                }
+            } else {
+                break;
+            }
+        }
+        end
+    }
+
+    // Where a declaration starts: its `pub`, `unsafe` and `async` count too.
+    fn decl_start(&self, start: u64) -> u64 {
+        let mut i = self.first_at(start);
+        if i >= self.t.len() { return start; }
+        while i > 0 && self.kw(i - 1) >= 7 { i -= 1; }
+        self.t[i].span.start
+    }
+
+    // The end of the last token in `start..end`: declaration spans run on
+    // to the next token, but an editor wants them to stop at the `}`.
+    fn last_end(&self, start: u64, end: u64) -> u64 {
+        let mut i = self.first_at(end);
+        while i > 0 {
+            i -= 1;
+            if self.t[i].span.start < start { break; }
+            if self.t[i].span.end <= end && self.t[i].span.end > self.t[i].span.start {
+                return self.t[i].span.end;
+            }
+        }
+        end
+    }
+
+    // The span of the name after the first keyword `want` at or after `from`.
+    fn name_after(&self, from: u64, want: i64) -> token.Span {
+        let mut i = self.first_at(from);
+        while i < self.t.len() && self.kw(i) != want { i += 1; }
+        i += 1;
+        while i < self.t.len() {
+            if self.is_ident(i) { return self.t[i].span; }
+            if self.kw(i) == 3 || self.is_amp(i) { i += 1; } else { break; }
+        }
+        token.Span { start: from, end: from }
+    }
+}
+
+// True extents of the expressions of one module. The parser records only the
+// first token of most expressions (`self.i` is the span of its `.`), so the
+// ends are rebuilt from the children and the brackets in the token stream.
+struct Ext {
+    base: u64,
+    lo: Vec<u64>,
+    hi: Vec<u64>,
+}
+
+impl Ext {
+    fn start(&self, id: u32) -> u64 { self.lo[(id as u64) - self.base] }
+
+    fn end(&self, id: u32) -> u64 { self.hi[(id as u64) - self.base] }
+}
+
+// The tokens of a module, followed (inside each string literal) by the tokens
+// of its `{..}` interpolations, so expressions in a hole can be measured too.
+fn toks(src: Vec<i64>) -> Toks {
+    let lexed = lexer.lex(src).tokens;
+    let mut all: Vec<token.Token> = Vec.new();
+    let mut k: u64 = 0;
+    while k < lexed.len() {
+        let tk = lexed[k];
+        all.push(tk);
+        let mut is_str = false;
+        match tk.kind {
+            token.TokKind.Str(_, _) => { is_str = true; },
+            _ => {},
+        }
+        if is_str && tk.span.end >= tk.span.start + 2 {
+            let stop = tk.span.end - 1;
+            let mut i = tk.span.start + 1;
+            while i < stop {
+                let c = src[i];
+                if c == 92 {
+                    i += 2;
+                } else if (c == 123 || c == 125) && i + 1 < stop && src[i + 1] == c {
+                    i += 2;
+                } else if c == 123 {
+                    let mut depth: u64 = 1;
+                    let mut j = i + 1;
+                    while j < stop {
+                        if src[j] == 123 { depth += 1; }
+                        if src[j] == 125 {
+                            depth -= 1;
+                            if depth == 0 { break; }
+                        }
+                        j += 1;
+                    }
+                    if depth != 0 { break; }
+                    let sub = lexer.lex(lsp_text.part(src, i + 1, j)).tokens;
+                    let mut q: u64 = 0;
+                    while q + 1 < sub.len() {
+                        all.push(token.Token { kind: sub[q].kind, span: token.Span { start: sub[q].span.start + i + 1, end: sub[q].span.end + i + 1 } });
+                        q += 1;
+                    }
+                    i = j + 1;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        k += 1;
+    }
+    Toks { t: all }
+}
+
+// One outline entry. `kind` is the LSP symbol kind.
+pub struct Sym {
+    pub name: Vec<i64>,
+    pub kind: i64,
+    pub start: u64,
+    pub end: u64,
+    pub n0: u64,
+    pub n1: u64,
+}
+
+pub struct Found {
+    pub found: bool,
+    // The module (file) the span is in.
+    pub file: u64,
+    pub start: u64,
+    pub end: u64,
+    pub text: Vec<i64>,
+}
+
+fn nothing() -> Found {
+    Found { found: false, file: 0, start: 0, end: 0, text: Vec.new() }
+}
+
+// A scope entry: a name, whether it is a `let` (the only bindings definition
+// lookup follows, as in `ide.rs`) and the let's id.
+struct Walk {
+    a: ast.Ast,
+    target: u32,
+    names: Vec<String>,
+    lets: Vec<i64>,
+    done: bool,
+    hit: bool,
+    hit_let: i64,
+}
+
+impl Walk {
+    fn push(&mut self, name: String, let_id: i64) {
+        self.names.push(name);
+        self.lets.push(let_id);
+    }
+
+    fn cut(&mut self, to: u64) {
+        while self.names.len() > to {
+            self.names.pop();
+            self.lets.pop();
+        }
+    }
+
+    // Does the name `name` resolve to a binding at the target? Records the
+    // innermost one.
+    fn look(&mut self, name: String) {
+        let mut i = self.names.len();
+        while i > 0 {
+            i -= 1;
+            if self.names[i] == name {
+                self.hit = true;
+                self.hit_let = self.lets[i];
+                return;
+            }
+        }
+    }
+
+    fn pat(&mut self, id: u32) {
+        let p = self.a.pats[id as u64];
+        match p.kind {
+            ast.PatKind.Ident(n) => { self.push(n, -1); },
+            ast.PatKind.Variant(_, _, args) => {
+                let mut i: u64 = 0;
+                while i < args.len() {
+                    self.pat(args[i]);
+                    i += 1;
+                }
+            },
+            _ => {},
+        }
+    }
+
+    fn block(&mut self, id: u32) {
+        if self.done { return; }
+        let b = self.a.blocks[id as u64];
+        let mark = self.names.len();
+        let mut i: u64 = 0;
+        while i < b.stmts.len() {
+            let s = self.a.stmts[b.stmts[i] as u64];
+            match s.kind {
+                ast.SKind.Let(lid) => {
+                    let l = self.a.lets[lid as u64];
+                    self.expr(l.init);
+                    self.push(l.name, lid as i64);
+                },
+                ast.SKind.ExprStmt(eid) => { self.expr(eid); },
+            }
+            i += 1;
+        }
+        if b.has_tail { self.expr(b.tail); }
+        self.cut(mark);
+    }
+
+    fn exprs(&mut self, ids: Vec<u32>) {
+        let mut i: u64 = 0;
+        while i < ids.len() {
+            self.expr(ids[i]);
+            i += 1;
+        }
+    }
+
+    fn expr(&mut self, id: u32) {
+        if self.done || id == ast.none_id() { return; }
+        let e = self.a.exprs[id as u64];
+        if id == self.target {
+            match e.kind {
+                ast.EKind.Ident(n) => { self.look(n); },
+                ast.EKind.Call(n, _) => { self.look(n); },
+                ast.EKind.MethodCall(r, _, _) => {
+                    let re = self.a.exprs[r as u64];
+                    match re.kind {
+                        ast.EKind.Ident(n) => { self.look(n); },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+            self.done = true;
+            return;
+        }
+        match e.kind {
+            ast.EKind.Str(parts) => {
+                let mut i: u64 = 0;
+                while i < parts.len() {
+                    match parts[i] {
+                        ast.StrPart.Hole(h) => { self.expr(h); },
+                        _ => {},
+                    }
+                    i += 1;
+                }
+            },
+            ast.EKind.Unary(_, x) => { self.expr(x); },
+            ast.EKind.Binary(_, x, y) => { self.expr(x); self.expr(y); },
+            ast.EKind.Assign(x, y) => { self.expr(x); self.expr(y); },
+            ast.EKind.AssignOp(_, x, y) => { self.expr(x); self.expr(y); },
+            ast.EKind.Call(_, args) => { self.exprs(args); },
+            ast.EKind.MethodCall(r, _, args) => { self.expr(r); self.exprs(args); },
+            ast.EKind.Field(x, _) => { self.expr(x); },
+            ast.EKind.Index(x, y) => { self.expr(x); self.expr(y); },
+            ast.EKind.Cast(x, _) => { self.expr(x); },
+            ast.EKind.If(c, t, f) => { self.expr(c); self.block(t); self.expr(f); },
+            ast.EKind.While(c, b) => { self.expr(c); self.block(b); },
+            ast.EKind.Loop(b) => { self.block(b); },
+            ast.EKind.Block(b) => { self.block(b); },
+            ast.EKind.Return(x) => { self.expr(x); },
+            ast.EKind.StructLit(_, _, fields) => {
+                let mut i: u64 = 0;
+                while i < fields.len() {
+                    self.expr(self.a.field_inits[fields[i] as u64].value);
+                    i += 1;
+                }
+            },
+            ast.EKind.ArrayLit(args) => { self.exprs(args); },
+            ast.EKind.ArrayRepeat(x, _) => { self.expr(x); },
+            ast.EKind.Match(s, arms) => {
+                self.expr(s);
+                let mut i: u64 = 0;
+                while i < arms.len() {
+                    let arm = self.a.arms[arms[i] as u64];
+                    let mark = self.names.len();
+                    self.pat(arm.pat);
+                    self.expr(arm.body);
+                    self.cut(mark);
+                    i += 1;
+                }
+            },
+            ast.EKind.For(fid) => {
+                let f = self.a.fors[fid as u64];
+                if f.is_range {
+                    self.expr(f.start);
+                    self.expr(f.end);
+                } else {
+                    self.expr(f.iterable);
+                }
+                let mark = self.names.len();
+                if f.name.len() > 0 { self.push(f.name, -1); }
+                self.block(f.body);
+                self.cut(mark);
+            },
+            ast.EKind.Closure(params, body) => {
+                let mark = self.names.len();
+                let mut i: u64 = 0;
+                while i < params.len() {
+                    self.push(self.a.closure_params[params[i] as u64].name, -1);
+                    i += 1;
+                }
+                self.expr(body);
+                self.cut(mark);
+            },
+            ast.EKind.Try(x) => { self.expr(x); },
+            ast.EKind.Track(x) => { self.expr(x); },
+            ast.EKind.Task(_, _, args) => { self.exprs(args); },
+            _ => {},
+        }
+    }
+
+    // Walk function `fid`'s body with its parameters in scope.
+    fn function(&mut self, fid: u32) {
+        let f = self.a.fns[fid as u64];
+        if f.body == ast.none_id() { return; }
+        self.cut(0);
+        if f.receiver != 0 { self.push(String.from("self"), -1); }
+        let mut i: u64 = 0;
+        while i < f.params.len() {
+            self.push(self.a.params[f.params[i] as u64].name, -1);
+            i += 1;
+        }
+        self.block(f.body);
+    }
+}
+
+fn covers(s: token.Span, offset: u64) -> bool {
+    s.start <= offset && offset <= s.end
+}
+
+fn int_name(code: u32) -> String {
+    if code == 1 { return String.from("bool"); }
+    if code == 2 { return String.from("char"); }
+    if code == 3 { return String.from("String"); }
+    if code == 4 { return String.from("i8"); }
+    if code == 5 { return String.from("i16"); }
+    if code == 6 { return String.from("i32"); }
+    if code == 7 { return String.from("i64"); }
+    if code == 8 { return String.from("u8"); }
+    if code == 9 { return String.from("u16"); }
+    if code == 10 { return String.from("u32"); }
+    if code == 11 { return String.from("u64"); }
+    String.new()
+}
+
+impl Analysis {
+    // Module whose source holds `path` (compared as loaded), or -1.
+    pub fn module_of(&self, path: Vec<i64>, fold: bool) -> i64 {
+        let key = loader.path_key(path, fold);
+        let mut m: u64 = 0;
+        while m < self.paths.size() {
+            if lsp_text.same(loader.path_key(self.paths.get(m), fold), key) { return m as i64; }
+            m += 1;
+        }
+        return -1;
+    }
+
+    fn item_start(&self, m: u64) -> u64 { self.marks[m * 8 + 3] }
+
+    fn item_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8 + 3] }
+
+    fn expr_start(&self, m: u64) -> u64 { self.marks[m * 8] }
+
+    fn expr_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8] }
+
+    // Top-level declarations of module `m` in source order.
+    pub fn symbols(&self, m: u64) -> Vec<Sym> {
+        let mut out: Vec<Sym> = Vec.new();
+        let t = toks(self.srcs.get(m));
+        let mut i = self.item_start(m);
+        let end = self.item_end(m);
+        while i < end {
+            let item = self.tree.items[i];
+            match item.kind {
+                ast.IKind.FnItem(id) => {
+                    let f = self.tree.fns[id as u64];
+                    let n = t.name_after(f.span.start, 1);
+                    out.push(Sym { name: lsp_text.lit(f.name), kind: 12, start: t.decl_start(f.span.start), end: t.last_end(f.span.start, f.span.end), n0: n.start, n1: n.end });
+                },
+                ast.IKind.StructItem(id) => {
+                    let s = self.tree.structs[id as u64];
+                    let n = t.name_after(s.span.start, 4);
+                    out.push(Sym { name: lsp_text.lit(s.name), kind: 23, start: t.decl_start(s.span.start), end: t.last_end(s.span.start, s.span.end), n0: n.start, n1: n.end });
+                },
+                ast.IKind.EnumItem(id) => {
+                    let s = self.tree.enums[id as u64];
+                    let n = t.name_after(s.span.start, 5);
+                    out.push(Sym { name: lsp_text.lit(s.name), kind: 10, start: t.decl_start(s.span.start), end: t.last_end(s.span.start, s.span.end), n0: n.start, n1: n.end });
+                },
+                ast.IKind.TraitItem(id) => {
+                    let s = self.tree.traits[id as u64];
+                    let n = t.name_after(s.span.start, 6);
+                    out.push(Sym { name: lsp_text.lit(s.name), kind: 11, start: t.decl_start(s.span.start), end: t.last_end(s.span.start, s.span.end), n0: n.start, n1: n.end });
+                },
+                ast.IKind.ImplItem(id) => {
+                    let b = self.tree.impls[id as u64];
+                    let ty = lsp_text.lit(self.tree.types[b.ty as u64].name);
+                    let mut k: u64 = 0;
+                    while k < b.methods.len() {
+                        let f = self.tree.fns[b.methods[k] as u64];
+                        let n = t.name_after(f.span.start, 1);
+                        let mut name = ty;
+                        name.push(46);
+                        name = lsp_text.join(name, lsp_text.lit(f.name));
+                        out.push(Sym { name: name, kind: 6, start: t.decl_start(f.span.start), end: t.last_end(f.span.start, f.span.end), n0: n.start, n1: n.end });
+                        k += 1;
+                    }
+                },
+                ast.IKind.DepartItem(_) => {
+                    let stop = t.last_end(item.span.start, item.span.end);
+                    out.push(Sym { name: lsp_text.lit(String.from("depart")), kind: 12, start: item.span.start, end: stop, n0: item.span.start, n1: stop });
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+        out
+    }
+
+    // The name of the type with checker code `code`, or empty if it is not
+    // one the server can name (unit, generic instances, function types).
+    fn type_name(&self, code: u32) -> Vec<i64> {
+        let n = int_name(code);
+        if n.len() > 0 { return lsp_text.lit(n); }
+        if code >= 20000000 {
+            let d = code - 20000000;
+            let inner = self.type_name(d / 2);
+            if inner.len() == 0 { return inner; }
+            let mut out = lsp_text.lit(String.from("Vec<"));
+            if d % 2 == 1 { out = lsp_text.lit(String.from("Slice<")); }
+            out = lsp_text.join(out, inner);
+            out.push(62);
+            return out;
+        }
+        if code >= 1000 && code < 2000 {
+            let mut want = (code - 1000) as u64;
+            let mut i: u64 = 0;
+            while i < self.tree.items.len() {
+                match self.tree.items[i].kind {
+                    ast.IKind.StructItem(id) => {
+                        if want == 0 { return lsp_text.lit(self.tree.structs[id as u64].name); }
+                        want -= 1;
+                    },
+                    _ => {},
+                }
+                i += 1;
+            }
+        }
+        if code >= 2000 && code < 3000 {
+            let mut want = (code - 2000) as u64;
+            let mut i: u64 = 0;
+            while i < self.tree.items.len() {
+                match self.tree.items[i].kind {
+                    ast.IKind.EnumItem(id) => {
+                        if want == 0 { return lsp_text.lit(self.tree.enums[id as u64].name); }
+                        want -= 1;
+                    },
+                    _ => {},
+                }
+                i += 1;
+            }
+        }
+        Vec.new()
+    }
+
+    fn extents(&self, m: u64, t: Toks) -> Ext {
+        let base = self.expr_start(m);
+        let stop = self.expr_end(m);
+        let mut x = Ext { base: base, lo: Vec.new(), hi: Vec.new() };
+        let mut id = base;
+        while id < stop {
+            let e = self.tree.exprs[id];
+            let s0 = e.span;
+            let mut a = s0.start;
+            let mut b = s0.end;
+            match e.kind {
+                ast.EKind.Unary(_, c) => { b = x.end(c as u32); },
+                ast.EKind.Binary(_, l, r) => { a = x.start(l); b = x.end(r); },
+                ast.EKind.Assign(l, r) => { a = x.start(l); b = x.end(r); },
+                ast.EKind.AssignOp(_, l, r) => { a = x.start(l); b = x.end(r); },
+                ast.EKind.Cast(c, _) => { a = x.start(c); b = t.type_end(x.end(c)); },
+                ast.EKind.Call(_, _) => { b = t.group_end(s0.start, 4); },
+                ast.EKind.MethodCall(r, _, _) => {
+                    a = x.start(r);
+                    let i = t.first_at(s0.start);
+                    b = t.close_end(t.find_tag(t.t[i + 1].span.end, 4));
+                },
+                ast.EKind.Field(r, _) => {
+                    a = x.start(r);
+                    let i = t.first_at(s0.start);
+                    b = t.t[i + 1].span.end;
+                },
+                ast.EKind.Index(c, _) => { a = x.start(c); b = t.group_end(s0.start, 1); },
+                ast.EKind.Try(c) => { a = x.start(c); },
+                ast.EKind.If(c, th, el) => {
+                    b = t.group_end(x.end(c), 3);
+                    if el != ast.none_id() && (el as u64) < id { b = x.end(el); }
+                },
+                ast.EKind.While(c, _) => { b = t.group_end(x.end(c), 3); },
+                ast.EKind.Loop(_) => { b = t.group_end(s0.start, 3); },
+                ast.EKind.Block(bid) => {
+                    let open = self.tree.blocks[bid as u64].span.start;
+                    if open < a { a = open; }
+                    b = t.group_end(open, 3);
+                },
+                ast.EKind.Return(c) => { if c != ast.none_id() { b = x.end(c); } },
+                ast.EKind.StructLit(_, _, _) => { b = t.group_end(s0.start, 3); },
+                ast.EKind.ArrayLit(_) => { b = t.group_end(s0.start, 1); },
+                ast.EKind.ArrayRepeat(_, _) => { b = t.group_end(s0.start, 1); },
+                ast.EKind.Match(c, _) => { b = t.group_end(x.end(c), 3); },
+                ast.EKind.For(fid) => {
+                    let f = self.tree.fors[fid as u64];
+                    let mut at = f.iterable;
+                    if f.is_range { at = f.end; }
+                    b = t.group_end(x.end(at), 3);
+                },
+                ast.EKind.Closure(_, body) => { b = x.end(body); },
+                ast.EKind.Track(body) => { b = x.end(body); },
+                _ => {},
+            }
+            if b < a { b = a; }
+            x.lo.push(a);
+            x.hi.push(b);
+            id += 1;
+        }
+        x
+    }
+
+    // The type of the impl block around offset `at`.
+    fn self_type(&self, at: u64) -> Vec<i64> {
+        let mut i: u64 = 0;
+        while i < self.tree.items.len() {
+            let item = self.tree.items[i];
+            match item.kind {
+                ast.IKind.ImplItem(id) => {
+                    if covers(item.span, at) {
+                        return lsp_text.lit(self.tree.types[self.tree.impls[id as u64].ty as u64].name);
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+        Vec.new()
+    }
+
+    // The declared type of field `fname` of struct `sname` when it is a plain name.
+    fn field_type(&self, sname: Vec<i64>, fname: String) -> Vec<i64> {
+        let mut i: u64 = 0;
+        while i < self.tree.items.len() {
+            match self.tree.items[i].kind {
+                ast.IKind.StructItem(id) => {
+                    let d = self.tree.structs[id as u64];
+                    if lsp_text.same(lsp_text.lit(d.name), sname) {
+                        let mut k: u64 = 0;
+                        while k < d.fields.len() {
+                            let f = self.tree.field_decls[d.fields[k] as u64];
+                            if f.name == fname {
+                                let ty = self.tree.types[f.ty as u64];
+                                if ty.args.len() == 0 && !ty.is_array && ty.module.len() == 0 { return lsp_text.lit(ty.name); }
+                                return Vec.new();
+                            }
+                            k += 1;
+                        }
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+        Vec.new()
+    }
+
+    // A string literal, or a branch construct whose value is one.
+    fn is_str_literal(&self, e: u32) -> bool {
+        let x = self.tree.exprs[e as u64];
+        match x.kind {
+            ast.EKind.Str(_) => { return true; },
+            ast.EKind.Match(_, arms) => {
+                if arms.len() == 0 { return false; }
+                return self.is_str_literal(self.tree.arms[arms[0] as u64].body);
+            },
+            ast.EKind.Block(b) => { return self.block_is_str(b); },
+            ast.EKind.If(_, th, _) => { return self.block_is_str(th); },
+            _ => { return false; },
+        }
+    }
+
+    fn block_is_str(&self, b: u32) -> bool {
+        let blk = self.tree.blocks[b as u64];
+        blk.has_tail && self.is_str_literal(blk.tail)
+    }
+
+    // The type shown for expression `e`: the checker's type code, with the
+    // few cases the code cannot tell apart settled from the expression itself
+    // (a string literal is `str`, a statement-like expression is `()`).
+    fn expr_type(&self, e: u32) -> Vec<i64> {
+        let x = self.tree.exprs[e as u64];
+        let code = self.types[e as u64];
+        if code == 3 && self.is_str_literal(e) { return lsp_text.lit(String.from("str")); }
+        if code != 0 { return self.type_name(code); }
+        match x.kind {
+            ast.EKind.Ident(n) => {
+                if n == String.from("self") { return self.self_type(x.span.start); }
+            },
+            ast.EKind.Field(base, fname) => {
+                let bt = self.expr_type(base);
+                if bt.len() > 0 { return self.field_type(bt, fname); }
+            },
+            _ => {},
+        }
+        let unit = lsp_text.lit(String.from("()"));
+        match x.kind {
+            ast.EKind.Assign(_, _) => { return unit; },
+            ast.EKind.AssignOp(_, _, _) => { return unit; },
+            ast.EKind.While(_, _) => { return unit; },
+            ast.EKind.For(_) => { return unit; },
+            ast.EKind.Call(name, _) => {
+                if name == String.from("say") { return unit; }
+                let mut i: u64 = 0;
+                while i < self.tree.items.len() {
+                    match self.tree.items[i].kind {
+                        ast.IKind.FnItem(id) => {
+                            let f = self.tree.fns[id as u64];
+                            if f.name == name && !f.has_ret { return unit; }
+                        },
+                        _ => {},
+                    }
+                    i += 1;
+                }
+            },
+            _ => {},
+        }
+        Vec.new()
+    }
+
+    // The expression of module `m` covering `offset` with the smallest span.
+    fn innermost(&self, m: u64, offset: u64, x: Ext) -> i64 {
+        let mut best: i64 = -1;
+        let mut best_len: u64 = 0;
+        let mut i = self.expr_start(m);
+        let end = self.expr_end(m);
+        while i < end {
+            let s = token.Span { start: x.start(i as u32), end: x.end(i as u32) };
+            if covers(s, offset) {
+                let len = s.end - s.start;
+                if best < 0 || len <= best_len {
+                    best = i as i64;
+                    best_len = len;
+                }
+            }
+            i += 1;
+        }
+        best
+    }
+
+    // The innermost expression at `offset` and its type.
+    pub fn type_at(&self, m: u64, offset: u64) -> Found {
+        if self.types.len() == 0 { return nothing(); }
+        let x = self.extents(m, toks(self.srcs.get(m)));
+        let e = self.innermost(m, offset, x);
+        if e < 0 { return nothing(); }
+        let name = self.expr_type(e as u32);
+        if name.len() == 0 { return nothing(); }
+        let s = token.Span { start: x.start(e as u32), end: x.end(e as u32) };
+        Found { found: true, file: m, start: s.start, end: s.end, text: name }
+    }
+
+    fn fn_name_span(&self, m: u64, fid: u32) -> Found {
+        let f = self.tree.fns[fid as u64];
+        let t = toks(self.srcs.get(m));
+        let n = t.name_after(f.span.start, 1);
+        Found { found: true, file: m, start: n.start, end: n.end, text: Vec.new() }
+    }
+
+    // A function named `name` declared at the top level of module `m`.
+    fn find_fn(&self, m: u64, name: String) -> Found {
+        let mut i = self.item_start(m);
+        let end = self.item_end(m);
+        while i < end {
+            match self.tree.items[i].kind {
+                ast.IKind.FnItem(id) => {
+                    if self.tree.fns[id as u64].name == name { return self.fn_name_span(m, id); }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+        nothing()
+    }
+
+    // Method `name` of the type `ty`, in any module.
+    fn find_method(&self, ty: String, name: String) -> Found {
+        let mut m: u64 = 0;
+        while m < self.names.size() {
+            let mut i = self.item_start(m);
+            let end = self.item_end(m);
+            while i < end {
+                match self.tree.items[i].kind {
+                    ast.IKind.ImplItem(id) => {
+                        let b = self.tree.impls[id as u64];
+                        if !b.has_trait && self.tree.types[b.ty as u64].name == ty {
+                            let mut k: u64 = 0;
+                            while k < b.methods.len() {
+                                if self.tree.fns[b.methods[k] as u64].name == name { return self.fn_name_span(m, b.methods[k]); }
+                                k += 1;
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+                i += 1;
+            }
+            m += 1;
+        }
+        nothing()
+    }
+
+    // The module whose carriage is named (or aliased) `name`, or -1.
+    fn module_named(&self, name: Vec<i64>) -> i64 {
+        let mut m: u64 = 1;
+        while m < self.names.size() {
+            if lsp_text.same(loader.last_segment(self.names.get(m)), name) { return m as i64; }
+            m += 1;
+        }
+        return -1;
+    }
+
+    fn declares_type(&self, m: u64, name: String) -> bool {
+        let mut i = self.item_start(m);
+        let end = self.item_end(m);
+        while i < end {
+            match self.tree.items[i].kind {
+                ast.IKind.StructItem(id) => { if self.tree.structs[id as u64].name == name { return true; } },
+                ast.IKind.EnumItem(id) => { if self.tree.enums[id as u64].name == name { return true; } },
+                _ => {},
+            }
+            i += 1;
+        }
+        false
+    }
+
+    // Where the function, method or local variable used at `offset` is
+    // declared. Like `ide.rs`, a local is followed only to a `let`.
+    pub fn definition_at(&self, m: u64, offset: u64) -> Found {
+        let x = self.extents(m, toks(self.srcs.get(m)));
+        let target = self.innermost(m, offset, x);
+        if target < 0 { return nothing(); }
+        let e = self.tree.exprs[target as u64];
+        // Scope at the target, from the function that holds it.
+        let mut w = Walk { a: self.tree, target: target as u32, names: Vec.new(), lets: Vec.new(), done: false, hit: false, hit_let: -1 };
+        let mut i = self.item_start(m);
+        let end = self.item_end(m);
+        while i < end && !w.done {
+            let item = self.tree.items[i];
+            if covers(item.span, e.span.start) {
+                match item.kind {
+                    ast.IKind.FnItem(id) => { w.function(id); },
+                    ast.IKind.DepartItem(id) => { w.cut(0); w.block(id); },
+                    ast.IKind.ImplItem(id) => {
+                        let b = self.tree.impls[id as u64];
+                        let mut k: u64 = 0;
+                        while k < b.methods.len() {
+                            w.function(b.methods[k]);
+                            k += 1;
+                        }
+                    },
+                    ast.IKind.TraitItem(id) => {
+                        let b = self.tree.traits[id as u64];
+                        let mut k: u64 = 0;
+                        while k < b.methods.len() {
+                            w.function(b.methods[k]);
+                            k += 1;
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            i += 1;
+        }
+        match e.kind {
+            ast.EKind.Ident(_) => {
+                if !w.hit || w.hit_let < 0 { return nothing(); }
+                let l = self.tree.lets[w.hit_let as u64];
+                let t = toks(self.srcs.get(m));
+                let n = t.name_after(l.span.start, 2);
+                return Found { found: true, file: m, start: n.start, end: n.end, text: Vec.new() };
+            },
+            ast.EKind.Call(name, _) => {
+                if w.hit { return nothing(); }
+                return self.find_fn(m, name);
+            },
+            ast.EKind.MethodCall(r, name, _) => {
+                let re = self.tree.exprs[r as u64];
+                match re.kind {
+                    ast.EKind.Ident(q) => {
+                        if !w.hit {
+                            // `module.function(..)` or `Type.function(..)`.
+                            let at = self.module_named(lsp_text.lit(q));
+                            if at >= 0 { return self.find_fn(at as u64, name); }
+                            if self.declares_type(m, q) { return self.find_method(q, name); }
+                        }
+                    },
+                    _ => {},
+                }
+                if self.types.len() == 0 { return nothing(); }
+                let tn = self.expr_type(r);
+                if tn.len() == 0 { return nothing(); }
+                let mut ty = String.new();
+                let mut k: u64 = 0;
+                while k < tn.len() {
+                    ty.push(tn[k] as u8 as char);
+                    k += 1;
+                }
+                return self.find_method(ty, name);
+            },
+            _ => { return nothing(); },
+        }
+    }
+}

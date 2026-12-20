@@ -65,3 +65,10 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 1
 }
+
+; Standard output in binary mode, so the C library does not turn `\n` into `\r\n`.
+define void @tr_stdout_binary() {
+  ; 0x8000 is _O_BINARY.
+  %m = call i32 @_setmode(i32 1, i32 32768)
+  ret void
+}

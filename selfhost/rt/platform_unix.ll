@@ -67,3 +67,8 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 0
 }
+
+; Standard output has no text mode here.
+define void @tr_stdout_binary() {
+  ret void
+}
