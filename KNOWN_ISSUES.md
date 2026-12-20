@@ -7,15 +7,21 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
+- The self-hosted C backend holds every integer in a 64-bit `I` (`u64` as its
+  bit pattern) and has no floating-point types, so `as` casts to or from `f32`
+  and `f64` are rejected by the checker (T0099). Checked width arithmetic uses
+  table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
+  intrinsics.
 - Self-hosted generics (no trait bounds) are monomorphized per distinct
-  argument *shape* in the C backend: every integer width is the same `I`, so
-  `Pair<i32, i64>` and `Pair<i64, i64>` share one instance. Instance
+  argument *shape* in the C backend: every integer width is part of the shape, so
+  `Pair<i32, i64>` and `Pair<i64, i64>` are distinct instances. Instance
   generation is capped differently from `trainc`: type instances nest at most
   64 deep and the struct and enum tables hold fewer than 990 entries (both
   report T0071), and generic function instances are capped at 1000 as in
   `trainc`. A generic enum whose payload is a struct or enum checks but is
   rejected by the C backend with T0099, like non-generic ones. Trait-bounded
-  generics (`<T: Trait>`), explicit type arguments and generic methods stay
+  generic functions (`<T: Trait>`) are supported (D-057); explicit type
+  arguments, generic methods and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
   the expected type of a `let` annotation, function result or `return`; a type
   argument only a later use would determine is rejected.
@@ -25,8 +31,13 @@
   freed handle number is reused; the runtime panics on a double free or a use
   of a freed handle. No C sanitizer has been run over the generated code; the
   `TRAIN_STATS` live-object counts are the leak check.
-- Self-hosted methods cover only inherent `impl` blocks on non-generic structs.
-  Methods on enums, trait or generic impls, `pub` visibility across modules
+- Self-hosted methods cover inherent and trait `impl` blocks on non-generic
+  structs. Impls on enums, built-in types (`impl Trait for u8`) and generic
+  types (`impl<T> Trait for Pair<T>`) are rejected with T0099 (the parity cases
+  `run-pass/traits` and `run-pass/trait_defaults` stay UNSUPPORTED for this
+  reason), as are trait-bound generic methods. In the C backend a method call
+  on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
+  `&self` receivers. `pub` visibility across modules
   and unsafe/native/async/generic methods are rejected with T0099. A
   `&mut self` call needs a local or field-path receiver in the backend, and
   `self` by value does not check use-after-move (trainc does not either).
@@ -35,7 +46,7 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (no `railway.*` modules or Freight packages; board names are
+  carriages (`railway.*` modules come from embedded sources; no Freight packages; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.
@@ -203,17 +214,17 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 47 of 134 cases
-  match): `run-pass/ownership` (self-host reports T0022), `run-pass/railway`
-  (`railway.*` modules unsupported, T0032), `run-fail/assert` and
-  `run-fail/vector_pop` (panic message differs), `run-fail/vector_index`
-  (self-host reports T0021), `compile-fail/pattern_type` (T0021 instead of
-  T0061), `compile-fail/private_field` (field access through `.` not checked;
-  1 of 3 T0033), `compile-fail/recursive_struct` (T0037 missing),
-  `compile-fail/unimplemented_unsafe` (T0010 instead of T0013).
-- Self-hosted multi-carriage limits: private struct field access through `.` on
-  another module's value is not rejected (only struct literals are), `railway.*`
-  and Freight package modules are rejected, a local variable named like a
+- **Self-host parity MISMATCHes** (parity harness after the round-3 merge, 78
+  MATCH, 3 MISMATCH, 53 UNSUPPORTED of 134 cases): `run-fail/cast_overflow` and
+  `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
+  integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
+  not checked for exhaustiveness; T0060 missing).
+- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
+  (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
+  against the backend, Freight package modules are rejected, private field
+  access is checked on field reads and `local.field = ..` writes only,
+  `compile-fail/private_field` and `run-pass/railway` are UNSUPPORTED (T0099 on
+  `str` fields and floats), a local variable named like a
   boarded module hides the module in that carriage, module names that differ
   only by `.` versus `_` can collide after mangling, and resolver/checker
   diagnostics carry byte spans without a file name.

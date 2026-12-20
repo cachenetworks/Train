@@ -15,12 +15,41 @@ minor versions may contain breaking changes.
   arguments, which keeps deep recursion within the default stack. New
   `run-pass/value_semantics` test; `tests/runtime_ownership.c` covers the new
   contract and passes under AddressSanitizer (MSVC).
+- Self-hosted `railway.*` modules: `railway.math`, `railway.text` and
+  `railway.vec` load from sources embedded in `selfhost/src/railway.carriage`
+  (kept in sync by the `railway_embed_is_current` test; D-060). Constructs the
+  self-hosted checker or backend lacks (`f64`) give
+  T0099, an unknown `railway.x` gives T0032. Private struct fields read or
+  assigned through `.` from another carriage now give T0033 like trainc, and
+  type checking continues after visibility errors so all of them are reported.
+
 - Self-hosted prelude: `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`,
   `Err`) are added to every program that does not declare its own type of that
   name (`selfhost/src/prelude.carriage`, used by all four drivers), as in
   train-types. A comparison's right operand now takes the left operand's type
   as its expected type, so `x == Option.None` infers `T` in the checker and
   the emitter.
+- Self-hosted port (`selfhost/`): traits. Trait declarations with default
+  methods, `impl Trait for Struct`, `<T: A + B>` bounds on generic functions
+  (method calls on `T` resolved per instantiation, so static dispatch through
+  monomorphization), and trainc's diagnostics matched by code: T0024 (unknown
+  trait, `Self` outside impls), T0025, T0013, T0039 (no method through the
+  bounds), T0062 (inherent impl on a built-in), T0073 (missing, extra or
+  mismatched impl method) and T0074 (bound not satisfied). Checker diagnostics
+  are now ordered by source position like trainc's. Impls on enums, built-ins
+  and generic types stay T0099. Differential tests in
+  `crates/locomotive/tests/selfhost_traits.rs`; parity cases
+  `compile-fail/trait_errors` and `trait_self_errors` now MATCH.
+- Self-hosted parity fixes: mutating built-in methods (`push`, `push_str`, `pop`)
+  are accepted through field paths rooted in a mutable local or `&mut self`
+  (T0022 only on immutable roots, T0063 on temporaries); any integer type
+  indexes a `Vec`/`Slice` and out-of-range or negative indexes panic with
+  `index out of bounds: the length is N`; `pop` panics with `pop from empty
+  vector`; `assert` panics with `assertion failed at <path>:<line>:<col>`
+  (per-module path and source threaded into the emitter); literal patterns
+  against the wrong type report T0061; recursive structs and enums without
+  indirection report T0037; `unsafe { }` without a reason reports T0013.
+  Parity: 53 of 134 cases match, 3 MISMATCH.
 - Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
   with `trainc` and the runtime shims instead of `train run` (which could not
   link the stdin shim, so every case looked like an empty diagnostic list),
@@ -115,6 +144,17 @@ minor versions may contain breaking changes.
   `Name {`/block ambiguity. The parser also covers `trait`/`impl`
   declarations, closures, move/borrow initializers and string-interpolation
   decoding.
+- Self-hosted port: the C backend now supports every integer width
+  (`i8`–`i64`, `u8`–`u64`) as locals, parameters, returns, struct fields, enum
+  payloads and `Vec` elements, with per-width checked `+ - * / %`, negation and
+  comparison (`wadd`, `wsub`, ... in `runtime/checked.h`) that panic exactly
+  where trainc does, correct `say` and interpolation for `u64`, and checked
+  `as` casts (integers, `bool`, `char`; checker diagnostics T0069/T0027). The
+  checker exports per-expression types (`check.check_types`) which the emitter
+  consumes, and a `match` arm adopts the first arm's integer type for literals.
+  Integer `for` ranges now terminate at the type's maximum. Differential
+  codegen cases cover width overflow, casts, `u64` extremes and
+  `while i < v.len()`.
 - Self-hosted port (`selfhost/`) Stage 3: a scalar type checker
   (`check.carriage`) with literal inference and move/borrow checking
   (T0080/T0081/T0082), a scalar C backend (`emit.carriage`) over the
@@ -132,7 +172,7 @@ minor versions may contain breaking changes.
   and checked arithmetic.
   `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
   checker and codegen against `trainc` (diagnostics, exit status and program
-  output); 45 self-hosted ticket tests pass. Constructs outside the
+  output); 48 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
 - Self-hosted inherent methods: `impl Type { ... }` on non-generic structs,

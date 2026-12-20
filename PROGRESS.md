@@ -9,12 +9,20 @@
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
 `trainc` and the self-hosted path drivers (`check_paths`/`compile_paths`, built
 once by `trainc`; emitted C compiled with the host toolchain). Measured on main
-at 87a6bc1 (2026-12-20), before the generics and integer-width merges, over
-134 cases: 47 MATCH, 9 MISMATCH, 78 UNSUPPORTED (run-pass 5/2/27, run-fail
-2/3/11, compile-fail 40/4/40). The MISMATCHes are listed in KNOWN_ISSUES.
-`tests/parity-baseline.txt` is not yet populated.
+after the parity fixes (2026-12-20), over 134 cases: 53 MATCH, 3 MISMATCH,
+78 UNSUPPORTED (run-pass 5/1/28, run-fail 5/0/11, compile-fail 43/2/39). The
+MISMATCHes are listed in KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 53
+MATCH cases.
 
 ### Self-hosted port (`selfhost/`, in progress)
+
+Traits (D-057): the checker registers trait declarations, checks `impl Trait
+for Struct` against them and supports `<T: A + B>` bounds on generic functions;
+the C backend copies default methods into each impl and reuses the per-instance
+monomorphization for static dispatch. Impls on enums, built-in and generic
+types are still T0099, so the two run-pass trait cases remain UNSUPPORTED in
+the parity harness; the two trait compile-fail cases MATCH (49 of 134 overall
+on this branch, with the same 10 unrelated MISMATCHes).
 
 The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
 
@@ -36,14 +44,17 @@ assignment, `say`/`assert`) performs literal inference and move/borrow checking
 reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. `load.train` additionally loads a named entry
+output) against `trainc`. The backend keeps every integer in a 64-bit `I` and
+emits width-aware checked arithmetic, comparison and `as` casts per integer
+width (`i8`-`i64`, `u8`-`u64`), using the checker's per-expression types
+(`check.check_types`); `u64` is held as its bit pattern. `load.train` additionally loads a named entry
 file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
-shim), validated against `trainc` on multi-file projects; the new `check_paths.train`/`compile_paths.train` drivers check and
+shim), validated against `trainc` on multi-file projects; the `check_paths.train`/`compile_paths.train` drivers check and
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
 T0099. Generic functions, structs and enums without bounds are monomorphized
 (D-054). Closures and `fn` values (copy captures, T0088 capture rules,
-indirect calls) are checked and emitted (D-059). Trait-bounded generics, traits, the full semantic pass over them, and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects. See [build instructions](selfhost/README.md).
+indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported; the full semantic pass and
+self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060, floats still rejected) and cross-carriage private field checks. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

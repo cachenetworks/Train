@@ -5,8 +5,10 @@ carriage emit;
 board ast;
 board token;
 
-// A value's `kind` selects how `say` prints it (0 integer, 1 `bool`, 2 `char`,
-// 3 `String`, 4 `Vec`). `sidx` names its struct and `eidx` its enum
+// A value's `kind` selects how `say` prints it (0 `i64`, 1 `bool`, 2 `char`,
+// 3 `String`, 4 `Vec`, and 100 plus the checker's type code for every other
+// integer width: 104 `i8`, 105 `i16`, 106 `i32`, 108 `u8`, 109 `u16`, 110 `u32`,
+// 111 `u64`). Every integer is carried in a 64-bit `I`; `u64` as its bit pattern. `sidx` names its struct and `eidx` its enum
 // (`none_id()` when it is neither); at most one is set. `ecode` is the display
 // kind of a `Vec`'s element (`none_id()` for a non-`Vec`). The C type is `I`,
 // `StN` or `EnN` accordingly (a `String` and a `Vec` are both `I` handles).
@@ -36,6 +38,48 @@ struct GInst { fidx: u64, args: Vec<Value>, cname: String, ret: Value }
 // An inherent method: its owning struct, name and node id in `tree.fns`.
 struct EMeth { sidx: u32, name: String, node: u32 }
 
+// Where each module's source lives, so `assert` can report its position:
+// `firsts[m]` is the first expression id of module `m`, whose path and source
+// bytes are `pdata[pat[m]..pat[m+1]]` and `sdata[sat[m]..sat[m+1]]`.
+pub struct Loc {
+    pub firsts: Vec<u64>,
+    pub pat: Vec<u64>,
+    pub pdata: Vec<i64>,
+    pub sat: Vec<u64>,
+    pub sdata: Vec<i64>,
+}
+
+pub fn new_loc() -> Loc {
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new() }
+}
+
+impl Loc {
+    pub fn add(&mut self, first: u64, path: Vec<i64>, src: Vec<i64>) {
+        self.firsts.push(first);
+        let mut i: u64 = 0;
+        while i < path.len() {
+            self.pdata.push(path[i]);
+            i += 1;
+        }
+        self.pat.push(self.pdata.len());
+        i = 0;
+        while i < src.len() {
+            self.sdata.push(src[i]);
+            i += 1;
+        }
+        self.sat.push(self.sdata.len());
+    }
+}
+
+fn octal(c: i64) -> String {
+    let mut s = String.new();
+    s.push('\\');
+    s.push((48 + c / 64) as u8 as char);
+    s.push((48 + (c / 8) % 8) as u8 as char);
+    s.push((48 + c % 8) as u8 as char);
+    s
+}
+
 // A function type's C-level shape: the display kind, struct, enum and element
 // code of each parameter and of the result. A function value (`kind` 5) is an
 // `I` handle to a heap block `[code pointer, captured words...]`; its `ecode`
@@ -48,12 +92,16 @@ struct Emitter {
     tree: ast.Ast,
     estructs: Vec<ESt>,
     emeths: Vec<EMeth>,
+    // Function nodes declared inside traits (signatures and default bodies);
+    // they are emitted only as the per-impl copies in `emeths`.
+    tnodes: Vec<u32>,
     cur_self: u32,
     eenums: Vec<EEnum>,
     locals: Vec<Local>,
     code: String,
     diags: Vec<token.Diag>,
     serial: u64,
+    types: Vec<u32>,
     // Type parameters in scope while a generic body is emitted, with the shape
     // each stands for. `unames`/`umap`/`ubound` hold an inference in progress.
     tnames: Vec<String>,
@@ -71,6 +119,7 @@ struct Emitter {
     hint_vals: Vec<Value>,
     ret_hint: Value,
     has_ret_hint: bool,
+    loc: Loc,
     pending: Vec<Value>,
     st_owned: Vec<bool>,
     en_owned: Vec<bool>,
@@ -86,6 +135,32 @@ struct Emitter {
     want: u32,
     tail_want: u32,
     ret_want: u32,
+}
+
+// The display kind for a checker type code (see `check.ty_code`), or `none_id()`
+// when the code names no scalar the emitter tracks.
+fn kind_of_code(c: u32) -> u32 {
+    if c == 7 { return 0; }
+    if c >= 1 && c <= 3 { return c; }
+    if c >= 4 && c <= 11 { return 100 + c; }
+    ast.none_id()
+}
+
+// The checker type code of an integer-like kind (`bool` is 1, `char` is 2).
+fn code_of_kind(kind: i64) -> i64 {
+    if kind >= 100 { return kind - 100; }
+    if kind == 1 || kind == 2 { return kind; }
+    7
+}
+
+// A C integer literal for `n` (negated when `neg`), keeping `u64` bit patterns.
+fn lit(n: u64, neg: bool) -> String {
+    if neg {
+        if n == 9223372036854775808 { return String.from("INT64_MIN"); }
+        return "(-INT64_C({n}))";
+    }
+    if n > 9223372036854775807 { return "(I)UINT64_C({n})"; }
+    "INT64_C({n})"
 }
 
 fn scalar(code: String, kind: i64) -> Value { Value { code: code, kind: kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
@@ -485,6 +560,11 @@ impl Emitter {
     }
 
     fn is_method_node(&self, node: u32) -> bool {
+        let mut t: u64 = 0;
+        while t < self.tnodes.len() {
+            if self.tnodes[t] == node { return true; }
+            t += 1;
+        }
         let mut i: u64 = 0;
         while i < self.emeths.len() {
             if self.emeths[i].node == node { return true; }
@@ -526,6 +606,14 @@ impl Emitter {
             if f.receiver == 2 { rv = self.own(rv); }
             list.push_str(rv.code);
         }
+        self.method_finish(mi, list, margs, span)
+    }
+
+    // Finish a method call whose receiver part of the argument list is built.
+    fn method_finish(&mut self, mi: u32, first: String, margs: Vec<u32>, span: token.Span) -> Value {
+        let m = self.emeths[mi as u64];
+        let f = self.tree.fns[m.node as u64];
+        let mut list = first;
         let mut i: u64 = 0;
         while i < margs.len() {
             if i < f.params.len() {
@@ -592,8 +680,7 @@ impl Emitter {
         self.reject(span)
     }
 
-    // Report the display kind of a scalar type, rejecting the widths the backend
-    // keeps outside its `i64`/`bool`/`char`/struct/enum core.
+    // Report the display kind of a scalar, struct, enum or collection type.
     fn kind_of(&mut self, id: u32) -> i64 {
         let v = self.type_value(id, true);
         v.kind
@@ -673,6 +760,13 @@ impl Emitter {
         if ty.name == String.from("char") { out.kind = 2; return out; }
         if ty.name == String.from("String") { out.kind = 3; return out; }
         if ty.name == String.from("i64") { return out; }
+        if ty.name == String.from("i8") { out.kind = 104; return out; }
+        if ty.name == String.from("i16") { out.kind = 105; return out; }
+        if ty.name == String.from("i32") { out.kind = 106; return out; }
+        if ty.name == String.from("u8") { out.kind = 108; return out; }
+        if ty.name == String.from("u16") { out.kind = 109; return out; }
+        if ty.name == String.from("u32") { out.kind = 110; return out; }
+        if ty.name == String.from("u64") { out.kind = 111; return out; }
         if ty.name == String.from("fn") {
             out.kind = 5;
             out.ecode = self.fn_desc(id);
@@ -992,11 +1086,13 @@ impl Emitter {
     }
 
     fn operation(&mut self, op: ast.BinOp, l: Value, r: Value) -> Value {
-        if op == ast.BinOp.Add { return self.temp("add({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Sub { return self.temp("sub({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Mul { return self.temp("mul({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Div { return self.temp("quotient({l.code},{r.code})", 0); }
-        if op == ast.BinOp.Rem { return self.temp("remainder_train({l.code},{r.code})", 0); }
+        let w = code_of_kind(l.kind);
+        let k = l.kind;
+        if op == ast.BinOp.Add { return self.temp("wadd({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Sub { return self.temp("wsub({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Mul { return self.temp("wmul({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Div { return self.temp("wquotient({l.code},{r.code},{w})", k); }
+        if op == ast.BinOp.Rem { return self.temp("wremainder({l.code},{r.code},{w})", k); }
         if l.kind == 3 {
             if op == ast.BinOp.Eq { return self.temp("str_equal({l.code},{r.code})", 1); }
             if op == ast.BinOp.Ne { return self.temp("!str_equal({l.code},{r.code})", 1); }
@@ -1009,6 +1105,12 @@ impl Emitter {
         if helper.len() > 0 {
             if op == ast.BinOp.Eq { return self.temp("{helper}({l.code},{r.code})", 1); }
             return self.temp("!{helper}({l.code},{r.code})", 1);
+        }
+        if l.kind == 111 {
+            if op == ast.BinOp.Lt { return self.temp("wless({l.code},{r.code},11)", 1); }
+            if op == ast.BinOp.Le { return self.temp("wless_eq({l.code},{r.code},11)", 1); }
+            if op == ast.BinOp.Gt { return self.temp("wless({r.code},{l.code},11)", 1); }
+            if op == ast.BinOp.Ge { return self.temp("wless_eq({r.code},{l.code},11)", 1); }
         }
         self.temp("{l.code} {ast.binop_sym(op)} {r.code}", 1)
     }
@@ -1177,6 +1279,15 @@ impl Emitter {
         let rv = self.expr(recv);
         if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
         if rv.kind == 4 { return self.vec_method(rv, mname, margs, span); }
+        // A struct value that is not a place (`a.merge(b).merge(c)`): only
+        // by-value and `&self` methods can take it.
+        if rv.sidx != ast.none_id() {
+            let mi = self.emeth_index(rv.sidx, mname);
+            if mi != ast.none_id() {
+                let rf = self.tree.fns[self.emeths[mi as u64].node as u64];
+                if rf.receiver == 1 || rf.receiver == 2 { return self.method_finish(mi, rv.code, margs, span); }
+            }
+        }
         self.reject(span)
     }
 
@@ -1287,11 +1398,18 @@ impl Emitter {
         let en = self.expr(f.end);
         self.serial += 1;
         let iv: String = "t{self.serial}";
-        let cmp = if f.inclusive { String.from("<=") } else { String.from("<") };
-        self.line("for (I {iv} = {s.code}; {iv} {cmp} {en.code}; {iv} += 1) {{");
+        let w = code_of_kind(s.kind);
+        if f.inclusive {
+            // Stop when the counter reaches the bound instead of stepping past
+            // it, so a range ending at the type's maximum terminates.
+            let go: String = "g{self.serial}";
+            self.line("for (I {iv} = {s.code}, {go} = wless_eq({s.code},{en.code},{w}); {go}; {go} = ({iv} != {en.code}), {iv} += {go}) {{");
+        } else {
+            self.line("for (I {iv} = {s.code}; wless({iv},{en.code},{w}); {iv} += 1) {{");
+        }
         let base = self.locals.len();
         if f.name.len() > 0 {
-            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
+            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
         }
         self.loop_lbase.push(self.locals.len());
         self.loop_pmark.push(self.pending.len());
@@ -1408,8 +1526,7 @@ impl Emitter {
                 String.from("1")
             },
             ast.PatKind.Int(neg, val) => {
-                if neg { return "{sv.code} == sub(0,INT64_C({val}))"; }
-                "{sv.code} == INT64_C({val})"
+                "{sv.code} == {lit(val, neg)}"
             },
             ast.PatKind.Bool(b) => {
                 if b { "{sv.code} == 1" } else { "{sv.code} == 0" }
@@ -1488,6 +1605,38 @@ impl Emitter {
         self.pend(rv)
     }
 
+    // trainc's `assertion failed at <path>:<line>:<col>` as a C string body.
+    fn assert_message(&self, cid: u32) -> String {
+        let at = self.tree.exprs[cid as u64].span.start;
+        let mut m: u64 = 0;
+        while m + 1 < self.loc.firsts.len() && self.loc.firsts[m + 1] <= cid as u64 { m += 1; }
+        let mut out = String.from("assertion failed at ");
+        let mut line: u64 = 1;
+        let mut col: u64 = 1;
+        if self.loc.firsts.len() > 0 {
+            let mut i = self.loc.pat[m];
+            while i < self.loc.pat[m + 1] {
+                let c = self.loc.pdata[i];
+                if c == 92 { out.push('/'); } else if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 47 || c == 46 || c == 95 || c == 45 || c == 58 || c == 32 {
+                    out.push(c as u8 as char);
+                } else {
+                    out.push_str(octal(c));
+                }
+                i += 1;
+            }
+            let base = self.loc.sat[m];
+            let mut k = base;
+            while k < self.loc.sat[m + 1] && k - base < at {
+                let c = self.loc.sdata[k];
+                if c == 10 { line += 1; col = 1; } else if c < 128 || c >= 192 { col += 1; }
+                k += 1;
+            }
+        }
+        let tail: String = ":{line}:{col}";
+        out.push_str(tail);
+        out
+    }
+
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
         let li = self.find_local(name);
         if li != ast.none_id() && self.locals[li as u64].value.kind == 5 { return self.indirect_call(self.locals[li as u64].value, args); }
@@ -1519,7 +1668,10 @@ impl Emitter {
             if kind == 3 { return self.temp("str_say({list})", 0); }
             return self.temp("display({list},{kind})", 0);
         }
-        if name == String.from("assert") { return self.temp("demand({list})", 0); }
+        if name == String.from("assert") {
+            let m = self.assert_message(cid);
+            return self.temp("demand({list},\"{m}\")", 0);
+        }
         let native = self.native_node(name);
         if native != ast.none_id() {
             let f = self.tree.fns[native as u64];
@@ -1527,13 +1679,12 @@ impl Emitter {
                 self.line("{name}({list});");
                 return zero();
             }
-            let mut nkind: i64 = 0;
-            if self.tree.types[f.ret as u64].name == String.from("bool") { nkind = 1; }
+            let nkind = self.type_value(f.ret, false).kind;
             return self.temp("(I)({name}({list}))", nkind);
         }
         let mut fi: u64 = 0;
         while fi < self.tree.fns.len() {
-            if self.tree.fns[fi].name == name && self.tree.fns[fi].generics.len() > 0 {
+            if self.tree.fns[fi].name == name && self.tree.fns[fi].generics.len() > 0 && !self.is_method_node(fi as u32) {
                 return self.generic_call(fi, vals, list, cid);
             }
             fi += 1;
@@ -1563,7 +1714,7 @@ impl Emitter {
     // shapes (and the expected result), then call the instance for them.
     fn generic_call(&mut self, fi: u64, vals: Vec<Value>, list: String, cid: u32) -> Value {
         let f = self.tree.fns[fi];
-        self.begin_infer(f.generics);
+        self.begin_infer(self.bare_names(f.generics));
         let mut j: u64 = 0;
         while j < vals.len() && j < f.params.len() {
             self.unify_type(self.tree.params[f.params[j] as u64].ty, vals[j]);
@@ -1611,7 +1762,7 @@ impl Emitter {
         self.pending = Vec.new();
         self.loop_lbase = Vec.new();
         self.loop_pmark = Vec.new();
-        self.tnames = f.generics;
+        self.tnames = self.bare_names(f.generics);
         self.tvals = shapes;
         let mut ret = zero();
         if f.has_ret { ret = self.type_value(f.ret, true); }
@@ -1702,7 +1853,7 @@ impl Emitter {
                         let target: String = "{dst.code}.f{k}";
                         let mut v = self.expr(rhs);
                         if compound {
-                            let cur = self.temp(target, 0);
+                            let cur = self.temp(target, self.estructs[dst.sidx as u64].fkinds[k as u64]);
                             v = self.operation(op, cur, v);
                         } else { v = self.own(v); }
                         let finfo = self.estructs[dst.sidx as u64];
@@ -1732,12 +1883,28 @@ impl Emitter {
         }
     }
 
+    // Evaluate an expression, then adopt the display kind the checker settled on
+    // for it (integer width, `bool`, `char` or `String`) so every value, whether
+    // a literal, call, field, index or arithmetic result, prints and computes
+    // at its declared width.
     fn expr(&mut self, id: u32) -> Value {
+        let mut v = self.expr_inner(id);
+        // Inside a generic instance body the checker's single recorded type
+        // may belong to another instantiation, so the instance's own shapes
+        // (width-aware via `type_value`) decide the kind there.
+        if self.tnames.len() == 0 {
+            let k = kind_of_code(self.types[id as u64]);
+            if k != ast.none_id() && v.kind != 4 { v.kind = k as i64; }
+        }
+        v
+    }
+
+    fn expr_inner(&mut self, id: u32) -> Value {
         let e = self.tree.exprs[id as u64];
         let w = self.want;
         self.want = ast.none_id();
         match e.kind {
-            ast.EKind.Int(n) => self.temp("INT64_C({n})", 0),
+            ast.EKind.Int(n) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => self.temp("INT64_C({n})", 2),
             ast.EKind.Bool(b) => {
                 if b { self.temp(String.from("1"), 1) }
@@ -1752,15 +1919,13 @@ impl Emitter {
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
-                        ast.EKind.Int(n) => {
-                            if n == 9223372036854775808 { return self.temp(String.from("INT64_MIN"), 0); }
-                        }
+                        ast.EKind.Int(n) => { return self.temp(lit(n, true), 0); }
                         _ => {}
                     }
                 }
                 let v = self.expr(x);
                 if op == ast.UnOp.Not { self.temp("!{v.code}", 1) }
-                else { self.temp("sub(0,{v.code})", 0) }
+                else { self.temp("wsub(0,{v.code},{code_of_kind(v.kind)})", v.kind) }
             }
             ast.EKind.Binary(op, l, r) => self.binary(op, l, r),
             ast.EKind.Assign(t, v) => self.store(t, v, false, ast.BinOp.Add),
@@ -1777,6 +1942,11 @@ impl Emitter {
             }
             ast.EKind.Field(base, fname) => self.field(base, fname, e.span, id),
             ast.EKind.Index(base, idx) => self.index_emit(base, idx, e.span),
+            ast.EKind.Cast(x, ty) => {
+                let v = self.expr(x);
+                let to = self.kind_of(ty);
+                self.temp("wconvert({v.code},{code_of_kind(v.kind)},{code_of_kind(to)})", to)
+            }
             ast.EKind.If(c, y, n) => self.conditional(c, y, n, id),
             ast.EKind.While(c, b) => {
                 self.line(String.from("while (1) {{"));
@@ -2040,17 +2210,47 @@ impl Emitter {
         self.line("typedef struct {{ {body}}} St{i};");
     }
 
+    fn bare_names(&self, names: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        for g in names.slice(0, names.len()) { out.push(ast.bare_name(g)); }
+        out
+    }
+
     fn collect_methods(&mut self) {
+        let mut t: u64 = 0;
+        while t < self.tree.traits.len() {
+            let td = self.tree.traits[t];
+            for m in td.methods.slice(0, td.methods.len()) { self.tnodes.push(m); }
+            t += 1;
+        }
         let mut i: u64 = 0;
         while i < self.tree.impls.len() {
             let im = self.tree.impls[i];
             let sidx = self.type_sidx(im.ty);
-            if !im.has_trait && sidx != ast.none_id() {
+            if sidx != ast.none_id() {
                 let mut j: u64 = 0;
                 while j < im.methods.len() {
                     let name = self.tree.fns[im.methods[j] as u64].name;
                     self.emeths.push(EMeth { sidx: sidx, name: name, node: im.methods[j] });
                     j += 1;
+                }
+                // Default methods the impl does not override are copied in.
+                if im.has_trait {
+                    let tname = self.tree.types[im.trait_ty as u64].name;
+                    let mut t2: u64 = 0;
+                    while t2 < self.tree.traits.len() {
+                        let td = self.tree.traits[t2];
+                        t2 += 1;
+                        if td.name != tname { continue; }
+                        let mut k: u64 = 0;
+                        while k < td.methods.len() {
+                            let dn = self.tree.fns[td.methods[k] as u64].name;
+                            if td.defaults[k] && self.emeth_index(sidx, dn) == ast.none_id() {
+                                self.emeths.push(EMeth { sidx: sidx, name: dn, node: td.methods[k] });
+                            }
+                            k += 1;
+                        }
+                    }
                 }
             }
             i += 1;
@@ -2530,12 +2730,16 @@ impl Emitter {
     }
 }
 
-pub fn generate(tree: ast.Ast) -> Output {
+pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
+    generate_at(tree, types, new_loc())
+}
+
+pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
     let mut emitter = Emitter {
-        tree: tree, estructs: Vec.new(), emeths: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
-        hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false,
+        hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
     };

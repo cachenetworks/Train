@@ -156,7 +156,8 @@ static I str_push_value(I h, I kind, I x) {
     if (kind == 2) return str_push_char(h, x);
     if (kind == 1) return str_push_cstr(h, x ? "true" : "false");
     char digits[32];
-    snprintf(digits, sizeof digits, "%" PRId64, (int64_t)x);
+    if (kind == 111) snprintf(digits, sizeof digits, "%" PRIu64, (uint64_t)x);
+    else snprintf(digits, sizeof digits, "%" PRId64, (int64_t)x);
     return str_push_cstr(h, digits);
 }
 
@@ -265,15 +266,21 @@ static I vec_push(I h, I x) {
     return 0;
 }
 
+static void sv_oob(I len) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "index out of bounds: the length is %lld", (long long)len);
+    panic_train(msg);
+}
+
 static I vec_get(I h, I i) {
     VObj *o = vec_obj(h);
-    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    if (i < 0 || i >= o->len) { sv_oob(o->len); }
     return o->data[i];
 }
 
 static I vec_set(I h, I i, I x) {
     VObj *o = vec_obj(h);
-    if (i < 0 || i >= o->len) { panic_train("vec index out of range"); }
+    if (i < 0 || i >= o->len) { sv_oob(o->len); }
     o->data[i] = x;
     return 0;
 }
@@ -297,7 +304,7 @@ static I vec_set_own(I h, I i, I x, I ek) {
 
 static I vec_pop(I h) {
     VObj *o = vec_obj(h);
-    if (o->len <= 0) { panic_train("pop from empty vec"); }
+    if (o->len <= 0) { panic_train("pop from empty vector"); }
     o->len -= 1;
     return o->data[o->len];
 }

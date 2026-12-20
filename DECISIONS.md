@@ -622,6 +622,34 @@ typedefs are emitted last, in dependency order. Instance numbers follow
 first-use order, so output is deterministic. The result of `if`/`match` is now
 declared after its branches so it can have a struct or enum C type.
 
+
+## D-056: Self-hosted integer widths (i8..u64)
+
+The self-hosted checker and emitter support the fixed-width integer types i8, i16, i32, i64, u8, u16, u32 and u64 in addition to the default integer type. `check_with` returns diagnostics together with a per-expression type code, exposed through `check`, `check_types`, `check_program` and `check_program_types`. `emit.generate(tree, types)` takes the same tree that was checked plus the type codes, so the emitter picks C types and literal suffixes from checker results instead of re-inferring them. Drivers that run the prelude must check and emit the same prelude-augmented tree.
+
+## D-057: Self-hosted traits by registry, `Self` parameters and per-impl method copies
+
+*Proposed.* A trait is a `TraitInfo` holding method signatures resolved with a
+fresh `Ty.Param` standing for `Self`. `impl Trait for Struct` registers its
+methods as ordinary methods of the struct (trait and inherent methods share a
+namespace, as in trainc), re-resolves each trait signature with `Self` bound to
+the struct and compares receiver, parameters and result (T0073), and copies
+every default method the impl does not override as a `Method` with an `origin`.
+Default bodies are checked once with `Self` opaque; a failing body is not
+checked again per impl (as trainc). `<T: A + B>` is kept by the parser as the
+text `T: A + B`; `ast.bare_name`/`ast.bound_names` split it. Bounds become
+(param, trait) pairs; a method call on a `Ty.Param` receiver must come from a
+bound (T0039) with `Self` substituted by that parameter, a call checks each
+bound against the inferred argument (T0074, no instance after a failure), and
+instance bodies are re-checked with concrete types so the call resolves to the
+struct's method. The C backend has no type table, so dispatch is free: an
+instance's receiver value already carries its struct. Trait method nodes are
+never emitted as plain functions; each impl contributes `mt_<sidx>_<name>`
+for its methods and for defaults it inherits. Checker diagnostics are sorted
+by position because trainc sorts them. Impls on enums, built-in types and
+generic types, generic trait methods and bounds on type declarations are
+rejected with T0099 until the method machinery supports them.
+
 ## D-058: Self-hosted C emitter copies owned values at every copy point and frees them at scope end
 
 Date: 2026-12-20. Scope: `selfhost/src/emit.carriage`, `selfhost/runtime/strvec.h`.
@@ -724,3 +752,21 @@ layout that generated string printing reads directly.
 
 Measured on the development machine (Windows, release build): 160,000 pushes
 went from 33.9 s to 0.23 s.
+## D-060: Self-hosted Railway modules are embedded as byte arrays; field privacy is checked in the checker
+
+`selfhost/src/railway.carriage` holds the `railway.math`, `railway.text` and
+`railway.vec` sources as `Vec<i64>` byte lists (the language has no per-byte
+`String` access, as in `prelude.carriage`). `loader.queue` adds a `railway.*`
+target like a file module, with the display path `<railway>/railway/x.carriage`.
+This keeps the self-host independent of the working directory and of
+`crates/locomotive`. The cost is a generated file; the test
+`railway_embed_is_current` fails if it drifts from `crates/locomotive/railway`.
+Unsupported constructs inside them (floats, `Option<u64>` results) are
+rejected by the existing T0099 paths.
+
+Private field access through `.` needs types, so it lives in `check.carriage`:
+`modules.resolve` returns `owners` (module of each struct node) and the loader
+`marks`; `check_program_in` maps the base expression id to its module and
+reports T0033 on reads and `local.field = ..` writes when the field is not
+`pub`. The path drivers continue to the type checker after T0033-only resolver
+errors so every private access is reported, as in trainc.

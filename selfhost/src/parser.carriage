@@ -1081,6 +1081,15 @@ impl Parser {
                 return self.ast.add_expr(ast.EKind.Task(op, target, args), self.span_to(start));
             }
         }
+        if t == 121 && self.peek_tag_at(1) != 10 {
+            self.err(String.from("T0013"), String.from("unsafe blocks require a safety reason"));
+            self.bump();
+            if self.at(12) {
+                let body = self.block();
+                return self.ast.add_expr(ast.EKind.Block(body), self.span_to(start));
+            }
+            return self.ast.add_expr(ast.EKind.Bad, self.span_to(start));
+        }
         if t == 121 {
             self.bump();
             self.expect(10, String.from("expected safety reason in parentheses"));

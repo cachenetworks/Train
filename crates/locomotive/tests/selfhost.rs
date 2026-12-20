@@ -276,6 +276,33 @@ fn parse_piped_source() {
         ("depart { let x: Option<i64> = Option.Some(true); }", "T0021"),
         ("depart { let x: Option<i64> = Option.None; say(Option.None == x); }", "T0070"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
+        ("depart { let x = 300 as u8; }", "T0027"),
+        ("depart { let x: u8 = 3; say(x as char); say(65 as u32 as char); say(true as i32); say('a' as u32); }", ""),
+        ("depart { let x: u16 = 3; say(x as char); }", "T0069"),
+        (r#"depart { let s = String.new(); let x = s as i64; }"#, "T0069"),
+        ("depart { let a: u8 = 1; let b: u16 = 2; say(a + b); }", "T0028"),
+        ("depart { let a: u8 = 1; say(-a); }", "T0028"),
+        ("fn f(x: u32) -> u64 { x as u64 } depart { say(f(7)); }", ""),
+        // Parity fixes: mutation through field paths, integer index types, pattern and recursion diagnostics.
+        (r#"struct B { s: String } impl B { fn add(&mut self) { self.s.push_str("!"); } } depart { let mut b = B { s: String.new() }; b.add(); say(b.s); }"#, ""),
+        (r#"struct B { s: String } impl B { fn add(&self) { self.s.push_str("!"); } } depart { }"#, "T0022"),
+        (r#"struct B { s: String } depart { let b = B { s: String.new() }; b.s.push_str("a"); }"#, "T0022"),
+        (r#"struct B { v: Vec<i64> } depart { let mut b = B { v: Vec.new() }; b.v.push(1); say(b.v.pop()); }"#, ""),
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = 1; let j: u8 = 0; say(v[i]); say(v[j]); }", ""),
+        ("depart { let v = Vec.from([1, 2]); say(v[true]); }", "T0021"),
+        ("depart { let mut v = Vec.from([1, 2]); let i: i32 = 1; v[i] = 5; }", ""),
+        ("depart { let x = 1; let n = match x { true => 1, _ => 2 }; }", "T0061"),
+        ("depart { let b = true; let n = match b { 1 => 1, _ => 2 }; }", "T0061"),
+        ("depart { let x = 1; let n = match x { 'a' => 1, _ => 2 }; }", "T0061"),
+        ("depart { let c = 'a'; let n = match c { 1 => 1, _ => 2 }; }", "T0061"),
+        ("enum E { A } depart { let x = 1; let n = match x { E.A => 1, _ => 2 }; }", "T0061"),
+        ("struct Wagon { next: Wagon } depart { }", "T0037"),
+        ("struct A { b: B } struct B { a: A } depart { }", "T0037"),
+        ("enum L { Nil, Cons(i64, L) } depart { }", "T0037"),
+        ("struct A { e: E } enum E { X(A), Y } depart { }", "T0037"),
+        ("struct W<T> { v: T, n: W<T> } depart { }", "T0037"),
+        ("struct Tree { kids: Vec<Tree> } depart { }", ""),
+        ("depart { unsafe { say(1); } }", "T0013"),
         (r#"fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) } depart { say(apply(|x| x + 1, 2)); }"#, ""),
         (r#"depart { let f = |x: i64| x + 1; say(f(2)); }"#, ""),
         (r#"depart { let n = 3; let f: fn(i64) -> i64 = |x| x + n; say(f(1)); }"#, ""),
@@ -345,6 +372,7 @@ fn parse_piped_source() {
         .get_compiler();
     let program = dir.join(locomotive::exe_name("generated"));
     let native = dir.join(locomotive::exe_name("reference"));
+    let mut failures: Vec<String> = Vec::new();
     for source in [
         "fn fib(n:i64)->i64 { if n<2 {n} else {fib(n-1)+fib(n-2)} } depart { say(fib(10)); }",
         "depart { let mut x=4; { let a=&mut x; a*=3; } let b=move x; say(b); say(false && 1/0==0); }",
@@ -412,6 +440,83 @@ fn parse_piped_source() {
         "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
         "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
         "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
+        "depart { let x: u8 = 200; let y: u8 = 55; say(x + y); say(x - y); say(x * 1); say(x / 7); say(x % 7); }",
+        "depart { let x: u8 = 200; say(x + 100); }",
+        "depart { let x: u8 = 3; say(x - 4); }",
+        "depart { let x: u8 = 16; say(x * x); }",
+        "depart { let x: u8 = 15; say(x * x); say(x * 17); }",
+        "depart { let x: u8 = 5; say(x / 0); }",
+        "depart { let x: u8 = 5; say(x % 0); }",
+        "depart { let x: i8 = -128; say(x); say(x + 127); say(x / 2); }",
+        "depart { let x: i8 = -128; say(-x); }",
+        "depart { let x: i8 = -128; say(x / -1); }",
+        "depart { let x: i8 = -128; say(x - 1); }",
+        "depart { let x: i8 = 127; say(x + 1); }",
+        "depart { let x: i16 = 100; say(x * x); say(-x); }",
+        "depart { let x: i16 = 200; say(x * x); }",
+        "depart { let x: u16 = 65535; say(x); say(x - 65535); say(x + 1); }",
+        "depart { let x: i32 = 46340; say(x * x); say(x * -x); }",
+        "depart { let x: i32 = 46341; say(x * x); }",
+        "depart { let x: i32 = -2147483648; say(x); say(x % 3); say(x % -1); }",
+        "depart { let x: u32 = 65535; say(x * x); say(x * x - 4294836225); }",
+        "depart { let x: u32 = 65536; say(x * x); }",
+        "depart { let x: u32 = 4294967295; say(x); say(x / 2); say(x - x); say(x + 1); }",
+        "depart { let x: u64 = 18446744073709551615; say(x); say(x / 3); say(x % 10); say(x - 1); say(\"x={x}\"); }",
+        "depart { let x: u64 = 18446744073709551615; say(x + 1); }",
+        "depart { let x: u64 = 1; say(x - 2); }",
+        "depart { let x: u64 = 4294967296; say(x * 4294967295); say(x * 4294967296); }",
+        "depart { let x: u64 = 9223372036854775808; say(x); say(x > 5); say(5 < x); say(x >= x); say(x <= 3); say(x == x); say(x != 9223372036854775808); }",
+        "depart { let a: u64 = 0; let b: u64 = 18446744073709551615; say(a < b); say(b < a); say(a <= a); say(b >= a); say(b > a); }",
+        "depart { let x: u64 = 10; say(x / 0); }",
+        "depart { let x: u64 = 10; say(x % 0); }",
+        "depart { let x: i64 = 255; say(x as u8); say(x as i8 as i64); }",
+        "depart { let x: i64 = 127; say(x as i8); say(x as u16); say(x as u64); say(x as i32 as i64); }",
+        "depart { let x: i64 = 128; say(x as i8); }",
+        "depart { let x: i64 = -1; say(x as u64); }",
+        "depart { let x: i64 = -129; say(x as i8); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as i64); }",
+        "depart { let x: u64 = 9223372036854775807; say(x as i64); say(x as u64); say(x as u32); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as u64); say(x as u32); }",
+        "depart { let x: i32 = -5; say(x as i64); say(x as u32); }",
+        "depart { let x: i32 = 70000; say(x as u16); }",
+        "depart { let x: u32 = 4294967295; say(x as i32); }",
+        "depart { let x: u32 = 4294967295; say(x as i64); say(x as u64); }",
+        "fn shrink(v: i32) -> u8 { v as u8 } depart { say(shrink(255)); say(shrink(256)); }",
+        "depart { say(true as u8); say(false as i64); say('a' as u32); say('a' as u8); say('\u{3b1}' as u8); }",
+        "depart { say(65 as u32 as char); let b: u8 = 200; say(b as char); say(128642 as u32 as char); }",
+        "depart { say(55296 as u32 as char); }",
+        "depart { say(1114112 as u32 as char); }",
+        "depart { let mut s = String.new(); s.push(233 as u32 as char); s.push(9731 as u32 as char); say(s); }",
+        "struct P { a: u8, b: i32, c: u64 } depart { let mut p = P { a: 250, b: -7, c: 18446744073709551615 }; say(p.a); say(p.b); say(p.c); p.a += 5; say(p.a); p.b *= 3; say(p.b); p.c -= 1; say(p.c); }",
+        "struct P { a: u8 } depart { let mut p = P { a: 250 }; p.a += 6; }",
+        "struct P { a: u8 } depart { let mut p = P { a: 2 }; p.a -= 3; }",
+        "struct P { a: u16, b: u64 } fn mk(x: u16) -> P { P { a: x, b: x as u64 * 100000 } } depart { let p = mk(65000); say(p.a); say(p.b); say(\"{p.a}/{p.b}\"); }",
+        "fn add3(a: u8, b: u8, c: u8) -> u8 { a + b + c } depart { say(add3(100, 100, 55)); say(add3(100, 100, 56)); }",
+        "fn half(n: u64) -> u64 { n / 2 } depart { say(half(18446744073709551615)); }",
+        "fn neg(n: i16) -> i16 { -n } depart { say(neg(5)); say(neg(-32768)); }",
+        "fn tri(n: u32) -> u32 { if n == 0 { 0 } else { n + tri(n - 1) } } depart { say(tri(100)); }",
+        "enum E { A(u8), B(u64) } depart { let e = E.B(18446744073709551615); let n = match e { E.A(v) => v as u64, E.B(w) => w }; say(n); let f = E.A(250); let m = match f { E.A(v) => v + 5, E.B(_) => 0 }; say(m); }",
+        "enum E { A(u8) } depart { let e = E.A(250); let m = match e { E.A(v) => v + 6 }; say(m); }",
+        "depart { let x: u8 = 200; let n = match x { 200 => 1, _ => 2 }; say(n); let y: i8 = -5; let m = match y { -5 => 10, _ => 20 }; say(m); let z: u64 = 18446744073709551615; let k = match z { 18446744073709551615 => 7, _ => 8 }; say(k); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); v.push(200); v.push(55); say(v[0] + v[1]); say(v[0] + v[1] + 1); }",
+        "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 1]); let a: u64 = v[0]; say(a); say(v[1] + 1); say(v.len()); }",
+        "depart { let mut v: Vec<i16> = Vec.new(); v.push(-3); v.push(40); v[1] += 100; say(v[0]); say(v[1]); say(v.pop()); say(v.len()); }",
+        "depart { let mut v: Vec<u32> = Vec.new(); v.push(4294967295); v[0] += 1; }",
+        "depart { let v: Vec<u64> = Vec.from([3, 1, 4, 1, 5, 9, 2, 6]); let mut i: u64 = 0; let mut s: u64 = 0; while i < v.len() { s += v[i]; i += 1; } say(s); say(i); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); let mut i: u8 = 0; while i < 10 { v.push(i * 20); i += 1; } let mut j: u64 = 0; while j < v.len() { say(v[j]); j += 1; } }",
+        "depart { let v: Vec<u64> = Vec.from([5, 6]); let mut i: u64 = 0; while i <= v.len() { say(v[i]); i += 1; } }",
+        "depart { let lo: u8 = 250; let hi: u8 = 255; for i in lo..=hi { say(i); } let mut n: u8 = 0; for i in lo..hi { n += 1; say(i); } say(n); }",
+        "depart { let lo: i8 = -128; let hi: i8 = -126; for i in lo..=hi { say(i); } }",
+        "depart { let lo: u64 = 18446744073709551613; let hi: u64 = 18446744073709551615; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } }",
+        "depart { let lo: u64 = 5; let hi: u64 = 3; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } say(0); }",
+        "depart { let mut s: u32 = 0; for i in 0..100 { if i == 50 { continue; } s += i as u32; } say(s); let a: u8 = 250; let b: u8 = 255; for k in a..=b { if k == 252 { continue; } say(k); } }",
+        "depart { let x: u8 = 7; say(\"x={x} y={x + 1} c={x as char == 'a'}\"); let big: u64 = 18446744073709551615; say(\"{big}\"); }",
+        "struct C { n: u8 } impl C { fn bump(&mut self, d: u8) { self.n += d; } fn get(&self) -> u8 { self.n } } depart { let mut c = C { n: 250 }; c.bump(5); say(c.get()); c.bump(1); }",
+        "struct C { n: u64 } impl C { fn half(&self) -> u64 { self.n / 2 } } depart { let c = C { n: 18446744073709551615 }; say(c.half()); }",
+        "depart { let v: Vec<u8> = Vec.from([200, 50, 5]); let mut t: u8 = 0; for x in v.slice(0, 3) { t += x; } say(t); }",
+        "depart { let v: Vec<u8> = Vec.from([200, 50, 6]); let mut t: u8 = 0; for x in v { t += x; } say(t); }",
+        "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 2]); let s = v.slice(0, 2); say(s[0]); say(s[1] + 1); }",
+        "struct P { a: u64, b: u8 } depart { let p = P { a: 18446744073709551615, b: 3 }; say(p == P { a: 18446744073709551615, b: 3 }); say(p == P { a: 1, b: 3 }); say(p != P { a: 18446744073709551615, b: 4 }); }",
         r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#,
         r#"unsafe extern "C" fn putchar(c: i32) -> i32; depart { unsafe("libc") { putchar(65); putchar(10); }; say(1); }"#,
         r#"unsafe extern "C" fn llabs(x: i64) -> i64; depart { say(unsafe("libc") { llabs(-7) }); }"#,
@@ -450,7 +555,10 @@ fn parse_piped_source() {
         r#"fn mk(n: String) -> fn(String) -> String { |g| { let mut s = String.from(""); s.push_str(g); s.push_str(n); s } } depart { let a = mk(String.from("x")); let b = mk(String.from("y")); say(a(String.from("1"))); say(b(String.from("2"))); say(a(String.from("3"))); }"#,
     ] {
         let (status, code) = run(source.as_bytes());
-        assert_eq!(status, Some(0), "{source}: {code}");
+        if status != Some(0) {
+            failures.push(format!("{source}: self-hosted compile failed: {code}"));
+            continue;
+        }
         std::fs::write(dir.join("program.c"), &code).unwrap();
         let mut cc = tool.to_command();
         cc.current_dir(&dir).arg("program.c");
@@ -459,7 +567,10 @@ fn parse_piped_source() {
         } else {
             cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
         }
-        assert!(cc.status().unwrap().success(), "{code}");
+        if !cc.status().unwrap().success() {
+            failures.push(format!("{source}: generated C did not compile:\n{code}"));
+            continue;
+        }
         std::fs::write(&fixture, source).unwrap();
         assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
             .arg(&fixture)
@@ -470,9 +581,17 @@ fn parse_piped_source() {
             .success());
         let expected = Command::new(&native).output().unwrap();
         let actual = Command::new(&program).output().unwrap();
-        assert_eq!(actual.status.code(), expected.status.code(), "{source}");
-        assert_eq!(actual.stdout, expected.stdout, "{source}");
+        if actual.status.code() != expected.status.code() || actual.stdout != expected.stdout {
+            failures.push(format!(
+                "{source}: expected {:?} {:?}, got {:?} {:?}",
+                expected.status.code(),
+                String::from_utf8_lossy(&expected.stdout),
+                actual.status.code(),
+                String::from_utf8_lossy(&actual.stdout)
+            ));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     for source in [
         "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
         "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
@@ -506,6 +625,49 @@ fn parse_piped_source() {
         assert_eq!(actual.status.code(), expected.status.code(), "{source}");
         assert_eq!(actual.stdout, expected.stdout, "{source}");
     }
+    // Panic messages match trainc's, including the `assert` position.
+    for (source, message) in [
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = -1; say(v[i]); }", "index out of bounds"),
+        ("depart { let v = Vec.from([1, 2]); let i: i64 = 2; say(v[i]); }", "index out of bounds"),
+        ("depart { let mut v: Vec<i64> = Vec.new(); say(v.pop()); }", "pop from empty vector"),
+        ("depart {\n    say(1);\n    assert(1 + 1 == 3);\n}", "assertion failed at"),
+        ("depart {\n  let x = 2;\n    if x > 1 { assert(x < 0); }\n}", "assertion failed at"),
+        ("depart { say(\"é\"); assert(false); }", "assertion failed at"),
+    ] {
+        let (status, code) = run(source.as_bytes());
+        assert_eq!(status, Some(0), "{code}");
+        std::fs::write(dir.join("program.c"), &code).unwrap();
+        let mut cc = tool.to_command();
+        cc.current_dir(&dir).arg("program.c");
+        if tool.is_like_msvc() {
+            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
+        } else {
+            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
+        }
+        assert!(cc.status().unwrap().success(), "{code}");
+        std::fs::write(&fixture, source).unwrap();
+        assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&native)
+            .status()
+            .unwrap()
+            .success());
+        let expected = Command::new(&native).output().unwrap();
+        let actual = Command::new(&program).output().unwrap();
+        assert_eq!(expected.status.code(), Some(101), "{source}");
+        assert_eq!(actual.status.code(), Some(101), "{source}");
+        // The stdin driver has no file name, so only the path differs.
+        let path = fixture.to_string_lossy().replace('\\', "/");
+        let want = String::from_utf8_lossy(&expected.stderr).replace(&path, "");
+        let got = String::from_utf8_lossy(&actual.stderr).to_string();
+        assert!(want.contains(message) && got.contains(message), "{source}: {want} / {got}");
+        let tail = |text: &str| text.lines().find(|l| l.contains("panic")).unwrap_or("").to_string();
+        let strip = |t: String| {
+            t.split("panic: ").nth(1).unwrap_or("").trim_end().split(": the length").next().unwrap().to_string()
+        };
+        assert_eq!(strip(tail(&got)), strip(tail(&want)), "{source}");
+    }
     // Closure forms the self-host does not support are rejected, not guessed.
     for source in [
         "depart { let f = |x| x + 1; say(f(2)); }",
@@ -516,7 +678,7 @@ fn parse_piped_source() {
         assert_eq!(status, Some(1), "{source}");
         assert!(error.contains("T0099") && !error.contains("#include"), "{source}: {error}");
     }
-    let (status, error) = run(b"depart { let n: u8 = 1; say(n); }");
+    let (status, error) = run(b"struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }");
     assert_eq!(status, Some(1));
     assert!(error.contains("T0099") && !error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();
@@ -780,6 +942,10 @@ fn multi_carriage_resolution() {
             ],
             "",
         ),
+        ("private field read", &[("main.train", "board util; depart { let s = util.make(1); say(s.x); say(util.sealed().b); }"), ("util.carriage", "carriage util;\npub struct Pt { pub x: i64 }\npub struct Sealed { pub a: i64, b: i64 }\npub fn make(v: i64) -> Pt { Pt { x: v } }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }")], "T0033"),
+        ("private field write", &[("main.train", "board util; depart { let mut s = util.sealed(); s.b = 3; }"), ("util.carriage", "carriage util;\npub struct Sealed { pub a: i64, b: i64 }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }")], "T0033"),
+        ("private field inside its carriage", &[("main.train", "board util; depart { say(util.total()); let s = util.sealed(); say(s.a); }"), ("util.carriage", "carriage util;\npub struct Sealed { pub a: i64, b: i64 }\npub fn sealed() -> Sealed { Sealed { a: 1, b: 2 } }\npub fn total() -> i64 { let s = sealed(); s.a + s.b }")], ""),
+        ("unknown railway module", &[("main.train", "board railway.nothing; depart { say(1); }")], "T0032"),
         (
             "wrong argument type across carriages",
             &[("main.train", "board util; depart { say(util.add(1, true)); }"), util],
@@ -831,5 +997,37 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.status.code(), expected.status.code(), "{name}");
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
+    // Railway modules load from the embedded sources. `railway.math` has `f64`
+    // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
+    // accepts it), never a crash or generated C. `railway.vec` returns
+    // `Option<u64>`, which the integer-width backend now compiles.
+    let project = dir.join("railway_rejects");
+    std::fs::create_dir_all(&project).unwrap();
+    let entry = project.join("main.train");
+    std::fs::write(&entry, "board railway.vec; depart { say(vec.sum(Vec.from([1, 2]))); }").unwrap();
+    assert!(Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").status().unwrap().success());
+    assert_eq!(drive(&checker, &entry).0, Some(0));
+    let (status, text) = drive(&compiler, &entry);
+    assert_eq!(status, Some(0), "{text}");
+    assert!(text.contains("#include") && !text.contains("T0099"), "{text}");
+    std::fs::write(&entry, "board railway.math; depart { say(math.gcd(12, 18)); }").unwrap();
+    for exe in [&checker, &compiler] {
+        let (status, text) = drive(exe, &entry);
+        assert_eq!(status, Some(1), "{text}");
+        assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The embedded `railway.*` sources must match the real files.
+#[test]
+fn railway_embed_is_current() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let embed = std::fs::read_to_string(manifest.join("../../selfhost/src/railway.carriage")).unwrap();
+    for name in ["math", "text", "vec"] {
+        let source = std::fs::read(manifest.join(format!("railway/{name}.carriage"))).unwrap();
+        let list: Vec<String> = source.iter().map(u8::to_string).collect();
+        let want = format!("pub fn {name}_source() -> Vec<i64> {{\n    Vec.from([{}])\n}}", list.join(", "));
+        assert!(embed.contains(&want), "selfhost/src/railway.carriage is stale for {name}; regenerate it");
+    }
 }
