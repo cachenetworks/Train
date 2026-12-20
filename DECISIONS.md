@@ -1534,3 +1534,15 @@ Rail ignores the "integer literal is too large" lexer diagnostic for values up
 to `u128::MAX`, because trainc's lexer holds literals in 128 bits and Rail
 never reads literal values. The proper fix, a 128-bit integer in
 `token.carriage`/`lexer.carriage`, was left out of scope.
+
+## D-086: Self-hosted debug information (2026-12-21)
+
+The LLVM backend emits debug metadata directly while generating IR. The
+current `, !dbg !N` suffix is appended by `line()` to indented instruction
+lines, and nested functions (generic instances, closures) save and restore it.
+Declares use the `llvm.dbg.declare` intrinsic form, which clang 23 upgrades
+and older clang reads. Module flags select CodeView on Windows and DWARF 4
+elsewhere. There is one compile unit, with one DIFile per module. The working
+directory comes from a new `tr_cwd` platform shim. Conductor builds in the
+Train-written tool are `-O0 -g` so stepping and locals work (at `-O1` gdb
+could not stop inside an inlined function); `trainself -g` alone keeps `-O1`.
