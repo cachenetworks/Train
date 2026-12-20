@@ -58,15 +58,6 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
     true
 }
 
-fn has_float(tys: Vec<Ty>) -> bool {
-    let mut i: u64 = 0;
-    while i < tys.len() {
-        if float_type(tys[i]) { return true; }
-        i += 1;
-    }
-    false
-}
-
 fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
         || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
@@ -76,10 +67,10 @@ fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
     let mut i: u64 = 0;
     while i < params.len() {
-        if !int_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
+        if !int_type(params[i]) && !float_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
         i += 1;
     }
-    int_type(ret) || ret == Ty.Bool || ret == Ty.Unit
+    int_type(ret) || float_type(ret) || ret == Ty.Bool || ret == Ty.Unit
 }
 
 fn ty_code(ty: Ty) -> u32 {
@@ -840,10 +831,6 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
-            if has_float(params) || float_type(ret) {
-                self.unsupported(String.from("floats in C imports"), f.span);
-                return;
-            }
             if !native_import_ok(f.name, params, ret) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
                 return;
@@ -4504,9 +4491,22 @@ struct Flow {
     bad: bool,
     why: String,
     opaque: bool,
-    // A handle used inside a closure: valid in trainc, not analysed here.
-    captured: bool,
     ops: bool,
+    // A closure value is a body of its own in trainc: `cbad` is set when the
+    // one being walked misuses a handle, `extra` counts such closures.
+    cbad: bool,
+    extra: u64,
+    // Local closures (`let f = |..| body;`, expanded at each call by trainc):
+    // `lc` is the closure bound to each name (none for others); a closure has
+    // its literal, the nesting it was written at, and what its body captures
+    // (each free name with the handle it took over, or none).
+    lc: Vec<u32>,
+    lc_expr: Vec<u32>,
+    lc_depth: Vec<u32>,
+    lc_names: Vec<Vec<String>>,
+    lc_ids: Vec<Vec<u32>>,
+    inlining: bool,
+    fresh: u32,
     lp_entry: Vec<Vec<u32>>,
     lp_exit: Vec<Vec<u32>>,
     lp_loop: Vec<bool>,
@@ -4525,9 +4525,20 @@ fn same_set(a: Vec<u32>, b: Vec<u32>) -> bool {
 
 impl Flow {
     fn fail(&mut self, why: String) {
-        if !self.bad {
+        if self.closure > 0 {
+            self.cbad = true;
+        } else if !self.bad {
             self.bad = true;
             self.why = why;
+        }
+    }
+
+    // A handle of the enclosing body named inside a closure value: the
+    // enclosing body passes it as an ordinary capture.
+    fn fail_outer(&mut self) {
+        if !self.bad {
+            self.bad = true;
+            self.why = String.from("task handle used as an ordinary value");
         }
     }
 
@@ -4544,6 +4555,7 @@ impl Flow {
         self.names.push(name);
         self.hid.push(handle);
         self.cdepth.push(self.closure);
+        self.lc.push(ast.none_id());
     }
 
     fn unbind_to(&mut self, base: u64) {
@@ -4551,7 +4563,125 @@ impl Flow {
             self.names.pop();
             self.hid.pop();
             self.cdepth.pop();
+            self.lc.pop();
         }
+    }
+
+    fn unlive(&mut self, h: u32) {
+        let mut rest: Vec<u32> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.live.len() {
+            if self.live[i] != h { rest.push(self.live[i]); }
+            i += 1;
+        }
+        self.live = rest;
+    }
+
+    // The free names of a local closure's body, in order of first use.
+    fn free_names(&mut self, id: u32, params: Vec<u32>, out: Vec<String>) -> Vec<String> {
+        let mut names = out;
+        if id == ast.none_id() { return names; }
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => {
+                let mut known = false;
+                for p in params.slice(0, params.len()) { if self.tree.closure_params[p as u64].name == n { known = true; } }
+                for seen in names.slice(0, names.len()) { if seen == n { known = true; } }
+                if !known { names.push(n); }
+            },
+            ast.EKind.Int(_) => {},
+            ast.EKind.Char(_) => {},
+            ast.EKind.Float(_) => {},
+            ast.EKind.Bool(_) => {},
+            ast.EKind.Unary(_, x) => { names = self.free_names(x, params, names); },
+            ast.EKind.Cast(x, _) => { names = self.free_names(x, params, names); },
+            ast.EKind.Field(x, _) => { names = self.free_names(x, params, names); },
+            ast.EKind.Binary(_, a, b) => { names = self.free_names(a, params, names); names = self.free_names(b, params, names); },
+            ast.EKind.Index(a, b) => { names = self.free_names(a, params, names); names = self.free_names(b, params, names); },
+            ast.EKind.Call(_, args) => {
+                for a in args.slice(0, args.len()) { names = self.free_names(a, params, names); }
+            },
+            ast.EKind.ArrayLit(args) => {
+                for a in args.slice(0, args.len()) { names = self.free_names(a, params, names); }
+            },
+            ast.EKind.MethodCall(r, _, args) => {
+                names = self.free_names(r, params, names);
+                for a in args.slice(0, args.len()) { names = self.free_names(a, params, names); }
+            },
+            ast.EKind.Str(parts) => {
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(x) => { names = self.free_names(x, params, names); },
+                        _ => {},
+                    }
+                }
+            },
+            _ => { self.opaque = true; },
+        }
+        names
+    }
+
+    // `let f = |..| body;`: trainc copies every free name of the body into a
+    // private local here, which moves a task handle into the closure. The
+    // handle must then be joined by exactly one call of the closure.
+    fn local_closure(&mut self, name: String, init: u32, params: Vec<u32>, body: u32) {
+        let free = self.free_names(body, params, Vec.new());
+        let mut ids: Vec<u32> = Vec.new();
+        for n in free.slice(0, free.len()) {
+            let k = self.find(n);
+            let mut took = ast.none_id();
+            if k != ast.none_id() && self.hid[k as u64] != ast.none_id() {
+                let h = self.hid[k as u64];
+                if self.cdepth[k as u64] != self.closure {
+                    self.fail_outer();
+                } else if !has_id(self.live, h) {
+                    self.fail(String.from("duplicated, missing or overwritten live task handle"));
+                } else {
+                    self.unlive(h);
+                    took = self.fresh;
+                    self.fresh += 1;
+                    self.live.push(took);
+                }
+            }
+            ids.push(took);
+        }
+        // The private locals live in this block, like the closure.
+        for t in ids.slice(0, ids.len()) {
+            if t != ast.none_id() { self.bind(String.from("@capture"), t); }
+        }
+        self.bind(name, ast.none_id());
+        self.lc[self.lc.len() - 1] = self.lc_expr.len() as u32;
+        self.lc_expr.push(init);
+        self.lc_depth.push(self.closure);
+        self.lc_names.push(free);
+        self.lc_ids.push(ids);
+    }
+
+    // A call of a local closure runs its body here, on the private locals.
+    fn local_call(&mut self, ci: u64, args: Vec<u32>) {
+        let mut i: u64 = 0;
+        while i < args.len() { self.expr(args[i]); i += 1; }
+        if self.dead { return; }
+        if self.inlining { self.opaque = true; return; }
+        let base = self.names.len();
+        let free = self.lc_names[ci];
+        let ids = self.lc_ids[ci];
+        i = 0;
+        while i < free.len() {
+            self.bind(free[i], ids[i]);
+            self.cdepth[self.cdepth.len() - 1] = self.lc_depth[ci];
+            i += 1;
+        }
+        match self.tree.exprs[self.lc_expr[ci] as u64].kind {
+            ast.EKind.Closure(ps, body) => {
+                for p in ps.slice(0, ps.len()) { self.bind(self.tree.closure_params[p as u64].name, ast.none_id()); }
+                self.inlining = true;
+                self.expr(body);
+                self.inlining = false;
+            },
+            _ => {},
+        }
+        self.unbind_to(base);
     }
 
     fn bind_pattern(&mut self, pid: u32) {
@@ -4593,6 +4723,12 @@ impl Flow {
 
     fn let_stmt(&mut self, id: u32) {
         let n = self.tree.lets[id as u64];
+        if !n.mutable && !n.has_ty && n.binding == ast.Binding.Value {
+            match self.tree.exprs[n.init as u64].kind {
+                ast.EKind.Closure(ps, body) => { self.local_closure(n.name, n.init, ps, body); return; },
+                _ => {},
+            }
+        }
         self.expr(n.init);
         let mut handle = ast.none_id();
         match self.tree.exprs[n.init as u64].kind {
@@ -4612,7 +4748,9 @@ impl Flow {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
                 if k != ast.none_id() && self.hid[k as u64] != ast.none_id() && self.cdepth[k as u64] != self.closure {
-                    self.captured = true;
+                    // The closure joins a capture, which is not a handle there.
+                    self.fail_outer();
+                    self.cbad = true;
                     return;
                 }
                 if k == ast.none_id() || self.hid[k as u64] == ast.none_id() {
@@ -4624,13 +4762,7 @@ impl Flow {
                     self.fail(String.from("duplicated, missing or overwritten live task handle"));
                     return;
                 }
-                let mut rest: Vec<u32> = Vec.new();
-                let mut i: u64 = 0;
-                while i < self.live.len() {
-                    if self.live[i] != h { rest.push(self.live[i]); }
-                    i += 1;
-                }
-                self.live = rest;
+                self.unlive(h);
             },
             ast.EKind.Call(inner, inner_args) => {
                 if ast.has_prefix(inner, String.from("@start_")) { self.expr(args[0]); }
@@ -4700,7 +4832,7 @@ impl Flow {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
                 if k != ast.none_id() && self.hid[k as u64] != ast.none_id() {
-                    if self.closure > 0 { self.captured = true; }
+                    if self.cdepth[k as u64] != self.closure { self.fail_outer(); }
                     else { self.fail(String.from("task handle used as an ordinary value")); }
                 }
             },
@@ -4725,6 +4857,11 @@ impl Flow {
                     self.consume(args);
                 } else {
                     if ast.has_prefix(name, String.from("@start_")) { self.ops = true; }
+                    let k = self.find(name);
+                    if k != ast.none_id() && self.lc[k as u64] != ast.none_id() {
+                        self.local_call(self.lc[k as u64] as u64, args);
+                        return;
+                    }
                     let mut i: u64 = 0;
                     while i < args.len() { self.expr(args[i]); i += 1; }
                 }
@@ -4859,13 +4996,35 @@ impl Flow {
                 if have { self.live = acc; self.dead = false; } else { self.live = s0; self.dead = arms.len() > 0; }
             },
             ast.EKind.Closure(ps, body) => {
+                // A closure value is checked as a body of its own, as in TIR.
+                let saved_live = self.live;
+                let saved_entry = self.lp_entry;
+                let saved_exit = self.lp_exit;
+                let saved_loop = self.lp_loop;
+                let saved_have = self.lp_have;
+                let saved_bad = self.cbad;
+                self.live = Vec.new();
+                self.lp_entry = Vec.new();
+                self.lp_exit = Vec.new();
+                self.lp_loop = Vec.new();
+                self.lp_have = Vec.new();
+                self.cbad = false;
                 self.closure += 1;
                 let base = self.names.len();
                 let mut i: u64 = 0;
                 while i < ps.len() { self.bind(self.tree.closure_params[ps[i] as u64].name, ast.none_id()); i += 1; }
                 self.expr(body);
+                if !self.dead && self.live.len() > 0 { self.cbad = true; }
                 self.unbind_to(base);
                 self.closure -= 1;
+                if self.cbad { self.extra += 1; }
+                self.cbad = saved_bad;
+                self.live = saved_live;
+                self.dead = false;
+                self.lp_entry = saved_entry;
+                self.lp_exit = saved_exit;
+                self.lp_loop = saved_loop;
+                self.lp_have = saved_have;
             },
             _ => { self.opaque = true; },
         }
@@ -4886,18 +5045,32 @@ impl Flow {
         self.closure = 0;
         self.bad = false;
         self.opaque = false;
-        self.captured = false;
         self.ops = false;
+        self.cbad = false;
+        self.extra = 0;
+        self.lc = Vec.new();
+        self.lc_expr = Vec.new();
+        self.lc_depth = Vec.new();
+        self.lc_names = Vec.new();
+        self.lc_ids = Vec.new();
+        self.inlining = false;
+        self.fresh = self.tree.lets.len() as u32;
         let mut i: u64 = 0;
         while i < params.len() { self.bind(params[i], ast.none_id()); i += 1; }
         self.block(block);
-        if self.captured && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support a handle used in a closure in {what} yet", start: span.start, end: span.end });
-        } else if self.bad {
+        if self.opaque && self.ops {
+            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+            return out;
+        }
+        if self.bad {
             let why = self.why;
             out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in {what}: {why}", start: span.start, end: span.end });
-        } else if self.opaque && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+        }
+        // One report for each closure value that misuses a handle.
+        let mut e: u64 = 0;
+        while e < self.extra {
+            out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in a closure in {what}", start: span.start, end: span.end });
+            e += 1;
         }
         out
     }
@@ -4907,7 +5080,8 @@ fn task_flow(tree: ast.Ast) -> Vec<token.Diag> {
     let mut flow = Flow {
         tree: tree,
         names: Vec.new(), hid: Vec.new(), cdepth: Vec.new(), live: Vec.new(),
-        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, captured: false, ops: false,
+        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, ops: false,
+        cbad: false, extra: 0, lc: Vec.new(), lc_expr: Vec.new(), lc_depth: Vec.new(), lc_names: Vec.new(), lc_ids: Vec.new(), inlining: false, fresh: 0,
         lp_entry: Vec.new(), lp_exit: Vec.new(), lp_loop: Vec.new(), lp_have: Vec.new(),
     };
     let mut diags: Vec<token.Diag> = Vec.new();
