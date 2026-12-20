@@ -16,6 +16,9 @@ board driver;
 board fmt;
 board lint;
 board render;
+board manual;
+board tar;
+board registry;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -24,13 +27,16 @@ board render;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, clean, publish --local, version, help. Sources are
+// fmt, lint, repair, doc, speedtest, repl, clean, publish, login, version,
+// help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
-// are the Inspector (lint.carriage). The core library and Railway are found
+// are the Inspector (lint.carriage); `doc` is Manual (manual.carriage). The core library and Railway are found
 // and checked as `trainself` finds them (libs.carriage).
-// Left to the Rust tool: repl, doc, speedtest, debug and the network registry
-// (publish, login, fetching into the Depot). See DECISIONS.md D-072.
+// The network registry (publish, login, fetching into the Depot) runs the
+// system `curl` (registry.carriage); `repl` is Platform. Left to the Rust
+// tool: debug (the Train-written compiler emits no debug information). See
+// DECISIONS.md D-072.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
@@ -90,6 +96,7 @@ struct Opts {
     target: Vec<i64>,
     has_target: bool,
     registry: Vec<i64>,
+    has_registry: bool,
     json: bool,
     positional: Vec<Vec<i64>>,
 }
@@ -120,6 +127,7 @@ fn new_opts() -> Opts {
         target: Vec.new(),
         has_target: false,
         registry: Vec.new(),
+        has_registry: false,
         json: false,
         positional: Vec.new(),
     }
@@ -194,6 +202,7 @@ fn parse_opts(count: i32) -> OptsOut {
         } else if is(a, String.from("--registry")) {
             if !more { return opts_fail(String.from("--registry needs a URL")); }
             o.registry = argument(n);
+            o.has_registry = true;
             n += 1;
         } else if is(a, String.from("--local")) { o.local = true; }
         else if is(a, String.from("--message-format")) {
@@ -1509,7 +1518,7 @@ fn cmd_publish(o: Opts) {
         }
     }
     if o.local {
-        if o.registry.len() > 0 { tool_error(String.from("train publish: --local and --registry cannot be combined")); }
+        if o.has_registry { tool_error(String.from("train publish: --local and --registry cannot be combined")); }
         let done = freight.publish(p.root, p.m);
         if !done.ok {
             let e = done.err;
@@ -1521,7 +1530,544 @@ fn cmd_publish(o: Opts) {
         sys.err("Published {n} {v} to {d}");
         return;
     }
-    tool_error(String.from("train publish: publishing to the network registry is not part of the Train-written tool yet; use --local or the Rust `train`"));
+    let base = registry.registry_url(o.registry, o.has_registry);
+    if !base.ok {
+        let e = base.err;
+        tool_error("train publish: {e}");
+    }
+    let sha = publish_package(base.text, p);
+    if !sha.ok {
+        let e = sha.err;
+        tool_error("train publish: {e}");
+    }
+    let n = sys.t(p.m.name);
+    let v = sys.t(p.m.version);
+    let b = sys.t(base.text);
+    let h = sys.t(sha.text);
+    sys.err("Published {n} {v} to {b} (sha256 {h})");
+}
+
+// Upload the package to the registry at `base` with the token stored for it
+// by `train login`; the archive's sha256 as the registry reports it.
+fn publish_package(base: Vec<i64>, p: Proj) -> registry.Text {
+    let m = p.m;
+    if !registry.valid_name(m.name) {
+        let n = sys.t(m.name);
+        return registry.Text { ok: false, err: "package name `{n}` is not valid for the registry: use 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit", text: Vec.new() };
+    }
+    if !registry.valid_version(m.version) {
+        let v = sys.t(m.version);
+        return registry.Text { ok: false, err: "version `{v}` must be exactly major.minor.patch", text: Vec.new() };
+    }
+    let ok = freight.check_publishable(m);
+    if !ok.ok { return registry.Text { ok: false, err: ok.err, text: Vec.new() }; }
+    let paths = freight.package_paths(p.root);
+    let mut files: Vec<tar.File> = Vec.new();
+    let mut i: u64 = 0;
+    while i < paths.len() {
+        let path = freight.at(p.root, paths[i]);
+        let read = sys.read(path);
+        if !read.found {
+            let shown = sys.t(path);
+            let why = sys.open_error(path);
+            return registry.Text { ok: false, err: "reading {shown}: {why}", text: Vec.new() };
+        }
+        files.push(tar.File { path: paths[i], data: read.bytes });
+        i += 1;
+    }
+    let archive = tar.write(files);
+    if !archive.ok { return registry.Text { ok: false, err: archive.err, text: Vec.new() }; }
+    if archive.bytes.len() > tar.max_archive_bytes() {
+        return registry.Text { ok: false, err: String.from("the package archive is larger than 10 MiB"), text: Vec.new() };
+    }
+    registry.upload(base, m.name, m.version, archive.bytes)
+}
+
+// `train login <token> [--registry <url>]`: store the token for a registry.
+fn cmd_login(o: Opts) {
+    if o.positional.len() != 1 { usage_error(String.from("usage: train login <token> [--registry <url>]")); }
+    let base = registry.registry_url(o.registry, o.has_registry);
+    if !base.ok {
+        let e = base.err;
+        tool_error("train login: {e}");
+    }
+    let saved = registry.login(base.text, o.positional[0]);
+    if !saved.ok {
+        let e = saved.err;
+        tool_error("train login: {e}");
+    }
+    let b = sys.t(base.text);
+    let path = sys.t(saved.text);
+    sys.err("Token saved for {b} in {path}");
+}
+
+// ---- doc (Manual) ----
+
+// The Unix wording for a path that could not be created or written (on
+// Windows, the wording for a missing path).
+fn write_error(path: Vec<i64>) -> String {
+    if windows() { return sys.open_error(path); }
+    if sys.is_dir(path) { return String.from("Is a directory (os error 21)"); }
+    let mut up = parent_dir(path);
+    while up.ok {
+        let k = sys.kind(up.dir);
+        if k == 2 { break; }
+        if k != 0 { return String.from("Not a directory (os error 20)"); }
+        up = parent_dir(up.dir);
+    }
+    String.from("Permission denied (os error 13)")
+}
+
+fn cmd_doc(o: Opts) {
+    let p = project(o);
+    let mut quiet = o;
+    quiet.quiet = true;
+    let built = check_entry(quiet, p, src_entry(p), false);
+    let mods = project_modules(p, built);
+    let mut pages: Vec<manual.Page> = Vec.new();
+    let mut k: u64 = 0;
+    while k < mods.len() {
+        let page = manual.page(built.srcs.get(mods[k]), mods[k] == 0);
+        k += 1;
+        // Sorted by module name, stably (insertion).
+        pages.push(page);
+        let mut j = pages.len() - 1;
+        while j > 0 && sys.less(pages[j].module, pages[j - 1].module) {
+            let hold = pages[j - 1];
+            pages[j - 1] = pages[j];
+            pages[j] = hold;
+            j -= 1;
+        }
+    }
+    let out = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), sys.b(String.from("doc")));
+    let failed = manual.write(p.m.name, pages, out);
+    if failed.len() > 0 {
+        let shown = sys.t(out);
+        let why = write_error(failed);
+        tool_error("cannot write `{shown}`: {why}");
+    }
+    if !o.quiet {
+        let n = pages.len();
+        let shown = sys.t(sys.join_native(out, sys.b(String.from("index.html"))));
+        sys.err("Documented {n} module(s) in {shown}");
+    }
+}
+
+// ---- speedtest (Speedometer) ----
+
+// Nanoseconds as milliseconds with three decimals.
+fn ms(ns: u64) -> String {
+    let us = (ns + 500) / 1000;
+    let whole = us / 1000;
+    let frac = us % 1000;
+    let mut pad = String.new();
+    if frac < 100 { pad = String.from("0"); }
+    if frac < 10 { pad = String.from("00"); }
+    "{whole}.{pad}{frac}"
+}
+
+fn pad_left(s: String, width: u64) -> String {
+    let mut out = String.new();
+    let mut n = s.len();
+    while n < width {
+        out = "{out} ";
+        n += 1;
+    }
+    "{out}{s}"
+}
+
+fn pad_right(s: String, width: u64) -> String {
+    let mut out = s;
+    let mut n = out.len();
+    while n < width {
+        out = "{out} ";
+        n += 1;
+    }
+    out
+}
+
+fn cmd_speedtest(o: Opts) {
+    let p = project(o);
+    let mut quiet = o;
+    quiet.quiet = true;
+    // The Train-written compiler checks and generates code in one call, so
+    // the build stage below runs the front end again before code generation.
+    let t0 = sys.clock();
+    check_entry(quiet, p, src_entry(p), false);
+    let frontend = sys.clock() - t0;
+    let out_dir = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), sys.b(String.from("speedtest")));
+    let exe = sys.join_native(out_dir, exe_name(p.m.name));
+    let mut release = quiet;
+    release.release = true;
+    let t1 = sys.clock();
+    let ir = compile_entry(release, p, src_entry(p), true);
+    let failure = link_program(release, p, ir, out_dir, exe);
+    if failure.len() > 0 { tool_error(failure); }
+    let backend = sys.clock() - t1;
+    let mut null = sys.b(String.from("/dev/null"));
+    if windows() { null = sys.b(String.from("NUL")); }
+    let mut runs: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < o.runs {
+        i += 1;
+        let t = sys.clock();
+        let status = sys.spawn(exe, null, 0);
+        let took = sys.clock() - t;
+        if status == 0 {
+            // Sorted as they come.
+            runs.push(took);
+            let mut j = runs.len() - 1;
+            while j > 0 && runs[j - 1] > runs[j] {
+                let hold = runs[j - 1];
+                runs[j - 1] = runs[j];
+                runs[j] = hold;
+                j -= 1;
+            }
+        } else if status == -1 {
+            let shown = sys.t(exe);
+            tool_error("could not start `{shown}`");
+        } else if status == -3 {
+            tool_error("run {i} of the program exited with a signal");
+        } else {
+            tool_error("run {i} of the program exited with {status}");
+        }
+    }
+    let n = runs.len();
+    let mut median = runs[n / 2];
+    if n % 2 == 0 { median = (runs[n / 2 - 1] + runs[n / 2]) / 2; }
+    let mut sum: u64 = 0;
+    let mut k: u64 = 0;
+    while k < n {
+        sum += runs[k];
+        k += 1;
+    }
+    let min = ms(runs[0]);
+    let max = ms(runs[n - 1]);
+    let med = ms(median);
+    let mean = ms(sum / n);
+    let count = o.runs;
+    let front = ms(frontend);
+    let back = ms(backend);
+    if o.json {
+        say("{{\"frontend_ms\":{front},\"build_ms\":{back},\"runs\":{count},\"min_ms\":{min},\"median_ms\":{med},\"mean_ms\":{mean},\"max_ms\":{max}}}");
+    } else {
+        let name = sys.t(p.m.name);
+        say("Speedometer: {name} [release]");
+        let a = pad_left(front, 10);
+        let b = pad_left(back, 10);
+        let c = pad_right("{count}", 4);
+        say("  check (parse, types, ownership)  {a} ms");
+        say("  build (codegen, link)            {b} ms");
+        say("  run x{c}  min {min} ms, median {med} ms, mean {mean} ms, max {max} ms");
+        say("Wall-clock times on this machine, including process start-up.");
+    }
+}
+
+// ---- repl (Platform) ----
+
+// Platform: an interactive Train session (crates/train-cli/src/repl.rs).
+// Train is compiled, so each input is checked and run as a whole program:
+// the accepted items, then every accepted statement, then the new input.
+// Earlier statements run again each time; only output printed after a
+// marker line is shown, so each input shows just its own output.
+
+struct Session {
+    items: Vec<Vec<i64>>,
+    stmts: Vec<Vec<i64>>,
+}
+
+struct Outcome {
+    ran: bool,
+    text: Vec<i64>,
+}
+
+// The marker: U+0001, `platform-output`, U+0001.
+fn marker() -> Vec<i64> {
+    let mut m: Vec<i64> = Vec.from([1]);
+    m = sys.cat(m, sys.b(String.from("platform-output")));
+    m.push(1);
+    m
+}
+
+fn ws_byte(c: i64) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+fn trim_bytes(s: Vec<i64>) -> Vec<i64> {
+    let mut a: u64 = 0;
+    let mut b = s.len();
+    while a < b && ws_byte(s[a]) { a += 1; }
+    while b > a && ws_byte(s[b - 1]) { b -= 1; }
+    sys.sub(s, a, b)
+}
+
+fn is_item(src: Vec<i64>) -> bool {
+    let mut end: u64 = 0;
+    while end < src.len() && !ws_byte(src[end]) { end += 1; }
+    let first = sys.sub(src, 0, end);
+    let words = Vec.from([String.from("fn"), String.from("struct"), String.from("enum"), String.from("impl"), String.from("trait"), String.from("board"), String.from("pub"), String.from("async"), String.from("signal")]);
+    let mut i: u64 = 0;
+    while i < words.len() {
+        if sys.eq(first, sys.b(words[i])) { return true; }
+        i += 1;
+    }
+    sys.starts_with(src, sys.b(String.from("unsafe extern")))
+}
+
+fn program(items: Vec<Vec<i64>>, stmts: Vec<Vec<i64>>, current: Vec<i64>) -> Vec<i64> {
+    let mut s: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < items.len() {
+        if i > 0 { s.push(10); }
+        s = sys.cat(s, items[i]);
+        i += 1;
+    }
+    s = sys.cat(s, sys.b(String.from("\ndepart {{\n")));
+    i = 0;
+    while i < stmts.len() {
+        s = sys.cat(s, stmts[i]);
+        s.push(10);
+        i += 1;
+    }
+    s = sys.cat(s, sys.b(String.from("say(\"")));
+    s = sys.cat(s, marker());
+    s = sys.cat(s, sys.b(String.from("\");\n")));
+    s = sys.cat(s, current);
+    s = sys.cat(s, sys.b(String.from("\n}}\n")));
+    s
+}
+
+fn failed(text: Vec<i64>) -> Outcome { Outcome { ran: false, text: text } }
+
+// Check, build and run `src` in `work`.
+fn platform_run(o: Opts, p: Proj, src: Vec<i64>, work: Vec<i64>) -> Outcome {
+    let path = sys.join_native(work, sys.b(String.from("platform.train")));
+    if !sys.write(path, src) { return failed(sys.b(String.from("cannot write the session program"))); }
+    let built = driver.compile(request(p, path), false, Vec.new(), p.libs);
+    if !built.ok {
+        let mut text: Vec<i64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < built.list.len() {
+            let d = built.list[i];
+            i += 1;
+            let mut dpath: Vec<i64> = Vec.new();
+            let mut dsrc: Vec<i64> = Vec.new();
+            if d.located {
+                dpath = render.shown_path(built.paths.get(d.file));
+                dsrc = built.srcs.get(d.file);
+            }
+            text = sys.cat(text, render.human(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, path: dpath, src: dsrc, start: d.start, end: d.end }, false, false));
+            text.push(10);
+        }
+        return failed(text);
+    }
+    let exe = sys.join_native(work, exe_name(sys.b(String.from("platform"))));
+    let mut quiet = o;
+    quiet.quiet = true;
+    quiet.release = false;
+    let failure = link_program(quiet, p, built.ir, work, exe);
+    if failure.len() > 0 { return failed(sys.b(failure)); }
+    let out = sys.join_native(work, sys.b(String.from("stdout")));
+    let err = sys.join_native(work, sys.b(String.from("stderr")));
+    let mut command: Vec<i64> = Vec.new();
+    if windows() { command.push(34); }
+    command = quoted(command, exe);
+    command = sys.cat(command, sys.b(String.from(" >")));
+    command = quoted(command, out);
+    command = sys.cat(command, sys.b(String.from(" 2>")));
+    command = quoted(command, err);
+    if windows() { command.push(34); }
+    sys.flush();
+    let status = sys.run(command);
+    if status < 0 { return failed(sys.b(String.from("could not run the session program"))); }
+    let mut stdout: Vec<i64> = Vec.new();
+    let got = sys.read(out);
+    if got.found {
+        // `\r\n` -> `\n`.
+        let mut i: u64 = 0;
+        while i < got.bytes.len() {
+            if !(got.bytes[i] == 13 && i + 1 < got.bytes.len() && got.bytes[i + 1] == 10) { stdout.push(got.bytes[i]); }
+            i += 1;
+        }
+    }
+    let mut shown: Vec<i64> = Vec.new();
+    let mut m = marker();
+    m.push(10);
+    let mut k: u64 = 0;
+    while k + m.len() <= stdout.len() {
+        if sys.eq(sys.sub(stdout, k, k + m.len()), m) {
+            shown = sys.sub(stdout, k + m.len(), stdout.len());
+            break;
+        }
+        k += 1;
+    }
+    if status == 0 { return Outcome { ran: true, text: shown }; }
+    let mut errors: Vec<i64> = Vec.new();
+    let e = sys.read(err);
+    if e.found { errors = e.bytes; }
+    let mut end = errors.len();
+    while end > 0 && ws_byte(errors[end - 1]) { end -= 1; }
+    failed(sys.cat(shown, sys.sub(errors, 0, end)))
+}
+
+struct Evaluated {
+    s: Session,
+    out: Outcome,
+}
+
+// Evaluate one complete input.
+fn eval(o: Opts, p: Proj, session: Session, raw: Vec<i64>, work: Vec<i64>) -> Evaluated {
+    let mut s = session;
+    let text = trim_bytes(raw);
+    if is_item(text) {
+        let mut items = s.items;
+        items.push(text);
+        let out = platform_run(o, p, program(items, s.stmts, Vec.new()), work);
+        if out.ran {
+            s.items = items;
+            return Evaluated { s: s, out: Outcome { ran: true, text: Vec.new() } };
+        }
+        return Evaluated { s: s, out: out };
+    }
+    let mut stmt = text;
+    let last: i64 = if text.len() > 0 { text[text.len() - 1] } else { 0 };
+    if last != 59 && last != 125 { stmt.push(59); }
+    // A bare expression is printed; if that does not type-check, run it as
+    // a statement instead.
+    if last != 59 && !sys.starts_with(text, sys.b(String.from("let "))) {
+        let shown = sys.cat(sys.cat(sys.b(String.from("say(")), text), sys.b(String.from(");")));
+        let out = platform_run(o, p, program(s.items, s.stmts, shown), work);
+        if out.ran {
+            s.stmts.push(stmt);
+            return Evaluated { s: s, out: out };
+        }
+    }
+    let out = platform_run(o, p, program(s.items, s.stmts, stmt), work);
+    if out.ran { s.stmts.push(stmt); }
+    Evaluated { s: s, out: out }
+}
+
+// Brace depth of `s`, ignoring braces inside string literals.
+fn depth(s: Vec<i64>) -> i64 {
+    let mut d: i64 = 0;
+    let mut in_str = false;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c == 92 && in_str { i += 1; }
+        else if c == 34 { in_str = !in_str; }
+        else if c == 123 && !in_str { d += 1; }
+        else if c == 125 && !in_str { d -= 1; }
+    }
+    d
+}
+
+// The private work directory of a session.
+fn platform_dir() -> Vec<i64> {
+    let mut base = sys.b(String.from("/tmp"));
+    let mut var = sys.b(String.from("TMPDIR"));
+    if windows() { var = sys.b(String.from("TEMP")); }
+    let e = sys.env(var);
+    if e.ok && e.text.len() > 0 { base = e.text; }
+    let mut i: u64 = 0;
+    while i < base.len() {
+        let c = base[i];
+        if c < 32 || c == 34 || c == 36 || c == 96 || c == 37 || c == 33 || (c == 92 && !windows()) {
+            let shown = sys.t(base);
+            tool_error("cannot create a work directory: `{shown}` holds characters that cannot be passed to the shell safely; set TMPDIR (TEMP on Windows)");
+        }
+        i += 1;
+    }
+    let mut tries: u64 = 0;
+    while tries < 10 {
+        tries += 1;
+        let dir = sys.join_native(base, sys.cat(sys.b(String.from("train-platform-")), sys.number(sys.clock())));
+        if sys.mkdir_private(dir) { return dir; }
+    }
+    let shown = sys.t(base);
+    tool_error("cannot create a work directory in `{shown}`");
+    Vec.new()
+}
+
+fn cmd_repl(o: Opts) {
+    let work = platform_dir();
+    let mut p = no_project(String.new());
+    p.ok = true;
+    p.root = work;
+    p.libs = driver.find_libs(o.core, o.railway, o.no_railway, own_dir());
+    let interactive = sys.stdin_is_tty();
+    if interactive {
+        let mut head = sys.b(String.from("Platform "));
+        head = sys.cat(head, sys.b(version()));
+        head = sys.cat(head, sys.b(String.from(" ")));
+        head = sys.cat(head, Vec.from([226, 128, 148]));
+        head = sys.cat(head, sys.b(String.from(" Train REPL. :help for commands, :quit to leave.\n")));
+        sys.out_bytes(head);
+    }
+    let mut session = Session { items: Vec.new(), stmts: Vec.new() };
+    let mut buf: Vec<i64> = Vec.new();
+    let mut at_end = false;
+    while !at_end {
+        if interactive {
+            if buf.len() == 0 { sys.out_bytes(sys.b(String.from("train> "))); } else { sys.out_bytes(sys.b(String.from("  ...> "))); }
+            sys.flush();
+        }
+        // One line, without its `\n` (and a `\r` before it).
+        let mut line: Vec<i64> = Vec.new();
+        let mut got = false;
+        loop {
+            let c = input.next_byte();
+            if c < 0 { at_end = true; break; }
+            got = true;
+            if c == 10 { break; }
+            line.push(c);
+        }
+        if !got { break; }
+        if line.len() > 0 && line[line.len() - 1] == 13 { line = sys.sub(line, 0, line.len() - 1); }
+        if buf.len() == 0 {
+            let t = trim_bytes(line);
+            if t.len() == 0 { continue; }
+            if is(t, String.from(":quit")) || is(t, String.from(":q")) { break; }
+            if is(t, String.from(":reset")) {
+                session = Session { items: Vec.new(), stmts: Vec.new() };
+                continue;
+            }
+            if is(t, String.from(":show")) {
+                let mut i: u64 = 0;
+                while i < session.items.len() {
+                    sys.out_bytes(session.items[i]);
+                    sys.out_bytes(Vec.from([10]));
+                    i += 1;
+                }
+                i = 0;
+                while i < session.stmts.len() {
+                    sys.out_bytes(session.stmts[i]);
+                    sys.out_bytes(Vec.from([10]));
+                    i += 1;
+                }
+                continue;
+            }
+            if is(t, String.from(":help")) {
+                say(":show   print accepted items and statements\n:reset  forget everything\n:quit   leave");
+                continue;
+            }
+        }
+        buf = sys.cat(buf, line);
+        buf.push(10);
+        if depth(buf) > 0 { continue; }
+        let done = eval(o, p, session, buf, work);
+        session = done.s;
+        if done.out.ran { sys.out_bytes(done.out.text); }
+        else {
+            sys.flush();
+            let mut end = done.out.text.len();
+            while end > 0 && ws_byte(done.out.text[end - 1]) { end -= 1; }
+            sys.err_bytes(sys.sub(done.out.text, 0, end));
+        }
+        sys.flush();
+        buf = Vec.new();
+    }
+    sys.flush();
+    remove_tree(work);
 }
 
 fn help() {
@@ -1532,6 +2078,7 @@ fn help() {
     say("");
     say("COMMANDS:");
     say("    new <name>           Create a new project in a new directory");
+    say("    repl                 Platform: evaluate Train interactively");
     say("    init                 Create a project in the current directory");
     say("    depart  (run)        Build and run the project");
     say("    assemble (build)     Build a standalone executable");
@@ -1540,7 +2087,10 @@ fn help() {
     say("    fmt                  Format sources with Rail (--check to only report)");
     say("    lint                 Run the Inspector linter over the project");
     say("    repair               Apply the linter's safe fixes (--dry-run to preview)");
-    say("    publish --local      Publish this package into the local Depot ($TRAIN_DEPOT)");
+    say("    publish              Depot: publish this package to the registry (--registry, $TRAIN_REGISTRY)");
+    say("    login <token>        Depot: store a registry token in ~/.train/credentials");
+    say("    doc                  Manual: write HTML documentation to build/doc/");
+    say("    speedtest            Speedometer: time compile stages and release runs");
     say("    clean                Remove build output");
     say("    version              Print version information");
     say("    help                 Print this message");
@@ -1561,10 +2111,12 @@ fn help() {
     say("    --check                    Report unformatted files without changing them (fmt)");
     say("    --locked                   Fail if freight.lock would change");
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
-    say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT)");
+    say("    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
+    say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry");
+    say("    --runs <n>                 Program runs for `speedtest` (default 10)");
     say("");
-    say("Not available in this tool (use the Rust `train`): repl, doc, speedtest, debug,");
-    say("login, publishing to the network registry.");
+    say("Not available in this tool (use the Rust `train`): debug.");
+    say("Registry requests run the system `curl`.");
 }
 
 depart {
@@ -1591,6 +2143,15 @@ depart {
     else if is(cmd, String.from("repair")) { cmd_repair(o); }
     else if is(cmd, String.from("clean")) { cmd_clean(o); }
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
+    else if is(cmd, String.from("doc")) { cmd_doc(o); }
+    else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
+    else if is(cmd, String.from("login")) { cmd_login(o); }
+    else if is(cmd, String.from("repl")) { cmd_repl(o); }
+    else if is(cmd, String.from("debug")) {
+        // Conductor needs line tables mapping the program to its Train
+        // source, and the Train-written compiler emits no debug information.
+        tool_error(String.from("train debug: the Train-written compiler does not emit debug information yet, so Conductor is left to the Rust `train debug`"));
+    }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {
         say("train {version()}");
         say("Locomotive compiler {version()}");

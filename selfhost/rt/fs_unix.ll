@@ -1,5 +1,5 @@
 ; Operating-system layer of fs.ll for Unix (POSIX; Linux x86-64 `dirent`
-; layout). Untested: no Unix machine was available when this was written.
+; layout).
 
 declare i32 @access(ptr, i32)
 declare ptr @opendir(ptr)
@@ -138,8 +138,143 @@ define void @tr_fs_binary(i32 %fd) {
   ret void
 }
 
-; Not used on Unix: `train test` runs tickets through the shell and
-; `timeout` instead (see sys.carriage `spawn`).
+declare i32 @isatty(i32)
+
+define i32 @tr_fs_stdin_tty() {
+  %r = call i32 @isatty(i32 0)
+  %t = icmp ne i32 %r, 0
+  %v = zext i1 %t to i32
+  ret i32 %v
+}
+
+declare i32 @chmod(ptr, i32)
+
+; A directory (mode 0700) or an empty file (mode 0600) only this user can
+; use; see `loco_fs_private`. 1 on success, else 0.
+define i32 @tr_fs_private(ptr %path, i32 %dir) {
+entry:
+  %isdir = icmp ne i32 %dir, 0
+  br i1 %isdir, label %mk, label %file
+mk:
+  %m = call i32 @mkdir(ptr %path, i32 448)
+  %mok = icmp eq i32 %m, 0
+  %mv = zext i1 %mok to i32
+  ret i32 %mv
+file:
+  ; O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW (Linux), mode 0600.
+  %fd = call i32 @open(ptr %path, i32 131649, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %c = call i32 @close(i32 %fd)
+  ; An existing file keeps its mode through open: restrict it.
+  %ch = call i32 @chmod(ptr %path, i32 384)
+  %chok = icmp eq i32 %ch, 0
+  %cv = zext i1 %chok to i32
+  ret i32 %cv
+no:
+  ret i32 0
+}
+
+; ---------------------------------------------------------------- processes
+
+declare i32 @posix_spawn(ptr, ptr, ptr, ptr, ptr, ptr)
+declare i32 @posix_spawn_file_actions_init(ptr)
+declare i32 @posix_spawn_file_actions_destroy(ptr)
+declare i32 @posix_spawn_file_actions_addopen(ptr, i32, ptr, i32, i32)
+declare i32 @waitpid(i32, ptr, i32)
+declare i32 @kill(i32, i32)
+declare i32 @nanosleep(ptr, ptr)
+declare i32 @clock_gettime(i32, ptr)
+@environ = external global ptr
+
+@fsu.null = private unnamed_addr constant [10 x i8] c"/dev/null\00"
+
+; Nanoseconds on a monotonic clock (CLOCK_MONOTONIC, which is 1 on Linux).
+define i64 @tr_fs_clock() {
+  %ts = alloca [2 x i64], align 8
+  %r = call i32 @clock_gettime(i32 1, ptr %ts)
+  %sec = load i64, ptr %ts, align 8
+  %np = getelementptr i64, ptr %ts, i64 1
+  %ns = load i64, ptr %np, align 8
+  %a = mul i64 %sec, 1000000000
+  %t = add i64 %a, %ns
+  ret i64 %t
+}
+
+; The status `waitpid` gave: the exit code, or -3 for a signal.
+define internal i32 @fsu.status(i32 %st) {
+  %sig = and i32 %st, 127
+  %exited = icmp eq i32 %sig, 0
+  %hi = lshr i32 %st, 8
+  %code = and i32 %hi, 255
+  %r = select i1 %exited, i32 %code, i32 -3
+  ret i32 %r
+}
+
+; Run the program at `exe` (no arguments, the environment and standard input
+; inherited) with standard output on /dev/null and standard error in the
+; file `errfile`, waiting for it. Returns its exit status, -3 when a signal
+; ended it, -2 when it was killed after `seconds` (no limit when `seconds` is
+; 0 or less), -1 when it could not be started.
 define i32 @tr_fs_spawn(ptr %exe, ptr %errfile, i32 %seconds) {
+entry:
+  %fa = alloca [256 x i8], align 16
+  %argv = alloca [2 x ptr], align 8
+  %pid = alloca i32, align 4
+  %st = alloca i32, align 4
+  %nap = alloca [2 x i64], align 8
+  %init = call i32 @posix_spawn_file_actions_init(ptr %fa)
+  %o1 = call i32 @posix_spawn_file_actions_addopen(ptr %fa, i32 1, ptr @fsu.null, i32 1, i32 0)
+  %o2 = call i32 @posix_spawn_file_actions_addopen(ptr %fa, i32 2, ptr %errfile, i32 577, i32 420)
+  store ptr %exe, ptr %argv, align 8
+  %a1 = getelementptr ptr, ptr %argv, i64 1
+  store ptr null, ptr %a1, align 8
+  %env = load ptr, ptr @environ, align 8
+  %r = call i32 @posix_spawn(ptr %pid, ptr %exe, ptr %fa, ptr null, ptr %argv, ptr %env)
+  %d = call i32 @posix_spawn_file_actions_destroy(ptr %fa)
+  %started = icmp eq i32 %r, 0
+  br i1 %started, label %go, label %fail
+go:
+  %p = load i32, ptr %pid, align 4
+  %limited = icmp sgt i32 %seconds, 0
+  br i1 %limited, label %timed, label %block
+block:
+  %w = call i32 @waitpid(i32 %p, ptr %st, i32 0)
+  %wbad = icmp ne i32 %w, %p
+  br i1 %wbad, label %fail, label %done
+timed:
+  %start = call i64 @tr_fs_clock()
+  %sec64 = sext i32 %seconds to i64
+  %limit = mul i64 %sec64, 1000000000
+  br label %poll
+poll:
+  %w2 = call i32 @waitpid(i32 %p, ptr %st, i32 1)
+  %got = icmp eq i32 %w2, %p
+  br i1 %got, label %done, label %check
+check:
+  %err = icmp slt i32 %w2, 0
+  br i1 %err, label %fail, label %clock
+clock:
+  %now = call i64 @tr_fs_clock()
+  %spent = sub i64 %now, %start
+  %over = icmp sgt i64 %spent, %limit
+  br i1 %over, label %kill, label %sleep
+sleep:
+  ; 5 ms.
+  store i64 0, ptr %nap, align 8
+  %nsp = getelementptr i64, ptr %nap, i64 1
+  store i64 5000000, ptr %nsp, align 8
+  %z = call i32 @nanosleep(ptr %nap, ptr null)
+  br label %poll
+kill:
+  %k = call i32 @kill(i32 %p, i32 9)
+  %w3 = call i32 @waitpid(i32 %p, ptr %st, i32 0)
+  ret i32 -2
+done:
+  %status = load i32, ptr %st, align 4
+  %v = call i32 @fsu.status(i32 %status)
+  ret i32 %v
+fail:
   ret i32 -1
 }
