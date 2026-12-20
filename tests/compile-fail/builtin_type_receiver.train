@@ -1,0 +1,3 @@
+// error: T0020 T0020
+// A primitive type name is not a value or a boarded module.
+depart { say(str.len()); say(i64.max()); }

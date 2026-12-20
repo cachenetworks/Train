@@ -1,0 +1,2 @@
+// error: T0021
+depart { say(1); 5 }

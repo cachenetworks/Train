@@ -1,0 +1,2 @@
+// error: T0010
+depart { let n = 3; let a = [0; n]; say(a.len()); }

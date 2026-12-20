@@ -1,0 +1,4 @@
+// error: T0023 T0023 T0039 T0023 T0023
+enum E { A, B(i64) }
+enum G<T> { N, S(T) }
+depart { let a = E.A(); let b = E.B(1, 2); let c = E.C(3); let d: G<i64> = G.S(1, 2); let e = G.N(5); say(1); }

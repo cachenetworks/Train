@@ -47,6 +47,8 @@ RUNTIME = os.path.join(RT, "rt.carriage")
 CORE = os.path.join(ROOT, "core")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
+# trainself lists the Railway directory for an unknown `board railway.*`.
+FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
 
 
@@ -148,7 +150,7 @@ def merge_ir(paths):
 def link(clang, compiler_ir, runtime_ir, exe):
     """Build a compiler from its IR, the runtime IR and the IR files in rt/,
     merged into one module so the runtime's small functions are inlined."""
-    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", PLATFORM)]
+    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", FS_PLATFORM, PLATFORM)]
     merged = merge_ir(parts)
     if merged is not None:
         whole = exe + ".merged.ll"

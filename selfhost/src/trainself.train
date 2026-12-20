@@ -62,6 +62,15 @@ unsafe extern "C" fn loco_out_end() -> i32;
 unsafe extern "C" fn loco_run() -> i32;
 unsafe extern "C" fn loco_remove();
 unsafe extern "C" fn loco_stdout_to_stderr();
+// Directory listing, from selfhost/rt/fs.ll and fs_unix.ll / fs_windows.ll.
+unsafe extern "C" fn loco_fs_pick(which: i32);
+unsafe extern "C" fn loco_fs_clear();
+unsafe extern "C" fn loco_fs_push(byte: i32);
+unsafe extern "C" fn loco_fs_res(index: i32) -> i32;
+unsafe extern "C" fn loco_fs_kind() -> i32;
+unsafe extern "C" fn loco_fs_list_open() -> i32;
+unsafe extern "C" fn loco_fs_list_next() -> i32;
+unsafe extern "C" fn loco_fs_list_close();
 
 // ".ll"
 fn k_ll() -> Vec<i64> { Vec.from([46, 108, 108]) }
@@ -266,6 +275,103 @@ fn fail_at_entry(entry: Vec<i64>, code: String, message: String, help: String) {
 fn show(d: token.Diag, path: Vec<i64>, src: Vec<i64>) {
     unsafe("sends what `say` prints to standard error") { loco_stdout_to_stderr(); };
     report.show(d, path, src);
+}
+
+fn fs_path(path: Vec<i64>) {
+    unsafe("selects a path buffer") { loco_fs_pick(0); };
+    unsafe("empties the path buffer") { loco_fs_clear(); };
+    for c in path.slice(0, path.len()) {
+        let byte = c as i32;
+        unsafe("appends one byte to the path buffer") { loco_fs_push(byte); };
+    }
+}
+
+fn fs_result() -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let c = unsafe("reads one byte of the result buffer") { loco_fs_res(i) };
+        if c < 0 { break; }
+        out.push(c as i64);
+        i += 1;
+    }
+    out
+}
+
+fn bytes_less(a: Vec<i64>, c: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < a.len() && i < c.len() {
+        if a[i] != c[i] { return a[i] < c[i]; }
+        i += 1;
+    }
+    a.len() < c.len()
+}
+
+// The Railway modules under `dir` (`railway.a.b` for `a/b.carriage`), as
+// trainc lists them for an unknown `board railway.*`.
+fn railway_walk(dir: Vec<i64>, prefix: Vec<i64>, depth: u64, found: Vec<Vec<i64>>) -> Vec<Vec<i64>> {
+    let mut out = found;
+    fs_path(dir);
+    let opened = unsafe("opens a directory") { loco_fs_list_open() };
+    if opened != 1 { return out; }
+    let mut names: Vec<Vec<i64>> = Vec.new();
+    loop {
+        let more = unsafe("reads a directory entry") { loco_fs_list_next() };
+        if more != 1 { break; }
+        names.push(fs_result());
+    }
+    unsafe("closes the directory") { loco_fs_list_close(); };
+    let dot: Vec<i64> = Vec.from([46]);
+    // ".carriage"
+    let ext: Vec<i64> = Vec.from([46, 99, 97, 114, 114, 105, 97, 103, 101]);
+    for name in names.slice(0, names.len()) {
+        if loader.text(name) == String.from(".") || loader.text(name) == String.from("..") { continue; }
+        let mut path = dir;
+        if path.len() > 0 && path[path.len() - 1] != 47 && path[path.len() - 1] != 92 { path.push(47); }
+        path = join(path, name);
+        fs_path(path);
+        let kind = unsafe("asks what a path is") { loco_fs_kind() };
+        if kind == 2 {
+            if depth < 8 { out = railway_walk(path, join(join(prefix, name), dot), depth + 1, out); }
+        } else if ends_with(name, ext) {
+            // "railway."
+            let mut full: Vec<i64> = Vec.from([114, 97, 105, 108, 119, 97, 121, 46]);
+            full = join(full, prefix);
+            full = join(full, without_tail(name, 9));
+            out.push(full);
+        }
+    }
+    out
+}
+
+// trainc's notes on an unknown Railway module: what the directory holds, and
+// where it is.
+fn railway_notes(d: token.Diag, dir: Vec<i64>) -> token.Diag {
+    let mut shown = d;
+    let mut names = railway_walk(dir, Vec.new(), 0, Vec.new());
+    let mut i: u64 = 1;
+    while i < names.len() {
+        let mut j = i;
+        while j > 0 && bytes_less(names[j], names[j - 1]) {
+            let tmp = names[j];
+            names[j] = names[j - 1];
+            names[j - 1] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+    let mut list = String.new();
+    let mut k: u64 = 0;
+    while k < names.len() {
+        if k > 0 { list.push_str(", "); }
+        list.push_str(loader.text(names[k]));
+        k += 1;
+    }
+    let mut shown_dir = dir;
+    while shown_dir.len() > 1 && (shown_dir[shown_dir.len() - 1] == 47 || shown_dir[shown_dir.len() - 1] == 92) { shown_dir.pop(); }
+    shown.notes.push("available: {list}");
+    shown.notes.push("Railway directory: `{loader.text(shown_dir)}`");
+    shown
 }
 
 struct Core { path: Vec<i64>, bytes: Vec<i64> }
@@ -551,6 +657,9 @@ depart {
             shown.msg = railway_message;
             shown.help = railway_help;
         }
+        if d.code == String.from("T0032") && ast.has_prefix(d.msg, String.from("no Railway module ")) {
+            shown = railway_notes(shown, railway);
+        }
         show(shown, out.paths.get(d.file), out.srcs.get(d.file));
         i += 1;
     }
@@ -569,6 +678,8 @@ depart {
         if d.code != String.from("T0033") { fatal = true; }
     }
     if fatal { stop(); }
+    // The core prelude's expressions follow the loaded modules' in the arena.
+    let core_first = resolved.ast.exprs.len();
     let program = prelude.add_from(resolved.ast, core);
     let mut module_names: Vec<String> = Vec.new();
     let mut mn: u64 = 0;
@@ -594,14 +705,21 @@ depart {
         loc.add(out.marks[m * 8], out.paths.get(m), out.srcs.get(m));
         m += 1;
     }
+    loc.add(core_first, core_path, core);
     if debug {
         loc.debug = true;
         loc.codeview = windows();
         loc.dir = working_dir();
     }
     let generated = llvm.generate_at(program, checked.types, loc);
-    for d in generated.diags.slice(0, generated.diags.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    // What the backend cannot generate, rendered like every other diagnostic.
+    let mut gstarts: Vec<u64> = Vec.new();
+    for d in generated.diags.slice(0, generated.diags.len()) { gstarts.push(d.start); }
+    let gorder = print_order(generated.mods, gstarts, out.ranks);
+    i = 0;
+    while i < generated.diags.len() {
+        show_in(generated.diags[gorder[i]], generated.mods[gorder[i]], out, core_path, core);
+        i += 1;
     }
     if generated.diags.len() > 0 { stop(); }
 

@@ -1,0 +1,17 @@
+// A local named like a boarded carriage hides it only where the local is in
+// scope: after its `let`, to the end of its block (trainc's name lookup).
+board shapes;
+fn f(shapes: i64) -> i64 { shapes + 1 }
+depart {
+    say(shapes.one());
+    { let shapes = 5; say(shapes); }
+    say(shapes.one());
+    if true { let shapes = 2; say(shapes); }
+    for shapes in 0..2 { say(shapes); }
+    let g = |shapes: i64| shapes * 2;
+    say(g(3));
+    say(f(2));
+    let p: shapes.P = shapes.P { x: 7 };
+    let shapes = shapes.one() + p.x;
+    say(shapes);
+}

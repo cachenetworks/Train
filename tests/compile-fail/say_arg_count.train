@@ -1,0 +1,2 @@
+// error: T0023 T0023 T0028
+depart { say(); assert(true, 1); say(1 + true); }

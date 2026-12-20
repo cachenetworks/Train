@@ -129,7 +129,8 @@ fn hexd(c: i64) -> String {
 // distinct shape is stored once so equal function types compare equal.
 struct EFn { pkinds: Vec<i64>, psidx: Vec<u32>, peidx: Vec<u32>, pecode: Vec<u32>, rkind: i64, rsidx: u32, reidx: u32, recode: u32 }
 
-pub struct Output { pub code: String, pub diags: Vec<token.Diag> }
+// `mods[i]` is the module (index into `Loc`) whose source holds `diags[i]`.
+pub struct Output { pub code: String, pub diags: Vec<token.Diag>, pub mods: Vec<u64> }
 
 struct Emitter {
     // Library mode compiles the runtime itself (`selfhost/rt/rt.carriage`):
@@ -162,6 +163,10 @@ struct Emitter {
     cur_ret: String,
     mlen: u64,
     diags: Vec<token.Diag>,
+    // The expression being generated (or the first one of the function), and
+    // the module of each diagnostic, found from it through `loc.firsts`.
+    at: u32,
+    dmods: Vec<u64>,
     serial: u64,
     types: Vec<u32>,
     // Type parameters in scope while a generic body is emitted, with the shape
@@ -905,7 +910,24 @@ impl Emitter {
 
     fn reject(&mut self, s: token.Span) -> Value {
         self.diags.push(token.diag(String.from("T0099"), String.from("unsupported by the LLVM backend"), s.start, s.end));
+        let mut m: u64 = 0;
+        while m + 1 < self.loc.firsts.len() && self.loc.firsts[m + 1] <= self.at as u64 { m += 1; }
+        self.dmods.push(m);
         zero()
+    }
+
+    // The first expression of block `id` (statements before the tail), for
+    // `at` before a function's body is generated.
+    fn first_expr(&self, id: u32) -> u32 {
+        let b = self.tree.blocks[id as u64];
+        if b.stmts.len() > 0 {
+            match self.tree.stmts[b.stmts[0] as u64].kind {
+                ast.SKind.Let(l) => { return self.tree.lets[l as u64].init; },
+                ast.SKind.ExprStmt(e) => { return e; },
+            }
+        }
+        if b.has_tail { return b.tail; }
+        self.at
     }
 
     fn line(&mut self, text: String) {
@@ -2539,6 +2561,12 @@ impl Emitter {
                 if self.wants_hint(es) { self.set_hint(items[j], es); }
             }
             if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
+            // Without an annotation, the first element's shape types the rest
+            // (`[Option.Some(1), Option.None]`).
+            if j > 0 && hint.kind != 4 {
+                let fs = self.ecode_shape(h.ecode);
+                if self.wants_hint(fs) { self.set_hint(items[j], fs); }
+            }
             let ov = self.expr(items[j]);
             let v = self.own(ov);
             if j == 0 { h.ecode = self.value_ecode(v); }
@@ -3542,6 +3570,7 @@ impl Emitter {
     // a literal, call, field, index or arithmetic result, prints and computes
     // at its declared width.
     fn expr(&mut self, id: u32) -> Value {
+        self.at = id;
         let mut v = self.expr_inner(id);
         // Inside a generic instance body the checker's single recorded type
         // may belong to another instantiation, so the instance's own shapes
@@ -3821,6 +3850,7 @@ impl Emitter {
         }
         self.locals = Vec.new();
         self.has_ret_hint = false;
+        if f.body != ast.none_id() { self.at = self.first_expr(f.body); }
         self.cur_self = selfv.sidx;
         self.cur_selfv = selfv;
         // Expected shapes belong to one function body.
@@ -4960,11 +4990,11 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
-        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
     };
     emitter.run();
-    Output { code: emitter.code, diags: emitter.diags }
+    Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
 }
 
 // Compile a runtime library: every function is emitted as `rt_<name>` and no
@@ -4978,9 +5008,9 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
-        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
     };
     emitter.run();
-    Output { code: emitter.code, diags: emitter.diags }
+    Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
 }

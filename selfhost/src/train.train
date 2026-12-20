@@ -382,18 +382,12 @@ fn show_diags(o: Opts, p: Proj, built: driver.Built, relative: bool) {
         i += 1;
         let mut path: Vec<i64> = Vec.new();
         let mut src: Vec<i64> = Vec.new();
-        // The code generator does not say which file a diagnostic is in: it
-        // is reported without a file, at line 1 (as one plain line when the
-        // output is for people).
+        // Every diagnostic, the code generator's included, names its module.
         if d.located {
             path = render.shown_path(built.paths.get(d.file));
             src = built.srcs.get(d.file);
         }
         if !o.json {
-            if !d.located {
-                sys.err("{d.code} at {d.start}..{d.end}: {d.msg}");
-                continue;
-            }
             let mut text = render.human(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, label: d.label, notes: d.notes, path: path, src: src, start: d.start, end: d.end }, !o.professional, o.color);
             if relative { text = render.replace_all(text, shown_root(p), sys.b(String.from("."))); }
             sys.err_bytes(text);

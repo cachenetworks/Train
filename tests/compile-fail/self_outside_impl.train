@@ -1,0 +1,4 @@
+// error: T0064 T0020
+// A free function cannot take `self`.
+fn get(&self) -> i64 { self.x }
+depart { say(1); }

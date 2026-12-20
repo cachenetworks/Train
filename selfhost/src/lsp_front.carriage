@@ -64,7 +64,7 @@ pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, 
         while i < resolved.diags.len() {
             let d = resolved.diags[i];
             if d.code != String.from("T0033") { fatal = true; }
-            diags = add(diags, 0, d);
+            diags = add(diags, resolved.files[i], d);
             i += 1;
         }
         if !fatal {
@@ -72,13 +72,23 @@ pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, 
             let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
             i = 0;
             while i < checked.diags.len() {
-                diags = add(diags, 0, checked.diags[i]);
+                diags = add(diags, checked.files[i], checked.diags[i]);
                 i += 1;
             }
             types = checked.types;
         }
     }
-    Analysis { names: out.names, paths: out.paths, srcs: out.srcs, tree: out.ast, marks: out.marks, types: types, diags: diags }
+    // In trainc's order: by file, then position.
+    let mut files: Vec<u64> = Vec.new();
+    let mut starts: Vec<u64> = Vec.new();
+    for d in diags.slice(0, diags.len()) {
+        files.push(d.file);
+        starts.push(d.start);
+    }
+    let order = loader.print_order(files, starts, out.ranks);
+    let mut sorted: Vec<FDiag> = Vec.new();
+    for k in order.slice(0, order.len()) { sorted.push(diags[k]); }
+    Analysis { names: out.names, paths: out.paths, srcs: out.srcs, tree: out.ast, marks: out.marks, types: types, diags: sorted }
 }
 
 // Keyword codes the queries look for.

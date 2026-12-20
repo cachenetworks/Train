@@ -16,9 +16,17 @@ unsafe extern "C" fn loco_input_reject();
 depart {
     let entry = loader.trim(input.read_source());
     let out = loader.load(entry);
+    // Diagnostics are printed as trainc orders them: by file, then position.
+    let mut lfiles: Vec<u64> = Vec.new();
+    let mut lstarts: Vec<u64> = Vec.new();
+    for d in out.diags.slice(0, out.diags.len()) {
+        lfiles.push(d.file);
+        lstarts.push(d.start);
+    }
+    let lorder = loader.print_order(lfiles, lstarts, out.ranks);
     let mut i: u64 = 0;
     while i < out.diags.len() {
-        let d = out.diags[i];
+        let d = out.diags[lorder[i]];
         say("{d.code} in {loader.text(out.paths.get(d.file))} at {d.start}..{d.end}: {d.msg}");
         i += 1;
     }
@@ -26,8 +34,14 @@ depart {
         unsafe("exit after reporting module errors") { loco_input_reject(); };
     }
     let resolved = modules.resolve(out.ast, out.marks, out.names);
-    for d in resolved.diags.slice(0, resolved.diags.len()) {
+    let mut rstarts: Vec<u64> = Vec.new();
+    for d in resolved.diags.slice(0, resolved.diags.len()) { rstarts.push(d.start); }
+    let rorder = loader.print_order(resolved.files, rstarts, out.ranks);
+    i = 0;
+    while i < resolved.diags.len() {
+        let d = resolved.diags[rorder[i]];
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
+        i += 1;
     }
     // Visibility errors (T0033) leave the program well formed, so type checking
     // goes on and reports the remaining private field accesses like trainc.
@@ -41,8 +55,14 @@ depart {
     let program = prelude.add(resolved.ast);
     let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
     let errors = checked.diags;
-    for d in errors.slice(0, errors.len()) {
+    let mut cstarts: Vec<u64> = Vec.new();
+    for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
+    let corder = loader.print_order(checked.files, cstarts, out.ranks);
+    i = 0;
+    while i < errors.len() {
+        let d = errors[corder[i]];
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
+        i += 1;
     }
     if errors.len() > 0 || resolved.diags.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };

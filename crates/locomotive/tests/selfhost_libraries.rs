@@ -101,13 +101,15 @@ fn trainself_finds_checks_and_names_libraries() {
     let rt = bare.join("rt");
     std::fs::create_dir_all(&rt).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    // trainself lists the Railway directory for an unknown `board railway.*`.
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(root.join("selfhost/rt").join(name), rt.join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), rt.join("rt.ll")).unwrap();
     let mut link = Command::new(&clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
-    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(rt.join(name));
     }
     link.arg("-o").arg(bare.join(locomotive::exe_name("trainself")));

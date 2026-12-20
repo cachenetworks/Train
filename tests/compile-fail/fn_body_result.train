@@ -1,0 +1,7 @@
+// error: T0021 T0021 T0021 T0021
+fn f() -> i64 { let x = 1; }
+fn g() -> i64 { true }
+fn k() -> i64 { if true { return 1; } }
+struct S { a: i64 }
+impl S { fn m(&self) -> bool { self.a } }
+depart { say(f() + g() + k()); }

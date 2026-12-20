@@ -1,0 +1,3 @@
+// error: T0010 T0010
+async fn sq(n: i64) -> i64 { n * n }
+depart { track { let a = sq(2); b = sq(3); } say(a); }

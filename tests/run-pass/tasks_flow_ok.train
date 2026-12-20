@@ -1,0 +1,26 @@
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+fn g(n: i64) -> i64 { if n > 0 { let h = spawn sq(n); return await h; } 0 }
+enum E { A(i64), B }
+depart {
+    let h = spawn sq(1);
+    let mut i = 0;
+    while i < 3 { if i == 1 { break; } i += 1; }
+    say(await h);
+    let k = spawn sq(2);
+    let r = match 3 { 1 => await k, _ => { cancel k; 0 } };
+    say(r);
+    let a = spawn sq(3);
+    { let a = spawn sq(4); say(await a); }
+    say(await a);
+    let b = spawn sq(5);
+    let mut n = 0;
+    loop { n += 1; if n > 3 { break; } if n == 2 { continue; } }
+    say(await b);
+    let c = spawn sq(6);
+    let x = match E.B { E.A(v) => { cancel c; v }, E.B => { say(await c); 0 } };
+    say(x);
+    say(ap(|| { let q = spawn sq(7); await q }));
+    say(g(8));
+    for j in 0..=2 { let t = spawn sq(j); say(await t); }
+}
