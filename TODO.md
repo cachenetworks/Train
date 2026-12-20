@@ -201,6 +201,9 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux
   - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
+  - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
+  - [ ] Formatter (Rail) as its own command in Train (it exists inside `trainlsp`)
+  - [ ] Linter in Train
 
 ## Architecture: separate compiler, core, Railway and runtime
 

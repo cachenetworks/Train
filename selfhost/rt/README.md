@@ -17,7 +17,7 @@ language cannot express:
 |---|---|
 | `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, and the runtime's 16 words of global state |
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics |
-| `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
+| `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims), binary standard output and flush (`trainlsp`) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
 | `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file is untested. |

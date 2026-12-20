@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- `trainlsp`, the language server written in Train (D-077), built by `trainself`
+  (`scripts/trainself_bootstrap.py --install DIR` installs it). It answers
+  initialize, document sync, diagnostics, hover, definition, document symbols
+  and formatting (Rail ported to Train) like Signal, from the Train-written
+  front end in process. The loader reads open editor buffers before files on
+  disk (`loader.load_with`); `io.ll` gained `loco_stdout_binary` and
+  `loco_flush`. `selfhost_lsp` drives both servers on scripted sessions.
+
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a
