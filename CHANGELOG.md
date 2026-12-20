@@ -5,6 +5,20 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: first-class function values are complete (D-079).
+  `fn(...) -> R` values can be stored in `Vec`s, arrays, struct fields and enum
+  payloads (generic ones included), and take their type from context in
+  `if`/`match` branches, returns, later elements and generic arguments.
+  Environment blocks are reference-counted and freed with their captured
+  copies, so closure programs are leak-free under `TRAIN_STATS`. The Train
+  parser lowers `let f = |x| ...;` exactly as trainc does (parameter types per
+  call, unused bodies unchecked, T0084 rules). `trainlint` handles files with
+  closure statements. `run-pass/closures_first_class` and
+  `run-pass/closures_generic` now match trainc.
+- Self-hosted parser: a statement that already reported an error no longer
+  also reports a missing `;`, and the rest of it is skipped as trainc does.
+- Self-hosted LLVM backend: assigning `Option.None` (any generic enum value
+  without payload) to an existing local compiles.
 - The Train-written `train` tool gains `fmt` (`--check`), `lint`, `repair`
   (`--dry-run`), `--message-format json`, `--no-railway` and a working
   `--core` (D-078). It finds and version-checks the core library and Railway

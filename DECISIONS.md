@@ -1375,3 +1375,28 @@ Accepted, implemented.
   equal the Rust tool's or are rejected.
 - `fmt` validates UTF-8 itself (with Rust's `read_to_string` error text) and
   refuses files over the reader's limit rather than rewriting a truncated file.
+
+## D-079: Self-hosted function values are counted blocks; local closures are lowered in the parser (2026-12-21)
+
+Accepted, implemented. Supersedes the "environment blocks are never freed" and
+"T0099 otherwise" parts of D-059.
+
+A function value in the LLVM backend is an owned `i64` handle to `[code,
+count, drop function, captured words...]`. Copying shares the block
+(`rt_fn_copy` increments the count); dropping decrements it (`rt_fn_free`), and
+the last drop calls the per-closure drop function `cldN`, which frees the
+captured copies and their boxes, then frees the block. Sharing instead of
+deep-copying is sound because a block is never written after it is built and
+captures are copies, so no cycle can form. The count is not atomic: function
+values cannot cross the worker ABI (T0085). As a `Vec` element a function value
+has code `500000 + efns index` (enum codes stay below, `Vec` codes start at
+1000000), and the generated `cp_elem`/`dr_elem` hooks route that range to
+`rt_fn_copy`/`rt_fn_free`. Function-type shapes (`efns`) are interned so equal
+types compare equal in generic instance keys. The expected function type is an
+ordinary expected shape (hint), which carries it into `if`/`match` branches,
+block tails, fields, payloads and elements; for a generic callee it is computed
+from the type arguments the earlier arguments determine, as trainc's `subst`
+does, and is absent when they do not determine it. `let f = |x| body;` is
+lowered in `parser.carriage` exactly as train-parser's `closure`/`invoke` do,
+replacing D-059's checker-level emulation and its T0099 for unannotated
+parameters; the linter and the C backend see the lowered form.
