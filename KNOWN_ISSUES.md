@@ -24,14 +24,22 @@
   as on Windows (D-075, docs/PLATFORMS.md), and again natively on Linux x86-64
   (Arch Linux, clang 23, 2026-12-20) with floats, tasks and the `train` tool;
   macOS and Linux arm64 have not been run.
-  Runtime calls are not inlined into compiled programs (separate objects, no
-  LTO), so the LLVM-built compiler takes about three times as long on its own
-  source as with the old C runtime (9 s against 3 s). Statistics come from
+  The runtime IR is merged into each program's module and its small functions
+  are inlined (D-087). Runtime functions longer than 40 lines stay out of
+  line, and the textual merge adds about 0.1 s to building a small program.
+  If the merge is refused (metadata, named types or attributes in a runtime
+  module, quoted names, a symbol defined twice), the files are compiled
+  separately and nothing is inlined, silently; no current test reaches that
+  path. The merged link has been run only on Linux x86-64; on Windows and
+  macOS the merged IR was only compiled (`clang -c --target=...`), not linked
+  or run. `selfhost_llvm.rs` still links its test programs against separately
+  compiled runtime objects, so it does not exercise the merge;
+  `selfhost_trainself`, parity and the train tool tests do. Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports, adds floats (D-068),
   fixed-size arrays and `str` (D-069) and tasks (D-071), and rejects the rest
-  with T0099. Checked arithmetic is a call into `arith.ll` per operation,
-  not inline IR. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
+  with T0099. Checked arithmetic is emitted as a call into `arith.ll`, which
+  the merged module lets clang inline. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
 
 - `trainself` finds and checks Railway and the core library like trainc

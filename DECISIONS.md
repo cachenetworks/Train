@@ -1546,3 +1546,22 @@ elsewhere. There is one compile unit, with one DIFile per module. The working
 directory comes from a new `tr_cwd` platform shim. Conductor builds in the
 Train-written tool are `-O0 -g` so stepping and locals work (at `-O1` gdb
 could not stop inside an inlined function); `trainself -g` alone keeps `-O1`.
+
+## D-087: Inline the runtime by merging textual IR modules (2026-12-21)
+
+clang compiles each `.ll` argument separately, and `-flto` needs a linker
+plugin (LLVMgold or lld) that users may not have, so `trainself`, the
+Train-written `train` tool and the bootstrap script merge the IR themselves
+(`selfhost/src/irlink.carriage`; `merge_ir()` in `scripts/trainself_bootstrap.py`
+is a Python port of the same rules). Runtime locals that clash are renamed
+`NAME.mK`, a `declare` of a defined or already-declared symbol is dropped, and
+runtime bodies over 40 lines are marked `noinline`, because inlining every
+runtime function made clang about six times slower on the compiler (76 s
+against 13 s) for no run-time gain. Anything the merger does not understand
+falls back to separate compilation, so correctness does not depend on it.
+
+Emitting overflow intrinsics inline in `llvm.carriage` was not taken: once
+merged, the `rt_w*` calls inline with constant width codes and fold to the
+same code. Measured on Linux x86-64: self-compile about 16 s to about 5.5 s;
+`benches/` programs 3 to 5 times faster; building a small program about
+0.1 s slower.

@@ -215,7 +215,7 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
   - [ ] Run the Unix platform files on macOS and Linux arm64
-  - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
+  - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [ ] Emit objects or executables directly, without clang
   - [ ] Retire the C emitter and its seed (it rejects floats, arrays, `str` and tasks with T0099; the LLVM path is validated on Linux, D-075)
 - [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
