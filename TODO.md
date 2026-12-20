@@ -190,7 +190,8 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
   - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`, 13 tests)
   - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`, 19 tests)
-  - [ ] Left in Rust: `train debug` (needs debug information from the LLVM backend)
+  - [x] `train debug` (Conductor) ported; `trainself -g` emits LLVM debug metadata: line tables for every module, functions, primitive scalar locals and parameters (D-086; `selfhost_debuginfo`, checked with llvm-dwarfdump and gdb on Linux)
+  - [ ] `trainself -g`: per-file compile units, qualified method and generic names, debug information in ordinary debug builds of the Train-written tool
   - [x] The tool draws compiler diagnostics with source snippets, labels and notes; JSON carries `label` and `notes` (D-084)
   - [x] `trainself` diagnostics identical to trainc's plain output (`selfhost_diagnostics`: 156 of 163 compile-fail cases byte-identical, 7 allow-listed; D-084)
   - [ ] `trainself`: T0087 reason text and closure naming identical to trainc (port the handle validation of `train-tir/src/tasks.rs`; 6 allow-listed cases)

@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted debug information (D-086): `trainself -g` emits LLVM debug
+  metadata (DWARF on Linux/macOS, CodeView on Windows) with line tables for
+  every module, functions, and primitive scalar locals and parameters; `-g`
+  reaches clang. Output without `-g` is unchanged. The Train-written `train`
+  tool has `debug` (Conductor), with the Rust command's messages and exit
+  codes; its builds are `-O0 -g`. Verified with llvm-dwarfdump and gdb on
+  Linux; Windows and macOS output is untested.
+
 - Self-hosted diagnostics (D-084): `trainself` prints diagnostics in
   `trainc`'s plain format on standard error (`error [CODE]: message`,
   `--> path:line:col`, context lines, gutter, carets, label, notes, help);

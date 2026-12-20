@@ -289,7 +289,7 @@
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
   `cargo install --path crates/train-lsp`.
-- **Conductor has not been exercised in a live debugging session here.** The
+- **Conductor has not been exercised in a live debugging session here.** (Scripted gdb batch sessions do run in the tests on Linux, for both tools' builds.) The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on
   the development machine to step through a program. Conductor has no
@@ -334,9 +334,16 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
-- **The Train-written `train` tool lacks `debug`** (D-072, D-078, D-081).
-  Conductor is not ported because the Train-written compiler emits no debug
-  information. `speedtest`'s build time includes a second front-end pass.
+- **The Train-written compiler's debug information (`-g`, D-086) has been
+  checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows) and
+  Mach-O output are emitted but untested. `trainself -g` keeps `-O1`, so
+  locals can be optimised out (Conductor builds of the Train-written tool use
+  `-O0`). Methods and generic instances are named without their type or type
+  arguments, and there is one compile unit for all files. Ordinary
+  `train assemble` in the Train-written tool does not add debug information,
+  unlike the Rust tool.
+- **The Train-written `train` tool** (D-072, D-078, D-081):
+  `speedtest`'s build time includes a second front-end pass.
   Registry requests (`login`, `publish`, fetching on resolve) need the system
   `curl`; the wording of a network failure after "cannot reach the registry at
   URL: " differs from the Rust tool's. The Windows halves of the new runtime
