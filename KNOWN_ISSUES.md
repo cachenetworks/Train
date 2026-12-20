@@ -214,11 +214,11 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20, 53 of 134 cases
-  match): `run-pass/railway` (`railway.*` modules unsupported, T0032),
-  `compile-fail/private_field` (field access through `.` not checked; 1 of 3
-  T0033) and `compile-fail/nested_not_exhaustive` (nested patterns are not
-  checked for exhaustiveness; T0060 missing).
+- **Self-host parity MISMATCHes** (parity harness after the round-3 merge, 78
+  MATCH, 3 MISMATCH, 53 UNSUPPORTED of 134 cases): `run-fail/cast_overflow` and
+  `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
+  integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
+  not checked for exhaustiveness; T0060 missing).
 - Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
   (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
   against the backend, Freight package modules are rejected, private field
