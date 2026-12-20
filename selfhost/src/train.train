@@ -876,19 +876,24 @@ fn run_case(o: Opts, p: Proj, c: Case, work: Vec<i64>) -> String {
     if failure.len() > 0 { return failure; }
     // Standard output is discarded; standard error is kept for the report.
     let errfile = sys.cat(exe, sys.b(".stderr"));
-    let mut command: Vec<i64> = Vec.new();
-    if windows() { command.push(34); }
-    command = quoted(command, exe);
-    if windows() { command = sys.cat(command, sys.b(" >NUL 2>")); }
-    else { command = sys.cat(command, sys.b(" >/dev/null 2>")); }
-    command = quoted(command, errfile);
-    if windows() { command.push(34); }
     sys.flush();
-    let status = sys.run(command);
+    let mut status: i32 = 0;
+    if windows() {
+        status = sys.spawn(exe, errfile, o.timeout as i32);
+    } else {
+        let mut command = sys.b("timeout -s KILL ");
+        command = sys.cat(command, sys.number(o.timeout));
+        command = quoted(command, exe);
+        command = sys.cat(command, sys.b(" >/dev/null 2>"));
+        command = quoted(command, errfile);
+        status = sys.run(command);
+        if status == 137 { status = -2; }
+    }
     let captured = sys.read(errfile);
     sys.remove(errfile);
     if status == 0 { return String.new(); }
-    if status < 0 {
+    if status == -2 { return "timed out after {o.timeout}s"; }
+    if status == -1 {
         let shown = sys.t(exe);
         return "could not run: `{shown}`";
     }

@@ -1,7 +1,6 @@
 ; Operating-system layer of fs.ll for Windows (Win32 and the UCRT).
 
 declare i32 @GetFileAttributesA(ptr)
-declare ptr @CreateFileA(ptr, i32, i32, ptr, i32, i32, ptr)
 declare i32 @GetFinalPathNameByHandleA(ptr, ptr, i32, i32)
 declare i32 @CloseHandle(ptr)
 declare ptr @FindFirstFileA(ptr, ptr)
@@ -202,3 +201,115 @@ define void @tr_fs_binary(i32 %fd) {
   %r = call i32 @_setmode(i32 %fd, i32 32768)
   ret void
 }
+
+; ---------------------------------------------------------------- processes
+
+declare ptr @CreateFileA(ptr, i32, i32, ptr, i32, i32, ptr)
+declare i32 @CreateProcessA(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)
+declare i32 @WaitForSingleObject(ptr, i32)
+declare i32 @TerminateProcess(ptr, i32)
+declare i32 @GetExitCodeProcess(ptr, ptr)
+
+@fsw.cmd = internal global [8210 x i8] zeroinitializer
+@fsw.nul = private unnamed_addr constant [4 x i8] c"NUL\00"
+
+; Run the program at `exe` with standard input and output on NUL and standard
+; error in the file `errfile`. Returns its exit status, -2 when it was killed
+; after `seconds`, -1 when it could not be started.
+define i32 @tr_fs_spawn(ptr %exe, ptr %errfile, i32 %seconds) {
+entry:
+  %sa = alloca [24 x i8], align 8
+  %si = alloca [104 x i8], align 8
+  %pi = alloca [24 x i8], align 8
+  %code = alloca i32, align 4
+  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 24, i1 false)
+  call void @llvm.memset.p0.i64(ptr %si, i8 0, i64 104, i1 false)
+  call void @llvm.memset.p0.i64(ptr %pi, i8 0, i64 24, i1 false)
+  store i32 24, ptr %sa, align 4
+  %inh = getelementptr i8, ptr %sa, i64 16
+  store i32 1, ptr %inh, align 4
+  ; The command line: "exe"
+  %n = call i64 @strlen(ptr %exe)
+  %fits = icmp ult i64 %n, 8200
+  br i1 %fits, label %build, label %fail
+build:
+  store i8 34, ptr @fsw.cmd, align 1
+  br label %copy
+copy:
+  %i = phi i64 [ 0, %build ], [ %j, %body ]
+  %done = icmp uge i64 %i, %n
+  br i1 %done, label %close, label %body
+body:
+  %s = getelementptr i8, ptr %exe, i64 %i
+  %c = load i8, ptr %s, align 1
+  %at = add i64 %i, 1
+  %d = getelementptr i8, ptr @fsw.cmd, i64 %at
+  store i8 %c, ptr %d, align 1
+  %j = add i64 %i, 1
+  br label %copy
+close:
+  %q1 = add i64 %n, 1
+  %qp = getelementptr i8, ptr @fsw.cmd, i64 %q1
+  store i8 34, ptr %qp, align 1
+  %q2 = add i64 %n, 2
+  %zp = getelementptr i8, ptr @fsw.cmd, i64 %q2
+  store i8 0, ptr %zp, align 1
+  ; 0xC0000000 read and write, share 3, open existing.
+  %nul = call ptr @CreateFileA(ptr @fsw.nul, i32 -1073741824, i32 3, ptr %sa, i32 3, i32 128, ptr null)
+  %nulbad = icmp eq ptr %nul, inttoptr (i64 -1 to ptr)
+  br i1 %nulbad, label %fail, label %errfile_open
+errfile_open:
+  ; GENERIC_WRITE, share 3, create always.
+  %err = call ptr @CreateFileA(ptr %errfile, i32 1073741824, i32 3, ptr %sa, i32 2, i32 128, ptr null)
+  %errbad = icmp eq ptr %err, inttoptr (i64 -1 to ptr)
+  br i1 %errbad, label %fail_nul, label %launch
+launch:
+  store i32 104, ptr %si, align 4
+  %flags = getelementptr i8, ptr %si, i64 60
+  store i32 256, ptr %flags, align 4
+  %hin = getelementptr i8, ptr %si, i64 80
+  store ptr %nul, ptr %hin, align 8
+  %hout = getelementptr i8, ptr %si, i64 88
+  store ptr %nul, ptr %hout, align 8
+  %herr = getelementptr i8, ptr %si, i64 96
+  store ptr %err, ptr %herr, align 8
+  %ok = call i32 @CreateProcessA(ptr null, ptr @fsw.cmd, ptr null, ptr null, i32 1, i32 0, ptr null, ptr null, ptr %si, ptr %pi)
+  %started = icmp ne i32 %ok, 0
+  br i1 %started, label %wait, label %fail_both
+wait:
+  %proc = load ptr, ptr %pi, align 8
+  %ms = mul i32 %seconds, 1000
+  %w = call i32 @WaitForSingleObject(ptr %proc, i32 %ms)
+  %timed = icmp eq i32 %w, 258
+  br i1 %timed, label %kill, label %exit
+kill:
+  %t = call i32 @TerminateProcess(ptr %proc, i32 1)
+  %w2 = call i32 @WaitForSingleObject(ptr %proc, i32 5000)
+  %thr1 = getelementptr i8, ptr %pi, i64 8
+  %th1 = load ptr, ptr %thr1, align 8
+  %c1 = call i32 @CloseHandle(ptr %th1)
+  %c2 = call i32 @CloseHandle(ptr %proc)
+  %c3 = call i32 @CloseHandle(ptr %nul)
+  %c4 = call i32 @CloseHandle(ptr %err)
+  ret i32 -2
+exit:
+  %g = call i32 @GetExitCodeProcess(ptr %proc, ptr %code)
+  %status = load i32, ptr %code, align 4
+  %thr2 = getelementptr i8, ptr %pi, i64 8
+  %th2 = load ptr, ptr %thr2, align 8
+  %c5 = call i32 @CloseHandle(ptr %th2)
+  %c6 = call i32 @CloseHandle(ptr %proc)
+  %c7 = call i32 @CloseHandle(ptr %nul)
+  %c8 = call i32 @CloseHandle(ptr %err)
+  ret i32 %status
+fail_both:
+  %c9 = call i32 @CloseHandle(ptr %err)
+  br label %fail_nul
+fail_nul:
+  %c10 = call i32 @CloseHandle(ptr %nul)
+  br label %fail
+fail:
+  ret i32 -1
+}
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)

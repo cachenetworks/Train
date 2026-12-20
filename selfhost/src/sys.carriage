@@ -32,6 +32,7 @@ unsafe extern "C" fn loco_fs_w_close() -> i32;
 unsafe extern "C" fn loco_fs_out_begin() -> i32;
 unsafe extern "C" fn loco_fs_out_end() -> i32;
 unsafe extern "C" fn loco_fs_exit(status: i32);
+unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
 unsafe extern "C" fn loco_fs_flush();
 unsafe extern "C" fn loco_sha_init();
 unsafe extern "C" fn loco_sha_byte(byte: i32);
@@ -521,4 +522,13 @@ fn join_verbatim(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
     }
     if parts.len() == 1 { out.push(92); }
     out
+}
+
+// Run the program at `exe` with output discarded and standard error written
+// to `errfile`; its exit status, -2 if it was killed after `seconds`, -1 if it
+// could not start. Windows only (Unix goes through the shell, see the caller).
+pub fn spawn(exe: Vec<i64>, errfile: Vec<i64>, seconds: i32) -> i32 {
+    set_path(0, exe);
+    set_path(1, errfile);
+    unsafe("runs a program with a time limit") { loco_fs_spawn(seconds) }
 }

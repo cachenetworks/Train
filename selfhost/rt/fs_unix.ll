@@ -137,3 +137,9 @@ define i32 @tr_fs_close(i32 %fd) {
 define void @tr_fs_binary(i32 %fd) {
   ret void
 }
+
+; Not used on Unix: `train test` runs tickets through the shell and
+; `timeout` instead (see sys.carriage `spawn`).
+define i32 @tr_fs_spawn(ptr %exe, ptr %errfile, i32 %seconds) {
+  ret i32 -1
+}

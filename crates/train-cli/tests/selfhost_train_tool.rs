@@ -1,0 +1,730 @@
+//! The Train-written project tool (`selfhost/src/train.train`, D-072) against
+//! the Rust `train` on real project trees.
+//!
+//! The tool is built the way a user would build it: the LLVM IR seeds in
+//! `selfhost/seed` are linked into `trainself` with clang alone, and
+//! `trainself` compiles `train.train`. The Rust tool is the reference: the
+//! manifest reader, dependency resolution (every error message), SHA-256
+//! checksums, `freight.lock` bytes, the Depot, `new`/`init`/`clean`, tickets
+//! and the exit codes must agree. Compiler diagnostics are rendered
+//! differently (the Rust tool draws source snippets), so for those only the
+//! exit status and the diagnostic code are compared.
+//!
+//! This test lives in train-cli (not locomotive) because it needs the
+//! `CARGO_BIN_EXE_train` binary. Without clang it prints a notice and passes.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn clang() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("TRAIN_CLANG") {
+        return Some(PathBuf::from(named));
+    }
+    if Command::new("clang").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return Some(PathBuf::from("clang"));
+    }
+    let installed = Path::new(r"C:\Program Files\LLVM\bin\clang.exe");
+    installed.is_file().then(|| installed.to_path_buf())
+}
+
+struct Tool {
+    #[allow(dead_code)]
+    home: PathBuf,
+    train: PathBuf,
+    clang: PathBuf,
+}
+
+/// Builds `trainself` from the seeds and then `train` from source, once.
+fn tool() -> Option<&'static Tool> {
+    static TOOL: OnceLock<Option<Tool>> = OnceLock::new();
+    TOOL.get_or_init(build_tool).as_ref()
+}
+
+fn build_tool() -> Option<Tool> {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return None;
+    };
+    let root = repo();
+    let rt = root.join("selfhost/rt");
+    let seed = root.join("selfhost/seed");
+    let home = std::env::temp_dir().join(format!("train-tool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("rt")).unwrap();
+    std::fs::create_dir_all(home.join("railway")).unwrap();
+    let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
+        std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
+    }
+    std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
+    for entry in std::fs::read_dir(root.join("railway")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::copy(&path, home.join("railway").join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let trainself = home.join(locomotive::exe_name("trainself"));
+    let mut link = Command::new(&clang);
+    link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+        link.arg(home.join("rt").join(name));
+    }
+    link.arg("-o").arg(&trainself);
+    if cfg!(windows) {
+        link.arg("-Wl,/STACK:268435456");
+    }
+    let linked = link.output().unwrap();
+    assert!(linked.status.success(), "clang rejected the seed: {}", String::from_utf8_lossy(&linked.stderr));
+
+    let train = home.join(locomotive::exe_name("train"));
+    let mut compile = if cfg!(unix) {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg("ulimit -s unlimited 2>/dev/null; exec \"$0\" \"$@\"").arg(&trainself);
+        c
+    } else {
+        Command::new(&trainself)
+    };
+    compile
+        .arg(root.join("selfhost/src/train.train"))
+        .arg("-o")
+        .arg(&train)
+        .env_remove("TRAIN_RAILWAY")
+        .env_remove("TRAIN_RT")
+        .env("TRAIN_CLANG", &clang);
+    for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
+        compile.arg("--link").arg(home.join("rt").join(name));
+    }
+    if cfg!(windows) {
+        compile.arg("--link").arg("-Wl,/STACK:268435456");
+    }
+    let built = compile.output().unwrap();
+    assert!(
+        built.status.success(),
+        "trainself could not build train.train: {}{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    Some(Tool { home, train, clang })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    Rust,
+    Train,
+}
+
+struct Run {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&str]) -> Run {
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let mut command = Command::new(exe);
+    command
+        .current_dir(dir)
+        .args(args)
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+        .env("NO_COLOR", "1");
+    if let Some(depot) = depot {
+        command.env("TRAIN_DEPOT", depot);
+    }
+    let out: Output = command.output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// Text with every mention of `roots` replaced, `\r` dropped and `\` turned
+/// into `/`, so the two tools' workspaces compare equal.
+fn norm(text: &str, roots: &[&Path]) -> String {
+    let mut t = text.replace('\r', "");
+    for root in roots {
+        let r = root.to_string_lossy().into_owned();
+        for variant in [format!("\\\\?\\{r}"), r.clone(), r.replace('\\', "/")] {
+            t = t.replace(&variant, "WS");
+        }
+    }
+    t.replace('\\', "/")
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// `app` depends on `geo` (path), which depends on `units`: the workspace of
+/// crates/train-cli/tests/freight.rs.
+fn workspace(base: &Path) {
+    let _ = std::fs::remove_dir_all(base);
+    write(
+        &base.join("app/manifest.freight"),
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { geo { path: \"../geo\", version: \"^1.2\" } } }",
+    );
+    write(
+        &base.join("app/src/main.train"),
+        "board geo;\nboard geo.shapes;\n\ndepart {\n    say(shapes.square(geo.double(3)));\n}\n",
+    );
+    write(
+        &base.join("geo/manifest.freight"),
+        "freight { name: \"geo\", version: \"1.4.0\", dependencies { units { path: \"../units\" } } }",
+    );
+    write(
+        &base.join("geo/src/lib.carriage"),
+        "carriage geo;\n\nboard units;\n\npub fn double(x: i64) -> i64 {\n    units.scale(x, 2)\n}\n",
+    );
+    write(
+        &base.join("geo/src/shapes.carriage"),
+        "carriage geo.shapes;\n\npub fn square(x: i64) -> i64 {\n    x * x\n}\n",
+    );
+    write(&base.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
+    write(
+        &base.join("units/src/lib.carriage"),
+        "carriage units;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    x * k\n}\n",
+    );
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("train-tool-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Runs `args` in `<which>/app` of two fresh copies of the workspace, after
+/// `setup` has changed each one, and returns both results.
+fn both(tool: &Tool, name: &str, setup: &dyn Fn(&Path), args: &[&str]) -> (Run, Run, PathBuf, PathBuf) {
+    let base = scratch(name);
+    let (a, b) = (base.join("rust"), base.join("train"));
+    for ws in [&a, &b] {
+        workspace(ws);
+        setup(ws);
+    }
+    let ra = run_in(Which::Rust, tool, &a.join("app"), None, args);
+    let rb = run_in(Which::Train, tool, &b.join("app"), None, args);
+    (ra, rb, a, b)
+}
+
+fn assert_same_failure(label: &str, a: &Run, b: &Run, ra: &Path, rb: &Path) {
+    assert_eq!(a.code, b.code, "{label}: exit status\nrust: {}\ntrain: {}", a.err, b.err);
+    assert_eq!(norm(&a.err, &[ra]), norm(&b.err, &[rb]), "{label}: messages differ");
+    assert_eq!(norm(&a.out, &[ra]), norm(&b.out, &[rb]), "{label}: output differs");
+}
+
+#[test]
+fn path_dependencies_resolve_lock_and_run_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("lock");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    workspace(&a);
+    workspace(&b);
+    let ra = run_in(Which::Rust, tool, &a.join("app"), None, &["depart", "-q"]);
+    let rb = run_in(Which::Train, tool, &b.join("app"), None, &["depart", "-q"]);
+    assert_eq!((ra.code, rb.code), (0, 0), "{}{}", ra.err, rb.err);
+    assert_eq!(rb.out.replace("\r\n", "\n"), "36\n");
+    assert_eq!(ra.out.replace("\r\n", "\n"), "36\n");
+    let lock_a = std::fs::read(a.join("app/freight.lock")).unwrap();
+    let lock_b = std::fs::read(b.join("app/freight.lock")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&lock_a), String::from_utf8_lossy(&lock_b), "freight.lock differs");
+    assert!(String::from_utf8_lossy(&lock_b).contains("checksum = \"sha256:"));
+
+    // Unchanged sources keep the lockfile valid under --locked.
+    let ok = run_in(Which::Train, tool, &b.join("app"), None, &["inspect", "--locked", "-q"]);
+    assert_eq!(ok.code, 0, "{}", ok.err);
+    // Editing a dependency changes its checksum: --locked fails, a plain run updates the lock.
+    for ws in [&a, &b] {
+        write(
+            &ws.join("units/src/lib.carriage"),
+            "carriage units;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    k * x\n}\n",
+        );
+    }
+    let la = run_in(Which::Rust, tool, &a.join("app"), None, &["inspect", "--locked", "-q"]);
+    let lb = run_in(Which::Train, tool, &b.join("app"), None, &["inspect", "--locked", "-q"]);
+    assert_eq!(lb.code, 2);
+    assert!(lb.err.contains("freight.lock is out of date and --locked was given"), "{}", lb.err);
+    assert_same_failure("locked", &la, &lb, &a, &b);
+    run_in(Which::Rust, tool, &a.join("app"), None, &["inspect", "-q"]);
+    let update = run_in(Which::Train, tool, &b.join("app"), None, &["inspect", "-q"]);
+    assert_eq!(update.code, 0, "{}", update.err);
+    assert_ne!(std::fs::read(b.join("app/freight.lock")).unwrap(), lock_b);
+    assert_eq!(
+        std::fs::read_to_string(a.join("app/freight.lock")).unwrap(),
+        std::fs::read_to_string(b.join("app/freight.lock")).unwrap()
+    );
+    // A project without dependencies gets no lockfile.
+    let bare = base.join("bare");
+    write(&bare.join("manifest.freight"), "freight { name: \"bare\", version: \"1.0.0\" }");
+    write(&bare.join("src/main.train"), "depart { say(1); }\n");
+    assert_eq!(run_in(Which::Train, tool, &bare, None, &["inspect", "-q"]).code, 0);
+    assert!(!bare.join("freight.lock").exists());
+    // Run from a subdirectory: the project is found by walking up.
+    let sub = run_in(Which::Train, tool, &b.join("app/src"), None, &["depart", "-q"]);
+    assert_eq!(sub.out.replace("\r\n", "\n"), "36\n", "{}", sub.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn resolution_errors_have_the_rust_tools_messages() {
+    let Some(tool) = tool() else { return };
+    let manifest = |deps: &str| format!("freight {{ name: \"app\", version: \"0.1.0\", dependencies {{ {deps} }} }}");
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, Box<dyn Fn(&Path)>, &str)> = vec![
+        (
+            "version requirement",
+            Box::new({
+                let m = manifest("geo { path: \"../geo\", version: \"^2\" }");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "requires version `^2`",
+        ),
+        (
+            "wrong package name",
+            Box::new({
+                let m = manifest("shapes { path: \"../geo\" }");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "dependency `shapes` points at package `geo`",
+        ),
+        (
+            "cycle",
+            Box::new({
+                let m = manifest("geo { path: \"../geo\" }");
+                move |ws| {
+                    write(&ws.join("app/manifest.freight"), &m);
+                    write(
+                        &ws.join("units/manifest.freight"),
+                        "freight { name: \"units\", version: \"0.3.1\", dependencies { geo { path: \"../geo\" } } }",
+                    );
+                }
+            }),
+            "dependency cycle: app -> geo -> units -> geo",
+        ),
+        (
+            "missing directory",
+            Box::new({
+                let m = manifest("nope { path: \"../nope\" }");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "dependency `nope`: cannot open",
+        ),
+        (
+            "missing deeper directory",
+            Box::new({
+                let m = manifest("nope { path: \"../nope/deeper\" }");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "dependency `nope`: cannot open",
+        ),
+        (
+            "no path and no version",
+            Box::new({
+                let m = manifest("nope { }");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "T0032",
+        ),
+        (
+            "same package twice from two directories",
+            Box::new({
+                let m = manifest("geo { path: \"../geo\" }, units { path: \"../units2\" }");
+                move |ws| {
+                    write(&ws.join("app/manifest.freight"), &m);
+                    write(&ws.join("units2/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
+                    write(&ws.join("units2/src/lib.carriage"), "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k }\n");
+                }
+            }),
+            "resolves to two directories",
+        ),
+        (
+            "dependency version mismatch",
+            Box::new(|ws| {
+                write(
+                    &ws.join("geo/manifest.freight"),
+                    "freight { name: \"geo\", version: \"1.4.0\", dependencies { units { path: \"../units\", version: \"9\" } } }",
+                )
+            }),
+            "dependency `units` requires version `9`",
+        ),
+        (
+            "native input in a dependency",
+            Box::new(|ws| {
+                write(
+                    &ws.join("units/manifest.freight"),
+                    "freight { name: \"units\", version: \"0.3.1\", native { a: \"x.lib\" } }",
+                )
+            }),
+            "native inputs in dependencies are not supported yet",
+        ),
+        (
+            "a string where a key belongs",
+            Box::new({
+                let m = manifest("\"bad name\": \"1\"");
+                move |ws| write(&ws.join("app/manifest.freight"), &m)
+            }),
+            "line 1: expected a key or `}`",
+        ),
+        (
+            "no manifest at all",
+            Box::new(|ws| std::fs::remove_file(ws.join("app/manifest.freight")).unwrap()),
+            "no `manifest.freight` found in this directory or any parent",
+        ),
+    ];
+    for (label, setup, needle) in &cases {
+        let (a, b, ra, rb) = both(tool, "errors", setup.as_ref(), &["inspect", "-q"]);
+        assert!(b.err.contains(needle) || b.out.contains(needle), "{label}: {needle:?} not in {:?}", b.err);
+        if *label == "no path and no version" {
+            // Resolves (an empty dependency table entry is only a name), so
+            // the failure is a compiler diagnostic: compare the status only.
+            assert_eq!(a.code, b.code, "{label}");
+            continue;
+        }
+        if *label == "no manifest at all" {
+            // The search walks up to the filesystem root: only compare the
+            // wording and status.
+            assert_eq!(a.code, b.code, "{label}");
+            continue;
+        }
+        assert_same_failure(label, &a, &b, &ra, &rb);
+        let _ = std::fs::remove_dir_all(ra.parent().unwrap());
+    }
+}
+
+#[test]
+fn manifest_reader_reports_the_rust_tools_errors() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("manifest");
+    let texts = [
+        "freight { name: \"a\", version: \"1\" }",
+        "freight {\n // a comment\n name: \"a\",\n version: \"1\",\n edition: \"2026\", license: \"MIT\",\n native { b: \"lib:m\", a: \"lib:c\" }\n}\n",
+        "",
+        "frieght { name: \"a\" }",
+        "freight { version: \"1\" }",
+        "freight { name: \"a b\", version: \"1\" }",
+        "freight { name: \"a\" }",
+        "freight { name: \"a\", version: \"1\", bogus: \"x\" }",
+        "freight { name: \"a\", name: \"b\", version: \"1\" }",
+        "freight { name: \"a\", version: \"1\"",
+        "freight { name: \"a\"\n version 1 }",
+        "freight { name: \"a\",\n version: 1 }",
+        "freight { name: \"a\", version: \"1\n\" }",
+        "freight { name: \"a\", version: \"1\\q\" }",
+        "freight { name: \"a\", version: \"1\" } trailing",
+        "freight { name: \"a\", version: \"1\", native { x: \"\" } }",
+        "freight { name: \"a\", version: \"1\", native { x { y: \"a.lib\" } } }",
+        "freight { name: \"a\", version: \"1\", dependencies { geo { git: \"x\" } } }",
+        "freight { name: \"a\", version: \"1\", dependencies { geo { path: \"../geo\" path2: \"x\" } } }",
+        "freight { name: \"a\", version: \"1\", dependencies { geo { path: \"x\", path: \"y\" } } }",
+        "freight { name: \"a\", version: \"1\", dependencies: \"x\" }",
+        "freight { name: \"a\", version: \"1\", @ }",
+        "freight { name: \"a\", version: \"1\", 5 }",
+        "freight { name: \"a\", version: \"1\", dependencies { x: \"1\" } dependencies { y: \"1\" } }",
+    ];
+    for (i, text) in texts.iter().enumerate() {
+        let dir = base.join(format!("m{i}"));
+        write(&dir.join("manifest.freight"), text);
+        write(&dir.join("src/main.train"), "depart { say(1); }\n");
+        let a = run_in(Which::Rust, tool, &dir, None, &["inspect", "-q"]);
+        let b = run_in(Which::Train, tool, &dir, None, &["inspect", "-q"]);
+        // Depot dependencies are not resolvable here; compare the manifest's own messages.
+        let manifest_error = |r: &Run| r.err.lines().find(|l| l.starts_with("train: manifest.freight:")).map(str::to_string);
+        if a.code == 2 && manifest_error(&a).is_some() && !a.err.contains("Depot") {
+            assert_eq!(manifest_error(&a), manifest_error(&b), "{text:?}");
+            assert_eq!(b.code, 2, "{text:?}");
+        } else if !a.err.contains("Depot") {
+            assert_eq!(a.code, b.code, "{text:?}: rust: {} train: {}", a.err, b.err);
+        } else {
+            assert_eq!(b.code, 2, "{text:?}");
+            assert!(b.err.contains("is not in the Depot"), "{text:?}: {}", b.err);
+        }
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn depot_publish_resolve_and_lock_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("depot");
+    let mut transcripts = Vec::new();
+    for which in [Which::Rust, Which::Train] {
+        let ws = base.join(if which == Which::Rust { "rust" } else { "train" });
+        workspace(&ws);
+        let depot = ws.join("depot");
+        let log = std::cell::RefCell::new(String::new());
+        let step = |dir: &str, args: &[&str]| {
+            let r = run_in(which, tool, &ws.join(dir), Some(&depot), args);
+            log.borrow_mut().push_str(&format!("{} [{}]\n{}", dir, r.code, norm(&r.err, &[&ws])));
+            r
+        };
+        step("units", &["publish", "--local"]);
+        let again = step("units", &["publish", "--local"]);
+        assert!(again.err.contains("already published"), "{}", again.err);
+        let geo = step("geo", &["publish", "--local"]);
+        assert!(geo.err.contains("path dependency"), "{}", geo.err);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+        let depart = step("app", &["depart", "-q"]);
+        assert_eq!(depart.out.replace("\r\n", "\n"), "15\n", "{}", depart.err);
+        log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("app/freight.lock")).unwrap());
+        assert!(log.borrow().contains("name = \"units\"\nversion = \"0.3.1\"\nsource = \"depot\""), "{}", log.borrow());
+        // A newer release does not move a locked build.
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.2\" }");
+        step("units", &["publish", "--local"]);
+        let locked = step("app", &["inspect", "--locked", "-q"]);
+        assert_eq!(locked.code, 0, "{}", locked.err);
+        // Tampering with a published package is detected, with or without its checksum file.
+        write(
+            &depot.join("units/0.3.1/src/lib.carriage"),
+            "carriage units;\npub fn scale(x: i64, k: i64) -> i64 { 0 }\n",
+        );
+        let tampered = step("app", &["inspect", "-q"]);
+        assert!(tampered.err.contains("differs from the version recorded in freight.lock"), "{}", tampered.err);
+        std::fs::remove_file(depot.join("units/0.3.1/.checksum")).unwrap();
+        let again = step("app", &["inspect", "-q"]);
+        assert!(again.err.contains("differs from the version recorded in freight.lock"), "{}", again.err);
+        // Without the lock the newest matching version is taken.
+        std::fs::remove_file(ws.join("app/freight.lock")).unwrap();
+        step("app", &["inspect", "-q"]);
+        log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("app/freight.lock")).unwrap());
+        // A requirement nothing in the Depot satisfies.
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^7.0\" } }",
+        );
+        // The Rust tool then asks the (unreachable) registry and says so; the
+        // Train tool has no registry client and says that instead. Both name
+        // the package and the Depot directory.
+        let none = run_in(which, tool, &ws.join("app"), Some(&depot), &["inspect", "-q"]);
+        assert_eq!(none.code, 2);
+        assert!(none.err.contains("package `units` is not in the Depot at"), "{}", none.err);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { ghost: \"1.0\" } }",
+        );
+        let ghost = run_in(which, tool, &ws.join("app"), Some(&depot), &["inspect", "-q"]);
+        assert_eq!(ghost.code, 2);
+        assert!(ghost.err.contains("package `ghost` is not in the Depot at"), "{}", ghost.err);
+        transcripts.push(log.into_inner());
+    }
+    assert_eq!(transcripts[0], transcripts[1]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn scaffolding_clean_exit_codes_and_options_match() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("scaffold");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    for dir in [&a, &b] {
+        std::fs::create_dir_all(dir.join("inited")).unwrap();
+    }
+    let mut trees = Vec::new();
+    for (which, dir) in [(Which::Rust, &a), (Which::Train, &b)] {
+        let mut log = String::new();
+        let mut step = |cwd: &Path, args: &[&str]| {
+            let r = run_in(which, tool, cwd, None, args);
+            log.push_str(&format!("{:?} [{}]\n{}{}", args, r.code, norm(&r.out, &[dir]), norm(&r.err, &[dir])));
+        };
+        step(dir, &["new", "my-app"]);
+        step(dir, &["new", "my-app"]);
+        step(dir, &["new", "bad name"]);
+        step(dir, &["new"]);
+        step(&dir.join("inited"), &["init"]);
+        step(&dir.join("inited"), &["init"]);
+        step(dir, &["frobnicate"]);
+        step(dir, &["inspect", "--nope"]);
+        step(dir, &["inspect", "--runs", "x"]);
+        step(dir, &["inspect", "--timeout", "0"]);
+        step(dir, &["inspect", "--color", "purple"]);
+        step(dir, &["inspect", "--message-format"]);
+        step(dir, &["inspect", "--railway"]);
+        step(dir, &["clean"]);
+        step(&dir.join("my-app"), &["inspect", "-q", "--target", "foo-bar"]);
+        step(&dir.join("my-app"), &["depart", "-q"]);
+        step(&dir.join("my-app"), &["test", "-q"]);
+        step(&dir.join("my-app"), &["clean"]);
+        assert!(!dir.join("my-app/build").exists());
+        // The files `new` and `init` wrote are the same bytes.
+        let mut tree = String::new();
+        for rel in ["my-app", "inited"] {
+            for file in ["manifest.freight", "src/main.train", "tests/basics.ticket", ".gitignore"] {
+                let path = dir.join(rel).join(file);
+                tree.push_str(&format!("{rel}/{file}\n{}\n", std::fs::read_to_string(&path).unwrap_or_default()));
+            }
+        }
+        trees.push((log, tree));
+    }
+    // `init` names the project after its directory, which differs here.
+    assert_eq!(trees[0].0.replace("inited", "X"), trees[1].0.replace("inited", "X"));
+    assert_eq!(trees[0].1, trees[1].1);
+    // `depart` exits with the program's own status.
+    let panics = b.join("panics");
+    write(&panics.join("manifest.freight"), "freight { name: \"panics\", version: \"0.1.0\" }");
+    write(&panics.join("src/main.train"), "depart {\n    let v: Vec<i64> = Vec.new();\n    say(v[3]);\n}\n");
+    let run = run_in(Which::Train, tool, &panics, None, &["depart", "-q"]);
+    assert_eq!(run.code, 101, "{}", run.err);
+    assert!(run.err.contains("index out of bounds"), "{}", run.err);
+    // A type error: status 1, the diagnostic code, no executable.
+    write(&panics.join("src/main.train"), "depart { let x: i64 = \"a\"; }\n");
+    let bad = run_in(Which::Train, tool, &panics, None, &["assemble"]);
+    assert_eq!(bad.code, 1);
+    assert!(bad.err.contains("T0021") && bad.err.contains("Departure cancelled."), "{}", bad.err);
+    assert!(bad.err.contains("1 error, 0 warnings."), "{}", bad.err);
+    let rust_bad = run_in(Which::Rust, tool, &panics, None, &["assemble"]);
+    assert_eq!(rust_bad.code, 1);
+    // Progress output of a successful build.
+    write(&panics.join("src/main.train"), "depart { say(7); }\n");
+    let built = run_in(Which::Train, tool, &panics, None, &["assemble", "--release"]);
+    assert_eq!(built.code, 0, "{}", built.err);
+    let exe = if cfg!(windows) { "build\\release\\panics.exe" } else { "build/release/panics" };
+    for line in [
+        "[OK] Starting locomotive",
+        "[OK] Inspecting tracks",
+        "[OK] Checking signals (types)",
+        "[OK] Generating machine code",
+        "[OK] Coupling carriages (linking)",
+        "[OK] All signals green",
+        "ALL ABOARD!",
+        &format!("Departure successful: {exe} [release]"),
+    ] {
+        assert!(built.err.replace('\r', "").contains(line), "missing {line:?} in {}", built.err);
+    }
+    assert!(panics.join(exe.replace('\\', "/")).is_file());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn tickets_run_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("tickets");
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"tickets\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "pub fn helper() -> i32 { 2 }\ndepart { say(\"hi\"); }\n");
+        write(&dir.join("src/util.carriage"), "carriage util;\npub fn three() -> i32 { 3 }\n");
+        write(
+            &dir.join("tests/cases.ticket"),
+            "board util;\nfn helper() -> i32 { 2 }\nfn test_adds() { assert(helper() + 1 == util.three()); }\nfn test_breaks() { assert(helper() == 5); }\nfn test_hangs() { loop {} }\nfn test_with_arg(x: i32) { assert(x == x); }\ndepart { assert(false); }\n",
+        );
+        write(&dir.join("tests/deep/plain.ticket"), "depart { assert(1 + 1 == 2); }\n");
+        write(&dir.join("tests/deep/broken.ticket"), "fn broken( {\ndepart {}\n");
+    };
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    for args in [&["test", "--timeout", "2"][..], &["test", "--timeout", "2", "adds", "plain"], &["test", "nothing-matches"]] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, rb.code, "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        // The result lines: ticket verdicts, then the summary. The compiler
+        // diagnostics and panic detail lines are rendered differently.
+        let verdicts = |r: &Run, root: &Path| -> Vec<String> {
+            norm(&r.err, &[root])
+                .lines()
+                .filter(|l| l.starts_with("ticket ") || l.starts_with("result:") || l.starts_with("Checking "))
+                .map(|l| l.split(": exited").next().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(verdicts(&ra, &a), verdicts(&rb, &b), "{args:?}");
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["test", "--timeout", "2"]);
+    assert!(rb.err.contains("tests/cases.ticket::test_adds ... punched"), "{}", rb.err);
+    assert!(rb.err.contains("test_hangs ... REJECTED: timed out after 2s"), "{}", rb.err);
+    assert!(rb.err.contains("test_breaks ... REJECTED: exited with 101"), "{}", rb.err);
+    assert!(rb.err.contains("result: 2 passed, 3 failed"), "{}", rb.err);
+    assert!(!rb.err.contains("test_with_arg"));
+    assert!(rb.err.contains("broken.ticket"), "{}", rb.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn native_inputs_in_the_manifest_reach_the_linker() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("native");
+    let project = base.join("native project");
+    std::fs::create_dir_all(project.join("native code")).unwrap();
+    write(&project.join("native code/fixture.c"), "long long fixture_add(long long a, long long b) { return a + b; }\n");
+    let object = if cfg!(windows) { "fixture.obj" } else { "fixture.o" };
+    let cc = Command::new(&tool.clang)
+        .args(["-c", "-O1"])
+        .arg(project.join("native code/fixture.c"))
+        .arg("-o")
+        .arg(project.join("native code").join(object))
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    // A system library by name needs the platform's library search path
+    // (`LIB` on Windows), which a plain clang run does not have there.
+    let system = if cfg!(windows) { String::new() } else { ", system: \"lib:m\"".to_string() };
+    write(
+        &project.join("manifest.freight"),
+        &format!(
+            "freight {{ name: \"native-fixture\", version: \"0.1.0\", native {{ fixture: \"native code/{object}\"{system} }} }}"
+        ),
+    );
+    let program = "unsafe extern \"C\" fn fixture_add(a: i64, b: i64) -> i64;\ndepart {\n    say(unsafe(\"matches the native fixture\") { fixture_add(40, 2) });\n}\n";
+    write(&project.join("src/main.train"), program);
+    write(&project.join("tests/native.ticket"), program);
+    for release in [false, true] {
+        for action in ["depart", "test"] {
+            let mut args = vec![action];
+            if release {
+                args.push("--release");
+            }
+            let r = run_in(Which::Train, tool, &project.join("src"), None, &args);
+            assert_eq!(r.code, 0, "{action} release={release}: {}", r.err);
+            if action == "depart" {
+                assert_eq!(r.out.replace("\r\n", "\n"), "42\n");
+            }
+        }
+    }
+    // A native input that is not an object or library, and one that is missing.
+    write(&project.join("native code/text.txt"), "x");
+    for (value, needle) in [("native code/text.txt", "use a target object or static library"), ("native code/nothing.obj", "is not a file")] {
+        let value = if cfg!(windows) { value.to_string() } else { value.replace(".obj", ".o") };
+        write(
+            &project.join("manifest.freight"),
+            &format!("freight {{ name: \"native-fixture\", version: \"0.1.0\", native {{ x: \"{value}\" }} }}"),
+        );
+        let r = run_in(Which::Train, tool, &project, None, &["assemble", "-q"]);
+        assert_eq!(r.code, 2, "{}", r.err);
+        assert!(r.err.contains(needle), "{}", r.err);
+    }
+    // A system library name that cannot be one.
+    write(
+        &project.join("manifest.freight"),
+        "freight { name: \"native-fixture\", version: \"0.1.0\", native { x: \"lib:-bad\" } }",
+    );
+    let r = run_in(Which::Train, tool, &project, None, &["assemble", "-q"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("invalid system library name `-bad`"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn dependency_names_with_dashes_are_boarded_with_underscores() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("dashes");
+    write(&base.join("app/manifest.freight"), "freight { name: \"app\", version: \"0.1.0\", dependencies { unit-kit { path: \"../unit-kit\" } } }");
+    write(&base.join("app/src/main.train"), "board unit_kit;\ndepart { say(unit_kit.twice(21)); }\n");
+    write(&base.join("unit-kit/manifest.freight"), "freight { name: \"unit-kit\", version: \"2.0.0\" }");
+    write(&base.join("unit-kit/src/lib.carriage"), "carriage unit_kit;\npub fn twice(x: i64) -> i64 { x + x }\n");
+    let r = run_in(Which::Train, tool, &base.join("app"), None, &["depart", "-q"]);
+    assert_eq!(r.out.replace("\r\n", "\n"), "42\n", "{}", r.err);
+    let lock = std::fs::read_to_string(base.join("app/freight.lock")).unwrap();
+    assert!(lock.contains("name = \"unit-kit\"\nversion = \"2.0.0\"\npath = \"../unit-kit\""), "{lock}");
+    let _ = std::fs::remove_dir_all(base);
+}

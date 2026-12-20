@@ -24,6 +24,7 @@ declare i32 @tr_fs_cwd(ptr, i64)
 declare i32 @tr_fs_list_open(ptr)
 declare i32 @tr_fs_list_next(ptr, i64)
 declare void @tr_fs_list_close()
+declare i32 @tr_fs_spawn(ptr, ptr, i32)
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
 declare i32 @tr_fs_open_out(ptr)
@@ -659,4 +660,20 @@ define void @loco_fs_flush() {
   %out = call ptr @tr_stdout()
   %fl = call i32 @fflush(ptr %out)
   ret void
+}
+
+; Run the program named by path buffer 0 with standard input and output
+; discarded and standard error written to the file named by path buffer 1.
+; Its exit status; -2 if it was killed after `seconds`; -1 if it did not start.
+define i32 @loco_fs_spawn(i32 %seconds) {
+entry:
+  %a = call i1 @fs.usable(i32 0)
+  %b = call i1 @fs.usable(i32 1)
+  %ok = and i1 %a, %b
+  br i1 %ok, label %go, label %no
+go:
+  %r = call i32 @tr_fs_spawn(ptr @fs.p0, ptr @fs.p1, i32 %seconds)
+  ret i32 %r
+no:
+  ret i32 -1
 }
