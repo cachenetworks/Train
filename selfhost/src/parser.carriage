@@ -38,6 +38,11 @@ struct Parser {
     no_struct: bool,
     // Set by `generics` when the last parameter list carried a trait bound.
     had_bound: bool,
+    // `spawn` handles of the current item (handle name, worker name), in order.
+    tasks: Vec<String>,
+    workers: Vec<String>,
+    // Inside an `async fn` body, where `cancelled()` is the runtime query.
+    in_async: bool,
 }
 
 impl Parser {
@@ -127,6 +132,9 @@ impl Parser {
     }
 
     fn item(&mut self) {
+        // `spawn` handles are local to one item.
+        self.tasks = Vec.new();
+        self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
         if self.at(125) {
@@ -377,7 +385,10 @@ impl Parser {
         } else if allow_sig && self.at(17) {
             self.bump();
         } else {
+            let saved_async = self.in_async;
+            self.in_async = is_async;
             body = self.block();
+            self.in_async = saved_async;
         }
         let f = ast.FnNode {
             public: public,
@@ -636,7 +647,13 @@ impl Parser {
                 break;
             }
             let before = self.pos;
-            if self.at(101) {
+            if self.at(127) {
+                let group = self.track_group();
+                for st in group.slice(0, group.len()) { stmts.push(st); }
+            } else if self.at(1) && self.ident_at(self.pos) == String.from("cancel") && self.peek_tag_at(1) == 1 && self.peek_tag_at(2) == 17 {
+                let st = self.cancel_stmt();
+                stmts.push(st);
+            } else if self.at(101) {
                 let st = self.let_stmt();
                 stmts.push(st);
             } else {
@@ -680,7 +697,6 @@ impl Parser {
             ast.EKind.If(c, t, el) => true,
             ast.EKind.While(c, b) => true,
             ast.EKind.Loop(b) => true,
-            ast.EKind.Track(b) => true,
             ast.EKind.Block(b) => true,
             ast.EKind.Match(s, arms) => true,
             ast.EKind.For(f) => true,
@@ -700,6 +716,9 @@ impl Parser {
             has_ty = true;
         }
         self.expect(30, String.from("expected `=` in a `let` binding"));
+        if self.at(1) && self.ident_at(self.pos) == String.from("spawn") && self.peek_tag_at(1) == 1 && self.peek_tag_at(2) == 10 {
+            return self.spawn_stmt(start, mutable, has_ty, name);
+        }
         let mut binding = ast.Binding.Value;
         let mut explicit = false;
         if self.eat(40) {
@@ -723,9 +742,157 @@ impl Parser {
             has_ty: has_ty,
             ty: ty,
             init: init,
+            task: String.new(),
+            slot: 0,
             span: self.span_to(start),
         });
         self.ast.add_stmt(ast.SKind.Let(l), self.span_to(start))
+    }
+
+    // --- tasks: lowered to `@start_w`, `@join_w`, `@cancel_w`, `@emit_s`,
+    // `@listen_s` and `@cancelled` calls, as trainc's parser does ---
+
+    fn task_err(&mut self, msg: String, span: token.Span) {
+        self.diags.push(token.Diag { code: String.from("T0084"), msg: msg, start: span.start, end: span.end });
+    }
+
+    fn call_node(&mut self, name: String, args: Vec<u32>, span: token.Span) -> u32 {
+        self.ast.add_expr(ast.EKind.Call(name, args), span)
+    }
+
+    fn let_node(&mut self, name: String, init: u32, task: String, slot: u64, span: token.Span) -> u32 {
+        let l = self.ast.add_let(ast.LetNode {
+            binding: ast.Binding.Value,
+            mutable: false,
+            name: name,
+            has_ty: false,
+            ty: ast.none_id(),
+            init: init,
+            task: task,
+            slot: slot,
+            span: span,
+        });
+        self.ast.add_stmt(ast.SKind.Let(l), span)
+    }
+
+    // The worker a `spawn` handle was started from (empty after an error).
+    fn task_of(&mut self, handle: String, at: token.Span) -> String {
+        let mut i = self.tasks.len();
+        while i > 0 {
+            i -= 1;
+            if self.tasks[i] == handle { return self.workers[i]; }
+        }
+        self.task_err(String.from("not a task handle from `spawn`"), at);
+        String.new()
+    }
+
+    // `let handle = spawn worker(args);` (the `let name =` is already read).
+    fn spawn_stmt(&mut self, start: token.Span, mutable: bool, has_ty: bool, name: String) -> u32 {
+        if mutable || has_ty {
+            self.task_err(String.from("task handles use `let name = spawn worker(...)` without a type or mut"), start);
+        }
+        self.bump();
+        let worker = self.expect_ident(String.from("expected an async function name"));
+        let args = self.call_args();
+        self.expect(17, String.from("expected `;` after `spawn`"));
+        let span = self.span_to(start);
+        let launch = self.call_node("@start_{worker}", args, span);
+        // A rejected `spawn` declares no handle.
+        if !mutable && !has_ty {
+            self.tasks.push(name);
+            self.workers.push(worker);
+        }
+        self.let_node(name, launch, String.new(), 0, span)
+    }
+
+    // `cancel handle;`
+    fn cancel_stmt(&mut self) -> u32 {
+        let start = self.cur_span();
+        self.bump();
+        let at = self.cur_span();
+        let handle = self.expect_ident(String.from("expected the task to cancel"));
+        let worker = self.task_of(handle, at);
+        self.expect(17, String.from("expected `;` after `cancel`"));
+        let span = self.span_to(start);
+        let task = self.ast.add_expr(ast.EKind.Ident(handle), at);
+        let mut args: Vec<u32> = Vec.new();
+        args.push(task);
+        let call = self.call_node("@cancel_{worker}", args, span);
+        self.ast.add_stmt(ast.SKind.ExprStmt(call), span)
+    }
+
+    // `track { let a = f(x); let b = g(y); }`: every argument is evaluated
+    // before the first launch, then every task is started and joined.
+    fn track_group(&mut self) -> Vec<u32> {
+        let start = self.cur_span();
+        self.bump();
+        self.expect(12, String.from("expected `{{` after track"));
+        let mut inputs: Vec<u32> = Vec.new();
+        let mut starts: Vec<u32> = Vec.new();
+        let mut joins: Vec<u32> = Vec.new();
+        while !self.at(13) && self.peek_tag() != 0 {
+            let before = self.pos;
+            let begin = self.cur_span();
+            if !self.expect(101, String.from("expected `let` to bind a task result")) {
+                if self.pos == before { self.bump(); }
+            } else {
+                let result = self.expect_ident(String.from("expected the task result name"));
+                self.expect(30, String.from("expected `=` after the task result"));
+                let name = self.expect_ident(String.from("expected an async function name"));
+                let args = self.call_args();
+                self.expect(17, String.from("expected `;` after a task"));
+                let span = self.span_to(begin);
+                let handle: String = "@handle{begin.start}";
+                let mut values: Vec<u32> = Vec.new();
+                let mut i: u64 = 0;
+                while i < args.len() {
+                    let input: String = "@input:{name}:{i}:{begin.start}";
+                    let st = self.let_node(input, args[i], name, i, span);
+                    inputs.push(st);
+                    let v = self.ast.add_expr(ast.EKind.Ident(input), span);
+                    values.push(v);
+                    i += 1;
+                }
+                let launch = self.call_node("@start_{name}", values, span);
+                let hs = self.let_node(handle, launch, String.new(), 0, span);
+                starts.push(hs);
+                let hv = self.ast.add_expr(ast.EKind.Ident(handle), span);
+                let mut jargs: Vec<u32> = Vec.new();
+                jargs.push(hv);
+                let join = self.call_node("@join_{name}", jargs, span);
+                let js = self.let_node(result, join, String.new(), 0, span);
+                joins.push(js);
+            }
+        }
+        self.expect(13, String.from("expected `}}` to close a track group"));
+        if starts.len() == 0 {
+            self.task_err(String.from("a track group requires at least one worker"), start);
+        }
+        for st in starts.slice(0, starts.len()) { inputs.push(st); }
+        for st in joins.slice(0, joins.len()) { inputs.push(st); }
+        inputs
+    }
+
+    // `await handle` joins a spawned task; `await worker(args)` runs one.
+    fn await_job(&mut self) -> u32 {
+        let start = self.cur_span();
+        self.bump();
+        if self.at(1) && self.peek_tag_at(1) != 10 {
+            let at = self.cur_span();
+            let handle = self.expect_ident(String.from("expected the task to await"));
+            let worker = self.task_of(handle, at);
+            let task = self.ast.add_expr(ast.EKind.Ident(handle), at);
+            let mut args: Vec<u32> = Vec.new();
+            args.push(task);
+            return self.call_node("@join_{worker}", args, self.span_to(start));
+        }
+        let name = self.expect_ident(String.from("expected an async function name"));
+        let args = self.call_args();
+        let span = self.span_to(start);
+        let launch = self.call_node("@start_{name}", args, span);
+        let mut jargs: Vec<u32> = Vec.new();
+        jargs.push(launch);
+        self.call_node("@join_{name}", jargs, span)
     }
 
     // --- expressions ---
@@ -1063,25 +1230,28 @@ impl Parser {
             return self.ast.add_expr(ast.EKind.Bool(false), start);
         }
         if t == 127 {
+            // `track` is a statement; in an expression it is a parse error.
+            self.task_err(String.from("`track` is only allowed as a statement"), start);
             self.bump();
-            let body = self.block();
-            return self.ast.add_expr(ast.EKind.Track(body), self.span_to(start));
+            return self.ast.add_expr(ast.EKind.Bad, self.span_to(start));
         }
-        if t == 123 || (t == 1 && self.peek_tag_at(1) == 1) {
-            let mut op = self.ident_at(self.pos);
-            if t == 123 { op = String.from("await"); }
-            if t == 123 || op == String.from("spawn") || op == String.from("cancel") || op == String.from("listen") || op == String.from("emit") {
+        if t == 123 {
+            return self.await_job();
+        }
+        if t == 1 && self.peek_tag_at(1) == 1 {
+            let op = self.ident_at(self.pos);
+            if op == String.from("listen") || op == String.from("emit") {
                 self.bump();
-                let target = self.expect_ident(String.from("expected task or signal name"));
-                let mut args: Vec<u32> = Vec.new();
-                if self.at(10) && op != String.from("cancel") {
-                    args = self.call_args();
-                    if t == 123 { op = String.from("await-call"); }
-                } else if t != 123 && op != String.from("cancel") {
-                    self.err(String.from("T0010"), String.from("expected argument list"));
-                }
-                return self.ast.add_expr(ast.EKind.Task(op, target, args), self.span_to(start));
+                let channel = self.expect_ident(String.from("expected a signal name"));
+                let args = self.call_args();
+                return self.call_node("@{op}_{channel}", args, self.span_to(start));
             }
+        }
+        if t == 1 && self.in_async && self.ident_at(self.pos) == String.from("cancelled") && self.peek_tag_at(1) == 10 && self.peek_tag_at(2) == 11 {
+            self.bump();
+            self.bump();
+            self.bump();
+            return self.call_node(String.from("@cancelled"), Vec.new(), self.span_to(start));
         }
         if t == 121 && self.peek_tag_at(1) != 10 {
             self.err(String.from("T0013"), String.from("unsafe blocks require a safety reason"));
@@ -1323,6 +1493,8 @@ impl Parser {
             has_ty: false,
             ty: ast.none_id(),
             init: source,
+            task: String.new(),
+            slot: 0,
             span: span,
         });
         let init_stmt = self.ast.add_stmt(ast.SKind.Let(init), span);
@@ -1532,6 +1704,9 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         depth: 0,
         no_struct: false,
         had_bound: false,
+        tasks: Vec.new(),
+        workers: Vec.new(),
+        in_async: false,
     };
     p.program();
     p.finish()

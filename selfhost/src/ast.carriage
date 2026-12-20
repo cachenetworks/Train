@@ -49,6 +49,19 @@ pub fn bound_names(g: String) -> Vec<String> {
     out
 }
 
+// Whether `s` starts with `prefix`.
+pub fn has_prefix(s: String, prefix: String) -> bool {
+    if s.len() < prefix.len() { return false; }
+    s.slice(0, prefix.len()) == prefix
+}
+
+// The part of `s` after the first `n` bytes.
+pub fn after(s: String, n: u64) -> String {
+    let mut out = String.new();
+    out.push_str(s.slice(n, s.len()));
+    out
+}
+
 pub enum UnOp {
     Neg,
     Not,
@@ -294,6 +307,10 @@ pub struct LetNode {
     pub has_ty: bool,
     pub ty: u32,
     pub init: u32,
+    // `let @input:w:i:pos` arguments of a `track` group: the async function
+    // whose parameter `slot` gives the binding its expected type (else empty).
+    pub task: String,
+    pub slot: u64,
     pub span: token.Span,
 }
 

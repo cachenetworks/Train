@@ -29,6 +29,15 @@ unsafe extern "C" fn tr_fwiden(bits: i64) -> i64;
 unsafe extern "C" fn tr_fmt_g(buf: i64, cap: i64, prec: i64, bits: i64) -> i64;
 unsafe extern "C" fn tr_strtod(text: i64) -> i64;
 unsafe extern "C" fn tr_fsame(a: i64, b: i64, single: i64) -> i64;
+unsafe extern "C" fn tr_shared() -> i64;
+unsafe extern "C" fn tr_panic_enter();
+unsafe extern "C" fn tr_sync_init();
+unsafe extern "C" fn tr_thread_start(entry: i64, arg: i64) -> i64;
+unsafe extern "C" fn tr_thread_join(handle: i64) -> i64;
+unsafe extern "C" fn tr_lock();
+unsafe extern "C" fn tr_unlock();
+unsafe extern "C" fn tr_wake();
+unsafe extern "C" fn tr_wait() -> i64;
 unsafe extern "C" fn malloc(size: i64) -> i64;
 unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
 unsafe extern "C" fn free(block: i64);
@@ -54,6 +63,9 @@ fn out(c: i64) {
 //  4 live strings   5 vec table      6 vec count         7 vec capacity
 //  8 vec free head + 1   9 live vecs   10 live boxes
 // 11 copy hook      12 drop hook     13 print statistics at exit
+// 14 the task this thread runs (0 on the main thread)
+// 15 this thread is reporting a panic
+// The state block is per thread (mem.ll): see "Tasks and signals" below.
 fn st(k: i64) -> i64 {
     let base = unsafe("address of the runtime state block") { tr_state() };
     peek(base + k * 8)
@@ -90,7 +102,17 @@ fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111
 // "invalid UTF-8 boundary"
 fn m_utf8() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(85); err(84); err(70); err(45); err(56); err(32); err(98); err(111); err(117); err(110); err(100); err(97); err(114); err(121); }
 // "train: panic: "
-fn m_prefix() { err(116); err(114); err(97); err(105); err(110); err(58); err(32); err(112); err(97); err(110); err(105); err(99); err(58); err(32); }
+// One thread at a time reports a panic, so messages from tasks that panic
+// together never interleave: the first takes the flag (the process is about
+// to exit), the others wait for it to end the process.
+fn m_prefix() {
+    if st(15) == 0 {
+        set_st(15, 1);
+        unsafe("lets one thread report a panic") { tr_panic_enter(); };
+    }
+    m_prefix_text();
+}
+fn m_prefix_text() { err(116); err(114); err(97); err(105); err(110); err(58); err(32); err(112); err(97); err(110); err(105); err(99); err(58); err(32); }
 // "train-stats: live strings="
 fn m_stats_a() { err(116); err(114); err(97); err(105); err(110); err(45); err(115); err(116); err(97); err(116); err(115); err(58); err(32); err(108); err(105); err(118); err(101); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
 // " vecs="
@@ -677,6 +699,7 @@ pub fn runtime_init() {
     let wanted = unsafe("asks whether TRAIN_STATS is set") { tr_stats_wanted() };
     if wanted != 0 {
         set_st(13, 1);
+        set_shared(3, 1);
         unsafe("registers runtime_finish to run at exit") { tr_at_exit(); };
     }
 }
@@ -694,4 +717,187 @@ pub fn runtime_finish() {
     m_stats_d(); err_int(st(1));
     m_stats_b(); err_int(st(6));
     err(10);
+}
+
+// ---- Tasks and signals (D-071) ----------------------------------------------
+//
+// `spawn` / `track` start an OS thread (platform_*.ll) that runs a compiler
+// generated thunk; `await` joins it. Only scalars cross between tasks, so the
+// string, vector and box tables of the runtime state are per thread (mem.ll
+// keeps the state block thread-local) and need no lock. What tasks do share is
+// guarded by one global lock with one condition variable: the cancel flags and
+// the FIFO queue of signal messages.
+//
+// A task is a block of five words: 0 the thread handle, 1 the argument cells
+// (malloc'd copy, 0 for none), 2 the result, 3 the cancel flag, 4 the count.
+// Its address is the handle the program holds. A signal message is three
+// words: channel, payload bits, next message. Shared word 0 is the queue head,
+// 1 its tail, 2 whether the platform layer was set up, 3 whether TRAIN_STATS
+// asked for object counts (a task that ends owning objects reports them).
+
+// "invalid task argument array"
+fn m_task_args() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(116); err(97); err(115); err(107); err(32); err(97); err(114); err(103); err(117); err(109); err(101); err(110); err(116); err(32); err(97); err(114); err(114); err(97); err(121); }
+// "task allocation failed"
+fn m_task_alloc() { err(116); err(97); err(115); err(107); err(32); err(97); err(108); err(108); err(111); err(99); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "task argument allocation failed"
+fn m_task_input() { err(116); err(97); err(115); err(107); err(32); err(97); err(114); err(103); err(117); err(109); err(101); err(110); err(116); err(32); err(97); err(108); err(108); err(111); err(99); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "worker creation failed"
+fn m_task_start() { err(119); err(111); err(114); err(107); err(101); err(114); err(32); err(99); err(114); err(101); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "join failed"
+fn m_task_join() { err(106); err(111); err(105); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "signal allocation failed"
+fn m_sig_alloc() { err(115); err(105); err(103); err(110); err(97); err(108); err(32); err(97); err(108); err(108); err(111); err(99); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "signal wait failed"
+fn m_sig_wait() { err(115); err(105); err(103); err(110); err(97); err(108); err(32); err(119); err(97); err(105); err(116); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+
+// "train-stats: task leak strings="
+fn m_task_leak() { err(116); err(114); err(97); err(105); err(110); err(45); err(115); err(116); err(97); err(116); err(115); err(58); err(32); err(116); err(97); err(115); err(107); err(32); err(108); err(101); err(97); err(107); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
+
+fn task_fail() -> i64 {
+    die()
+}
+
+fn shared(k: i64) -> i64 {
+    let base = unsafe("address of the words shared by every thread") { tr_shared() };
+    peek(base + k * 8)
+}
+
+fn set_shared(k: i64, v: i64) {
+    let base = unsafe("address of the words shared by every thread") { tr_shared() };
+    poke(base + k * 8, v);
+}
+
+fn lock() { unsafe("takes the task runtime's lock") { tr_lock(); }; }
+fn unlock() { unsafe("releases the task runtime's lock") { tr_unlock(); }; }
+
+// Set up the platform lock before the first thread exists.
+fn task_ready() {
+    if shared(2) == 0 {
+        unsafe("initialises the task runtime's lock") { tr_sync_init(); };
+        set_shared(2, 1);
+    }
+}
+
+// Start a thread that runs `thunk(task)` with a private copy of the `count`
+// argument cells at `input`; returns the task handle.
+pub fn task_spawn(thunk: i64, input: i64, count: i64) -> i64 {
+    if count < 0 || count > 64 || (count > 0 && input == 0) { m_prefix(); m_task_args(); return task_fail(); }
+    task_ready();
+    let task = unsafe("allocates a task record") { malloc(40) };
+    if task == 0 { m_prefix(); m_task_alloc(); return task_fail(); }
+    poke(task, 0);
+    poke(task + 8, 0);
+    poke(task + 16, 0);
+    poke(task + 24, 0);
+    poke(task + 32, count);
+    if count > 0 {
+        let cells = unsafe("allocates the argument cells") { malloc(count * 8) };
+        if cells == 0 { m_prefix(); m_task_input(); return task_fail(); }
+        unsafe("copies the argument cells") { memcpy(cells, input, count * 8); };
+        poke(task + 8, cells);
+    }
+    let handle = unsafe("starts the worker thread") { tr_thread_start(thunk, task) };
+    if handle == 0 { m_prefix(); m_task_start(); return task_fail(); }
+    poke(task, handle);
+    task
+}
+
+// Wait for the task, release its record and return its result.
+pub fn task_join(task: i64) -> i64 {
+    let done = unsafe("waits for the worker thread") { tr_thread_join(peek(task)) };
+    if done == 0 { m_prefix(); m_task_join(); return task_fail(); }
+    let result = peek(task + 16);
+    if peek(task + 8) != 0 { unsafe("frees the argument cells") { free(peek(task + 8)); }; }
+    unsafe("frees the task record") { free(task); };
+    result
+}
+
+// Ask the task to stop (it observes the request through `cancelled()`), wait
+// for it and discard its result.
+pub fn task_cancel(task: i64) -> i64 {
+    lock();
+    poke(task + 24, 1);
+    unlock();
+    task_join(task);
+    0
+}
+
+// Whether the running task was asked to stop (always 0 on the main thread).
+pub fn task_cancelled() -> i64 {
+    let task = st(14);
+    if task == 0 { return 0; }
+    lock();
+    let flag = peek(task + 24);
+    unlock();
+    if flag != 0 { return 1; }
+    0
+}
+
+// First thing the worker thunk calls on the new thread.
+pub fn task_enter(task: i64) -> i64 {
+    set_st(14, task);
+    0
+}
+
+// The address of the task's argument cells.
+pub fn task_cells(task: i64) -> i64 {
+    peek(task + 8)
+}
+
+// Last thing the thunk calls: store the result and release this thread's
+// runtime tables (the worker has dropped everything it owned).
+pub fn task_leave(task: i64, result: i64) -> i64 {
+    poke(task + 16, result);
+    // With TRAIN_STATS set, a task that ends owning objects is reported.
+    if shared(3) != 0 && (st(4) != 0 || st(9) != 0 || st(10) != 0) {
+        m_task_leak(); err_int(st(4));
+        m_stats_b(); err_int(st(9));
+        m_stats_c(); err_int(st(10));
+        err(10);
+    }
+    if st(0) != 0 { unsafe("frees this thread's string table") { free(st(0)); }; }
+    if st(5) != 0 { unsafe("frees this thread's vector table") { free(st(5)); }; }
+    set_st(0, 0);
+    set_st(5, 0);
+    0
+}
+
+// Queue a message for `channel`.
+pub fn task_emit(channel: i64, bits: i64) -> i64 {
+    task_ready();
+    let m = unsafe("allocates a signal message") { malloc(24) };
+    if m == 0 { m_prefix(); m_sig_alloc(); return task_fail(); }
+    poke(m, channel);
+    poke(m + 8, bits);
+    poke(m + 16, 0);
+    lock();
+    if shared(1) == 0 { set_shared(0, m); } else { poke(shared(1) + 16, m); }
+    set_shared(1, m);
+    unsafe("wakes the threads waiting for a signal") { tr_wake(); };
+    unlock();
+    0
+}
+
+// Take the oldest message for `channel`, waiting until one arrives.
+pub fn task_listen(channel: i64) -> i64 {
+    task_ready();
+    lock();
+    loop {
+        let mut prev = 0;
+        let mut m = shared(0);
+        while m != 0 {
+            if peek(m) == channel {
+                if prev == 0 { set_shared(0, peek(m + 16)); } else { poke(prev + 16, peek(m + 16)); }
+                if shared(1) == m { set_shared(1, prev); }
+                let bits = peek(m + 8);
+                unsafe("frees a signal message") { free(m); };
+                unlock();
+                return bits;
+            }
+            prev = m;
+            m = peek(m + 16);
+        }
+        let ok = unsafe("sleeps until a signal is emitted") { tr_wait() };
+        if ok == 0 { unlock(); m_prefix(); m_sig_wait(); return task_fail(); }
+    }
 }

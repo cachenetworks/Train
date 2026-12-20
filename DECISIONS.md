@@ -1254,3 +1254,63 @@ pending boards and sorts diagnostics by (file, offset); the loader records
 which module boards which and `trainself` reproduces that numbering, so
 output with errors in several carriages is in trainc's order. The C bootstrap
 script passes `--core`; a seed that predates the flag is run without it.
+## D-071: Tasks, async functions and signals in the Train-written compiler
+
+Status: accepted, implemented in `selfhost/src` and `selfhost/rt` (LLVM backend
+only; the frozen C emitter rejects them with T0099).
+
+Front end. The self-hosted parser lowers the concurrency syntax exactly as
+`trainc`'s does, into ordinary calls with `@` in their names: `spawn` to
+`@start_w`, `await` to `@join_w` (`await w(args)` is `@join_w(@start_w(args))`),
+`cancel` to `@cancel_w`, `track` to argument `let`s, then every start, then
+every join, `emit`/`listen` to `@emit_s`/`@listen_s`, and `cancelled()` (only
+inside an `async fn`) to `@cancelled`. A `track` argument binds to a name
+`@input:w:i:pos`; the `LetNode` carries the worker and slot (`task`, `slot`) so
+the checker types a literal argument by the worker's parameter. `modules.carriage`
+renames workers and signals of a non-entry carriage like other functions. The
+checker types the lowered calls from the worker's or signal's signature, with
+trainc's codes: T0084 (parser: not a handle from `spawn`, empty `track`,
+`mut`/typed handle), T0085 (worker with a non-scalar parameter or result, more
+than 64 parameters, generic worker; signal payload other than bool, i32, u32,
+i64, u64, f32, f64), T0086 (direct call of an async function, unknown worker or
+signal), T0025 (duplicate signal) and the ordinary mismatch codes.
+
+Handles (T0087). trainc validates private task handles on TIR; the self-hosted
+checker has no TIR, so `check.carriage` carries the same analysis on the syntax
+tree (`Flow`). A handle is an `i64` that is live from its `spawn` to exactly
+one `await` or `cancel`. The live sets of two paths must agree where they merge
+(`if`/`else`, `match`, `&&`/`||`, loop back edges, `break`, `continue`); no
+handle may be live at `return` or when its block ends; any other use of a
+handle (arithmetic, `say`, `let g = h`) is an error. Unreachable code is
+ignored, as in TIR. The pass runs only when the program has no other
+diagnostic, like trainc, and only if it uses tasks. A handle used inside a
+closure (accepted by trainc through its closure expansion) and an expression
+kind the walk does not know are reported with T0099 rather than accepted.
+
+Runtime, no C. Workers run on OS threads: Win32 (`_beginthreadex`, an SRW lock
+and a condition variable) in `platform_windows.ll`, pthreads in
+`platform_unix.ll` (untested: this machine has no Unix). The task runtime is
+Train in `rt.carriage` (`task_spawn`, `task_join`, `task_cancel`,
+`task_cancelled`, `task_emit`, `task_listen`, thread entry and exit hooks) over
+those primitives; nothing is C. Only scalars cross between tasks (a worker's
+parameters and result and a signal's payload are integers, bool or char, one
+64-bit cell each, which is the LLVM backend's own value representation, so
+nothing is packed), so the string, vector and box tables need no lock: the
+runtime state block in `mem.ll` is thread-local, and each task has its own
+tables, which the task frees when it ends. The compiler emits, for each async
+function, a thunk `i64 @th_fn_w(ptr task)` that installs the program's element
+copy and drop hooks in the new thread's state, unpacks the argument cells,
+calls the worker and stores the result. What is shared is guarded by one global
+lock: the cancel flags and the FIFO queue of signal messages (a linked list of
+malloc'd nodes; `listen` rescans under the lock and sleeps on one condition
+variable, woken by every `emit`). `cancel` sets the flag, then joins;
+`cancelled()` reads the flag. A task record is malloc'd and its address is the
+handle, freed by the join. Panics: the first thread that reports one takes a
+flag (`tr_panic_enter`, an atomic), so messages of tasks that panic together
+never interleave; the others wait for the process to exit with status 101.
+
+Limits. Floats are not yet in the self-hosted compiler, so workers and signals
+over `f32`/`f64` are rejected through their type (T0099); `say` from several
+tasks at once may interleave output, as it can with trainc. Async functions as
+values and async methods stay unsupported. Locks are plain SRW or mutex locks
+that are never held across a panic or another lock.

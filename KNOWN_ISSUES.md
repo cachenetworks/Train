@@ -1,5 +1,14 @@
 # Known Issues and Limitations
 
+- **Tasks, async functions and signals in the self-hosted compiler (D-071)**
+  work through the LLVM backend only (the C emitter rejects them with T0099).
+  The pthread half of the task runtime (`platform_unix.ll`) is untested. Not
+  supported: workers and signals over `f32`/`f64` (the self-hosted compiler has
+  no floats yet), async functions used as values, async methods, and a `spawn`
+  handle used inside a closure (trainc accepts it; the self-hosted handle
+  analysis reports T0099). Concurrent `say` calls may interleave their output
+  characters. A task's runtime tables are per thread and freed when it ends,
+  which is correct because only scalars cross between tasks.
 - The self-hosted LLVM backend (`selfhost/src/llvm.carriage`, D-065) needs
   LLVM (clang) to turn IR into an executable. Its runtime is no longer C
   (D-067): strings, vectors and boxes are Train (`selfhost/rt/rt.carriage`),
@@ -15,6 +24,7 @@
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports and rejects the same ones with
   T0099 (no tasks, generic methods, closures in collections or
+  T0099 (no `f32`/`f64`, generic methods, closures in collections or
   struct fields). Checked arithmetic is a call into `arith.ll` per operation,
   not inline IR. Cast and negation panics read as in `trainc` (D-068); slice
   bound panics are still worded differently. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
@@ -291,6 +301,15 @@
   E.A(nan)` is true, `0.0 != -0.0` there).
 - Self-hosted multi-carriage limits: `railway.math` (`f64`, D-068) and `railway.vec`
   (`Option<u64>` results) now compile through the LLVM path, and `railway.text` is untested
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 124
+  MATCH, 3 MISMATCH, 36 UNSUPPORTED of 163 cases, after tasks, async and
+  signals (D-071); `run-pass/tasks` and `tasks_wide` stay UNSUPPORTED because they use
+  floats): `run-fail/cast_overflow` and
+  `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
+  integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
+  not checked for exhaustiveness; T0060 missing).
+- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
+  (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
   against the backend, Freight package modules are rejected, private field
   access is checked on field reads and `local.field = ..` writes only,
   `compile-fail/private_field` is UNSUPPORTED (T0099 on `str` fields), a local variable named like a

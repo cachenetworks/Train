@@ -1,0 +1,4 @@
+// error: T0025
+signal a: i64;
+signal a: i64;
+depart {}

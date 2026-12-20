@@ -116,3 +116,65 @@ test:
 no:
   ret i32 0
 }
+
+; Threads, one global lock and one condition variable for the task runtime
+; (D-071), over Win32: _beginthreadex, SRW lock, condition variable.
+declare i64 @_beginthreadex(ptr, i32, ptr, ptr, i32, ptr)
+declare i32 @WaitForSingleObject(ptr, i32)
+declare i32 @CloseHandle(ptr)
+declare void @AcquireSRWLockExclusive(ptr)
+declare void @ReleaseSRWLockExclusive(ptr)
+declare void @WakeAllConditionVariable(ptr)
+declare i32 @SleepConditionVariableSRW(ptr, ptr, i32, i32)
+
+; SRWLOCK_INIT and CONDITION_VARIABLE_INIT are a zero pointer.
+@tr_srw = internal global ptr null, align 8
+@tr_cond = internal global ptr null, align 8
+
+; Nothing to set up on Windows.
+define void @tr_sync_init() {
+  ret void
+}
+
+; Start a thread running `entry(arg)` (an address of `i64 (ptr)`); the thread
+; handle, or 0 when it could not be created.
+define i64 @tr_thread_start(i64 %entry, i64 %arg) {
+  %e = inttoptr i64 %entry to ptr
+  %a = inttoptr i64 %arg to ptr
+  %h = call i64 @_beginthreadex(ptr null, i32 0, ptr %e, ptr %a, i32 0, ptr null)
+  ret i64 %h
+}
+
+; Wait for the thread to end and release its handle: 1 on success.
+define i64 @tr_thread_join(i64 %handle) {
+  %p = inttoptr i64 %handle to ptr
+  %w = call i32 @WaitForSingleObject(ptr %p, i32 -1)
+  %ok = icmp eq i32 %w, 0
+  %c = call i32 @CloseHandle(ptr %p)
+  %r = zext i1 %ok to i64
+  ret i64 %r
+}
+
+define void @tr_lock() {
+  call void @AcquireSRWLockExclusive(ptr @tr_srw)
+  ret void
+}
+
+define void @tr_unlock() {
+  call void @ReleaseSRWLockExclusive(ptr @tr_srw)
+  ret void
+}
+
+; Wake every thread waiting in tr_wait.
+define void @tr_wake() {
+  call void @WakeAllConditionVariable(ptr @tr_cond)
+  ret void
+}
+
+; Release the lock, sleep until tr_wake, take the lock again: 1 on success.
+define i64 @tr_wait() {
+  %r = call i32 @SleepConditionVariableSRW(ptr @tr_cond, ptr @tr_srw, i32 -1, i32 0)
+  %ok = icmp ne i32 %r, 0
+  %w = zext i1 %ok to i64
+  ret i64 %w
+}

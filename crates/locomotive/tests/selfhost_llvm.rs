@@ -466,9 +466,42 @@ depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.na
     include_str!("../../../tests/run-pass/trait_defaults.train"),
 ];
 
+// Tasks, async functions, futures and signals (D-071): OS threads with a
+// per-thread runtime state. `llvm_tasks_stress_runs` repeats the stress programs
+// to shake out races.
+const TASK_PROGRAMS: &[&str] = &[
+    "async fn sq(n: i64) -> i64 { n * n } depart { say(await sq(7)); }",
+    "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); say(await h); }",
+    "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); cancel h; say(\"cancelled\"); }",
+    "async fn add(a: u8, b: u8) -> u8 { a + b } depart { track { let x = add(1, 2); let y = add(250, 5); } say(x); say(y); }",
+    "async fn flip(b: bool) -> bool { !b } async fn up(c: char) -> char { if c == 'a' { 'A' } else { c } } depart { say(await flip(true)); say(await up('a')); say(await up('b')); }",
+    "signal s: i64; depart { emit s(1); emit s(2); say(listen s()); say(listen s()); }",
+    "signal s: bool; signal t: u32; depart { emit t(4294967295); emit s(true); say(listen s()); say(listen t()); }",
+    "signal s: i32; depart { emit s(-7); say(listen s()); }",
+    "signal a: i64; signal b: i64; async fn p() -> i64 { emit a(1); emit b(2); 0 } async fn q() -> i64 { let y = listen b(); let x = listen a(); x * 10 + y } depart { track { let u = q(); let v = p(); } say(u); say(v); }",
+    "async fn worker(n: i64) -> i64 { let mut s = String.new(); for _ in 0..n { s.push('a'); } let v = Vec.from([String.from(\"x\"), s]); v[1].len() as i64 } depart { let h = spawn worker(5); say(await h); say(await worker(2)); }",
+    "async fn loopy(n: i64) -> i64 { let mut c = 0; while !cancelled() && c < n { c += 1; } c } depart { let h = spawn loopy(100); say(await h); say(await loopy(0)); }",
+    "async fn spin() -> i64 { while !cancelled() { } 0 } depart { let h = spawn spin(); let g = spawn spin(); cancel h; cancel g; say(\"done\"); }",
+    include_str!("../../../tests/run-pass/tasks_scalars.train"),
+    include_str!("../../../tests/run-pass/tasks_spawn.train"),
+    include_str!("../../../tests/run-pass/tasks_handles.train"),
+    include_str!("../../../tests/run-pass/signals_fifo.train"),
+    include_str!("../../../tests/run-pass/tasks_stress.train"),
+];
+
+// A task that panics ends the process with status 101 and one whole message.
+const TASK_PANIC_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-fail/tasks_panic_overflow.train"),
+    include_str!("../../../tests/run-fail/tasks_panic_index.train"),
+    include_str!("../../../tests/run-fail/concurrent_panic.train"),
+    "async fn add(a: u8, b: u8) -> u8 { a + b } depart { say(await add(250, 6)); }",
+    "async fn bad(d: i64) -> i64 { 10 / d } depart { track { let a = bad(1); let b = bad(0); } say(a + b); }",
+    "signal s: i64; async fn waits() -> i64 { listen s() } async fn dies() -> i64 { assert(false); 0 } depart { track { let a = waits(); let b = dies(); } say(a); }",
+];
+
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 397;
+const MIN_PASSING_PROGRAMS: usize = 397 + 23;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
@@ -502,7 +535,10 @@ struct Tools {
 
 fn build_tools(clang: PathBuf) -> Tools {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
-    let dir = std::env::temp_dir().join(format!("train-llvm-{}", std::process::id()));
+    // Two tests in this file build tools at the same time.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("train-llvm-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // The drivers' input shims are LLVM IR too (`io.ll` and the platform file).
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
@@ -673,7 +709,7 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
     if expected.status.code() == Some(101) && comparable && want_line != panic_line(&got_err) {
         return Outcome::Failed(format!("panic message differs: {want_err} / {got_err}"));
     }
-    if leak_check && !got_err.contains("live strings=0 vecs=0 boxes=0") {
+    if leak_check && (!got_err.contains("live strings=0 vecs=0 boxes=0") || got_err.contains("task leak")) {
         return Outcome::Failed(format!("leak: {got_err}"));
     }
     Outcome::Passed
@@ -739,6 +775,8 @@ fn llvm_backend_matches_trainc() {
     let tools = build_tools(clang);
     let mut tally = Tally::default();
     let groups: [(&str, &[&str], bool); 8] = [
+        ("tasks", TASK_PROGRAMS, true),
+        ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
         ("panic", PANIC_PROGRAMS, false),
         ("ownership", OWNERSHIP_PROGRAMS, true),
@@ -778,4 +816,39 @@ fn llvm_backend_matches_trainc() {
     let _ = std::fs::remove_dir_all(&tools.dir);
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n---\n"));
     assert!(passed >= MIN_PASSING_PROGRAMS, "only {passed} programs passed through LLVM");
+}
+
+/// Race hunt (D-071): the task programs are built once through LLVM and run
+/// many times; every run must print exactly what `trainc` printed (the
+/// checked-in `.out`) and exit 0, with no leaked strings, vecs or boxes in the
+/// main thread.
+#[test]
+fn llvm_tasks_stress_runs() {
+    let Some(clang) = find_clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG or install LLVM)");
+        return;
+    };
+    let tools = build_tools(clang);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let runs = 25;
+    for name in ["tasks_scalars", "tasks_spawn", "tasks_handles", "signals_fifo", "tasks_stress"] {
+        let file = repo.join("tests/run-pass").join(format!("{name}.train"));
+        let source = std::fs::read(&file).unwrap();
+        let (status, ir) = run_driver(&tools.compile, &source, &tools.root);
+        assert_eq!(status, Some(0), "{name}: the driver rejects the program: {ir}");
+        let exe = build_ir(&tools, &ir, &format!("stress_{name}")).unwrap();
+        let want = std::fs::read_to_string(file.with_extension("out")).unwrap().replace("\r\n", "\n");
+        for run in 0..runs {
+            let out = Command::new(&exe).env("TRAIN_STATS", "1").output().unwrap();
+            let got = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{name} run {run}: {err}");
+            assert_eq!(got, want, "{name} run {run}");
+            assert!(
+                err.contains("live strings=0 vecs=0 boxes=0") && !err.contains("task leak"),
+                "{name} run {run} leaked: {err}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tools.dir);
 }

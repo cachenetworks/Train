@@ -1,0 +1,9 @@
+// Workers and signals declared in another carriage: names are mangled with the carriage's.
+board yard;
+signal tick: i64;
+async fn local(n: i64) -> i64 { emit tick(n); n + 1 }
+depart {
+    say(yard.run(5));
+    say(await local(1));
+    say(listen tick());
+}

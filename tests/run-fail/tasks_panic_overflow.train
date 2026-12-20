@@ -1,0 +1,6 @@
+// panic: attempt to add with overflow
+async fn boom(n: u8) -> u8 { n + 200 }
+depart {
+    say("before");
+    say(await boom(100));
+}

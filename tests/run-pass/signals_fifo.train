@@ -1,0 +1,62 @@
+// Signals: a FIFO queue per channel, payload types, producers and consumers on different threads.
+signal a: i64;
+signal b: i64;
+signal flag: bool;
+signal small: i32;
+signal big: u64;
+signal tiny: u32;
+async fn produce(n: i64) -> i64 {
+    for i in 0..n {
+        emit a(i);
+        emit b(i * 100);
+    }
+    emit flag(true);
+    n
+}
+async fn consume_a(n: i64) -> i64 {
+    let mut t = 0;
+    for i in 0..n {
+        let x = listen a();
+        assert(x == i);
+        t += x;
+    }
+    t
+}
+async fn consume_b(n: i64) -> i64 {
+    let mut t = 0;
+    for i in 0..n {
+        let x = listen b();
+        assert(x == i * 100);
+        t += x;
+    }
+    t
+}
+async fn wait_flag() -> bool { listen flag() }
+depart {
+    track {
+        let p = produce(200);
+        let c = consume_a(200);
+        let d = consume_b(200);
+        let f = wait_flag();
+    }
+    say(p);
+    say(c);
+    say(d);
+    assert(f);
+    emit small(-5);
+    emit big(18446744073709551615);
+    emit tiny(4294967295);
+    say(listen small());
+    say(listen big());
+    say(listen tiny());
+    emit a(1);
+    emit a(2);
+    emit b(3);
+    emit a(4);
+    say(listen b());
+    say(listen a());
+    say(listen a());
+    say(listen a());
+    emit flag(false);
+    say(listen flag());
+}

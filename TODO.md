@@ -203,6 +203,8 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux
   - [x] `f32`/`f64` (D-068)
   - [ ] Tasks and the other constructs the C backend rejects
+  - [x] `track`, `spawn`/`await`/`cancel`, async functions, futures (T0084-T0087) and signals in the self-hosted compiler, on OS threads with a task runtime written in Train and LLVM IR, no C (D-071; LLVM backend only, pthreads untested)
+  - [ ] `f32`/`f64` (so workers and signals over floats) and the other constructs the C backend rejects
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [ ] Linter and language server in Train

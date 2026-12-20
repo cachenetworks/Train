@@ -111,3 +111,72 @@ yes:
 no:
   ret i32 0
 }
+
+; Threads, one global lock and one condition variable for the task runtime
+; (D-071), over POSIX threads. UNTESTED: this machine has no Unix to run it on.
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(i64, ptr)
+declare i32 @pthread_mutex_init(ptr, ptr)
+declare i32 @pthread_mutex_lock(ptr)
+declare i32 @pthread_mutex_unlock(ptr)
+declare i32 @pthread_cond_init(ptr, ptr)
+declare i32 @pthread_cond_wait(ptr, ptr)
+declare i32 @pthread_cond_broadcast(ptr)
+
+; Room for any pthread_mutex_t and pthread_cond_t (at most 64 bytes).
+@tr_mutex = internal global [16 x i64] zeroinitializer, align 16
+@tr_cond = internal global [16 x i64] zeroinitializer, align 16
+
+; Called once, before any other thread exists.
+define void @tr_sync_init() {
+  %m = call i32 @pthread_mutex_init(ptr @tr_mutex, ptr null)
+  %c = call i32 @pthread_cond_init(ptr @tr_cond, ptr null)
+  ret void
+}
+
+; Start a thread running `entry(arg)` (an address of `i64 (ptr)`; the result is
+; returned in the register a `void *` start routine returns in); the thread id,
+; or 0 when it could not be created.
+define i64 @tr_thread_start(i64 %entry, i64 %arg) {
+  %slot = alloca i64, align 8
+  store i64 0, ptr %slot, align 8
+  %e = inttoptr i64 %entry to ptr
+  %a = inttoptr i64 %arg to ptr
+  %r = call i32 @pthread_create(ptr %slot, ptr null, ptr %e, ptr %a)
+  %ok = icmp eq i32 %r, 0
+  %t = load i64, ptr %slot, align 8
+  %h = select i1 %ok, i64 %t, i64 0
+  ret i64 %h
+}
+
+; Wait for the thread to end: 1 on success.
+define i64 @tr_thread_join(i64 %thread) {
+  %r = call i32 @pthread_join(i64 %thread, ptr null)
+  %ok = icmp eq i32 %r, 0
+  %w = zext i1 %ok to i64
+  ret i64 %w
+}
+
+define void @tr_lock() {
+  %r = call i32 @pthread_mutex_lock(ptr @tr_mutex)
+  ret void
+}
+
+define void @tr_unlock() {
+  %r = call i32 @pthread_mutex_unlock(ptr @tr_mutex)
+  ret void
+}
+
+; Wake every thread waiting in tr_wait.
+define void @tr_wake() {
+  %r = call i32 @pthread_cond_broadcast(ptr @tr_cond)
+  ret void
+}
+
+; Release the lock, sleep until tr_wake, take the lock again: 1 on success.
+define i64 @tr_wait() {
+  %r = call i32 @pthread_cond_wait(ptr @tr_cond, ptr @tr_mutex)
+  %ok = icmp eq i32 %r, 0
+  %w = zext i1 %ok to i64
+  ret i64 %w
+}

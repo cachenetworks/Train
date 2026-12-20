@@ -37,6 +37,21 @@ through `loader.load_with`), hover, definition, outline and Rail formatting.
 compares its replies with Signal's on scripted sessions; the differences it
 allows are listed in D-077. Installed by `scripts/trainself_bootstrap.py
 --install DIR`.
+## Tasks, async and signals in the self-hosted compiler (D-071)
+
+`track`, `spawn`/`await`/`cancel`, `async fn`, `cancelled()` and signals
+(`emit`/`listen`) compile through `trainself` (LLVM backend). The parser lowers
+them to `@start_w`/`@join_w`/`@cancel_w`/`@emit_s`/`@listen_s`/`@cancelled`
+calls as `trainc` does; the checker types them and runs trainc's handle
+analysis (T0087) on the syntax tree. Workers run on OS threads: the task
+runtime is Train (`task_*` in `selfhost/rt/rt.carriage`) over Win32 thread,
+SRW lock and condition-variable primitives in `platform_windows.ll` (pthreads in
+`platform_unix.ll`, untested), with a thread-local runtime state block so every
+task owns its string, vector and box tables. No C is involved. Not supported:
+workers and signals over `f32`/`f64` (the self-hosted compiler has no floats
+yet), async functions as values and async methods. Tests: `selfhost_llvm`
+(task, task-panic groups and `llvm_tasks_stress_runs`, 25 runs of each stress
+program), `selfhost_rt` (signal queue), and the parity scoreboard.
 
 ## LLVM backend (D-065)
 

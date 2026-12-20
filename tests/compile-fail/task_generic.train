@@ -1,0 +1,3 @@
+// error: T0085
+async fn f<T>(x: i64) -> i64 { x }
+depart {}
