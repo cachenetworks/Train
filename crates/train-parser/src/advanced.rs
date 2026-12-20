@@ -207,14 +207,20 @@ impl Parser<'_> {
             && matches!(self.peek_at(2), T::LParen)
     }
     /// `let handle = spawn worker(args);` starts a worker and keeps its handle.
-    pub(super) fn spawn(&mut self, handle: String, start: Span) -> PResult<StmtOrTail> {
+    pub(super) fn spawn(&mut self, handle: String, handle_span: Span, start: Span) -> PResult<StmtOrTail> {
         self.bump();
         let (worker, args) = self.job()?;
         self.expect(&T::Semi, "after `spawn`")?;
         let span = start.to(self.prev_span());
         let launch = self.internal_call(format!("@start_{worker}"), args, span);
         self.tasks.push((handle.clone(), worker));
-        Ok(StmtOrTail::Stmt(binding(handle, None, launch, false, span)))
+        // The handle keeps its own span, so a lint on it (L0001) points at
+        // the name and its fix renames only the name.
+        let mut stmt = binding(handle, None, launch, false, span);
+        if let Stmt::Let { name_span, .. } = &mut stmt {
+            *name_span = handle_span;
+        }
+        Ok(StmtOrTail::Stmt(stmt))
     }
     fn task_of(&mut self, handle: &str, at: Span) -> PResult<String> {
         match self.tasks.iter().rev().find(|(h, _)| h == handle) {

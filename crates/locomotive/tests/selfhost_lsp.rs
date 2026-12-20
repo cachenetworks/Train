@@ -89,6 +89,7 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
         .arg(&server)
         .env_remove("TRAIN_RAILWAY")
         .env_remove("TRAIN_RT")
+        .env("TRAIN_CORE", root.join("core"))
         .current_dir(home)
         .output()
         .unwrap();

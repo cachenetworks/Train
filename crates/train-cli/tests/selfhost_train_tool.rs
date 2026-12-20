@@ -95,6 +95,7 @@ fn build_tool() -> Option<Tool> {
         .arg(&train)
         .env_remove("TRAIN_RAILWAY")
         .env_remove("TRAIN_RT")
+        .env("TRAIN_CORE", root.join("core"))
         .env("TRAIN_CLANG", &clang);
     for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
         compile.arg("--link").arg(home.join("rt").join(name));
