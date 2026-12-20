@@ -155,9 +155,15 @@ carriages) ports the Rust `train` tool's manifest reader, Freight resolution,
 same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (8 tests:
 lockfile bytes, every resolution and manifest error, Depot flow, scaffolding,
 exit codes, tickets with timeouts, native inputs; they pass on Windows and,
-since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`). Not ported: `fmt`, `lint`,
-`repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry
-client, JSON messages (see KNOWN_ISSUES).
+since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`).
+
+Since D-078 the tool also formats, lints and repairs: `train fmt`, `train
+lint` and `train repair` run Rail and the Inspector in process and match the
+Rust tool's messages, exit codes and resulting files on the differential tests
+(13 tests in all, run on Linux x86-64). It writes JSON diagnostics and reads
+the core library and Railway from disk with the same discovery and version
+checks as `trainself`. Left in Rust: `repl`, `doc`, `speedtest`, `debug`,
+`login` and the registry client (see KNOWN_ISSUES).
 
 ### Bootstrap subset (`bootstrap/self`)
 

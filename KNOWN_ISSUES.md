@@ -316,17 +316,27 @@
   `let f = |x| ...;` closure statements are reported `unsupported` (trainc lowers those before linting; the
   Train parser does not), as is a comparison with a boolean literal inside a string interpolation. It prints a
   line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).
-- **The Train-written `train` tool is partial** (D-072). Not ported: `fmt`,
-  `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP
-  registry client (a Depot dependency with no matching local copy fails with
-  "is not in the Depot at ..." and a note), `--message-format json` and
-  `--no-railway`. Compiler diagnostics print in `trainself`'s one-line form,
-  with no source snippets and no warnings. Names and paths in messages show
-  non-ASCII bytes as `?`. A ticket is compiled from a temporary
+- **The Train-written `train` tool is partial** (D-072, D-078). Not ported:
+  `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry client (a
+  Depot dependency with no matching local copy fails with "is not in the Depot
+  at ..." and a note). Human compiler diagnostics print in a one-line form with
+  no source snippets and no warnings (lints are drawn in full, like the Rust
+  tool). With `--message-format json` the objects have the Rust tool's shape,
+  but `label` is always empty, `notes` is always `[]`, some spans end a few
+  bytes later than trainc's, and code-generator diagnostics have an empty
+  `file`. `lint` exits with status 2 after reporting, and `repair` refuses to
+  change anything, when a project file uses a construct the Train-written
+  linter does not model as trainc does (D-074: a closure bound with `let`,
+  `track`, tasks, signals). `repair` lists repaired files in path order (the
+  Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.
+  The tool needs a core library beside it (or `--core`/`TRAIN_CORE`); there is
+  no repository fallback. `--color auto` is `never`. The Windows paths of the
+  new commands are untested. Names and paths in messages show non-ASCII bytes
+  as `?`. A ticket is compiled from a temporary
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`
   `--timeout` kills the program through `CreateProcess` on Windows and
   `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths have been run
-  on Linux x86-64 only (`selfhost_train_tool`, 8 tests, 2026-12-20).
+  on Linux x86-64 only (`selfhost_train_tool`, 13 tests, 2026-12-20).
   The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
   unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
   linker search path (`LIB` on Windows) when clang links.
