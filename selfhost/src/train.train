@@ -16,6 +16,7 @@ board driver;
 board fmt;
 board lint;
 board render;
+board manual;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -24,12 +25,12 @@ board render;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, clean, publish --local, version, help. Sources are
+// fmt, lint, repair, doc, clean, publish --local, version, help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
-// are the Inspector (lint.carriage). The core library and Railway are found
+// are the Inspector (lint.carriage); `doc` is Manual (manual.carriage). The core library and Railway are found
 // and checked as `trainself` finds them (libs.carriage).
-// Left to the Rust tool: repl, doc, speedtest, debug and the network registry
+// Left to the Rust tool: repl, speedtest, debug and the network registry
 // (publish, login, fetching into the Depot). See DECISIONS.md D-072.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
@@ -1524,6 +1525,58 @@ fn cmd_publish(o: Opts) {
     tool_error(String.from("train publish: publishing to the network registry is not part of the Train-written tool yet; use --local or the Rust `train`"));
 }
 
+// ---- doc (Manual) ----
+
+// The Unix wording for a path that could not be created or written (on
+// Windows, the wording for a missing path).
+fn write_error(path: Vec<i64>) -> String {
+    if windows() { return sys.open_error(path); }
+    if sys.is_dir(path) { return String.from("Is a directory (os error 21)"); }
+    let mut up = parent_dir(path);
+    while up.ok {
+        let k = sys.kind(up.dir);
+        if k == 2 { break; }
+        if k != 0 { return String.from("Not a directory (os error 20)"); }
+        up = parent_dir(up.dir);
+    }
+    String.from("Permission denied (os error 13)")
+}
+
+fn cmd_doc(o: Opts) {
+    let p = project(o);
+    let mut quiet = o;
+    quiet.quiet = true;
+    let built = check_entry(quiet, p, src_entry(p), false);
+    let mods = project_modules(p, built);
+    let mut pages: Vec<manual.Page> = Vec.new();
+    let mut k: u64 = 0;
+    while k < mods.len() {
+        let page = manual.page(built.srcs.get(mods[k]), mods[k] == 0);
+        k += 1;
+        // Sorted by module name, stably (insertion).
+        pages.push(page);
+        let mut j = pages.len() - 1;
+        while j > 0 && sys.less(pages[j].module, pages[j - 1].module) {
+            let hold = pages[j - 1];
+            pages[j - 1] = pages[j];
+            pages[j] = hold;
+            j -= 1;
+        }
+    }
+    let out = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), sys.b(String.from("doc")));
+    let failed = manual.write(p.m.name, pages, out);
+    if failed.len() > 0 {
+        let shown = sys.t(out);
+        let why = write_error(failed);
+        tool_error("cannot write `{shown}`: {why}");
+    }
+    if !o.quiet {
+        let n = pages.len();
+        let shown = sys.t(sys.join_native(out, sys.b(String.from("index.html"))));
+        sys.err("Documented {n} module(s) in {shown}");
+    }
+}
+
 fn help() {
     say("train - the Train project tool, written in Train");
     say("");
@@ -1541,6 +1594,7 @@ fn help() {
     say("    lint                 Run the Inspector linter over the project");
     say("    repair               Apply the linter's safe fixes (--dry-run to preview)");
     say("    publish --local      Publish this package into the local Depot ($TRAIN_DEPOT)");
+    say("    doc                  Manual: write HTML documentation to build/doc/");
     say("    clean                Remove build output");
     say("    version              Print version information");
     say("    help                 Print this message");
@@ -1563,7 +1617,7 @@ fn help() {
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
     say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT)");
     say("");
-    say("Not available in this tool (use the Rust `train`): repl, doc, speedtest, debug,");
+    say("Not available in this tool (use the Rust `train`): repl, speedtest, debug,");
     say("login, publishing to the network registry.");
 }
 
@@ -1591,6 +1645,7 @@ depart {
     else if is(cmd, String.from("repair")) { cmd_repair(o); }
     else if is(cmd, String.from("clean")) { cmd_clean(o); }
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
+    else if is(cmd, String.from("doc")) { cmd_doc(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {
         say("train {version()}");
         say("Locomotive compiler {version()}");

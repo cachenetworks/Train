@@ -1330,3 +1330,95 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Every file under `dir/build/<sub>`, as `tree` lists them.
+fn built_tree(dir: &Path, sub: &str) -> String {
+    tree(&dir.join("build").join(sub))
+}
+
+/// A project with doc comments in every position Manual reads them.
+fn documented(dir: &Path) {
+    write(&dir.join("manifest.freight"), "freight { name: \"depot-docs\", version: \"0.1.0\" }");
+    write(
+        &dir.join("src/main.train"),
+        "board shapes;\nboard deep.inner;\nboard z.one;\n\n/// Entry helper.\n///no space\nfn helper() {}\n\n   ///   indented doc\nstruct Pt {\n    x: i64, // comment\n    // only comment\n\n    y: i64,\n}\n\nenum Color { Red, Green(i64) }\n\n/// A trait.\ntrait Show {\n    fn show(&self) -> String;\n    fn twice(&self) -> String { self.show() }\n}\n\nimpl Show for Pt { fn show(&self) -> String { String.from(\"p\") } }\n\nfn generic<T>(x: T,\n     y: i64)\n   -> T { x }\n\n/// not attached\nunsafe extern \"C\" fn abs(x: i32) -> i32;\nasync fn later() -> i64 { 2 }\nunsafe fn raw() -> i64 { 3 }\n/// Doc then blank\n\nfn after_blank() {}\ntrait Bare {}\n\ndepart { helper(); say(shapes.area(2)); say(inner.one()); }\n",
+    );
+    write(
+        &dir.join("src/shapes.carriage"),
+        "//! Geometry for <squares>.\n//! Second \"line\"\ncarriage shapes;\n\n/// Area of a square\n/// with side `s`.\npub fn area(s: i64) -> i64 {\n    s * s\n}\n\nfn secret() {}\n\npub struct Square {\n    side: i64, // in metres\n}\npub enum E<T> { A(T), B }\npub trait Empty {}\n/// caf\u{e9} \u{2713} & more\npub trait Tr { fn a(&self) -> i64; }\npub unsafe fn danger() -> i64 { 1 }\npub trait Tr2 {\n    fn u(&self);\n    fn d(&self) -> i64 { 1 }\n}\n",
+    );
+    write(
+        &dir.join("src/deep/inner.carriage"),
+        "carriage deep.inner;\r\n/// crlf doc\r\npub fn one() -> i64 { 1 }\r\n",
+    );
+    write(&dir.join("src/z/one.carriage"), "carriage z.one;\npub fn f() {}\n");
+    // Not boarded: not documented.
+    write(&dir.join("src/stray.carriage"), "carriage stray;\npub fn g() {}\n");
+}
+
+#[test]
+fn doc_writes_the_same_pages_as_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    for args in [&["doc"][..], &["doc", "-q"]] {
+        let base = scratch("doc");
+        let (a, b) = (base.join("rust"), base.join("train"));
+        documented(&a);
+        documented(&b);
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(norm(&ra.err, &[&a]), norm(&rb.err, &[&b]), "{args:?}: messages differ");
+        assert_eq!(ra.out, rb.out);
+        let pages = built_tree(&a, "doc");
+        assert!(pages.contains("deep-inner.html") && pages.contains("z-one.html"), "{pages}");
+        assert!(!pages.contains("stray"), "{pages}");
+        assert_eq!(pages, built_tree(&b, "doc"), "{args:?}: pages differ");
+        assert_eq!(tree(&a), tree(&b));
+        let _ = std::fs::remove_dir_all(base);
+    }
+    let runs = same_steps(tool, "doc-steps", &documented, &[&["doc"], &["doc"]]);
+    assert!(
+        runs[0].err.starts_with("Documented 4 module(s) in ") && runs[0].err.contains("index.html"),
+        "{}",
+        runs[0].err
+    );
+
+    // Errors: the output directory blocked by a file, a page blocked by a
+    // directory, no project, a program that does not check.
+    let blocked = |dir: &Path| {
+        documented(dir);
+        write(&dir.join("build"), "");
+    };
+    let runs = same_steps(tool, "doc-blocked", &blocked, &[&["doc"]]);
+    assert_eq!(runs[0].code, 2);
+    if cfg!(unix) {
+        assert!(runs[0].err.contains("/build/doc`: Not a directory"), "{}", runs[0].err);
+    }
+    let page_dir = |dir: &Path| {
+        documented(dir);
+        std::fs::create_dir_all(dir.join("build/doc/main.html")).unwrap();
+    };
+    let base = scratch("doc-page-dir");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    page_dir(&a);
+    page_dir(&b);
+    let (ra, rb) = (run_in(Which::Rust, tool, &a, None, &["doc"]), run_in(Which::Train, tool, &b, None, &["doc"]));
+    assert_same_failure("doc into a directory", &ra, &rb, &a, &b);
+    let _ = std::fs::remove_dir_all(base);
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let runs = same_steps(tool, "doc-none", &nothing, &[&["doc"]]);
+    assert_eq!(runs[0].code, 2);
+    let broken = |dir: &Path| {
+        documented(dir);
+        write(&dir.join("src/main.train"), "depart { let x: i64 = \"s\"; }\n");
+    };
+    let base = scratch("doc-broken");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    broken(&a);
+    broken(&b);
+    let (ra, rb) = (run_in(Which::Rust, tool, &a, None, &["doc"]), run_in(Which::Train, tool, &b, None, &["doc"]));
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert!(ra.err.contains("T0021") && rb.err.contains("T0021"), "{}\n{}", ra.err, rb.err);
+    assert!(!b.join("build/doc").exists());
+    let _ = std::fs::remove_dir_all(base);
+}
