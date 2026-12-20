@@ -957,8 +957,8 @@ impl Emitter {
     fn method_finish(&mut self, mi: u32, first: String, margs: Vec<u32>, span: token.Span, rsh: Value, cid: u32) -> Value {
         let m = self.emeths[mi as u64];
         let f = self.tree.fns[m.node as u64];
-        if m.gnames.len() > 0 { return self.reject(span); }
         let mut list = first;
+        let mut vals: Vec<Value> = Vec.new();
         let mut i: u64 = 0;
         while i < margs.len() {
             if i < f.params.len() {
@@ -967,17 +967,51 @@ impl Emitter {
             }
             let ov = self.expr(margs[i]);
             let v = self.own(ov);
-            let ta = self.targ(v);
             if list.len() > 0 { list.push(','); }
+            let ta = self.targ(v);
             list.push_str(ta);
+            vals.push(v);
             i += 1;
         }
-        let cname: String = "mt_{m.key}_{m.name}";
+        let mut cname: String = "mt_{m.key}_{m.name}";
         let mut kind: i64 = 0;
         let mut rs = ast.none_id();
         let mut re = ast.none_id();
         let mut rec = ast.none_id();
-        if f.has_ret {
+        if m.gnames.len() > 0 {
+            // A method of a generic impl: the receiver's instance fixes the
+            // type arguments; an associated function infers them from its
+            // arguments.
+            let mut shapes: Vec<Value> = Vec.new();
+            if rsh.sidx != ast.none_id() && self.estructs[rsh.sidx as u64].tmpl != ast.none_id() { shapes = self.estructs[rsh.sidx as u64].targs; }
+            else if rsh.eidx != ast.none_id() && self.eenums[rsh.eidx as u64].tmpl != ast.none_id() { shapes = self.eenums[rsh.eidx as u64].targs; }
+            else {
+                self.begin_infer(m.gnames);
+                let mut j: u64 = 0;
+                while j < vals.len() && j < f.params.len() {
+                    self.unify_type(self.tree.params[f.params[j] as u64].ty, vals[j]);
+                    j += 1;
+                }
+                // The expected result type fixes what no argument does.
+                let h = self.find_hint(cid);
+                if h.kind >= 0 && f.has_ret {
+                    if self.tree.types[f.ret as u64].name == String.from("Self") { self.unify_type(m.ity, h); } else { self.unify_type(f.ret, h); }
+                }
+                j = 0;
+                while j < self.ubound.len() {
+                    if !self.ubound[j] { return self.reject(span); }
+                    j += 1;
+                }
+                shapes = self.umap;
+            }
+            let at = self.meth_instance(mi, shapes);
+            let g = self.minst[at];
+            cname = g.cname;
+            kind = g.ret.kind;
+            rs = g.ret.sidx;
+            re = g.ret.eidx;
+            rec = g.ret.ecode;
+        } else if f.has_ret {
             let saved = self.cur_self;
             let saved_v = self.cur_selfv;
             let sv = self.self_shape(m.key);
@@ -1003,12 +1037,71 @@ impl Emitter {
     // type argument shapes and emit its prototype. The body is emitted later by
     // `meth_body`, from the top level, so instances do not nest on the stack.
     fn meth_instance(&mut self, mi: u32, shapes: Vec<Value>) -> u64 {
-        self.reject(token.Span { start: 0, end: 0 });
-        0
+        let mut i: u64 = 0;
+        while i < self.minst.len() {
+            if self.minst[i].mi == mi && self.same_shapes(self.minst[i].args, shapes) { return i; }
+            i += 1;
+        }
+        let m = self.emeths[mi as u64];
+        let f = self.tree.fns[m.node as u64];
+        let at = self.minst.len();
+        let cname: String = "mt_g{at}_{m.name}";
+        let mut selfv = Value { code: String.new(), kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() };
+        if m.key >= 2000 { selfv.eidx = self.inst_enum(m.key - 2000, shapes); } else { selfv.sidx = self.inst_struct(m.key - 1000, shapes); }
+        let saved_names = self.tnames;
+        let saved_vals = self.tvals;
+        let saved_locals = self.locals;
+        let saved_code = self.code;
+        let saved_self = self.cur_self;
+        let saved_selfv = self.cur_selfv;
+        let saved_ret = self.ret_hint;
+        let saved_has_ret = self.has_ret_hint;
+        self.tnames = m.gnames;
+        self.tvals = shapes;
+        self.cur_self = selfv.sidx;
+        self.cur_selfv = selfv;
+        let mut ret = zero();
+        if f.has_ret { ret = self.type_value(f.ret, true); }
+        self.minst.push(MInst { mi: mi, args: shapes, cname: cname, ret: shape(ret), selfv: selfv, done: false });
+        self.code = String.new();
+        self.function_c(f, cname, true, selfv);
+        let proto = self.code;
+        self.gprotos.push_str(proto);
+        self.tnames = saved_names;
+        self.tvals = saved_vals;
+        self.locals = saved_locals;
+        self.code = saved_code;
+        self.cur_self = saved_self;
+        self.cur_selfv = saved_selfv;
+        self.ret_hint = saved_ret;
+        self.has_ret_hint = saved_has_ret;
+        at
     }
 
     // Emit the bodies of the registered method instances not yet emitted.
     fn meth_bodies(&mut self) {
+        let mut at: u64 = 0;
+        while at < self.minst.len() {
+            if !self.minst[at].done {
+                let g = self.minst[at];
+                self.minst[at].done = true;
+                let m = self.emeths[g.mi as u64];
+                let f = self.tree.fns[m.node as u64];
+                self.tnames = m.gnames;
+                self.tvals = g.args;
+                self.locals = Vec.new();
+                self.hint_ids = Vec.new();
+                self.hint_vals = Vec.new();
+                self.pending = Vec.new();
+                self.loop_lbase = Vec.new();
+                self.loop_pmark = Vec.new();
+                self.code = String.new();
+                self.function_c(f, g.cname, false, g.selfv);
+                let body = self.code;
+                self.gdefs.push_str(body);
+            }
+            at += 1;
+        }
     }
 
     fn type_eidx(&mut self, id: u32) -> u32 {
@@ -1057,25 +1150,61 @@ impl Emitter {
     // The C type a native import is declared with. These are the types the C
     // library itself uses (`int abs(int)`, `long long llabs(long long)`), so
     // a prototype for a libc function agrees with the system headers.
+    // The LLVM type of a foreign parameter or result, with the attribute C's
+    // ABI gives it (`signext`/`zeroext` keep a narrow integer's upper bits).
     fn native_ctype(&mut self, id: u32) -> String {
         let n = self.tree.types[id as u64].name;
-        if n == String.from("i8") { return String.from("signed char"); }
-        if n == String.from("u8") { return String.from("unsigned char"); }
-        if n == String.from("i16") { return String.from("short"); }
-        if n == String.from("u16") { return String.from("unsigned short"); }
-        if n == String.from("i32") { return String.from("int"); }
-        if n == String.from("u32") { return String.from("unsigned int"); }
-        if n == String.from("i64") { return String.from("long long"); }
-        if n == String.from("u64") { return String.from("unsigned long long"); }
-        if n == String.from("bool") { return String.from("_Bool"); }
+        if n == String.from("i8") { return String.from("i8 signext"); }
+        if n == String.from("u8") { return String.from("i8 zeroext"); }
+        if n == String.from("i16") { return String.from("i16 signext"); }
+        if n == String.from("u16") { return String.from("i16 zeroext"); }
+        if n == String.from("i32") { return String.from("i32"); }
+        if n == String.from("u32") { return String.from("i32"); }
+        if n == String.from("i64") { return String.from("i64"); }
+        if n == String.from("u64") { return String.from("i64"); }
+        if n == String.from("bool") { return String.from("i1 zeroext"); }
         self.reject(self.tree.types[id as u64].span);
-        String.from("I")
+        String.from("i64")
+    }
+
+    // The plain LLVM integer type of a foreign type (no attribute).
+    fn native_bare(&mut self, id: u32) -> String {
+        let n = self.tree.types[id as u64].name;
+        if n == String.from("i8") || n == String.from("u8") { return String.from("i8"); }
+        if n == String.from("i16") || n == String.from("u16") { return String.from("i16"); }
+        if n == String.from("i32") || n == String.from("u32") { return String.from("i32"); }
+        if n == String.from("bool") { return String.from("i1"); }
+        String.from("i64")
+    }
+
+    // `sext` for signed foreign types, `zext` for unsigned ones and `bool`.
+    fn native_widen(&self, id: u32) -> String {
+        let n = self.tree.types[id as u64].name;
+        if n == String.from("i8") || n == String.from("i16") || n == String.from("i32") { return String.from("sext"); }
+        String.from("zext")
     }
 
     // `unsafe extern "C" fn name(..) -> T;` becomes an `extern` prototype; the
     // checker has already enforced train-types' import rule (T0085).
     fn native_prototype(&mut self, f: ast.FnNode) {
-        self.reject(token.Span { start: 0, end: 0 });
+        let mut params = String.new();
+        for id in f.params.slice(0, f.params.len()) {
+            let p = self.tree.params[id as u64];
+            if params.len() > 0 { params.push_str(String.from(", ")); }
+            params.push_str(self.native_ctype(p.ty));
+        }
+        let mut ret = String.from("void");
+        if f.has_ret {
+            let rt = self.native_ctype(f.ret);
+            // The attribute precedes the type in a result position.
+            let bare = self.native_bare(f.ret);
+            ret = bare;
+            if rt.len() > bare.len() {
+                let attr = rt.slice(bare.len() + 1, rt.len());
+                ret = "{attr} {bare}";
+            }
+        }
+        self.line("declare {ret} @{f.name}({params})");
     }
 
     // The import node called `name`, or `none_id()` for an ordinary function.
@@ -2300,7 +2429,47 @@ impl Emitter {
             return self.temp(x, 0);
         }
         let native = self.native_node(name);
-        if native != ast.none_id() { return self.reject(self.tree.exprs[cid as u64].span); }
+        if native != ast.none_id() {
+            let f = self.tree.fns[native as u64];
+            let mut nlist = String.new();
+            let mut nj: u64 = 0;
+            while nj < vals.len() && nj < f.params.len() {
+                let pty = self.tree.params[f.params[nj] as u64].ty;
+                let full = self.native_ctype(pty);
+                let bare = self.native_bare(pty);
+                let x = self.ld(vals[nj]);
+                let mut cx = x;
+                if bare != String.from("i64") {
+                    self.serial += 1;
+                    cx = "%r{self.serial}";
+                    self.line("  {cx} = trunc i64 {x} to {bare}");
+                }
+                if nj > 0 { nlist.push_str(String.from(", ")); }
+                let part: String = "{full} {cx}";
+                nlist.push_str(part);
+                nj += 1;
+            }
+            if !f.has_ret {
+                self.line("  call void @{name}({nlist})");
+                return zero();
+            }
+            let nkind = self.type_value(f.ret, false).kind;
+            let rbare = self.native_bare(f.ret);
+            let rfull = self.native_ctype(f.ret);
+            let mut rtext = rbare;
+            if rfull.len() > rbare.len() { let attr = rfull.slice(rbare.len() + 1, rfull.len()); rtext = "{attr} {rbare}"; }
+            self.serial += 1;
+            let nr: String = "%r{self.serial}";
+            self.line("  {nr} = call {rtext} @{name}({nlist})");
+            if rbare != String.from("i64") {
+                let wd = self.native_widen(f.ret);
+                self.serial += 1;
+                let nw: String = "%r{self.serial}";
+                self.line("  {nw} = {wd} {rbare} {nr} to i64");
+                return self.temp(nw, nkind);
+            }
+            return self.temp(nr, nkind);
+        }
         let mut fi: u64 = 0;
         while fi < self.tree.fns.len() {
             if self.tree.fns[fi].name == name && self.tree.fns[fi].generics.len() > 0 && !self.is_method_node(fi as u32) {
@@ -2336,7 +2505,29 @@ impl Emitter {
     // A call to a generic function: infer the type arguments from the argument
     // shapes (and the expected result), then call the instance for them.
     fn generic_call(&mut self, fi: u64, vals: Vec<Value>, list: String, cid: u32) -> Value {
-        self.reject(self.tree.exprs[cid as u64].span)
+        let f = self.tree.fns[fi];
+        self.begin_infer(self.bare_names(f.generics));
+        let mut j: u64 = 0;
+        while j < vals.len() && j < f.params.len() {
+            self.unify_type(self.tree.params[f.params[j] as u64].ty, vals[j]);
+            j += 1;
+        }
+        let h = self.find_hint(cid);
+        if h.kind >= 0 && f.has_ret { self.unify_type(f.ret, h); }
+        j = 0;
+        while j < self.ubound.len() {
+            if !self.ubound[j] { return self.reject(self.tree.exprs[cid as u64].span); }
+            j += 1;
+        }
+        let at = self.gen_instance(fi, self.umap);
+        let g = self.ginst[at];
+        let gct = self.ctype(g.ret.sidx, g.ret.eidx);
+        self.serial += 1;
+        let grx: String = "%r{self.serial}";
+        self.line("  {grx} = call {gct} @{g.cname}({list})");
+        let mut out = self.emit_temp(grx, g.ret.kind, g.ret.sidx, g.ret.eidx);
+        out.ecode = g.ret.ecode;
+        self.pend(out)
     }
 
     // Emit (once) the instance of generic function `fi` for these argument
@@ -2744,6 +2935,11 @@ impl Emitter {
         self.cur_selfv = selfv;
         let saved_code = self.code;
         let saved_entry = self.entry;
+        let saved_cont = self.loop_cont;
+        let saved_brk = self.loop_brk;
+        let saved_cur_ret = self.cur_ret;
+        self.loop_cont = Vec.new();
+        self.loop_brk = Vec.new();
         self.code = String.new();
         self.entry = String.new();
         let mut params = String.new();
@@ -2800,6 +2996,9 @@ impl Emitter {
         let entry = self.entry;
         self.code = saved_code;
         self.entry = saved_entry;
+        self.loop_cont = saved_cont;
+        self.loop_brk = saved_brk;
+        self.cur_ret = saved_cur_ret;
         if !prototype {
             self.line("define {ret} @{cname}({params}) {{");
             self.line(String.from("entry:"));
@@ -3103,12 +3302,81 @@ impl Emitter {
 
     // A named function used as a value: a thunk with the closure signature.
     fn fn_ref(&mut self, name: String, span: token.Span) -> Value {
-        self.reject(span)
+        let mut found = ast.none_id();
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            if self.tree.fns[fi].name == name && !self.is_method_node(fi as u32) { found = fi as u32; }
+            fi += 1;
+        }
+        if found == ast.none_id() { return self.reject(span); }
+        let di = self.fn_desc_node(self.tree.fns[found as u64]);
+        let d = self.efns[di as u64];
+        self.serial += 1;
+        let n = self.serial;
+        let mut sig = String.from("i64 %env");
+        let mut args = String.new();
+        let mut i: u64 = 0;
+        while i < d.pkinds.len() {
+            let ct = self.ctype(d.psidx[i], d.peidx[i]);
+            let part: String = ", {ct} %a{i}";
+            sig.push_str(part);
+            if i > 0 { args.push_str(String.from(", ")); }
+            let arg: String = "{ct} %a{i}";
+            args.push_str(arg);
+            i += 1;
+        }
+        let rct = self.ctype(d.rsidx, d.reidx);
+        let thunk: String = "define {rct} @fr{n}({sig}) {{\n  %r = call {rct} @fn_{name}({args})\n  ret {rct} %r\n}}\n";
+        self.lifted.push_str(thunk);
+        let a = self.slot(String.from("[1 x i64]"));
+        self.serial += 1;
+        let cp: String = "%r{self.serial}";
+        self.line("  {cp} = ptrtoint ptr @fr{n} to i64");
+        self.line("  store i64 {cp}, ptr {a}");
+        let bx = self.rt(String.from("box_mem"), "ptr {a}, i64 8");
+        let mut v = self.temp(bx, 5);
+        v.ecode = di;
+        v
     }
 
     // Call the function value `fv` through its code pointer.
     fn indirect_call(&mut self, fv: Value, args: Vec<u32>) -> Value {
-        self.reject(token.Span { start: 0, end: 0 })
+        if fv.ecode == ast.none_id() { return self.reject(self.tree.exprs[0].span); }
+        let d = self.efns[fv.ecode as u64];
+        let mut list = String.new();
+        let mut i: u64 = 0;
+        let mut vals: Vec<Value> = Vec.new();
+        for id in args.slice(0, args.len()) {
+            if i < d.pkinds.len() && d.pkinds[i] == 5 { self.want = d.pecode[i]; }
+            let ov = self.expr(id);
+            let v = self.own(ov);
+            vals.push(v);
+            i += 1;
+        }
+        let h = self.ld(fv);
+        self.serial += 1;
+        let ep: String = "%g{self.serial}";
+        self.line("  {ep} = inttoptr i64 {h} to ptr");
+        let cw = self.ld_at(ep, String.from("i64"));
+        self.serial += 1;
+        let fp: String = "%g{self.serial}";
+        self.line("  {fp} = inttoptr i64 {cw} to ptr");
+        let mut first: String = "i64 {h}";
+        let mut j: u64 = 0;
+        while j < vals.len() {
+            let ta = self.targ(vals[j]);
+            first.push_str(String.from(", "));
+            first.push_str(ta);
+            j += 1;
+        }
+        list = first;
+        let rct = self.ctype(d.rsidx, d.reidx);
+        self.serial += 1;
+        let rx: String = "%r{self.serial}";
+        self.line("  {rx} = call {rct} {fp}({list})");
+        let mut r = self.emit_temp(rx, d.rkind, d.rsidx, d.reidx);
+        r.ecode = d.recode;
+        self.pend(r)
     }
 
     // Record every name a closure body mentions, nested closures included.
@@ -3177,7 +3445,188 @@ impl Emitter {
 
     // Lift a closure body to `cloN` and build its environment block.
     fn closure_emit(&mut self, ps: Vec<u32>, body: u32, w: u32, span: token.Span) -> Value {
-        self.reject(span)
+        let mut names: Vec<String> = Vec.new();
+        let mut pvals: Vec<Value> = Vec.new();
+        let mut i: u64 = 0;
+        while i < ps.len() {
+            let cp = self.tree.closure_params[ps[i] as u64];
+            names.push(cp.name);
+            if cp.has_ty {
+                let mut pv = scalar(String.new(), self.kind_of(cp.ty));
+                pv.sidx = self.type_sidx(cp.ty);
+                pv.eidx = self.type_eidx(cp.ty);
+                pv.ecode = self.type_ecode(cp.ty);
+                pvals.push(pv);
+            } else if w != ast.none_id() && i < self.efns[w as u64].pkinds.len() {
+                let d = self.efns[w as u64];
+                let mut pv = scalar(String.new(), d.pkinds[i]);
+                pv.sidx = d.psidx[i];
+                pv.eidx = d.peidx[i];
+                pv.ecode = d.pecode[i];
+                pvals.push(pv);
+            } else {
+                return self.reject(span);
+            }
+            i += 1;
+        }
+        // Captures: outer locals the body mentions, copied into the block.
+        self.free = Vec.new();
+        self.free_expr(body);
+        let mut cap_names: Vec<String> = Vec.new();
+        let mut cap_vals: Vec<Value> = Vec.new();
+        for n in self.free.slice(0, self.free.len()) {
+            let mut skip = false;
+            for pn in names.slice(0, names.len()) { if pn == n { skip = true; } }
+            for cn in cap_names.slice(0, cap_names.len()) { if cn == n { skip = true; } }
+            let li = self.find_local(n);
+            if !skip && li != ast.none_id() {
+                cap_names.push(n);
+                cap_vals.push(self.locals[li as u64].value);
+            }
+        }
+        // Owned captures are deep-copied into the environment (as trainc
+        // snapshots them); the closure body only reads those copies.
+        let mut cap_store: Vec<Value> = Vec.new();
+        let mut cj: u64 = 0;
+        while cj < cap_vals.len() {
+            let cv = cap_vals[cj];
+            if self.owning(cv) {
+                let rhs = self.copy_rhs(cv);
+                let mut c = self.emit_temp(rhs, cv.kind, cv.sidx, cv.eidx);
+                c.ecode = cv.ecode;
+                cap_store.push(c);
+            } else {
+                cap_store.push(cv);
+            }
+            cj += 1;
+        }
+        self.serial += 1;
+        let cn = self.serial;
+        let saved_code = self.code;
+        let saved_entry = self.entry;
+        let saved_locals = self.locals;
+        let saved_ret_want = self.ret_want;
+        let saved_pending = self.pending;
+        let saved_lbase = self.loop_lbase;
+        let saved_pmark = self.loop_pmark;
+        let saved_cont = self.loop_cont;
+        let saved_brk = self.loop_brk;
+        let saved_cur_ret = self.cur_ret;
+        let saved_has_ret = self.has_ret_hint;
+        self.has_ret_hint = false;
+        self.pending = Vec.new();
+        self.loop_lbase = Vec.new();
+        self.loop_pmark = Vec.new();
+        self.loop_cont = Vec.new();
+        self.loop_brk = Vec.new();
+        self.cur_ret = String.from("i64");
+        self.code = String.new();
+        self.entry = String.new();
+        self.locals = Vec.new();
+        self.ret_want = ast.none_id();
+        if w != ast.none_id() && self.efns[w as u64].rkind == 5 { self.ret_want = self.efns[w as u64].recode; }
+        // Prologue: captured words come out of the environment block.
+        self.line(String.from("  %envp = inttoptr i64 %env to ptr"));
+        let mut j: u64 = 0;
+        while j < cap_names.len() {
+            let ov = cap_vals[j];
+            let ct = self.ctype(ov.sidx, ov.eidx);
+            let sl = self.slot(ct);
+            let slotk = j + 1;
+            self.line("  %kp{cn}_{j} = getelementptr i64, ptr %envp, i64 {slotk}");
+            self.line("  %kw{cn}_{j} = load i64, ptr %kp{cn}_{j}");
+            if ov.sidx != ast.none_id() || ov.eidx != ast.none_id() {
+                self.line("  %kb{cn}_{j} = inttoptr i64 %kw{cn}_{j} to ptr");
+                self.line("  %kv{cn}_{j} = load {ct}, ptr %kb{cn}_{j}");
+                self.line("  store {ct} %kv{cn}_{j}, ptr {sl}");
+            } else {
+                self.line("  store i64 %kw{cn}_{j}, ptr {sl}");
+            }
+            self.locals.push(Local { name: cap_names[j], value: Value { code: sl, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode }, owned: false });
+            j += 1;
+        }
+        i = 0;
+        while i < names.len() {
+            let pv = pvals[i];
+            let pct = self.ctype(pv.sidx, pv.eidx);
+            let sl = self.slot(pct);
+            self.line("  store {pct} %q{cn}_{i}, ptr {sl}");
+            self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
+            i += 1;
+        }
+        self.want = self.ret_want;
+        let rv0 = self.expr(body);
+        let result = self.own(rv0);
+        self.flush_to(0);
+        self.drop_locals(0);
+        let mut rs = result.sidx;
+        let mut re = result.eidx;
+        if w != ast.none_id() { rs = self.efns[w as u64].rsidx; re = self.efns[w as u64].reidx; }
+        let rct = self.ctype(rs, re);
+        let rx = self.ld(result);
+        self.line("  ret {rct} {rx}");
+        let body_code = self.code;
+        let body_entry = self.entry;
+        self.code = saved_code;
+        self.entry = saved_entry;
+        self.locals = saved_locals;
+        self.ret_want = saved_ret_want;
+        self.pending = saved_pending;
+        self.loop_lbase = saved_lbase;
+        self.loop_pmark = saved_pmark;
+        self.loop_cont = saved_cont;
+        self.loop_brk = saved_brk;
+        self.cur_ret = saved_cur_ret;
+        self.has_ret_hint = saved_has_ret;
+        let mut head: String = "define {rct} @clo{cn}(i64 %env";
+        i = 0;
+        while i < names.len() {
+            let pct = self.ctype(pvals[i].sidx, pvals[i].eidx);
+            let part: String = ", {pct} %q{cn}_{i}";
+            head.push_str(part);
+            i += 1;
+        }
+        head.push_str(String.from(") {{\nentry:\n"));
+        self.lifted.push_str(head);
+        self.lifted.push_str(body_entry);
+        self.lifted.push_str(body_code);
+        self.lifted.push_str(String.from("}}\n"));
+        // The environment block: the code pointer, then each captured word.
+        let slots = cap_names.len() + 1;
+        let arr = self.slot("[{slots} x i64]");
+        self.serial += 1;
+        let cpx: String = "%r{self.serial}";
+        self.line("  {cpx} = ptrtoint ptr @clo{cn} to i64");
+        self.line("  store i64 {cpx}, ptr {arr}");
+        j = 0;
+        while j < cap_names.len() {
+            let word = self.store_word(cap_store[j]);
+            let idx = j + 1;
+            self.serial += 1;
+            let ep: String = "%g{self.serial}";
+            self.line("  {ep} = getelementptr i64, ptr {arr}, i64 {idx}");
+            self.line("  store i64 {word}, ptr {ep}");
+            j += 1;
+        }
+        let bytes = slots * 8;
+        let bx = self.rt(String.from("box_mem"), "ptr {arr}, i64 {bytes}");
+        let mut v = self.temp(bx, 5);
+        if w != ast.none_id() {
+            v.ecode = w;
+        } else {
+            let mut d = EFn { pkinds: Vec.new(), psidx: Vec.new(), peidx: Vec.new(), pecode: Vec.new(), rkind: result.kind, rsidx: result.sidx, reidx: result.eidx, recode: result.ecode };
+            i = 0;
+            while i < names.len() {
+                d.pkinds.push(pvals[i].kind);
+                d.psidx.push(pvals[i].sidx);
+                d.peidx.push(pvals[i].eidx);
+                d.pecode.push(pvals[i].ecode);
+                i += 1;
+            }
+            self.efns.push(d);
+            v.ecode = (self.efns.len() - 1) as u32;
+        }
+        v
     }
 
     fn run(&mut self) {
@@ -3231,6 +3680,10 @@ impl Emitter {
         self.preamble();
         self.emit_typedefs();
         self.emit_ownership();
+        let protos = sections[0];
+        self.code.push_str(protos);
+        let lifted = self.lifted;
+        self.code.push_str(lifted);
         self.code.push_str(bodies);
         let gdefs = self.gdefs;
         self.code.push_str(gdefs);
