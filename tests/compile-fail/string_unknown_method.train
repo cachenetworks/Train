@@ -1,0 +1,2 @@
+// error: T0039 T0039
+depart { let mut s = String.from("ab"); s.insert(0, 'c'); let n = s.frobnicate(1 + 2); say(s); }

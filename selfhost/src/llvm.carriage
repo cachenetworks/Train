@@ -2333,6 +2333,12 @@ impl Emitter {
                 if self.wants_hint(es) { self.set_hint(items[j], es); }
             }
             if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
+            // Without an annotation, the first element's shape types the rest
+            // (`[Option.Some(1), Option.None]`).
+            if j > 0 && hint.kind != 4 {
+                let fs = self.ecode_shape(h.ecode);
+                if self.wants_hint(fs) { self.set_hint(items[j], fs); }
+            }
             let ov = self.expr(items[j]);
             let v = self.own(ov);
             if j == 0 { h.ecode = self.value_ecode(v); }

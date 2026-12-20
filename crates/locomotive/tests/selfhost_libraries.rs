@@ -109,7 +109,7 @@ fn trainself_finds_checks_and_names_libraries() {
     std::fs::copy(seed.join("rt.ll"), rt.join("rt.ll")).unwrap();
     let mut link = Command::new(&clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
-    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(rt.join(name));
     }
     link.arg("-o").arg(bare.join(locomotive::exe_name("trainself")));

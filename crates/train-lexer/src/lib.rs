@@ -221,6 +221,7 @@ impl TokenKind {
             TokenKind::PercentEq => "%=",
             TokenKind::Pipe => "|",
             TokenKind::Question => "?",
+            TokenKind::Keyword(k) => k.as_str(),
             _ => "",
         }
     }

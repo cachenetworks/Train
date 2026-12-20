@@ -1,0 +1,9 @@
+// An array literal of generic enum values without an annotation takes its
+// element type from the first element.
+depart {
+    let a = [Option.Some(1), Option.None, Option.Some(3)];
+    say(a.len());
+    for o in a {
+        match o { Option.Some(x) => say(x), Option.None => say(0) }
+    }
+}

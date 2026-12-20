@@ -948,12 +948,31 @@ impl Checker {
         }
     }
 
-    fn body(&mut self, id: u32, ret: Ty) {
+    // Check a function body (`name` empty for `depart`) against its result
+    // type, reporting a mismatch as trainc does: at the tail expression, or at
+    // the closing brace when the body has none.
+    fn body(&mut self, id: u32, ret: Ty, name: String) {
         self.ret = ret;
         // An `unsafe fn` body is not itself an unsafe context, as in trainc.
         self.unsafe_depth = 0;
         let actual = self.block(id, ret);
-        self.expect(actual, ret, self.tree.blocks[id as u64].span);
+        if fits(actual, ret) { return; }
+        let b = self.tree.blocks[id as u64];
+        let mut span = b.span;
+        if b.has_tail { span = self.tree.wide[b.tail as u64]; }
+        if name.len() == 0 {
+            self.diag(String.from("T0021"), "`depart` must not produce a value, found `{self.tname(actual)}`", span);
+            self.help(String.from("Add a `;` after the final expression."));
+            return;
+        }
+        if !b.has_tail { span = token.Span { start: b.span.end - 1, end: b.span.end }; }
+        self.diag(String.from("T0021"), "function `{name}` must return `{self.tname(ret)}`, but its body produces `{self.tname(actual)}`", span);
+        if actual == Ty.Unit && !b.has_tail {
+            self.label(String.from("the body ends without a value"));
+            self.help(String.from("End the body with an expression (no trailing `;`) or use `return`."));
+        } else {
+            self.label("this is `{self.tname(actual)}`");
+        }
     }
 
     fn check_fn(&mut self, index: u64) {
@@ -985,7 +1004,7 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
-        self.body(f.body, ret);
+        self.body(f.body, ret, plain_name(f.name));
         self.locals = Vec.new();
     }
 
@@ -1035,8 +1054,9 @@ impl Checker {
             }
         }
         let actual = self.expr(l.init, wanted);
-        if actual == Ty.Unit {
-            self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", l.span);
+        if actual == Ty.Unit && !l.has_ty && !forced {
+            self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", self.tree.wide[l.init as u64]);
+            self.label(String.from("this expression produces no value"));
         } else {
             self.expect(actual, wanted, self.tree.wide[l.init as u64]);
         }
@@ -2304,7 +2324,7 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: m.params[i], mutable: p.mutable });
             i += 1;
         }
-        self.body(f.body, m.ret);
+        self.body(f.body, m.ret, plain_name(f.name));
         self.self_ty = ast.none_id();
         self.leave_generics();
         self.locals = Vec.new();
@@ -2347,7 +2367,7 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
-        self.body(f.body, ret);
+        self.body(f.body, ret, plain_name(f.name));
         self.self_ty = ast.none_id();
         self.leave_generics();
         self.locals = Vec.new();
@@ -2415,7 +2435,7 @@ impl Checker {
                     self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: tm.params[i], mutable: p.mutable });
                     i += 1;
                 }
-                self.body(f.body, tm.ret);
+                self.body(f.body, tm.ret, plain_name(f.name));
                 self.leave_generics();
                 self.locals = Vec.new();
                 if self.diags.len() > before { self.failed_defaults.push("{tinfo.name}.{tm.name}"); }
@@ -2858,7 +2878,9 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.unsupported("`String.{mname}`", span)
+        self.diag(String.from("T0039"), "`String` has no method `{mname}`", self.tree.named[self.at as u64]);
+        self.label(String.from("not found"));
+        Ty.Error
     }
 
     // A `&mut self` method needs a place rooted in a mutable local; a field
@@ -2931,7 +2953,9 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.unsupported("`String.{mname}`", span)
+        self.diag(String.from("T0039"), "`String` has no method `{mname}`", self.tree.named[self.at as u64]);
+        self.label(String.from("not found"));
+        Ty.Error
     }
 
     fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
@@ -4824,7 +4848,7 @@ impl Checker {
             i += 1;
         }
         self.cur_mod = 0;
-        if entry != ast.none_id() { self.body(entry, Ty.Unit); }
+        if entry != ast.none_id() { self.body(entry, Ty.Unit, String.new()); }
         // Instances are discovered while checking bodies (including other
         // instances' bodies), so this loop grows as it runs.
         i = 0;

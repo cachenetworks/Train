@@ -1,0 +1,2 @@
+// error: T0010
+depart { for i 0..3 { say(i); } }
