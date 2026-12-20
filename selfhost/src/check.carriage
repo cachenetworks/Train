@@ -432,6 +432,9 @@ struct Checker {
     legacy: Vec<String>,
     legacy_at: Vec<u32>,
     legacy_now: bool,
+    // The argument of the `say` being checked, which may interpolate without
+    // an expected `String` type (T0031 elsewhere).
+    say_arg: u32,
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
@@ -1099,6 +1102,21 @@ impl Checker {
             return Ty.Error;
         }
         self.depth += 1;
+        if hint != Ty.Str && id != self.say_arg {
+            match e.kind {
+                ast.EKind.Str(parts) => {
+                    let mut holes = false;
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Hole(_) => { holes = true; },
+                            _ => {},
+                        }
+                    }
+                    if holes { self.diag(String.from("T0031"), String.from("stored interpolation needs an explicit String type"), e.span); }
+                },
+                _ => {},
+            }
+        }
         let result = self.expr_inner(e.kind, e.span, hint);
         self.depth -= 1;
         self.types[id as u64] = ty_code(result);
@@ -3065,6 +3083,7 @@ impl Checker {
         let mut parameters: Vec<Ty> = Vec.new();
         let mut ret = Ty.Unit;
         if say {
+            if args.len() == 1 { self.say_arg = args[0]; }
             parameters.push(Ty.Infer);
         } else if assert_call {
             parameters.push(Ty.Bool);
@@ -3072,6 +3091,7 @@ impl Checker {
             let ts = self.task_sig(id);
             if !ts.ok {
                 self.diag(String.from("T0086"), String.from("unknown async worker or signal in this module"), span);
+                for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
                 return Ty.Error;
             }
             parameters = ts.params;
@@ -3080,6 +3100,8 @@ impl Checker {
             let index = self.function(id);
             if index == ast.none_id() {
                 self.diag(String.from("T0020"), "cannot find function `{id}` in this scope", span);
+                // The arguments are still checked, as in trainc.
+                for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
                 return Ty.Error;
             }
             let gi = self.generic_of(index as u64);
@@ -4060,7 +4082,14 @@ impl Checker {
             ast.EKind.Field(x, _) => { self.legacy_body(x); },
             ast.EKind.Binary(_, a, b) => { self.legacy_body(a); self.legacy_body(b); },
             ast.EKind.Index(a, b) => { self.legacy_body(a); self.legacy_body(b); },
-            ast.EKind.Call(_, args) => { self.legacy_list(args); },
+            ast.EKind.Call(callee, args) => {
+                // trainc expands a call of a local closure into a block.
+                if self.legacy_active(callee) {
+                    self.diag(String.from("T0084"), String.from("closure bodies must be value expressions without control flow"), e.span);
+                    return;
+                }
+                self.legacy_list(args);
+            },
             ast.EKind.ArrayLit(args) => { self.legacy_list(args); },
             ast.EKind.MethodCall(r, _, args) => { self.legacy_body(r); self.legacy_list(args); },
             ast.EKind.Str(parts) => {
@@ -4413,6 +4442,7 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         legacy: Vec.new(),
         legacy_at: Vec.new(),
         legacy_now: false,
+        say_arg: ast.none_id(),
         sig_names: Vec.new(),
         sig_tys: Vec.new(),
         uses_tasks: false,
