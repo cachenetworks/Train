@@ -121,7 +121,8 @@ fn run_trainlint(exe: &Path, cwd: &Path, list: &Path, files: &[String]) -> BTree
     while let Some(line) = lines.next() {
         if let Some(rest) = line.strip_prefix("unsupported: ").or_else(|| line.strip_prefix("error: ")) {
             let (path, why) = rest.split_once(": ").expect("skip line");
-            verdicts.entry(path.to_string()).or_default().skipped = Some(format!("{}{why}", &line[..line.find(':').unwrap() + 2]));
+            verdicts.entry(path.to_string()).or_default().skipped =
+                Some(format!("{}{why}", &line[..line.find(':').unwrap() + 2]));
         } else if line.starts_with("warning[") {
             let place = lines.next().expect("location line");
             let path = place.strip_prefix("  --> ").and_then(|p| p.rsplitn(3, ':').nth(2)).expect("path").to_string();
@@ -321,8 +322,17 @@ fn trainlint_matches_the_rust_linter() {
         println!("unsupported: {u}");
     }
     std::fs::remove_dir_all(&home).ok();
-    assert!(failures.is_empty(), "{} file(s) differ:\n{}", failures.len(), failures.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
-    assert_eq!(snippet_compared, SNIPPETS.len(), "every snippet must be linted (rejected by trainc: {rust_rejected:?})");
+    assert!(
+        failures.is_empty(),
+        "{} file(s) differ:\n{}",
+        failures.len(),
+        failures.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+    );
+    assert_eq!(
+        snippet_compared,
+        SNIPPETS.len(),
+        "every snippet must be linted (rejected by trainc: {rust_rejected:?})"
+    );
     assert!(compared > 100, "too few files compared: {compared}");
     assert!(total_lints > 20, "the corpus should produce lints: {total_lints}");
 }

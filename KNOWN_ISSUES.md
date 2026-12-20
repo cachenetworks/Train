@@ -267,3 +267,7 @@
   boarded module hides the module in that carriage, module names that differ
   only by `.` versus `_` can collide after mangling, and resolver/checker
   diagnostics carry byte spans without a file name.
+- **`trainlint` (linter in Train, D-074)**: files that use tasks, `spawn`/`await`, `track`, signals or
+  `let f = |x| ...;` closure statements are reported `unsupported` (trainc lowers those before linting; the
+  Train parser does not), as is a comparison with a boolean literal inside a string interpolation. It prints a
+  line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).

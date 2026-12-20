@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- The linter in Train (D-074): `selfhost/src/lint.carriage` ports
+  `crates/train-lint` (rules L0001 to L0005, with fixes) and
+  `selfhost/src/trainlint.train` is its command line, built by `trainself`
+  (`python scripts/trainself_bootstrap.py --install DIR` now installs it too).
+  The `selfhost_lint` test requires diagnostics identical to `train_lint` on
+  every `.train` and `.carriage` file of the repository that both front ends
+  accept; files using tasks, `track` or closure statements are reported as
+  unsupported instead.
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a

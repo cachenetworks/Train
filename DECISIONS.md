@@ -948,3 +948,41 @@ reads `manifest.freight`, resolves versions against the Depot and writes
 Porting that tool to Train is separate work (TODO: Freight in Train); until
 then a build script or the Rust `train` tool supplies the directories.
 Tested in `selfhost_trainself`.
+
+## D-074: The linter in Train
+
+Status: accepted, implemented.
+
+`crates/train-lint` is ported to `selfhost/src/lint.carriage`, with the
+command line `selfhost/src/trainlint.train` (`trainlint [--strict] [--quiet]
+[--list FILE] FILE...`), built by `trainself`. All five rules (L0001 to L0005)
+are ported with their messages, help texts, spans, fixes and ordering. The
+Rust integration test `selfhost_lint` builds `trainlint` from the IR seeds,
+lints every `.train` and `.carriage` file in the repository plus the Rust
+linter's unit-test inputs and requires output identical to `train_lint`.
+
+Choices:
+
+- The linter walks the Train parser's arena AST and re-lexes the source, so
+  it needs no change to the lexer, parser, checker or either backend (the
+  seeds are unchanged). The arena keeps one token position per expression
+  (the operator of a binary, the `.` of a field), not trainc's span, and no
+  name spans, so name spans and exact expression extents (including
+  parentheses, which the arena drops) are rebuilt from the token stream.
+- trainc's parser lowers some constructs before the linter sees them: `let f
+  = |x| ...;` (inlined at each call), `track`, `spawn`/`await`/`cancel`,
+  `listen`/`emit` and signals. The Train parser keeps them as nodes. `?` and
+  `for x in iter(..)` lower to code that no lint can tell apart from the
+  source form, so they are handled. For the others `trainlint` prints
+  `unsupported: PATH: reason` and no lints, never lints that could differ.
+  The same applies to a `==`/`!=` comparison with a boolean literal inside a
+  string interpolation (the hole's tokens are not in the file's token list)
+  and to expression text that is not ASCII.
+- Output is a line-oriented text format (offsets are bytes, text is
+  escaped), not the Rust renderer's snippets, so tests and tools can parse
+  it. `trainlint` reads files itself; it does not check a project or the
+  `train repair` machinery (applying fixes) yet.
+
+Consequences: 14 of the repository's files are unsupported until the Train
+front end lowers or models those constructs. Exit status: 0, or 1 with
+`--strict` and warnings, or on any read or parse error.
