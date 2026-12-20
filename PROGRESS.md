@@ -19,8 +19,11 @@ assignment, `say`/`assert`) performs literal inference and move/borrow checking
 (T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. Constructs outside the scalar subset are rejected with
-T0099. Generics, traits, closures, the full semantic pass over them, and
+output) against `trainc`. The backend keeps every integer in a 64-bit `I` and
+emits width-aware checked arithmetic, comparison and `as` casts per integer
+width (`i8`–`i64`, `u8`–`u64`), using the checker's per-expression types
+(`check.check_types`); `u64` is held as its bit pattern. Constructs outside the
+scalar subset are rejected with T0099. Generics, traits, closures, the full semantic pass over them, and
 self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)

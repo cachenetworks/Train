@@ -30,6 +30,17 @@ minor versions may contain breaking changes.
   `Name {`/block ambiguity. The parser also covers `trait`/`impl`
   declarations, closures, move/borrow initializers and string-interpolation
   decoding.
+- Self-hosted port: the C backend now supports every integer width
+  (`i8`–`i64`, `u8`–`u64`) as locals, parameters, returns, struct fields, enum
+  payloads and `Vec` elements, with per-width checked `+ - * / %`, negation and
+  comparison (`wadd`, `wsub`, ... in `runtime/checked.h`) that panic exactly
+  where trainc does, correct `say` and interpolation for `u64`, and checked
+  `as` casts (integers, `bool`, `char`; checker diagnostics T0069/T0027). The
+  checker exports per-expression types (`check.check_types`) which the emitter
+  consumes, and a `match` arm adopts the first arm's integer type for literals.
+  Integer `for` ranges now terminate at the type's maximum. Differential
+  codegen cases cover width overflow, casts, `u64` extremes and
+  `while i < v.len()`.
 - Self-hosted port (`selfhost/`) Stage 3: a scalar type checker
   (`check.carriage`) with literal inference and move/borrow checking
   (T0080/T0081/T0082), a scalar C backend (`emit.carriage`) over the
@@ -47,7 +58,7 @@ minor versions may contain breaking changes.
   and checked arithmetic.
   `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
   checker and codegen against `trainc` (diagnostics, exit status and program
-  output); 45 self-hosted ticket tests pass. Constructs outside the
+  output); 48 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
 - Self-hosted `Vec<T>` for scalar `T`, checker and codegen: `Vec.new`

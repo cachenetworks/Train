@@ -125,6 +125,13 @@ fn parse_piped_source() {
         ("depart { let x = 5; say(x[0]); }", "T0066"),
         ("depart { let mut v = Vec.from([1, 2]); let x = v.pop(); say(x); say(v.len()); }", ""),
         ("depart { let v = Vec.from([1]); let x = v.pop(); say(x); }", "T0022"),
+        ("depart { let x = 300 as u8; }", "T0027"),
+        ("depart { let x: u8 = 3; say(x as char); say(65 as u32 as char); say(true as i32); say('a' as u32); }", ""),
+        ("depart { let x: u16 = 3; say(x as char); }", "T0069"),
+        (r#"depart { let s = String.new(); let x = s as i64; }"#, "T0069"),
+        ("depart { let a: u8 = 1; let b: u16 = 2; say(a + b); }", "T0028"),
+        ("depart { let a: u8 = 1; say(-a); }", "T0028"),
+        ("fn f(x: u32) -> u64 { x as u64 } depart { say(f(7)); }", ""),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -153,6 +160,7 @@ fn parse_piped_source() {
         .get_compiler();
     let program = dir.join(locomotive::exe_name("generated"));
     let native = dir.join(locomotive::exe_name("reference"));
+    let mut failures: Vec<String> = Vec::new();
     for source in [
         "fn fib(n:i64)->i64 { if n<2 {n} else {fib(n-1)+fib(n-2)} } depart { say(fib(10)); }",
         "depart { let mut x=4; { let a=&mut x; a*=3; } let b=move x; say(b); say(false && 1/0==0); }",
@@ -192,9 +200,83 @@ fn parse_piped_source() {
         "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
         "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
         "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
+        "depart { let x: u8 = 200; let y: u8 = 55; say(x + y); say(x - y); say(x * 1); say(x / 7); say(x % 7); }",
+        "depart { let x: u8 = 200; say(x + 100); }",
+        "depart { let x: u8 = 3; say(x - 4); }",
+        "depart { let x: u8 = 16; say(x * x); }",
+        "depart { let x: u8 = 15; say(x * x); say(x * 17); }",
+        "depart { let x: u8 = 5; say(x / 0); }",
+        "depart { let x: u8 = 5; say(x % 0); }",
+        "depart { let x: i8 = -128; say(x); say(x + 127); say(x / 2); }",
+        "depart { let x: i8 = -128; say(-x); }",
+        "depart { let x: i8 = -128; say(x / -1); }",
+        "depart { let x: i8 = -128; say(x - 1); }",
+        "depart { let x: i8 = 127; say(x + 1); }",
+        "depart { let x: i16 = 100; say(x * x); say(-x); }",
+        "depart { let x: i16 = 200; say(x * x); }",
+        "depart { let x: u16 = 65535; say(x); say(x - 65535); say(x + 1); }",
+        "depart { let x: i32 = 46340; say(x * x); say(x * -x); }",
+        "depart { let x: i32 = 46341; say(x * x); }",
+        "depart { let x: i32 = -2147483648; say(x); say(x % 3); say(x % -1); }",
+        "depart { let x: u32 = 65535; say(x * x); say(x * x - 4294836225); }",
+        "depart { let x: u32 = 65536; say(x * x); }",
+        "depart { let x: u32 = 4294967295; say(x); say(x / 2); say(x - x); say(x + 1); }",
+        "depart { let x: u64 = 18446744073709551615; say(x); say(x / 3); say(x % 10); say(x - 1); say(\"x={x}\"); }",
+        "depart { let x: u64 = 18446744073709551615; say(x + 1); }",
+        "depart { let x: u64 = 1; say(x - 2); }",
+        "depart { let x: u64 = 4294967296; say(x * 4294967295); say(x * 4294967296); }",
+        "depart { let x: u64 = 9223372036854775808; say(x); say(x > 5); say(5 < x); say(x >= x); say(x <= 3); say(x == x); say(x != 9223372036854775808); }",
+        "depart { let a: u64 = 0; let b: u64 = 18446744073709551615; say(a < b); say(b < a); say(a <= a); say(b >= a); say(b > a); }",
+        "depart { let x: u64 = 10; say(x / 0); }",
+        "depart { let x: u64 = 10; say(x % 0); }",
+        "depart { let x: i64 = 255; say(x as u8); say(x as i8 as i64); }",
+        "depart { let x: i64 = 127; say(x as i8); say(x as u16); say(x as u64); say(x as i32 as i64); }",
+        "depart { let x: i64 = 128; say(x as i8); }",
+        "depart { let x: i64 = -1; say(x as u64); }",
+        "depart { let x: i64 = -129; say(x as i8); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as i64); }",
+        "depart { let x: u64 = 9223372036854775807; say(x as i64); say(x as u64); say(x as u32); }",
+        "depart { let x: u64 = 18446744073709551615; say(x as u64); say(x as u32); }",
+        "depart { let x: i32 = -5; say(x as i64); say(x as u32); }",
+        "depart { let x: i32 = 70000; say(x as u16); }",
+        "depart { let x: u32 = 4294967295; say(x as i32); }",
+        "depart { let x: u32 = 4294967295; say(x as i64); say(x as u64); }",
+        "fn shrink(v: i32) -> u8 { v as u8 } depart { say(shrink(255)); say(shrink(256)); }",
+        "depart { say(true as u8); say(false as i64); say('a' as u32); say('a' as u8); say('\u{3b1}' as u8); }",
+        "depart { say(65 as u32 as char); let b: u8 = 200; say(b as char); say(128642 as u32 as char); }",
+        "depart { say(55296 as u32 as char); }",
+        "depart { say(1114112 as u32 as char); }",
+        "depart { let mut s = String.new(); s.push(233 as u32 as char); s.push(9731 as u32 as char); say(s); }",
+        "struct P { a: u8, b: i32, c: u64 } depart { let mut p = P { a: 250, b: -7, c: 18446744073709551615 }; say(p.a); say(p.b); say(p.c); p.a += 5; say(p.a); p.b *= 3; say(p.b); p.c -= 1; say(p.c); }",
+        "struct P { a: u8 } depart { let mut p = P { a: 250 }; p.a += 6; }",
+        "struct P { a: u8 } depart { let mut p = P { a: 2 }; p.a -= 3; }",
+        "struct P { a: u16, b: u64 } fn mk(x: u16) -> P { P { a: x, b: x as u64 * 100000 } } depart { let p = mk(65000); say(p.a); say(p.b); say(\"{p.a}/{p.b}\"); }",
+        "fn add3(a: u8, b: u8, c: u8) -> u8 { a + b + c } depart { say(add3(100, 100, 55)); say(add3(100, 100, 56)); }",
+        "fn half(n: u64) -> u64 { n / 2 } depart { say(half(18446744073709551615)); }",
+        "fn neg(n: i16) -> i16 { -n } depart { say(neg(5)); say(neg(-32768)); }",
+        "fn tri(n: u32) -> u32 { if n == 0 { 0 } else { n + tri(n - 1) } } depart { say(tri(100)); }",
+        "enum E { A(u8), B(u64) } depart { let e = E.B(18446744073709551615); let n = match e { E.A(v) => v as u64, E.B(w) => w }; say(n); let f = E.A(250); let m = match f { E.A(v) => v + 5, E.B(_) => 0 }; say(m); }",
+        "enum E { A(u8) } depart { let e = E.A(250); let m = match e { E.A(v) => v + 6 }; say(m); }",
+        "depart { let x: u8 = 200; let n = match x { 200 => 1, _ => 2 }; say(n); let y: i8 = -5; let m = match y { -5 => 10, _ => 20 }; say(m); let z: u64 = 18446744073709551615; let k = match z { 18446744073709551615 => 7, _ => 8 }; say(k); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); v.push(200); v.push(55); say(v[0] + v[1]); say(v[0] + v[1] + 1); }",
+        "depart { let v: Vec<u64> = Vec.from([18446744073709551615, 1]); let a: u64 = v[0]; say(a); say(v[1] + 1); say(v.len()); }",
+        "depart { let mut v: Vec<i16> = Vec.new(); v.push(-3); v.push(40); v[1] += 100; say(v[0]); say(v[1]); say(v.pop()); say(v.len()); }",
+        "depart { let mut v: Vec<u32> = Vec.new(); v.push(4294967295); v[0] += 1; }",
+        "depart { let v: Vec<u64> = Vec.from([3, 1, 4, 1, 5, 9, 2, 6]); let mut i: u64 = 0; let mut s: u64 = 0; while i < v.len() { s += v[i]; i += 1; } say(s); say(i); }",
+        "depart { let mut v: Vec<u8> = Vec.new(); let mut i: u8 = 0; while i < 10 { v.push(i * 20); i += 1; } let mut j: u64 = 0; while j < v.len() { say(v[j]); j += 1; } }",
+        "depart { let v: Vec<u64> = Vec.from([5, 6]); let mut i: u64 = 0; while i <= v.len() { say(v[i]); i += 1; } }",
+        "depart { let lo: u8 = 250; let hi: u8 = 255; for i in lo..=hi { say(i); } let mut n: u8 = 0; for i in lo..hi { n += 1; say(i); } say(n); }",
+        "depart { let lo: i8 = -128; let hi: i8 = -126; for i in lo..=hi { say(i); } }",
+        "depart { let lo: u64 = 18446744073709551613; let hi: u64 = 18446744073709551615; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } }",
+        "depart { let lo: u64 = 5; let hi: u64 = 3; for i in lo..=hi { say(i); } for i in lo..hi { say(i); } say(0); }",
+        "depart { let mut s: u32 = 0; for i in 0..100 { if i == 50 { continue; } s += i as u32; } say(s); let a: u8 = 250; let b: u8 = 255; for k in a..=b { if k == 252 { continue; } say(k); } }",
+        "depart { let x: u8 = 7; say(\"x={x} y={x + 1} c={x as char == 'a'}\"); let big: u64 = 18446744073709551615; say(\"{big}\"); }",
     ] {
         let (status, code) = run(source.as_bytes());
-        assert_eq!(status, Some(0), "{code}");
+        if status != Some(0) {
+            failures.push(format!("{source}: self-hosted compile failed: {code}"));
+            continue;
+        }
         std::fs::write(dir.join("program.c"), &code).unwrap();
         let mut cc = tool.to_command();
         cc.current_dir(&dir).arg("program.c");
@@ -203,7 +285,10 @@ fn parse_piped_source() {
         } else {
             cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
         }
-        assert!(cc.status().unwrap().success(), "{code}");
+        if !cc.status().unwrap().success() {
+            failures.push(format!("{source}: generated C did not compile:\n{code}"));
+            continue;
+        }
         std::fs::write(&fixture, source).unwrap();
         assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
             .arg(&fixture)
@@ -214,10 +299,18 @@ fn parse_piped_source() {
             .success());
         let expected = Command::new(&native).output().unwrap();
         let actual = Command::new(&program).output().unwrap();
-        assert_eq!(actual.status.code(), expected.status.code(), "{source}");
-        assert_eq!(actual.stdout, expected.stdout, "{source}");
+        if actual.status.code() != expected.status.code() || actual.stdout != expected.stdout {
+            failures.push(format!(
+                "{source}: expected {:?} {:?}, got {:?} {:?}",
+                expected.status.code(),
+                String::from_utf8_lossy(&expected.stdout),
+                actual.status.code(),
+                String::from_utf8_lossy(&actual.stdout)
+            ));
+        }
     }
-    let (status, error) = run(b"depart { let n: u8 = 1; say(n); }");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let (status, error) = run(b"struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }");
     assert_eq!(status, Some(1));
     assert!(error.contains("T0099") && !error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();

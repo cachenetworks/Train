@@ -158,6 +158,7 @@ struct Checker {
     depth: u32,
     loops: u64,
     broke: bool,
+    types: Vec<u32>,
 }
 
 impl Checker {
@@ -469,6 +470,7 @@ impl Checker {
         self.depth += 1;
         let result = self.expr_inner(e.kind, e.span, hint);
         self.depth -= 1;
+        self.types[id as u64] = ty_code(result);
         result
     }
 
@@ -521,12 +523,36 @@ impl Checker {
                 }
                 Ty.Never
             },
-            ast.EKind.Cast(_, _) => self.unsupported(String.from("casts"), span),
+            ast.EKind.Cast(inner, target) => self.cast(inner, target, span),
             ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
             ast.EKind.Str(parts) => self.string_literal(parts),
             ast.EKind.Bad => self.unsupported(String.from("parser recovery nodes"), span),
             _ => self.unsupported(String.from("this expression"), span),
         }
+    }
+
+    // `x as T`: integers convert to integers, `bool` and `char` to integers, and
+    // `u8`, `u32` and `char` to `char`. The conversion is range-checked at run
+    // time; a literal operand is range-checked here, like trainc.
+    fn cast(&mut self, inner: u32, target_id: u32, span: token.Span) -> Ty {
+        let target = self.resolve(target_id);
+        let source = self.expr(inner, Ty.Infer);
+        if source == Ty.Error || source == Ty.Never || target == Ty.Error { return target; }
+        let to_int = int_type(target) && (int_type(source) || source == Ty.Bool || source == Ty.Char);
+        let to_char = target == Ty.Char && (source == Ty.U8 || source == Ty.U32 || source == Ty.Char);
+        if !to_int && !to_char {
+            self.diag(String.from("T0069"), "cannot convert `{name(source)}` to `{name(target)}` with `as`", span);
+            return Ty.Error;
+        }
+        match self.tree.exprs[inner as u64].kind {
+            ast.EKind.Int(v) => {
+                if int_type(target) && v > int_max(target) {
+                    self.diag(String.from("T0027"), "`{v}` does not fit in `{name(target)}`", span);
+                }
+            },
+            _ => {},
+        }
+        target
     }
 
     fn check_expr(&mut self, id: u32, want: Ty) -> Ty {
@@ -1007,7 +1033,11 @@ impl Checker {
             if cover.variant != ast.none_id() { covered[cover.variant as u64] = true; }
             if cover.truth == 1 { true_seen = true; }
             if cover.truth == 2 { false_seen = true; }
-            let bty = self.expr(arm.body, hint);
+            // Later arms take the first arm's integer type as a hint, so a bare
+            // literal arm adopts it (as `if`/`else` does).
+            let mut arm_hint = hint;
+            if have && int_type(result) { arm_hint = result; }
+            let bty = self.expr(arm.body, arm_hint);
             while self.locals.len() > base { self.locals.pop(); }
             if !have {
                 result = bty;
@@ -1368,8 +1398,21 @@ impl Checker {
     }
 }
 
+// The diagnostics plus, for every expression id, the `ty_code` of the type the
+// checker settled on (0 for unit, never or an unencoded `Vec`). The C emitter
+// reads these to pick integer widths.
+pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32> }
+
 pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
+    check_types(tree).diags
+}
+
+pub fn check_types(tree: ast.Ast) -> Typed {
+    let mut types: Vec<u32> = Vec.new();
+    let mut n: u64 = 0;
+    while n < tree.exprs.len() { types.push(0); n += 1; }
     let mut checker = Checker {
+        types: types,
         tree: tree,
         diags: Vec.new(),
         functions: Vec.new(),
@@ -1382,5 +1425,5 @@ pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
         broke: false,
     };
     checker.run();
-    checker.diags
+    Typed { diags: checker.diags, types: checker.types }
 }

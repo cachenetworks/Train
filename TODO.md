@@ -199,7 +199,8 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* Owned `String` in the self-hosted subset: `String.new`/`String.from`, `len`, `push_str`, `push`, `==`, `say` and interpolation, checker + codegen, checked against trainc by differential tests
   - [x] *Proposed* `Vec<scalar>` in the self-hosted subset, checker and codegen: `Vec.new`/`Vec.from`, `len`, `push`, indexing, element assignment (incl. compound), element-type and mutability checks, `vec_*` runtime, checked against trainc by the differential checker and codegen suites
   - [x] *Proposed* `Vec.pop()` and integer-range `for` loops (`for i in a..b`/`a..=b`) in the self-hosted subset, checker + codegen, checked against trainc
-  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, `u64`/other-width locals and per-width checked arithmetic in the backend, freeing, and move and ownership checks in the self-hosted subset
+  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, freeing, and move and ownership checks in the self-hosted subset
+  - [x] *Proposed* All integer widths (`i8`–`i64`, `u8`–`u64`) in the self-hosted C backend as locals, parameters, returns, struct fields, enum payloads and `Vec` elements, with per-width checked arithmetic and comparison (`runtime/checked.h`), checked `as` casts between integers, `bool`, `char` (checker T0069/T0027), the checker's per-expression types handed to the emitter, and the `while i < v.len()` loop, checked against trainc by differential codegen cases including overflow run-fail cases
   - [x] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
   - [ ] *Proposed* Generics, traits and closures

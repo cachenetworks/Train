@@ -342,3 +342,23 @@ fn test_for_collection_rejects() {
 depart {
     say("checker ticket");
 }
+
+// depart { let x = 300 as u8; }
+fn test_cast_literal_out_of_range() {
+    let diags = diagnose(Vec.from([b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('x'), b(' '), b('='), b(' '), b('3'), b('0'), b('0'), b(' '), b('a'), b('s'), b(' '), b('u'), b('8'), b(';'), b(' '), b('}')]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0027"));
+}
+
+// depart { let s = String.new(); let x = s as i64; }
+fn test_cast_rejects_string() {
+    let diags = diagnose(Vec.from([b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('s'), b(' '), b('='), b(' '), b('S'), b('t'), b('r'), b('i'), b('n'), b('g'), b('.'), b('n'), b('e'), b('w'), b('('), b(')'), b(';'), b(' '), b('l'), b('e'), b('t'), b(' '), b('x'), b(' '), b('='), b(' '), b('s'), b(' '), b('a'), b('s'), b(' '), b('i'), b('6'), b('4'), b(';'), b(' '), b('}')]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0069"));
+}
+
+// depart { let a: u8 = 3; let b = a as u32 as char; }
+fn test_cast_chain_is_accepted() {
+    let diags = diagnose(Vec.from([b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('a'), b(':'), b(' '), b('u'), b('8'), b(' '), b('='), b(' '), b('3'), b(';'), b(' '), b('l'), b('e'), b('t'), b(' '), b('b'), b(' '), b('='), b(' '), b('a'), b(' '), b('a'), b('s'), b(' '), b('u'), b('3'), b('2'), b(' '), b('a'), b('s'), b(' '), b('c'), b('h'), b('a'), b('r'), b(';'), b(' '), b('}')]));
+    assert(diags.len() == 0);
+}
