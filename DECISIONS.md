@@ -523,6 +523,7 @@ sets binary stdin on Windows to preserve byte offsets, distinguishes I/O
 errors from EOF and provides process failure status. Train handles decoding,
 input size limits and diagnostics. Binding modes survive into the AST for
 future ownership analysis.
+
 ## D-051: Differential parity harness is an ignored cargo test with a checked-in baseline (2026-12-20)
 
 The self-host versus `trainc` comparison over every `tests/` case lives in
@@ -752,6 +753,7 @@ layout that generated string printing reads directly.
 
 Measured on the development machine (Windows, release build): 160,000 pushes
 went from 33.9 s to 0.23 s.
+
 ## D-060: Self-hosted Railway modules are embedded as byte arrays; field privacy is checked in the checker
 
 `selfhost/src/railway.carriage` holds the `railway.math`, `railway.text` and
@@ -943,6 +945,9 @@ The self-hosted compiler keeps its embedded byte-array copy of Railway
 (D-060); `railway_embed_is_current` now compares against the top-level
 `railway/`. Moving it to read the directory is future work.
 
+*Superseded in part by D-076: the self-hosted compiler now reads Railway and
+the core prelude from disk; the embedded Railway copy is gone.*
+
 
 ## D-065: The self-hosted compiler emits LLVM IR (2026-12-20)
 
@@ -985,6 +990,9 @@ produce an executable; the self-compile fixed point is checked by an ignored
 test (`selfhost_llvm_fixed_point`). Unsupported constructs still report T0099
 and emit no IR (none of the corpus is rejected today).
 
+*Superseded in part by D-066 and D-067: the runtime is Train and LLVM IR,
+`rt_export.c` is removed and no C compiler is needed.*
+
 ## D-070: Dependency packages in the self-hosted loader
 
 Status: accepted, implemented.
@@ -1004,6 +1012,9 @@ Porting that tool to Train is separate work (TODO: Freight in Train); until
 then a build script or the Rust `train` tool supplies the directories.
 Tested in `selfhost_trainself`.
 
+*Superseded in part by D-072: the `train` tool written in Train resolves
+dependencies and supplies the directories.*
+
 ## D-069: Arrays, `str`, `?`/`iter` lowering and nested exhaustiveness in the self-hosted compiler
 
 Fixed-size arrays `[T; N]` are checked with their own type (`Ty.Array`, interned
@@ -1019,6 +1030,9 @@ because the backend output changed (gen2 equals gen3). Still rejected: generic
 methods, function values in struct fields, floats, tasks, async, signals,
 array equality over boxed elements in the backend; `emit.carriage` rejects
 arrays and `str` with T0099.
+
+*Superseded in part by D-068 (floats) and D-071 (tasks, async, signals), which
+the LLVM backend now compiles.*
 
 ## D-073: The formatter in Train
 
@@ -1048,6 +1062,7 @@ its result after reading CRLF as LF is not rewritten, as in `train fmt`.
 
 Not ported: walking `src/` and `tests/` (no directory listing in the runtime)
 and the project lookup; files are named on the command line.
+
 ## D-075: The LLVM path is validated on Linux, with no platform changes
 
 `platform_unix.ll`, the Unix branches of `io.ll`, `cli.ll` and `exit.ll`,
@@ -1061,6 +1076,12 @@ python3 and sh only, for machines without Rust. Programs built by
 `check.train` (15 against 14) on both platforms; the script ignores the
 high-water field rather than editing `check.err`. Only Linux x86-64 was
 run; macOS and arm64 remain untested.
+
+*Addendum (2026-12-20): after the merges of D-068 to D-077 the same path,
+now with floats, tasks on pthreads and `fs_unix.ll`, was run natively on Linux
+x86-64 (Arch Linux, clang 23); see PROGRESS.md. macOS and arm64 remain
+untested.*
+
 ## D-074: The linter in Train
 
 Status: accepted, implemented.
@@ -1098,6 +1119,7 @@ Choices:
 Consequences: 14 of the repository's files are unsupported until the Train
 front end lowers or models those constructs. Exit status: 0, or 1 with
 `--strict` and warnings, or on any read or parse error.
+
 ## D-072: The project tool `train` in Train
 
 Status: accepted, implemented (the compiling commands, Freight and the Depot);
@@ -1152,6 +1174,12 @@ copy a Depot dependency reports "is not in the Depot at ..." and says the
 registry client is missing. Compiler diagnostics are printed in `trainself`'s
 one-line form (`T0021 in file at a..b: message`), not as Rust's source
 snippets, and warnings do not exist yet (the summary says `0 warnings`).
+
+*Superseded in part by D-073 and D-074: the formatter and the linter exist in
+Train as `trainfmt` and `trainlint`, though not as `train fmt`/`train lint`
+subcommands. `fs_unix.ll` has since been run on Linux x86-64
+(`selfhost_train_tool`, 2026-12-20).*
+
 ## D-077: The language server in Train (`trainlsp`)
 
 Status: accepted, implemented.
@@ -1216,6 +1244,11 @@ beside its executable and needs a large stack on Windows (linked with
 request, like Signal. Signal remains the editor's default server until the
 parity gaps above close.
 
+*Superseded in part by D-068, D-069 and D-071 (the shared front end accepts
+floats, fixed arrays and tasks) and by D-076 (the checker and resolver record
+each diagnostic's file; `trainlsp` does not use that yet and still places
+them in the entry file).*
+
 ## D-076: The Train-written compiler reads its libraries from disk (2026-12-20)
 
 Status: accepted, implemented.
@@ -1254,6 +1287,7 @@ pending boards and sorts diagnostics by (file, offset); the loader records
 which module boards which and `trainself` reproduces that numbering, so
 output with errors in several carriages is in trainc's order. The C bootstrap
 script passes `--core`; a seed that predates the flag is run without it.
+
 ## D-071: Tasks, async functions and signals in the Train-written compiler
 
 Status: accepted, implemented in `selfhost/src` and `selfhost/rt` (LLVM backend
@@ -1314,3 +1348,7 @@ over `f32`/`f64` are rejected through their type (T0099); `say` from several
 tasks at once may interleave output, as it can with trainc. Async functions as
 values and async methods stay unsupported. Locks are plain SRW or mutex locks
 that are never held across a panic or another lock.
+
+*Superseded in part by D-068: floats are in the self-hosted compiler, and
+workers and signals over `f32`/`f64` compile. The pthread half was run on
+Linux x86-64 on 2026-12-20; macOS and arm64 remain unrun.*

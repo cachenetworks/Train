@@ -40,6 +40,24 @@ directory. Only clang was used to build the compiler from the IR seeds
 
 No source change was needed. macOS and Linux arm64 were not run.
 
+Run again on 2026-12-20 after the merges of D-068 to D-077, natively on Linux
+x86-64 (Arch Linux, clang 23), which is the first Unix run of floats, tasks on
+pthreads, `fs_unix.ll` and the `train` tool written in Train:
+
+- `scripts/trainself_bootstrap.py`: fixed point with the checked-in seeds
+  (compiler 10308100 bytes, runtime 351507 bytes of IR).
+  `scripts/selfhost_bootstrap.py --update`: C seed fixed point (generations 1
+  and 2 identical, 2040965 bytes).
+- `selfhost_llvm`: 457 programs pass through LLVM, 0 rejected with T0099
+  (tasks 17, task panics 4, scalar 189, panic 8, ownership 42, leak-free 2,
+  generics 24, traits 15, floats 51, casts 46, `tests/` cases 59), and
+  `llvm_tasks_stress_runs` passes.
+- `selfhost_train_tool`: 8 tests pass.
+- Parity scoreboard: 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED of 168.
+
+One Unix defect was found and fixed: `loco_run` in `cli.ll` returned the raw
+`system()` wait status (see CHANGELOG). macOS and Linux arm64 were not run.
+
 ## Requirements
 
 - Rust **1.97** or newer (Cranelift 0.138's minimum). CI builds with

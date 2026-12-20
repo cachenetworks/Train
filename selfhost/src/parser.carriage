@@ -797,11 +797,10 @@ impl Parser {
         self.expect(17, String.from("expected `;` after `spawn`"));
         let span = self.span_to(start);
         let launch = self.call_node("@start_{worker}", args, span);
-        // A rejected `spawn` declares no handle.
-        if !mutable && !has_ty {
-            self.tasks.push(name);
-            self.workers.push(worker);
-        }
+        // A rejected `spawn` still declares its handle, so a later `await`
+        // or `cancel` of it is not reported a second time (as in trainc).
+        self.tasks.push(name);
+        self.workers.push(worker);
         self.let_node(name, launch, String.new(), 0, span)
     }
 
