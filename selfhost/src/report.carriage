@@ -1,18 +1,26 @@
 carriage report;
 
-// Diagnostic output in the first lines of trainc's plain style (D-076):
+// Diagnostic output in trainc's plain ("professional", no colour) style, the
+// same text byte for byte as `train_diagnostics::render`:
 //
 //     error [T0021]: type mismatch: expected `i64`, found `bool`
 //       --> main.train:4:18
+//      2 | depart {
+//      3 |     let n = 1;
+//      4 |     let m: i64 = true;
+//        |                  ^^^^
+//        |                  this is `bool`
+//        = note: ...
 //        = help: ...
 //
 // The location is the file's own path (forward slashes) with `line:column`,
-// both 1-based, the column counting characters. trainc's source lines and
-// carets are left out on purpose: tools such as the parity scoreboard scan
-// this output for diagnostic codes, and a source line quoting one (the test
-// programs do) would be counted as a diagnostic. Labels and notes do not exist
-// in this compiler. The code stays on the first line.
+// both 1-based, the column counting characters. Up to two lines of context
+// come before the line with the error; the carets cover the span on its
+// first line (at least one), the label sits under them. A blank line ends
+// each diagnostic. `say` prints to standard output: the caller sends that to
+// standard error first.
 board loader;
+board token;
 
 fn digits(n: u64) -> String {
     "{n}"
@@ -58,11 +66,36 @@ fn shown_path(path: Vec<i64>) -> String {
     s
 }
 
-// Print one diagnostic. `src` holds the file's bytes (empty when unknown, in
-// which case the location is 1:1).
-pub fn show(code: String, msg: String, help: String, path: Vec<i64>, src: Vec<i64>, start: u64) {
-    let mut at = start;
-    if at > src.len() { at = src.len(); }
+// The characters of `src[from..to]` as text (UTF-8 decoded; a malformed byte
+// shows as `?`).
+fn text_between(src: Vec<i64>, from: u64, to: u64) -> String {
+    let mut s = String.new();
+    let mut i = from;
+    while i < to && i < src.len() {
+        let c = src[i];
+        let mut extra: u64 = 0;
+        let mut v: i64 = c;
+        if c >= 240 { extra = 3; v = c - 240; }
+        else if c >= 224 { extra = 2; v = c - 224; }
+        else if c >= 192 { extra = 1; v = c - 192; }
+        else if c >= 128 { v = 63; }
+        let mut k: u64 = 0;
+        while k < extra && i + 1 < to && i + 1 < src.len() && src[i + 1] >= 128 && src[i + 1] < 192 {
+            i += 1;
+            v = v * 64 + (src[i] - 128);
+            k += 1;
+        }
+        if k < extra || v > 1114111 || (v >= 55296 && v < 57344) { v = 63; }
+        s.push(v as u32 as char);
+        i += 1;
+    }
+    s
+}
+
+struct Place { line: u64, col: u64 }
+
+// 1-based line and column (in characters) of byte `at`.
+fn place(src: Vec<i64>, at: u64) -> Place {
     let mut line: u64 = 1;
     let mut from: u64 = 0;
     let mut i: u64 = 0;
@@ -73,12 +106,80 @@ pub fn show(code: String, msg: String, help: String, path: Vec<i64>, src: Vec<i6
         }
         i += 1;
     }
-    let col = chars_between(src, from, at) + 1;
-    let mut width: u64 = 2;
-    if digits(line).len() > width { width = digits(line).len(); }
-    let pad = spaces(width);
-    say("error [{code}]: {msg}");
+    Place { line: line, col: chars_between(src, from, at) + 1 }
+}
+
+// Byte offset where the 1-based `line` starts.
+fn line_start(src: Vec<i64>, line: u64) -> u64 {
+    let mut n: u64 = 1;
+    let mut i: u64 = 0;
+    while n < line && i < src.len() {
+        if src[i] == 10 { n += 1; }
+        i += 1;
+    }
+    i
+}
+
+// Byte offset where the line starting at `from` ends, its line terminator
+// (`\n`, and any `\r` before it) left out.
+fn line_end(src: Vec<i64>, from: u64) -> u64 {
+    let mut i = from;
+    while i < src.len() && src[i] != 10 { i += 1; }
+    while i > from && src[i - 1] == 13 { i -= 1; }
+    i
+}
+
+fn right(n: u64, width: u64) -> String {
+    let d = digits(n);
+    if d.len() >= width { return d; }
+    "{spaces(width - d.len())}{d}"
+}
+
+fn repeat(c: char, n: u64) -> String {
+    let mut s = String.new();
+    let mut k: u64 = 0;
+    while k < n {
+        s.push(c);
+        k += 1;
+    }
+    s
+}
+
+// Print one diagnostic. `src` holds the file's bytes (empty when unknown, in
+// which case the location is 1:1).
+pub fn show(d: token.Diag, path: Vec<i64>, src: Vec<i64>) {
+    let mut at = d.start;
+    if at > src.len() { at = src.len(); }
+    let mut to = d.end;
+    if to > src.len() { to = src.len(); }
+    if to < at { to = at; }
+    let a = place(src, at);
+    let b = place(src, to);
+    let line = a.line;
+    let col = a.col;
+    let mut gutter: u64 = 2;
+    if digits(line).len() > gutter { gutter = digits(line).len(); }
+    let pad = spaces(gutter);
+    say("error [{d.code}]: {d.msg}");
     say("{pad}--> {shown_path(path)}:{line}:{col}");
-    if help.len() > 0 { say("{pad} = help: {help}"); }
+    let mut l: u64 = 1;
+    if line > 2 { l = line - 2; }
+    while l <= line {
+        let from = line_start(src, l);
+        say("{right(l, gutter)} | {text_between(src, from, line_end(src, from))}");
+        l += 1;
+    }
+    let mut width: u64 = 1;
+    if b.line == line {
+        if b.col > col + 1 { width = b.col - col; }
+    } else {
+        let from = line_start(src, line);
+        let n = chars_between(src, from, line_end(src, from));
+        if n > col { width = n - (col - 1); }
+    }
+    say("{pad} | {spaces(col - 1)}{repeat('^', width)}");
+    if d.label.len() > 0 { say("{pad} | {spaces(col - 1)}{d.label}"); }
+    for note in d.notes.slice(0, d.notes.len()) { say("{pad} = note: {note}"); }
+    if d.help.len() > 0 { say("{pad} = help: {d.help}"); }
     say("");
 }

@@ -476,6 +476,37 @@ struct Built {
     printer: Printer,
 }
 
+// Whether the decimal literal (digits and `_`) starting at `at` is at most
+// `u128::MAX`.
+fn fits_u128(src: Vec<i64>, at: u64) -> bool {
+    let mut digits: Vec<i64> = Vec.new();
+    let mut i = at;
+    while i < src.len() && ((src[i] >= 48 && src[i] <= 57) || src[i] == 95) {
+        if src[i] != 95 && !(digits.len() == 0 && src[i] == 48) { digits.push(src[i]); }
+        i += 1;
+    }
+    if digits.len() < 39 { return true; }
+    if digits.len() > 39 { return false; }
+    // Compare in three chunks of 13 digits against 3402823669209,
+    // 3846346337460 and 7431768211455 (the digits of `u128::MAX`).
+    let mut limit: Vec<u64> = Vec.new();
+    limit.push(3402823669209);
+    limit.push(3846346337460);
+    limit.push(7431768211455);
+    let mut c: u64 = 0;
+    while c < 3 {
+        let mut v: u64 = 0;
+        let mut j: u64 = 0;
+        while j < 13 {
+            v = v * 10 + ((digits[c * 13 + j] - 48) as u64);
+            j += 1;
+        }
+        if v != limit[c] { return v < limit[c]; }
+        c += 1;
+    }
+    true
+}
+
 fn build(src: Vec<i64>) -> Built {
     let lexed = lexer.lex(src);
     let mut p = Printer {
@@ -492,8 +523,20 @@ fn build(src: Vec<i64>) -> Built {
         trailing: 0,
         beside: false,
     };
-    if lexed.diags.len() > 0 {
-        let d = lexed.diags[0];
+    // `trainc`'s lexer holds integer literals in 128 bits, the self-hosted one in
+    // 64: a literal between the two is "too large" only to the latter. Rail
+    // never reads a literal's value, so that diagnostic is not an error here.
+    let mut first: i64 = -1;
+    let mut k: u64 = 0;
+    while k < lexed.diags.len() && first < 0 {
+        let d = lexed.diags[k];
+        if !(d.code == String.from("T0004") && d.msg == String.from("integer literal is too large") && fits_u128(src, d.start)) {
+            first = k as i64;
+        }
+        k += 1;
+    }
+    if first >= 0 {
+        let d = lexed.diags[first as u64];
         let mut msg = d.msg;
         // `trainc` names the character; the self-hosted lexer's message does not.
         if d.code == String.from("T0001") && msg == String.from("unexpected character") {
