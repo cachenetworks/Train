@@ -1043,27 +1043,50 @@ fn repair_applies_the_same_fixes_as_the_rust_tool() {
     assert_eq!(tree(&ca), tree(&cb));
     assert_ne!(tree(&cb), was);
 
-    // A construct the Train-written linter does not model as trainc does (a
-    // `track` group, which trainc lowers before linting): the Rust tool
-    // repairs the file; the Train tool refuses the whole run instead of
-    // applying repairs that could differ, and `lint` reports the file and fails.
-    let tracked = base.join("tracked");
-    write(&tracked.join("manifest.freight"), "freight { name: \"tracked\", version: \"0.1.0\" }");
-    write(
-        &tracked.join("src/main.train"),
-        "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
-    );
-    write(&tracked.join("src/other.carriage"), other);
-    let was = tree(&tracked);
-    let refused = run_in(Which::Train, tool, &tracked, None, &["repair"]);
-    assert_eq!(refused.code, 2, "{}", refused.err);
-    assert!(refused.err.contains("cannot inspect `src/main.train`"), "{}", refused.err);
-    assert!(refused.err.contains("nothing was changed"), "{}", refused.err);
-    assert_eq!(tree(&tracked), was);
-    let lint = run_in(Which::Train, tool, &tracked, None, &["lint"]);
-    assert_eq!(lint.code, 2, "{}", lint.err);
-    assert!(lint.err.contains("train lint: cannot inspect `src/main.train`"), "{}", lint.err);
-    assert!(lint.err.contains("variable `k` is declared `mut` but never changed"), "{}", lint.err);
+    // Tasks, `track` groups, `cancel` and signals are lowered by both parsers
+    // and linted the same way, so both tools lint and repair such projects
+    // identically. (The Train tool still refuses a project containing a file
+    // its linter reports unsupported, but no known input reaches that path.)
+    let projects = [
+        (
+            "tracked",
+            "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n        let spare = sq(3);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
+        ),
+        (
+            "tasks",
+            "board other;\nsignal ready: bool;\nsignal count: i64;\nasync fn put(n: i64) -> i64 {\n    let mut sent = n;\n    emit count(sent);\n    emit ready(true);\n    n\n}\nasync fn get(n: i64) -> i64 {\n    let ok = listen ready();\n    if ok == true {\n        return listen count() + n;\n    }\n    0\n}\nasync fn slow(n: i64) -> i64 {\n    if cancelled() == false {\n        return n;\n    }\n    0\n}\ndepart {\n    let p = spawn put(1);\n    let mut unused = 2;\n    let s = spawn slow(2);\n    cancel s;\n    let mut got = await get(1);\n    say(\"{await p} {(got == 2) == true}\");\n    say(other.one());\n}\n",
+        ),
+    ];
+    for (name, main) in projects {
+        let (ta, tb) = (base.join(format!("{name}-rust")), base.join(format!("{name}-train")));
+        for dir in [&ta, &tb] {
+            write(&dir.join("manifest.freight"), &format!("freight {{ name: \"{name}\", version: \"0.1.0\" }}"));
+            write(&dir.join("src/main.train"), main);
+            write(&dir.join("src/other.carriage"), other);
+        }
+        let before = tree(&tb);
+        for (args, changes) in [(&["lint"][..], false), (&["repair"], true), (&["lint", "--strict", "-q"], false)] {
+            let was = tree(&tb);
+            let ra = run_in(Which::Rust, tool, &ta, None, args);
+            let rb = run_in(Which::Train, tool, &tb, None, args);
+            assert_eq!(ra.code, rb.code, "{name} {args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+            let sorted = |r: &Run, root: &Path| {
+                let text = norm(&r.err, &[root]);
+                let mut lines: Vec<&str> = text.lines().collect();
+                if args[0] == "repair" {
+                    lines.sort();
+                }
+                lines.join("\n")
+            };
+            assert_eq!(sorted(&ra, &ta), sorted(&rb, &tb), "{name} {args:?}");
+            assert!(!rb.err.contains("cannot inspect"), "{name} {args:?}: {}", rb.err);
+            assert_eq!(tree(&ta), tree(&tb), "{name} {args:?}: files differ");
+            assert_eq!(tree(&tb) != was, changes, "{name} {args:?}");
+        }
+        let after = tree(&tb);
+        assert_ne!(before, after, "{name}");
+        assert!(after.contains("let _unused = 2;"), "{after}");
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 

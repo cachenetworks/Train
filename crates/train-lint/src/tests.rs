@@ -69,3 +69,18 @@ fn bool_comparisons() {
 fn calling_a_function_value_is_a_use() {
     assert_eq!(codes("depart { let f: fn(i64) -> i64 = |x| x + 1; say(f(2)); }"), Vec::<&str>::new());
 }
+
+#[test]
+fn lowered_task_bindings_point_at_their_names() {
+    let src = "async fn w(n: i64) -> i64 { n }\nasync fn main_w() -> i64 { track { let a = w(1); let b = w(2); } a }\ndepart { let h = spawn w(3); say(1); }";
+    let lints = run(src);
+    let spans: Vec<_> = lints
+        .iter()
+        .map(|l| (l.diagnostic.code, &src[l.diagnostic.span.start as usize..l.diagnostic.span.end as usize]))
+        .collect();
+    assert_eq!(spans, vec![("L0001", "b"), ("L0001", "h")]);
+    assert_eq!(
+        fixed(src),
+        "async fn w(n: i64) -> i64 { n }\nasync fn main_w() -> i64 { track { let a = w(1); let _b = w(2); } a }\ndepart { let _h = spawn w(3); say(1); }"
+    );
+}
