@@ -198,7 +198,8 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* bool, u64/i32 and other scalar types in the self-hosted subset
   - [x] *Proposed* Owned `String` in the self-hosted subset: `String.new`/`String.from`, `len`, `push_str`, `push`, `==`, `say` and interpolation, checker + codegen, checked against trainc by differential tests
   - [x] *Proposed* `Vec<scalar>` in the self-hosted subset, checker and codegen: `Vec.new`/`Vec.from`, `len`, `push`, indexing, element assignment (incl. compound), element-type and mutability checks, `vec_*` runtime, checked against trainc by the differential checker and codegen suites
-  - [ ] *Proposed* Owned strings and growable arrays, remainder: `pop`, `slice` views, iteration, owned (`String`/struct/enum) elements, `u64`/other-width locals in the backend, freeing, and move and ownership checks in the self-hosted subset
+  - [x] *Proposed* `Vec.pop()` and integer-range `for` loops (`for i in a..b`/`a..=b`) in the self-hosted subset, checker + codegen, checked against trainc
+  - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, `u64`/other-width locals and per-width checked arithmetic in the backend, freeing, and move and ownership checks in the self-hosted subset
   - [x] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
   - [ ] *Proposed* Generics, traits and closures

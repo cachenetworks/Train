@@ -13,8 +13,8 @@ explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
 non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
 checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
-element assignment), functions, `if`/`else`, `while`,
-`loop`/`break`/`continue`, `let`,
+element assignment, `pop`), functions, `if`/`else`, `while`,
+`loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
 (T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`

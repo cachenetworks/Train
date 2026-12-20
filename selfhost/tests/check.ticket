@@ -311,6 +311,34 @@ fn test_index_non_vec_rejects() {
     assert(diags[0].code == String.from("T0066"));
 }
 
+// depart { let mut s = 0; for i in 0..5 { s += i; } say(s); }
+fn test_for_range_accepts() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('m'), b('u'), b('t'), b(' '), b('s'), b(' '), b('='), b(' '), b('0'), b(';'), b(' '),
+        b('f'), b('o'), b('r'), b(' '), b('i'), b(' '), b('i'), b('n'), b(' '), b('0'), b('.'), b('.'),
+        b('5'), b(' '), b('{'), b(' '), b('s'), b(' '), b('+'), b('='), b(' '), b('i'), b(';'), b(' '),
+        b('}'), b(' '), b('s'), b('a'), b('y'), b('('), b('s'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { let v = Vec.from([1]); for x in v.slice(0, v.len()) { say(x); } }
+// Iterating a collection is outside the subset: rejected with T0099.
+fn test_for_collection_rejects() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('v'), b(' '), b('='), b(' '), b('V'), b('e'), b('c'), b('.'), b('f'), b('r'), b('o'),
+        b('m'), b('('), b('['), b('1'), b(']'), b(')'), b(';'), b(' '), b('f'), b('o'), b('r'), b(' '),
+        b('x'), b(' '), b('i'), b('n'), b(' '), b('v'), b('.'), b('s'), b('l'), b('i'), b('c'), b('e'),
+        b('('), b('0'), b(','), b(' '), b('v'), b('.'), b('l'), b('e'), b('n'), b('('), b(')'), b(')'),
+        b(' '), b('{'), b(' '), b('s'), b('a'), b('y'), b('('), b('x'), b(')'), b(';'), b(' '), b('}'),
+        b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0099"));
+}
+
 depart {
     say("checker ticket");
 }

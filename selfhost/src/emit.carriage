@@ -316,6 +316,28 @@ impl Emitter {
         self.reject(span)
     }
 
+    // `for i in a..b { body }`. The bounds are evaluated once into temporaries;
+    // the counter is a fresh `I` scoped to the C `for`. Only integer ranges are
+    // emitted (the checker rejects everything else).
+    fn for_emit(&mut self, fi: u32, span: token.Span) -> Value {
+        let f = self.tree.fors[fi as u64];
+        if !f.is_range { return self.reject(span); }
+        let s = self.expr(f.start);
+        let en = self.expr(f.end);
+        self.serial += 1;
+        let iv: String = "t{self.serial}";
+        let cmp = if f.inclusive { String.from("<=") } else { String.from("<") };
+        self.line("for (I {iv} = {s.code}; {iv} {cmp} {en.code}; {iv} += 1) {{");
+        let base = self.locals.len();
+        if f.name.len() > 0 {
+            self.locals.push(Local { name: f.name, value: Value { code: iv, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } });
+        }
+        self.block(f.body);
+        while self.locals.len() > base { self.locals.pop(); }
+        self.line(String.from("}}"));
+        zero()
+    }
+
     fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
         let b = self.expr(base);
         let iv = self.expr(idx);
@@ -586,6 +608,7 @@ impl Emitter {
                 self.line(String.from("}}"));
                 zero()
             }
+            ast.EKind.For(fi) => self.for_emit(fi, e.span),
             ast.EKind.Break => { self.line(String.from("break;")); zero() }
             ast.EKind.Continue => { self.line(String.from("continue;")); zero() }
             ast.EKind.Block(b) => self.block(b),

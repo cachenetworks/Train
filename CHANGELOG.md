@@ -42,11 +42,12 @@ minor versions may contain breaking changes.
   owned `String` (`String.new`/`String.from`, `len`, `push`, `push_str`, `==`,
   `say` and interpolation; a handle into a small heap runtime,
   `runtime/strvec.h`), functions and recursion, `if`/`else`, `while`,
-  `loop`/`break`/`continue`, blocks, `let`, assignment, `say`/`assert` and
-  checked arithmetic.
+  `loop`/`break`/`continue`, integer-range `for` loops (`for i in a..b` /
+  `a..=b`, counter bound immutably), blocks, `let`, assignment, `say`/`assert`
+  and checked arithmetic.
   `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
   checker and codegen against `trainc` (diagnostics, exit status and program
-  output); 43 self-hosted ticket tests pass. Constructs outside the
+  output); 45 self-hosted ticket tests pass. Constructs outside the
   scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
   reached.
 - Self-hosted `Vec<T>` for scalar `T`, checker and codegen: `Vec.new`
@@ -58,8 +59,9 @@ minor versions may contain breaking changes.
   `Ty.Vec(code)` via a reversible encoding so `Ty` stays `==`-comparable; the
   emitter tracks the element display kind on each value (`Value.ecode`) and
   stores a `Vec` as an `I` handle into a growable runtime table
-  (`vec_*` in `runtime/strvec.h`). Verified against `trainc` by the
-  differential checker and codegen suites.
+  (`vec_*` in `runtime/strvec.h`). `pop` removes and returns the last element
+  (`&mut`, panics on empty). Verified against `trainc` by the differential
+  checker and codegen suites.
 - Self-hosted subset: owned `String` with `String.new`, `String.from`, `len`,
   `push_str`, `push`, `==` on strings, `say` and interpolated literals. Values
   copy on read and are not freed before exit.

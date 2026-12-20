@@ -186,6 +186,12 @@ fn parse_piped_source() {
         "depart { let mut v = Vec.from([1, 2, 3]); v[1] = 9; v[2] += 10; say(v[0]); say(v[1]); say(v[2]); }",
         "depart { let v = Vec.from([true, false]); say(v[0]); say(v[1]); }",
         "depart { let mut v = Vec.from([10, 20, 30]); let a = v.pop(); let b = v.pop(); say(a); say(b); say(v.len()); }",
+        "depart { let mut s = 0; for i in 0..5 { s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 1..=4 { s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 0..5 { if i == 3 { break; } s += i; } say(s); }",
+        "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
+        "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
+        "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");

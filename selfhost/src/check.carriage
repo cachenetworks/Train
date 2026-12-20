@@ -502,6 +502,7 @@ impl Checker {
             ast.EKind.If(cond, yes, no) => self.conditional(cond, yes, no, hint),
             ast.EKind.While(cond, body) => self.loop_while(cond, body),
             ast.EKind.Loop(body) => self.loop_forever(body),
+            ast.EKind.For(fi) => self.for_loop(fi, span),
             ast.EKind.Break => {
                 if self.loops == 0 { self.diag(String.from("T0029"), String.from("`break` outside of a loop"), span); }
                 else { self.broke = true; }
@@ -1153,6 +1154,40 @@ impl Checker {
     // cross-iteration use-after-move is caught. The loop terminates normally
     // only if a `break` is reachable, so it is `()` when one is seen in the
     // body and `Never` (diverges) otherwise.
+    // A `for` loop. Only integer ranges (`for i in a..b`) are supported by this
+    // subset; iterating a collection is rejected. The counter binds immutably to
+    // the range's integer type for the body, which is checked twice (like the
+    // other loops) so a cross-iteration use-after-move is caught.
+    fn for_loop(&mut self, fi: u32, span: token.Span) -> Ty {
+        let f = self.tree.fors[fi as u64];
+        if !f.is_range {
+            return self.unsupported(String.from("`for` over a collection"), span);
+        }
+        let st = self.expr(f.start, Ty.Infer);
+        self.check_expr(f.end, st);
+        if !int_type(st) && st != Ty.Error && st != Ty.Infer {
+            self.diag(String.from("T0066"), "`for` range bounds must be an integer, found `{name(st)}`", span);
+        }
+        let vty = if int_type(st) { st } else { Ty.I64 };
+        self.loops += 1;
+        let before = self.locals;
+        let base = self.locals.len();
+        if f.name.len() > 0 {
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: f.name, ty: vty, mutable: false });
+        }
+        self.block(f.body, Ty.Unit);
+        while self.locals.len() > base { self.locals.pop(); }
+        self.join(before);
+        if f.name.len() > 0 {
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: f.name, ty: vty, mutable: false });
+        }
+        self.block(f.body, Ty.Unit);
+        while self.locals.len() > base { self.locals.pop(); }
+        self.join(before);
+        self.loops -= 1;
+        Ty.Unit
+    }
+
     fn loop_forever(&mut self, body: u32) -> Ty {
         let outer = self.broke;
         self.broke = false;
