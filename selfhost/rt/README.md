@@ -20,7 +20,7 @@ language cannot express:
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file is untested. |
+| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file has been run on Linux x86-64 only (D-075). |
 
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.

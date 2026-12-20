@@ -5,8 +5,10 @@
   (D-067): strings, vectors and boxes are Train (`selfhost/rt/rt.carriage`),
   and what Train cannot express is hand-written LLVM IR in `selfhost/rt`
   (raw memory, checked arithmetic, standard input and files, process
-  services). The Unix platform file (`platform_unix.ll`) is untested: the
-  `trainself` command line and the IR runtime have only been run on Windows.
+  services). The Unix platform file (`platform_unix.ll`) and `trainself` were
+  run on Linux x86-64 (WSL 2 Debian 13, clang 19.1.7) and pass the same tests
+  as on Windows (D-075, docs/PLATFORMS.md); macOS and Linux arm64 have not
+  been run.
   Runtime calls are not inlined into compiled programs (separate objects, no
   LTO), so the LLVM-built compiler takes about three times as long on its own
   source as with the old C runtime (9 s against 3 s). Statistics come from

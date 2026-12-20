@@ -19,8 +19,7 @@ define i64 @tr_stdin_read(ptr %buffer, i64 %size) {
 
 ; Command line, executable path and standard output (glibc on Linux). The
 ; arguments are captured by an initialiser, which glibc calls with argc and
-; argv. Not yet exercised by a test: the `trainself` command line is tested on
-; Windows only.
+; argv. Run on Linux x86-64 (glibc 2.41, WSL 2 Debian 13); see D-075.
 declare i64 @readlink(ptr, ptr, i64)
 @stdout = external global ptr
 

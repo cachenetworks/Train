@@ -5,6 +5,10 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- The no-C LLVM path is validated on Linux x86-64 (D-075): the IR seeds
+  bootstrap with clang alone and reproduce, `trainself` builds the parity
+  run cases correctly, and the Rust tests for it pass. New
+  `scripts/trainself_linux_check.sh`. Details in docs/PLATFORMS.md.
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a
