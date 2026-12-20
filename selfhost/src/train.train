@@ -14,6 +14,8 @@ board manifest;
 board freight;
 board driver;
 board fmt;
+board fmtrun;
+board project;
 board lint;
 board render;
 board manual;
@@ -253,7 +255,7 @@ fn exe_name(name: Vec<i64>) -> Vec<i64> {
 
 // ---- projects ----
 
-fn manifest_file() -> Vec<i64> { sys.b(String.from("manifest.freight")) }
+fn manifest_file() -> Vec<i64> { project.manifest_file() }
 
 struct Proj {
     ok: bool,
@@ -269,82 +271,10 @@ fn no_project(msg: String) -> Proj {
     Proj { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m, pkgs: Vec.new(), libs: driver.no_libs() }
 }
 
-struct Parent {
-    ok: bool,
-    dir: Vec<i64>,
-}
-
-// `Path::parent` for an absolute path.
-fn parent_dir(p: Vec<i64>) -> Parent {
-    let mut end = p.len();
-    while end > 0 && (p[end - 1] == 47 || p[end - 1] == 92) { end -= 1; }
-    if end == 0 { return Parent { ok: false, dir: Vec.new() }; }
-    let mut cut: i64 = -1;
-    let mut i: u64 = 0;
-    while i < end {
-        if p[i] == 47 || p[i] == 92 { cut = i as i64; }
-        i += 1;
-    }
-    if cut < 0 { return Parent { ok: false, dir: Vec.new() }; }
-    if cut == 0 { return Parent { ok: true, dir: sys.sub(p, 0, 1) }; }
-    let head = sys.sub(p, 0, cut as u64);
-    if head[head.len() - 1] == 58 {
-        let mut with_root = head;
-        with_root.push(p[cut as u64]);
-        return Parent { ok: true, dir: with_root };
-    }
-    Parent { ok: true, dir: head }
-}
-
 fn find_project(locked_only: bool) -> Proj {
-    let here = sys.cwd();
-    if !here.ok { return no_project(String.from("cannot find the working directory")); }
-    let mut root = here.text;
-    loop {
-        if sys.is_file(sys.join_native(root, manifest_file())) { break; }
-        let up = parent_dir(root);
-        if !up.ok {
-            return no_project(String.from("no `manifest.freight` found in this directory or any parent. Create a project with `train new <name>`."));
-        }
-        root = up.dir;
-    }
-    let mpath = sys.join_native(root, manifest_file());
-    let read = sys.read(mpath);
-    if !read.found {
-        let why = sys.open_error(mpath);
-        return no_project("cannot read manifest.freight: {why}");
-    }
-    let parsed = manifest.parse(read.bytes);
-    if !parsed.ok {
-        let e = parsed.err;
-        return no_project("manifest.freight: {e}");
-    }
-    let lock_path = sys.join_native(root, freight.lock_name());
-    let lock = sys.read(lock_path);
-    let mut current: Vec<i64> = Vec.new();
-    if lock.found {
-        // `\r\n` -> `\n`.
-        let mut i: u64 = 0;
-        while i < lock.bytes.len() {
-            if lock.bytes[i] == 13 && i + 1 < lock.bytes.len() && lock.bytes[i + 1] == 10 { i += 1; }
-            current.push(lock.bytes[i]);
-            i += 1;
-        }
-    }
-    let locked = freight.locked_versions(current);
-    let resolved = freight.resolve(root, parsed.m, locked);
-    if !resolved.ok {
-        let e = resolved.err;
-        return no_project("manifest.freight: {e}");
-    }
-    let text = freight.lockfile(root, resolved.pkgs);
-    let same = lock.found && sys.eq(text, current);
-    // A project without dependencies needs no lockfile, but keeps one it has.
-    if !same && (lock.found || resolved.pkgs.len() > 0) {
-        if locked_only { return no_project(String.from("freight.lock is out of date and --locked was given")); }
-        if !sys.write(lock_path, text) { return no_project(String.from("cannot write freight.lock")); }
-    }
-    Proj { ok: true, err: String.new(), root: root, m: parsed.m, pkgs: resolved.pkgs, libs: driver.no_libs() }
+    let f = project.find(locked_only);
+    if !f.ok { return no_project(f.err); }
+    Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: f.pkgs, libs: driver.no_libs() }
 }
 
 // The project of the working directory, with the libraries the options name;
@@ -548,17 +478,6 @@ fn find_rt() -> Vec<i64> {
     dir
 }
 
-fn last_dot(s: Vec<i64>) -> i64 {
-    let mut at: i64 = -1;
-    let mut i: u64 = 0;
-    while i < s.len() {
-        if s[i] == 46 { at = i as i64; }
-        if s[i] == 47 || s[i] == 92 { at = -1; }
-        i += 1;
-    }
-    at
-}
-
 fn lower(s: Vec<i64>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
     let mut i: u64 = 0;
@@ -596,7 +515,7 @@ fn native_inputs(p: Proj) -> Vec<i64> {
         } else {
             let path = sys.join_native(p.root, v);
             let mut ext: Vec<i64> = Vec.new();
-            let dot = last_dot(v);
+            let dot = fmtrun.last_dot(v);
             if dot >= 0 { ext = lower(sys.sub(v, (dot as u64) + 1, v.len())); }
             let mut allowed = sys.eq(ext, sys.b(String.from("o"))) || sys.eq(ext, sys.b(String.from("a")));
             if windows() { allowed = sys.eq(ext, sys.b(String.from("obj"))) || sys.eq(ext, sys.b(String.from("o"))) || sys.eq(ext, sys.b(String.from("lib"))); }
@@ -1271,127 +1190,18 @@ fn cmd_repair(o: Opts) {
 
 // ---- fmt (Rail) ----
 
-// Train sources under `dir`, recursively and in sorted order.
-fn find_sources(dir: Vec<i64>, found: Vec<Vec<i64>>) -> Vec<Vec<i64>> {
-    let mut out = found;
-    let names = sys.list(dir);
-    if !names.ok { return out; }
-    let mut i: u64 = 0;
-    while i < names.names.len() {
-        let name = names.names[i];
-        let path = sys.join_native(dir, name);
-        i += 1;
-        if sys.is_dir(path) {
-            out = find_sources(path, out);
-        } else {
-            // The extension, as `Path::extension` sees it: `.train` has none.
-            let dot = last_dot(name);
-            if dot > 0 {
-                let ext = sys.sub(name, (dot as u64) + 1, name.len());
-                if sys.eq(ext, sys.b(String.from("train"))) || sys.eq(ext, sys.b(String.from("carriage"))) || sys.eq(ext, sys.b(String.from("ticket"))) {
-                    out.push(path);
-                }
-            }
-        }
-    }
-    out
-}
-
-// Whether `a` equals `b` with every CRLF read as LF.
-fn same_as_lf(a: Vec<i64>, b: Vec<i64>) -> bool {
-    let mut i: u64 = 0;
-    let mut j: u64 = 0;
-    while i < a.len() {
-        if a[i] == 13 && i + 1 < a.len() && a[i + 1] == 10 {
-            i += 1;
-        } else {
-            if j >= b.len() || a[i] != b[j] { return false; }
-            i += 1;
-            j += 1;
-        }
-    }
-    j == b.len()
-}
-
-fn continuation(text: Vec<i64>, at: u64, low: i64, high: i64) -> bool {
-    at < text.len() && text[at] >= low && text[at] <= high
-}
-
-// Whether `text` is well-formed UTF-8, as Rust's `read_to_string` requires.
-fn valid_utf8(text: Vec<i64>) -> bool {
-    let mut i: u64 = 0;
-    while i < text.len() {
-        let c = text[i];
-        if c < 128 {
-            i += 1;
-        } else if c >= 194 && c <= 223 {
-            if !continuation(text, i + 1, 128, 191) { return false; }
-            i += 2;
-        } else if c >= 224 && c <= 239 {
-            let mut low: i64 = 128;
-            let mut high: i64 = 191;
-            if c == 224 { low = 160; }
-            if c == 237 { high = 159; }
-            if !continuation(text, i + 1, low, high) || !continuation(text, i + 2, 128, 191) { return false; }
-            i += 3;
-        } else if c >= 240 && c <= 244 {
-            let mut low: i64 = 128;
-            let mut high: i64 = 191;
-            if c == 240 { low = 144; }
-            if c == 244 { high = 143; }
-            if !continuation(text, i + 1, low, high) || !continuation(text, i + 2, 128, 191) || !continuation(text, i + 3, 128, 191) { return false; }
-            i += 4;
-        } else {
-            return false;
-        }
-    }
-    true
-}
-
 fn cmd_fmt(o: Opts) {
     let p = find_project(o.locked);
     if !p.ok { tool_error(p.err); }
-    let mut files = find_sources(sys.join_native(p.root, sys.b(String.from("src"))), Vec.new());
-    files = find_sources(sys.join_native(p.root, sys.b(String.from("tests"))), files);
-    let mut changed: u64 = 0;
-    let mut failed: u64 = 0;
+    let mut files = fmtrun.find_sources(sys.join_native(p.root, sys.b(String.from("src"))), Vec.new());
+    files = fmtrun.find_sources(sys.join_native(p.root, sys.b(String.from("tests"))), files);
+    let mut shown: Vec<Vec<i64>> = Vec.new();
     let mut i: u64 = 0;
     while i < files.len() {
-        let path = files[i];
+        shown.push(below_root(p, files[i]));
         i += 1;
-        let rel = sys.t(below_root(p, path));
-        let read = sys.read(path);
-        if !read.found { tool_error("cannot read `{rel}`"); }
-        if read.bytes.len() > lexer.max_source_bytes() {
-            // The reader stops at the compiler's source limit; a longer file
-            // must never be rewritten from its first part.
-            sys.err("train fmt: skipped {rel}: the file is larger than {lexer.max_source_bytes()} bytes");
-            failed += 1;
-            continue;
-        }
-        if !valid_utf8(read.bytes) { tool_error("cannot read `{rel}`: stream did not contain valid UTF-8"); }
-        let result = fmt.format(read.bytes);
-        if !result.ok {
-            let why = result.err;
-            sys.err("train fmt: skipped {rel}: {why}");
-            failed += 1;
-            continue;
-        }
-        if same_as_lf(read.bytes, result.text) { continue; }
-        changed += 1;
-        if o.check {
-            sys.err("would reformat {rel}");
-        } else if !sys.write(path, result.text) {
-            tool_error("cannot write `{rel}`");
-        } else if !o.quiet {
-            sys.err("formatted {rel}");
-        }
     }
-    if !o.quiet {
-        if o.check { sys.err("{files.len()} file(s) checked, {changed} need formatting."); }
-        else { sys.err("{files.len()} file(s) checked, {changed} reformatted."); }
-    }
-    if failed > 0 || (o.check && changed > 0) { sys.exit(1); }
+    if fmtrun.run(files, shown, o.check, o.quiet, String.from("train: "), String.from("train fmt: skipped ")) { sys.exit(1); }
 }
 
 // ---- new and init ----
@@ -1611,12 +1421,12 @@ fn cmd_login(o: Opts) {
 fn write_error(path: Vec<i64>) -> String {
     if windows() { return sys.open_error(path); }
     if sys.is_dir(path) { return String.from("Is a directory (os error 21)"); }
-    let mut up = parent_dir(path);
+    let mut up = project.parent_dir(path);
     while up.ok {
         let k = sys.kind(up.dir);
         if k == 2 { break; }
         if k != 0 { return String.from("Not a directory (os error 20)"); }
-        up = parent_dir(up.dir);
+        up = project.parent_dir(up.dir);
     }
     String.from("Permission denied (os error 13)")
 }
