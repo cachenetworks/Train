@@ -63,6 +63,8 @@ fn run(exe: &Path, bytes: &[u8]) -> (Option<i32>, String) {
 /// Programs the checker must accept or reject exactly as `trainc --check`
 /// does. The second field is the expected diagnostic code ("" for none).
 const CHECK: &[(&str, &str)] = &[
+    // `unsafe fn` is not a method form: a syntax error in both compilers.
+    ("trait D { fn code(&self) -> u32; } impl D for u8 { unsafe fn code(&self) -> u32 { 1 } } depart { }", "T0010"),
     ("trait Describe { fn code(&self) -> u32; fn weight(&self, loaded: bool) -> u64; }
 trait Refuel { fn refuel(&mut self, amount: u64); }
 struct Loco { id: u32, fuel: u64 }
@@ -260,10 +262,7 @@ depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.na
 ];
 
 /// Constructs the self-hosted front end rejects with T0099.
-const UNSUPPORTED: &[&str] = &[
-    "struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }",
-    "trait D { fn code(&self) -> u32; } impl D for u8 { unsafe fn code(&self) -> u32 { 1 } } depart { }",
-];
+const UNSUPPORTED: &[&str] = &["struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }"];
 
 #[test]
 fn traits_codegen_matches_trainc() {
