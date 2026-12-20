@@ -356,6 +356,18 @@ impl Lexer {
         }
         if isfloat {
             let t = self.clean(start, self.pos);
+            // As in trainc: a spelling Rust's float parser rejects is invalid,
+            // and one that rounds to infinity is too large.
+            if !token.float_text_ok(t) {
+                self.diag(String.from("T0004"), String.from("invalid float literal"), start);
+                self.emit(token.TokKind.Float(String.from("0.0")), start);
+                return;
+            }
+            if token.dec_cmp(token.dec_of(t), token.dec_f64_overflow()) >= 0 {
+                self.diag(String.from("T0004"), String.from("float literal is too large"), start);
+                self.emit(token.TokKind.Float(String.from("0.0")), start);
+                return;
+            }
             self.emit(token.TokKind.Float(t), start);
             return;
         }

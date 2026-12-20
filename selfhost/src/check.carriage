@@ -7,7 +7,10 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32), Fn(u32) }
+// `Str` is the owned `String`; `Text` is the borrowed literal type `str`. An
+// `Array(i)` indexes `Checker.arrays` (element code and length); its code is
+// `10000000 + i`.
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32), Fn(u32), Array(u32), Text }
 
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
@@ -16,7 +19,7 @@ enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16
 // reserved by the runtime (identifiers are ASCII by construction), integer or
 // `bool` parameters, and an integer, `bool` or unit result. trainc also allows
 // `f64` and `str` (`const char*`) parameters; the self-hosted subset has no
-// floats and no borrowed `str`, so those are rejected earlier as unsupported.
+// borrowed `str`, and floats in C imports are rejected as unsupported.
 fn same_tys(a: Vec<Ty>, b: Vec<Ty>) -> bool {
     if a.len() != b.len() { return false; }
     let mut i: u64 = 0;
@@ -25,6 +28,15 @@ fn same_tys(a: Vec<Ty>, b: Vec<Ty>) -> bool {
         i += 1;
     }
     true
+}
+
+fn has_ty(list: Vec<Ty>, t: Ty) -> bool {
+    let mut i: u64 = 0;
+    while i < list.len() {
+        if list[i] == t { return true; }
+        i += 1;
+    }
+    false
 }
 
 fn has_id(ids: Vec<u32>, k: u32) -> bool {
@@ -46,6 +58,15 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
     true
 }
 
+fn has_float(tys: Vec<Ty>) -> bool {
+    let mut i: u64 = 0;
+    while i < tys.len() {
+        if float_type(tys[i]) { return true; }
+        i += 1;
+    }
+    false
+}
+
 fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
         || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
@@ -55,7 +76,7 @@ fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
     let mut i: u64 = 0;
     while i < params.len() {
-        if !int_type(params[i]) && params[i] != Ty.Bool { return false; }
+        if !int_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
         i += 1;
     }
     int_type(ret) || ret == Ty.Bool || ret == Ty.Unit
@@ -74,10 +95,14 @@ fn ty_code(ty: Ty) -> u32 {
         Ty.U16 => 9,
         Ty.U32 => 10,
         Ty.U64 => 11,
+        Ty.F32 => 12,
+        Ty.F64 => 13,
         Ty.Struct(i) => 1000 + i,
         Ty.Enum(i) => 2000 + i,
         Ty.Fn(i) => 6000 + i,
         Ty.Param(i) => 3000 + i,
+        Ty.Array(i) => 10000000 + i,
+        Ty.Text => 14,
         // A collection as an element: even codes are Vecs, odd ones Slices.
         // Each level doubles the code, so `resolve` limits the nesting depth.
         Ty.Vec(c) => 20000000 + 2 * c,
@@ -109,11 +134,15 @@ fn ty_from_code(c: u32) -> Ty {
     if c == 9 { return Ty.U16; }
     if c == 10 { return Ty.U32; }
     if c == 11 { return Ty.U64; }
+    if c == 12 { return Ty.F32; }
+    if c == 13 { return Ty.F64; }
+    if c == 14 { return Ty.Text; }
     if c >= 20000000 {
         let d = c - 20000000;
         if d % 2 == 0 { return Ty.Vec(d / 2); }
         return Ty.Slice(d / 2);
     }
+    if c >= 10000000 { return Ty.Array(c - 10000000); }
     if c >= 6000 { return Ty.Fn(c - 6000); }
     if c >= 3000 { return Ty.Param(c - 3000); }
     if c >= 2000 { return Ty.Enum(c - 2000); }
@@ -137,6 +166,7 @@ fn name(ty: Ty) -> String {
         Ty.Bool => String.from("bool"),
         Ty.Char => String.from("char"),
         Ty.Str => String.from("String"),
+        Ty.Text => String.from("str"),
         Ty.I8 => String.from("i8"),
         Ty.I16 => String.from("i16"),
         Ty.I32 => String.from("i32"),
@@ -145,17 +175,29 @@ fn name(ty: Ty) -> String {
         Ty.U16 => String.from("u16"),
         Ty.U32 => String.from("u32"),
         Ty.U64 => String.from("u64"),
+        Ty.F32 => String.from("f32"),
+        Ty.F64 => String.from("f64"),
         Ty.Struct(_) => String.from("a struct value"),
         Ty.Enum(_) => String.from("an enum value"),
         Ty.Vec(_) => String.from("a Vec value"),
         Ty.Param(_) => String.from("a type parameter"),
         Ty.Slice(_) => String.from("a Slice value"),
         Ty.Fn(_) => String.from("a function value"),
+        Ty.Array(_) => String.from("an array"),
     }
 }
 
 fn int_type(ty: Ty) -> bool {
     int_max(ty) > 0
+}
+
+fn float_type(ty: Ty) -> bool {
+    ty == Ty.F32 || ty == Ty.F64
+}
+
+// Integers and floats: the types with arithmetic operators.
+fn numeric(ty: Ty) -> bool {
+    int_type(ty) || float_type(ty)
 }
 
 fn signed(ty: Ty) -> bool {
@@ -180,6 +222,12 @@ fn fits(actual: Ty, expected: Ty) -> bool {
     actual == expected || actual == Ty.Error || actual == Ty.Never || expected == Ty.Error || expected == Ty.Infer
 }
 
+// An interned array type: its element's `ty_code` and its length.
+struct ArrInfo {
+    elem: u32,
+    len: u64,
+}
+
 struct Local {
     owner: u32,
     moved: bool,
@@ -189,7 +237,7 @@ struct Local {
 }
 
 fn displayable(ty: Ty) -> bool {
-    int_type(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
+    numeric(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str || ty == Ty.Text
 }
 
 // `unsafe_fn` marks `unsafe fn` and native imports: calling one needs an
@@ -290,13 +338,13 @@ struct Unif {
     map: Vec<Ty>,
 }
 
-// What a pattern contributes to exhaustiveness. `wild` marks an irrefutable
-// pattern (`_` or a binding); `variant` is the covered enum variant index
-// (`none_id()` otherwise); `truth` is 1 for `true`, 2 for `false`, else 0.
-struct Cover {
-    wild: bool,
-    variant: u32,
-    truth: i64,
+// A node of a pattern's cover tree (`Checker.cov`): `kind` 0 matches every
+// value, 1 an enum variant `idx` whose fields' covers are `kids`, 2 the bool
+// `idx` (1 true), 3 only some values (a literal).
+struct CNode {
+    kind: u32,
+    idx: u32,
+    kids: Vec<u32>,
 }
 
 // A registered method. `receiver` mirrors `FnNode.receiver` (0 associated,
@@ -360,6 +408,8 @@ struct Checker {
     // its span, the outer locals it has captured, whether a capture error was
     // reported and whether it has a known result type.
     fn_types: Vec<FnTy>,
+    arrays: Vec<ArrInfo>,
+    cov: Vec<CNode>,
     marks: Vec<u32>,
     mark_spans: Vec<token.Span>,
     captured: Vec<Vec<u32>>,
@@ -436,7 +486,13 @@ impl Checker {
             if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return Ty.Slice(ty_code(elem));
         }
-        if n.is_array || n.module.len() != 0 {
+        if n.is_array {
+            let elem = self.resolve(n.elem);
+            if elem == Ty.Error { return Ty.Error; }
+            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
+            return self.array_ty(elem, n.arr_len, n.span);
+        }
+        if n.module.len() != 0 {
             return self.unsupported(String.from("array or qualified types"), n.span);
         }
         let text = n.name;
@@ -467,10 +523,9 @@ impl Checker {
         if text == String.from("u32") { return Ty.U32; }
         if text == String.from("u64") { return Ty.U64; }
         if text == String.from("String") { return Ty.Str; }
-        if text == String.from("str")
-            || text == String.from("f32") || text == String.from("f64") {
-            return self.unsupported("type `{text}`", n.span);
-        }
+        if text == String.from("f32") { return Ty.F32; }
+        if text == String.from("f64") { return Ty.F64; }
+        if text == String.from("str") { return Ty.Text; }
         if text == String.from("Self") && self.self_ty != ast.none_id() { return ty_from_code(self.self_ty); }
         let si = self.struct_index(text);
         if si != ast.none_id() { return self.apply_type_args(Ty.Struct(si), n.args, text, n.span); }
@@ -479,6 +534,96 @@ impl Checker {
         self.diag(String.from("T0024"), "unknown type `{text}`", n.span);
         Ty.Error
     }
+
+    // The most scalar values one array or struct may hold (train-types
+    // MAX_LEAVES); larger values are T0065.
+    fn max_leaves(&self) -> u64 { 4096 }
+
+    fn cap_mul(&self, a: u64, b: u64) -> u64 {
+        let cap: u64 = 1000000000000;
+        if a == 0 || b == 0 { return 0; }
+        if b > cap / a { return cap; }
+        a * b
+    }
+
+    fn cap_add(&self, a: u64, b: u64) -> u64 {
+        let cap: u64 = 1000000000000;
+        let s = a + b;
+        if s > cap { return cap; }
+        s
+    }
+
+    // Number of scalar leaves in a value of `ty` (saturating). A type that
+    // contains itself counts as zero; it is rejected separately.
+    fn leaf_count(&self, ty: Ty, stack: Vec<Ty>) -> u64 {
+        match ty {
+            Ty.Struct(i) => {
+                if has_ty(stack, ty) { return 0; }
+                let mut st = stack;
+                st.push(ty);
+                let fields = self.structs[i as u64].field_types;
+                let mut sum: u64 = 0;
+                let mut k: u64 = 0;
+                while k < fields.len() {
+                    sum = self.cap_add(sum, self.leaf_count(fields[k], st));
+                    k += 1;
+                }
+                sum
+            },
+            Ty.Enum(i) => {
+                if has_ty(stack, ty) { return 0; }
+                let mut st = stack;
+                st.push(ty);
+                let variants = self.enums[i as u64].variants;
+                let mut most: u64 = 0;
+                let mut v: u64 = 0;
+                while v < variants.len() {
+                    let payload = variants[v].payload;
+                    let mut sum: u64 = 0;
+                    let mut j: u64 = 0;
+                    while j < payload.len() {
+                        sum = self.cap_add(sum, self.leaf_count(payload[j], st));
+                        j += 1;
+                    }
+                    if sum > most { most = sum; }
+                    v += 1;
+                }
+                self.cap_add(most, 1)
+            },
+            Ty.Array(i) => {
+                let info = self.arrays[i as u64];
+                self.cap_mul(self.leaf_count(ty_from_code(info.elem), stack), info.len)
+            },
+            Ty.Unit => 0,
+            Ty.Never => 0,
+            Ty.Error => 0,
+            Ty.Fn(_) => 2,
+            _ => 1,
+        }
+    }
+
+    // The array type `[elem; len]`, interned on first use. An array holding
+    // more than `max_leaves` scalar values is T0065.
+    fn array_ty(&mut self, elem: Ty, len: u64, span: token.Span) -> Ty {
+        if elem == Ty.Error { return Ty.Error; }
+        let none: Vec<Ty> = Vec.new();
+        let mut leaves = self.leaf_count(elem, none);
+        if leaves < 1 { leaves = 1; }
+        if len > self.max_leaves() / leaves {
+            self.diag(String.from("T0065"), String.from("this array is too large"), span);
+            return Ty.Error;
+        }
+        let code = ty_code(elem);
+        let mut i: u64 = 0;
+        while i < self.arrays.len() {
+            if self.arrays[i].elem == code && self.arrays[i].len == len { return Ty.Array(i as u32); }
+            i += 1;
+        }
+        self.arrays.push(ArrInfo { elem: code, len: len });
+        Ty.Array((self.arrays.len() - 1) as u32)
+    }
+
+    fn array_elem(&self, ai: u32) -> Ty { ty_from_code(self.arrays[ai as u64].elem) }
 
     fn struct_index(&self, id: String) -> u32 {
         let mut i: u64 = 0;
@@ -582,6 +727,10 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
+            if has_float(params) || float_type(ret) {
+                self.unsupported(String.from("floats in C imports"), f.span);
+                return;
+            }
             if !native_import_ok(f.name, params, ret) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
                 return;
@@ -868,8 +1017,8 @@ impl Checker {
             },
             ast.EKind.Unary(op, inner) => self.unary(op, inner, span, hint),
             ast.EKind.Binary(op, left, right) => self.binary(op, left, right, span, hint),
-            ast.EKind.Assign(target, value) => self.assign(target, value, false, span),
-            ast.EKind.AssignOp(_, target, value) => self.assign(target, value, true, span),
+            ast.EKind.Assign(target, value) => self.assign(target, value, false, false, span),
+            ast.EKind.AssignOp(op, target, value) => self.assign(target, value, true, op == ast.BinOp.Rem, span),
             ast.EKind.Call(id, args) => self.call(id, args, span, hint),
             ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span, hint),
             ast.EKind.Field(base, fname) => self.field_access(base, fname, span, hint),
@@ -910,23 +1059,38 @@ impl Checker {
             },
             ast.EKind.Closure(params, body) => self.closure(params, body, span, hint),
             ast.EKind.Cast(inner, target) => self.cast(inner, target, span),
-            ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
+            ast.EKind.Float(text) => self.float_literal(text, hint, span),
             ast.EKind.Str(parts) => self.string_literal(parts),
+            ast.EKind.ArrayLit(elems) => self.array_lit(elems, span, hint),
+            ast.EKind.ArrayRepeat(value, count) => self.array_repeat(value, count, span, hint),
             ast.EKind.Bad => self.unsupported(String.from("parser recovery nodes"), span),
             _ => self.unsupported(String.from("this expression"), span),
         }
     }
 
-    // `x as T`: integers convert to integers, `bool` and `char` to integers, and
-    // `u8`, `u32` and `char` to `char`. The conversion is range-checked at run
-    // time; a literal operand is range-checked here, like trainc.
+    // A float literal takes the expected float type, else `f64`. As an `f32` it
+    // must not round to infinity (trainc: `(v as f32).is_infinite()`).
+    fn float_literal(&mut self, text: String, hint: Ty, span: token.Span) -> Ty {
+        let mut ty = Ty.F64;
+        if float_type(hint) { ty = hint; }
+        if ty == Ty.F32 && token.dec_cmp(token.dec_of(text), token.dec_f32_overflow()) >= 0 {
+            self.diag(String.from("T0027"), String.from("float literal is out of range for `f32`"), span);
+        }
+        ty
+    }
+
+    // `x as T`: integers and floats convert to integers and floats, `bool` and
+    // `char` to integers, and `u8`, `u32` and `char` to `char`. The conversion
+    // is range-checked at run time; a literal operand is range-checked here,
+    // like trainc.
     fn cast(&mut self, inner: u32, target_id: u32, span: token.Span) -> Ty {
         let target = self.resolve(target_id);
         let source = self.expr(inner, Ty.Infer);
         if source == Ty.Error || source == Ty.Never || target == Ty.Error { return target; }
-        let to_int = int_type(target) && (int_type(source) || source == Ty.Bool || source == Ty.Char);
+        let to_int = int_type(target) && (numeric(source) || source == Ty.Bool || source == Ty.Char);
         let to_char = target == Ty.Char && (source == Ty.U8 || source == Ty.U32 || source == Ty.Char);
-        if !to_int && !to_char {
+        let to_float = float_type(target) && numeric(source);
+        if !to_int && !to_char && !to_float {
             self.diag(String.from("T0069"), "cannot convert `{name(source)}` to `{name(target)}` with `as`", span);
             return Ty.Error;
         }
@@ -960,7 +1124,7 @@ impl Checker {
             _ => {},
         }
         let ty = self.expr(inner, hint);
-        if ty == Ty.Error || ty == Ty.Never || signed(ty) { return ty; }
+        if ty == Ty.Error || ty == Ty.Never || signed(ty) || float_type(ty) { return ty; }
         self.diag(String.from("T0028"), "cannot negate a value of type `{name(ty)}`", span);
         Ty.Error
     }
@@ -992,13 +1156,14 @@ impl Checker {
                 }
                 true
             },
-            _ => int_type(ty) || ty == Ty.Bool || ty == Ty.Char,
+            Ty.Array(ai) => self.comparable(self.array_elem(ai)),
+            _ => numeric(ty) || ty == Ty.Bool || ty == Ty.Char,
         }
     }
 
     // `==` also compares strings by content, but only at the top level.
     fn equatable(&self, ty: Ty) -> bool {
-        ty == Ty.Str || self.comparable(ty)
+        ty == Ty.Str || ty == Ty.Text || self.comparable(ty)
     }
 
     fn binary(&mut self, op: ast.BinOp, left: u32, right: u32, span: token.Span, hint: Ty) -> Ty {
@@ -1011,16 +1176,16 @@ impl Checker {
         }
         let comparison = ast.is_comparison(op);
         let mut numeric_hint = Ty.Infer;
-        if !comparison && int_type(hint) { numeric_hint = hint; }
+        if !comparison && numeric(hint) { numeric_hint = hint; }
         let mut lt = Ty.Error;
         let mut rt = Ty.Error;
         if self.is_int_literal(left) && !self.is_int_literal(right) {
             rt = self.expr(right, numeric_hint);
-            if int_type(rt) { numeric_hint = rt; }
+            if numeric(rt) { numeric_hint = rt; }
             lt = self.expr(left, numeric_hint);
         } else {
             lt = self.expr(left, numeric_hint);
-            if int_type(lt) { numeric_hint = lt; }
+            if numeric(lt) { numeric_hint = lt; }
             // A comparison expects its right operand to have the left's type,
             // so `x == Option.None` infers `T` from `x` as in train-types.
             if comparison && lt != Ty.Error && lt != Ty.Never { numeric_hint = lt; }
@@ -1031,7 +1196,8 @@ impl Checker {
         if lt == Ty.Never { operand = rt; }
         if operand == Ty.Never { return Ty.Never; }
         let equality = op == ast.BinOp.Eq || op == ast.BinOp.Ne;
-        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && self.equatable(operand));
+        let allowed = int_type(operand) || (float_type(operand) && (comparison || op != ast.BinOp.Rem))
+            || (comparison && operand == Ty.Char) || (equality && self.equatable(operand));
         if !allowed || !fits(rt, operand) {
             self.diag(String.from("T0028"), "cannot apply `{ast.binop_sym(op)}` to `{name(lt)}` and `{name(rt)}`", span);
             return Ty.Error;
@@ -1100,6 +1266,7 @@ impl Checker {
                 self.check_index_type(idx);
                 match bt {
                     Ty.Vec(code) => ty_from_code(code),
+                    Ty.Array(ai) => self.array_elem(ai),
                     Ty.Slice(_) => {
                         self.diag(String.from("T0030"), String.from("cannot assign through a `Slice`"), span);
                         Ty.Error
@@ -1118,7 +1285,7 @@ impl Checker {
         }
     }
 
-    fn assign(&mut self, target: u32, value: u32, compound: bool, span: token.Span) -> Ty {
+    fn assign(&mut self, target: u32, value: u32, compound: bool, rem: bool, span: token.Span) -> Ty {
         let t = self.tree.exprs[target as u64];
         self.note_write(target);
         let mut ty = Ty.Error;
@@ -1186,31 +1353,37 @@ impl Checker {
                 if self.is_path(base) { bt = self.place_ty(base, span); }
                 else { bt = self.expr(base, Ty.Infer); }
                 self.check_index_type(idx);
+                let mut seq = false;
                 match bt {
-                    Ty.Vec(code) => {
-                        ty = ty_from_code(code);
-                        let be = self.tree.exprs[base as u64];
-                        match be.kind {
-                            ast.EKind.Ident(bn) => {
-                                let bi = self.local(bn);
-                                if bi != ast.none_id() && !self.locals[bi as u64].mutable {
-                                    self.diag(String.from("T0022"), "cannot assign to an element of immutable `{bn}`", span);
-                                }
-                                if bi != ast.none_id() && self.write_conflict(bi) {
-                                    self.diag(String.from("T0081"), "cannot assign to an element while `{bn}` is borrowed", span);
-                                }
-                            },
-                            _ => {},
-                        }
-                    },
-                    Ty.Slice(_) => {
-                        self.diag(String.from("T0030"), String.from("cannot assign through a `Slice`"), span);
-                    },
-                    _ => {
-                        if bt != Ty.Error && bt != Ty.Never {
-                            self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
-                        }
-                    },
+                    Ty.Vec(code) => { ty = ty_from_code(code); seq = true; },
+                    Ty.Array(ai) => { ty = self.array_elem(ai); seq = true; },
+                    _ => {},
+                }
+                if seq {
+                    let be = self.tree.exprs[base as u64];
+                    match be.kind {
+                        ast.EKind.Ident(bn) => {
+                            let bi = self.local(bn);
+                            if bi != ast.none_id() && !self.locals[bi as u64].mutable {
+                                self.diag(String.from("T0022"), "cannot assign to an element of immutable `{bn}`", span);
+                            }
+                            if bi != ast.none_id() && self.write_conflict(bi) {
+                                self.diag(String.from("T0081"), "cannot assign to an element while `{bn}` is borrowed", span);
+                            }
+                        },
+                        _ => {},
+                    }
+                } else {
+                    match bt {
+                        Ty.Slice(_) => {
+                            self.diag(String.from("T0030"), String.from("cannot assign through a `Slice`"), span);
+                        },
+                        _ => {
+                            if bt != Ty.Error && bt != Ty.Never {
+                                self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
+                            }
+                        },
+                    }
                 }
             },
             _ => {
@@ -1226,7 +1399,7 @@ impl Checker {
             local.moved = false;
             self.locals[slot as u64] = local;
         }
-        if compound && ty != Ty.Error && !int_type(ty) {
+        if compound && ty != Ty.Error && !int_type(ty) && !(float_type(ty) && !rem) {
             self.diag(String.from("T0028"), "cannot apply compound assignment to `{name(ty)}`", span);
         }
         Ty.Unit
@@ -1387,6 +1560,8 @@ impl Checker {
             Ty.U16 => ty_code(ty),
             Ty.U32 => ty_code(ty),
             Ty.U64 => ty_code(ty),
+            Ty.F32 => ty_code(ty),
+            Ty.F64 => ty_code(ty),
             _ => ast.none_id(),
         }
     }
@@ -1872,6 +2047,25 @@ impl Checker {
         let rt = self.expr(recv, Ty.Infer);
         if rt == Ty.Str { return self.string_method(recv, mname, margs, span); }
         match rt {
+            Ty.Array(ai) => {
+                if mname == String.from("len") {
+                    if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+                    return Ty.U64;
+                }
+                let mut k: u64 = 0;
+                while k < margs.len() { self.check_expr(margs[k], Ty.Infer); k += 1; }
+                self.diag(String.from("T0039"), "`{self.tname(rt)}` has no method `{mname}`", span);
+                return Ty.Error;
+            },
+            Ty.Text => {
+                let mut k: u64 = 0;
+                while k < margs.len() { self.check_expr(margs[k], Ty.Infer); k += 1; }
+                self.diag(String.from("T0039"), "`str` has no method `{mname}`", span);
+                return Ty.Error;
+            },
+            _ => {},
+        }
+        match rt {
             Ty.Vec(code) => { return self.vec_method(recv, code, mname, margs, span); },
             Ty.Slice(code) => { return self.slice_method(code, mname, margs, span); },
             Ty.Param(_) => { return self.param_method(recv, rt, mname, margs, span); },
@@ -1982,6 +2176,57 @@ impl Checker {
     }
 
     // Any integer type indexes; out-of-range values panic at run time.
+    // `[a, b, c]`: the element type comes from the expected array type, else
+    // from the first element that is not `Never`.
+    fn array_lit(&mut self, elems: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        let mut elem = Ty.Infer;
+        let mut known = false;
+        match hint {
+            Ty.Array(ai) => { elem = self.array_elem(ai); known = true; },
+            _ => {},
+        }
+        let mut i: u64 = 0;
+        while i < elems.len() {
+            let t = self.expr(elems[i], elem);
+            if known { self.expect(t, elem, self.tree.exprs[elems[i] as u64].span); }
+            else if t != Ty.Never { elem = t; known = true; }
+            i += 1;
+        }
+        if known {
+            if elem == Ty.Error { return Ty.Error; }
+            if elem == Ty.Unit {
+                self.diag(String.from("T0021"), String.from("arrays cannot hold `()` values"), span);
+                return Ty.Error;
+            }
+            return self.array_ty(elem, elems.len(), span);
+        }
+        if elems.len() == 0 {
+            self.diag(String.from("T0068"), String.from("cannot infer the element type of an empty array"), span);
+            return Ty.Error;
+        }
+        Ty.Never
+    }
+
+    // `[value; count]`
+    fn array_repeat(&mut self, value: u32, count: u64, span: token.Span, hint: Ty) -> Ty {
+        let mut want = Ty.Infer;
+        let mut known = false;
+        match hint {
+            Ty.Array(ai) => { want = self.array_elem(ai); known = true; },
+            _ => {},
+        }
+        let t = self.expr(value, want);
+        if known { self.expect(t, want, self.tree.exprs[value as u64].span); }
+        if t == Ty.Error { return Ty.Error; }
+        if t == Ty.Never { return Ty.Never; }
+        if t == Ty.Unit {
+            self.diag(String.from("T0021"), String.from("arrays cannot hold `()` values"), span);
+            return Ty.Error;
+        }
+        if known { return self.array_ty(want, count, span); }
+        self.array_ty(t, count, span)
+    }
+
     fn check_index_type(&mut self, idx: u32) {
         let it = self.expr(idx, Ty.U64);
         if it != Ty.Error && it != Ty.Never && !int_type(it) {
@@ -1995,8 +2240,23 @@ impl Checker {
         match bt {
             Ty.Vec(code) => ty_from_code(code),
             Ty.Slice(code) => ty_from_code(code),
+            Ty.Array(ai) => {
+                match self.tree.exprs[idx as u64].kind {
+                    ast.EKind.Int(i) => {
+                        if i >= self.arrays[ai as u64].len {
+                            self.diag(String.from("T0067"), "index {i} is out of bounds", self.tree.exprs[idx as u64].span);
+                        }
+                    },
+                    _ => {},
+                }
+                self.array_elem(ai)
+            },
             _ => {
                 if bt == Ty.Error || bt == Ty.Never { return bt; }
+                if bt == Ty.Str {
+                    self.diag(String.from("T0066"), String.from("cannot index into a `String`"), span);
+                    return Ty.Error;
+                }
                 self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
                 Ty.Error
             },
@@ -2005,10 +2265,12 @@ impl Checker {
 
     fn string_literal(&mut self, parts: Vec<ast.StrPart>) -> Ty {
         let mut i: u64 = 0;
+        let mut holes = false;
         while i < parts.len() {
             match parts[i] {
                 ast.StrPart.Lit(_, _) => {},
                 ast.StrPart.Hole(id) => {
+                    holes = true;
                     let ht = self.expr(id, Ty.Infer);
                     if ht != Ty.Error && ht != Ty.Never && !displayable(ht) {
                         self.diag(String.from("T0021"), "cannot interpolate a value of type `{name(ht)}`", self.tree.exprs[id as u64].span);
@@ -2017,6 +2279,7 @@ impl Checker {
             }
             i += 1;
         }
+        if !holes { return Ty.Text; }
         Ty.Str
     }
 
@@ -2027,7 +2290,7 @@ impl Checker {
         }
         if mname == String.from("from") {
             if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`String.from` takes one argument"), span); }
-            if margs.len() > 0 { self.check_expr(margs[0], Ty.Str); }
+            if margs.len() > 0 { self.check_expr(margs[0], Ty.Text); }
             return Ty.Str;
         }
         let mut i: u64 = 0;
@@ -2086,7 +2349,12 @@ impl Checker {
         if mname == String.from("push_str") {
             self.require_mut_place(recv, span);
             if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push_str` takes one argument"), span); }
-            if margs.len() > 0 { self.check_expr(margs[0], Ty.Str); }
+            if margs.len() > 0 {
+                let at = self.expr(margs[0], Ty.Infer);
+                if at != Ty.Str && at != Ty.Text && at != Ty.Error && at != Ty.Never {
+                    self.diag(String.from("T0021"), "`push_str` takes a `str` or `String`, found `{name(at)}`", self.tree.exprs[margs[0] as u64].span);
+                }
+            }
             return Ty.Unit;
         }
         if mname == String.from("slice") {
@@ -2137,23 +2405,105 @@ impl Checker {
         Ty.Enum(eidx)
     }
 
+    // ---- patterns and exhaustiveness ---------------------------------------
+    //
+    // A pattern contributes a cover node (see `CNode`): `All` for `_` and
+    // bindings, `Variant(i, row)` for an enum variant with its fields' covers,
+    // `Bool(b)`, or `Partial` (a literal, matching some values only). A match
+    // is exhaustive when the classic pattern-matrix check holds (train-types).
+
+    fn cover(&mut self, kind: u32, idx: u32, kids: Vec<u32>) -> u32 {
+        self.cov.push(CNode { kind: kind, idx: idx, kids: kids });
+        (self.cov.len() - 1) as u32
+    }
+
+    fn cover_all(&mut self) -> u32 { self.cover(0, 0, Vec.new()) }
+
+    fn cover_partial(&mut self) -> u32 { self.cover(3, 0, Vec.new()) }
+
+    // Do `rows` together match every value of the tuple type `tys`?
+    fn rows_exhaustive(&mut self, rows: Vec<Vec<u32>>, tys: Vec<Ty>) -> bool {
+        if tys.len() == 0 { return rows.len() > 0; }
+        let first = tys[0];
+        let mut rest: Vec<Ty> = Vec.new();
+        let mut t: u64 = 1;
+        while t < tys.len() { rest.push(tys[t]); t += 1; }
+        match first {
+            Ty.Bool => {
+                let mut b: u64 = 0;
+                while b < 2 {
+                    let mut tails: Vec<Vec<u32>> = Vec.new();
+                    let mut r: u64 = 0;
+                    while r < rows.len() {
+                        let head = self.cov[rows[r][0] as u64];
+                        if head.kind == 0 || (head.kind == 2 && head.idx as u64 == b) { tails.push(self.row_tail(rows[r])); }
+                        r += 1;
+                    }
+                    if !self.rows_exhaustive(tails, rest) { return false; }
+                    b += 1;
+                }
+                true
+            },
+            Ty.Enum(id) => {
+                let variants = self.enums[id as u64].variants;
+                let mut vi: u64 = 0;
+                while vi < variants.len() {
+                    let fields = variants[vi].payload;
+                    let mut expanded: Vec<Vec<u32>> = Vec.new();
+                    let mut r: u64 = 0;
+                    while r < rows.len() {
+                        let head = self.cov[rows[r][0] as u64];
+                        let mut row: Vec<u32> = Vec.new();
+                        let mut keep = false;
+                        if head.kind == 0 {
+                            keep = true;
+                            let mut f: u64 = 0;
+                            while f < fields.len() { row.push(self.cover_all()); f += 1; }
+                        } else if head.kind == 1 && head.idx as u64 == vi {
+                            keep = true;
+                            row = head.kids;
+                        }
+                        if keep {
+                            let tail = self.row_tail(rows[r]);
+                            let mut k: u64 = 0;
+                            while k < tail.len() { row.push(tail[k]); k += 1; }
+                            expanded.push(row);
+                        }
+                        r += 1;
+                    }
+                    let mut next: Vec<Ty> = Vec.new();
+                    let mut f2: u64 = 0;
+                    while f2 < fields.len() { next.push(fields[f2]); f2 += 1; }
+                    let mut k2: u64 = 0;
+                    while k2 < rest.len() { next.push(rest[k2]); k2 += 1; }
+                    if !self.rows_exhaustive(expanded, next) { return false; }
+                    vi += 1;
+                }
+                true
+            },
+            _ => {
+                let mut tails: Vec<Vec<u32>> = Vec.new();
+                let mut r: u64 = 0;
+                while r < rows.len() {
+                    if self.cov[rows[r][0] as u64].kind == 0 { tails.push(self.row_tail(rows[r])); }
+                    r += 1;
+                }
+                self.rows_exhaustive(tails, rest)
+            },
+        }
+    }
+
+    fn row_tail(&self, row: Vec<u32>) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec.new();
+        let mut i: u64 = 1;
+        while i < row.len() { out.push(row[i]); i += 1; }
+        out
+    }
+
     fn match_expr(&mut self, scrut: u32, arms: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let st = self.expr(scrut, Ty.Infer);
         let before = self.locals;
-        let mut eidx = ast.none_id();
-        let mut covered: Vec<bool> = Vec.new();
-        match st {
-            Ty.Enum(e) => {
-                eidx = e;
-                let info = self.enums[e as u64];
-                let mut z: u64 = 0;
-                while z < info.variants.len() { covered.push(false); z += 1; }
-            },
-            _ => {},
-        }
-        let mut has_wild = false;
-        let mut true_seen = false;
-        let mut false_seen = false;
+        let mut covers: Vec<u32> = Vec.new();
         let mut result = Ty.Error;
         let mut have = false;
         // Each arm starts from the state before the arms; the state after the
@@ -2165,11 +2515,7 @@ impl Checker {
             let arm = self.tree.arms[arms[i] as u64];
             self.locals = before;
             let base = self.locals.len();
-            let cover = self.check_pattern(arm.pat, st, eidx);
-            if cover.wild { has_wild = true; }
-            if cover.variant != ast.none_id() { covered[cover.variant as u64] = true; }
-            if cover.truth == 1 { true_seen = true; }
-            if cover.truth == 2 { false_seen = true; }
+            covers.push(self.check_pattern(arm.pat, st));
             // Later arms take the first arm's integer type as a hint, so a bare
             // literal arm adopts it (as `if`/`else` does).
             let mut arm_hint = hint;
@@ -2200,117 +2546,176 @@ impl Checker {
         }
         self.locals = before;
         if flowed { self.locals = merged; }
-        let mut exhaustive = has_wild;
-        if eidx != ast.none_id() {
-            let mut all = covered.len() > 0;
-            let mut z: u64 = 0;
-            while z < covered.len() { if !covered[z] { all = false; } z += 1; }
-            if all { exhaustive = true; }
-        } else {
-            if st == Ty.Bool && true_seen && false_seen { exhaustive = true; }
-        }
-        if arms.len() == 0 { exhaustive = false; }
-        if !exhaustive {
-            self.diag(String.from("T0060"), String.from("`match` does not cover every possible case"), span);
+        if st != Ty.Error {
+            let mut any_all = false;
+            let mut c: u64 = 0;
+            while c < covers.len() { if self.cov[covers[c] as u64].kind == 0 { any_all = true; } c += 1; }
+            if !any_all {
+                let mut missing = false;
+                match st {
+                    Ty.Enum(e) => {
+                        let variants = self.enums[e as u64].variants;
+                        let mut vi: u64 = 0;
+                        while vi < variants.len() {
+                            let mut rows: Vec<Vec<u32>> = Vec.new();
+                            let mut k: u64 = 0;
+                            while k < covers.len() {
+                                let node = self.cov[covers[k] as u64];
+                                if node.kind == 1 && node.idx as u64 == vi { rows.push(node.kids); }
+                                k += 1;
+                            }
+                            if !self.rows_exhaustive(rows, variants[vi].payload) { missing = true; }
+                            vi += 1;
+                        }
+                    },
+                    Ty.Bool => {
+                        let mut seen_true = false;
+                        let mut seen_false = false;
+                        let mut k: u64 = 0;
+                        while k < covers.len() {
+                            let node = self.cov[covers[k] as u64];
+                            if node.kind == 2 && node.idx == 1 { seen_true = true; }
+                            if node.kind == 2 && node.idx == 0 { seen_false = true; }
+                            k += 1;
+                        }
+                        if !seen_true || !seen_false { missing = true; }
+                    },
+                    _ => { missing = true; },
+                }
+                if missing {
+                    self.diag(String.from("T0060"), String.from("`match` does not cover every possible case"), span);
+                }
+            }
         }
         if !have { return Ty.Unit; }
         result
     }
 
-    fn check_pattern(&mut self, pid: u32, st: Ty, eidx: u32) -> Cover {
-        let p = self.tree.pats[pid as u64];
-        match p.kind {
-            ast.PatKind.Wild => Cover { wild: true, variant: ast.none_id(), truth: 0 },
-            ast.PatKind.Ident(nm) => {
-                if eidx != ast.none_id() {
-                    let vidx = self.variant_index(eidx, nm);
-                    if vidx != ast.none_id() {
-                        let info = self.enums[eidx as u64];
-                        if info.variants[vidx as u64].payload.len() != 0 {
-                            self.diag(String.from("T0023"), "variant `{nm}` takes arguments", p.span);
-                        }
-                        return Cover { wild: false, variant: vidx, truth: 0 };
-                    }
-                }
-                self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: st, mutable: false });
-                Cover { wild: true, variant: ast.none_id(), truth: 0 }
-            },
-            ast.PatKind.Int(_, _) => {
-                if st != Ty.Error && !int_type(st) {
-                    self.diag(String.from("T0061"), "integer pattern cannot match `{name(st)}`", p.span);
-                }
-                Cover { wild: false, variant: ast.none_id(), truth: 0 }
-            },
-            ast.PatKind.Bool(b) => {
-                if st != Ty.Error && st != Ty.Bool {
-                    self.diag(String.from("T0061"), "boolean pattern cannot match `{name(st)}`", p.span);
-                }
-                let mut t: i64 = 2;
-                if b { t = 1; }
-                Cover { wild: false, variant: ast.none_id(), truth: t }
-            },
-            ast.PatKind.Char(_) => {
-                if st != Ty.Error && st != Ty.Char {
-                    self.diag(String.from("T0061"), "char pattern cannot match `{name(st)}`", p.span);
-                }
-                Cover { wild: false, variant: ast.none_id(), truth: 0 }
-            },
-            ast.PatKind.Variant(path, has_args, args) => {
-                if eidx == ast.none_id() {
-                    if st != Ty.Error {
-                        self.diag(String.from("T0061"), "a variant pattern cannot match `{name(st)}`", p.span);
-                    }
-                    return Cover { wild: false, variant: ast.none_id(), truth: 0 };
-                }
-                let vname = path[path.len() - 1];
-                let vidx = self.variant_index(eidx, vname);
-                if vidx == ast.none_id() {
-                    self.diag(String.from("T0039"), "enum has no variant `{vname}`", p.span);
-                    return Cover { wild: false, variant: ast.none_id(), truth: 0 };
-                }
-                let info = self.enums[eidx as u64];
-                let payload = info.variants[vidx as u64].payload;
-                let mut argc: u64 = 0;
-                if has_args { argc = args.len(); }
-                if argc != payload.len() {
-                    self.diag(String.from("T0023"), "variant `{vname}` takes {payload.len()} argument(s)", p.span);
-                }
-                if has_args {
-                    let mut j: u64 = 0;
-                    while j < args.len() {
-                        let mut want = Ty.Error;
-                        if j < payload.len() { want = payload[j]; }
-                        self.bind_subpattern(args[j], want);
-                        j += 1;
-                    }
-                }
-                Cover { wild: false, variant: vidx, truth: 0 }
-            },
-        }
+    // The type a pattern path's type segment names, or `Ty.Error` if none.
+    fn named_type(&self, tname: String) -> Ty {
+        let pk = self.scope_index(tname);
+        if pk != ast.none_id() { return self.scope_tys[pk as u64]; }
+        if tname == String.from("Self") && self.self_ty != ast.none_id() { return ty_from_code(self.self_ty); }
+        if tname == String.from("bool") { return Ty.Bool; }
+        if tname == String.from("char") { return Ty.Char; }
+        if tname == String.from("String") { return Ty.Str; }
+        if tname == String.from("str") { return Ty.Text; }
+        if tname == String.from("i8") { return Ty.I8; }
+        if tname == String.from("i16") { return Ty.I16; }
+        if tname == String.from("i32") { return Ty.I32; }
+        if tname == String.from("i64") { return Ty.I64; }
+        if tname == String.from("u8") { return Ty.U8; }
+        if tname == String.from("u16") { return Ty.U16; }
+        if tname == String.from("u32") { return Ty.U32; }
+        if tname == String.from("u64") { return Ty.U64; }
+        let si = self.struct_index(tname);
+        if si != ast.none_id() { return Ty.Struct(si); }
+        let ei = self.enum_index(tname);
+        if ei != ast.none_id() { return Ty.Enum(ei); }
+        Ty.Error
     }
 
-    fn bind_subpattern(&mut self, pid: u32, ty: Ty) {
+    // Check pattern `pid` against a value of type `ty`, declare its bindings
+    // and return its cover.
+    fn check_pattern(&mut self, pid: u32, ty: Ty) -> u32 {
         let p = self.tree.pats[pid as u64];
         match p.kind {
-            ast.PatKind.Wild => {},
+            ast.PatKind.Wild => self.cover_all(),
             ast.PatKind.Ident(nm) => {
-                let mut sube = ast.none_id();
                 match ty {
-                    Ty.Enum(e) => { sube = e; },
+                    Ty.Enum(e) => {
+                        let vidx = self.variant_index(e, nm);
+                        if vidx != ast.none_id() {
+                            let n = self.enums[e as u64].variants[vidx as u64].payload.len();
+                            if n > 0 {
+                                self.diag(String.from("T0023"), "variant `{nm}` has {n} field(s)", p.span);
+                            }
+                            let mut row: Vec<u32> = Vec.new();
+                            let mut f: u64 = 0;
+                            while f < n { row.push(self.cover_all()); f += 1; }
+                            return self.cover(1, vidx, row);
+                        }
+                    },
                     _ => {},
                 }
-                if sube != ast.none_id() && self.variant_index(sube, nm) != ast.none_id() {
-                } else {
-                    self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: ty, mutable: false });
-                }
+                self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: ty, mutable: false });
+                self.cover_all()
             },
-            _ => {
-                let mut sube = ast.none_id();
+            ast.PatKind.Int(neg, value) => {
+                if ty == Ty.Error { return self.cover_partial(); }
+                if !int_type(ty) {
+                    self.diag(String.from("T0061"), "an integer pattern cannot match `{name(ty)}`", p.span);
+                } else if neg && !signed(ty) {
+                    self.diag(String.from("T0061"), "a negative pattern cannot match unsigned `{name(ty)}`", p.span);
+                } else {
+                    let mut limit = int_max(ty);
+                    if neg { limit += 1; }
+                    if value > limit {
+                        self.diag(String.from("T0027"), "integer pattern is out of range for `{name(ty)}`", p.span);
+                    }
+                }
+                self.cover_partial()
+            },
+            ast.PatKind.Bool(b) => {
+                if ty != Ty.Bool && ty != Ty.Error {
+                    self.diag(String.from("T0061"), "a `bool` pattern cannot match `{name(ty)}`", p.span);
+                    return self.cover_partial();
+                }
+                let mut t: u32 = 0;
+                if b { t = 1; }
+                self.cover(2, t, Vec.new())
+            },
+            ast.PatKind.Char(_) => {
+                if ty != Ty.Char && ty != Ty.Error {
+                    self.diag(String.from("T0061"), "a `char` pattern cannot match `{name(ty)}`", p.span);
+                }
+                self.cover_partial()
+            },
+            ast.PatKind.Variant(path, has_args, args) => {
+                if ty == Ty.Error { return self.cover_partial(); }
+                let mut eidx = ast.none_id();
                 match ty {
-                    Ty.Enum(e) => { sube = e; },
+                    Ty.Enum(e) => { eidx = e; },
                     _ => {},
                 }
-                self.check_pattern(pid, ty, sube);
+                if eidx == ast.none_id() {
+                    self.diag(String.from("T0061"), "a variant pattern cannot match `{name(ty)}`", p.span);
+                    return self.cover_partial();
+                }
+                let vname = path[path.len() - 1];
+                if path.len() > 3 {
+                    self.diag(String.from("T0061"), String.from("pattern path is too long"), p.span);
+                    return self.cover_partial();
+                }
+                if path.len() == 2 {
+                    let tname = path[0];
+                    let named = self.named_type(tname);
+                    let template = self.instance_template(ty);
+                    let fits_named = named == ty || (named != Ty.Error && named == template);
+                    if !fits_named {
+                        self.diag(String.from("T0061"), "expected a `{self.tname(ty)}` pattern, found `{tname}`", p.span);
+                        return self.cover_partial();
+                    }
+                }
+                let vidx = self.variant_index(eidx, vname);
+                if vidx == ast.none_id() {
+                    self.diag(String.from("T0039"), "enum `{self.tname(ty)}` has no variant `{vname}`", p.span);
+                    return self.cover_partial();
+                }
+                let payload = self.enums[eidx as u64].variants[vidx as u64].payload;
+                let mut argc: u64 = 0;
+                if has_args { argc = args.len(); }
+                if argc != payload.len() || (has_args && payload.len() == 0) {
+                    self.diag(String.from("T0023"), "variant `{vname}` has {payload.len()} field(s), but the pattern has {argc}", p.span);
+                }
+                let mut row: Vec<u32> = Vec.new();
+                let mut j: u64 = 0;
+                while j < argc && j < payload.len() {
+                    row.push(self.check_pattern(args[j], payload[j]));
+                    j += 1;
+                }
+                if argc == payload.len() { return self.cover(1, vidx, row); }
+                self.cover_partial()
             },
         }
     }
@@ -2356,17 +2761,35 @@ impl Checker {
         let f = self.tree.fors[fi as u64];
         let mut vty = Ty.I64;
         if f.is_range {
-            let st = self.expr(f.start, Ty.Infer);
-            self.check_expr(f.end, st);
-            if !int_type(st) && st != Ty.Error && st != Ty.Infer {
-                self.diag(String.from("T0066"), "`for` range bounds must be an integer, found `{name(st)}`", span);
+            let mut st = Ty.Error;
+            let mut et = Ty.Error;
+            if self.is_int_literal(f.start) && !self.is_int_literal(f.end) {
+                et = self.expr(f.end, Ty.Infer);
+                let mut sh = Ty.Infer;
+                if int_type(et) { sh = et; }
+                st = self.expr(f.start, sh);
+            } else {
+                st = self.expr(f.start, Ty.Infer);
+                let mut eh = Ty.Infer;
+                if int_type(st) { eh = st; }
+                et = self.expr(f.end, eh);
             }
-            vty = if int_type(st) { st } else { Ty.I64 };
+            vty = Ty.Error;
+            if st != Ty.Error && et != Ty.Error {
+                if !int_type(st) || st != et {
+                    let rs = self.tree.exprs[f.start as u64].span;
+                    let re = self.tree.exprs[f.end as u64].span;
+                    self.diag(String.from("T0028"), "range bounds must have the same integer type, found `{name(st)}` and `{name(et)}`", token.Span { start: rs.start, end: re.end });
+                } else {
+                    vty = st;
+                }
+            }
         } else {
             let it = self.expr(f.iterable, Ty.Infer);
             match it {
                 Ty.Vec(code) => { vty = ty_from_code(code); },
                 Ty.Slice(code) => { vty = ty_from_code(code); },
+                Ty.Array(ai) => { vty = self.array_elem(ai); },
                 _ => {
                     vty = Ty.Error;
                     if it != Ty.Error && it != Ty.Never {
@@ -2729,6 +3152,7 @@ impl Checker {
             Ty.Vec(c) => "Vec<{self.tname(ty_from_code(c))}>",
             Ty.Slice(c) => "Slice<{self.tname(ty_from_code(c))}>",
             Ty.Param(i) => self.pnames[i as u64],
+            Ty.Array(i) => "[{self.tname(ty_from_code(self.arrays[i as u64].elem))}; {self.arrays[i as u64].len}]",
             _ => name(ty),
         }
     }
@@ -2795,6 +3219,7 @@ impl Checker {
         match ty {
             Ty.Vec(c) => self.type_depth(ty_from_code(c)),
             Ty.Slice(c) => self.type_depth(ty_from_code(c)),
+            Ty.Array(i) => self.type_depth(ty_from_code(self.arrays[i as u64].elem)),
             Ty.Struct(i) => self.args_depth(self.structs[i as u64].targs),
             Ty.Enum(i) => self.args_depth(self.enums[i as u64].targs),
             _ => 0,
@@ -2827,6 +3252,7 @@ impl Checker {
             Ty.Param(_) => true,
             Ty.Vec(c) => self.contains_param(ty_from_code(c)),
             Ty.Slice(c) => self.contains_param(ty_from_code(c)),
+            Ty.Array(i) => self.contains_param(ty_from_code(self.arrays[i as u64].elem)),
             Ty.Struct(i) => self.args_have_param(self.structs[i as u64].targs),
             Ty.Enum(i) => self.args_have_param(self.enums[i as u64].targs),
             _ => false,
@@ -2995,6 +3421,13 @@ impl Checker {
                 if s == Ty.Infer || s == Ty.Error { return s; }
                 Ty.Slice(ty_code(s))
             },
+            Ty.Array(ai) => {
+                let elem = self.array_elem(ai);
+                if !self.contains_param(elem) { return ty; }
+                let s = self.subst(elem, params, map, span);
+                if s == Ty.Infer || s == Ty.Error { return s; }
+                self.array_ty(s, self.arrays[ai as u64].len, span)
+            },
             Ty.Struct(_) => self.subst_instance(ty, params, map, span),
             Ty.Enum(_) => self.subst_instance(ty, params, map, span),
             _ => ty,
@@ -3041,6 +3474,15 @@ impl Checker {
             Ty.Slice(pc) => {
                 match arg {
                     Ty.Slice(ac) => { return self.unify(ty_from_code(pc), ty_from_code(ac), params, map); },
+                    _ => { return Unif { ok: false, map: map }; },
+                }
+            },
+            Ty.Array(pi) => {
+                match arg {
+                    Ty.Array(ai) => {
+                        if self.arrays[pi as u64].len != self.arrays[ai as u64].len { return Unif { ok: false, map: map }; }
+                        return self.unify(self.array_elem(pi), self.array_elem(ai), params, map);
+                    },
                     _ => { return Unif { ok: false, map: map }; },
                 }
             },
@@ -3268,6 +3710,7 @@ impl Checker {
                     v += 1;
                 }
             },
+            Ty.Array(ai) => { kids.push(self.array_elem(ai)); },
             _ => { return false; },
         }
         let mut c: u64 = 0;
@@ -3600,6 +4043,9 @@ impl Checker {
             if self.contains_ty(Ty.Struct(i as u32), Ty.Struct(i as u32)) {
                 let decl = self.tree.structs[self.structs[i].node as u64];
                 self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
+            } else if self.leaf_count(Ty.Struct(i as u32), Vec.new()) > self.max_leaves() {
+                let decl = self.tree.structs[self.structs[i].node as u64];
+                self.diag(String.from("T0065"), "type `{decl.name}` is too large", decl.span);
             }
             i += 1;
         }
@@ -3610,6 +4056,9 @@ impl Checker {
             if self.contains_ty(Ty.Enum(i as u32), Ty.Enum(i as u32)) {
                 let decl = self.tree.enums[self.enums[i].node as u64];
                 self.diag(String.from("T0037"), "recursive type `{decl.name}` has infinite size", decl.span);
+            } else if self.leaf_count(Ty.Enum(i as u32), Vec.new()) > self.max_leaves() {
+                let decl = self.tree.enums[self.enums[i].node as u64];
+                self.diag(String.from("T0065"), "type `{decl.name}` is too large", decl.span);
             }
             i += 1;
         }
@@ -3742,6 +4191,8 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         cnt: Vec.new(),
         resolved: resolved,
         fn_types: Vec.new(),
+        arrays: Vec.new(),
+        cov: Vec.new(),
         marks: Vec.new(),
         owners: owners,
         file_marks: marks,
@@ -3763,6 +4214,15 @@ fn sort_diags(all: Vec<token.Diag>) -> Vec<token.Diag> {
     let mut i: u64 = 0;
     while i < all.len() {
         let d = all[i];
+        // trainc drops a diagnostic identical to an earlier one (code, span
+        // and message), as when a lowered `?` repeats a pattern error.
+        let mut again = false;
+        let mut p: u64 = 0;
+        while p < out.len() {
+            if out[p].code == d.code && out[p].start == d.start && out[p].end == d.end && out[p].msg == d.msg { again = true; }
+            p += 1;
+        }
+        if again { i += 1; continue; }
         out.push(d);
         let mut j = out.len() - 1;
         while j > 0 && out[j - 1].start > out[j].start {

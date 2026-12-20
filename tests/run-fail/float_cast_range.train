@@ -1,0 +1,7 @@
+// panic: value out of range for `u8` in `as` conversion
+depart {
+    let v = Vec.from([100.5, 200.9, 255.99, 256.0]);
+    for x in v {
+        say(x as u8);
+    }
+}

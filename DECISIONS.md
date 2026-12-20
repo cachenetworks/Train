@@ -812,6 +812,61 @@ its own source (every lexer `peek` copied the source buffer). By-value
 considered: reference counting every handle; rejected for now because the
 lent receiver removes the dominant cost with no runtime change.
 
+## D-068: Floats and scalar casts in the Train-written compiler
+
+*Proposed.* `f32` and `f64`, float literals and `as` between integers, floats,
+`char` and `bool` work through `trainself` and match `trainc`.
+
+- **Value model.** Every scalar stays an `i64` word. A float is its bit
+  pattern: an `f64` as its 64 bits, an `f32` as its 32 bits zero-extended.
+  Structs, enum payloads, `Vec` elements, generics, closures and function
+  signatures need no change; display kinds 112 (`f32`) and 113 (`f64`) join the
+  integer kinds, and the checker's type codes 12 and 13 map to them. Operations
+  `bitcast` (an `f32` also `trunc`/`zext`) to `float`/`double` at the use site
+  and back, so LLVM sees ordinary IEEE arithmetic: `fadd fsub fmul fdiv fneg`,
+  ordered `fcmp` for `< <= > >= ==` and unordered `une` for `!=`. Nothing
+  panics on float arithmetic. Alternative considered: real `double`/`float`
+  SSA values and allocas; rejected because it would touch every place a struct,
+  enum, vec slot or closure environment is built.
+- **Literals.** The compiler has no floating point, so a literal's spelling is
+  analysed as a decimal (`token.Dec`) and handed to LLVM as text:
+  `bitcast double 0.1 to i64`, with `fptrunc double .. to float` for `f32`, the
+  same double rounding as trainc's `v as f32`. The lexer reports `T0004` for a
+  malformed spelling and for one that rounds to infinity, by exact decimal
+  comparison with 2^1024 - 2^970; the checker reports `T0027` for an `f32`
+  literal at or above 2^128 - 2^103; the backend writes 0.0 for a literal below
+  half the smallest `f64` (LLVM would call it an underflow). Literals within
+  about 1e-20 of those thresholds are decided on the decimal, not the rounded
+  double.
+- **Printing** is `rt.carriage`'s `push_float`: NaN, `inf`, `-inf`, else the
+  shortest `%.Ng` (N from 1 to 17) that reads back equal (as an `f32` for
+  `f32`), exactly trainc's `__train_print_f64`. Train cannot format a float, so
+  `mem.ll` has the primitives (classify, widen, `strtod`, compare) and each
+  platform file `tr_fmt_g`, which calls the C library's `snprintf` (UCRT's
+  `__stdio_common_vsprintf` on Windows). This is the one place the runtime
+  needs libc beyond `malloc` and friends. Tested against trainc on 759 random
+  literals (as `f64` and `f32`), against a Python implementation of the same
+  algorithm on special values, and by `selfhost_llvm`'s float corpus.
+- **Casts.** Int to float uses `sitofp`/`uitofp`; float to float `fpext`/
+  `fptrunc`; float to int is `rt_ftoi` in `arith.ll`: truncate toward zero,
+  panic for NaN or a value outside the target (signed: `lo <= x < hi`;
+  unsigned: `-1 < x < hi`), as trainc does. Range panics now name the target
+  (`value out of range for `u8` in `as` conversion`), and negation has its own
+  check (`attempt to negate with overflow`), fixing `cast_overflow` and
+  `negate_overflow`. The checker's rules are trainc's: any numeric to any
+  numeric, `bool` and `char` to integers only, `u8`/`u32`/`char` to `char`.
+- **Equality.** Struct floats compare with `fcmp oeq` (NaN differs, `0.0 ==
+  -0.0`). trainc compares enum payload cells as integers, so a float inside an
+  enum equals another when the bits do (NaN equals NaN, `0.0` differs from
+  `-0.0`); the backend copies that quirk, including for structs reached through
+  an enum payload (a second `eqb_St` helper compares their floats as integers).
+- **Not done.** Floats in `unsafe extern "C"` signatures are rejected with
+  T0099 (trainc allows them). The C emitter was not extended: it rejects float
+  types and literals with T0099 as before.
+- **Bootstrap.** `trainself_bootstrap.py` now iterates until two consecutive
+  generations agree, since a seed built before a code generation change needs
+  one more round.
+
 ## D-067: The LLVM path has no C: Train runtime, IR shims, IR seeds, `trainself`
 
 *Proposed.* The project owner asked for the compiler to be entirely in Train
@@ -948,3 +1003,19 @@ reads `manifest.freight`, resolves versions against the Depot and writes
 Porting that tool to Train is separate work (TODO: Freight in Train); until
 then a build script or the Rust `train` tool supplies the directories.
 Tested in `selfhost_trainself`.
+
+## D-069: Arrays, `str`, `?`/`iter` lowering and nested exhaustiveness in the self-hosted compiler
+
+Fixed-size arrays `[T; N]` are checked with their own type (`Ty.Array`, interned
+length and element) and lowered in the LLVM backend as heap handles shaped like
+`Vec<T>`; value semantics come from the existing deep-copy-on-alias ownership.
+`str` is a distinct checker type (`Ty.Text`) backed by a String handle; foreign
+`str` arguments go through `rt_str_cstr`. The parser lowers `x?` and
+`for x in iter(src)` as `trainc`'s parser does. Match exhaustiveness is a port of
+`rows_exhaustive` over a cover arena (T0060 for nested patterns). Diagnostics
+are deduplicated by (code, span, message). Negation overflow uses `rt_wneg`.
+Seeds were refreshed by iterating the bootstrap to a fixed point by hand
+because the backend output changed (gen2 equals gen3). Still rejected: generic
+methods, function values in struct fields, floats, tasks, async, signals,
+array equality over boxed elements in the backend; `emit.carriage` rejects
+arrays and `str` with T0099.

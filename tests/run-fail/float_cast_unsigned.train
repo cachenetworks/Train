@@ -1,0 +1,7 @@
+// panic: value out of range for `u32` in `as` conversion
+depart {
+    let tiny: f32 = -0.5;
+    say(tiny as u32);
+    let below: f64 = -1.0;
+    say(below as u32);
+}

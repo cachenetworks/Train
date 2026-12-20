@@ -12,6 +12,19 @@ minor versions may contain breaking changes.
 - `trainself --check` reports diagnostics without writing anything. The
   parity scoreboard (`tests/parity.rs`) now runs through `trainself` built
   from the IR seeds: 83 match, 3 mismatch, 49 unsupported of 135.
+- Self-hosted compiler: `f32` and `f64`, float literals, arithmetic,
+  comparisons, shortest-form printing and `as` casts between integers, floats,
+  `char` and `bool` through `trainself`, matching `trainc` (D-068). A float is
+  its bit pattern in the 64-bit word; printing is a Train routine in the runtime
+  over libc `snprintf`/`strtod` reached from LLVM IR. Cast range panics now name
+  the target type and negation has its own overflow message, which fixes the
+  `cast_overflow` and `negate_overflow` parity cases. The lexer reports T0004
+  for malformed or too large float literals. `railway.math` now compiles. The
+  C backend still rejects floats with T0099. `trainself_bootstrap.py` iterates
+  to a fixed point.
+- Self-hosted compiler: fixed-size arrays, `str`, `?` and `iter` lowering,
+  nested-pattern exhaustiveness (T0060), diagnostic deduplication and
+  negation-overflow panics (D-069). Parity baseline grows from 85 to 112.
 - No C in the LLVM path (D-067). The LLVM backend links the Train-written
   runtime (`selfhost/rt/rt.carriage`, compiled by a new library mode) and
   LLVM IR files for checked arithmetic, raw memory, standard input, files and

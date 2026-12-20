@@ -12,11 +12,10 @@
   source as with the old C runtime (9 s against 3 s). Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports and rejects the same ones with
-  T0099 (no `f32`/`f64`, tasks, generic methods, closures in collections or
+  T0099 (no tasks, generic methods, closures in collections or
   struct fields). Checked arithmetic is a call into `arith.ll` per operation,
-  not inline IR. The runtime words some panics differently from `trainc` (casts,
-  negation, slice bounds); the backend shares those messages with the C
-  backend. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
+  not inline IR. Cast and negation panics read as in `trainc` (D-068); slice
+  bound panics are still worded differently. The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
 
 - The self-hosted compiler (`selfhost/`) reads Railway from a directory named
@@ -41,8 +40,9 @@
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
 - The self-hosted C backend holds every integer in a 64-bit `I` (`u64` as its
-  bit pattern) and has no floating-point types, so `as` casts to or from `f32`
-  and `f64` are rejected by the checker (T0099). Checked width arithmetic uses
+  bit pattern) and has no floating-point types: the checker accepts floats
+  (D-068) and the C emitter rejects them with T0099. Only the LLVM backend
+  compiles them. Checked width arithmetic uses
   table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
   intrinsics.
 - Self-hosted generics (no trait bounds) are monomorphized per distinct
@@ -92,11 +92,14 @@
 
   Integer literals are held as `u64` rather than `u128`, so a literal above
   `u64::MAX` is reported at lex time instead of being carried to a later range
-  check. Float literals keep their cleaned source text; the exact `f64` bit
-  pattern is not decoded yet.
-- Self-hosted native imports: `f64` and `str` parameters and `str` results are
-  rejected with T0099 (trainc accepts them; the subset has no floats or
-  borrowed `str`). The C backend declares an import with the C library's
+  check. Float literals keep their cleaned source text, which the LLVM backend
+  hands to LLVM; the compiler never decodes it to a number, so a literal within
+  about 1e-20 (relative) of the `f32` overflow, `f64` overflow or `f64`
+  underflow threshold is classified on its decimal value, which can differ from
+  `trainc` by one rounding.
+- Self-hosted native imports: `f32`/`f64` and `str` parameters and results are
+  rejected with T0099 (trainc accepts them; floats are not passed to C yet and
+  there is no borrowed `str`). The C backend declares an import with the C library's
   natural types (`int` for `i32`, `long long` for `i64`, `_Bool` for `bool`),
   so declaring a libc function with a different signature than its header
   (for example `abs(x: i64)`) fails at C compile time rather than being
@@ -253,17 +256,23 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 83
-  MATCH, 3 MISMATCH, 49 UNSUPPORTED of 135 cases): `run-fail/cast_overflow` and
-  `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
-  integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
-  not checked for exhaustiveness; T0060 missing).
-- Self-hosted multi-carriage limits: `railway.math` (uses `f64`) is rejected with T0099; `railway.vec`
-  (`Option<u64>` results) now compiles after the merge with integer widths, and `railway.text` is untested
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 94
+  MATCH, 1 MISMATCH, 45 UNSUPPORTED of 140 cases): `compile-fail/nested_not_exhaustive`
+  (nested patterns are not checked for exhaustiveness; T0060 missing). Floats
+  and casts (D-068) are done; `run-pass/scalar_cast`, `run-pass/conversions_equality`
+  (fixed-size arrays) and `compile-fail/cast_errors` (`str` field) stay UNSUPPORTED
+  for reasons outside floats.
+- **Self-hosted floats print through the C library.** `tr_fmt_g` calls
+  `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
+  `mem.ll`, as `trainc` does; Linux and macOS are untested. Float arithmetic is
+  inline LLVM IR, but every cast to an integer is a runtime call. Float equality
+  inside an enum payload compares bits, because `trainc` does (`E.A(nan) ==
+  E.A(nan)` is true, `0.0 != -0.0` there).
+- Self-hosted multi-carriage limits: `railway.math` (`f64`, D-068) and `railway.vec`
+  (`Option<u64>` results) now compile through the LLVM path, and `railway.text` is untested
   against the backend, Freight package modules are rejected, private field
   access is checked on field reads and `local.field = ..` writes only,
-  `compile-fail/private_field` and `run-pass/railway` are UNSUPPORTED (T0099 on
-  `str` fields and floats), a local variable named like a
+  `compile-fail/private_field` is UNSUPPORTED (T0099 on `str` fields), a local variable named like a
   boarded module hides the module in that carriage, module names that differ
   only by `.` versus `_` can collide after mangling, and resolver/checker
   diagnostics carry byte spans without a file name.
