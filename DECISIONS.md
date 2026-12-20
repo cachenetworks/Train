@@ -1594,3 +1594,23 @@ because boarding `driver` would pull in `sys` and `input`, which clash with
 the extern declarations of `trainlsp.train` (T0025) and need `fs.ll`. Two
 Signal bugs (definition of generic calls, definition of aliased locals) were
 fixed in `crates/locomotive/src/ide.rs` instead of being copied.
+
+## D-089: Retire the self-hosted C backend (2026-12-21)
+
+Since D-075 the LLVM path is validated, and it is the only one that supports
+floats, arrays, `str` and tasks. The C seed doubled the bootstrap work: every
+compiler change needed a C seed regeneration next to the IR seeds. The C
+backend is therefore retired: `selfhost/src/emit.carriage`, `compile.train`,
+`compile_paths.train`, `selfhost/seed/compile_paths.c`,
+`scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h` and `strvec.h`
+are removed. `selfhost/src/prelude.carriage` stays.
+
+Tests that used the C backend as a vehicle were ported to the LLVM drivers
+through `crates/locomotive/tests/support/llvm_backend.rs`. Tests whose subject
+was the C seed (`selfhost_fixed_point.rs`: the C fixed point and the seed
+rebuild) were removed, because `selfhost_llvm_fixed_point` and
+`selfhost_trainself` cover the same properties for the IR seeds.
+
+The C input shims `selfhost/runtime/input.c` and `files.c` stay, because the
+trainc-built front-end test drivers (`main`, `validate`, `load`, `check_paths`)
+link them, which keeps those tests independent of clang.

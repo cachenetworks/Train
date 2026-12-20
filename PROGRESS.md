@@ -2,6 +2,29 @@
 
 **Current version:** 1.0.0 "All Aboard" (2026-12-19)
 
+## Self-hosting status (2026-12-21)
+
+Done and measured (Linux x86-64, Arch, clang 23): `trainself` bootstraps from
+the IR seeds with clang alone; the parity scoreboard through `trainself` is
+337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 cases; `selfhost_diagnostics` has
+every compile-fail case byte-identical to trainc with an empty allow-list; the
+Train-written `train` tool has every command of the Rust tool, `debug`
+included; `trainfmt`, `trainlint` and `trainlsp` are compared with the Rust
+tools on the repository corpus. The self-hosted C backend and its seed were
+retired (D-089).
+
+Not done, so v2.0.0 is not released: macOS and Linux arm64 have not been run;
+Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21;
+objects and executables are not emitted without clang; `String`, `Vec` and
+`Slice` are still compiler built-ins (no raw storage primitives, and no mode
+that skips the core prelude, which needs an owner decision because it changes
+the language's safety model); the Rust compiler `trainc` is still the
+reference and stage 0 and has not been retired; small gaps are listed in
+[TODO](TODO.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md). Depot package signing
+(*Proposed*) waits for the project owner, and so does confirming the registry
+deployment (the registry is recorded as live below and in docs/FREIGHT.md, but
+the TODO item is still open).
+
 ## Formatter in Train (D-073)
 
 `selfhost/src/fmt.carriage` ports Rail (`crates/train-fmt`) to Train and
@@ -11,7 +34,8 @@
 `train_fmt::format` on all 222 Train files of the repository plus 55 further
 inputs (the Rust unit-test inputs and corner cases): 266 give identical bytes
 (198 of them already formatted), 11 are refused with the same message; a second
-run changes nothing. `trainfmt` takes files, not a project directory.
+run changes nothing. Since D-085 `trainfmt` also formats a project's `src/` and
+`tests/` and directories, like `train fmt` (which has no standard-input mode).
 
 ## Library separation (D-064)
 
@@ -24,8 +48,9 @@ up without rebuilding, new and nested modules, no-railway, missing directory,
 incompatible versions, custom core). `trainself`, the self-hosted compiler,
 finds, version-checks and reads both libraries the same way (D-076,
 `selfhost_libraries` test) and names the file and line:column of every
-diagnostic. The self-hosted compiler compiles itself to a fixed point:
-three stages emit byte-identical C (`selfhost_fixed_point` test, D-063). What stays built in: docs/INTRINSICS.md.
+diagnostic. The self-hosted compiler compiles itself to a fixed point: three
+stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
+default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
 
 ## Language server in Train (D-077)
 
@@ -57,7 +82,8 @@ program), `selfhost_rt` (signal queue), and the parity scoreboard.
 
 ## LLVM backend (D-065)
 
-`selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR. Since
+`selfhost/src/llvm.carriage` is the self-hosted compiler's only backend (it was
+ported from the C emitter, retired in D-089) and emits textual LLVM IR. Since
 D-067 nothing in this pipeline is C: the runtime is Train
 (`selfhost/rt/rt.carriage`, compiled by the backend's library mode) plus
 hand-written LLVM IR, and `selfhost/src/trainself.train` is a command line
@@ -72,13 +98,14 @@ strings, vecs or boxes, 2 leak-free loops, 24 generics, 15 traits, 51 floats,
 46 casts, 59 `tests/` run-pass and run-fail cases from the parity baseline), 0
 rejected with T0099, 0 failed, and `llvm_tasks_stress_runs` passes. On the
 same day `scripts/trainself_bootstrap.py` reached its fixed point with the
-checked-in seeds (compiler IR 10,308,100 bytes, runtime IR 351,507 bytes) and
-`scripts/selfhost_bootstrap.py --update` the C seed's (generations 1 and 2
-identical, 2,040,965 bytes). The LLVM driver compiles itself to a fixed
+checked-in seeds (compiler IR 10,308,100 bytes, runtime IR 351,507 bytes; the
+seeds have changed since). The C seed bootstrap that was measured alongside it
+has since been retired (D-089). The LLVM driver compiles itself to a fixed
 point: three stages emit byte-identical IR (8,091,538 bytes when first measured
-for D-065), checked by hand and by the ignored `selfhost_llvm_fixed_point` test. Stage 0 (built by
-`trainc`) needs about 7.5 minutes to compile the driver; the LLVM-built
-compiler needs 3 seconds.
+for D-065), checked by hand and by the ignored `selfhost_llvm_fixed_point` test.
+Stage 0 (built by `trainc`) needed about 7.5 minutes to compile the driver when
+that was measured (D-065); the seeded compiler is far faster (about 6 s on its
+own source with the runtime inlined, 2026-12-21).
 
 ## Linter in Train (D-074)
 
@@ -122,48 +149,36 @@ through branches, elements and generic arguments; and `let f = |x| ...;` is
 lowered by the Train parser as train-parser lowers it. `selfhost_llvm` gained a
 `closures` group of 13 leak-checked programs.
 
-### Self-hosted port (`selfhost/`, in progress)
+### Self-hosted port (`selfhost/`, current state)
 
-Traits (D-057): the checker registers trait declarations, checks `impl Trait
-for Struct` against them and supports `<T: A + B>` bounds on generic functions;
-the C backend copies default methods into each impl and reuses the per-instance
-monomorphization for static dispatch. Impls on enums, built-in scalar types and
-generic types (D-062) are supported: methods are filed under the impl type's
-code, an impl on a generic type is emitted once per instance (queued and
-emitted from the top level so instances do not nest on the stack), and bounds
-on struct, enum and impl parameters give T0013 as in trainc. `run-pass/traits`
-and `run-pass/trait_defaults` compile with output identical to trainc.
-
-The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
-
-The active Freight project reads source from stdin, lexes (UTF-8 with byte
-offsets), parses into an arena AST, type-checks and emits C. The parser covers
-structs, enums, match, loops, traits, impls, closures, interpolation and
-explicit move and borrow bindings. A scalar type checker (`check.carriage`:
-`i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-`struct`s with inherent `impl` methods, `enum`s and `match` with exhaustiveness
-checking, generic functions, structs and enums without trait bounds (inferred type arguments, checked per instance; monomorphized in the C backend), `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
-element assignment, `pop`, `slice`, `for` over a `Vec`/`Slice`, `Slice<T>`,
-and `String`/struct/enum elements), `String.slice`, `==`/`!=` on structs and enums of scalars,
-`unsafe extern "C"` imports, `unsafe fn` and `unsafe("reason")` blocks,
-the prelude `Option<T>`/`Result<T, E>`,
-functions, `if`/`else`, `while`,
-`loop`/`break`/`continue`, integer-range `for`, `let`,
-assignment, `say`/`assert`) performs literal inference and move/borrow checking
-(T0080/T0081/T0082, with branch, `match`, `break`/`continue` and method-receiver
-reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
-`runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
-differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. The backend keeps every integer in a 64-bit `I` and
-emits width-aware checked arithmetic, comparison and `as` casts per integer
-width (`i8`-`i64`, `u8`-`u64`), using the checker's per-expression types
-(`check.check_types`); `u64` is held as its bit pattern. `load.train` additionally loads a named entry
-file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
-shim), validated against `trainc` on multi-file projects; the `check_paths.train`/`compile_paths.train` drivers check and
-compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
-T0099. Generic functions, structs and enums without bounds are monomorphized
-(D-054). Closures and `fn` values (copy captures, T0088 capture rules,
-indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported, and the compiler compiles itself (D-063). Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060) and cross-carriage private field checks. The LLVM path also compiles `f32`/`f64` and float casts (D-068), fixed-size arrays, `str`, `?` and `iter` (D-069) and tasks (D-071); the C emitter rejects floats, arrays, `str` and tasks with T0099. See [build instructions](selfhost/README.md).
+The active Freight project in `selfhost/` reads source from stdin or a path,
+lexes (UTF-8 with byte offsets), parses into an arena AST, resolves modules,
+type-checks and emits LLVM IR through `llvm.carriage`, the only backend (the
+earlier C backend, its seed and its bootstrap script were removed, D-089; the
+tests that used it as a vehicle now run through the LLVM drivers by way of
+`crates/locomotive/tests/support/llvm_backend.rs`). The parser covers structs,
+enums, `match`, loops, traits, impls, closures, interpolation, tasks, signals
+and explicit move and borrow bindings. The checker (`check.carriage`) performs
+literal inference over every integer width, `bool`, `char`, floats, `str`,
+fixed-size arrays, owned `String`, `Vec<T>`, `Slice<T>`, structs and enums with
+exhaustive `match`, generics (functions, types and methods, monomorphised),
+traits and bounds (D-057, D-062), closures and `fn` values (D-059, D-079),
+`unsafe extern "C"` imports and the prelude `Option<T>`/`Result<T, E>`. It
+does move and borrow checking (T0080 to T0082, with branch, `match`,
+`break`/`continue` and method-receiver reservation parity; see
+[docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)) and T0087 on
+task handles (D-088). Owned `String`/`Vec` values, and structs and enums that
+contain them, have value semantics and are freed deterministically (D-058):
+deep copy at each copy point, `move` transfers, scope-end and early-exit frees.
+`crates/locomotive/tests/selfhost_ownership.rs` compares programs with trainc
+and checks zero live objects at exit. Checked arithmetic and `as` casts are
+width-aware (`arith.ll`). `loader.carriage` and `modules.carriage` load a named
+entry file and every carriage it boards, including `railway.*` (D-060), with
+cross-carriage private field checks. The remaining limits are in
+[KNOWN_ISSUES](KNOWN_ISSUES.md). See [build instructions](selfhost/README.md).
+`crates/locomotive/tests/selfhost.rs` and the parity scoreboard compare the
+checker (diagnostics, exit status) and generated programs (output) with
+`trainc`.
 
 ### Project tool in Train (D-072)
 
@@ -172,22 +187,24 @@ carriages) ports the Rust `train` tool's manifest reader, Freight resolution,
 `freight.lock`, Depot, `new`/`init`/`inspect`/`assemble`/`depart`/`test`/
 `clean`/`publish --local`. Built by `trainself` (`trainself_bootstrap.py
 --install DIR` produces `DIR/train`) and tested against the Rust tool on the
-same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (8 tests:
+same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (21 tests now:
 lockfile bytes, every resolution and manifest error, Depot flow, scaffolding,
-exit codes, tickets with timeouts, native inputs; they pass on Windows and,
-since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`).
+exit codes, tickets with timeouts, native inputs, and the commands below; the
+first eight passed on Windows and, since 2026-12-20, on Linux x86-64, the first
+run of `fs_unix.ll`; the whole file was last run on Linux x86-64 only).
 
 Since D-078 the tool also formats, lints and repairs: `train fmt`, `train
 lint` and `train repair` run Rail and the Inspector in process and match the
 Rust tool's messages, exit codes and resulting files on the differential tests
-(13 tests in all, run on Linux x86-64). It writes JSON diagnostics and reads
+(run on Linux x86-64). It writes JSON diagnostics and reads
 the core library and Railway from disk with the same discovery and version
 checks as `trainself`.
 
 Since D-081 it also has `doc` (byte-identical pages), `speedtest`, `repl`,
 `login`, `publish` to the registry and fetching on resolve, the last three
-through the system `curl` (18 differential tests in all, Linux x86-64). Left in
-Rust: `debug`, because the LLVM backend emits no debug information.
+through the system `curl` (Linux x86-64). Since D-086 it has `debug` too
+(Conductor, with `-O0 -g` builds), so the Train-written tool has every command
+of the Rust tool.
 
 ### Bootstrap subset (`bootstrap/self`)
 
@@ -300,13 +317,18 @@ Four runtime benchmarks in `benches/` with Rust references and a runner
   with `cc` and run, in debug and release (`scripts/cross_check_linux.py`).
   CI is configured but has not run.
 - Linux x86-64 (Arch Linux, clang 23, native), 2026-12-20, the self-hosted
-  LLVM path: the IR seed and C seed bootstraps reach their fixed points, the
-  parity scoreboard is 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED of 168, and
-  `selfhost_llvm` (457 programs, with floats and tasks on pthreads),
-  `llvm_tasks_stress_runs` and `selfhost_train_tool` (8 tests) pass. Earlier
-  the same path ran under WSL 2 (Debian 13, clang 19.1.7; D-075,
+  LLVM path: the IR seed bootstrap reaches its fixed point, `selfhost_llvm`
+  (457 programs, with floats and tasks on pthreads), `llvm_tasks_stress_runs`
+  and `selfhost_train_tool` pass (the C seed bootstrap run that day has since
+  been retired, D-089). On 2026-12-21 (same machine) the parity scoreboard
+  through `trainself` is 337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 cases, and
+  `selfhost_diagnostics` has every compile-fail case byte-identical to trainc.
+  Earlier the same path ran under WSL 2 (Debian 13, clang 19.1.7; D-075,
   [docs/PLATFORMS.md](docs/PLATFORMS.md)). macOS and Linux arm64 have not been
-  run.
+  run, and Windows has not been re-run since the changes of 2026-12-20 and
+  2026-12-21 (CodeView debug information, the merged-IR link, the fs link in
+  `trainself`, the Unix and Windows platform shims); the earlier Windows results
+  above are dated records.
 
 ## Tests
 

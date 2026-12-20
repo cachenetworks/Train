@@ -2,8 +2,8 @@
 
 `rt.carriage` is the runtime for owned strings, vectors and boxes: handle
 tables, growth, UTF-8 encoding, deep copies, slices, printing and the panic
-messages. It is a port of `selfhost/runtime/strvec.h` and the printing half of
-`checked.h`, with the same function names and behaviour.
+messages. It began as a port of the retired C backend's string, vector and printing
+runtime, with the same function names and behaviour.
 It also exports `fn_copy` and `fn_free` for function-value blocks
 `[code, count, drop, captures...]` (D-079).
 
