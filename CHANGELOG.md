@@ -11,6 +11,14 @@ minor versions may contain breaking changes.
   which calling an unsafe function is T0083 (an `unsafe fn` body is not itself
   an unsafe context). The C backend declares each import with the C library's
   own parameter types (`int`, `long long`, ...) and calls it directly.
+- Self-hosted port (`selfhost/`): generic functions, structs and enums without
+  trait bounds. The checker infers type arguments like `trainc` (T0070 cannot
+  infer, T0071 too many instantiations, T0072 wrong number of type arguments),
+  checks each generic body once generically and once per instance, and the C
+  backend monomorphizes (one C function and typedef per instance, named in
+  first-use order). Result values of `if` and `match` now carry their struct
+  or enum type in the C backend. Differential tests in
+  `crates/locomotive/tests/selfhost_generics.rs` (D-054).
 - Self-hosted checker: ownership and borrow parity with `trainc` for the
   supported subset. `match` arms are checked independently and merged
   exactly, `break` and `continue` carry their move state to the loop exit and

@@ -7,6 +7,18 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
+- Self-hosted generics (no trait bounds) are monomorphized per distinct
+  argument *shape* in the C backend: every integer width is the same `I`, so
+  `Pair<i32, i64>` and `Pair<i64, i64>` share one instance. Instance
+  generation is capped differently from `trainc`: type instances nest at most
+  64 deep and the struct and enum tables hold fewer than 990 entries (both
+  report T0071), and generic function instances are capped at 1000 as in
+  `trainc`. A generic enum whose payload is a struct or enum checks but is
+  rejected by the C backend with T0099, like non-generic ones. Trait-bounded
+  generics (`<T: Trait>`), explicit type arguments and generic methods stay
+  rejected (T0099). The backend infers type arguments from argument values and
+  the expected type of a `let` annotation, function result or `return`; a type
+  argument only a later use would determine is rejected.
 - Self-hosted owned values are never freed before the process exits. Loops
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
