@@ -69,6 +69,7 @@ run-fail/min_div_neg_one
 run-fail/string_boundary
 run-fail/vector_index
 run-fail/vector_pop
+run-pass/collections
 run-pass/control_flow
 run-pass/foreign
 run-pass/hello

@@ -139,7 +139,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Published documentation and tutorials (https://trainlang.xyz/learn.html and /docs/, rendered from this repository)
 - [x] Stable release ([v1.0.0](https://github.com/cachenetworks/Train/releases/tag/v1.0.0): Windows and Linux x86-64 archives)
 
-## Phase 8 — Self-hosting (v2.0)
+## Phase 8 â€” Self-hosting (v2.0)
 
 Two compilers written in Train exist. The first is the
 [native bootstrap subset](bootstrap/README.md), a small reference compiler
@@ -159,7 +159,7 @@ by differential tests in `crates/locomotive/tests/`.
 - [x] Lexer with recovery and UTF-8 decoding (`token.carriage`, `lexer.carriage`)
 - [x] Parser and arena AST: items, types, expressions, `struct`/`enum`, `match`, `for`, traits, impls, closures, foreign functions (`ast.carriage`, `parser.carriage`)
 - [x] Type checker with literal inference: all integer widths, `bool`, `char`, `String`, `Vec`, `Slice`, structs, enums, exhaustive `match`, generics, traits and bounds, closures (`check.carriage`)
-- [x] Ownership and borrow checking for the supported language (T0080–T0082, D-052)
+- [x] Ownership and borrow checking for the supported language (T0080â€“T0082, D-052)
 - [x] C emitter with value-copy semantics and deterministic frees (`emit.carriage`, D-058)
 - [x] Source from stdin or a named path; module loading with trainc's `board` lookup order (D-053)
 - [x] Multiple carriages, `pub` visibility, private fields, `railway.*` modules (D-055, D-060)
@@ -172,8 +172,8 @@ by differential tests in `crates/locomotive/tests/`.
 - [x] Parity harness and scoreboard against every `tests/` case (D-051)
 
 ### Self-hosted port: open
-- [ ] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test)
-- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 82 of 134 match, 5 mismatch, 47 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
+- [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
+- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 83 of 135 match, 3 mismatch, 49 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
   - [ ] `f32`/`f64` (blocks `railway.math`)
   - [ ] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`)
   - [ ] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`)
@@ -194,7 +194,7 @@ by differential tests in `crates/locomotive/tests/`.
 - [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
 - [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
 - [ ] A mode that skips the core prelude
-- [ ] Rebuild the self-hosted compiler from its own C output without Rust (seed bootstrap script)
+- [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test)
 
 ## Needs the project owner
 
