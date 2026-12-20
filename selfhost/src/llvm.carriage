@@ -1,7 +1,8 @@
 carriage llvm;
 
-// LLVM IR backend: a port of `emit.carriage` that emits textual LLVM IR (opaque
-// pointers) over the same value model and runtime entry points. See D-065.
+// LLVM IR backend: emits textual LLVM IR (opaque pointers). It began as a
+// port of the retired C backend, with the same value model and runtime entry
+// points. See D-065.
 
 // Emit only after check.check succeeds. Every expression is evaluated into
 // a fresh temporary, including arguments whose order C leaves unspecified.

@@ -2,6 +2,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+#[path = "support/llvm_backend.rs"]
+mod llvm_backend;
+use llvm_backend::Backend;
+
 #[test]
 fn parse_piped_source() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
@@ -360,23 +364,19 @@ fn parse_piped_source() {
         assert_eq!(status, Some(i32::from(!reference.status.success())), "{source}: {text}");
         assert!(text.contains(diagnostic) && errors.contains(diagnostic), "{source}: {text} / {errors}");
     }
-    assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
-        .arg(root.join("src/compile.train"))
-        .arg("--link")
-        .arg(&objects[0])
-        .arg("-o")
-        .arg(&exe)
-        .status()
-        .unwrap()
-        .success());
-    let tool = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .get_compiler();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Programs compiled by the self-hosted LLVM backend (stdin driver) and by
+/// `trainc`: same output, exit status and panic messages.
+#[test]
+fn codegen_matches_trainc() {
+    let Some(llvm) = Backend::new("codegen") else {
+        return;
+    };
+    let dir = llvm.dir.clone();
+    let fixture = dir.join("compare.train");
+    let run = |bytes: &[u8]| llvm.compile(bytes);
     let program = dir.join(locomotive::exe_name("generated"));
     let native = dir.join(locomotive::exe_name("reference"));
     let mut failures: Vec<String> = Vec::new();
@@ -566,16 +566,8 @@ fn parse_piped_source() {
             failures.push(format!("{source}: self-hosted compile failed: {code}"));
             continue;
         }
-        std::fs::write(dir.join("program.c"), &code).unwrap();
-        let mut cc = tool.to_command();
-        cc.current_dir(&dir).arg("program.c");
-        if tool.is_like_msvc() {
-            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
-        } else {
-            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-        }
-        if !cc.status().unwrap().success() {
-            failures.push(format!("{source}: generated C did not compile:\n{code}"));
+        if let Err(why) = llvm.build(&code, &program) {
+            failures.push(format!("{source}: {why}\n{code}"));
             continue;
         }
         std::fs::write(&fixture, source).unwrap();
@@ -609,15 +601,7 @@ fn parse_piped_source() {
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
-        std::fs::write(dir.join("program.c"), &code).unwrap();
-        let mut cc = tool.to_command();
-        cc.current_dir(&dir).arg("program.c");
-        if tool.is_like_msvc() {
-            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
-        } else {
-            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-        }
-        assert!(cc.status().unwrap().success(), "{code}");
+        llvm.build(&code, &program).unwrap_or_else(|why| panic!("{source}: {why}\n{code}"));
         std::fs::write(&fixture, source).unwrap();
         assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
             .arg(&fixture)
@@ -643,15 +627,7 @@ fn parse_piped_source() {
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
-        std::fs::write(dir.join("program.c"), &code).unwrap();
-        let mut cc = tool.to_command();
-        cc.current_dir(&dir).arg("program.c");
-        if tool.is_like_msvc() {
-            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
-        } else {
-            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-        }
-        assert!(cc.status().unwrap().success(), "{code}");
+        llvm.build(&code, &program).unwrap_or_else(|why| panic!("{source}: {why}\n{code}"));
         std::fs::write(&fixture, source).unwrap();
         assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
             .arg(&fixture)
@@ -675,21 +651,19 @@ fn parse_piped_source() {
         };
         assert_eq!(strip(tail(&got)), strip(tail(&want)), "{source}");
     }
-    // Function values inside collections and struct fields belong to the
-    // LLVM backend; the frozen C backend rejects them, it does not guess.
+    // Function values inside collections and struct fields, and struct
+    // payloads (boxed, D-063), compile and run.
     for source in [
         "fn d(x: i64) -> i64 { x } depart { let v = Vec.from([d]); }",
         "depart { let v: Vec<fn(i64) -> i64> = Vec.new(); }",
         "struct S { f: fn(i64) -> i64 } depart { say(1); }",
+        "struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }",
     ] {
-        let (status, error) = run(source.as_bytes());
-        assert_eq!(status, Some(1), "{source}");
-        assert!(error.contains("T0099") && !error.contains("#include"), "{source}: {error}");
+        let (status, ir) = run(source.as_bytes());
+        assert_eq!(status, Some(0), "{source}: {ir}");
+        llvm.build(&ir, &program).unwrap_or_else(|why| panic!("{source}: {why}"));
+        assert_eq!(Command::new(&program).status().unwrap().code(), Some(0), "{source}");
     }
-    let (status, error) = run(b"struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }");
-    // Struct payloads are boxed and supported (D-063).
-    assert_eq!(status, Some(0), "{error}");
-    assert!(error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -867,11 +841,14 @@ fn load_named_paths_and_carriages() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Cross-carriage name resolution in the self-hosted checker and C backend,
+/// Cross-carriage name resolution in the self-hosted checker and LLVM backend,
 /// against trainc on multi-file projects: accepted programs, visibility and
 /// boarding errors, and run-pass output.
 #[test]
 fn multi_carriage_resolution() {
+    let Some(llvm) = Backend::new("modules") else {
+        return;
+    };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
     let dir = std::env::temp_dir().join(format!("train-modules-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -897,7 +874,6 @@ fn multi_carriage_resolution() {
         exe
     };
     let checker = build("check_paths.train", "check_paths");
-    let compiler = build("compile_paths.train", "compile_paths");
     let drive = |exe: &Path, entry: &Path| {
         // The Railway directory is the repository's `railway/`, named by TRAIN_RAILWAY.
         let mut child = Command::new(exe)
@@ -923,14 +899,9 @@ fn multi_carriage_resolution() {
         let result = child.wait_with_output().unwrap();
         (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
     };
-    let tool = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .get_compiler();
+    let railway = root.join("../railway");
+    let slash = |p: &Path| p.to_str().unwrap().replace('\\', "/");
+    let compile = |entry: &Path| llvm.compile_path(&slash(entry), Some(&railway));
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
     let util = ("util.carriage", "carriage util;\npub fn add(a: i64, b: i64) -> i64 { a + b }\nfn hidden() -> i64 { 7 }\npub fn twice(n: i64) -> i64 { add(n, n) }\npub struct Pt { pub x: i64, pub y: i64 }\npub struct Sealed { pub a: i64, b: i64 }\npub enum Shape { Dot, Sq(i64) }\nstruct Secret { v: i64 }\nenum Hidden { H }\npub fn make(v: i64) -> Pt { Pt { x: v, y: v + 1 } }\npub fn area(s: Shape) -> i64 { match s { Shape.Dot => 0, Shape.Sq(n) => n * n } }");
     let cases: &[Case] = &[
@@ -995,24 +966,16 @@ fn multi_carriage_resolution() {
         assert_eq!(status, Some(i32::from(!code.is_empty())), "{name}: {text}");
         assert!(text.contains(code) && errors.contains(code), "{name}: {text} / {errors}");
         if !code.is_empty() {
-            let (status, text) = drive(&compiler, &entry);
+            let (status, text) = compile(&entry);
             assert_eq!(status, Some(1), "{name}: {text}");
-            assert!(!text.contains("#include"), "{name}: {text}");
+            assert!(text.contains(code) && !text.contains("define "), "{name}: {text}");
             continue;
         }
-        let (status, c_code) = drive(&compiler, &entry);
-        assert_eq!(status, Some(0), "{name}: {c_code}");
+        let (status, ir) = compile(&entry);
+        assert_eq!(status, Some(0), "{name}: {ir}");
         let program = dir.join(locomotive::exe_name(&format!("generated{index}")));
         let native = dir.join(locomotive::exe_name(&format!("reference{index}")));
-        std::fs::write(project.join("program.c"), &c_code).unwrap();
-        let mut cc = tool.to_command();
-        cc.current_dir(&project).arg("program.c");
-        if tool.is_like_msvc() {
-            cc.arg("/I").arg(root.join("runtime")).arg(format!("/Fe{}", program.display()));
-        } else {
-            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-        }
-        assert!(cc.status().unwrap().success(), "{name}: {c_code}");
+        llvm.build(&ir, &program).unwrap_or_else(|why| panic!("{name}: {why}"));
         assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
             .arg(&entry)
             .arg("-o")
@@ -1025,27 +988,30 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.status.code(), expected.status.code(), "{name}");
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
-    // Railway modules load from the external `railway/` directory. `railway.math` has `f64`
-    // helpers: the checker accepts them, the C backend rejects them with T0099, never a crash or generated C. `railway.vec` returns
-    // `Option<u64>`, which the integer-width backend now compiles.
-    let project = dir.join("railway_rejects");
+    // Railway modules load from the external `railway/` directory and run like
+    // trainc's build: `railway.vec` returns `Option<u64>`, `railway.math` has
+    // `f64` helpers.
+    let project = dir.join("railway_modules");
     std::fs::create_dir_all(&project).unwrap();
     let entry = project.join("main.train");
     std::fs::write(&entry, "board railway.vec; depart { say(vec.sum(Vec.from([1, 2]))); }").unwrap();
     assert!(Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").status().unwrap().success());
     assert_eq!(drive(&checker, &entry).0, Some(0));
-    let (status, text) = drive(&compiler, &entry);
-    assert_eq!(status, Some(0), "{text}");
-    assert!(text.contains("#include") && !text.contains("T0099"), "{text}");
+    let program = dir.join(locomotive::exe_name("generated"));
+    let run_entry = |want: &str| {
+        let (status, ir) = compile(&entry);
+        assert_eq!(status, Some(0), "{ir}");
+        llvm.build(&ir, &program).unwrap_or_else(|why| panic!("{why}"));
+        let ran = Command::new(&program).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), want);
+    };
+    run_entry("3");
     std::fs::write(&entry, "board railway.math; depart { say(math.gcd(12, 18)); }").unwrap();
-    // The checker supports floats now (D-068), so it accepts `railway.math`; the
-    // C backend does not, and rejects it cleanly.
+    // The checker supports floats (D-068), and so does the LLVM backend.
     let (status, text) = drive(&checker, &entry);
     assert_eq!(status, Some(0), "{text}");
     assert!(!text.contains("T0099"), "{text}");
-    let (status, text) = drive(&compiler, &entry);
-    assert_eq!(status, Some(1), "{text}");
-    assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
+    run_entry("6");
     // Railway is not embedded: the already-built self-hosted compiler picks up
     // a modified copy of the library, named on the second input line or by
     // TRAIN_RAILWAY, and reports T0089 when no directory is given.
@@ -1059,19 +1025,9 @@ fn multi_carriage_resolution() {
         "board railway.extra; board railway.deep.well; depart { say(extra.nine() + well.depth()); }",
     )
     .unwrap();
-    let slash = |p: &Path| p.to_str().unwrap().replace('\\', "/");
-    let (status, c_code) = drive_with(&compiler, format!("{}\n{}\n", slash(&entry), slash(&custom)), None);
-    assert_eq!(status, Some(0), "{c_code}");
-    std::fs::write(dir.join("program.c"), &c_code).unwrap();
-    let program = dir.join(locomotive::exe_name("generated"));
-    let mut cc = tool.to_command();
-    cc.current_dir(&dir).arg("program.c");
-    if tool.is_like_msvc() {
-        cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
-    } else {
-        cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
-    }
-    assert!(cc.status().unwrap().success(), "{c_code}");
+    let (status, ir) = llvm.compile_path(&format!("{}\n{}\n", slash(&entry), slash(&custom)), None);
+    assert_eq!(status, Some(0), "{ir}");
+    llvm.build(&ir, &program).unwrap_or_else(|why| panic!("{why}"));
     let ran = Command::new(&program).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "49");
     // The same through the environment variable.
@@ -1081,13 +1037,14 @@ fn multi_carriage_resolution() {
     assert_eq!(status, Some(1), "{text}");
     assert!(text.contains("T0032"), "{text}");
     // No directory at all.
-    for exe in [&checker, &compiler] {
-        let (status, text) = drive_with(exe, slash(&entry), None);
-        assert_eq!(status, Some(1), "{text}");
-        assert!(text.contains("T0089") && !text.contains("#include"), "{text}");
-    }
+    let (status, text) = drive_with(&checker, slash(&entry), None);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("T0089"), "{text}");
+    let (status, text) = llvm.compile_path(&slash(&entry), None);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("T0089") && !text.contains("define "), "{text}");
     // A program that boards no Railway module needs no directory.
     std::fs::write(&entry, "depart { say(1); }").unwrap();
-    assert_eq!(drive_with(&compiler, slash(&entry), None).0, Some(0));
+    assert_eq!(llvm.compile_path(&slash(&entry), None).0, Some(0));
     std::fs::remove_dir_all(dir).unwrap();
 }

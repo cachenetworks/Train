@@ -1,5 +1,5 @@
 ; Checked integer arithmetic for the Train runtime, in LLVM IR.
-; A port of the arithmetic half of selfhost/runtime/checked.h. Every integer
+; It began as a port of the retired C backend's checked arithmetic. Every integer
 ; is held in an i64: signed and narrow unsigned values as their mathematical
 ; value, u64 as its bit pattern. A width code is the checker's type code:
 ; 4 i8, 5 i16, 6 i32, 7 i64, 8 u8, 9 u16, 10 u32, 11 u64. Each operation

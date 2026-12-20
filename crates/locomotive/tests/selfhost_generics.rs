@@ -1,16 +1,17 @@
-//! Differential tests of the self-hosted checker and C backend against
+//! Differential tests of the self-hosted checker and LLVM backend against
 //! `trainc` for generic functions, structs and enums (no trait bounds).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "support/llvm_backend.rs"]
+mod llvm_backend;
+use llvm_backend::Backend;
+
 struct Tools {
     dir: PathBuf,
-    root: PathBuf,
     validate: PathBuf,
-    compile: PathBuf,
-    cc: cc::Tool,
 }
 
 fn build_tools(tag: &str) -> Tools {
@@ -41,16 +42,7 @@ fn build_tools(tag: &str) -> Tools {
         exe
     };
     let validate = build("src/validate.train", "validate");
-    let compile = build("src/compile.train", "compile");
-    let cc = cc::Build::new()
-        .host(env!("TRAIN_HOST"))
-        .target(env!("TRAIN_HOST"))
-        .opt_level(1)
-        .debug(false)
-        .cargo_metadata(false)
-        .out_dir(&dir)
-        .get_compiler();
-    Tools { dir, root, validate, compile, cc }
+    Tools { dir, validate }
 }
 
 fn run(exe: &Path, bytes: &[u8]) -> (Option<i32>, String) {
@@ -151,7 +143,7 @@ fn generics_check_matches_trainc() {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// Programs compiled by the self-hosted C backend and by `trainc`; the two
+/// Programs compiled by the self-hosted LLVM backend and by `trainc`; the two
 /// executables must print the same output and exit with the same status.
 const RUN: &[&str] = &[
     r#"fn id<T>(x: T) -> T { x } depart { say(id(5)); say(id(true)); say(id('c')); say(id(String.from("hi"))); say(id(id(-3))); }"#,
@@ -182,32 +174,21 @@ const RUN: &[&str] = &[
 
 #[test]
 fn generics_codegen_matches_trainc() {
-    let tools = build_tools("codegen");
+    let Some(tools) = Backend::new("generics") else {
+        return;
+    };
     let fixture = tools.dir.join("compare.train");
     let program = tools.dir.join(locomotive::exe_name("generated"));
     let native = tools.dir.join(locomotive::exe_name("reference"));
     let mut failures = Vec::new();
     for source in RUN {
-        let (status, code) = run(&tools.compile, source.as_bytes());
+        let (status, code) = tools.compile(source.as_bytes());
         if status != Some(0) {
             failures.push(format!("{source}\n    self-hosted compile failed: {status:?} {code}"));
             continue;
         }
-        std::fs::write(tools.dir.join("program.c"), &code).unwrap();
-        let mut cc = tools.cc.to_command();
-        cc.current_dir(&tools.dir).arg("program.c");
-        if tools.cc.is_like_msvc() {
-            cc.arg("/I").arg(tools.root.join("runtime")).arg("/Fegenerated.exe");
-        } else {
-            cc.arg("-I").arg(tools.root.join("runtime")).arg("-o").arg(&program);
-        }
-        let built = cc.output().unwrap();
-        if !built.status.success() {
-            failures.push(format!(
-                "{source}\n    C compile failed:\n{}\n{}",
-                String::from_utf8_lossy(&built.stdout),
-                code
-            ));
+        if let Err(why) = tools.build(&code, &program) {
+            failures.push(format!("{source}\n    {why}\n{code}"));
             continue;
         }
         std::fs::write(&fixture, source).unwrap();
@@ -229,9 +210,9 @@ fn generics_codegen_matches_trainc() {
     // A generic enum with a struct payload compiles: the payload is boxed (D-063).
     {
         let source = "enum Opt<T> { Nothing, Just(T) } struct P { x: i64 } depart { let o = Opt.Just(P { x: 1 }); }";
-        let (status, code) = run(&tools.compile, source.as_bytes());
-        if status != Some(0) || !code.contains("#include") {
-            failures.push(format!("{source}\n    expected C, got {status:?}: {code}"));
+        let (status, code) = tools.compile(source.as_bytes());
+        if status != Some(0) || !code.contains("define ") {
+            failures.push(format!("{source}\n    expected IR, got {status:?}: {code}"));
         }
     }
     let _ = std::fs::remove_dir_all(&tools.dir);
