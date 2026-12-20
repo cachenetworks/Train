@@ -5,6 +5,18 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Tasks, async functions and signals in the Train-written compiler (D-071).
+  `track`, `spawn`, `await`, `cancel`, `cancelled()`, `emit`/`listen` and
+  `async fn` workers compile through the LLVM path with trainc's diagnostics
+  (T0084, T0085, T0086, T0087 handle analysis on the syntax tree, T0025,
+  T0021). The task runtime is Train (`task_*` in `selfhost/rt/rt.carriage`)
+  over OS threads (Win32 in `platform_windows.ll`, pthreads in
+  `platform_unix.ll`, untested): no C. The runtime state is thread-local, so
+  each task has its own string, vector and box tables; the cancel flags and the
+  signal queue sit behind one lock. Panics from tasks print one whole message.
+  Workers and signals over `f32`/`f64` stay unsupported (no floats yet). New
+  tests: `tests/run-pass` and `run-fail` task programs, 20 `compile-fail`
+  `task_*` cases, `selfhost_llvm` task groups and a repeated stress test.
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a

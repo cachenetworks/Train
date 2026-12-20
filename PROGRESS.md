@@ -15,6 +15,22 @@ Railway from disk (its embedded copy is gone); it keeps its own prelude
 (KNOWN_ISSUES). The self-hosted compiler compiles itself to a fixed point:
 three stages emit byte-identical C (`selfhost_fixed_point` test, D-063). What stays built in: docs/INTRINSICS.md.
 
+## Tasks, async and signals in the self-hosted compiler (D-071)
+
+`track`, `spawn`/`await`/`cancel`, `async fn`, `cancelled()` and signals
+(`emit`/`listen`) compile through `trainself` (LLVM backend). The parser lowers
+them to `@start_w`/`@join_w`/`@cancel_w`/`@emit_s`/`@listen_s`/`@cancelled`
+calls as `trainc` does; the checker types them and runs trainc's handle
+analysis (T0087) on the syntax tree. Workers run on OS threads: the task
+runtime is Train (`task_*` in `selfhost/rt/rt.carriage`) over Win32 thread,
+SRW lock and condition-variable primitives in `platform_windows.ll` (pthreads in
+`platform_unix.ll`, untested), with a thread-local runtime state block so every
+task owns its string, vector and box tables. No C is involved. Not supported:
+workers and signals over `f32`/`f64` (the self-hosted compiler has no floats
+yet), async functions as values and async methods. Tests: `selfhost_llvm`
+(task, task-panic groups and `llvm_tasks_stress_runs`, 25 runs of each stress
+program), `selfhost_rt` (signal queue), and the parity scoreboard.
+
 ## LLVM backend (D-065)
 
 `selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR. Since
