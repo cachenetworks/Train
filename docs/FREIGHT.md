@@ -81,9 +81,16 @@ project.
 Registry dependencies that are not in the local Depot are fetched from a
 remote registry and cached in the local Depot. The default registry is
 `https://trainlang.xyz`. Set `--registry <url>` or `TRAIN_REGISTRY` to use
-another one. Plain `http://` is accepted only for `localhost` and
-`127.0.0.1`. Redirects are not followed, so a token is never sent to a host
-the registry did not name.
+another one. A registry URL is `https://host[:port][/path]`; plain `http://`
+is accepted only when the host is exactly `localhost` or `127.0.0.1`. A port
+is 1 to 5 digits. The URL must be printable ASCII without spaces, and may not
+contain user information (`@` before the path), a query (`?`), a fragment
+(`#`) or a backslash, so `http://localhost:@remote.example/` is refused.
+Redirects are not followed, so a token is never sent to a host the registry
+did not name. After a publish the client checks that the `sha256` the
+registry reports is the archive's own. Text from the registry or the HTTP
+client shown in an error has every character outside printable ASCII
+replaced by `?`.
 
 > **Status:** the hosted registry at https://trainlang.xyz serves this
 > protocol. Get a token with `POST /depot/api/v1/tokens`, then `train login`.
@@ -132,7 +139,12 @@ Entries must be regular files with relative paths. Each `/`-separated
 component starts with a letter, digit or `_`, and contains only letters,
 digits, `_`, `-` and `.`. Symlinks, hard links, directories, devices, absolute
 paths, `..` components and backslashes are rejected, both by the server on
-publish and by the client on install.
+publish and by the client on install. So are components named after a
+Windows device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in
+any letter case, with or without an extension such as `nul.train`), and two
+entries whose paths differ only in letter case (`src/A.train` and
+`src/a.train`), which would overwrite each other on a case-insensitive file
+system. The client applies the same rules when it writes an archive.
 
 ### Installing
 

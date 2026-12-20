@@ -342,6 +342,48 @@ no:
   ret i32 0
 }
 
+declare ptr @_fdopen(i32, ptr)
+declare i64 @_lseeki64(i32, i64, i32)
+
+; Create (or empty) the file at `path` for writing and return a stream over
+; the same descriptor (`mode` is "wb"), so nothing is reopened by path. No
+; owner-only ACL is set (see tr_fs_private). Null on failure. Untested:
+; written without a Windows machine.
+define ptr @tr_fs_private_open(ptr %path, ptr %mode) {
+entry:
+  ; _O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY, _S_IREAD|_S_IWRITE.
+  %fd = call i32 @_open(ptr %path, i32 33537, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %f = call ptr @_fdopen(i32 %fd, ptr %mode)
+  %fbad = icmp eq ptr %f, null
+  br i1 %fbad, label %close, label %yes
+yes:
+  ret ptr %f
+close:
+  %c = call i32 @_close(i32 %fd)
+  br label %no
+no:
+  ret ptr null
+}
+
+; The size in bytes of the file at `path` (_O_RDONLY|_O_BINARY, then
+; _lseeki64 to the end), or -1 when it cannot be opened. Untested: written
+; without a Windows machine.
+define i64 @tr_fs_size(ptr %path) {
+entry:
+  %fd = call i32 @_open(ptr %path, i32 32768, i32 0)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %n = call i64 @_lseeki64(i32 %fd, i64 0, i32 2)
+  %c = call i32 @_close(i32 %fd)
+  ret i64 %n
+no:
+  ret i64 -1
+}
+
 declare i32 @_isatty(i32)
 
 ; Untested: written without a Windows machine.

@@ -42,14 +42,57 @@ pub fn registry_url(explicit: Option<&str>) -> Result<String, String> {
             .unwrap_or_else(|| DEFAULT_REGISTRY.to_string()),
     };
     let url = url.trim().trim_end_matches('/').to_string();
-    let https = url.strip_prefix("https://").is_some_and(|host| !host.is_empty());
-    let loopback = ["http://127.0.0.1", "http://localhost"].iter().any(|p| {
-        url.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
-    });
-    if url.contains(char::is_whitespace) || !(https || loopback) {
-        return Err(format!("registry `{url}` must be an https:// URL (plain http is allowed only for localhost)"));
-    }
+    check_url(&url)?;
     Ok(url)
+}
+
+/// A registry URL is `https://host[:port][/path]`, or `http://` with the host
+/// `localhost` or `127.0.0.1`. Only printable ASCII without spaces; no user
+/// information, query, fragment or backslash. A port is 1 to 5 digits.
+fn check_url(url: &str) -> Result<(), String> {
+    let bad = || format!("registry `{url}` must be an https:// URL (plain http is allowed only for localhost)");
+    if url.bytes().any(|b| b <= b' ' || b >= 0x7f) {
+        return Err(bad());
+    }
+    let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(bad());
+    };
+    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
+    if authority.contains('@') || url.contains(['?', '#', '\\']) {
+        return Err(format!(
+            "registry `{url}` must not contain user information (`@`), a query (`?`), a fragment (`#`) or a backslash"
+        ));
+    }
+    let h = if authority.starts_with('[') {
+        authority.find(']').ok_or_else(bad)? + 1
+    } else {
+        authority.find(':').unwrap_or(authority.len())
+    };
+    let (host, port) = authority.split_at(h);
+    if !port.is_empty() {
+        let digits = port.strip_prefix(':').ok_or_else(bad)?;
+        if digits.is_empty() || digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+    }
+    let host_ok = if https { !host.is_empty() } else { host == "localhost" || host == "127.0.0.1" };
+    if !host_ok {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+/// `text` with every character outside printable ASCII (control characters
+/// and every non-ASCII character) replaced by one `?`, so text from a
+/// registry or from the HTTP client cannot drive the terminal. The rule is
+/// the self-hosted client's (selfhost/src/registry.carriage), whose messages
+/// are printable ASCII.
+pub fn clean(text: &str) -> String {
+    text.chars().map(|c| if c == ' ' || c.is_ascii_graphic() { c } else { '?' }).collect()
 }
 
 /// Package names the registry accepts: 1 to 64 ASCII letters, digits, `-`
@@ -101,14 +144,14 @@ fn finish(
     url: &str,
     limit: u64,
 ) -> Result<Reply, String> {
-    let mut resp = result.map_err(|e| format!("cannot reach the registry at {url}: {e}"))?;
+    let mut resp = result.map_err(|e| format!("cannot reach the registry at {url}: {}", clean(&e.to_string())))?;
     let status = resp.status().as_u16();
     let body = resp
         .body_mut()
         .with_config()
         .limit(limit)
         .read_to_vec()
-        .map_err(|e| format!("reading the registry response from {url} failed: {e}"))?;
+        .map_err(|e| format!("reading the registry response from {url} failed: {}", clean(&e.to_string())))?;
     Ok(Reply { status, body })
 }
 
@@ -116,7 +159,7 @@ fn finish(
 fn server_message(reply: &Reply) -> String {
     serde_json::from_slice::<serde_json::Value>(&reply.body)
         .ok()
-        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_owned))
+        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(clean))
         .unwrap_or_else(|| format!("registry answered HTTP {}", reply.status))
 }
 
@@ -242,7 +285,15 @@ pub fn publish_package(base: &str, root: &Path, m: &Manifest) -> Result<String, 
     if reply.status == 201 {
         let value: serde_json::Value =
             serde_json::from_slice(&reply.body).map_err(|e| format!("registry reply is not JSON: {e}"))?;
-        return Ok(value.get("sha256").and_then(|v| v.as_str()).unwrap_or_default().to_string());
+        let reported = value.get("sha256").and_then(|v| v.as_str()).unwrap_or_default().to_ascii_lowercase();
+        let local = sha256_hex(&archive);
+        if reported != local {
+            return Err(format!(
+                "the registry reported sha256 `{}` for the upload, but the archive's sha256 is {local}",
+                clean(&reported)
+            ));
+        }
+        return Ok(local);
     }
     if reply.status == 401 {
         return Err(format!("{}; create a new token and run `train login <token>`", server_message(&reply)));
@@ -357,6 +408,36 @@ mod tests {
         assert!(registry_url(Some("ftp://trainlang.xyz")).is_err());
         assert!(registry_url(Some("https://")).is_err());
         assert!(registry_url(Some("https://a b.xyz")).is_err());
+        for good in
+            ["https://trainlang.xyz:8443/depot", "https://[::1]:443", "http://localhost:8080/x", "http://127.0.0.1/"]
+        {
+            assert!(registry_url(Some(good)).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://localhost:@evil.example/",
+            "http://127.0.0.1:@evil.example",
+            "http://localhost@evil.example",
+            "https://user:pw@trainlang.xyz",
+            "https://trainlang.xyz/?a=b",
+            "https://trainlang.xyz/#x",
+            "https://trainlang.xyz\\@evil",
+            "http://localhost.evil.example",
+            "http://localhost:80x",
+            "http://localhost:123456",
+            "http://localhost:",
+            "http://[::1]:8080",
+            "HTTPS://trainlang.xyz",
+            "https://:443",
+            "https://train\u{e9}.xyz",
+            "https://trainlang.xyz\u{7}",
+        ] {
+            assert!(registry_url(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn control_characters_are_cleaned() {
+        assert_eq!(clean("bad\u{1b}[31mred\n\u{9b}x \u{e9}t\u{e9}"), "bad?[31mred??x ?t?");
     }
 
     #[test]
