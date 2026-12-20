@@ -75,6 +75,19 @@ fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
     true
 }
 
+// The C-safe prefix of a module: dots become `_`, then `__`.
+pub fn prefix_of(bytes: Vec<i64>) -> String {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == 46 { s.push('_'); } else if c >= 32 && c < 127 { s.push(c as u8 as char); } else { s.push('?'); }
+        i += 1;
+    }
+    s.push_str("__");
+    s
+}
+
 pub fn text(bytes: Vec<i64>) -> String {
     let mut s = String.new();
     let mut i: u64 = 0;
@@ -162,7 +175,7 @@ fn dir_of(path: Vec<i64>) -> Vec<i64> {
 }
 
 // The last dotted segment, the name a module is referred to by.
-fn last_segment(name: Vec<i64>) -> Vec<i64> {
+pub fn last_segment(name: Vec<i64>) -> Vec<i64> {
     let mut from: u64 = 0;
     let mut i: u64 = 0;
     while i < name.len() {
@@ -255,6 +268,9 @@ struct Loader {
     diags: Vec<LDiag>,
     // Entry directory, used as the second place `board` looks.
     root: Vec<i64>,
+    // Arena sizes at the start of each module (stride 8: exprs, types, pats,
+    // items, lets, params, fors, closure params), plus one closing record.
+    marks: Vec<u64>,
 }
 
 // 0 = other, 1 = board, 2 = carriage, 3 = depart
@@ -289,7 +305,7 @@ impl Loader {
 
     // Process module `m`: parse it, validate its `carriage` declaration, and
     // queue what it boards.
-    fn process(&mut self, m: u64) {
+    fn process(&mut self, m: u64, shared: ast.Ast) -> ast.Ast {
         let src = self.srcs.get(m);
         let lexed = lexer.lex(src);
         let mut k: u64 = 0;
@@ -298,7 +314,15 @@ impl Loader {
             self.diag(d.code, d.msg, m, d.start, d.end);
             k += 1;
         }
-        let out = parser.parse(lexed.tokens);
+        self.marks.push(shared.exprs.len());
+        self.marks.push(shared.types.len());
+        self.marks.push(shared.pats.len());
+        self.marks.push(shared.items.len());
+        self.marks.push(shared.lets.len());
+        self.marks.push(shared.params.len());
+        self.marks.push(shared.fors.len());
+        self.marks.push(shared.closure_params.len());
+        let out = parser.parse_into(shared, lexed.tokens);
         k = 0;
         while k < out.diags.len() {
             let d = out.diags[k];
@@ -306,6 +330,7 @@ impl Loader {
             k += 1;
         }
         let a = out.ast;
+        let first_item = self.marks[m * 8 + 3];
         let name = self.names.get(m);
         let is_entry = m == 0;
         let n = a.items.len();
@@ -313,7 +338,7 @@ impl Loader {
         let mut carriages: u64 = 0;
         let mut first_carriage_at: u64 = n;
         let mut has_depart = false;
-        let mut i: u64 = 0;
+        let mut i: u64 = first_item;
         while i < n {
             let item = a.items[i];
             let code = kind_code(item.kind);
@@ -331,7 +356,7 @@ impl Loader {
         }
 
         if is_entry {
-            i = 0;
+            i = first_item;
             while i < n {
                 let item = a.items[i];
                 if kind_code(item.kind) == 2 {
@@ -348,7 +373,7 @@ impl Loader {
                 let declared = self.item_name(m, item.span.start, item.span.end, 8);
                 if !same(declared, self.names.get(m)) {
                     self.diag(String.from("T0034"), "carriage name `{text(declared)}` does not match its file name `{shown}.carriage`", m, item.span.start, item.span.end);
-                } else if first_carriage_at != 0 {
+                } else if first_carriage_at != first_item {
                     self.diag(String.from("T0034"), String.from("`carriage` must be the first item in the file"), m, item.span.start, item.span.end);
                 }
                 i = first_carriage_at + 1;
@@ -365,7 +390,7 @@ impl Loader {
         // Boards: each is `board a.b;`, keyword length 5. A module is referred
         // to by its last segment, so two boards sharing it collide.
         let mut seen = new_table();
-        i = 0;
+        i = first_item;
         while i < n {
             let item = a.items[i];
             if kind_code(item.kind) == 1 {
@@ -385,6 +410,7 @@ impl Loader {
             let end = self.srcs.get(m).len();
             self.diag(String.from("T0012"), String.from("no `depart` block found"), m, end, end);
         }
+        a
     }
 
     // Find the file for `target`, boarded from module `m`, and load it. Looked
@@ -429,6 +455,10 @@ pub struct LoadOut {
     pub diags: Vec<LDiag>,
     pub names: Table,
     pub paths: Table,
+    // Every module parsed into one shared arena; `marks` says which ids
+    // belong to which module (see `Loader.marks`; closed by a final record).
+    pub ast: ast.Ast,
+    pub marks: Vec<u64>,
 }
 
 // Load the entry file at `entry` and every carriage it reaches.
@@ -439,22 +469,32 @@ pub fn load(entry: Vec<i64>) -> LoadOut {
         srcs: new_table(),
         diags: Vec.new(),
         root: dir_of(entry),
+        marks: Vec.new(),
     };
+    let mut shared = ast.new_ast();
     let read = read_file(entry);
     if !read.found {
         l.names.add(main_name());
         l.paths.add(entry);
         l.srcs.add(Vec.new());
         l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
-        return LoadOut { diags: l.diags, names: l.names, paths: l.paths };
+        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, ast: shared, marks: l.marks };
     }
     l.names.add(main_name());
     l.paths.add(entry);
     l.srcs.add(read.bytes);
     let mut m: u64 = 0;
     while m < l.names.size() {
-        l.process(m);
+        shared = l.process(m, shared);
         m += 1;
     }
-    LoadOut { diags: l.diags, names: l.names, paths: l.paths }
+    l.marks.push(shared.exprs.len());
+    l.marks.push(shared.types.len());
+    l.marks.push(shared.pats.len());
+    l.marks.push(shared.items.len());
+    l.marks.push(shared.lets.len());
+    l.marks.push(shared.params.len());
+    l.marks.push(shared.fors.len());
+    l.marks.push(shared.closure_params.len());
+    LoadOut { diags: l.diags, names: l.names, paths: l.paths, ast: shared, marks: l.marks }
 }

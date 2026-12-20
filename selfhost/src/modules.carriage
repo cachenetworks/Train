@@ -1,0 +1,392 @@
+carriage modules;
+
+// Cross-carriage name resolution. The loader parses every module into one
+// shared arena (D-052); this pass then rewrites each module's nodes in place so
+// the single-file checker and C emitter see one flat program:
+//   * a non-entry module's own functions, structs and enums are renamed to
+//     `<module>__<name>` (dots in the module name become `_`);
+//   * `alias.f(..)`, `alias.S { .. }`, `alias.Type` and `alias.E.V` become the
+//     mangled name of the target module's item;
+//   * visibility (`pub`) and boarding are enforced here with trainc's codes.
+// The entry module keeps its names unchanged.
+board token;
+board ast;
+board loader;
+
+struct Res {
+    a: ast.Ast,
+    diags: Vec<token.Diag>,
+    marks: Vec<u64>,
+    count: u64,
+    full: Vec<String>,
+    alias: Vec<String>,
+    prefix: Vec<String>,
+    s_mod: Vec<u64>,
+    s_name: Vec<String>,
+    s_kind: Vec<u32>,
+    s_pub: Vec<bool>,
+    s_node: Vec<u32>,
+    v_owner: Vec<u64>,
+    v_alias: Vec<String>,
+    v_target: Vec<u64>,
+    locals: Vec<String>,
+    cur: u64,
+}
+
+pub struct Resolved {
+    pub ast: ast.Ast,
+    pub diags: Vec<token.Diag>,
+}
+
+impl Res {
+    fn diag(&mut self, code: String, msg: String, span: token.Span) {
+        self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+    }
+
+    fn mangle(&self, m: u64, name: String) -> String {
+        if m == 0 { return name; }
+        let mut s = self.prefix[m];
+        s.push_str(name);
+        s
+    }
+
+    fn find_sym(&self, m: u64, name: String) -> i64 {
+        let mut i: u64 = 0;
+        while i < self.s_mod.len() {
+            if self.s_mod[i] == m && self.s_name[i] == name { return i as i64; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    // Kind of `name` among the current module's own items (0 = none).
+    fn own_kind(&self, name: String) -> u32 {
+        let i = self.find_sym(self.cur, name);
+        if i < 0 { return 0; }
+        self.s_kind[i as u64]
+    }
+
+    fn is_local(&self, name: String) -> bool {
+        let mut i: u64 = 0;
+        while i < self.locals.len() {
+            if self.locals[i] == name { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // The module a boarded alias names from the current module, or -1. A
+    // local variable of the same name wins over the module.
+    fn target(&self, name: String) -> i64 {
+        if self.is_local(name) { return -1; }
+        let mut i: u64 = 0;
+        while i < self.v_owner.len() {
+            if self.v_owner[i] == self.cur && self.v_alias[i] == name { return self.v_target[i] as i64; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    // Resolve `alias.item` to the item's mangled name, rejecting private items.
+    fn lookup(&mut self, t: u64, alias: String, item: String, what: String, span: token.Span) -> String {
+        let i = self.find_sym(t, item);
+        if i >= 0 {
+            if !self.s_pub[i as u64] {
+                self.diag(String.from("T0033"), "{what} `{alias}.{item}` is private", span);
+            }
+        }
+        self.mangle(t, item)
+    }
+
+    fn collect(&mut self) {
+        let mut m: u64 = 0;
+        while m < self.count {
+            let mut i = self.marks[m * 8 + 3];
+            let end = self.marks[(m + 1) * 8 + 3];
+            while i < end {
+                let item = self.a.items[i];
+                match item.kind {
+                    ast.IKind.FnItem(id) => {
+                        let f = self.a.fns[id];
+                        self.add_sym(m, f.name, 1, f.public, id);
+                    },
+                    ast.IKind.StructItem(id) => {
+                        let s = self.a.structs[id];
+                        self.add_sym(m, s.name, 2, s.public, id);
+                    },
+                    ast.IKind.EnumItem(id) => {
+                        let e = self.a.enums[id];
+                        self.add_sym(m, e.name, 3, e.public, id);
+                    },
+                    ast.IKind.BoardItem(name) => {
+                        let mut j: u64 = 0;
+                        while j < self.count {
+                            if self.full[j] == name {
+                                self.v_owner.push(m);
+                                self.v_alias.push(self.alias[j]);
+                                self.v_target.push(j);
+                            }
+                            j += 1;
+                        }
+                    },
+                    _ => {},
+                }
+                i += 1;
+            }
+            m += 1;
+        }
+    }
+
+    fn add_sym(&mut self, m: u64, name: String, kind: u32, public: bool, node: u32) {
+        self.s_mod.push(m);
+        self.s_name.push(name);
+        self.s_kind.push(kind);
+        self.s_pub.push(public);
+        self.s_node.push(node);
+    }
+
+    fn collect_locals(&mut self, m: u64) {
+        self.locals = Vec.new();
+        let mut i = self.marks[m * 8 + 4];
+        let mut end = self.marks[(m + 1) * 8 + 4];
+        while i < end {
+            self.locals.push(self.a.lets[i].name);
+            i += 1;
+        }
+        i = self.marks[m * 8 + 5];
+        end = self.marks[(m + 1) * 8 + 5];
+        while i < end {
+            self.locals.push(self.a.params[i].name);
+            i += 1;
+        }
+        i = self.marks[m * 8 + 6];
+        end = self.marks[(m + 1) * 8 + 6];
+        while i < end {
+            self.locals.push(self.a.fors[i].name);
+            i += 1;
+        }
+        i = self.marks[m * 8 + 7];
+        end = self.marks[(m + 1) * 8 + 7];
+        while i < end {
+            self.locals.push(self.a.closure_params[i].name);
+            i += 1;
+        }
+    }
+
+    fn rewrite_exprs(&mut self, m: u64) {
+        let mut i = self.marks[m * 8];
+        let end = self.marks[(m + 1) * 8];
+        while i < end {
+            let e = self.a.exprs[i];
+            match e.kind {
+                ast.EKind.Call(name, args) => {
+                    if m != 0 && self.own_kind(name) == 1 {
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(self.mangle(m, name), args), span: e.span };
+                    }
+                },
+                ast.EKind.MethodCall(recv, mname, margs) => {
+                    let r = self.a.exprs[recv];
+                    match r.kind {
+                        ast.EKind.Ident(x) => {
+                            let t = self.target(x);
+                            if t >= 0 {
+                                let mangled = self.lookup(t as u64, x, mname, String.from("function"), e.span);
+                                self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(mangled, margs), span: e.span };
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                ast.EKind.Field(base, fname) => {
+                    let b = self.a.exprs[base];
+                    match b.kind {
+                        ast.EKind.Ident(x) => {
+                            let t = self.target(x);
+                            if t >= 0 {
+                                let si = self.find_sym(t as u64, fname);
+                                if si >= 0 {
+                                    let kind = self.s_kind[si as u64];
+                                    if kind == 2 || kind == 3 {
+                                        let mangled = self.lookup(t as u64, x, fname, String.from("type"), e.span);
+                                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(mangled), span: e.span };
+                                    }
+                                }
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                ast.EKind.Ident(x) => {
+                    if m != 0 && self.own_kind(x) == 3 {
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
+                    }
+                },
+                ast.EKind.StructLit(module, sname, inits) => {
+                    if module.len() == 0 {
+                        if m != 0 && self.own_kind(sname) == 2 {
+                            self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(module, self.mangle(m, sname), inits), span: e.span };
+                        }
+                    } else {
+                        let t = self.target(module);
+                        if t < 0 {
+                            self.diag(String.from("T0032"), "module `{module}` is not boarded here", e.span);
+                        } else {
+                            let mangled = self.lookup(t as u64, module, sname, String.from("type"), e.span);
+                            self.check_fields(t as u64, sname, inits, e.span);
+                            self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(String.new(), mangled, inits), span: e.span };
+                        }
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+    }
+
+    // A literal of another module's struct may only set `pub` fields.
+    fn check_fields(&mut self, t: u64, sname: String, inits: Vec<u32>, span: token.Span) {
+        let si = self.find_sym(t, sname);
+        if si < 0 { return; }
+        let decl = self.a.structs[self.s_node[si as u64]];
+        let mut k: u64 = 0;
+        while k < inits.len() {
+            let fname = self.a.field_inits[inits[k]].name;
+            let mut f: u64 = 0;
+            while f < decl.fields.len() {
+                let fd = self.a.field_decls[decl.fields[f]];
+                if fd.name == fname && !fd.public {
+                    self.diag(String.from("T0033"), "field `{fname}` of `{sname}` is private", span);
+                }
+                f += 1;
+            }
+            k += 1;
+        }
+    }
+
+    fn rewrite_types(&mut self, m: u64) {
+        let mut i = self.marks[m * 8 + 1];
+        let end = self.marks[(m + 1) * 8 + 1];
+        while i < end {
+            let t = self.a.types[i];
+            if t.module.len() == 0 {
+                if m != 0 && t.name.len() > 0 {
+                    let kind = self.own_kind(t.name);
+                    if kind == 2 || kind == 3 {
+                        self.a.types[i] = ast.TypeNode { module: t.module, name: self.mangle(m, t.name), args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };
+                    }
+                }
+            } else {
+                let target = self.target(t.module);
+                if target < 0 {
+                    self.diag(String.from("T0032"), "module `{t.module}` is not boarded here", t.span);
+                } else {
+                    let mangled = self.lookup(target as u64, t.module, t.name, String.from("type"), t.span);
+                    self.a.types[i] = ast.TypeNode { module: String.new(), name: mangled, args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn rewrite_pats(&mut self, m: u64) {
+        let mut i = self.marks[m * 8 + 2];
+        let end = self.marks[(m + 1) * 8 + 2];
+        while i < end {
+            let p = self.a.pats[i];
+            match p.kind {
+                ast.PatKind.Variant(path, has_args, args) => {
+                    if path.len() == 2 {
+                        if m != 0 && self.own_kind(path[0]) == 3 {
+                            let mut np: Vec<String> = Vec.new();
+                            np.push(self.mangle(m, path[0]));
+                            np.push(path[1]);
+                            self.a.pats[i] = ast.Pat { kind: ast.PatKind.Variant(np, has_args, args), span: p.span };
+                        }
+                    } else if path.len() == 3 {
+                        let t = self.target(path[0]);
+                        if t >= 0 {
+                            let mangled = self.lookup(t as u64, path[0], path[1], String.from("type"), p.span);
+                            let mut np: Vec<String> = Vec.new();
+                            np.push(mangled);
+                            np.push(path[2]);
+                            self.a.pats[i] = ast.Pat { kind: ast.PatKind.Variant(np, has_args, args), span: p.span };
+                        }
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+    }
+
+    // Rename a non-entry module's own declarations.
+    fn rewrite_decls(&mut self, m: u64) {
+        if m == 0 { return; }
+        let mut i = self.marks[m * 8 + 3];
+        let end = self.marks[(m + 1) * 8 + 3];
+        while i < end {
+            let item = self.a.items[i];
+            match item.kind {
+                ast.IKind.FnItem(id) => {
+                    let name = self.mangle(m, self.a.fns[id].name);
+                    self.a.fns[id].name = name;
+                },
+                ast.IKind.StructItem(id) => {
+                    let name = self.mangle(m, self.a.structs[id].name);
+                    self.a.structs[id].name = name;
+                },
+                ast.IKind.EnumItem(id) => {
+                    let name = self.mangle(m, self.a.enums[id].name);
+                    self.a.enums[id].name = name;
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+    }
+}
+
+// Resolve every module of the shared arena. `names` is the loader's module
+// table and `marks` its per-module arena offsets.
+pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolved {
+    let count = names.size();
+    let mut r = Res {
+        a: shared,
+        diags: Vec.new(),
+        marks: marks,
+        count: count,
+        full: Vec.new(),
+        alias: Vec.new(),
+        prefix: Vec.new(),
+        s_mod: Vec.new(),
+        s_name: Vec.new(),
+        s_kind: Vec.new(),
+        s_pub: Vec.new(),
+        s_node: Vec.new(),
+        v_owner: Vec.new(),
+        v_alias: Vec.new(),
+        v_target: Vec.new(),
+        locals: Vec.new(),
+        cur: 0,
+    };
+    let mut j: u64 = 0;
+    while j < count {
+        let bytes = names.get(j);
+        r.full.push(loader.text(bytes));
+        r.alias.push(loader.text(loader.last_segment(names.get(j))));
+        r.prefix.push(loader.prefix_of(names.get(j)));
+        j += 1;
+    }
+    r.collect();
+    let mut m: u64 = 0;
+    while m < count {
+        r.cur = m;
+        r.collect_locals(m);
+        r.rewrite_exprs(m);
+        r.rewrite_types(m);
+        r.rewrite_pats(m);
+        r.rewrite_decls(m);
+        m += 1;
+    }
+    Resolved { ast: r.a, diags: r.diags }
+}

@@ -158,3 +158,9 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
+- Self-hosted multi-carriage limits: private struct field access through `.` on
+  another module's value is not rejected (only struct literals are), `railway.*`
+  and Freight package modules are rejected, a local variable named like a
+  boarded module hides the module in that carriage, module names that differ
+  only by `.` versus `_` can collide after mangling, and resolver/checker
+  diagnostics carry byte spans without a file name.
