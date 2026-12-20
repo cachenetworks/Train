@@ -410,6 +410,20 @@ minor versions may contain breaking changes.
 - Experimental Train-written compiler and bytecode VM for a small integer
   subset in bootstrap/main.train. The default compiler remains unchanged.
 
+### Security
+
+- Registry clients (Rust and self-hosted `train`; D-082): registry URLs with
+  user information, a query, a fragment, a backslash, non-ASCII or control
+  bytes, or a malformed port are refused, and plain http needs a host of
+  exactly `localhost`/`127.0.0.1`. Previously `http://localhost:@host/` sent
+  requests and tokens in cleartext to `host`. Server and HTTP-client text in
+  errors has every character outside printable ASCII replaced by `?`.
+  Publishing checks the sha256 the registry reports. Package archives reject
+  Windows device names and paths that differ only in letter case, on read and
+  on write, and so does `depot_server.py`. The self-hosted client checks the
+  response size before reading it and writes private files through the
+  O_NOFOLLOW descriptor it created.
+
 ### Fixed
 
 - `trainc`: an associated function of a generic impl whose impl parameter

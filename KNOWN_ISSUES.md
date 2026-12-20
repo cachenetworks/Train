@@ -322,8 +322,12 @@
   Registry requests (`login`, `publish`, fetching on resolve) need the system
   `curl`; the wording of a network failure after "cannot reach the registry at
   URL: " differs from the Rust tool's. The Windows halves of the new runtime
-  services (clock, private files, terminal check, unlimited wait) are
-  untested. Human compiler diagnostics print in a one-line form with
+  services (clock, private files, file size, terminal check, unlimited wait)
+  are untested, and on Windows the credentials file and curl's request files
+  are created without an owner-only ACL, like the Rust tool: they rely on the
+  user profile and `%TEMP%` being private. The self-hosted `train` prints
+  non-ASCII text in messages as `?` per byte, so both registry clients reduce
+  text from the registry to printable ASCII. Human compiler diagnostics print in a one-line form with
   no source snippets and no warnings (lints are drawn in full, like the Rust
   tool). With `--message-format json` the objects have the Rust tool's shape,
   but `label` is always empty, `notes` is always `[]`, some spans end a few
@@ -339,7 +343,7 @@
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`
   `--timeout` kills the program through `CreateProcess` on Windows and
   `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths have been run
-  on Linux x86-64 only (`selfhost_train_tool`, 18 tests, 2026-12-21).
+  on Linux x86-64 only (`selfhost_train_tool`, 19 tests, 2026-12-21).
   The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
   unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
   linker search path (`LIB` on Windows) when clang links.

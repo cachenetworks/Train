@@ -188,7 +188,7 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] Dependency packages in the module loader: `trainself --package NAME=DIR` (D-070)
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
   - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`, 13 tests)
-  - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081; `selfhost_train_tool`, 18 tests)
+  - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`, 19 tests)
   - [ ] Left in Rust: `train debug` (needs debug information from the LLVM backend)
   - [ ] Draw the tool's compiler diagnostics with source snippets (`render.human`) once the self-hosted compiler carries labels and notes
   - [ ] `train lint`/`train repair` on files with constructs `lint.carriage` reports as unsupported (`track`, tasks, signals)

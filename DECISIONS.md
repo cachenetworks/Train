@@ -1439,3 +1439,22 @@ publishability) before anything is cached. Without `curl` the commands fail
 with a tool error that says so. `doc`, `speedtest` and `repl` are plain ports
 (`manual.carriage`; clock and `posix_spawn` services in `fs*.ll`). `debug` is
 not ported: the LLVM backend emits no debug information.
+
+## D-082: Registry URL grammar and message cleaning (2026-12-21)
+
+Accepted, implemented, after a security review of the registry clients.
+
+Both clients accept only `https://host[:port][/path]`, or
+`http://localhost|127.0.0.1[:port][/path]`, in printable ASCII with a port of
+one to five digits. User information (`@`), `?`, `#` and `\` are refused with
+their own message: `http://localhost:@host/` used to pass the loopback check
+and send the token in cleartext. Text from the registry or the HTTP client is
+reduced to printable ASCII before it is printed, which blocks terminal escape
+sequences and keeps the Rust and self-hosted clients identical, since the
+self-hosted output is ASCII-only. The sha256 a registry reports for an upload
+is compared with the local archive's. Archive member paths that are Windows
+device names or differ only in letter case are rejected on read and on write.
+The self-hosted client bounds a reply by the body file's size before reading
+it (curl's `max-filesize` alone is not enforced by older curl without a
+Content-Length) and writes private files through the descriptor it opened with
+O_NOFOLLOW and mode 0600.
