@@ -1,0 +1,162 @@
+carriage report;
+
+// Diagnostic output in trainc's plain style (D-076):
+//
+//     error [T0021]: type mismatch: expected `i64`, found `bool`
+//       --> main.train:4:18
+//      2 | depart {
+//      3 |     say(helper.f());
+//      4 |     let x: i64 = true;
+//        |                  ^^^^
+//        = help: ...
+//
+// The location is the file's own path with `line:column`, both 1-based, the
+// column counting characters. Up to two lines of leading context precede the
+// line, and the carets cover the span (to the end of the line when it spans
+// several). Labels and notes are not produced by this compiler. The code
+// stays on the first line, where tools that scan for it find it.
+board loader;
+
+fn digits(n: u64) -> String {
+    "{n}"
+}
+
+// `n` right-aligned in `width` columns.
+fn padded(n: u64, width: u64) -> String {
+    let s = digits(n);
+    let mut out = String.new();
+    let mut k: u64 = s.len();
+    while k < width {
+        out.push(' ');
+        k += 1;
+    }
+    out.push_str(s);
+    out
+}
+
+fn spaces(n: u64) -> String {
+    let mut s = String.new();
+    let mut k: u64 = 0;
+    while k < n {
+        s.push(' ');
+        k += 1;
+    }
+    s
+}
+
+fn carets(n: u64) -> String {
+    let mut s = String.new();
+    let mut k: u64 = 0;
+    while k < n {
+        s.push('^');
+        k += 1;
+    }
+    s
+}
+
+// Whether byte `c` starts a character (is not a UTF-8 continuation byte).
+fn starts_char(c: i64) -> bool {
+    c < 128 || c >= 192
+}
+
+// Characters in `src[from..to]`.
+fn chars_between(src: Vec<i64>, from: u64, to: u64) -> u64 {
+    let mut n: u64 = 0;
+    let mut i = from;
+    while i < to && i < src.len() {
+        if starts_char(src[i]) { n += 1; }
+        i += 1;
+    }
+    n
+}
+
+// Start offset of 1-based line `n`.
+fn line_start(src: Vec<i64>, n: u64) -> u64 {
+    let mut line: u64 = 1;
+    let mut i: u64 = 0;
+    while line < n && i < src.len() {
+        if src[i] == 10 { line += 1; }
+        i += 1;
+    }
+    i
+}
+
+// Text of the line starting at `from`, without its terminator.
+fn line_at(src: Vec<i64>, from: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = from;
+    while i < src.len() && src[i] != 10 {
+        out.push(src[i]);
+        i += 1;
+    }
+    if out.len() > 0 && out[out.len() - 1] == 13 { out.pop(); }
+    out
+}
+
+// The path as trainc shows it: forward slashes.
+fn shown_path(path: Vec<i64>) -> String {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let c = path[i];
+        if c == 92 { s.push('/'); }
+        else if c >= 32 && c < 127 { s.push(c as u8 as char); }
+        else { s.push('?'); }
+        i += 1;
+    }
+    s
+}
+
+// Print one diagnostic. `src` holds the file's bytes (empty when unknown, in
+// which case the location is 1:1 and no snippet is shown).
+pub fn show(code: String, msg: String, help: String, path: Vec<i64>, src: Vec<i64>, start: u64, end: u64) {
+    let mut at = start;
+    if at > src.len() { at = src.len(); }
+    let mut line: u64 = 1;
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i < at {
+        if src[i] == 10 {
+            line += 1;
+            from = i + 1;
+        }
+        i += 1;
+    }
+    let col = chars_between(src, from, at) + 1;
+    let mut width: u64 = 2;
+    if digits(line).len() > width { width = digits(line).len(); }
+    let pad = spaces(width);
+    say("error [{code}]: {msg}");
+    say("{pad}--> {shown_path(path)}:{line}:{col}");
+    if src.len() > 0 {
+        let mut first: u64 = 1;
+        if line > 2 { first = line - 2; }
+        let mut l = first;
+        while l < line {
+            say("{padded(l, width)} | {loader.text(line_at(src, line_start(src, l)))}");
+            l += 1;
+        }
+        let text = line_at(src, from);
+        say("{padded(line, width)} | {loader.text(text)}");
+        // Carets: to the span's end on this line, else to the end of the line.
+        let mut stop = end;
+        if stop > src.len() { stop = src.len(); }
+        let mut same_line = true;
+        let mut k = at;
+        while k < stop {
+            if src[k] == 10 { same_line = false; }
+            k += 1;
+        }
+        let mut n: u64 = 1;
+        if same_line {
+            let w = chars_between(src, at, stop);
+            if w > 1 { n = w; }
+        } else {
+            let all = chars_between(text, 0, text.len());
+            if all > col - 1 { n = all - (col - 1); }
+        }
+        say("{pad} | {spaces(col - 1)}{carets(n)}");
+    }
+    if help.len() > 0 { say("{pad} = help: {help}"); }
+    say("");
+}

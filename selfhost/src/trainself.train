@@ -8,11 +8,14 @@ board ast;
 board parser;
 board prelude;
 board loader;
+board libs;
+board report;
 
 // The Train compiler's command line, written in Train:
 //
-//     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR]
-//                          [--package NAME=DIR]... [--clang PATH] [--link ARG]...
+//     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--core DIR]
+//                          [--no-railway] [--rt DIR] [--package NAME=DIR]...
+//                          [--clang PATH] [--link ARG]...
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
@@ -26,8 +29,14 @@ board loader;
 // `rt.ll` is produced from `selfhost/rt/rt.carriage`.
 //
 // Defaults: the runtime is `--rt`, else TRAIN_RT, else `rt/` beside this
-// executable. Railway is `--railway`, else TRAIN_RAILWAY, else `railway/`
-// beside this executable. clang is `--clang`, else TRAIN_CLANG, else the
+// executable. Railway and the core library (the prelude, `Option` and
+// `Result`) are external directories found as trainc finds them (D-064,
+// D-076): `--railway` / `--core`, else TRAIN_RAILWAY / TRAIN_CORE, else
+// `railway/` / `core/` beside this executable, else `../lib/train/railway` /
+// `../lib/train/core`. Their manifests are checked against this compiler's
+// version (T0089). `--no-railway` rejects every `board railway.*`. Every
+// diagnostic is printed with its file and line:column, as trainc does.
+// clang is `--clang`, else TRAIN_CLANG, else the
 // default LLVM install on Windows, else `clang` on PATH. `--package NAME=DIR`
 // makes a dependency package boardable: `board NAME;` reads
 // `DIR/src/lib.carriage` and `board NAME.a.b;` reads `DIR/src/a/b.carriage`.
@@ -56,12 +65,6 @@ fn k_carriage() -> Vec<i64> { Vec.from([46, 99, 97, 114, 114, 105, 97, 103, 101]
 
 // ".train"
 fn k_train() -> Vec<i64> { Vec.from([46, 116, 114, 97, 105, 110]) }
-
-// "railway/"
-fn k_railway() -> Vec<i64> { Vec.from([114, 97, 105, 108, 119, 97, 121, 47]) }
-
-// "railway.toml"
-fn k_railway_manifest() -> Vec<i64> { Vec.from([114, 97, 105, 108, 119, 97, 121, 46, 116, 111, 109, 108]) }
 
 // "rt/"
 fn k_rt() -> Vec<i64> { Vec.from([114, 116, 47]) }
@@ -224,8 +227,52 @@ fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     out
 }
 
+// Print a diagnostic that belongs to the entry file's start (a library
+// problem, T0089), then stop.
+fn fail_at_entry(entry: Vec<i64>, code: String, message: String, help: String) {
+    let read = loader.read_file(entry);
+    report.show(code, message, help, entry, read.bytes, 0, 0);
+    stop();
+}
+
+struct Core { path: Vec<i64>, bytes: Vec<i64> }
+
+// The core library: the directory found and checked, and the prelude source
+// read from it. Stops with a T0089 diagnostic when it cannot be used.
+fn load_core(entry: Vec<i64>, flag: Vec<i64>, here: Vec<i64>) -> Core {
+    let found = libs.resolve(0, flag, variable(2), here);
+    if !found.ok { fail_at_entry(entry, String.from("T0089"), found.message, found.help); }
+    let path = libs.join(found.dir, libs.k_prelude());
+    let read = loader.read_file(path);
+    if !read.found {
+        fail_at_entry(
+            entry,
+            String.from("T0089"),
+            "cannot read the core prelude `{loader.text(path)}`",
+            String.from("A core library directory must contain `core.toml` and `prelude.carriage`.")
+        );
+    }
+    let problems = prelude.problems(read.bytes);
+    if problems.len() > 0 {
+        let d = problems[0];
+        report.show(d.code, d.msg, String.new(), path, read.bytes, d.start, d.end);
+        stop();
+    }
+    Core { path: path, bytes: read.bytes }
+}
+
+// Print the diagnostic `d` of module `file`: a loaded module, or (one past
+// them) the core prelude.
+fn show_in(d: token.Diag, file: u64, help: String, out: loader.LoadOut, core_path: Vec<i64>, core: Vec<i64>) {
+    if file < out.names.size() {
+        report.show(d.code, d.msg, help, out.paths.get(file), out.srcs.get(file), d.start, d.end);
+    } else {
+        report.show(d.code, d.msg, help, core_path, core, d.start, d.end);
+    }
+}
+
 // Compile the single carriage at `entry` as a runtime library into `out_path`.
-fn library(entry: Vec<i64>, out_path: Vec<i64>) {
+fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
     let read = loader.read_file(entry);
     if !read.found {
         say("T0032: cannot read `{loader.text(entry)}`");
@@ -233,21 +280,21 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>) {
     }
     let lexed = lexer.lex(read.bytes);
     for d in lexed.diags.slice(0, lexed.diags.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start, d.end);
     }
     let parsed = parser.parse(lexed.tokens);
     for d in parsed.diags.slice(0, parsed.diags.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start, d.end);
     }
     if lexed.diags.len() + parsed.diags.len() > 0 { stop(); }
-    let tree = prelude.add(parsed.ast);
+    let tree = prelude.add_from(parsed.ast, core);
     // Checked as a resolved program so the `carriage` header is accepted. A
     // library has no `depart`, so that one diagnostic (T0012) is not an error.
     let checked = check.check_program_types(tree);
     let mut errors: u64 = 0;
     for d in checked.diags.slice(0, checked.diags.len()) {
         if d.code != String.from("T0012") {
-            say("{d.code} at {d.start}..{d.end}: {d.msg}");
+            report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start, d.end);
             errors += 1;
         }
     }
@@ -256,7 +303,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>) {
     loc.add(0, entry, read.bytes);
     let generated = llvm.generate_lib(tree, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start, d.end);
     }
     if generated.diags.len() > 0 { stop(); }
     set_text(out_path);
@@ -271,7 +318,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
+    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -281,6 +328,7 @@ depart {
     let mut entry: Vec<i64> = Vec.new();
     let mut out_path: Vec<i64> = Vec.new();
     let mut railway: Vec<i64> = Vec.new();
+    let mut core_flag: Vec<i64> = Vec.new();
     let mut rt: Vec<i64> = Vec.new();
     let mut clang: Vec<i64> = Vec.new();
     let mut extra: Vec<i64> = Vec.new();
@@ -289,6 +337,7 @@ depart {
     let mut emit_ir = false;
     let mut lib = false;
     let mut check_only = false;
+    let mut no_railway = false;
     let mut bad = false;
     let mut n: i32 = 1;
     while n < count {
@@ -302,7 +351,9 @@ depart {
         } else if is(a, String.from("--lib")) {
             lib = true;
             emit_ir = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) {
+        } else if is(a, String.from("--no-railway")) {
+            no_railway = true;
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -310,6 +361,7 @@ depart {
                 let v = argument(n + 1);
                 if is(a, String.from("-o")) { out_path = v; }
                 else if is(a, String.from("--railway")) { railway = v; }
+                else if is(a, String.from("--core")) { core_flag = v; }
                 else if is(a, String.from("--rt")) { rt = v; }
                 else if is(a, String.from("--clang")) { clang = v; }
                 else if is(a, String.from("--package")) {
@@ -346,18 +398,40 @@ depart {
         stop();
     }
     let here = own_dir();
-    // Railway: the flag, else TRAIN_RAILWAY (read by the loader), else the
-    // copy beside this executable when there is one.
-    if railway.len() == 0 {
-        let beside = join(here, k_railway());
-        if loader.exists(join(beside, k_railway_manifest())) { railway = beside; }
+    // The core library is always needed: it declares `Option` and `Result`.
+    let loaded = load_core(entry, core_flag, here);
+    let core = loaded.bytes;
+    let core_path = loaded.path;
+    // Railway is located only for programs that board it, so a bad directory
+    // is reported at the first `board railway.*` and nowhere else: the
+    // loader gets the directory, or why there is none.
+    let mut railway_lines: Vec<i64> = Vec.new();
+    let mut railway_message = String.new();
+    let mut railway_help = String.new();
+    if no_railway {
+        railway_lines.push(10);
+        railway_lines.push(33);
+        railway_lines = join(railway_lines, Vec.from([110, 111, 45, 114, 97, 105, 108, 119, 97, 121]));
+        railway = Vec.new();
+    } else {
+        let found = libs.resolve(1, railway, variable(3), here);
+        if found.ok {
+            railway = found.dir;
+        } else {
+            railway = Vec.new();
+            railway_message = found.message;
+            railway_help = found.help;
+            railway_lines.push(10);
+            railway_lines.push(33);
+            // "unavailable"
+            railway_lines = join(railway_lines, Vec.from([117, 110, 97, 118, 97, 105, 108, 97, 98, 108, 101]));
+        }
     }
     let mut request = entry;
-    if railway.len() > 0 || packages.len() > 0 {
-        request.push(10);
-        request = join(request, railway);
-        request = join(request, packages);
-    }
+    request.push(10);
+    request = join(request, railway);
+    request = join(request, packages);
+    request = join(request, railway_lines);
     if !emit_ir {
         if rt.len() == 0 { rt = variable(0); }
         if rt.len() == 0 { rt = join(here, k_rt()); }
@@ -381,31 +455,41 @@ depart {
     }
 
     if lib {
-        library(entry, out_path);
+        library(entry, out_path, core);
         return;
     }
     let out = loader.load(request);
     let mut i: u64 = 0;
     while i < out.diags.len() {
         let d = out.diags[i];
-        say("{d.code} in {loader.text(out.paths.get(d.file))} at {d.start}..{d.end}: {d.msg}");
+        let mut message = d.msg;
+        let mut help = d.help;
+        if d.code == String.from("T0089") && message == String.from("unavailable") {
+            message = railway_message;
+            help = railway_help;
+        }
+        report.show(d.code, message, help, out.paths.get(d.file), out.srcs.get(d.file), d.start, d.end);
         i += 1;
     }
     if out.diags.len() > 0 { stop(); }
     let resolved = modules.resolve(out.ast, out.marks, out.names);
-    for d in resolved.diags.slice(0, resolved.diags.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    i = 0;
+    while i < resolved.diags.len() {
+        show_in(resolved.diags[i], resolved.files[i], String.new(), out, core_path, core);
+        i += 1;
     }
     let mut fatal = false;
     for d in resolved.diags.slice(0, resolved.diags.len()) {
         if d.code != String.from("T0033") { fatal = true; }
     }
     if fatal { stop(); }
-    let program = prelude.add(resolved.ast);
+    let program = prelude.add_from(resolved.ast, core);
     let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
     let errors = checked.diags;
-    for d in errors.slice(0, errors.len()) {
-        say("{d.code} at {d.start}..{d.end}: {d.msg}");
+    i = 0;
+    while i < errors.len() {
+        show_in(errors[i], checked.files[i], String.new(), out, core_path, core);
+        i += 1;
     }
     if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }
     if check_only { return; }

@@ -281,6 +281,8 @@ pub struct LDiag {
     pub file: u64,
     pub start: u64,
     pub end: u64,
+    // Advice shown after the message; empty when there is none.
+    pub help: String,
 }
 
 struct Loader {
@@ -293,6 +295,13 @@ struct Loader {
     // Directory of the Railway standard library, ending in `/`; empty when
     // none was given.
     railway: Vec<i64>,
+    // Railway could not be located (the caller knows why): the first
+    // `board railway.*` gets a T0089 diagnostic with the message `unavailable`,
+    // which the caller replaces by the real explanation.
+    railway_unavailable: bool,
+    railway_reported: bool,
+    // `--no-railway`: every `board railway.*` is rejected.
+    no_railway: bool,
     // Dependency packages: module prefix and source directory (ending in
     // `/`), index for index.
     pkg_names: Table,
@@ -314,7 +323,11 @@ fn kind_code(k: ast.IKind) -> i64 {
 
 impl Loader {
     fn diag(&mut self, code: String, msg: String, file: u64, start: u64, end: u64) {
-        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end });
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: String.new() });
+    }
+
+    fn diag_help(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64) {
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: help });
     }
 
     // The dotted name after the leading keyword of the item spanning
@@ -484,6 +497,17 @@ impl Loader {
             return;
         }
         if starts_with(target, railway_prefix()) {
+            if self.no_railway {
+                self.diag_help(String.from("T0089"), "cannot board `{wanted}`: Railway is disabled", String.from("Remove `--no-railway`, or remove the `board railway.*` lines."), m, start, end);
+                return;
+            }
+            if self.railway.len() == 0 && self.railway_unavailable {
+                if !self.railway_reported {
+                    self.railway_reported = true;
+                    self.diag(String.from("T0089"), String.from("unavailable"), m, start, end);
+                }
+                return;
+            }
             if self.railway.len() == 0 {
                 self.diag(String.from("T0089"), "cannot board `{wanted}`: no Railway directory was given (second input line or TRAIN_RAILWAY)", m, start, end);
                 return;
@@ -593,9 +617,24 @@ pub fn load(request: Vec<i64>) -> LoadOut {
     at += second.len() + 1;
     let mut pkg_names = new_table();
     let mut pkg_dirs = new_table();
+    let mut railway_unavailable = false;
+    let mut no_railway = false;
     while at < request.len() {
         let line = trim(line_at(request, at));
         at += line_at(request, at).len() + 1;
+        // `!no-railway` disables Railway; `!unavailable` says it could not
+        // be located.
+        if line.len() > 0 && line[0] == 33 {
+            let mut rest: Vec<i64> = Vec.new();
+            let mut k: u64 = 1;
+            while k < line.len() {
+                rest.push(line[k]);
+                k += 1;
+            }
+            if same(rest, Vec.from([110, 111, 45, 114, 97, 105, 108, 119, 97, 121])) { no_railway = true; }
+            else { railway_unavailable = true; }
+            continue;
+        }
         let mut name: Vec<i64> = Vec.new();
         let mut dir: Vec<i64> = Vec.new();
         let mut split = false;
@@ -625,6 +664,9 @@ pub fn load(request: Vec<i64>) -> LoadOut {
         diags: Vec.new(),
         root: dir_of(entry),
         railway: lib,
+        railway_unavailable: railway_unavailable,
+        railway_reported: false,
+        no_railway: no_railway,
         pkg_names: pkg_names,
         pkg_dirs: pkg_dirs,
         marks: Vec.new(),

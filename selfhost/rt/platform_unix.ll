@@ -67,3 +67,19 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 0
 }
+
+; 1 if the NUL-terminated path names a directory (it can be opened as one).
+declare ptr @opendir(ptr)
+declare i32 @closedir(ptr)
+
+define i32 @tr_is_dir(ptr %path) {
+entry:
+  %d = call ptr @opendir(ptr %path)
+  %none = icmp eq ptr %d, null
+  br i1 %none, label %no, label %yes
+yes:
+  %r = call i32 @closedir(ptr %d)
+  ret i32 1
+no:
+  ret i32 0
+}

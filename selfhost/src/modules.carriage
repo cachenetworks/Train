@@ -16,6 +16,8 @@ board loader;
 struct Res {
     a: ast.Ast,
     diags: Vec<token.Diag>,
+    // The module each diagnostic belongs to, index for index.
+    files: Vec<u64>,
     marks: Vec<u64>,
     count: u64,
     full: Vec<String>,
@@ -39,11 +41,14 @@ pub struct Resolved {
     // Module index owning each struct declaration (by struct node index).
     pub owners: Vec<u64>,
     pub marks: Vec<u64>,
+    // The module each diagnostic belongs to (index into the loader's tables).
+    pub files: Vec<u64>,
 }
 
 impl Res {
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
         self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+        self.files.push(self.cur);
     }
 
     fn mangle(&self, m: u64, name: String) -> String {
@@ -359,6 +364,7 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
     let mut r = Res {
         a: shared,
         diags: Vec.new(),
+        files: Vec.new(),
         marks: marks,
         count: count,
         full: Vec.new(),
@@ -402,5 +408,5 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         if r.s_kind[k] == 2 && (r.s_node[k] as u64) < owners.len() { owners[r.s_node[k] as u64] = r.s_mod[k]; }
         k += 1;
     }
-    Resolved { ast: r.a, diags: r.diags, owners: owners, marks: r.marks }
+    Resolved { ast: r.a, diags: r.diags, owners: owners, marks: r.marks, files: r.files }
 }

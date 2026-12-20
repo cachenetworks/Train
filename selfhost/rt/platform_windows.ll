@@ -65,3 +65,20 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 1
 }
+
+; 1 if the NUL-terminated path names a directory (FILE_ATTRIBUTE_DIRECTORY).
+declare i32 @GetFileAttributesA(ptr)
+
+define i32 @tr_is_dir(ptr %path) {
+entry:
+  %attr = call i32 @GetFileAttributesA(ptr %path)
+  %invalid = icmp eq i32 %attr, -1
+  br i1 %invalid, label %no, label %test
+test:
+  %bit = and i32 %attr, 16
+  %is = icmp ne i32 %bit, 0
+  %r = zext i1 %is to i32
+  ret i32 %r
+no:
+  ret i32 0
+}

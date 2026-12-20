@@ -18,12 +18,17 @@ declare ptr @tr_argv()
 declare ptr @tr_self_path()
 declare ptr @tr_stdout()
 declare i32 @tr_is_windows()
+declare i32 @tr_is_dir(ptr)
 
 @cli.text = internal global [16385 x i8] zeroinitializer
 @cli.len = internal global i64 0
 @cli.write_mode = private unnamed_addr constant [3 x i8] c"wb\00"
 @cli.env0 = private unnamed_addr constant [9 x i8] c"TRAIN_RT\00"
 @cli.env1 = private unnamed_addr constant [12 x i8] c"TRAIN_CLANG\00"
+@cli.env2 = private unnamed_addr constant [11 x i8] c"TRAIN_CORE\00"
+@cli.env3 = private unnamed_addr constant [14 x i8] c"TRAIN_RAILWAY\00"
+@cli.dir = internal global [4097 x i8] zeroinitializer
+@cli.dirlen = internal global i64 0
 
 ; Byte `index` of the NUL-terminated string `text`, or -1 past its end or
 ; when `text` is null.
@@ -78,10 +83,11 @@ define i32 @loco_self_byte(i32 %index) {
   ret i32 %r
 }
 
-; Byte `index` of an environment variable: 0 TRAIN_RT, 1 TRAIN_CLANG.
+; Byte `index` of an environment variable: 0 TRAIN_RT, 1 TRAIN_CLANG,
+; 2 TRAIN_CORE, 3 TRAIN_RAILWAY.
 define i32 @loco_env_byte(i32 %which, i32 %index) {
 entry:
-  switch i32 %which, label %none [ i32 0, label %rt  i32 1, label %clang ]
+  switch i32 %which, label %none [ i32 0, label %rt  i32 1, label %clang  i32 2, label %core  i32 3, label %railway ]
 rt:
   %a = call ptr @getenv(ptr @cli.env0)
   %ra = call i32 @cli.byte(ptr %a, i32 %index)
@@ -90,6 +96,14 @@ clang:
   %b = call ptr @getenv(ptr @cli.env1)
   %rb = call i32 @cli.byte(ptr %b, i32 %index)
   ret i32 %rb
+core:
+  %c = call ptr @getenv(ptr @cli.env2)
+  %rc = call i32 @cli.byte(ptr %c, i32 %index)
+  ret i32 %rc
+railway:
+  %w = call ptr @getenv(ptr @cli.env3)
+  %rw = call i32 @cli.byte(ptr %w, i32 %index)
+  ret i32 %rw
 none:
   ret i32 -1
 }
@@ -189,4 +203,50 @@ go:
   br label %done
 done:
   ret void
+}
+
+define void @loco_dir_clear() {
+  store i64 0, ptr @cli.dirlen, align 8
+  store i8 0, ptr @cli.dir, align 1
+  ret void
+}
+
+; Append one byte to the directory path. NUL, and paths longer than 4096
+; bytes, make the later check fail; nothing is truncated silently.
+define void @loco_dir_push(i32 %byte) {
+entry:
+  %len = load i64, ptr @cli.dirlen, align 8
+  %low = icmp sle i32 %byte, 0
+  %high = icmp sgt i32 %byte, 255
+  %full = icmp sge i64 %len, 4096
+  %b1 = or i1 %low, %high
+  %bad = or i1 %b1, %full
+  br i1 %bad, label %poison, label %append
+poison:
+  store i64 4097, ptr @cli.dirlen, align 8
+  ret void
+append:
+  %p = getelementptr [4097 x i8], ptr @cli.dir, i64 0, i64 %len
+  %b = trunc i32 %byte to i8
+  store i8 %b, ptr %p, align 1
+  %len1 = add i64 %len, 1
+  %q = getelementptr [4097 x i8], ptr @cli.dir, i64 0, i64 %len1
+  store i8 0, ptr %q, align 1
+  store i64 %len1, ptr @cli.dirlen, align 8
+  ret void
+}
+
+; 1 if the buffered path names an existing directory, else 0.
+define i32 @loco_dir_is() {
+entry:
+  %len = load i64, ptr @cli.dirlen, align 8
+  %some = icmp sgt i64 %len, 0
+  %fits = icmp sle i64 %len, 4096
+  %ok = and i1 %some, %fits
+  br i1 %ok, label %ask, label %no
+ask:
+  %r = call i32 @tr_is_dir(ptr @cli.dir)
+  ret i32 %r
+no:
+  ret i32 0
 }
