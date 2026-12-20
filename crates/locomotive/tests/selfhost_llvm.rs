@@ -456,7 +456,7 @@ depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.na
 
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 291;
+const MIN_PASSING_PROGRAMS: usize = 397;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
