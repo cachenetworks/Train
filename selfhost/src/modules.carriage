@@ -61,6 +61,15 @@ impl Res {
         s
     }
 
+    // What trainc shows with the diagnostic just reported (see `token.Diag`).
+    fn dress(&mut self, label: String, help: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.label = label;
+        d.help = help;
+        self.diags[n] = d;
+    }
+
     fn find_sym(&self, m: u64, name: String) -> i64 {
         let mut i: u64 = 0;
         while i < self.s_mod.len() {
@@ -104,6 +113,8 @@ impl Res {
         if i >= 0 {
             if !self.s_pub[i as u64] {
                 self.diag(String.from("T0033"), "{what} `{alias}.{item}` is private", span);
+                if what == String.from("function") { self.dress(String.from("not visible outside its carriage"), "Mark it public in `{alias}.carriage`: `pub fn {item}(...)`."); }
+                else { self.dress(String.from("not visible outside its carriage"), "Mark it `pub` in `{alias}.carriage`."); }
             }
         }
         self.mangle(t, item)
@@ -209,7 +220,7 @@ impl Res {
                         ast.EKind.Ident(x) => {
                             let t = self.target(x);
                             if t >= 0 {
-                                let mangled = self.lookup(t as u64, x, mname, String.from("function"), e.span);
+                                let mangled = self.lookup(t as u64, x, mname, String.from("function"), self.a.named[i]);
                                 self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(mangled, margs), span: e.span };
                             }
                         },
@@ -226,7 +237,7 @@ impl Res {
                                 if si >= 0 {
                                     let kind = self.s_kind[si as u64];
                                     if kind == 2 || kind == 3 {
-                                        let mangled = self.lookup(t as u64, x, fname, String.from("type"), e.span);
+                                        let mangled = self.lookup(t as u64, x, fname, String.from("type"), self.a.named[i]);
                                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(mangled), span: e.span };
                                     }
                                 }
@@ -249,9 +260,9 @@ impl Res {
                         let t = self.target(module);
                         if t < 0 {
                             self.diag(String.from("T0032"), "module `{module}` is not boarded here", e.span);
+                            self.dress(String.from("unknown module"), "Import it at the top of this file: `board {module};`");
                         } else {
-                            let mangled = self.lookup(t as u64, module, sname, String.from("type"), e.span);
-                            self.check_fields(t as u64, sname, inits, e.span);
+                            let mangled = self.lookup(t as u64, module, sname, String.from("type"), self.a.named[i]);
                             self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(String.new(), mangled, inits), span: e.span };
                         }
                     }
@@ -316,7 +327,8 @@ impl Res {
             } else {
                 let target = self.target(t.module);
                 if target < 0 {
-                    self.diag(String.from("T0032"), "module `{t.module}` is not boarded here", t.span);
+                    self.diag(String.from("T0032"), "module `{t.module}` is not boarded here", token.Span { start: t.span.start, end: t.span.start + t.module.len() });
+                    self.dress(String.from("unknown module"), "Import it at the top of this file: `board {t.module};`");
                 } else {
                     let mangled = self.lookup(target as u64, t.module, t.name, String.from("type"), t.span);
                     self.a.types[i] = ast.TypeNode { module: String.new(), name: mangled, args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };

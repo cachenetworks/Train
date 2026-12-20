@@ -441,7 +441,8 @@ impl Loader {
             if code == 3 {
                 has_depart = true;
                 if !is_entry {
-                    self.diag(String.from("T0036"), String.from("`depart` is only allowed in the entry `.train` file"), m, item.span.start, item.span.end);
+                    self.diag(String.from("T0036"), String.from("`depart` is only allowed in the entry `.train` file"), m, item.span.start, item.span.start + 6);
+                    self.dress(String.from("entry point inside a carriage"), String.from("Move this block to `src/main.train`, or turn it into a `pub fn`."));
                 }
             }
             i += 1;
@@ -453,6 +454,7 @@ impl Loader {
                 let item = a.items[i];
                 if kind_code(item.kind) == 2 {
                     self.diag(String.from("T0034"), String.from("`carriage` declarations belong in `.carriage` files"), m, item.span.start, item.span.end);
+                    self.dress(String.from("not allowed in the entry file"), String.from("Remove this line; the entry file is the program's main module."));
                 }
                 i += 1;
             }
@@ -460,13 +462,16 @@ impl Loader {
             let shown = text(name);
             if carriages == 0 {
                 self.diag(String.from("T0034"), "missing `carriage {shown};` declaration", m, 0, 1);
+                self.dress(String.from("expected at the top of the file"), "Start the file with:\n\ncarriage {shown};");
             } else {
                 let item = a.items[first_carriage_at];
                 let declared = self.item_name(m, item.span.start, item.span.end, 8);
                 if !same(declared, self.names.get(m)) {
                     self.diag(String.from("T0034"), "carriage name `{text(declared)}` does not match its file name `{shown}.carriage`", m, item.span.start, item.span.end);
+                    self.dress(String.new(), "Rename the declaration to `carriage {shown};` or rename the file.");
                 } else if first_carriage_at != first_item {
                     self.diag(String.from("T0034"), String.from("`carriage` must be the first item in the file"), m, item.span.start, item.span.end);
+                    self.dress(String.from("move this to the top"), String.new());
                 }
                 i = first_carriage_at + 1;
                 while i < n {
@@ -491,6 +496,7 @@ impl Loader {
                 if seen.find(alias) >= 0 {
                     let shown = text(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
                     self.diag(String.from("T0025"), "a module named `{shown}` is boarded more than once", m, item.span.start, item.span.end);
+                    self.dress(String.from("duplicate import"), String.new());
                 } else {
                     seen.add(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
                     self.queue(m, target, item.span.start, item.span.end);
@@ -503,6 +509,7 @@ impl Loader {
         if is_entry && !has_depart && self.diags.len() == 0 {
             let end = self.srcs.get(m).len();
             self.diag(String.from("T0012"), String.from("no `depart` block found"), m, end, end);
+            self.dress(String.from("the program needs an entry point"), String.from("Add an entry point:\n\ndepart {{\n    say(\"All aboard!\");\n}}"));
         }
         a
     }
@@ -524,6 +531,7 @@ impl Loader {
         let shown = text(self.names.get(0));
         if same(self.names.get(0), main_name()) && same(target, main_name()) {
             self.diag(String.from("T0032"), String.from("the entry module cannot be boarded"), m, start, end);
+            self.dress(String.new(), String.from("Move shared functions into a `.carriage` file and board that instead."));
             return;
         }
         if self.names.find(target) >= 0 { return; }
@@ -548,10 +556,12 @@ impl Loader {
             let found = self.read_at(real);
             if !found.found {
                 self.diag(String.from("T0032"), "package `{text(head)}` has no carriage `{wanted}`", m, start, end);
+                self.note("looked for `{text(real)}`");
                 return;
             }
             if self.names.size() >= max_modules() {
                 self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+                self.note(String.from("the limit is 4096"));
                 return;
             }
             self.names.add(target);
@@ -562,6 +572,7 @@ impl Loader {
         if starts_with(target, railway_prefix()) {
             if self.no_railway {
                 self.diag_help(String.from("T0089"), "cannot board `{wanted}`: Railway is disabled", String.from("Remove `--no-railway`, or remove the `board railway.*` lines."), m, start, end);
+                self.dress(String.from("Railway is not available in this build"), String.from("Remove `--no-railway`, or remove the `board railway.*` lines."));
                 return;
             }
             if self.railway.len() == 0 && self.railway_unavailable {
@@ -587,10 +598,12 @@ impl Loader {
             let lib = self.read_at(real);
             if !lib.found {
                 self.diag(String.from("T0032"), "no Railway module `{wanted}`", m, start, end);
+                self.dress(String.from("not in the standard library"), String.new());
                 return;
             }
             if self.names.size() >= max_modules() {
                 self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+                self.note(String.from("the limit is 4096"));
                 return;
             }
             self.names.add(target);
@@ -609,10 +622,15 @@ impl Loader {
         }
         if !ok {
             self.diag(String.from("T0032"), "cannot find carriage `{wanted}`", m, start, end);
+            self.dress(String.from("no such module"), "Create `{text(file_name)}` next to this file, starting with `carriage {wanted};`.");
+            let at_root = concat(self.root, file_name);
+            if same(beside, at_root) { self.note("looked for: {text(beside)}"); }
+            else { self.note("looked for: {text(beside)}, {text(at_root)}"); }
             return;
         }
         if self.names.size() >= max_modules() {
             self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+                self.note(String.from("the limit is 4096"));
             return;
         }
         let read = self.read_at(found);

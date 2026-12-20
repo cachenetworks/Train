@@ -265,6 +265,14 @@ impl Parser {
         if public { self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`")); } else { self.expected(String.from("an item (`fn`, `struct`, `enum`, `impl`, `board` or `depart`)"), String.from("at the top level")); }
     }
 
+    fn bound(&mut self) -> String {
+        let at = self.cur_span();
+        let name = self.expect_ident(String.from("for a trait bound"));
+        self.ast.bound_names.push(name);
+        self.ast.bound_spans.push(at);
+        name
+    }
+
     fn generics(&mut self) -> Vec<String> {
         let mut g: Vec<String> = Vec.new();
         self.had_bound = false;
@@ -278,10 +286,10 @@ impl Parser {
                 if self.eat(18) {
                     self.had_bound = true;
                     name.push_str(": ");
-                    name.push_str(self.expect_ident(String.from("for a trait bound")));
+                    name.push_str(self.bound());
                     while self.eat(25) {
                         name.push_str(" + ");
-                        name.push_str(self.expect_ident(String.from("for a trait bound")));
+                        name.push_str(self.bound());
                     }
                 }
                 g.push(name);
@@ -1751,11 +1759,15 @@ impl Parser {
         if t == 1 {
             let mut path: Vec<String> = Vec.new();
             let first = self.ident_at(self.pos);
+            let mut last_at = start;
+            let mut type_at = start;
             self.bump();
             path.push(first);
             while self.at(20) && self.peek_tag_at(1) == 1 {
                 self.bump();
                 let seg = self.ident_at(self.pos);
+                type_at = last_at;
+                last_at = self.cur_span();
                 self.bump();
                 path.push(seg);
             }
@@ -1773,7 +1785,10 @@ impl Parser {
                     }
                 }
                 self.expect(11, String.from("to close the pattern"));
-                return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, true, args), span: self.span_to(start) });
+                let with_args = self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, true, args), span: self.span_to(start) });
+                self.ast.pat_names[with_args as u64] = last_at;
+                self.ast.pat_types[with_args as u64] = type_at;
+                return with_args;
             }
             if path.len() == 1 {
                 let only = path[0];
@@ -1782,7 +1797,10 @@ impl Parser {
                 }
                 return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Ident(only), span: self.span_to(start) });
             }
-            return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, false, Vec.new()), span: self.span_to(start) });
+            let bare = self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, false, Vec.new()), span: self.span_to(start) });
+            self.ast.pat_names[bare as u64] = last_at;
+            self.ast.pat_types[bare as u64] = type_at;
+            return bare;
         }
         self.expected(String.from("a pattern"), String.from("in the match arm"));
         self.bump();

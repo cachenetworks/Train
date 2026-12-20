@@ -27,6 +27,18 @@ pub fn bare_name(g: String) -> String {
     out
 }
 
+impl Ast {
+    // The span of the bound `name` written at or after `from`.
+    pub fn bound_span(&self, name: String, from: token.Span) -> token.Span {
+        let mut i: u64 = 0;
+        while i < self.bound_names.len() {
+            if self.bound_spans[i].start >= from.start && self.bound_names[i] == name { return self.bound_spans[i]; }
+            i += 1;
+        }
+        from
+    }
+}
+
 pub fn bound_names(g: String) -> Vec<String> {
     let mut out: Vec<String> = Vec.new();
     let mut cur = String.new();
@@ -408,6 +420,12 @@ pub struct Ast {
     pub enum_names: Vec<token.Span>,
     pub trait_names: Vec<token.Span>,
     pub let_names: Vec<token.Span>,
+    // Every trait bound of a type parameter, in source order.
+    pub bound_names: Vec<String>,
+    pub bound_spans: Vec<token.Span>,
+    // Per pattern: the last segment of a variant path and the one before it.
+    pub pat_names: Vec<token.Span>,
+    pub pat_types: Vec<token.Span>,
 }
 
 pub fn new_ast() -> Ast {
@@ -439,6 +457,10 @@ pub fn new_ast() -> Ast {
         enum_names: Vec.new(),
         trait_names: Vec.new(),
         let_names: Vec.new(),
+        bound_names: Vec.new(),
+        bound_spans: Vec.new(),
+        pat_names: Vec.new(),
+        pat_types: Vec.new(),
     }
 }
 
@@ -518,6 +540,8 @@ impl Ast {
 
     pub fn add_pat(&mut self, n: Pat) -> u32 {
         let id = self.pats.len() as u32;
+        self.pat_names.push(n.span);
+        self.pat_types.push(n.span);
         self.pats.push(n);
         id
     }
