@@ -98,5 +98,52 @@ fn self_hosted_compiler_reaches_a_fixed_point() {
     std::fs::write(work.join("stage2.c"), &stage2_c).unwrap();
     assert!(stage1_c.len() > 100_000, "stage 1 produced an implausibly small program");
     assert!(stage1_c == stage2_c, "stage 1 and stage 2 disagree; compare stage1.c and stage2.c in {}", work.display());
+    // The checked-in seed is the same program, so the Rust-built and the
+    // seed-built compilers agree.
+    let seed = std::fs::read(repo().join("selfhost/seed/compile_paths.c")).unwrap();
+    assert!(
+        lf(&stage1_c) == lf(&seed),
+        "selfhost/seed/compile_paths.c is stale; run scripts/selfhost_bootstrap.py --update"
+    );
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+fn lf(bytes: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n").into_bytes()
+}
+
+/// The Rust-free bootstrap: the checked-in C seed, built with only the host C
+/// compiler, compiles the compiler's Train source back to the seed itself.
+/// `scripts/selfhost_bootstrap.py` does the same outside cargo.
+#[test]
+fn seed_rebuilds_the_compiler_without_trainc() {
+    let runtime = repo().join("selfhost/runtime");
+    let entry = repo().join("selfhost/src/compile_paths.train");
+    let seed_path = repo().join("selfhost/seed/compile_paths.c");
+    let seed = std::fs::read(&seed_path).unwrap();
+    let work = std::env::temp_dir().join(format!("train-seed-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let tool = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .cargo_metadata(false)
+        .out_dir(&work)
+        .get_compiler();
+    let exe = work.join(locomotive::exe_name("seeded"));
+    let mut cc = tool.to_command();
+    cc.current_dir(&work).arg(&seed_path).arg(runtime.join("input.c")).arg(runtime.join("files.c"));
+    if tool.is_like_msvc() {
+        cc.arg("/I").arg(&runtime).arg(format!("/Fe{}", exe.display())).arg("/link").arg("/STACK:268435456");
+    } else {
+        cc.arg("-w").arg("-I").arg(&runtime).arg("-o").arg(&exe);
+    }
+    assert!(cc.status().unwrap().success(), "the host C compiler rejected the seed");
+    let emitted = compile(&exe, &entry);
+    assert!(
+        lf(&emitted) == lf(&seed),
+        "selfhost/seed/compile_paths.c is stale; run scripts/selfhost_bootstrap.py --update"
+    );
     let _ = std::fs::remove_dir_all(&work);
 }
