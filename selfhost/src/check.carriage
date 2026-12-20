@@ -7,7 +7,7 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32) }
 
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
@@ -68,6 +68,7 @@ fn name(ty: Ty) -> String {
         Ty.Struct(_) => String.from("a struct value"),
         Ty.Enum(_) => String.from("an enum value"),
         Ty.Vec(_) => String.from("a Vec value"),
+        Ty.Slice(_) => String.from("a Slice value"),
     }
 }
 
@@ -200,6 +201,11 @@ impl Checker {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
             return Ty.Vec(ty_code(elem));
+        }
+        if n.name == String.from("Slice") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
+            let elem = self.resolve(n.args[0]);
+            if elem == Ty.Error { return Ty.Error; }
+            return Ty.Slice(ty_code(elem));
         }
         if n.is_array || n.module.len() != 0 || n.args.len() != 0 {
             return self.unsupported(String.from("array, qualified or generic types"), n.span);
@@ -692,6 +698,9 @@ impl Checker {
                             _ => {},
                         }
                     },
+                    Ty.Slice(_) => {
+                        self.diag(String.from("T0030"), String.from("cannot assign through a `Slice`"), span);
+                    },
                     _ => {
                         if bt != Ty.Error && bt != Ty.Never {
                             self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
@@ -939,6 +948,7 @@ impl Checker {
                 self.diag(String.from("T0039"), "struct has no method `{mname}`", span);
                 return Ty.Error;
             },
+            Ty.Slice(code) => { return self.slice_method(code, mname, margs, span); },
             _ => {},
         }
         let mut i: u64 = 0;
@@ -1000,9 +1010,37 @@ impl Checker {
             if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`pop` takes no arguments"), span); }
             return elem;
         }
+        if mname == String.from("slice") {
+            self.slice_bounds(margs, span);
+            return Ty.Slice(code);
+        }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
         self.unsupported("`Vec.{mname}`", span)
+    }
+
+    // `slice(start, end)` takes two `u64` bounds (`Vec` and `String`).
+    fn slice_bounds(&mut self, margs: Vec<u32>, span: token.Span) {
+        if margs.len() != 2 {
+            self.diag(String.from("T0023"), String.from("`slice` takes two arguments"), span);
+            let mut i: u64 = 0;
+            while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+            return;
+        }
+        self.check_expr(margs[0], Ty.U64);
+        self.check_expr(margs[1], Ty.U64);
+    }
+
+    // A `Slice<T>` is a read-only snapshot: only `len` exists (T0039 otherwise).
+    fn slice_method(&mut self, code: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        if mname == String.from("len") {
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`len` takes no arguments"), span); }
+            return Ty.U64;
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.diag(String.from("T0039"), "`Slice` has no method `{mname}`", span);
+        Ty.Error
     }
 
     fn index_expr(&mut self, base: u32, idx: u32, span: token.Span) -> Ty {
@@ -1010,6 +1048,7 @@ impl Checker {
         self.check_expr(idx, Ty.U64);
         match bt {
             Ty.Vec(code) => ty_from_code(code),
+            Ty.Slice(code) => ty_from_code(code),
             _ => {
                 if bt == Ty.Error || bt == Ty.Never { return bt; }
                 self.diag(String.from("T0066"), "cannot index a value of type `{name(bt)}`", span);
@@ -1101,6 +1140,10 @@ impl Checker {
             if margs.len() != 1 { self.diag(String.from("T0023"), String.from("`push_str` takes one argument"), span); }
             if margs.len() > 0 { self.check_expr(margs[0], Ty.Str); }
             return Ty.Unit;
+        }
+        if mname == String.from("slice") {
+            self.slice_bounds(margs, span);
+            return Ty.Str;
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
@@ -1335,21 +1378,34 @@ impl Checker {
     // only if a `break` is reachable, so it is `()` when one is seen in the
     // body and `Never` (diverges) otherwise; the state after it is exactly
     // the union of the states at its `break`s.
-    // A `for` loop. Only integer ranges (`for i in a..b`) are supported by this
-    // subset; iterating a collection is rejected. The counter binds immutably to
-    // the range's integer type for the body, which is checked twice (like the
-    // other loops) so a cross-iteration use-after-move is caught.
+    // A `for` loop over an integer range (`for i in a..b`) or a `Vec`/`Slice`.
+    // The loop variable binds immutably to the range's integer type or the
+    // element type for the body, which is checked twice (like the other loops)
+    // so a cross-iteration use-after-move is caught.
     fn for_loop(&mut self, fi: u32, span: token.Span) -> Ty {
         let f = self.tree.fors[fi as u64];
-        if !f.is_range {
-            return self.unsupported(String.from("`for` over a collection"), span);
+        let mut vty = Ty.I64;
+        if f.is_range {
+            let st = self.expr(f.start, Ty.Infer);
+            self.check_expr(f.end, st);
+            if !int_type(st) && st != Ty.Error && st != Ty.Infer {
+                self.diag(String.from("T0066"), "`for` range bounds must be an integer, found `{name(st)}`", span);
+            }
+            vty = if int_type(st) { st } else { Ty.I64 };
+        } else {
+            let it = self.expr(f.iterable, Ty.Infer);
+            match it {
+                Ty.Vec(code) => { vty = ty_from_code(code); },
+                Ty.Slice(code) => { vty = ty_from_code(code); },
+                _ => {
+                    vty = Ty.Error;
+                    if it != Ty.Error && it != Ty.Never {
+                        let ie = self.tree.exprs[f.iterable as u64];
+                        self.diag(String.from("T0066"), "cannot iterate over `{name(it)}`", ie.span);
+                    }
+                },
+            }
         }
-        let st = self.expr(f.start, Ty.Infer);
-        self.check_expr(f.end, st);
-        if !int_type(st) && st != Ty.Error && st != Ty.Infer {
-            self.diag(String.from("T0066"), "`for` range bounds must be an integer, found `{name(st)}`", span);
-        }
-        let vty = if int_type(st) { st } else { Ty.I64 };
         let outer_brk = self.brk;
         let outer_cnt = self.cnt;
         self.brk = Vec.new();

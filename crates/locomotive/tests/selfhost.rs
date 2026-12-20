@@ -226,6 +226,26 @@ fn parse_piped_source() {
         ("depart { let mut v = Vec.from([1]); v[0] = v.pop(); }", ""),
         ("depart { let mut v = Vec.from([1]); { let r = &v; say(r.len()); } v.push(3); }", ""),
         ("depart { let mut p = 1; let q = move p; p = 2; let r = move p; }", ""),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0, 1); say(s.len()); say(s[0]); }", ""),
+        ("depart { let v = Vec.from([1, 2]); for x in v.slice(0, 2) { say(x); } }", ""),
+        ("depart { let v = Vec.from([1, 2]); for x in v { say(x + 1); } say(v.len()); }", ""),
+        ("depart { let v = Vec.from([1, 2]); let mut s = v.slice(0, 1); s[0] = 5; }", "T0030"),
+        ("depart { let v = Vec.from([1, 2]); let mut s = v.slice(0, 1); s.push(5); }", "T0039"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0, 1); let t = s.slice(0, 1); }", "T0039"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(0); }", "T0023"),
+        ("depart { let v = Vec.from([1, 2]); let s = v.slice(true, 1); }", "T0021"),
+        ("depart { let v = Vec.from([1, 2]); for x in v { let y: bool = x; } }", "T0021"),
+        ("depart { for x in 5 { say(x); } }", "T0066"),
+        (r#"depart { for c in String.from("ab") { say(c); } }"#, "T0066"),
+        (r#"depart { let s = String.from("abc"); let t = s.slice(0, 2); say(t); say(t.len()); }"#, ""),
+        (r#"depart { let s = String.from("abc"); let t: String = s.slice(1, 3); say(t == String.from("bc")); }"#, ""),
+        (r#"depart { let s = String.from("abc"); let t = s.slice(0, true); }"#, "T0021"),
+        ("depart { let v: Vec<String> = Vec.new(); say(v.len()); }", ""),
+        (r#"depart { let mut v: Vec<String> = Vec.new(); v.push(5); }"#, "T0021"),
+        ("struct P { x: i64 } depart { let v = Vec.from([P { x: 1 }]); for p in v { say(p.x); } }", ""),
+        ("struct P { x: i64 } depart { let v = Vec.from([P { x: 1 }]); for p in v { say(p); } }", "T0021"),
+        ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([4]); say(f(v.slice(0, 1))); }", ""),
+        ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([true]); say(f(v.slice(0, 1))); }", "T0021"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -297,6 +317,27 @@ fn parse_piped_source() {
         r#"struct W { c: i64 } struct O { w: W, k: i64 } impl W { fn inc(&mut self, by: i64) { self.c += by; } fn val(&self) -> i64 { self.c } } depart { let mut o = O { w: W { c: 1 }, k: 5 }; o.w.inc(10); o.w.inc(o.k); say(o.w.val()); say(o.k); }"#,
         r#"struct P { x: i64, y: i64 } impl P { fn sum(&self) -> i64 { self.x + self.y } fn shift(&mut self, d: i64) { self.x += d; self.y += d; } fn twice(&mut self) { self.shift(1); self.shift(1); } fn mk(a: i64) -> Self { P { x: a, y: a } } } fn sum(p: i64) -> i64 { p + 100 } depart { let mut p = P.mk(3); p.twice(); say(p.sum()); say(sum(1)); }"#,
         r#"struct S { n: i64 } impl S { fn bad(&self) -> i64 { 1 / (self.n - self.n) } } depart { let s = S { n: 1 }; say(s.bad()); }"#,
+        "depart { let v = Vec.from([1, 2, 3, 4]); let s = v.slice(1, 3); say(s.len()); say(s[0]); say(s[1]); }",
+        "depart { let mut v = Vec.from([1, 2, 3]); let s = v.slice(0, 3); v[0] = 9; v.push(4); say(s[0]); say(s.len()); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v.slice(0, v.len()) { t += x; } say(t); say(v.len()); }",
+        "depart { let v = Vec.from([5, 6, 7]); let mut t = 0; for x in v { if x == 6 { continue; } t += x; } say(t); }",
+        "depart { let mut v = Vec.from([1, 2]); let mut n = 0; for x in v { v.push(x); n += 1; } say(n); say(v.len()); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s = v.slice(1, 1); say(s.len()); for x in s { say(x); } }",
+        "depart { let v = Vec.from([true, false]); for b in v.slice(0, 2) { say(b); } }",
+        "depart { let v = Vec.from(['a', 'b', 'c']); for c in v.slice(1, 3) { say(c); } }",
+        r#"depart { let s = String.from("hello"); say(s.slice(1, 4)); say(s.slice(0, 0).len()); say(s.slice(2, 5)); }"#,
+        r#"depart { let s = String.from("café!"); say(s.slice(0, 3)); say(s.slice(5, 6)); }"#,
+        r#"depart { let mut v: Vec<String> = Vec.new(); v.push(String.from("ab")); v.push(String.from("cd")); say(v[1]); say(v.len()); let t = v.pop(); say(t); }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy")]); for s in v { say(s); say(s.len()); } }"#,
+        r#"depart { let v = Vec.from([String.from("x"), String.from("yy"), String.from("z")]); let w = v.slice(1, 3); say(w.len()); say(w[0]); for s in w { say(s); } }"#,
+        "struct P { x: i64, y: i64 } depart { let mut v: Vec<P> = Vec.new(); v.push(P { x: 1, y: 2 }); v.push(P { x: 3, y: 4 }); let p = v[1]; say(p.x + p.y); say(v.len()); }",
+        "struct P { x: i64, y: i64 } depart { let v = Vec.from([P { x: 1, y: 2 }, P { x: 5, y: 6 }]); let mut t = 0; for p in v.slice(0, 2) { t += p.x * p.y; } say(t); }",
+        "struct P { x: i64 } depart { let mut v = Vec.from([P { x: 1 }]); v[0] = P { x: 8 }; let p = v.pop(); say(p.x); say(v.len()); }",
+        "enum E { A, B(i64) } depart { let v = Vec.from([E.B(4), E.A, E.B(9)]); let mut t = 0; for e in v { t += match e { E.A => 100, E.B(n) => n }; } say(t); }",
+        "fn mk() -> Vec<i64> { Vec.from([7, 8]) } depart { let v = mk(); say(v[1]); }",
+        r#"fn names() -> Vec<String> { Vec.from([String.from("p"), String.from("q")]) } depart { let v = names(); say(v[1]); }"#,
+        "fn total(s: Slice<i64>) -> i64 { let mut t = 0; for x in s { t += x; } t } depart { let v = Vec.from([1, 2, 3]); say(total(v.slice(0, 3))); }",
+        "depart { let v = Vec.from([1, 2, 3]); let s: Slice<i64> = v.slice(0, 2); say(s.len()); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
@@ -319,6 +360,38 @@ fn parse_piped_source() {
             .success());
         let expected = Command::new(&native).output().unwrap();
         let actual = Command::new(&program).output().unwrap();
+        assert_eq!(actual.status.code(), expected.status.code(), "{source}");
+        assert_eq!(actual.stdout, expected.stdout, "{source}");
+    }
+    for source in [
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(1, 3); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(2, 1); say(s.len()); }",
+        "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
+        r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
+        r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
+    ] {
+        let (status, code) = run(source.as_bytes());
+        assert_eq!(status, Some(0), "{code}");
+        std::fs::write(dir.join("program.c"), &code).unwrap();
+        let mut cc = tool.to_command();
+        cc.current_dir(&dir).arg("program.c");
+        if tool.is_like_msvc() {
+            cc.arg("/I").arg(root.join("runtime")).arg("/Fegenerated.exe");
+        } else {
+            cc.arg("-I").arg(root.join("runtime")).arg("-o").arg(&program);
+        }
+        assert!(cc.status().unwrap().success(), "{code}");
+        std::fs::write(&fixture, source).unwrap();
+        assert!(Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&native)
+            .status()
+            .unwrap()
+            .success());
+        let expected = Command::new(&native).output().unwrap();
+        let actual = Command::new(&program).output().unwrap();
+        assert_eq!(expected.status.code(), Some(101), "{source}");
         assert_eq!(actual.status.code(), expected.status.code(), "{source}");
         assert_eq!(actual.stdout, expected.stdout, "{source}");
     }

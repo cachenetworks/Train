@@ -30,14 +30,24 @@
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
-- Self-hosted owned values have no `slice` views, no `for` iteration, no
-  character `push`, and no owned array elements. Reads copy owned values, so
-  every read of a String costs time proportional to its length.
 - Self-hosted ownership checking covers the supported subset only
   ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
   task handles (T0087) and slice writes (T0030) are not checked because those
   constructs are rejected as unsupported. A parser difference remains: `say(move x)`,
   `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
+- Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
+  (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
+  and struct or enum `Vec` elements are boxed on the heap and never freed.
+  Not supported: `Vec<Vec<T>>` and `Vec<Slice<T>>` (rejected `T0099` by the
+  backend), `for` over arrays or strings, a `Vec` held in a struct field
+  or enum payload (it loses its element kind, so only integer elements read
+  back correctly), mutating a struct inside a `Vec` in place, and enums
+  with struct payloads as elements. Owned values are `I` handles, so
+  `let b = a` on a `String` or `Vec` shares the handle instead of copying
+  it as trainc does; a later mutation through either name is visible
+  through both. The port has no ownership or move checks beyond the
+  checker's loan and `move` rules. `move` is an undefined name. Reads copy owned values, so every read
+  of a String costs time proportional to its length.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.

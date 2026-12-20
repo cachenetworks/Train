@@ -194,3 +194,51 @@ static I vec_pop(I h) {
     o->len -= 1;
     return o->data[o->len];
 }
+
+// `s.slice(a, b)`: a new String holding bytes a..b. Panics unless
+// 0 <= a <= b <= len and neither offset splits a UTF-8 character.
+static I str_slice(I h, I a, I b) {
+    I n = sv_obj(h)->len;
+    if (a < 0 || b < a || b > n) { panic_train("slice out of range"); }
+    const unsigned char *bytes = sv_obj(h)->bytes;
+    if ((a < n && (bytes[a] & 0xC0) == 0x80) || (b < n && (bytes[b] & 0xC0) == 0x80)) {
+        panic_train("invalid UTF-8 boundary");
+    }
+    I r = str_new();
+    SObj *src = sv_obj(h);
+    SObj *dst = sv_obj(r);
+    if (b > a) {
+        dst->bytes = sv_grow(dst->bytes, &dst->cap, b - a);
+        memcpy(dst->bytes, src->bytes + a, (size_t)(b - a));
+        dst->len = b - a;
+    }
+    return r;
+}
+
+// `v.slice(a, b)`: a read-only snapshot, a fresh Vec holding elements a..b.
+// Elements are copied as `I` words; owned elements (Strings, boxed structs)
+// are shared, which is safe because the backend never mutates them in place.
+static I vec_slice(I h, I a, I b) {
+    I n = vec_obj(h)->len;
+    if (a < 0 || b < a || b > n) { panic_train("slice out of range"); }
+    I r = vec_new();
+    VObj *src = vec_obj(h);
+    VObj *dst = vec_obj(r);
+    if (b > a) {
+        if ((size_t)(b - a) > SIZE_MAX / sizeof(I)) sv_fail();
+        dst->data = (I *)malloc((size_t)(b - a) * sizeof(I));
+        if (!dst->data) sv_fail();
+        memcpy(dst->data, src->data + a, (size_t)(b - a) * sizeof(I));
+        dst->len = b - a;
+        dst->cap = b - a;
+    }
+    return r;
+}
+
+// Copy a struct or enum value to the heap so a Vec can hold it in one `I`.
+static I box_mem(const void *p, size_t n) {
+    void *m = malloc(n);
+    if (!m) sv_fail();
+    memcpy(m, p, n);
+    return (I)(intptr_t)m;
+}

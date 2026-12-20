@@ -19,6 +19,11 @@ minor versions may contain breaking changes.
   T0006/T0012/T0025/T0032/T0034/T0036 like `trainc`; the parser now accepts
   dotted `carriage a.b;` names. Differentially tested on multi-file projects.
   Cross-carriage checking and codegen remain open.
+- Self-hosted port: `Vec.slice` and `String.slice`, `Slice<T>` values and
+  annotations, `for x in v` over a `Vec` or `Slice`, and `Vec` elements of
+  `String`, struct and enum types in the self-hosted checker and C backend,
+  with differential tests against `trainc`. The ticket that expected `T0099`
+  for collection `for` now tests the working feature.
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 - VS Code grammar: `move`, `extern` and `signal` are highlighted as keywords only
