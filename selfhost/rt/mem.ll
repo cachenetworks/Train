@@ -4,11 +4,22 @@
 ; memory at an address, calling through a function address, and the runtime's
 ; one block of global state are provided here. Addresses are i64 values.
 
-@tr_words = internal global [16 x i64] zeroinitializer
+; The runtime state is per thread: every task (D-071) has its own string, vector
+; and box tables, because only scalars cross between tasks.
+@tr_words = internal thread_local global [16 x i64] zeroinitializer
 
-; Address of 16 zeroed words of runtime state.
+; Address of this thread's 16 zeroed words of runtime state.
 define i64 @tr_state() {
   %a = ptrtoint ptr @tr_words to i64
+  ret i64 %a
+}
+
+; Words shared by every thread (the task runtime's signal queue). The platform
+; lock guards them.
+@tr_shared_words = internal global [8 x i64] zeroinitializer
+
+define i64 @tr_shared() {
+  %a = ptrtoint ptr @tr_shared_words to i64
   ret i64 %a
 }
 
@@ -61,4 +72,19 @@ define i64 @tr_udiv10(i64 %a) {
 define i64 @tr_urem10(i64 %a) {
   %r = urem i64 %a, 10
   ret i64 %r
+}
+
+; Let one thread at a time report a panic. The first caller returns; every other
+; caller spins until the first ends the process.
+@tr_panic_flag = internal global i64 0
+
+define void @tr_panic_enter() {
+entry:
+  br label %try
+try:
+  %r = cmpxchg ptr @tr_panic_flag, i64 0, i64 1 seq_cst seq_cst
+  %ok = extractvalue { i64, i1 } %r, 1
+  br i1 %ok, label %done, label %try
+done:
+  ret void
 }

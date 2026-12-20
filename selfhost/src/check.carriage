@@ -208,6 +208,26 @@ struct Signature {
     ret: Ty,
     unsafe_fn: bool,
     foreign: bool,
+    is_async: bool,
+}
+
+// An async worker takes and returns scalars (numbers, bool or char).
+fn worker_scalar(ty: Ty) -> bool {
+    int_type(ty) || ty == Ty.Bool || ty == Ty.Char
+}
+
+// A signal carries bool, i32, u32, i64 or u64.
+fn signal_scalar(ty: Ty) -> bool {
+    ty == Ty.Bool || ty == Ty.I32 || ty == Ty.U32 || ty == Ty.I64 || ty == Ty.U64
+}
+
+// The lowered form of a task or signal operation (`@start_w`, `@join_w`,
+// `@cancel_w`, `@emit_s`, `@listen_s`, `@cancelled`): `ok` is false when the
+// worker or signal is unknown.
+struct TaskSig {
+    ok: bool,
+    params: Vec<Ty>,
+    ret: Ty,
 }
 
 // A registered struct declaration: field names paired with their resolved
@@ -374,6 +394,12 @@ struct Checker {
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
+    // Declared signals: name and payload type.
+    sig_names: Vec<String>,
+    sig_tys: Vec<Ty>,
+    // Set when a task is started, joined or cancelled: the handle analysis
+    // (T0087) runs only then.
+    uses_tasks: bool,
 }
 
 impl Checker {
@@ -538,7 +564,11 @@ impl Checker {
 
     fn signature(&mut self, id: u32) {
         let f = self.tree.fns[id as u64];
-        if f.is_async || f.receiver != 0 || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
+        if f.is_async && (f.receiver != 0 || f.generics.len() > 0) {
+            self.diag(String.from("T0085"), String.from("native declarations require a concrete free function"), f.span);
+            return;
+        }
+        if f.receiver != 0 || (!f.is_foreign && f.body == ast.none_id()) || (f.is_foreign && f.generics.len() > 0) {
             self.unsupported(String.from("async, receiver or generic native functions and declarations without bodies"), f.span);
             return;
         }
@@ -578,6 +608,15 @@ impl Checker {
         let mut ret = Ty.Unit;
         if f.has_ret { ret = self.resolve(f.ret); }
         self.leave_generics();
+        if f.is_async {
+            let mut scalars = params.len() <= 64 && worker_scalar(ret);
+            let mut pi: u64 = 0;
+            while pi < params.len() { if !worker_scalar(params[pi]) { scalars = false; } pi += 1; }
+            if !scalars {
+                self.diag(String.from("T0085"), String.from("async workers require at most 64 scalar parameters and a scalar result (numbers, bool or char)"), f.span);
+                return;
+            }
+        }
         let existing = self.function(f.name);
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
@@ -595,7 +634,7 @@ impl Checker {
             self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
             return;
         }
-        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret, unsafe_fn: f.is_unsafe || f.is_foreign, foreign: f.is_foreign });
+        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret, unsafe_fn: f.is_unsafe || f.is_foreign, foreign: f.is_foreign, is_async: f.is_async });
         if f.generics.len() > 0 {
             self.gens.push(GenFn { fidx: self.functions.len() - 1, params: gparams, names: bare, failed: false, bk: bk, bt: bt });
         }
@@ -685,7 +724,16 @@ impl Checker {
             return self.transfer(l);
         }
         let mut wanted = Ty.Infer;
+        let mut forced = l.has_ty;
         if l.has_ty { wanted = self.resolve(l.ty); }
+        // An argument of a `track` task takes the worker parameter's type.
+        if l.task.len() > 0 {
+            let wi = self.function(l.task);
+            if wi != ast.none_id() && self.functions[wi as u64].is_async && l.slot < self.functions[wi as u64].params.len() {
+                wanted = self.functions[wi as u64].params[l.slot];
+                forced = true;
+            }
+        }
         let mut legacy_form = false;
         if !l.mutable && !l.has_ty {
             match self.tree.exprs[l.init as u64].kind {
@@ -705,7 +753,7 @@ impl Checker {
             self.expect(actual, wanted, self.tree.exprs[l.init as u64].span);
         }
         let mut ty = actual;
-        if l.has_ty { ty = wanted; }
+        if forced { ty = wanted; }
         if ty == Ty.Unit { ty = Ty.Error; }
         if legacy_form && self.is_fn(ty) {
             self.legacy.push(l.name);
@@ -855,6 +903,9 @@ impl Checker {
                 let index = self.local(id);
                 if index == ast.none_id() {
                     if self.function(id) != ast.none_id() {
+                        if self.functions[self.function(id) as u64].is_async {
+                            return self.unsupported(String.from("async functions as values"), span);
+                        }
                         return self.fn_value(id);
                     }
                     self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
@@ -2525,6 +2576,14 @@ impl Checker {
             parameters.push(Ty.Infer);
         } else if assert_call {
             parameters.push(Ty.Bool);
+        } else if ast.has_prefix(id, String.from("@")) {
+            let ts = self.task_sig(id);
+            if !ts.ok {
+                self.diag(String.from("T0086"), String.from("unknown async worker or signal in this module"), span);
+                return Ty.Error;
+            }
+            parameters = ts.params;
+            ret = ts.ret;
         } else {
             let index = self.function(id);
             if index == ast.none_id() {
@@ -2536,6 +2595,9 @@ impl Checker {
             let f = self.functions[index as u64];
             parameters = f.params;
             ret = f.ret;
+            if f.is_async {
+                self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), span);
+            }
             if f.unsafe_fn && self.unsafe_depth == 0 {
                 self.diag(String.from("T0083"), "call to unsafe function `{id}` requires an unsafe block with a reason", span);
             }
@@ -2555,6 +2617,66 @@ impl Checker {
             i += 1;
         }
         ret
+    }
+
+    // The parameters and result of a lowered task or signal operation.
+    fn task_sig(&mut self, id: String) -> TaskSig {
+        let none = TaskSig { ok: false, params: Vec.new(), ret: Ty.Error };
+        if id == String.from("@cancelled") {
+            return TaskSig { ok: true, params: Vec.new(), ret: Ty.Bool };
+        }
+        let mut handle: Vec<Ty> = Vec.new();
+        handle.push(Ty.I64);
+        if ast.has_prefix(id, String.from("@start_")) || ast.has_prefix(id, String.from("@join_")) || ast.has_prefix(id, String.from("@cancel_")) {
+            self.uses_tasks = true;
+            let mut skip: u64 = 7;
+            if ast.has_prefix(id, String.from("@join_")) { skip = 6; }
+            if ast.has_prefix(id, String.from("@cancel_")) { skip = 8; }
+            let fi = self.function(ast.after(id, skip));
+            if fi == ast.none_id() || !self.functions[fi as u64].is_async { return none; }
+            let f = self.functions[fi as u64];
+            if skip == 7 { return TaskSig { ok: true, params: f.params, ret: Ty.I64 }; }
+            if skip == 6 { return TaskSig { ok: true, params: handle, ret: f.ret }; }
+            return TaskSig { ok: true, params: handle, ret: Ty.Unit };
+        }
+        let emit = ast.has_prefix(id, String.from("@emit_"));
+        if emit || ast.has_prefix(id, String.from("@listen_")) {
+            let mut skip: u64 = 8;
+            if emit { skip = 6; }
+            let name = ast.after(id, skip);
+            let mut i: u64 = 0;
+            while i < self.sig_names.len() {
+                if self.sig_names[i] == name {
+                    let mut payload: Vec<Ty> = Vec.new();
+                    if emit {
+                        payload.push(self.sig_tys[i]);
+                        return TaskSig { ok: true, params: payload, ret: Ty.Unit };
+                    }
+                    return TaskSig { ok: true, params: payload, ret: self.sig_tys[i] };
+                }
+                i += 1;
+            }
+        }
+        none
+    }
+
+    // `signal name: type;`
+    fn signal_decl(&mut self, name: String, type_id: u32, span: token.Span) {
+        let ty = self.resolve(type_id);
+        if !signal_scalar(ty) {
+            self.diag(String.from("T0085"), String.from("signal payload must be bool, i32, u32, i64, u64, f32 or f64"), span);
+            return;
+        }
+        let mut i: u64 = 0;
+        while i < self.sig_names.len() {
+            if self.sig_names[i] == name {
+                self.diag(String.from("T0025"), "duplicate definition of `{name}`", span);
+                return;
+            }
+            i += 1;
+        }
+        self.sig_names.push(name);
+        self.sig_tys.push(ty);
     }
 
     // Register a struct's name so field and parameter types can refer to it.
@@ -3630,6 +3752,7 @@ impl Checker {
                 ast.IKind.TraitItem(_) => {},
                 ast.IKind.FnItem(id) => { self.signature(id); },
                 ast.IKind.ImplItem(id) => { self.register_impl(id, item.span); },
+                ast.IKind.Signal(sname, stype) => { self.signal_decl(sname, stype, item.span); },
                 ast.IKind.StructItem(_) => {},
                 ast.IKind.EnumItem(_) => {},
                 ast.IKind.DepartItem(id) => {
@@ -3752,8 +3875,16 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         legacy: Vec.new(),
         legacy_at: Vec.new(),
         legacy_now: false,
+        sig_names: Vec.new(),
+        sig_tys: Vec.new(),
+        uses_tasks: false,
     };
     checker.run();
+    // Like trainc, task handles are analysed only in a program that type checks.
+    if checker.uses_tasks && checker.diags.len() == 0 {
+        let flow = task_flow(checker.tree);
+        for d in flow.slice(0, flow.len()) { checker.diags.push(d); }
+    }
     Typed { diags: sort_diags(checker.diags), types: checker.types }
 }
 
@@ -3774,4 +3905,448 @@ fn sort_diags(all: Vec<token.Diag>) -> Vec<token.Diag> {
         i += 1;
     }
     out
+}
+
+// ---- task handles (T0087) ---------------------------------------------------
+//
+// A `spawn` handle (the `i64` returned by a lowered `@start_w` call) must be
+// awaited or cancelled exactly once on every path and used for nothing else.
+// This is trainc's TIR check (`train-tir/src/tasks.rs`) done on the syntax
+// tree: the set of live handles is carried through the body, the live sets of
+// branches must agree where paths merge (including loop back edges, `break`
+// and `continue`), and no handle may be live at a `return`, at the end of its
+// block, or be read as an ordinary value. Code after a `return`, `break` or
+// `continue` is unreachable and ignored, as in TIR. A function that mentions
+// a construct this walk does not know is reported with T0099 rather than
+// accepted unchecked.
+struct Flow {
+    tree: ast.Ast,
+    names: Vec<String>,
+    // The `let` that created the handle bound to each name (none for others).
+    hid: Vec<u32>,
+    // Closure nesting at the binding.
+    cdepth: Vec<u32>,
+    live: Vec<u32>,
+    dead: bool,
+    closure: u32,
+    bad: bool,
+    why: String,
+    opaque: bool,
+    ops: bool,
+    lp_entry: Vec<Vec<u32>>,
+    lp_exit: Vec<Vec<u32>>,
+    lp_loop: Vec<bool>,
+    lp_have: Vec<bool>,
+}
+
+fn same_set(a: Vec<u32>, b: Vec<u32>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if !has_id(b, a[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl Flow {
+    fn fail(&mut self, why: String) {
+        if !self.bad {
+            self.bad = true;
+            self.why = why;
+        }
+    }
+
+    fn find(&self, name: String) -> u32 {
+        let mut i = self.names.len();
+        while i > 0 {
+            i -= 1;
+            if self.names[i] == name { return i as u32; }
+        }
+        ast.none_id()
+    }
+
+    fn bind(&mut self, name: String, handle: u32) {
+        self.names.push(name);
+        self.hid.push(handle);
+        self.cdepth.push(self.closure);
+    }
+
+    fn unbind_to(&mut self, base: u64) {
+        while self.names.len() > base {
+            self.names.pop();
+            self.hid.pop();
+            self.cdepth.pop();
+        }
+    }
+
+    fn bind_pattern(&mut self, pid: u32) {
+        let p = self.tree.pats[pid as u64];
+        match p.kind {
+            ast.PatKind.Ident(n) => { self.bind(n, ast.none_id()); },
+            ast.PatKind.Variant(path, has_args, args) => {
+                let mut i: u64 = 0;
+                while i < args.len() { self.bind_pattern(args[i]); i += 1; }
+            },
+            _ => {},
+        }
+    }
+
+    fn block(&mut self, id: u32) {
+        let b = self.tree.blocks[id as u64];
+        let base = self.names.len();
+        let mut i: u64 = 0;
+        while i < b.stmts.len() && !self.dead {
+            let st = self.tree.stmts[b.stmts[i] as u64];
+            match st.kind {
+                ast.SKind.Let(l) => { self.let_stmt(l); },
+                ast.SKind.ExprStmt(e) => { self.expr(e); },
+            }
+            i += 1;
+        }
+        if b.has_tail && !self.dead { self.expr(b.tail); }
+        if !self.dead {
+            let mut k = base;
+            while k < self.names.len() {
+                if self.hid[k] != ast.none_id() && has_id(self.live, self.hid[k]) {
+                    self.fail(String.from("a task handle is still live at the end of its scope"));
+                }
+                k += 1;
+            }
+        }
+        self.unbind_to(base);
+    }
+
+    fn let_stmt(&mut self, id: u32) {
+        let n = self.tree.lets[id as u64];
+        self.expr(n.init);
+        let mut handle = ast.none_id();
+        match self.tree.exprs[n.init as u64].kind {
+            ast.EKind.Call(name, args) => {
+                if ast.has_prefix(name, String.from("@start_")) { handle = id; }
+            },
+            _ => {},
+        }
+        self.bind(n.name, handle);
+        if handle != ast.none_id() && !self.dead { self.live.push(handle); }
+    }
+
+    // Join or cancel: the argument must be a live handle of this function.
+    fn consume(&mut self, args: Vec<u32>) {
+        if args.len() != 1 { self.fail(String.from("join requires one private handle")); return; }
+        match self.tree.exprs[args[0] as u64].kind {
+            ast.EKind.Ident(n) => {
+                let k = self.find(n);
+                if k == ast.none_id() || self.hid[k as u64] == ast.none_id() || self.cdepth[k as u64] != self.closure {
+                    self.fail(String.from("join requires one private handle"));
+                    return;
+                }
+                let h = self.hid[k as u64];
+                if !has_id(self.live, h) {
+                    self.fail(String.from("duplicated, missing or overwritten live task handle"));
+                    return;
+                }
+                let mut rest: Vec<u32> = Vec.new();
+                let mut i: u64 = 0;
+                while i < self.live.len() {
+                    if self.live[i] != h { rest.push(self.live[i]); }
+                    i += 1;
+                }
+                self.live = rest;
+            },
+            ast.EKind.Call(inner, inner_args) => {
+                if ast.has_prefix(inner, String.from("@start_")) { self.expr(args[0]); }
+                else { self.fail(String.from("join requires one private handle")); }
+            },
+            _ => { self.fail(String.from("join requires one private handle")); },
+        }
+    }
+
+    // Combine the states of two paths that merge.
+    fn merge(&mut self, a: Vec<u32>, a_dead: bool, b: Vec<u32>, b_dead: bool) {
+        if a_dead && b_dead {
+            self.dead = true;
+            self.live = a;
+        } else if a_dead {
+            self.dead = false;
+            self.live = b;
+        } else if b_dead {
+            self.dead = false;
+            self.live = a;
+        } else {
+            if !same_set(a, b) { self.fail(String.from("inconsistent live task handles at merge")); }
+            self.dead = false;
+            self.live = a;
+        }
+    }
+
+    fn enter_loop(&mut self, entry: Vec<u32>, exit: Vec<u32>, is_loop: bool) {
+        self.lp_entry.push(entry);
+        self.lp_exit.push(exit);
+        self.lp_loop.push(is_loop);
+        self.lp_have.push(false);
+    }
+
+    fn leave_loop(&mut self) {
+        self.lp_entry.pop();
+        self.lp_exit.pop();
+        self.lp_loop.pop();
+        self.lp_have.pop();
+    }
+
+    // The end of a loop body returns to the loop header.
+    fn back_edge(&mut self, entry: Vec<u32>) {
+        if !self.dead && !same_set(self.live, entry) {
+            self.fail(String.from("inconsistent live task handles at merge"));
+        }
+    }
+
+    fn expr(&mut self, id: u32) {
+        if self.dead || id == ast.none_id() { return; }
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Int(_) => {},
+            ast.EKind.Float(_) => {},
+            ast.EKind.Char(_) => {},
+            ast.EKind.Bool(_) => {},
+            ast.EKind.Str(parts) => {
+                let mut i: u64 = 0;
+                while i < parts.len() {
+                    match parts[i] {
+                        ast.StrPart.Hole(x) => { self.expr(x); },
+                        _ => {},
+                    }
+                    i += 1;
+                }
+            },
+            ast.EKind.Ident(n) => {
+                let k = self.find(n);
+                if k != ast.none_id() && self.hid[k as u64] != ast.none_id() {
+                    self.fail(String.from("task handle used as an ordinary value"));
+                }
+            },
+            ast.EKind.Unary(_, x) => { self.expr(x); },
+            ast.EKind.Binary(op, a, b) => {
+                self.expr(a);
+                if op == ast.BinOp.And || op == ast.BinOp.Or {
+                    let before = self.live;
+                    self.expr(b);
+                    let after = self.live;
+                    let was_dead = self.dead;
+                    self.merge(before, false, after, was_dead);
+                } else {
+                    self.expr(b);
+                }
+            },
+            ast.EKind.Assign(t, v) => { self.expr(v); self.expr(t); },
+            ast.EKind.AssignOp(_, t, v) => { self.expr(v); self.expr(t); },
+            ast.EKind.Call(name, args) => {
+                if ast.has_prefix(name, String.from("@join_")) || ast.has_prefix(name, String.from("@cancel_")) {
+                    self.ops = true;
+                    self.consume(args);
+                } else {
+                    if ast.has_prefix(name, String.from("@start_")) { self.ops = true; }
+                    let mut i: u64 = 0;
+                    while i < args.len() { self.expr(args[i]); i += 1; }
+                }
+            },
+            ast.EKind.MethodCall(r, _, args) => {
+                self.expr(r);
+                let mut i: u64 = 0;
+                while i < args.len() { self.expr(args[i]); i += 1; }
+            },
+            ast.EKind.Field(b, _) => { self.expr(b); },
+            ast.EKind.Index(b, i) => { self.expr(b); self.expr(i); },
+            ast.EKind.Cast(x, _) => { self.expr(x); },
+            ast.EKind.Try(x) => { self.expr(x); },
+            ast.EKind.ArrayLit(es) => {
+                let mut i: u64 = 0;
+                while i < es.len() { self.expr(es[i]); i += 1; }
+            },
+            ast.EKind.ArrayRepeat(x, _) => { self.expr(x); },
+            ast.EKind.StructLit(_, _, inits) => {
+                let mut i: u64 = 0;
+                while i < inits.len() { self.expr(self.tree.field_inits[inits[i] as u64].value); i += 1; }
+            },
+            ast.EKind.Block(b) => { self.block(b); },
+            ast.EKind.If(c, yes, no) => {
+                self.expr(c);
+                if self.dead { return; }
+                let s0 = self.live;
+                self.block(yes);
+                let s1 = self.live;
+                let d1 = self.dead;
+                self.live = s0;
+                self.dead = false;
+                if no != ast.none_id() { self.expr(no); }
+                let s2 = self.live;
+                let d2 = self.dead;
+                self.merge(s1, d1, s2, d2);
+            },
+            ast.EKind.While(c, body) => {
+                let header = self.live;
+                self.expr(c);
+                if self.dead { return; }
+                let exit = self.live;
+                self.enter_loop(header, exit, false);
+                self.block(body);
+                self.back_edge(self.lp_entry[self.lp_entry.len() - 1]);
+                self.leave_loop();
+                self.live = exit;
+                self.dead = false;
+            },
+            ast.EKind.Loop(body) => {
+                let header = self.live;
+                self.enter_loop(header, header, true);
+                self.block(body);
+                self.back_edge(header);
+                let k = self.lp_have.len() - 1;
+                let have = self.lp_have[k];
+                let exit = self.lp_exit[k];
+                self.leave_loop();
+                if have { self.live = exit; self.dead = false; } else { self.dead = true; }
+            },
+            ast.EKind.For(fi) => {
+                let f = self.tree.fors[fi as u64];
+                if f.is_range { self.expr(f.start); self.expr(f.end); } else { self.expr(f.iterable); }
+                if self.dead { return; }
+                let header = self.live;
+                self.enter_loop(header, header, false);
+                let base = self.names.len();
+                self.bind(f.name, ast.none_id());
+                self.block(f.body);
+                self.unbind_to(base);
+                self.back_edge(header);
+                self.leave_loop();
+                self.live = header;
+                self.dead = false;
+            },
+            ast.EKind.Break => {
+                let k = self.lp_entry.len();
+                if k > 0 {
+                    let top = k - 1;
+                    if self.lp_loop[top] {
+                        if self.lp_have[top] {
+                            if !same_set(self.lp_exit[top], self.live) { self.fail(String.from("inconsistent live task handles at merge")); }
+                        } else {
+                            self.lp_exit[top] = self.live;
+                            self.lp_have[top] = true;
+                        }
+                    } else if !same_set(self.lp_exit[top], self.live) {
+                        self.fail(String.from("inconsistent live task handles at merge"));
+                    }
+                }
+                self.dead = true;
+            },
+            ast.EKind.Continue => {
+                let k = self.lp_entry.len();
+                if k > 0 && !same_set(self.lp_entry[k - 1], self.live) {
+                    self.fail(String.from("inconsistent live task handles at merge"));
+                }
+                self.dead = true;
+            },
+            ast.EKind.Return(v) => {
+                if v != ast.none_id() { self.expr(v); }
+                if !self.dead && self.live.len() > 0 { self.fail(String.from("return with unjoined tasks")); }
+                self.dead = true;
+            },
+            ast.EKind.Match(s, arms) => {
+                self.expr(s);
+                if self.dead { return; }
+                let s0 = self.live;
+                let mut have = false;
+                let mut acc: Vec<u32> = Vec.new();
+                let mut i: u64 = 0;
+                while i < arms.len() {
+                    let arm = self.tree.arms[arms[i] as u64];
+                    self.live = s0;
+                    self.dead = false;
+                    let base = self.names.len();
+                    self.bind_pattern(arm.pat);
+                    self.expr(arm.body);
+                    self.unbind_to(base);
+                    if !self.dead {
+                        if !have { acc = self.live; have = true; }
+                        else if !same_set(acc, self.live) { self.fail(String.from("inconsistent live task handles at merge")); }
+                    }
+                    i += 1;
+                }
+                if have { self.live = acc; self.dead = false; } else { self.live = s0; self.dead = arms.len() > 0; }
+            },
+            ast.EKind.Closure(ps, body) => {
+                self.closure += 1;
+                let base = self.names.len();
+                let mut i: u64 = 0;
+                while i < ps.len() { self.bind(self.tree.closure_params[ps[i] as u64].name, ast.none_id()); i += 1; }
+                self.expr(body);
+                self.unbind_to(base);
+                self.closure -= 1;
+            },
+            _ => { self.opaque = true; },
+        }
+    }
+
+    // Walk one function or `depart` body and report what it found.
+    fn body(&mut self, params: Vec<String>, block: u32, what: String, span: token.Span) -> Vec<token.Diag> {
+        let mut out: Vec<token.Diag> = Vec.new();
+        self.names = Vec.new();
+        self.hid = Vec.new();
+        self.cdepth = Vec.new();
+        self.live = Vec.new();
+        self.lp_entry = Vec.new();
+        self.lp_exit = Vec.new();
+        self.lp_loop = Vec.new();
+        self.lp_have = Vec.new();
+        self.dead = false;
+        self.closure = 0;
+        self.bad = false;
+        self.opaque = false;
+        self.ops = false;
+        let mut i: u64 = 0;
+        while i < params.len() { self.bind(params[i], ast.none_id()); i += 1; }
+        self.block(block);
+        if self.bad {
+            let why = self.why;
+            out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in {what}: {why}", start: span.start, end: span.end });
+        } else if self.opaque && self.ops {
+            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+        }
+        out
+    }
+}
+
+fn task_flow(tree: ast.Ast) -> Vec<token.Diag> {
+    let mut flow = Flow {
+        tree: tree,
+        names: Vec.new(), hid: Vec.new(), cdepth: Vec.new(), live: Vec.new(),
+        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, ops: false,
+        lp_entry: Vec.new(), lp_exit: Vec.new(), lp_loop: Vec.new(), lp_have: Vec.new(),
+    };
+    let mut diags: Vec<token.Diag> = Vec.new();
+    let mut i: u64 = 0;
+    while i < flow.tree.fns.len() {
+        let f = flow.tree.fns[i];
+        if !f.is_foreign && f.body != ast.none_id() {
+            let mut params: Vec<String> = Vec.new();
+            if f.receiver != 0 { params.push(String.from("self")); }
+            let mut k: u64 = 0;
+            while k < f.params.len() { params.push(flow.tree.params[f.params[k] as u64].name); k += 1; }
+            let found = flow.body(params, f.body, "`{f.name}`", f.span);
+            for d in found.slice(0, found.len()) { diags.push(d); }
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < flow.tree.items.len() {
+        let item = flow.tree.items[i];
+        match item.kind {
+            ast.IKind.DepartItem(b) => {
+                let found = flow.body(Vec.new(), b, String.from("depart"), item.span);
+                for d in found.slice(0, found.len()) { diags.push(d); }
+            },
+            _ => {},
+        }
+        i += 1;
+    }
+    diags
 }

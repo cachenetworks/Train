@@ -124,6 +124,9 @@ impl Res {
                         let e = self.a.enums[id];
                         self.add_sym(m, e.name, 3, e.public, id);
                     },
+                    ast.IKind.Signal(sname, _) => {
+                        self.add_sym(m, sname, 4, false, 0);
+                    },
                     ast.IKind.BoardItem(name) => {
                         let mut j: u64 = 0;
                         while j < self.count {
@@ -188,6 +191,11 @@ impl Res {
                 ast.EKind.Call(name, args) => {
                     if m != 0 && self.own_kind(name) == 1 {
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(self.mangle(m, name), args), span: e.span };
+                    } else if m != 0 && ast.has_prefix(name, String.from("@")) {
+                        // Lowered task and signal operations name their own
+                        // carriage's worker or signal.
+                        let renamed = self.task_mangle(m, name);
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(renamed, args), span: e.span };
                     }
                 },
                 ast.EKind.MethodCall(recv, mname, margs) => {
@@ -247,6 +255,25 @@ impl Res {
             }
             i += 1;
         }
+    }
+
+    // `@start_w`, `@join_w`, `@cancel_w`, `@emit_s` and `@listen_s` of module `m`
+    // name the mangled worker or signal.
+    fn task_mangle(&self, m: u64, name: String) -> String {
+        let mut cut: u64 = 0;
+        let mut kind: u32 = 1;
+        if ast.has_prefix(name, String.from("@start_")) { cut = 7; }
+        else if ast.has_prefix(name, String.from("@join_")) { cut = 6; }
+        else if ast.has_prefix(name, String.from("@cancel_")) { cut = 8; }
+        else if ast.has_prefix(name, String.from("@emit_")) { cut = 6; kind = 4; }
+        else if ast.has_prefix(name, String.from("@listen_")) { cut = 8; kind = 4; }
+        if cut == 0 { return name; }
+        let base = ast.after(name, cut);
+        if self.own_kind(base) != kind { return name; }
+        let mut out = String.new();
+        out.push_str(name.slice(0, cut));
+        out.push_str(self.mangle(m, base));
+        out
     }
 
     // A literal of another module's struct may only set `pub` fields.
@@ -344,6 +371,9 @@ impl Res {
                 ast.IKind.EnumItem(id) => {
                     let name = self.mangle(m, self.a.enums[id].name);
                     self.a.enums[id].name = name;
+                },
+                ast.IKind.Signal(sname, sty) => {
+                    self.a.items[i] = ast.Item { kind: ast.IKind.Signal(self.mangle(m, sname), sty), span: item.span };
                 },
                 _ => {},
             }

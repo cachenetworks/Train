@@ -768,6 +768,28 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_box_free(i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @rt_runtime_init()"));
+        // The task runtime is declared only by programs that use it.
+        let mut tasks = false;
+        let mut ti: u64 = 0;
+        while ti < self.tree.fns.len() { if self.tree.fns[ti].is_async { tasks = true; } ti += 1; }
+        ti = 0;
+        while ti < self.tree.items.len() {
+            match self.tree.items[ti].kind {
+                ast.IKind.Signal(_, _) => { tasks = true; },
+                _ => {},
+            }
+            ti += 1;
+        }
+        if !tasks { return; }
+        self.line(String.from("declare i64 @rt_task_spawn(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_task_enter(i64)"));
+        self.line(String.from("declare i64 @rt_task_cells(i64)"));
+        self.line(String.from("declare i64 @rt_task_leave(i64, i64)"));
+        self.line(String.from("declare i64 @rt_task_join(i64)"));
+        self.line(String.from("declare i64 @rt_task_cancel(i64)"));
+        self.line(String.from("declare i64 @rt_task_cancelled()"));
+        self.line(String.from("declare i64 @rt_task_emit(i64, i64)"));
+        self.line(String.from("declare i64 @rt_task_listen(i64)"));
     }
 
     fn reject(&mut self, s: token.Span) -> Value {
@@ -2396,7 +2418,124 @@ impl Emitter {
         name
     }
 
+    // Tasks and signals, lowered by the parser to `@start_w(args)` (launch a
+    // thread running worker `w`, returning its handle), `@join_w(h)`,
+    // `@cancel_w(h)`, `@emit_s(v)`, `@listen_s()` and `@cancelled()`. Every
+    // scalar is an `i64` word here, which is also the worker ABI's cell, so
+    // arguments, results and payloads need no packing. The task runtime is
+    // `rt_task_*` in `selfhost/rt/rt.carriage` (D-071).
+    fn task_call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
+        if name == String.from("@cancelled") {
+            let x = self.rt(String.from("task_cancelled"), String.new());
+            return self.temp(x, 1);
+        }
+        let mut vals: Vec<String> = Vec.new();
+        for id in args.slice(0, args.len()) {
+            let v = self.expr(id);
+            vals.push(self.ld(v));
+        }
+        if ast.has_prefix(name, String.from("@start_")) {
+            let worker = ast.after(name, 7);
+            let n = vals.len();
+            let mut cells = String.from("0");
+            if n > 0 {
+                let arr = self.slot("[{n} x i64]");
+                let mut k: u64 = 0;
+                while k < n {
+                    self.serial += 1;
+                    let p: String = "%g{self.serial}";
+                    self.line("  {p} = getelementptr [{n} x i64], ptr {arr}, i32 0, i32 {k}");
+                    self.line("  store i64 {vals[k]}, ptr {p}");
+                    k += 1;
+                }
+                self.serial += 1;
+                cells = "%r{self.serial}";
+                self.line("  {cells} = ptrtoint ptr {arr} to i64");
+            }
+            let x = self.rt(String.from("task_spawn"), "i64 ptrtoint (ptr @th_{self.fpre}{worker} to i64), i64 {cells}, i64 {n}");
+            return self.temp(x, 0);
+        }
+        if ast.has_prefix(name, String.from("@join_")) {
+            let worker = ast.after(name, 6);
+            let x = self.rt(String.from("task_join"), "i64 {vals[0]}");
+            let mut kind: i64 = 0;
+            let mut fi: u64 = 0;
+            while fi < self.tree.fns.len() {
+                let f = self.tree.fns[fi];
+                if f.name == worker && f.is_async && f.has_ret { kind = self.type_value(f.ret, false).kind; }
+                fi += 1;
+            }
+            return self.temp(x, kind);
+        }
+        if ast.has_prefix(name, String.from("@cancel_")) {
+            self.rt(String.from("task_cancel"), "i64 {vals[0]}");
+            return zero();
+        }
+        // `@emit_s` and `@listen_s`: the channel is the signal's declaration order.
+        let emit = ast.has_prefix(name, String.from("@emit_"));
+        let mut skip: u64 = 8;
+        if emit { skip = 6; }
+        let signal = ast.after(name, skip);
+        let mut channel: u64 = 0;
+        let mut ty = ast.none_id();
+        let mut seen: u64 = 0;
+        let mut ii: u64 = 0;
+        while ii < self.tree.items.len() {
+            match self.tree.items[ii].kind {
+                ast.IKind.Signal(sname, sty) => {
+                    if sname == signal { channel = seen; ty = sty; }
+                    seen += 1;
+                },
+                _ => {},
+            }
+            ii += 1;
+        }
+        if emit {
+            self.rt(String.from("task_emit"), "i64 {channel}, i64 {vals[0]}");
+            return zero();
+        }
+        let x = self.rt(String.from("task_listen"), "i64 {channel}");
+        let mut kind: i64 = 0;
+        if ty != ast.none_id() { kind = self.type_value(ty, false).kind; }
+        self.temp(x, kind)
+    }
+
+    // The entry point `rt_task_spawn` starts on the new thread, `i64 (ptr
+    // task)`: install this program's copy and drop hooks in the thread's
+    // runtime state, unpack the argument cells and call the worker.
+    fn emit_thunks(&mut self) {
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            let f = self.tree.fns[fi];
+            if f.is_async && f.body != ast.none_id() && !self.is_method_node(fi as u32) {
+                let mut list = String.new();
+                self.line("define i64 @th_{self.fpre}{f.name}(ptr %task) {{");
+                self.line(String.from("entry:"));
+                self.line(String.from("  %tid = ptrtoint ptr %task to i64"));
+                self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
+                self.line(String.from("  %enter = call i64 @rt_task_enter(i64 %tid)"));
+                self.line(String.from("  %cells = call i64 @rt_task_cells(i64 %tid)"));
+                self.line(String.from("  %base = inttoptr i64 %cells to ptr"));
+                let mut k: u64 = 0;
+                while k < f.params.len() {
+                    self.line("  %g{k} = getelementptr i64, ptr %base, i64 {k}");
+                    self.line("  %a{k} = load i64, ptr %g{k}");
+                    if k > 0 { list.push_str(String.from(", ")); }
+                    let one: String = "i64 %a{k}";
+                    list.push_str(one);
+                    k += 1;
+                }
+                self.line("  %r = call i64 @{self.fpre}{f.name}({list})");
+                self.line(String.from("  %leave = call i64 @rt_task_leave(i64 %tid, i64 %r)"));
+                self.line(String.from("  ret i64 0"));
+                self.line(String.from("}}"));
+            }
+            fi += 1;
+        }
+    }
+
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
+        if ast.has_prefix(name, String.from("@")) { return self.task_call(name, args, cid); }
         let li = self.find_local(name);
         if li != ast.none_id() && self.locals[li as u64].value.kind == 5 { return self.indirect_call(self.locals[li as u64].value, args); }
         let mut list = String.new();
@@ -3697,6 +3836,7 @@ impl Emitter {
         self.code.push_str(bodies);
         let gdefs = self.gdefs;
         self.code.push_str(gdefs);
+        if !self.lib { self.emit_thunks(); }
         if !self.lib {
             self.line(String.from("define i32 @main() {{"));
             self.line(String.from("entry:"));
