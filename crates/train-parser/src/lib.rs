@@ -786,12 +786,15 @@ impl Parser<'_> {
             }
             if self.at_spawn() {
                 if mutable || ty.is_some() {
-                    return self.advanced_error(
-                        start,
+                    // Report it and keep the handle, so a later `await` or
+                    // `cancel` of it is not reported a second time.
+                    self.diags.push(Diagnostic::error(
+                        "T0084",
                         "task handles use `let name = spawn worker(...)` without a type or mut",
-                    );
+                        start,
+                    ));
                 }
-                return self.spawn(name, start);
+                return self.spawn(name, name_span, start);
             }
             if (self.at(&T::Pipe) || self.at(&T::OrOr)) && !mutable && ty.is_none() {
                 return self.closure(name, start);

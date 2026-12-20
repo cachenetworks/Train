@@ -10,23 +10,18 @@ compiles it in library mode, where every function is named `rt_<name>`.
 
 ## What is not Train
 
-Train has no raw pointers, so three small LLVM IR files supply what the
+Train has no raw pointers, so a few LLVM IR files supply what the
 language cannot express:
 
 | File | Provides |
 |---|---|
-| `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, the runtime's 16 words of global state, and the float primitives (classify, widen an `f32`, `strtod`, compare) |
+| `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, the runtime's 16 words of global state (thread-local, D-071), the shared words and panic flag of the task runtime, and the float primitives (classify, widen an `f32`, `strtod`, compare) |
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics, checked `as` (integer and float to integer, with trainc's per-type panic messages) and checked negation |
-| `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
-| `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, and the runtime's 16 words of global state |
-| `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics |
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims), binary standard output and flush (`trainlsp`) |
-| `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
+| `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`), testing for a directory (library lookup, D-076), and writing further files, exit with a chosen status and pointing standard output at standard error (`trainfmt`, D-073) |
 | `fs.ll` | for the project tool: file and directory services, environment, SHA-256, writing files, redirecting standard output, a process with a time limit, exit with a chosen status (`fs_windows.ll` / `fs_unix.ll` hold the system-dependent part) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path, and `tr_fmt_g` (`%.*g` through the C library's `snprintf`, used to print floats). The Unix file is untested. |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path. The Unix file has been run on Linux x86-64 only (D-075). |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input, arguments, own path, and the thread, lock and condition-variable primitives of the task runtime (Win32 `_beginthreadex` and SRW locks; pthreads). The Unix file is untested. |
+| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input and output, arguments, own path, `tr_fmt_g` (`%.*g` through the C library's `snprintf`, used to print floats), and the thread, lock and condition-variable primitives of the task runtime (Win32 `_beginthreadex` and SRW locks; pthreads). The Unix file has been run on Linux x86-64 only (D-075; floats, tasks and `fs_unix.ll` on 2026-12-20); macOS and Linux arm64 have not been run. |
 
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.
@@ -38,8 +33,9 @@ library (`snprintf` through `tr_fmt_g`, and `strtod`) from the IR files.
 
 Checked arithmetic needs wrapping and unsigned operations that Train does not
 have, which is why it is IR. A program needs `rt.ll`, `arith.ll`, `mem.ll`,
-`exit.ll` and one platform file; only the compiler itself needs `io.ll` and
-`cli.ll`.
+`exit.ll` and one platform file; only the compiler and the tools built with
+it (`trainfmt`, `trainlint`, `trainlsp`, `train`) need `io.ll` and `cli.ll`,
+and only `train` needs the `fs` files.
 
 ## Tasks and signals (D-071)
 

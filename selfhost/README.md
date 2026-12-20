@@ -1,7 +1,7 @@
 # Train frontend
 
-Build from the repository root with a freshly built stage-zero trainc.
-On Linux use the following commands.
+Build from the repository root. The bootstrap needs only clang (run on
+Windows and Linux x86-64):
 
 ```sh
 python scripts/trainself_bootstrap.py --install build/train   # needs only clang
@@ -25,13 +25,15 @@ boardable. After changing `src/` or
 in Train (`src/lint.carriage`): `trainlint [--strict] [--quiet] [--list FILE]
 FILE...` prints the same warnings as `train lint`, checked by
 `selfhost_lint` against the Rust linter.
-`install` also builds the project tool `train` (`src/train.train`, D-072) with
+
+`--install` also builds the project tool `train` (`src/train.train`, D-072) with
 that compiler: `build/train/train new demo`, `train depart`, `train test`. It
 reads `manifest.freight`, resolves dependencies, writes `freight.lock` and
 compiles in process; it needs the extra IR files `rt/fs.ll`, `rt/fs_windows.ll`
 (or `fs_unix.ll`), `rt/io.ll` and `rt/cli.ll`. The Rust `train` still has
 `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login` and the
-registry client.
+registry client (`trainfmt` and `trainlint` are separate commands, see
+below, not `train` subcommands).
 
 The stdin drivers remain for tests: build one with `trainc`, linking the
 objects clang makes from `rt/io.ll` and the platform file.
@@ -66,14 +68,11 @@ selfhost_lsp` compares it with Signal.
 `src/compile_paths_llvm.train` reads an entry path (loading boarded carriages).
 Both use `src/llvm.carriage`, a port of `emit.carriage` (see D-065).
 
-```sh
-cc -c selfhost/runtime/input.c -o input.o
-cc -c selfhost/runtime/files.c -o files.o
-trainc selfhost/src/compile_paths_llvm.train --link input.o --link files.o -o llvmc
-clang -c selfhost/runtime/rt_export.c -o rt.o        # add -DTRAIN_STATS for leak counts
-echo -n program.train | TRAIN_RAILWAY=railway ./llvmc > program.ll
-clang -Wno-override-module program.ll rt.o -o program
-```
+Build either driver with `trainc`, linking the objects clang makes from
+`rt/io.ll` and the platform file, as the `selfhost_llvm` test does. The IR they
+print links against `rt.ll` (the Train runtime, `seed/rt.ll` or built with
+`trainself --lib`) and the IR files in `rt/`; `selfhost/runtime/rt_export.c`
+no longer exists (D-067). For ordinary use `trainself` does all of this.
 
 Tests: `cargo test -p locomotive --test selfhost_llvm` (skips without clang;
 `TRAIN_CLANG` selects it) and the ignored `selfhost_llvm_fixed_point`.

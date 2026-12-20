@@ -222,6 +222,7 @@ fn trainlint_matches_the_rust_linter() {
         .arg(&trainlint)
         .env_remove("TRAIN_RAILWAY")
         .env_remove("TRAIN_RT")
+        .env("TRAIN_CORE", root.join("core"))
         .env("TRAIN_CLANG", &clang);
     for shim in ["io.ll", "cli.ll"] {
         build.arg("--link").arg(home.join("rt").join(shim));

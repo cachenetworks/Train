@@ -20,11 +20,11 @@ reflects the code in this repository.
 | v1.0.0 | All Aboard | Stable release | Local archives verified, public upload pending |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |
 | v1.5.0 | Transcontinental | Expanded platform support | — |
-| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64, active port parses stdin, full language parity pending |
+| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64; the active port (`trainself`, [selfhost/](selfhost/README.md)) bootstraps from LLVM IR seeds with clang alone and matches `trainc` on 165 of 168 test cases (2026-12-20); remaining language and tooling parity pending |
 
 Toward v2.0.0: Railway and the core prelude are now external libraries
-(D-064). Remaining decoupling work: make the self-hosted compiler read them
-instead of its embedded copy, and move more of the runtime and built-ins into
+(D-064), and the self-hosted compiler reads them from disk too (D-076).
+Remaining decoupling work: move more of the runtime and built-ins into
 Train once the language has raw storage primitives ([intrinsics](docs/INTRINSICS.md)).
 
 The pre-1.0 rows record historical milestones. For current support and

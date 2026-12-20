@@ -37,6 +37,7 @@ through `loader.load_with`), hover, definition, outline and Rail formatting.
 compares its replies with Signal's on scripted sessions; the differences it
 allows are listed in D-077. Installed by `scripts/trainself_bootstrap.py
 --install DIR`.
+
 ## Tasks, async and signals in the self-hosted compiler (D-071)
 
 `track`, `spawn`/`await`/`cancel`, `async fn`, `cancelled()` and signals
@@ -46,10 +47,11 @@ calls as `trainc` does; the checker types them and runs trainc's handle
 analysis (T0087) on the syntax tree. Workers run on OS threads: the task
 runtime is Train (`task_*` in `selfhost/rt/rt.carriage`) over Win32 thread,
 SRW lock and condition-variable primitives in `platform_windows.ll` (pthreads in
-`platform_unix.ll`, untested), with a thread-local runtime state block so every
-task owns its string, vector and box tables. No C is involved. Not supported:
-workers and signals over `f32`/`f64` (the self-hosted compiler has no floats
-yet), async functions as values and async methods. Tests: `selfhost_llvm`
+`platform_unix.ll`, run on Linux x86-64 on 2026-12-20; macOS and arm64 unrun), with a thread-local runtime state block so every
+task owns its string, vector and box tables. No C is involved. Workers and
+signals over `f32`/`f64` work since the merge with D-068 (`run-pass/tasks` and
+`tasks_wide` match). Not supported: async functions as values and async
+methods. Tests: `selfhost_llvm`
 (task, task-panic groups and `llvm_tasks_stress_runs`, 25 runs of each stress
 program), `selfhost_rt` (signal queue), and the parity scoreboard.
 
@@ -63,13 +65,18 @@ written in Train (`trainself main.train -o main.exe`) that emits IR and runs
 clang. It bootstraps from the IR seeds in `selfhost/seed` with clang alone
 (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test): the seeded
 compiler reproduces both seeds exactly, so it is at a fixed point. Measured with
-`cargo test -p locomotive --test selfhost_llvm -- --nocapture` (clang 23): 291
-programs go through LLVM and match `trainc` (179 scalar/closure, 6 panic, 42
-ownership with no live strings, vecs or boxes, 2 leak-free loops, 24 generics,
-15 traits, 23 `tests/` run-pass and run-fail cases from the parity baseline), 0
-rejected with T0099, 0 failed. The LLVM driver compiles itself to a fixed
-point: three stages emit byte-identical IR (8,091,538 bytes), checked by hand
-and by the ignored `selfhost_llvm_fixed_point` test. Stage 0 (built by
+`cargo test -p locomotive --test selfhost_llvm -- --nocapture` (Linux x86-64,
+clang 23, 2026-12-20): 457 programs go through LLVM and match `trainc` (17
+tasks, 4 task panics, 189 scalar/closure, 8 panic, 42 ownership with no live
+strings, vecs or boxes, 2 leak-free loops, 24 generics, 15 traits, 51 floats,
+46 casts, 59 `tests/` run-pass and run-fail cases from the parity baseline), 0
+rejected with T0099, 0 failed, and `llvm_tasks_stress_runs` passes. On the
+same day `scripts/trainself_bootstrap.py` reached its fixed point with the
+checked-in seeds (compiler IR 10,308,100 bytes, runtime IR 351,507 bytes) and
+`scripts/selfhost_bootstrap.py --update` the C seed's (generations 1 and 2
+identical, 2,040,965 bytes). The LLVM driver compiles itself to a fixed
+point: three stages emit byte-identical IR (8,091,538 bytes when first measured
+for D-065), checked by hand and by the ignored `selfhost_llvm_fixed_point` test. Stage 0 (built by
 `trainc`) needs about 7.5 minutes to compile the driver; the LLVM-built
 compiler needs 3 seconds.
 
@@ -88,12 +95,12 @@ statements are skipped and listed as unsupported.
 ### Differential parity scoreboard
 
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
-`trainc` and the self-hosted path drivers (`check_paths`/`compile_paths`, built
-once by `trainc`; emitted C compiled with the host toolchain). Measured on main
-after the parity fixes (2026-12-20), over 134 cases: 53 MATCH, 3 MISMATCH,
-78 UNSUPPORTED (run-pass 5/1/28, run-fail 5/0/11, compile-fail 43/2/39). The
-MISMATCHes are listed in KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 53
-MATCH cases.
+`trainc` and `trainself`, built once from the IR seeds with clang (`--check`
+for diagnostics; run cases through LLVM IR and the Train runtime). Measured on
+main after the D-068 to D-077 merges (2026-12-20, Linux x86-64), over 168
+cases: 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED (run-pass 39/0/3, run-fail 20/0/0,
+compile-fail 106/0/0). The UNSUPPORTED cases are listed in
+KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 165 MATCH cases.
 
 ### Self-hosted port (`selfhost/`, in progress)
 
@@ -105,7 +112,7 @@ generic types (D-062) are supported: methods are filed under the impl type's
 code, an impl on a generic type is emitted once per instance (queued and
 emitted from the top level so instances do not nest on the stack), and bounds
 on struct, enum and impl parameters give T0013 as in trainc. `run-pass/traits`
-and `run-pass/trait_defaults` compile with output identical to trainc. Parity harness: 82 MATCH, 5 MISMATCH (the same five as before, unrelated), 47 UNSUPPORTED of 134 (was 78/5/51).
+and `run-pass/trait_defaults` compile with output identical to trainc.
 
 The C emitter now gives owned `String`/`Vec` values (and structs and enums containing them) value semantics and frees them (D-058): deep copy at each copy point, `move` transfers, scope-end and early-exit frees, handle reuse in the runtime. `crates/locomotive/tests/selfhost_ownership.rs` compares 35 programs with trainc and checks zero live objects at exit.
 
@@ -136,8 +143,7 @@ shim), validated against `trainc` on multi-file projects; the `check_paths.train
 compile whole boarding programs (D-055); `validate`/`compile` stay single-module. Constructs outside the scalar subset are rejected with
 T0099. Generic functions, structs and enums without bounds are monomorphized
 (D-054). Closures and `fn` values (copy captures, T0088 capture rules,
-indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported; the full semantic pass and
-self-compilation remain open. Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060) and cross-carriage private field checks. The LLVM path also compiles `f32`/`f64` and float casts (D-068; the C emitter still rejects floats). See [build instructions](selfhost/README.md).
+indirect calls) are checked and emitted (D-059). Traits (D-057) and value semantics (D-058) are supported, and the compiler compiles itself (D-063). Cross-carriage name resolution (`modules.carriage`, `check_paths.train`, `compile_paths.train`) now type-checks and compiles multi-file projects, including `railway.*` loading (D-060) and cross-carriage private field checks. The LLVM path also compiles `f32`/`f64` and float casts (D-068), fixed-size arrays, `str`, `?` and `iter` (D-069) and tasks (D-071); the C emitter rejects floats, arrays, `str` and tasks with T0099. See [build instructions](selfhost/README.md).
 
 ### Project tool in Train (D-072)
 
@@ -148,7 +154,8 @@ carriages) ports the Rust `train` tool's manifest reader, Freight resolution,
 --install DIR` produces `DIR/train`) and tested against the Rust tool on the
 same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (8 tests:
 lockfile bytes, every resolution and manifest error, Depot flow, scaffolding,
-exit codes, tickets with timeouts, native inputs). Not ported: `fmt`, `lint`,
+exit codes, tickets with timeouts, native inputs; they pass on Windows and,
+since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`). Not ported: `fmt`, `lint`,
 `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry
 client, JSON messages (see KNOWN_ISSUES).
 
@@ -262,6 +269,14 @@ Four runtime benchmarks in `benches/` with Rust references and a runner
   cross-compiled from Windows with `--target x86_64-unknown-linux-gnu`, linked
   with `cc` and run, in debug and release (`scripts/cross_check_linux.py`).
   CI is configured but has not run.
+- Linux x86-64 (Arch Linux, clang 23, native), 2026-12-20, the self-hosted
+  LLVM path: the IR seed and C seed bootstraps reach their fixed points, the
+  parity scoreboard is 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED of 168, and
+  `selfhost_llvm` (457 programs, with floats and tasks on pthreads),
+  `llvm_tasks_stress_runs` and `selfhost_train_tool` (8 tests) pass. Earlier
+  the same path ran under WSL 2 (Debian 13, clang 19.1.7; D-075,
+  [docs/PLATFORMS.md](docs/PLATFORMS.md)). macOS and Linux arm64 have not been
+  run.
 
 ## Tests
 

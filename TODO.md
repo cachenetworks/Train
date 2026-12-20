@@ -144,9 +144,11 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 Two compilers written in Train exist. The first is the
 [native bootstrap subset](bootstrap/README.md), a small reference compiler
 that reached a fixed point on Linux x86-64. The second, and the active one
-(D-048), is the port of `trainc` in [selfhost/](selfhost/): it is built by
-`trainc`, emits C over `selfhost/runtime/`, and is checked against `trainc`
-by differential tests in `crates/locomotive/tests/`.
+(D-048), is the port of `trainc` in [selfhost/](selfhost/): it emits LLVM IR over
+a runtime written in Train (`selfhost/rt/`, D-067) and bootstraps from IR
+seeds with clang alone; its older C emitter over `selfhost/runtime/` is
+frozen. It is checked against `trainc` by differential tests in
+`crates/locomotive/tests/`.
 
 ### Bootstrap subset (reference, complete)
 - [x] Arithmetic subset compiler and bytecode VM with native differential tests
@@ -173,18 +175,20 @@ by differential tests in `crates/locomotive/tests/`.
 
 ### Self-hosted port: open
 - [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
-- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 83 of 135 match, 3 mismatch, 49 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
+- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 165 of 168 match, 0 mismatch, 3 unsupported (2026-12-20, Linux x86-64). The unsupported cases are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
   - [x] `f32`/`f64`, float literals, float printing and `as` casts to and from floats; `railway.math` compiles (D-068)
   - [x] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`; D-068)
+  - [x] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`; D-069)
+  - [x] Fixed-size arrays and `for` over arrays; `str`; `?` and `iter` lowering (D-069; LLVM backend only)
+  - [x] Tasks: `track`, `spawn`/`await`/`cancel`, async functions, futures (T0084-T0087) and signals, on OS threads with a task runtime written in Train and LLVM IR, no C (D-071; LLVM backend only; run on Windows and Linux x86-64)
   - [ ] Floats in `unsafe extern "C"` signatures (rejected with T0099; trainc accepts them)
-  - [ ] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`)
-  - [ ] `for` over arrays and strings; fixed-size arrays
-  - [ ] Generic methods; `unsafe`, `async` and native methods in impls
-  - [ ] Tasks: `track`, `spawn`/`await`/`cancel`, signals
+  - [ ] Generic methods (`run-pass/generic_methods`); `unsafe`, `async` and native methods in impls
+  - [ ] Function values in collections, struct fields and enum payloads; unannotated `let f = |x| ...` closures (`run-pass/closures_first_class`, `run-pass/closures_generic`)
+  - [ ] Async functions as values and a `spawn` handle used inside a closure
 - [x] Dependency packages in the module loader: `trainself --package NAME=DIR` (D-070)
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
-  - [ ] Left in Rust: `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry client and `--message-format json`
-- [ ] File names on resolver and checker diagnostics (loader diagnostics already name the file)
+  - [ ] Left in Rust: the `fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug` and `login` commands of `train` (the formatter and linter exist in Train as the separate commands `trainfmt` and `trainlint`, not yet as subcommands), the HTTP registry client, `--message-format json` and `--no-railway`
+- [x] File names on resolver and checker diagnostics in `trainself` (D-076)
 - [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
 - [x] LLVM IR backend `selfhost/src/llvm.carriage` with drivers `compile_llvm.train` and `compile_paths_llvm.train` (D-065)
   - [x] Scalars, control flow, checked arithmetic and casts, `say`, `assert`
@@ -197,23 +201,19 @@ by differential tests in `crates/locomotive/tests/`.
   - [x] Standard input, file reading and process services in LLVM IR (`io.ll`, `cli.ll`, platform files)
   - [x] `trainself main.train -o main.exe`: a command line written in Train that emits IR and runs clang (`selfhost/src/trainself.train`)
   - [x] Clang-only bootstrap from LLVM IR seeds, no Rust and no C (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test)
-  - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`)
+  - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
+  - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
+  - [ ] Run the Unix platform files on macOS and Linux arm64
   - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
   - [ ] Emit objects or executables directly, without clang
-  - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux
-  - [x] `f32`/`f64` (D-068)
-  - [ ] Tasks and the other constructs the C backend rejects
-  - [x] `track`, `spawn`/`await`/`cancel`, async functions, futures (T0084-T0087) and signals in the self-hosted compiler, on OS threads with a task runtime written in Train and LLVM IR, no C (D-071; LLVM backend only, pthreads untested)
-  - [ ] `f32`/`f64` (so workers and signals over floats) and the other constructs the C backend rejects
-- [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
+  - [ ] Retire the C emitter and its seed (it rejects floats, arrays, `str` and tasks with T0099; the LLVM path is validated on Linux, D-075)
+- [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
-  - [ ] Linter and language server in Train
-  - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
-- [x] The linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on the repository corpus except files using tasks, `track` or closure statements, which are reported unsupported (D-074)
-- [ ] Tooling parity (formatter, language server, `train repair`, lint of closure statements and tasks) before the Rust compiler can be retired
+  - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on the repository corpus except files using tasks, `track` or closure statements, which are reported unsupported (D-074)
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
-  - [ ] Formatter (Rail) as its own command in Train (it exists inside `trainlsp`)
-  - [ ] Linter in Train
+  - [ ] `trainfmt` over a project (`src/` and `tests/`) and from standard input
+  - [ ] `trainlint` on files with tasks, `track`, signals and closure statements; applying fixes (`train repair`)
+  - [ ] `trainlsp`: file names on resolver and checker diagnostics (placed in the entry file today), the core prelude from disk, and the other differences from Signal in D-077
 
 ## Architecture: separate compiler, core, Railway and runtime
 

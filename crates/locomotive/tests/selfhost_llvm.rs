@@ -695,7 +695,20 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
     }
     // Messages that name a source position or a runtime handle differ by design;
     // the arithmetic, `as` and negation panics must read exactly as trainc's.
-    let want_line = panic_line(&want_err);
+    // An assertion names its file in trainc; the stdin driver has no file name,
+    // so only `line:col` is compared. Workers of one group race to panic first,
+    // so a task program's assertion is compared by kind only.
+    let racing = stem.starts_with("task");
+    let position = |line: String| match line.strip_prefix("assertion failed at ") {
+        Some(_) if racing => "assertion failed at".to_string(),
+        Some(at) => {
+            let mut parts = at.rsplitn(3, ':');
+            let (col, row) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            format!("assertion failed at {row}:{col}")
+        }
+        None => line,
+    };
+    let want_line = position(panic_line(&want_err));
     let comparable = [
         "assertion failed at",
         "index out of bounds",
@@ -706,7 +719,7 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
     ]
     .iter()
     .any(|p| want_line.starts_with(p));
-    if expected.status.code() == Some(101) && comparable && want_line != panic_line(&got_err) {
+    if expected.status.code() == Some(101) && comparable && want_line != position(panic_line(&got_err)) {
         return Outcome::Failed(format!("panic message differs: {want_err} / {got_err}"));
     }
     if leak_check && (!got_err.contains("live strings=0 vecs=0 boxes=0") || got_err.contains("task leak")) {
@@ -774,7 +787,7 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 8] = [
+    let groups: [(&str, &[&str], bool); 10] = [
         ("tasks", TASK_PROGRAMS, true),
         ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
