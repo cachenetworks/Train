@@ -149,9 +149,7 @@
   definition covers functions, methods and `let` locals, not types or fields.
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
-  `cargo install --path crates/train-lsp`. The grammar highlights `move`,
-  `extern` and `signal` as keywords wherever they appear, although the
-  lexer treats them as identifiers.
+  `cargo install --path crates/train-lsp`.
 - **Conductor has not been exercised in a live debugging session here.** The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on

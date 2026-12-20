@@ -58,6 +58,9 @@ function lexerKeywords() {
     ["let x = 1_000 + 2.5e3; // note", "2.5e3", "constant.numeric.float.train"],
     ["let x = 1; // note", "// note", "comment.line.double-slash.train"],
     ["/// Docs.", "/// Docs.", "comment.line.documentation.train"],
+    ["unsafe extern \"C\" fn abs(x: i32) -> i32;", "extern", "keyword.other.contextual.train"],
+    ["signal messages: i64;", "signal", "keyword.other.contextual.train"],
+    ["let f = move |x| x;", "move", "keyword.other.contextual.train"],
     ["/* a /* nested */ b */ let", "let", "keyword.other.train"],
   ];
   for (const [line, text, scope] of checks) {

@@ -5,6 +5,8 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- VS Code grammar: `move`, `extern` and `signal` are highlighted as keywords only
+  in their contextual positions, not wherever the word appears.
 - Self-hosted port (`selfhost/`): the active self-hosting approach (D-048)
   ports `trainc` into the full Train language as a Freight project built by
   `trainc`. Stage 1 is the lexer: `token.carriage` defines the token kinds and
