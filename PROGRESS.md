@@ -11,8 +11,9 @@ offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and
 explicit move and borrow bindings. A scalar type checker (`check.carriage`:
 `i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
-checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
+`struct`s, `enum`s and `match` with exhaustiveness checking, generic
+functions, structs and enums without trait bounds (inferred type arguments,
+checked per instance; monomorphized in the C backend), `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
 element assignment, `pop`), functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking
@@ -20,7 +21,7 @@ assignment, `say`/`assert`) performs literal inference and move/borrow checking
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
 output) against `trainc`. Constructs outside the scalar subset are rejected with
-T0099. Generics, traits, closures, the full semantic pass over them, and
+T0099. Trait-bounded generics, traits, closures, the full semantic pass over them, and
 self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)

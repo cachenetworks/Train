@@ -36,6 +36,8 @@ struct Parser {
     // While true, a `Name { ... }` is not a struct literal, so the `{` of an
     // `if`/`while`/`for`/`match` head starts the body block instead.
     no_struct: bool,
+    // Set by `generics` when the last parameter list carried a trait bound.
+    had_bound: bool,
 }
 
 impl Parser {
@@ -203,6 +205,7 @@ impl Parser {
 
     fn generics(&mut self) -> Vec<String> {
         let mut g: Vec<String> = Vec.new();
+        self.had_bound = false;
         if self.at(33) {
             self.bump();
             loop {
@@ -211,6 +214,7 @@ impl Parser {
                 }
                 let mut name = self.expect_ident(String.from("expected a type parameter"));
                 if self.eat(18) {
+                    self.had_bound = true;
                     name.push_str(": ");
                     name.push_str(self.expect_ident(String.from("expected a trait bound")));
                     while self.eat(25) {
@@ -232,6 +236,7 @@ impl Parser {
         self.bump();
         let name = self.expect_ident(String.from("expected a struct name"));
         let generics = self.generics();
+        if self.had_bound { self.ast.bounded_starts.push(start.start); }
         self.expect(12, String.from("expected `{{` to open a struct body"));
         let mut fields: Vec<u32> = Vec.new();
         loop {
@@ -269,6 +274,7 @@ impl Parser {
         self.bump();
         let name = self.expect_ident(String.from("expected an enum name"));
         let generics = self.generics();
+        if self.had_bound { self.ast.bounded_starts.push(start.start); }
         self.expect(12, String.from("expected `{{` to open an enum body"));
         let mut variants: Vec<u32> = Vec.new();
         loop {
@@ -325,6 +331,7 @@ impl Parser {
         self.bump();
         let name = self.expect_ident(String.from("expected a function name"));
         let generics = self.generics();
+        if self.had_bound { self.ast.bounded_starts.push(start.start); }
         self.expect(10, String.from("expected `(` after the function name"));
         let mut receiver: u32 = 0;
         let mut params: Vec<u32> = Vec.new();
@@ -1410,6 +1417,7 @@ pub fn parse(toks: Vec<token.Token>) -> ParseOut {
         diags: Vec.new(),
         depth: 0,
         no_struct: false,
+        had_bound: false,
     };
     p.program();
     p.finish()

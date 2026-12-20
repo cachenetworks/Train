@@ -173,11 +173,13 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
 - [~] Type checker and literal inference
   ([selfhost/src/check.carriage](selfhost/src/check.carriage)): scalar subset
   (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, owned `String` with interpolation,
-  non-generic `struct`s, non-generic `enum`s and `match` with exhaustiveness
-  checking, functions, `if`/`else`, `while`, `loop`/`break`/`continue`, blocks,
-  `let`, assignment, `say`/`assert`) with literal inference. `Vec`, floats,
-  generics, traits and non-scalar enum payloads (in codegen) are rejected with a
-  diagnostic (T0099).
+  `struct`s, `enum`s and `match` with exhaustiveness
+  checking, generic functions, structs and enums without trait bounds (type
+  arguments inferred as in `trainc`, T0070/T0071/T0072), functions, `if`/`else`,
+  `while`, `loop`/`break`/`continue`, blocks,
+  `let`, assignment, `say`/`assert`) with literal inference. Floats, traits,
+  trait-bounded generics and non-scalar enum payloads (in codegen) are rejected
+  with a diagnostic (T0099).
 - [~] Ownership and borrow checking: moves and shared/exclusive borrows in the
   scalar subset (T0080/T0081/T0082), including cross-iteration move detection
   in `while` bodies.
@@ -202,7 +204,8 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, `u64`/other-width locals and per-width checked arithmetic in the backend, freeing, and move and ownership checks in the self-hosted subset
   - [x] *Proposed* Structs, enums and match
   - [ ] *Proposed* Multiple carriages and the full Freight module resolver
-  - [ ] *Proposed* Generics, traits and closures
+  - [x] *Proposed* Generic functions, structs and enums without trait bounds: checker (inference, instance re-check) and C backend (monomorphization), checked against trainc by `crates/locomotive/tests/selfhost_generics.rs`
+  - [ ] *Proposed* Trait-bounded generics, traits and closures
   - [ ] *Proposed* Ownership and borrow checking (parity with train-types)
   - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
   - [ ] *Proposed* Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case

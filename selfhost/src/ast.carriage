@@ -342,6 +342,8 @@ pub struct Ast {
     pub closure_params: Vec<ClosureParam>,
     pub traits: Vec<TraitDecl>,
     pub impls: Vec<ImplBlock>,
+    // Start offsets of declarations whose type parameters carry trait bounds.
+    pub bounded_starts: Vec<u64>,
 }
 
 pub fn new_ast() -> Ast {
@@ -365,10 +367,20 @@ pub fn new_ast() -> Ast {
         closure_params: Vec.new(),
         traits: Vec.new(),
         impls: Vec.new(),
+        bounded_starts: Vec.new(),
     }
 }
 
 impl Ast {
+    pub fn is_bounded(&self, start: u64) -> bool {
+        let mut i: u64 = 0;
+        while i < self.bounded_starts.len() {
+            if self.bounded_starts[i] == start { return true; }
+            i += 1;
+        }
+        false
+    }
+
     pub fn add_expr(&mut self, kind: EKind, span: token.Span) -> u32 {
         let id = self.exprs.len() as u32;
         self.exprs.push(Expr { kind: kind, span: span });

@@ -5,6 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted port (`selfhost/`): generic functions, structs and enums without
+  trait bounds. The checker infers type arguments like `trainc` (T0070 cannot
+  infer, T0071 too many instantiations, T0072 wrong number of type arguments),
+  checks each generic body once generically and once per instance, and the C
+  backend monomorphizes (one C function and typedef per instance, named in
+  first-use order). Result values of `if` and `match` now carry their struct
+  or enum type in the C backend. Differential tests in
+  `crates/locomotive/tests/selfhost_generics.rs` (D-051).
+
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 
