@@ -168,7 +168,10 @@ fn trainself_finds_checks_and_names_libraries() {
     let out = bare.run(&proj, &["--check", "main.train", "--core", &s(&core)], &[]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out);
-    assert!(err.contains("T0089") && err.contains("the Railway was not found") && err.contains("TRAIN_RAILWAY"), "{err}");
+    assert!(
+        err.contains("T0089") && err.contains("the Railway was not found") && err.contains("TRAIN_RAILWAY"),
+        "{err}"
+    );
     assert!(err.contains("--> main.train:1:1"), "{err}");
 
     // 3. Railway from the flag and from the environment; the flag wins.
@@ -200,7 +203,8 @@ fn trainself_finds_checks_and_names_libraries() {
     let mut src = std::fs::read_to_string(&extra).unwrap();
     src.push_str("\npub fn excited(s: String) -> String {\n    \"{s}!!!\"\n}\n");
     std::fs::write(&extra, src).unwrap();
-    std::fs::write(rw.join("extra.carriage"), "carriage railway.extra;\n\npub fn answer() -> i64 {\n    42\n}\n").unwrap();
+    std::fs::write(rw.join("extra.carriage"), "carriage railway.extra;\n\npub fn answer() -> i64 {\n    42\n}\n")
+        .unwrap();
     std::fs::create_dir_all(rw.join("deep")).unwrap();
     std::fs::write(rw.join("deep/inner.carriage"), "carriage railway.deep.inner;\n\npub fn two() -> i64 {\n    2\n}\n")
         .unwrap();
@@ -228,9 +232,16 @@ fn trainself_finds_checks_and_names_libraries() {
     let out = full.run(&proj, &["--check", "main.train", "--no-railway"], &[]);
     let err = text(&out);
     assert_eq!(out.status.code(), Some(1));
-    assert!(err.contains("T0089") && err.contains("Railway is disabled") && err.contains("--> main.train:1:1"), "{err}");
+    assert!(
+        err.contains("T0089") && err.contains("Railway is disabled") && err.contains("--> main.train:1:1"),
+        "{err}"
+    );
     write("main.train", PLAIN);
-    let out = bare.run(&proj, &["main.train", "--no-railway", "-o", &s(&exe)], &[("TRAIN_CORE", &core), ("TRAIN_RAILWAY", &missing)]);
+    let out = bare.run(
+        &proj,
+        &["main.train", "--no-railway", "-o", &s(&exe)],
+        &[("TRAIN_CORE", &core), ("TRAIN_RAILWAY", &missing)],
+    );
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(run_exe(&exe), "5\n");
 
@@ -286,16 +297,24 @@ fn trainself_finds_checks_and_names_libraries() {
     let out = bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
     assert!(text(&out).contains("invalid Railway manifest"), "{}", text(&out));
     // Every accepted prefix form matches this compiler's version.
-    for ok in ["1", &format!("{version}"), "0, 1", &format!("{}", version.rsplit_once('.').unwrap().0)] {
-        std::fs::write(rw.join("railway.toml"), format!("# c\nname = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{ok}\"\n"))
-            .unwrap();
-        let out = bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
+    for ok in ["1", version, "0, 1", version.rsplit_once('.').unwrap().0] {
+        std::fs::write(
+            rw.join("railway.toml"),
+            format!("# c\nname = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{ok}\"\n"),
+        )
+        .unwrap();
+        let out =
+            bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
         assert!(out.status.success(), "{ok}: {}", text(&out));
     }
     for bad in ["10", "1.1", "2", ""] {
-        std::fs::write(rw.join("railway.toml"), format!("name = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{bad}\"\n"))
-            .unwrap();
-        let out = bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
+        std::fs::write(
+            rw.join("railway.toml"),
+            format!("name = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{bad}\"\n"),
+        )
+        .unwrap();
+        let out =
+            bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
         assert_eq!(out.status.code(), Some(1), "{bad:?}: {}", text(&out));
     }
     std::fs::remove_file(rw.join("railway.toml")).unwrap();
@@ -325,7 +344,10 @@ fn trainself_finds_checks_and_names_libraries() {
 
     // 11. Diagnostics in a boarded carriage name that carriage, with line:column, like trainc.
     std::fs::remove_dir_all(proj.join("railway")).unwrap();
-    write("helper.carriage", "carriage helper;\npub fn f() -> i64 {\n    1\n}\n\npub fn g() -> i64 {\n    let x: i64 = true;\n    x\n}\n");
+    write(
+        "helper.carriage",
+        "carriage helper;\npub fn f() -> i64 {\n    1\n}\n\npub fn g() -> i64 {\n    let x: i64 = true;\n    x\n}\n",
+    );
     write("main.train", "board helper;\ndepart {\n    say(helper.f());\n    let y: bool = 3;\n}\n");
     let ours = full.run(&proj, &["--check", "main.train"], &[]);
     let ours = text(&ours);
@@ -348,7 +370,10 @@ fn trainself_finds_checks_and_names_libraries() {
     // in a comment is not mistaken for one that reports it.
     write("quoted.train", "// error: T0001 T0002\ndepart {\n    let x: i64 = true;\n}\n");
     let quoted = text(&full.run(&proj, &["--check", "quoted.train"], &[]));
-    assert!(!quoted.contains("T0001") && quoted.contains("T0021") && quoted.contains("--> quoted.train:3:18"), "{quoted}");
+    assert!(
+        !quoted.contains("T0001") && quoted.contains("T0021") && quoted.contains("--> quoted.train:3:18"),
+        "{quoted}"
+    );
 
     // Resolver diagnostics (visibility) name their file as well.
     write("helper.carriage", "carriage helper;\nfn hidden() -> i64 {\n    1\n}\npub fn f() -> i64 {\n    2\n}\n");
