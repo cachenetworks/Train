@@ -1,0 +1,2 @@
+// error: T0010
+depart { let x = 1; let y = move x + 1; say(y); }

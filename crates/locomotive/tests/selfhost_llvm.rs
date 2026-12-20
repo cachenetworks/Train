@@ -510,6 +510,51 @@ const TASK_PROGRAMS: &[&str] = &[
     include_str!("../../../tests/run-pass/tasks_handles.train"),
     include_str!("../../../tests/run-pass/signals_fifo.train"),
     include_str!("../../../tests/run-pass/tasks_stress.train"),
+    // Workers and signals over floats.
+    include_str!("../../../tests/run-pass/tasks_floats.train"),
+    "async fn half(x: f64) -> f64 { x / 2.0 } depart { say(await half(5.0)); let h = spawn half(0.5); say(await h); }",
+    "async fn neg(x: f32) -> f32 { -x } depart { track { let a = neg(1.5); let b = neg(-0.0); } say(a); say(b); }",
+    "signal s: f64; signal t: f32; depart { emit s(1.5); emit t(2.5); emit s(-0.0); say(listen s()); say(listen t()); say(listen s()); }",
+];
+
+// A `spawn` handle taken over by a local closure (D-071 follow-up). The
+// closure's environment block is never freed (D-059), so no leak check.
+const TASK_CLOSURE_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/tasks_closure_handle.train"),
+    "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); let f = || await h; say(f()); }",
+    "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); let f = |x: i64| x + await h; if true { say(f(1)); } else { say(f(2)); } }",
+    "async fn sq(n: i64) -> i64 { n * n } depart { let h = spawn sq(6); let g = spawn sq(2); let f = || (await h) + (await g); say(f()); }",
+    "async fn sq(n: i64) -> i64 { n * n } fn ap(f: fn() -> i64) -> i64 { f() } depart { say(ap(|| { let h = spawn sq(2); await h })); say(ap(|| await sq(3))); }",
+];
+
+// `==` and `!=` on arrays whose elements are structs, enums, floats or
+// arrays, alone and inside structs and enum payloads.
+const ARRAY_EQUALITY_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/array_eq_aggregates.train"),
+    "struct P { x: i64, y: i64 } depart { let a = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]; let b = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]; let c = [P { x: 1, y: 2 }, P { x: 3, y: 5 }]; say(a == b); say(a != b); say(a == c); say(a != c); }",
+    "enum E { A, B(i64), C(bool, char) } depart { let a = [E.A, E.B(2), E.C(true, 'x')]; let b = [E.A, E.B(2), E.C(true, 'x')]; let c = [E.A, E.B(2), E.C(true, 'y')]; say(a == b); say(a == c); say(a != c); }",
+    "depart { let z = 0.0; let nan = z / z; say([0.0, 1.0] == [-0.0, 1.0]); say([nan] == [nan]); say([nan] != [nan]); let f: [f32; 2] = [1.5, 2.5]; let g: [f32; 2] = [1.5, 2.5]; say(f == g); }",
+    "struct P { x: i64 } depart { let a = [[P { x: 1 }], [P { x: 2 }]]; let b = [[P { x: 1 }], [P { x: 2 }]]; let c = [[P { x: 1 }], [P { x: 3 }]]; say(a == b); say(a == c); let n = [[1, 2], [3, 4]]; say(n == [[1, 2], [3, 4]]); say(n != [[1, 2], [3, 5]]); }",
+    "struct P { x: i64 } struct S { a: [P; 2], n: u8 } enum G { X([P; 2]), Y } depart { let s = S { a: [P { x: 1 }, P { x: 2 }], n: 1 }; let t = S { a: [P { x: 1 }, P { x: 2 }], n: 1 }; let u = S { a: [P { x: 1 }, P { x: 9 }], n: 1 }; say(s == t); say(s == u); let g = G.X([P { x: 1 }, P { x: 2 }]); let h = G.X([P { x: 1 }, P { x: 2 }]); say(g == h); say(g != G.Y); }",
+    "struct F { v: [f64; 2] } enum E { C([f64; 1]), D(F) } depart { let z = 0.0; let nan = z / z; let f = F { v: [0.0, nan] }; say(f == f); say(F { v: [0.0, 1.0] } == F { v: [-0.0, 1.0] }); say(E.C([nan]) == E.C([nan])); say(E.C([0.0]) == E.C([-0.0])); say(E.D(F { v: [nan, 0.0] }) == E.D(F { v: [nan, 0.0] })); say(E.D(F { v: [0.0, 0.0] }) == E.D(F { v: [-0.0, 0.0] })); say([F { v: [0.0, 1.0] }] == [F { v: [-0.0, 1.0] }]); say([E.C([0.0])] == [E.C([-0.0])]); }",
+    "struct W<T> { v: T } depart { let a = [W { v: 1 }, W { v: 2 }]; let b = [W { v: 1 }, W { v: 2 }]; say(a == b); let c: [Option<i64>; 2] = [Option.Some(1), Option.None]; let d: [Option<i64>; 2] = [Option.Some(1), Option.None]; let e: [Option<i64>; 2] = [Option.Some(2), Option.None]; say(c == d); say(c != e); }",
+];
+
+// C imports with float parameters and results; these four are in the C
+// library itself on every platform, so nothing extra is linked.
+const FOREIGN_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/foreign_floats.train"),
+    include_str!("../../../tests/run-pass/foreign.train"),
+    r#"unsafe extern "C" fn ldexp(x: f64, e: i32) -> f64; depart { say(unsafe("total") { ldexp(0.75, 3) }); let z = 0.0; say(unsafe("total") { ldexp(z / z, 1) }); say(unsafe("total") { ldexp(1.0, 2000) }); }"#,
+    r#"unsafe extern "C" fn copysignf(x: f32, y: f32) -> f32; unsafe extern "C" fn copysign(x: f64, y: f64) -> f64; depart { let a: f32 = 2.5; let b: f32 = -0.0; say(unsafe("total") { copysignf(a, b) }); say(unsafe("total") { copysign(1.0e300, -1.0) }); }"#,
+    r#"unsafe extern "C" fn atof(s: str) -> f64; fn parse(s: str) -> f64 { unsafe("reads a terminated literal") { atof(s) } } depart { say(parse("0.1") + parse("0.2")); say(parse("-1e3") as i64); }"#,
+];
+
+// Programs that are valid in trainc and were once misparsed or misjudged.
+const PARSE_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/cast_compare.train"),
+    include_str!("../../../tests/run-pass/interpolation_typed.train"),
+    "depart { let x = 3; let y: i64 = 5; say(x as i64 < y); let o: Option<u8>= Option.Some(1); match o { Option.Some(v) => say(v), Option.None => say(0) } }",
 ];
 
 // A task that panics ends the process with status 101 and one whole message.
@@ -547,7 +592,7 @@ const CLOSURE_PROGRAMS: &[&str] = &[
 
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 397 + 23 + 13 + 12;
+const MIN_PASSING_PROGRAMS: usize = 397 + 23 + 13 + 12 + 26;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
@@ -762,6 +807,8 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
         "attempt to",
         "value out of range for",
         "invalid Unicode scalar",
+        "slice out of bounds",
+        "invalid UTF-8 boundary",
     ]
     .iter()
     .any(|p| want_line.starts_with(p));
@@ -833,8 +880,12 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 13] = [
+    let groups: [(&str, &[&str], bool); 17] = [
         ("tasks", TASK_PROGRAMS, true),
+        ("task closures", TASK_CLOSURE_PROGRAMS, false),
+        ("array equality", ARRAY_EQUALITY_PROGRAMS, true),
+        ("foreign", FOREIGN_PROGRAMS, false),
+        ("parsing", PARSE_PROGRAMS, false),
         ("closures", CLOSURE_PROGRAMS, true),
         ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
@@ -859,7 +910,9 @@ fn llvm_backend_matches_trainc() {
             tally.passed - before.0,
             tally.rejected - before.1
         );
-        if label == "floats" || label == "casts" || label == "closures" || label.starts_with("generic method") {
+        if ["floats", "casts", "closures", "task closures", "array equality", "foreign", "parsing"].contains(&label)
+            || label.starts_with("generic method")
+        {
             assert_eq!(tally.rejected - before.1, 0, "the {label} programs must all compile through LLVM");
         }
     }
@@ -878,6 +931,60 @@ fn llvm_backend_matches_trainc() {
     let _ = std::fs::remove_dir_all(&tools.dir);
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n---\n"));
     assert!(passed >= MIN_PASSING_PROGRAMS, "only {passed} programs passed through LLVM");
+}
+
+/// A C import from a system library: `sqrt`, `pow` and `fabsf` from libm,
+/// linked with `-lm` here and `--link-lib m` for trainc. (On Windows they are
+/// in the C runtime that is linked anyway.)
+#[test]
+fn llvm_foreign_floats_from_libm() {
+    let Some(clang) = find_clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG or install LLVM)");
+        return;
+    };
+    let tools = build_tools(clang);
+    let source = r#"unsafe extern "C" fn sqrt(x: f64) -> f64;
+unsafe extern "C" fn pow(x: f64, y: f64) -> f64;
+unsafe extern "C" fn fabsf(x: f32) -> f32;
+fn root(x: f64) -> f64 { unsafe("sqrt is total") { sqrt(x) } }
+depart {
+    say(root(2.0));
+    say(root(-1.0));
+    let e = 10.0;
+    say(unsafe("pow is total") { pow(2.0, e) });
+    let a: f32 = -1.5;
+    say(unsafe("fabsf is total") { fabsf(a) });
+    say(root(unsafe("pow is total") { pow(3.0, 2.0) }) as i64);
+}"#;
+    let (status, ir) = run_driver(&tools.compile, source.as_bytes(), &tools.root);
+    assert_eq!(status, Some(0), "the driver rejects the program: {ir}");
+    let ll = tools.dir.join("libm.ll");
+    let exe = tools.dir.join(locomotive::exe_name("libm"));
+    std::fs::write(&ll, &ir).unwrap();
+    let mut link = Command::new(&tools.clang);
+    link.args(["-O1", "-Wno-override-module"]).arg(&ll).args(&tools.runtime).arg("-o").arg(&exe);
+    if !cfg!(windows) {
+        link.arg("-lm");
+    }
+    let built = link.output().unwrap();
+    assert!(built.status.success(), "clang: {}", String::from_utf8_lossy(&built.stderr));
+    let fixture = tools.dir.join("libm.train");
+    let native = tools.dir.join(locomotive::exe_name("libm_ref"));
+    std::fs::write(&fixture, source).unwrap();
+    let mut reference = Command::new(env!("CARGO_BIN_EXE_trainc"));
+    reference.arg(&fixture).arg("-o").arg(&native);
+    if !cfg!(windows) {
+        reference.args(["--link-lib", "m"]);
+    }
+    let reference = reference.output().unwrap();
+    assert!(reference.status.success(), "trainc: {}", String::from_utf8_lossy(&reference.stderr));
+    let expected = Command::new(&native).output().unwrap();
+    let actual = Command::new(&exe).output().unwrap();
+    assert_eq!(expected.status.code(), Some(0));
+    assert_eq!(actual.status.code(), Some(0), "{}", String::from_utf8_lossy(&actual.stderr));
+    assert_eq!(String::from_utf8_lossy(&actual.stdout), String::from_utf8_lossy(&expected.stdout));
+    assert!(String::from_utf8_lossy(&expected.stdout).starts_with("1.4142135623730951\n"));
+    let _ = std::fs::remove_dir_all(&tools.dir);
 }
 
 /// Race hunt (D-071): the task programs are built once through LLVM and run

@@ -1,9 +1,14 @@
 carriage parser;
 
 // Recursive-descent / Pratt parser for the self-hosted Train compiler. It
-// consumes the lexer's token stream and builds the arena AST in `ast`. Like
-// the lexer, it never stops at the first error: an unexpected token becomes a
-// diagnostic plus a best-effort node so parsing can continue.
+// consumes the lexer's token stream and builds the arena AST in `ast`.
+//
+// Errors recover exactly as in trainc's parser (`train-parser`), so both
+// report the same diagnostics: a syntax error abandons the statement or item
+// being parsed ("bails"), and parsing resumes after it. trainc unwinds with a
+// `Result`; here `fail` records where the error was, moves to the end-of-file
+// token so every parsing function returns at once without reporting more, and
+// the enclosing block or the item loop resumes from the recorded place.
 //
 // Interpolation holes use the same expression parser and AST arena.
 
@@ -43,14 +48,15 @@ struct Parser {
     workers: Vec<String>,
     // Inside an `async fn` body, where `cancelled()` is the runtime query.
     in_async: bool,
-    // Set when a function had no body block: like trainc, the enclosing
-    // item is abandoned (the tokens up to the next item were skipped).
+    // Set while parsing the type after `as`, where `<` is a comparison.
+    no_type_args: bool,
+    // Set while unwinding from a syntax error found at token `bail_pos`.
     bail: bool,
+    bail_pos: u64,
     // Local-expansion closures in scope (`let f = |x| body;`), lowered as
     // train-parser lowers them: each closure's name, its parameters' hidden
     // names and type ids (`none_id()` when not annotated) and its renamed
-    // body. `cap_*` are scratch for the capture walk; `clos_quiet` drops
-    // further closure errors of a statement, which trainc abandons at the first.
+    // body. `cap_*` are scratch for the capture walk.
     clos_names: Vec<String>,
     clos_params: Vec<Vec<String>>,
     clos_tys: Vec<Vec<u32>>,
@@ -58,7 +64,6 @@ struct Parser {
     cap_from: Vec<String>,
     cap_to: Vec<String>,
     cap_stmts: Vec<u32>,
-    clos_quiet: bool,
 }
 
 // The spelling of the punctuation or keyword token with tag `t`.
@@ -120,9 +125,53 @@ impl Parser {
         false
     }
 
+    // Report without abandoning the construct (trainc pushes a diagnostic and
+    // parses on).
     fn err(&mut self, code: String, msg: String) {
+        if self.bail { return; }
         let s = self.cur_span();
         self.diags.push(token.diag(code, msg, s.start, s.end));
+    }
+
+    // Report and abandon the statement or item (trainc's `Err(Bail)`).
+    fn fail(&mut self, code: String, msg: String) {
+        let s = self.cur_span();
+        self.fail_at(code, msg, s);
+    }
+
+    fn fail_at(&mut self, code: String, msg: String, s: token.Span) {
+        if self.bail { return; }
+        self.diags.push(token.diag(code, msg, s.start, s.end));
+        self.bail = true;
+        self.bail_pos = self.pos;
+        self.pos = self.n - 1;
+    }
+
+    // trainc's `unimplemented`: keyword `t` (`unsafe`, `async`, `await`,
+    // `track`) where it cannot be used; `bailing` abandons the statement.
+    fn unimplemented(&mut self, t: u32, bailing: bool) {
+        if self.bail { return; }
+        if t == 121 {
+            self.err(String.from("T0013"), String.from("unsafe blocks require a safety reason"));
+            self.dress(String.new(), String.new(), String.from("Use `unsafe(\"reason\") {{ ... }}` to authorize an unsafe call."));
+        } else {
+            let mut what = String.from("async and await");
+            if t == 127 { what = String.from("structured concurrency (`track`)"); }
+            self.err(String.from("T0013"), "{what} not implemented yet");
+            self.dress(String.from("reserved for a future version"), String.from("see ROADMAP.md for when this feature is planned"), String.new());
+        }
+        if bailing {
+            self.bail = true;
+            self.bail_pos = self.pos;
+            self.pos = self.n - 1;
+        }
+    }
+
+    // `fail_at` with what trainc shows beside the message.
+    fn fail_dressed(&mut self, code: String, msg: String, s: token.Span, label: String, note: String, help: String) {
+        if self.bail { return; }
+        self.fail_at(code, msg, s);
+        self.dress(label, note, help);
     }
 
     // What trainc shows with the diagnostic just reported (see `token.Diag`).
@@ -158,10 +207,65 @@ impl Parser {
             let end = self.prev_end();
             s = token.Span { start: end, end: end + 1 };
         }
-        self.diags.push(token.diag(String.from("T0010"), "expected {what} {context}, found {self.found()}", s.start, s.end));
         let mut help = String.new();
         if what == String.from("`;`") { help = String.from("Statements end with a semicolon."); }
-        self.dress("expected {what} here", String.new(), help);
+        self.fail_dressed(String.from("T0010"), "expected {what} {context}, found {self.found()}", s, "expected {what} here", String.new(), help);
+    }
+
+    // Skip a balanced region until `;` or a closing `}` at depth zero.
+    fn skip_construct(&mut self) {
+        let mut depth: i64 = 0;
+        loop {
+            let t = self.peek_tag();
+            if t == 0 { return; }
+            if t == 12 {
+                depth += 1;
+            } else if t == 13 {
+                depth -= 1;
+                // A brace of an outer block is left for the caller.
+                if depth == 0 { self.bump(); }
+                if depth <= 0 { return; }
+            } else if t == 17 && depth == 0 {
+                self.bump();
+                return;
+            }
+            self.bump();
+        }
+    }
+
+    // After a failed item: skip to the next keyword that starts an item.
+    fn recover_item(&mut self) {
+        loop {
+            let t = self.peek_tag();
+            if t == 0 || t == 100 || t == 124 || t == 119 || t == 125 || t == 126 || t == 114 || t == 115 || t == 116 || t == 117 { return; }
+            if t == 12 { self.skip_construct(); } else { self.bump(); }
+        }
+    }
+
+    // After a failed statement: skip past its `;` (one inside brackets or
+    // parentheses does not end it), or stop before a `}` or a `let`.
+    fn recover_stmt(&mut self) {
+        let mut nesting: u64 = 0;
+        loop {
+            let t = self.peek_tag();
+            if t == 0 || t == 13 { return; }
+            if t == 14 || t == 10 {
+                nesting += 1;
+                self.bump();
+            } else if t == 15 || t == 11 {
+                if nesting > 0 { nesting -= 1; }
+                self.bump();
+            } else if t == 17 {
+                self.bump();
+                if nesting == 0 { return; }
+            } else if t == 12 {
+                self.skip_construct();
+            } else if t == 101 {
+                return;
+            } else {
+                self.bump();
+            }
+        }
     }
 
     // Consume token `t`, or report that it was expected `context` (for
@@ -202,7 +306,15 @@ impl Parser {
                 return;
             }
             let before = self.pos;
+            let kept = self.ast.items.len();
             self.item();
+            if self.bail {
+                // The failed item is dropped, as in trainc.
+                self.pos = self.bail_pos;
+                self.bail = false;
+                while self.ast.items.len() > kept { self.ast.items.pop(); }
+                self.recover_item();
+            }
             // Guard against a stall on an unrecognised token.
             if self.pos == before {
                 self.bump();
@@ -216,6 +328,10 @@ impl Parser {
         self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
+        if public && !self.at(100) && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
+            self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`"));
+            return;
+        }
         if self.at(125) {
             // board name;
             self.bump();
@@ -272,28 +388,58 @@ impl Parser {
             self.ast.add_item(ast.IKind.Signal(name, ty), self.span_to(start));
             return;
         }
-        let is_unsafe = self.eat(121);
-        let foreign = is_unsafe && self.at(1) && self.ident_at(self.pos) == String.from("extern");
-        if foreign {
-            self.bump();
-            let abi = match self.toks[self.pos].kind {
-                token.TokKind.Str(s, bytes) => s,
-                _ => String.new(),
-            };
-            if abi != String.from("C") || public {
-                self.err(String.from("T0085"), String.from("expected a private C import"));
+        let mut is_unsafe = false;
+        let mut foreign = false;
+        let mut is_async = false;
+        if self.at(121) {
+            let import = !public && self.peek_tag_at(1) == 1 && self.ident_at(self.pos + 1) == String.from("extern");
+            if import {
+                // unsafe extern "C" fn name(..) -> T;
+                self.bump();
+                self.bump();
+                let abi = match self.toks[self.pos].kind {
+                    token.TokKind.Str(s, bytes) => s,
+                    _ => String.new(),
+                };
+                if !self.at(6) || abi != String.from("C") {
+                    self.fail(String.from("T0084"), String.from("only the C ABI is supported"));
+                    return;
+                }
+                self.bump();
+                if !self.at(100) {
+                    self.expected(String.from("fn"), String.from("in a C import"));
+                    return;
+                }
+                foreign = true;
+            } else if public {
+                self.bump();
+                if !self.at(100) {
+                    self.expected(String.from("`fn`"), String.from("after `pub unsafe`"));
+                    return;
+                }
+            } else if self.peek_tag_at(1) == 100 {
+                self.bump();
+            } else {
+                self.unimplemented(121, false);
+                self.skip_construct();
+                return;
             }
-            self.eat(6);
+            is_unsafe = true;
+        } else if self.at(122) && self.peek_tag_at(1) == 100 {
+            self.bump();
+            is_async = true;
+        } else if self.at(122) || self.at(123) || self.at(127) {
+            // `async` without `fn`, `await` and `track` are not items.
+            self.unimplemented(self.peek_tag(), false);
+            self.skip_construct();
+            return;
         }
-        let is_async = !is_unsafe && self.eat(122);
         if self.at(100) {
             let fi = self.parse_fn_decl(public, is_unsafe, false, foreign, is_async);
-            self.bail = false;
             self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
             return;
         }
         if public { self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`")); } else { self.expected(String.from("an item (`fn`, `struct`, `enum`, `impl`, `board` or `depart`)"), String.from("at the top level")); }
-        self.recover_item();
     }
 
     fn bound(&mut self) -> String {
@@ -302,30 +448,6 @@ impl Parser {
         self.ast.bound_names.push(name);
         self.ast.bound_spans.push(at);
         name
-    }
-
-    // After an error at the item level, skip to the next token that can start
-    // an item, passing over whole `{{ ... }}` groups (trainc's `recover_item`).
-    fn recover_item(&mut self) {
-        loop {
-            let t = self.peek_tag();
-            if t == 0 || t == 100 || t == 124 || t == 119 || t == 125 || t == 126 || t == 114 || t == 115 || t == 116 || t == 117 { return; }
-            if t == 12 {
-                let mut depth: u64 = 0;
-                loop {
-                    let b = self.peek_tag();
-                    if b == 0 { break; }
-                    self.bump();
-                    if b == 12 { depth += 1; }
-                    if b == 13 {
-                        depth -= 1;
-                        if depth == 0 { break; }
-                    }
-                }
-            } else {
-                self.bump();
-            }
-        }
     }
 
     fn generics(&mut self) -> Vec<String> {
@@ -484,20 +606,21 @@ impl Parser {
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
         let mut params: Vec<u32> = Vec.new();
-        if self.at(40) {
-            // &self or &mut self
-            self.bump();
-            if self.eat(102) {
-                receiver = 3;
-            } else {
-                receiver = 2;
-            }
-            self.expect_ident(String.from("for the receiver"));
-            self.eat(16);
-        } else if self.at(1) && self.is_self(self.pos) {
+        if self.at(1) && self.is_self(self.pos) {
             self.bump();
             receiver = 1;
-            self.eat(16);
+        } else if self.at(40) && self.peek_tag_at(1) == 1 && self.is_self(self.pos + 1) {
+            self.bump();
+            self.bump();
+            receiver = 2;
+        } else if self.at(40) && self.peek_tag_at(1) == 102 && self.peek_tag_at(2) == 1 && self.is_self(self.pos + 2) {
+            self.bump();
+            self.bump();
+            self.bump();
+            receiver = 3;
+        }
+        if receiver != 0 && !self.at(11) {
+            self.expect(16, String.from("after the `self` parameter"));
         }
         loop {
             if self.at(11) || self.peek_tag() == 0 {
@@ -518,19 +641,15 @@ impl Parser {
         }
         let mut body: u32 = ast.none_id();
         if foreign {
-            if !self.eat(17) { self.task_err(String.from("a C import ends with a semicolon"), self.cur_span()); }
+            if self.at(17) { self.bump(); }
+            else { self.fail(String.from("T0084"), String.from("a C import ends with a semicolon")); }
         } else if allow_sig && self.at(17) {
             self.bump();
         } else {
             let saved_async = self.in_async;
             self.in_async = is_async;
-            let missing = !self.at(12);
             body = self.block();
             self.in_async = saved_async;
-            if missing {
-                self.recover_item();
-                self.bail = true;
-            }
         }
         let f = ast.FnNode {
             public: public,
@@ -562,16 +681,13 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
+            // As in trainc, only plain `fn` is a trait method (no `unsafe`,
+            // `async` or imports).
             let mpub = self.eat(119);
             if !self.at(100) {
-                // As in trainc, only plain `fn` is a trait method (no `unsafe`,
-                // `async` or imports); the rest of the trait is abandoned.
                 self.expected(String.from("`fn`"), String.from("inside a trait"));
-                self.recover_item();
-                return;
             } else {
                 let fid = self.parse_fn_decl(mpub, false, true, false, false);
-                if self.bail { self.bail = false; return; }
                 let f = self.ast.fns[fid as u64];
                 methods.push(fid);
                 defaults.push(f.body != ast.none_id());
@@ -609,16 +725,12 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
+            // As in trainc, a method takes `pub` but no `unsafe` or `async`.
             let mpub = self.eat(119);
             if !self.at(100) {
-                // As in trainc, only plain `fn` is a method (no `unsafe`,
-                // `async` or imports); the rest of the impl is abandoned.
                 self.expected(String.from("`fn`"), String.from("inside an `impl` block"));
-                self.recover_item();
-                return;
             } else {
                 let fid = self.parse_fn_decl(mpub, false, false, false, false);
-                if self.bail { self.bail = false; return; }
                 methods.push(fid);
             }
         }
@@ -645,6 +757,11 @@ impl Parser {
                 }
                 let pstart = self.cur_span();
                 let pname = self.expect_ident(String.from("as a closure parameter"));
+                for seen in params.slice(0, params.len()) {
+                    if self.ast.closure_params[seen as u64].name == pname {
+                        self.clos_err(String.from("duplicate closure parameter"), pstart);
+                    }
+                }
                 let mut has_ty = false;
                 let mut ty: u32 = ast.none_id();
                 if self.eat(18) {
@@ -686,6 +803,9 @@ impl Parser {
 
     fn type_expr(&mut self) -> u32 {
         let start = self.cur_span();
+        if self.at(40) {
+            self.fail_dressed(String.from("T0013"), String.from("reference types not implemented yet"), start, String.from("borrowing arrives with the ownership checker"), String.from("see ROADMAP.md (v0.3.0 Safety Inspection)"), String.new());
+        }
         if self.eat(100) {
             self.expect(10, String.from("after `fn` in a function type"));
             let mut params: Vec<u32> = Vec.new();
@@ -727,10 +847,10 @@ impl Parser {
             name = self.expect_ident(String.from("after `.`"));
         }
         let mut args: Vec<u32> = Vec.new();
-        if self.at(33) {
+        if !self.no_type_args && self.at(33) {
             self.bump();
             loop {
-                if self.at(35) || self.peek_tag() == 0 {
+                if self.at(35) || self.at(36) || self.peek_tag() == 0 {
                     break;
                 }
                 let a = self.type_expr();
@@ -739,7 +859,13 @@ impl Parser {
                     break;
                 }
             }
-            self.expect(35, String.from("to close the type arguments"));
+            if self.at(36) {
+                // `let x: Option<u8>= ...`: split `>=` into `>` and `=`.
+                let ge = self.toks[self.pos].span;
+                self.toks[self.pos] = token.Token { kind: token.TokKind.Eq, span: token.Span { start: ge.start + 1, end: ge.end } };
+            } else {
+                self.expect(35, String.from("to close the type arguments"));
+            }
         }
         self.ast.add_type(ast.TypeNode {
             module: module,
@@ -762,8 +888,8 @@ impl Parser {
         if self.at(3) {
             self.bump();
         } else {
-            self.err(String.from("T0010"), "expected an integer literal for the array length, found {self.found()}");
-            self.dress(String.from("array lengths must be integer literals"), String.from("constant expressions are not supported yet"), String.new());
+            let at = self.cur_span();
+            self.fail_dressed(String.from("T0010"), "expected an integer literal for the array length, found {self.found()}", at, String.from("array lengths must be integer literals"), String.from("constant expressions are not supported yet"), String.new());
         }
         v
     }
@@ -795,8 +921,7 @@ impl Parser {
                 break;
             }
             let before = self.pos;
-            self.clos_quiet = false;
-            let reported = self.diags.len();
+            let kept = stmts.len();
             if self.at(127) {
                 let group = self.track_group();
                 for st in group.slice(0, group.len()) { stmts.push(st); }
@@ -819,21 +944,22 @@ impl Parser {
                     let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
                     stmts.push(st);
                 } else {
-                    // trainc abandons a statement at its first error, so one
-                    // that already reported is not also missing its `;`.
-                    if self.diags.len() == reported {
-                        self.expected(String.from("`;`"), String.from("after the expression"));
-                    }
-                    let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
-                    stmts.push(st);
-                    self.recover_stmt();
+                    self.expected(String.from("`;`"), String.from("after the expression"));
                 }
+            }
+            if self.bail {
+                // The failed statement is dropped; parsing resumes after it.
+                self.pos = self.bail_pos;
+                self.bail = false;
+                while stmts.len() > kept { stmts.pop(); }
+                has_tail = false;
+                tail = ast.none_id();
+                self.recover_stmt();
             }
             if self.pos == before {
                 self.bump();
             }
         }
-        self.clos_quiet = false;
         while self.clos_names.len() > saved_closures {
             self.clos_names.pop();
             self.clos_params.pop();
@@ -848,43 +974,6 @@ impl Parser {
             tail: tail,
             span: self.span_to(start),
         })
-    }
-
-    // After a statement that does not end, skip to the next one as
-    // train-parser does: past the next `;` outside brackets, stopping before a
-    // `let` or the block's `}}`, so the rest of the statement (`fs[0](1)`)
-    // is not reported again.
-    fn recover_stmt(&mut self) {
-        let mut nesting: u64 = 0;
-        loop {
-            let t = self.peek_tag();
-            if t == 0 || t == 13 || t == 101 { return; }
-            if t == 14 || t == 10 {
-                nesting += 1;
-                self.bump();
-            } else if t == 15 || t == 11 {
-                if nesting > 0 { nesting -= 1; }
-                self.bump();
-            } else if t == 17 {
-                self.bump();
-                if nesting == 0 { return; }
-            } else if t == 12 {
-                // A braced construct: through its closing brace.
-                let mut depth: u64 = 0;
-                loop {
-                    let b = self.peek_tag();
-                    if b == 0 { return; }
-                    if b == 12 { depth += 1; }
-                    if b == 13 {
-                        depth -= 1;
-                        if depth == 0 { self.bump(); break; }
-                    }
-                    self.bump();
-                }
-            } else {
-                self.bump();
-            }
-        }
     }
 
     fn is_block_like(&self, id: u32) -> bool {
@@ -981,11 +1070,9 @@ impl Parser {
         ast.none_id()
     }
 
+    // trainc's `advanced_error`: T0084, and the statement is abandoned.
     fn clos_err(&mut self, msg: String, span: token.Span) {
-        if !self.clos_quiet {
-            self.diags.push(token.diag(String.from("T0084"), msg, span.start, span.end));
-        }
-        self.clos_quiet = true;
+        self.fail_at(String.from("T0084"), msg, span);
     }
 
     // `|params| body;` after `let name =`. Returns the capture bindings.
@@ -1020,6 +1107,8 @@ impl Parser {
         }
         let params = to;
         let body = self.expr();
+        // A closure that failed to parse declares nothing.
+        if self.bail { return Vec.new(); }
         self.cap_from = from;
         self.cap_to = to;
         self.cap_stmts = Vec.new();
@@ -1029,7 +1118,7 @@ impl Parser {
         self.cap_from = Vec.new();
         self.cap_to = Vec.new();
         self.cap_stmts = Vec.new();
-        if !ok { return Vec.new(); }
+        if !ok || self.bail { return Vec.new(); }
         self.clos_names.push(name);
         self.clos_params.push(params);
         self.clos_tys.push(tys);
@@ -1197,8 +1286,9 @@ impl Parser {
     // --- tasks: lowered to `@start_w`, `@join_w`, `@cancel_w`, `@emit_s`,
     // `@listen_s` and `@cancelled` calls, as trainc's parser does ---
 
+    // trainc's `advanced_error`: T0084, and the statement is abandoned.
     fn task_err(&mut self, msg: String, span: token.Span) {
-        self.diags.push(token.diag(String.from("T0084"), msg, span.start, span.end));
+        self.fail_at(String.from("T0084"), msg, span);
     }
 
     fn call_node(&mut self, name: String, args: Vec<u32>, span: token.Span) -> u32 {
@@ -1234,7 +1324,8 @@ impl Parser {
     // `let handle = spawn worker(args);` (the `let name =` is already read).
     fn spawn_stmt(&mut self, start: token.Span, mutable: bool, has_ty: bool, name: String) -> u32 {
         if mutable || has_ty {
-            self.task_err(String.from("task handles use `let name = spawn worker(...)` without a type or mut"), start);
+            // Reported, and the `spawn` is still parsed (as in trainc).
+            self.diags.push(token.diag(String.from("T0084"), String.from("task handles use `let name = spawn worker(...)` without a type or mut"), start.start, start.end));
         }
         self.bump();
         let worker = self.expect_ident(String.from("as an async function name"));
@@ -1244,8 +1335,11 @@ impl Parser {
         let launch = self.call_node("@start_{worker}", args, span);
         // A rejected `spawn` still declares its handle, so a later `await`
         // or `cancel` of it is not reported a second time (as in trainc).
-        self.tasks.push(name);
-        self.workers.push(worker);
+        // (A `spawn` that failed to parse declares nothing.)
+        if !self.bail {
+            self.tasks.push(name);
+            self.workers.push(worker);
+        }
         self.let_node(name, launch, String.new(), 0, span)
     }
 
@@ -1348,9 +1442,8 @@ impl Parser {
     fn expr(&mut self) -> u32 {
         if self.depth >= max_depth() {
             let span = self.cur_span();
-            self.err(String.from("T0007"), String.from("expression is nested too deeply"));
-            self.dress(String.new(), String.from("the limit is 128 levels"), String.new());
-            self.bump();
+            let at = self.cur_span();
+            self.fail_dressed(String.from("T0007"), String.from("expression is nested too deeply"), at, String.new(), String.from("the limit is 128 levels"), String.new());
             return self.ast.add_expr(ast.EKind.Bad, span);
         }
         self.depth += 1;
@@ -1438,8 +1531,8 @@ impl Parser {
             if ast.is_comparison(info.op) {
                 let next = self.binop_info(self.peek_tag());
                 if next.found && ast.is_comparison(next.op) {
-                    self.err(String.from("T0010"), "comparison operators cannot be chained (`{ast.binop_sym(info.op)}` then `{ast.binop_sym(next.op)}`)");
-                    self.dress(String.from("second comparison"), String.new(), String.from("Split it with `&&`, for example `a < b && b < c`."));
+                    let at = self.cur_span();
+                    self.fail_dressed(String.from("T0010"), "comparison operators cannot be chained (`{ast.binop_sym(info.op)}` then `{ast.binop_sym(next.op)}`)", at, String.from("second comparison"), String.new(), String.from("Split it with `&&`, for example `a < b && b < c`."));
                 }
             }
             lhs = self.ast.add_expr(ast.EKind.Binary(info.op, lhs, rhs), start);
@@ -1456,7 +1549,10 @@ impl Parser {
             }
             let start = self.cur_span();
             self.bump();
+            let saved = self.no_type_args;
+            self.no_type_args = true;
             let ty = self.type_expr();
+            self.no_type_args = saved;
             e = self.ast.add_expr(ast.EKind.Cast(e, ty), start);
             self.widen(e, whole);
         }
@@ -1476,7 +1572,7 @@ impl Parser {
         self.bump();
         self.depth += 1;
         if self.depth > max_depth() {
-            self.err(String.from("T0007"), String.from("expression is nested too deeply"));
+            self.fail_at(String.from("T0007"), String.from("expression is nested too deeply"), start);
             self.depth -= 1;
             return self.ast.add_expr(ast.EKind.Bad, start);
         }
@@ -1577,9 +1673,14 @@ impl Parser {
             self.toks.push(token.Token { kind: t.kind, span: span });
         }
         self.n = self.toks.len();
-        let id = self.expr_fresh();
-        if !self.at(0) {
+        let mut id = self.expr_fresh();
+        if self.bail {
+            // An error inside a hole ends the hole, not the statement around it.
+            self.bail = false;
+            id = ast.none_id();
+        } else if !self.at(0) {
             self.expected(String.from("`}}`"), String.from("to end the interpolation"));
+            self.bail = false;
         }
         self.pos = saved;
         self.n = limit;
@@ -1702,9 +1803,8 @@ impl Parser {
         }
         if t == 127 {
             // `track` is a statement; in an expression it is a parse error.
-            self.task_err(String.from("`track` is only allowed as a statement"), start);
-            self.bump();
-            return self.ast.add_expr(ast.EKind.Bad, self.span_to(start));
+            self.unimplemented(127, true);
+            return self.ast.add_expr(ast.EKind.Bad, start);
         }
         if t == 123 {
             return self.await_job();
@@ -1725,14 +1825,12 @@ impl Parser {
             return self.call_node(String.from("@cancelled"), Vec.new(), self.span_to(start));
         }
         if t == 121 && self.peek_tag_at(1) != 10 {
-            self.err(String.from("T0013"), String.from("unsafe blocks require a safety reason"));
-            self.dress(String.new(), String.new(), String.from("Use `unsafe(\"reason\") {{ ... }}` to authorize an unsafe call."));
-            self.bump();
-            if self.at(12) {
-                let body = self.block();
-                return self.ast.add_expr(ast.EKind.Block(body), self.span_to(start));
-            }
-            return self.ast.add_expr(ast.EKind.Bad, self.span_to(start));
+            self.unimplemented(121, true);
+            return self.ast.add_expr(ast.EKind.Bad, start);
+        }
+        if t == 122 {
+            self.unimplemented(122, true);
+            return self.ast.add_expr(ast.EKind.Bad, start);
         }
         if t == 121 {
             self.bump();
@@ -1847,7 +1945,6 @@ impl Parser {
             return self.ast.add_expr(ast.EKind.Ident(name), start);
         }
         self.expected(String.from("an expression"), String.from("here"));
-        self.bump();
         self.ast.add_expr(ast.EKind.Bad, start)
     }
 
@@ -2048,7 +2145,7 @@ impl Parser {
                 ast.EKind.Call(callee, cargs) => {
                     if callee == String.from("iter") {
                         if cargs.len() != 1 {
-                            self.err(String.from("T0084"), String.from("iter expects one iterator value"));
+                            self.fail(String.from("T0084"), String.from("iter expects one iterator value"));
                         } else {
                             return self.iterator(name, cargs[0], body, self.span_to(start));
                         }
@@ -2087,7 +2184,9 @@ impl Parser {
             let body = self.expr_fresh();
             let arm = self.ast.add_arm(ast.Arm { pat: pat, body: body, span: self.span_to(astart) });
             arms.push(arm);
-            self.eat(16);
+            if !self.eat(16) && !self.is_block_like(body) && !self.at(13) {
+                self.expected(String.from("`,`"), String.from("after the match arm"));
+            }
             if self.pos == before {
                 self.bump();
             }
@@ -2107,7 +2206,7 @@ impl Parser {
     fn pattern(&mut self) -> u32 {
         let start = self.cur_span();
         let t = self.peek_tag();
-        if t == 26 {
+        if t == 26 && self.peek_tag_at(1) == 3 {
             self.bump();
             let v = self.int_value();
             return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Int(true, v), span: self.span_to(start) });
@@ -2136,12 +2235,11 @@ impl Parser {
             let mut type_at = start;
             self.bump();
             path.push(first);
-            while self.at(20) && self.peek_tag_at(1) == 1 {
-                self.bump();
-                let seg = self.ident_at(self.pos);
+            while self.at(20) {
                 type_at = last_at;
-                last_at = self.cur_span();
                 self.bump();
+                last_at = self.cur_span();
+                let seg = self.expect_ident(String.from("in a pattern path"));
                 path.push(seg);
             }
             if self.at(10) {
@@ -2179,7 +2277,6 @@ impl Parser {
             return bare;
         }
         self.expected(String.from("a pattern"), String.from("in the match arm"));
-        self.bump();
         self.ast.add_pat(ast.Pat { kind: ast.PatKind.Wild, span: self.span_to(start) })
     }
 
@@ -2208,7 +2305,9 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         tasks: Vec.new(),
         workers: Vec.new(),
         in_async: false,
+        no_type_args: false,
         bail: false,
+        bail_pos: 0,
         clos_names: Vec.new(),
         clos_params: Vec.new(),
         clos_tys: Vec.new(),
@@ -2216,7 +2315,6 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         cap_from: Vec.new(),
         cap_to: Vec.new(),
         cap_stmts: Vec.new(),
-        clos_quiet: false,
     };
     p.program();
     p.finish()

@@ -181,6 +181,17 @@ const SNIPPETS: &[&str] = &[
     "depart {\n    let v: Vec<bool> = Vec.new();\n    if v\n        .is_empty() == true {\n        say(1);\n    }\n    let r = if v.is_empty() == false { 1 } else { 2 };\n    say(r);\n}\n",
     "fn t() -> bool { true }\ndepart { while t() == true { break; } let n = unsafe(\"reason\") { t() == false }; say(n); }",
     "signal Ping: i64;\nsignal pong: i64;\ndepart {}",
+    // Tasks, `track`, `cancel` and signals, which both parsers lower to
+    // internal calls and generated bindings; lints inside and around them.
+    "async fn w(n: i64) -> i64 { n }\ndepart { let h = spawn w(1); let unused = spawn w(2); let mut k = 3; say(await h); say(k); }",
+    "async fn w(n: i64) -> i64 { if cancelled() == true { return 0; } n }\ndepart { let flag = true; let h = spawn w(1); cancel h; let r = await w(2); if flag == false { say(r); } }",
+    "async fn w(n: i64) -> i64 { n }\nasync fn pair(x: i64) -> i64 { let mut seed = x; track { let a = w(seed); let b = w((x == 1) == true); let TooBig = w(3); } a + TooBig }\ndepart { let b = true; say(await pair(1)); }",
+    "async fn w(n: i64) -> i64 { n }\ndepart { let mut input = 2; track { let first = w(input); } let unused_too = 0; say(first); }",
+    "signal Ready: bool;\nsignal count: i64;\nasync fn put(n: i64) -> i64 { let mut sent = n; emit count(sent); emit Ready((n == 0) == false); n }\nasync fn get(n: i64) -> i64 { let ok = listen Ready(); if ok == true { return listen count(); } let drop = listen count(); n }\ndepart { track { let a = put(1); let b = get(0); } say(a + b); }",
+    // Comparisons with boolean literals inside string interpolations.
+    "depart { let b = true; say(\"{b == true} and {(b) != false} and {false == b}\"); }",
+    "fn ok() -> bool { true }\ndepart { let v = Vec.new(); say(\"a{{b}} {ok() == false}\\t{v.is_empty() != true} {1 + 1}\"); let unused = \"{v.len()}\"; }",
+    "async fn w(n: i64) -> i64 { n }\ndepart { let h = spawn w(1); say(\"{await h} {(1 == 1) == true}\"); }",
 ];
 
 #[test]
@@ -340,5 +351,6 @@ fn trainlint_matches_the_rust_linter() {
         "every snippet must be linted (rejected by trainc: {rust_rejected:?})"
     );
     assert!(compared > 100, "too few files compared: {compared}");
+    assert!(unsupported.is_empty(), "trainlint declared files unsupported: {unsupported:?}");
     assert!(total_lints > 20, "the corpus should produce lints: {total_lints}");
 }

@@ -34,6 +34,18 @@ const ALLOWED: &[(&str, &str)] = &[
         "T0087: same cause; trainc reaches the end of the handle's storage first (`duplicated, missing or overwritten \
          live task handle`), the self-hosted analysis reports the loop's back edge",
     ),
+    (
+        "tasks_closure_loop.train",
+        "T0087: same cause as task_loop_carry (the reason text follows trainc's control-flow graph)",
+    ),
+    (
+        "tasks_closure_argument.train",
+        "T0087 inside a closure value: trainc names the closure by its parser expression number (`main.@closure8`), \
+         gives the reason from the lowered closure body and points at the closure; the self-hosted analysis reports \
+         `a closure in depart` at the enclosing body",
+    ),
+    ("tasks_closure_leak.train", "T0087 inside a closure value: same cause as tasks_closure_argument"),
+    ("tasks_closure_value.train", "T0087 inside a closure value: same cause as tasks_closure_argument"),
 ];
 
 fn repo() -> PathBuf {

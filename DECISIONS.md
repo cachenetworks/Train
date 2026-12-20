@@ -1120,6 +1120,12 @@ Consequences: 14 of the repository's files are unsupported until the Train
 front end lowers or models those constructs. Exit status: 0, or 1 with
 `--strict` and warnings, or on any read or parse error.
 
+*Addendum (2026-12-21): the Train linter treats every `@`-prefixed binding as
+generated (tracked, never linted), mirroring `user_name` in train-lint, and
+lexes interpolation holes on demand for extents instead of storing hole tokens
+in the parser. Generated task bindings carry their own name span in trainc
+(spawn handle, track result). No repository file is unsupported any more.*
+
 ## D-072: The project tool `train` in Train
 
 Status: accepted, implemented (the compiling commands, Freight and the Depot);
@@ -1400,3 +1406,61 @@ does, and is absent when they do not determine it. `let f = |x| body;` is
 lowered in `parser.carriage` exactly as train-parser's `closure`/`invoke` do,
 replacing D-059's checker-level emulation and its T0099 for unannotated
 parameters; the linter and the C backend see the lowered form.
+
+## D-080: Self-hosted generic methods (2026-12-21)
+
+Accepted, implemented.
+
+A method's own type parameters are appended to its impl's: `Method.mnames/mparams`
+in the checker and `EMeth.gnames` (with `nimpl` marking the impl's share) in the
+LLVM backend, so one type-argument list `[impl args.., method args..]` describes
+an instance everywhere. In a call the receiver's instance fixes the impl's part;
+the expected type is tried first and the arguments then bind the rest (trainc's
+order), with bounds checked afterwards (T0074). A fully concrete call registers
+an `InstFn` with `meth` set; `check_method_inst` re-checks the body with the
+arguments substituted, exactly like `check_inst`, and this applies to every
+method of a generic impl too, which is what reports polymorphic recursion
+(T0071) before the backend could instantiate without end. In the backend the
+arguments bind the method's parameters as they are evaluated (first binding
+wins, the expected shape fills the rest). The expected shape of a
+function-typed argument is computed under the callee's full type-argument list
+and set both as the closure's wanted function type and as the argument's hint,
+sharing the hint mechanism of D-079. `Self` is the impl type under the impl's
+arguments only. Method privacy is by the module of the method's function node
+against the module being checked. The parser accepts only `[pub] fn` in impl
+and trait bodies, because trainc has no unsafe, native or async methods.
+
+## D-081: The Train-written `train` tool's registry client runs `curl` (2026-12-21)
+
+Accepted, implemented. Train has no sockets or TLS, and writing a TLS stack in
+Train was rejected as out of proportion and unsafe.
+
+Each request gets a fresh 0700 work directory with a 0600 `curl -K` config
+holding the URL, the token header and the limits (no redirects, http/https
+only, 15 s connect, 120 s total, `max-filesize` plus a re-check of the body
+size). curl is started with `-q` and only tool-controlled, quoted paths on the
+command line; the token is never on a command line. Archives are verified
+(index sha256, the safety rules of `tar.carriage`, manifest name and version,
+publishability) before anything is cached. Without `curl` the commands fail
+with a tool error that says so. `doc`, `speedtest` and `repl` are plain ports
+(`manual.carriage`; clock and `posix_spawn` services in `fs*.ll`). `debug` is
+not ported: the LLVM backend emits no debug information.
+
+## D-082: Registry URL grammar and message cleaning (2026-12-21)
+
+Accepted, implemented, after a security review of the registry clients.
+
+Both clients accept only `https://host[:port][/path]`, or
+`http://localhost|127.0.0.1[:port][/path]`, in printable ASCII with a port of
+one to five digits. User information (`@`), `?`, `#` and `\` are refused with
+their own message: `http://localhost:@host/` used to pass the loopback check
+and send the token in cleartext. Text from the registry or the HTTP client is
+reduced to printable ASCII before it is printed, which blocks terminal escape
+sequences and keeps the Rust and self-hosted clients identical, since the
+self-hosted output is ASCII-only. The sha256 a registry reports for an upload
+is compared with the local archive's. Archive member paths that are Windows
+device names or differ only in letter case are rejected on read and on write.
+The self-hosted client bounds a reply by the body file's size before reading
+it (curl's `max-filesize` alone is not enforced by older curl without a
+Content-Length) and writes private files through the descriptor it opened with
+O_NOFOLLOW and mode 0600.

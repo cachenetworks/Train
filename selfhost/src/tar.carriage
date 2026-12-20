@@ -66,6 +66,60 @@ fn split(path: Vec<i64>, sep: i64) -> Vec<Vec<i64>> {
     parts
 }
 
+fn upper(c: i64) -> i64 {
+    if c >= 97 && c <= 122 { return c - 32; }
+    c
+}
+
+// Names Windows reserves for devices (`CON`, `NUL`, `COM1`, ...), in any
+// letter case and with or without an extension (`nul.train`).
+fn windows_device(c: Vec<i64>) -> bool {
+    let mut stem: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < c.len() && c[i] != 46 {
+        stem.push(upper(c[i]));
+        i += 1;
+    }
+    if stem.len() == 3 {
+        return sys.eq(stem, sys.b(String.from("CON"))) || sys.eq(stem, sys.b(String.from("PRN")))
+            || sys.eq(stem, sys.b(String.from("AUX"))) || sys.eq(stem, sys.b(String.from("NUL")));
+    }
+    if stem.len() == 4 && stem[3] >= 49 && stem[3] <= 57 {
+        let s = sys.sub(stem, 0, 3);
+        return sys.eq(s, sys.b(String.from("COM"))) || sys.eq(s, sys.b(String.from("LPT")));
+    }
+    false
+}
+
+fn same_letters(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if upper(a[i]) != upper(b[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// An empty string when `path` is safe and no member in `seen` has the same
+// path or one differing only in letter case (the two would overwrite each
+// other on a case-insensitive file system), else the error.
+fn check_member(path: Vec<i64>, seen: Vec<Vec<i64>>) -> String {
+    let unsafe_path = safe_member_path(path);
+    if unsafe_path.len() > 0 { return unsafe_path; }
+    let shown = sys.t(path);
+    let mut k: u64 = 0;
+    while k < seen.len() {
+        if sys.eq(seen[k], path) { return "archive member `{shown}` appears twice"; }
+        if same_letters(seen[k], path) {
+            let other = sys.t(seen[k]);
+            return "archive members `{other}` and `{shown}` differ only in letter case";
+        }
+        k += 1;
+    }
+    String.new()
+}
+
 // Paths a package may contain: `manifest.freight` and
 // `src/**/*.carriage|*.train`. The rules match `scripts/depot_server.py`.
 // An empty string when `path` is allowed, else the error.
@@ -75,7 +129,7 @@ pub fn safe_member_path(path: Vec<i64>) -> String {
     let parts = split(path, 47);
     let mut i: u64 = 0;
     while i < parts.len() {
-        if !component_ok(parts[i]) { return "archive member `{shown}` has an unsafe path"; }
+        if !component_ok(parts[i]) || windows_device(parts[i]) { return "archive member `{shown}` has an unsafe path"; }
         i += 1;
     }
     if parts.len() == 1 && sys.eq(parts[0], sys.b(String.from("manifest.freight"))) { return String.new(); }
@@ -155,6 +209,15 @@ pub fn write(files: Vec<File>) -> Archive {
             j -= 1;
         }
         k += 1;
+    }
+    let mut seen: Vec<Vec<i64>> = Vec.new();
+    let mut m: u64 = 0;
+    while m < order.len() {
+        let p = files[order[m]].path;
+        let bad_member = check_member(p, seen);
+        if bad_member.len() > 0 { return Archive { ok: false, err: bad_member, bytes: Vec.new() }; }
+        seen.push(p);
+        m += 1;
     }
     let mut out: Vec<i64> = Vec.new();
     let mut i: u64 = 0;
@@ -317,16 +380,14 @@ pub fn read(data: Vec<i64>) -> Files {
         if !prefix.ok { return files_fail(String.from("archive header is not UTF-8")); }
         let mut path = name.text;
         if prefix.text.len() > 0 { path = sys.cat(sys.cat(prefix.text, sys.b(String.from("/"))), name.text); }
-        let unsafe_path = safe_member_path(path);
-        if unsafe_path.len() > 0 { return files_fail(unsafe_path); }
+        let mut seen: Vec<Vec<i64>> = Vec.new();
         let mut k: u64 = 0;
         while k < out.len() {
-            if sys.eq(out[k].path, path) {
-                let shown = sys.t(path);
-                return files_fail("archive member `{shown}` appears twice");
-            }
+            seen.push(out[k].path);
             k += 1;
         }
+        let bad_member = check_member(path, seen);
+        if bad_member.len() > 0 { return files_fail(bad_member); }
         let size = octal(data, pos + 124, pos + 136);
         if !size.ok { return files_fail(String.from("archive header has an invalid size")); }
         if size.value > max_archive_bytes() || total + size.value > max_archive_bytes() {

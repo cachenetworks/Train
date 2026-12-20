@@ -1,0 +1,5 @@
+// error: T0010 T0010 T0010 T0010 T0084
+trait T { async fn go(self) -> i64; }
+struct P { x: i64 }
+impl T for P { async fn go(self) -> i64 { self.x } }
+depart { let p = P { x: 3 }; say(await p.go()); }

@@ -50,7 +50,7 @@ fn parse_piped_source() {
         (r#"depart { say("x\q"); }"#, "T0005 at 15..17"),
         (r#"depart { say("{x x}"); }"#, "T0010"),
         (r#"depart { unsafe(" ") {} }"#, "T0010"),
-        (r#"unsafe extern "X" fn f(); depart {}"#, "T0085"),
+        (r#"unsafe extern "X" fn f(); depart {}"#, "T0084"),
     ] {
         let (status, message) = run(source.as_bytes());
         assert_eq!(status, Some(1), "{source}");

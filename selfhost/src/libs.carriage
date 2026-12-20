@@ -293,7 +293,7 @@ pub fn check_manifest(kind: u64, dir: Vec<i64>) -> Found {
         );
     }
     let parsed = parse_manifest(read.bytes);
-    let see = "See `{manifest_name(kind)}` in the repository for the format.";
+    let see: String = "See `{manifest_name(kind)}` in the repository for the format.";
     if !parsed.ok {
         return failure("invalid {title(kind)} manifest `{shown}`: {parsed.why}", see);
     }

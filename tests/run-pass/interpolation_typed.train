@@ -1,0 +1,48 @@
+// A string with interpolation is a `String` wherever one is expected.
+struct P { s: String }
+enum E { A(String) }
+fn id(s: String) -> String { s }
+fn r(a: i64) -> String { "r{a}" }
+fn r2(a: i64) -> String { return "r{a}"; }
+fn r3(a: i64) -> String { if a > 0 { "p{a}" } else { "n{a}" } }
+fn r4(a: i64) -> String { match a { 0 => "z{a}", _ => "o{a}" } }
+impl P {
+    fn set(&mut self, s: String) { self.s = s; }
+    fn mk(s: String) -> P { P { s: s } }
+}
+
+depart {
+    let a = 1;
+    let s: String = "{a}";
+    say(s);
+    say(id("{a}")); say(r(1)); say(r2(2)); say(r3(3)); say(r4(0));
+    let p = P { s: "f{a}" };
+    say(p.s);
+    let e = E.A("e{a}");
+    match e { E.A(t) => say(t) }
+    let mut m = String.new();
+    m = "m{a}";
+    say(m);
+    let v: Vec<String> = Vec.from(["v{a}"]);
+    say(v[0]);
+    let mut w: Vec<String> = Vec.new();
+    w.push("w{a}");
+    w[0] = "x{a}";
+    say(w[0]);
+    say(m == "m{a}");
+    let c: String = if a > 0 { "p{a}" } else { "n{a}" };
+    say(c);
+    let mut q = P.mk("{a}");
+    q.set("q{a}");
+    q.s = "s{a}";
+    say(q.s);
+    let arr: [String; 1] = ["a{a}"];
+    say(arr[0]);
+    say(("paren {a}"));
+    let f: fn() -> String = || "c{a}";
+    say(f());
+    let o: Option<String> = Option.Some("o{a}");
+    match o { Option.Some(t) => say(t), Option.None => say(0) }
+    let res: Result<String, String> = Result.Err("e{a}");
+    match res { Result.Ok(t) => say(t), Result.Err(t) => say(t) }
+}

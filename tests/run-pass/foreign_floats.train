@@ -1,0 +1,26 @@
+// C imports with `f32` and `f64` parameters and results (the C `float` and
+// `double`), mixed with integers and `str`. All four live in the C library
+// itself, so no extra library is linked.
+unsafe extern "C" fn ldexp(x: f64, e: i32) -> f64;
+unsafe extern "C" fn copysignf(x: f32, y: f32) -> f32;
+unsafe extern "C" fn scalbnf(x: f32, n: i32) -> f32;
+unsafe extern "C" fn atof(s: str) -> f64;
+
+fn scale(x: f64, e: i32) -> f64 {
+    unsafe("ldexp accepts any finite value") { ldexp(x, e) }
+}
+
+depart {
+    say(scale(1.5, 4));
+    say(scale(-3.0, -1));
+    let half: f32 = 0.5;
+    let minus: f32 = -1.0;
+    let flipped = unsafe("copysignf is total") { copysignf(half, minus) };
+    say(flipped);
+    say(unsafe("scalbnf is total") { scalbnf(flipped, 3) });
+    let parsed = unsafe("atof reads a terminated literal") { atof("2.25") };
+    say(parsed + scale(parsed, 1));
+    let whole = unsafe("atof reads a terminated literal") { atof("7") } as i64;
+    say(whole);
+    assert(scale(0.0, 10) == 0.0);
+}

@@ -1050,27 +1050,50 @@ fn repair_applies_the_same_fixes_as_the_rust_tool() {
     assert_eq!(tree(&ca), tree(&cb));
     assert_ne!(tree(&cb), was);
 
-    // A construct the Train-written linter does not model as trainc does (a
-    // `track` group, which trainc lowers before linting): the Rust tool
-    // repairs the file; the Train tool refuses the whole run instead of
-    // applying repairs that could differ, and `lint` reports the file and fails.
-    let tracked = base.join("tracked");
-    write(&tracked.join("manifest.freight"), "freight { name: \"tracked\", version: \"0.1.0\" }");
-    write(
-        &tracked.join("src/main.train"),
-        "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
-    );
-    write(&tracked.join("src/other.carriage"), other);
-    let was = tree(&tracked);
-    let refused = run_in(Which::Train, tool, &tracked, None, &["repair"]);
-    assert_eq!(refused.code, 2, "{}", refused.err);
-    assert!(refused.err.contains("cannot inspect `src/main.train`"), "{}", refused.err);
-    assert!(refused.err.contains("nothing was changed"), "{}", refused.err);
-    assert_eq!(tree(&tracked), was);
-    let lint = run_in(Which::Train, tool, &tracked, None, &["lint"]);
-    assert_eq!(lint.code, 2, "{}", lint.err);
-    assert!(lint.err.contains("train lint: cannot inspect `src/main.train`"), "{}", lint.err);
-    assert!(lint.err.contains("variable `k` is declared `mut` but never changed"), "{}", lint.err);
+    // Tasks, `track` groups, `cancel` and signals are lowered by both parsers
+    // and linted the same way, so both tools lint and repair such projects
+    // identically. (The Train tool still refuses a project containing a file
+    // its linter reports unsupported, but no known input reaches that path.)
+    let projects = [
+        (
+            "tracked",
+            "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n        let spare = sq(3);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
+        ),
+        (
+            "tasks",
+            "board other;\nsignal ready: bool;\nsignal count: i64;\nasync fn put(n: i64) -> i64 {\n    let mut sent = n;\n    emit count(sent);\n    emit ready(true);\n    n\n}\nasync fn get(n: i64) -> i64 {\n    let ok = listen ready();\n    if ok == true {\n        return listen count() + n;\n    }\n    0\n}\nasync fn slow(n: i64) -> i64 {\n    if cancelled() == false {\n        return n;\n    }\n    0\n}\ndepart {\n    let p = spawn put(1);\n    let mut unused = 2;\n    let s = spawn slow(2);\n    cancel s;\n    let mut got = await get(1);\n    say(\"{await p} {(got == 2) == true}\");\n    say(other.one());\n}\n",
+        ),
+    ];
+    for (name, main) in projects {
+        let (ta, tb) = (base.join(format!("{name}-rust")), base.join(format!("{name}-train")));
+        for dir in [&ta, &tb] {
+            write(&dir.join("manifest.freight"), &format!("freight {{ name: \"{name}\", version: \"0.1.0\" }}"));
+            write(&dir.join("src/main.train"), main);
+            write(&dir.join("src/other.carriage"), other);
+        }
+        let before = tree(&tb);
+        for (args, changes) in [(&["lint"][..], false), (&["repair"], true), (&["lint", "--strict", "-q"], false)] {
+            let was = tree(&tb);
+            let ra = run_in(Which::Rust, tool, &ta, None, args);
+            let rb = run_in(Which::Train, tool, &tb, None, args);
+            assert_eq!(ra.code, rb.code, "{name} {args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+            let sorted = |r: &Run, root: &Path| {
+                let text = norm(&r.err, &[root]);
+                let mut lines: Vec<&str> = text.lines().collect();
+                if args[0] == "repair" {
+                    lines.sort();
+                }
+                lines.join("\n")
+            };
+            assert_eq!(sorted(&ra, &ta), sorted(&rb, &tb), "{name} {args:?}");
+            assert!(!rb.err.contains("cannot inspect"), "{name} {args:?}: {}", rb.err);
+            assert_eq!(tree(&ta), tree(&tb), "{name} {args:?}: files differ");
+            assert_eq!(tree(&tb) != was, changes, "{name} {args:?}");
+        }
+        let after = tree(&tb);
+        assert_ne!(before, after, "{name}");
+        assert!(after.contains("let _unused = 2;"), "{after}");
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -1833,6 +1856,15 @@ fn hostile_registry_archives_are_refused_like_the_rust_tool() {
         ("directory", raw_tar(&[("manifest.freight", b'0', manifest), ("src/", b'5', b"")])),
         ("outside src", raw_tar(&[("manifest.freight", b'0', manifest), ("README.md", b'0', b"x")])),
         ("twice", raw_tar(&[("manifest.freight", b'0', manifest), ("manifest.freight", b'0', manifest)])),
+        (
+            "letter case",
+            raw_tar(&[("manifest.freight", b'0', manifest), ("src/A.train", b'0', b"x"), ("src/a.train", b'0', b"y")]),
+        ),
+        ("device name", raw_tar(&[("manifest.freight", b'0', manifest), ("src/Con.train", b'0', b"x")])),
+        (
+            "device name with extension",
+            raw_tar(&[("manifest.freight", b'0', manifest), ("src/lpt1.x.train", b'0', b"x")]),
+        ),
         ("other name", raw_tar(&[("manifest.freight", b'0', b"freight { name: \"other\", version: \"0.4.0\" }")])),
         ("no manifest", raw_tar(&[("src/lib.carriage", b'0', lib)])),
         (
@@ -1901,6 +1933,176 @@ fn hostile_registry_archives_are_refused_like_the_rust_tool() {
         assert_eq!(out.status.code(), Some(2), "{err}");
         assert!(err.contains("could not be used: the registry client runs `curl`, which was not found"), "{err}");
     }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A registry on a random localhost port that answers every request with
+/// `reply(request head)`, a complete raw HTTP response, and records the
+/// request heads it saw.
+fn scripted_registry(reply: fn(&str) -> Vec<u8>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            let head = loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break String::from_utf8_lossy(&data).into_owned();
+                }
+                data.extend_from_slice(&buf[..n]);
+                if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&data[..end]).into_owned();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().to_string())
+                        })
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    while data.len() < end + 4 + length {
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        data.extend_from_slice(&buf[..n]);
+                    }
+                    break head;
+                }
+            };
+            log.lock().unwrap().push(head.clone());
+            let _ = stream.write_all(&reply(&head));
+        }
+    });
+    (port, seen)
+}
+
+fn json_reply(status: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+#[test]
+fn registry_urls_and_hostile_replies_are_handled_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() {
+        println!("skipped: curl not found");
+        return;
+    }
+    let base = scratch("registry-hardening");
+    let token = "trn_secret-token-value-0123456";
+    let project = |ws: &Path| {
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
+        write(&ws.join("units/src/lib.carriage"), "carriage units;\npub fn one() -> i64 { 1 }\n");
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        write(&ws.join("app/src/main.train"), "depart {}\n");
+    };
+    let mut results: Vec<Vec<(String, i32, String)>> = Vec::new();
+    let (quiet, seen) = scripted_registry(|_| json_reply("201 Created", "{}"));
+    let (esc, _) = scripted_registry(|_| {
+        json_reply("500 Internal Server Error", r#"{"error":"no\u001b]0;pwned\u0007 way \u00e9\u0085"}"#)
+    });
+    let (sha, _) = scripted_registry(|_| json_reply("201 Created", &format!(r#"{{"sha256":"{}"}}"#, "0".repeat(64))));
+    let (big, _) = scripted_registry(|_| {
+        let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        let chunk = vec![b' '; 65536];
+        for _ in 0..40 {
+            out.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(&chunk);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    });
+    for which in [Which::Rust, Which::Train] {
+        let ws = base.join(if which == Which::Rust { "rust" } else { "train" });
+        project(&ws);
+        let mut log = Vec::new();
+        let mut step = |label: &str, dir: &str, home: &str, registry: &str, args: &[&str]| {
+            let r = run_registry(which, tool, &ws.join(dir), &ws.join(home), registry, args);
+            log.push((label.to_string(), r.code, norm(&r.err, &[&ws])));
+            r
+        };
+        for (i, url) in [
+            "http://localhost:@evil.example/",
+            "http://127.0.0.1:@evil.example",
+            "http://localhost@evil.example",
+            "https://user:pw@trainlang.xyz",
+            "https://trainlang.xyz/?x=1",
+            "https://trainlang.xyz/#top",
+            "https://trainlang.xyz\\@x",
+            "http://localhost.evil.example",
+            "http://localhost:80x",
+            "http://localhost:123456",
+            "http://localhost:",
+            "http://[::1]:8080",
+            "HTTPS://trainlang.xyz",
+            "https://:443",
+            "https://trainlang.xyz:443/depot",
+            "https://[::1]:443",
+            "http://localhost:8080/x",
+            "http://127.0.0.1/",
+        ]
+        .iter()
+        .enumerate()
+        {
+            step(url, "units", &format!("home-url-{i}"), url, &["login", token]);
+        }
+        // A token stored by hand for a URL with user information is never sent.
+        for prefix in ["http://localhost:@", "http://127.0.0.1:@"] {
+            let url = format!("{prefix}127.0.0.1:{quiet}");
+            write(&ws.join("home-tok/credentials"), &format!("[{url}]\ntoken = \"{token}\"\n"));
+            let r = step("stored token", "units", "home-tok", &url, &["publish"]);
+            assert!(r.err.contains("must not contain user information"), "{which:?}: {}", r.err);
+        }
+        let r = step("escapes", "app", "home-esc", &format!("http://127.0.0.1:{esc}"), &["inspect"]);
+        assert!(r.err.contains("no?]0;pwned? way ??") && !r.err.contains('\u{1b}'), "{which:?}: {:?}", r.err);
+        let url = format!("http://127.0.0.1:{sha}");
+        assert_eq!(run_registry(which, tool, &ws.join("units"), &ws.join("home-sha"), &url, &["login", token]).code, 0);
+        let r = step("sha", "units", "home-sha", &url, &["publish"]);
+        assert!(r.err.contains("the registry reported sha256 `0000"), "{which:?}: {}", r.err);
+        // An index larger than its 1 MiB limit, chunked (no Content-Length):
+        // the clients' messages differ in the transport's own words.
+        let r = run_registry(
+            which,
+            tool,
+            &ws.join("app"),
+            &ws.join("home-big"),
+            &format!("http://127.0.0.1:{big}"),
+            &["inspect"],
+        );
+        assert_eq!(r.code, 2, "{which:?}: {}", r.err);
+        assert!(r.err.contains("reading the registry response from"), "{which:?}: {}", r.err);
+        results.push(log);
+    }
+    assert!(seen.lock().unwrap().is_empty(), "no request may reach the server");
+    let normalise = |log: &Vec<(String, i32, String)>| -> Vec<(String, i32, String)> {
+        log.iter()
+            .map(|(l, c, e)| {
+                let mut e = e.clone();
+                for port in [quiet, esc, sha, big] {
+                    e = e.replace(&port.to_string(), "PORT");
+                }
+                (l.clone(), *c, e)
+            })
+            .collect()
+    };
+    let (a, b) = (normalise(&results[0]), normalise(&results[1]));
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x, y);
+    }
+    assert_eq!(a.len(), b.len());
     let _ = std::fs::remove_dir_all(base);
 }
 

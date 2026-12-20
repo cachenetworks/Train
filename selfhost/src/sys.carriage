@@ -36,6 +36,8 @@ unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
 unsafe extern "C" fn loco_fs_flush();
 unsafe extern "C" fn loco_fs_clock() -> i64;
 unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
+unsafe extern "C" fn loco_fs_w_open_private() -> i32;
+unsafe extern "C" fn loco_fs_size() -> i64;
 unsafe extern "C" fn loco_fs_out_byte(byte: i32);
 unsafe extern "C" fn loco_fs_stdin_tty() -> i32;
 unsafe extern "C" fn loco_sha_init();
@@ -318,12 +320,27 @@ pub fn mkdir_private(path: Vec<i64>) -> bool {
 }
 
 // Write `bytes` to a file only this user can read (mode 0600 on Unix): the
-// file is created (or emptied) and restricted before anything is written.
+// file is created (or emptied) and restricted before anything is written,
+// without following a symlink, and written through the same descriptor (it
+// is never reopened by path).
 pub fn write_private(path: Vec<i64>, bytes: Vec<i64>) -> bool {
     set_path(0, path);
-    let r = unsafe("creates a private file") { loco_fs_private(0) };
-    if r != 1 { return false; }
-    write(path, bytes)
+    let opened = unsafe("creates a private file") { loco_fs_w_open_private() };
+    if opened != 1 { return false; }
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as i32;
+        unsafe("writes one byte to the file") { loco_fs_w_put(c); };
+        i += 1;
+    }
+    let closed = unsafe("finishes the file") { loco_fs_w_close() };
+    closed == 1
+}
+
+// The size in bytes of the file at `path`, or -1 when it cannot be opened.
+pub fn file_size(path: Vec<i64>) -> i64 {
+    set_path(0, path);
+    unsafe("asks the size of a file") { loco_fs_size() }
 }
 
 pub fn rmdir(path: Vec<i64>) -> bool {

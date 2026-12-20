@@ -1,0 +1,10 @@
+// `<` after the type of an `as` is a comparison, and `>=` closes a type
+// argument list before `=`.
+depart {
+    let x = 3;
+    let y: i64 = 5;
+    say(x as i64 < y);
+    say(y as u8 > 4 as u8);
+    let o: Option<u8>= Option.Some(1);
+    match o { Option.Some(v) => say(v), Option.None => say(0) }
+}

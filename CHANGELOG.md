@@ -5,6 +5,26 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- `trainlint` and the Train-written `train lint`/`train repair` handle tasks,
+  `track`, `cancel`, signals and boolean-literal comparisons inside string
+  interpolations exactly like the Rust linter; no repository file is
+  unsupported.
+- Self-hosted compiler: methods with their own type parameters (`fn map<U>(&self,
+  f: fn(i64) -> U) -> U`, `impl<T> Box<T> { fn with<U>(self, u: U) -> Pair<T, U> }`),
+  with trait bounds and inference from arguments and the expected type,
+  monomorphised per instance in the LLVM backend (D-080). Method bodies of
+  generic impls are re-checked per instance (T0071 for polymorphic recursion).
+  `pub` is enforced on methods across carriages (T0033), and `Type.assoc()`
+  works inside the type's own carriage. Only `[pub] fn` is accepted in `impl`
+  and trait bodies (T0010, as trainc). `run-pass/generic_methods` matches
+  trainc; parity is 199 of 199 cases with none unsupported.
+- The Train-written `train` tool has `doc` (Manual, byte-identical pages),
+  `speedtest` (Speedometer), `repl` (Platform), `login`, `publish` to the
+  network registry and fetching Depot packages on resolve, with sha256 and
+  archive-safety checks, using the system `curl` (D-081). New runtime services
+  in `selfhost/rt/fs*.ll`: monotonic clock, `posix_spawn`-based process runs on
+  Unix, private files and directories, a terminal check for standard input,
+  raw standard output bytes. `train debug` remains Rust-only.
 - Self-hosted compiler: first-class function values are complete (D-079).
   `fn(...) -> R` values can be stored in `Vec`s, arrays, struct fields and enum
   payloads (generic ones included), and take their type from context in
@@ -394,8 +414,28 @@ minor versions may contain breaking changes.
 - Experimental Train-written compiler and bytecode VM for a small integer
   subset in bootstrap/main.train. The default compiler remains unchanged.
 
+### Security
+
+- Registry clients (Rust and self-hosted `train`; D-082): registry URLs with
+  user information, a query, a fragment, a backslash, non-ASCII or control
+  bytes, or a malformed port are refused, and plain http needs a host of
+  exactly `localhost`/`127.0.0.1`. Previously `http://localhost:@host/` sent
+  requests and tokens in cleartext to `host`. Server and HTTP-client text in
+  errors has every character outside printable ASCII replaced by `?`.
+  Publishing checks the sha256 the registry reports. Package archives reject
+  Windows device names and paths that differ only in letter case, on read and
+  on write, and so does `depot_server.py`. The self-hosted client checks the
+  response size before reading it and writes private files through the
+  O_NOFOLLOW descriptor it created.
+
 ### Fixed
 
+- `trainc` gave the result binding of a `track` group the whole statement as
+  its name span, so the fix of lint L0001 replaced the statement. The result
+  keeps its own span.
+- `trainc`: an associated function of a generic impl whose impl parameter
+  cannot be inferred (`Pair.mk()`) panicked in the type checker; it reports
+  T0070.
 - `loco_run` in `selfhost/rt/cli.ll` returned the raw `system()` wait status
   on Unix, so the Train-written `train depart` exited 255 instead of the
   program's status and `train test --timeout` never reported a timeout. It now

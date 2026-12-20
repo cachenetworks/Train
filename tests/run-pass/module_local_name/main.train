@@ -1,0 +1,5 @@
+// A local named like a boarded carriage hides it only in its own function.
+board util;
+fn first() -> i64 { let util = 1; util + 1 }
+fn second() -> i64 { util.twice(4) }
+depart { say(first()); say(second()); let util = 3; say(util); }
