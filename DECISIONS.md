@@ -718,3 +718,22 @@ into the environment at closure creation (D-058 helpers), as trainc snapshots
 them; the body reads them as non-owning aliases and copies on use. A closure
 body frees its own parameters and temporaries. Environment blocks and the
 copies they hold are never freed.
+
+## D-060: Self-hosted Railway modules are embedded as byte arrays; field privacy is checked in the checker
+
+`selfhost/src/railway.carriage` holds the `railway.math`, `railway.text` and
+`railway.vec` sources as `Vec<i64>` byte lists (the language has no per-byte
+`String` access, as in `prelude.carriage`). `loader.queue` adds a `railway.*`
+target like a file module, with the display path `<railway>/railway/x.carriage`.
+This keeps the self-host independent of the working directory and of
+`crates/locomotive`. The cost is a generated file; the test
+`railway_embed_is_current` fails if it drifts from `crates/locomotive/railway`.
+Unsupported constructs inside them (floats, `Option<u64>` results) are
+rejected by the existing T0099 paths.
+
+Private field access through `.` needs types, so it lives in `check.carriage`:
+`modules.resolve` returns `owners` (module of each struct node) and the loader
+`marks`; `check_program_in` maps the base expression id to its module and
+reports T0033 on reads and `local.field = ..` writes when the field is not
+`pub`. The path drivers continue to the type checker after T0033-only resolver
+errors so every private access is reported, as in trainc.
