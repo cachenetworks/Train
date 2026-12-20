@@ -7,9 +7,14 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
+- The self-hosted C backend holds every integer in a 64-bit `I` (`u64` as its
+  bit pattern) and has no floating-point types, so `as` casts to or from `f32`
+  and `f64` are rejected by the checker (T0099). Checked width arithmetic uses
+  table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
+  intrinsics.
 - Self-hosted generics (no trait bounds) are monomorphized per distinct
-  argument *shape* in the C backend: every integer width is the same `I`, so
-  `Pair<i32, i64>` and `Pair<i64, i64>` share one instance. Instance
+  argument *shape* in the C backend: every integer width is part of the shape, so
+  `Pair<i32, i64>` and `Pair<i64, i64>` are distinct instances. Instance
   generation is capped differently from `trainc`: type instances nest at most
   64 deep and the struct and enum tables hold fewer than 990 entries (both
   report T0071), and generic function instances are capped at 1000 as in

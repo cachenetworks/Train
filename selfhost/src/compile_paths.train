@@ -33,14 +33,15 @@ depart {
         unsafe("exit after reporting name errors") { loco_input_reject(); };
     }
     let program = prelude.add(resolved.ast);
-    let errors = check.check_program(program);
+    let checked = check.check_program_types(program);
+    let errors = checked.diags;
     for d in errors.slice(0, errors.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
     if errors.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };
     }
-    let generated = emit.generate(program);
+    let generated = emit.generate(program, checked.types);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

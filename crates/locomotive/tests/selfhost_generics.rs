@@ -174,6 +174,10 @@ const RUN: &[&str] = &[
     "enum Opt<T> { Nothing, Just(T) } depart { let a = Opt.Just(1); let b = Opt.Just(true); let c = match a { Opt.Just(v) => v + 1, Opt.Nothing => 0 }; let d = match b { Opt.Just(v) => v, Opt.Nothing => false }; say(c); say(d); }",
     "fn keep3<T>(a: T, b: T, c: T) -> T { if true { a } else { if false { b } else { c } } } depart { say(keep3(1, 2, 3)); say(keep3(false, true, true)); let x = keep3(String.from(\"a\"), String.from(\"b\"), String.from(\"c\")); say(x); }",
     "fn keep<T>(a: T, b: T) -> T { let mut best = a; let mut i = 0; while i < 3 { best = b; i += 1; } best } depart { say(keep(1, 2)); say(keep(true, false)); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let p: Pair<u8, bool> = Pair { first: 200, second: true }; say(p.first); say(p.first + 55); }",
+    "struct Pair<A, B> { first: A, second: B } depart { let p: Pair<u8, bool> = Pair { first: 200, second: true }; say(p.first + 56); }",
+    "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; let b: u64 = 18446744073709551615; say(id(a)); say(id(b)); say(id(a) + 5); say(id(b) / 3); }",
+    "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; say(id(a) + 6); }",
 ];
 
 #[test]
@@ -223,10 +227,8 @@ fn generics_codegen_matches_trainc() {
         }
     }
     // Unsupported by the backend: reported as T0099 without partial C.
-    for source in [
-        "enum Opt<T> { Nothing, Just(T) } struct P { x: i64 } depart { let o = Opt.Just(P { x: 1 }); }",
-        "struct Pair<A, B> { first: A, second: B } depart { let p: Pair<u8, bool> = Pair { first: 1, second: true }; }",
-    ] {
+    {
+        let source = "enum Opt<T> { Nothing, Just(T) } struct P { x: i64 } depart { let o = Opt.Just(P { x: 1 }); }";
         let (status, error) = run(&tools.compile, source.as_bytes());
         if status != Some(1) || !error.contains("T0099") || error.contains("#include") {
             failures.push(format!("{source}\n    expected T0099, got {status:?}: {error}"));

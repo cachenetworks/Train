@@ -22,14 +22,14 @@ depart {
         unsafe("terminates the process after reporting invalid source") { loco_input_reject(); };
     }
     let tree = prelude.add(out.ast);
-    let errors = check.check(tree);
-    for d in errors.slice(0, errors.len()) {
+    let checked = check.check_types(tree);
+    for d in checked.diags.slice(0, checked.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
-    if errors.len() > 0 {
+    if checked.diags.len() > 0 {
         unsafe("exit after reporting type errors") { loco_input_reject(); };
     }
-    let generated = emit.generate(tree);
+    let generated = emit.generate(tree, checked.types);
     for d in generated.diags.slice(0, generated.diags.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

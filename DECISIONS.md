@@ -622,3 +622,7 @@ typedefs are emitted last, in dependency order. Instance numbers follow
 first-use order, so output is deterministic. The result of `if`/`match` is now
 declared after its branches so it can have a struct or enum C type.
 
+
+## D-056: Self-hosted integer widths (i8..u64)
+
+The self-hosted checker and emitter support the fixed-width integer types i8, i16, i32, i64, u8, u16, u32 and u64 in addition to the default integer type. `check_with` returns diagnostics together with a per-expression type code, exposed through `check`, `check_types`, `check_program` and `check_program_types`. `emit.generate(tree, types)` takes the same tree that was checked plus the type codes, so the emitter picks C types and literal suffixes from checker results instead of re-inferring them. Drivers that run the prelude must check and emit the same prelude-augmented tree.
