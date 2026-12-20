@@ -17,8 +17,8 @@ minor versions may contain breaking changes.
   Workers and signals over `f32`/`f64` stay unsupported (no floats yet). New
   tests: `tests/run-pass` and `run-fail` task programs, 20 `compile-fail`
   `task_*` cases, `selfhost_llvm` task groups and a repeated stress test.
-  Parity scoreboard: 124 match, 3 mismatch, 36 unsupported of 163 (was 85
-  match in the baseline of 135 cases).
+  Parity scoreboard: 124 match, 3 mismatch, 36 unsupported of 163 (was 83 match,
+  3 mismatch, 49 unsupported of 135).
 - Self-hosted loader: dependency packages (D-070). `trainself --package
   NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
   NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a
