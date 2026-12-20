@@ -148,9 +148,26 @@ impl Nope for Wagon { } depart { }", "T0024"),
     ("trait D { fn code(&self) -> u32; } struct W { n: u32 } impl D for W { fn code(&self) -> u32 { self.n } } fn f<T: D>(x: T) -> bool { x.code() } depart { }", "T0021"),
     ("trait D { fn bump(&mut self); } struct W { n: u32 } impl D for W { fn bump(&mut self) { self.n += 1; } } fn f<T: D>(x: T) { x.bump(); } depart { }", "T0022"),
     ("trait D { fn code(&self) -> u32; } fn f<T: D>(x: T) -> u32 { x.code() } depart { say(f(5)); }", "T0074"),
-    ("trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } depart { }", "T0099"),
-    ("trait D { fn code(&self) -> u32; } enum E { A, B } impl D for E { fn code(&self) -> u32 { 1 } } depart { }", "T0099"),
-    ("trait D { fn code(&self) -> u32; } struct P<T> { a: T } impl<T> D for P<T> { fn code(&self) -> u32 { 1 } } depart { }", "T0099"),
+    ("trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } depart { }", ""),
+    ("trait D { fn code(&self) -> u32; } enum E { A, B } impl D for E { fn code(&self) -> u32 { 1 } } depart { }", ""),
+    ("trait D { fn code(&self) -> u32; } struct P<T> { a: T } impl<T> D for P<T> { fn code(&self) -> u32 { 1 } } depart { }", ""),
+    (r#"trait D { fn code(&self) -> u32; fn w(&self) -> u32; } enum E { A } impl D for E { fn code(&self) -> u32 { 1 } } depart {}"#, "T0073"),
+    (r#"trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } impl D for u8 { fn code(&self) -> u32 { 2 } } depart {}"#, "T0025"),
+    (r#"impl u8 { fn f(&self) -> u32 { 1 } } depart {}"#, "T0062"),
+    (r#"trait S { fn s(&self) -> u32; } struct P<T> { a: T } impl<T: S> P<T> { fn f(&self) -> u32 { 1 } } depart {}"#, "T0013"),
+    (r#"struct P<T> { a: T } impl<U> P<T> { fn f(&self) -> u32 { 1 } } depart {}"#, "T0013"),
+    (r#"trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } fn show<T: D>(x: T) -> u32 { x.code() } depart { let x: i32 = 5; say(show(x)); }"#, "T0074"),
+    (r#"enum E { A } depart { let e = E.A; say(e.nope()); }"#, "T0039"),
+    (r#"enum E { A } impl E { fn A(&self) -> u32 { 1 } } depart {}"#, "T0025"),
+    (r#"trait D { fn code(&self) -> u32; } struct P<T> { a: T } impl<T> D for P<T> { fn code(&self) -> bool { true } } depart {}"#, "T0073"),
+    (r#"enum E<T: Clone> { A(T) } depart {}"#, "T0013"),
+    (r#"enum E { A } impl E { fn f(&self, x: u32) -> u32 { x } } depart { let e = E.A; say(e.f()); }"#, "T0023"),
+    (r#"enum E { A } impl E { fn f(&mut self) { } } depart { let e = E.A; e.f(); }"#, "T0022"),
+    (r#"trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } depart { let x: u16 = 3; say(x.code()); }"#, "T0039"),
+    (r#"struct P<T> { a: T } impl<T> P<T> { fn get(&self) -> T { self.a } } depart { let p = P { a: 1 }; let q: bool = p.get(); }"#, "T0021"),
+    (r#"trait D { fn code(&self) -> u32; } impl D for String { fn code(&self) -> u32 { 1 } } depart {}"#, "T0062"),
+    (r#"struct P<T> { a: T } impl<T> P<T> { fn mk() -> Self { P { a: 1 } } } depart {}"#, "T0021"),
+    (r#"trait D { fn code(&self) -> u32; } enum E { A } impl D for E { fn code(&self) -> u32 { 1 } } impl D for E { fn code(&self) -> u32 { 1 } } depart {}"#, "T0025"),
 ];
 
 #[test]
@@ -210,13 +227,42 @@ fn report<T: Describe>(item: T) -> i64 { say(\"unit {item.code()}\"); item.weigh
     "trait Shape { fn area(&self) -> i64; fn name(&self) -> String; } struct Sq { s: i64 } impl Shape for Sq { fn area(&self) -> i64 { self.s * self.s } fn name(&self) -> String { String.from(\"sq\") } } fn show<T: Shape>(x: T) { say(x.name()); say(x.area()); } depart { show(Sq { s: 3 }); let q = Sq { s: 2 }; say(q.name()); }",
     "trait D { fn code(&self) -> i64; } struct W { n: i64 } impl D for W { fn code(&self) -> i64 { self.n } } fn inner<T: D>(x: T) -> i64 { x.code() + 1 } fn outer<T: D>(x: T) -> i64 { inner(x) * 2 } depart { say(outer(W { n: 5 })); }",
     "trait D { fn code(&self) -> i64; } struct W { n: i64 } impl D for W { fn code(&self) -> i64 { self.n } } impl W { fn double(&self) -> i64 { self.code() * 2 } } depart { let w = W { n: 8 }; say(w.double()); }",
+    r#"trait Score { fn score(&self) -> i64; fn bump(&mut self, n: i64); }
+enum Light { Red, Green, Amber(i64) }
+impl Score for Light {
+    fn score(&self) -> i64 { match self { Light.Red => 1, Light.Green => 2, Light.Amber(n) => n } }
+    fn bump(&mut self, n: i64) { self = Light.Amber(n); }
+}
+impl Light { fn is_red(&self) -> bool { match self { Light.Red => true, _ => false } } fn make(n: i64) -> Light { Light.Amber(n) } }
+fn total<T: Score>(a: T, b: T) -> i64 { a.score() + b.score() }
+depart { let mut l = Light.Green; say(l.score()); l.bump(9); say(l.score()); say(l.is_red()); say(total(Light.Red, Light.make(5))); let r = Light.Red; say(r.is_red()); }"#,
+    r#"trait Twice { fn twice(&self) -> i64; fn inc(&mut self); }
+impl Twice for i64 { fn twice(&self) -> i64 { self * 2 } fn inc(&mut self) { self += 1; } }
+impl Twice for bool { fn twice(&self) -> i64 { if self { 2 } else { 0 } } fn inc(&mut self) { self = true; } }
+fn go<T: Twice>(mut x: T) -> i64 { x.inc(); x.twice() }
+depart { let mut n: i64 = 5; n.inc(); say(n.twice()); say(go(10)); say(go(false)); let b = true; say(b.twice()); }"#,
+    r#"enum Maybe<T> { Nothing, Just(T) }
+trait Has { fn has(&self) -> bool; }
+impl<T> Has for Maybe<T> { fn has(&self) -> bool { match self { Maybe.Nothing => false, Maybe.Just(_) => true } } }
+impl<T> Maybe<T> { fn wrap(x: T) -> Maybe<T> { Maybe.Just(x) } fn none() -> Maybe<T> { Maybe.Nothing } }
+struct Box2<T> { v: T }
+impl<T> Box2<T> { fn get(&self) -> T { self.v } fn set(&mut self, x: T) { self.v = x; } fn make(v: T) -> Self { Box2 { v: v } } }
+fn check<T: Has>(x: T) -> bool { x.has() }
+depart { let m = Maybe.wrap(5); say(m.has()); let n: Maybe<i64> = Maybe.none(); say(check(n)); say(check(m));
+  let mut b = Box2.make(3); say(b.get()); b.set(8); say(b.get()); let c = Box2.make(true); say(c.get()); }"#,
+    r#"trait Name { fn name(&self) -> u8; fn twice(&self) -> u8 { self.name() + self.name() } }
+impl Name for u8 { fn name(&self) -> u8 { self } }
+impl Name for i32 { fn name(&self) -> u8 { 9 } fn twice(&self) -> u8 { 1 } }
+impl Name for char { fn name(&self) -> u8 { 65 } }
+depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.name()); say('x'.name()); let c = 'q'; say(c.twice()); }"#,
+    include_str!("../../../tests/run-pass/traits.train"),
+    include_str!("../../../tests/run-pass/trait_defaults.train"),
 ];
 
 /// Constructs the self-hosted front end rejects with T0099.
 const UNSUPPORTED: &[&str] = &[
-    "trait D { fn code(&self) -> u32; } impl D for u8 { fn code(&self) -> u32 { 1 } } depart { }",
-    "trait D { fn code(&self) -> u32; } enum E { A, B } impl D for E { fn code(&self) -> u32 { 1 } } depart { }",
-    "trait D { fn code(&self) -> u32; } struct P<T> { a: T } impl<T> D for P<T> { fn code(&self) -> u32 { 1 } } depart { }",
+    "struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }",
+    "trait D { fn code(&self) -> u32; } impl D for u8 { unsafe fn code(&self) -> u32 { 1 } } depart { }",
 ];
 
 #[test]

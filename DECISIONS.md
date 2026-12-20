@@ -770,3 +770,24 @@ Private field access through `.` needs types, so it lives in `check.carriage`:
 reports T0033 on reads and `local.field = ..` writes when the field is not
 `pub`. The path drivers continue to the type checker after T0033-only resolver
 errors so every private access is reported, as in trainc.
+
+## D-062: Self-hosted impls on enums, built-in and generic types
+
+*Proposed.* A method is filed under an owner code (`check.owner_of`): the
+type's `ty_code`, with an instance of a generic type mapped to its template, so
+`impl<T> Pair<T>` serves every `Pair<..>`. `Method` records `selfty` (the code
+of `Self`, for a generic impl the instance `Pair<T>` over the impl's own
+parameters) and the impl's `gnames`/`gparams`; `self_ty` is now a type code.
+Like trainc, an impl's generics must be exactly the type's parameters in order
+(else T0013), bounds on struct, enum and impl parameters are T0013, an
+inherent method may not share a variant's name (T0025) and `impl` on a
+non-scalar built-in is T0062. A call substitutes the impl's parameters with the
+receiver's type arguments, or infers them from the arguments and the expected
+type for an associated function. Generic-impl bodies are checked once with
+opaque parameters. In the C emitter `EMeth.key` is the same code; a value finds
+its methods through `owner_key` (struct or enum index, template for instances,
+else the integer kind, which carries the width), `Self` is a shape
+(`cur_selfv`) rather than a struct index, and each instance of a generic impl's
+method (`MInst`) gets its prototype immediately and its body from `run`'s
+top level, because nesting instance bodies overflows the 1 MiB stack of the
+compiled self-hosted compiler.

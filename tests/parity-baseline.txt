@@ -15,6 +15,8 @@ compile-fail/closure_shadow
 compile-fail/closure_value_arity
 compile-fail/foreign_abi
 compile-fail/foreign_unsafe
+compile-fail/generic_method
+compile-fail/generic_type_errors
 compile-fail/immutable
 compile-fail/impl_builtin
 compile-fail/loan_conflict
@@ -78,3 +80,5 @@ run-pass/nested_modules
 run-pass/output_buffer
 run-pass/ownership
 run-pass/shadowing_and_blocks
+run-pass/trait_defaults
+run-pass/traits

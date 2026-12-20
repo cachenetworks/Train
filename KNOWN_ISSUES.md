@@ -31,11 +31,17 @@
   freed handle number is reused; the runtime panics on a double free or a use
   of a freed handle. No C sanitizer has been run over the generated code; the
   `TRAIN_STATS` live-object counts are the leak check.
-- Self-hosted methods cover inherent and trait `impl` blocks on non-generic
-  structs. Impls on enums, built-in types (`impl Trait for u8`) and generic
-  types (`impl<T> Trait for Pair<T>`) are rejected with T0099 (the parity cases
-  `run-pass/traits` and `run-pass/trait_defaults` stay UNSUPPORTED for this
-  reason), as are trait-bound generic methods. In the C backend a method call
+- Self-hosted methods cover inherent and trait `impl` blocks on structs, enums,
+  built-in scalar types (`bool`, `char`, integers) and generic types
+  (`impl<T> Name<T>`, D-062). Methods with their own type parameters, unsafe,
+  async or native methods, and impls on `String`/`Vec` (T0062) or floats stay
+  rejected. An associated function of a generic impl whose type arguments no
+  argument or expected result fixes (`Pair.mk()` with an unused `T`) is T0070
+  in the checker; trainc accepts it. An impl on a generic type is checked once
+  with opaque parameters (not re-checked per instance, so a body error that
+  only appears for one instance is not found by the checker). In the C backend
+  a built-in receiver is dispatched on its integer width, so impls on `u8` and
+  `i64` may share method names. A method call
   on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
   `&self` receivers. `pub` visibility across modules
   and unsafe/native/async/generic methods are rejected with T0099. A
