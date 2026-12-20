@@ -55,6 +55,10 @@ pthreads, `fs_unix.ll` and the `train` tool written in Train:
 - `selfhost_train_tool`: 8 tests pass.
 - Parity scoreboard: 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED of 168.
 
+These are the numbers of 2026-12-20. On 2026-12-21 the parity scoreboard
+through `trainself` is 337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 (PROGRESS.md).
+Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21.
+
 One Unix defect was found and fixed: `loco_run` in `cli.ll` returned the raw
 `system()` wait status (see CHANGELOG). macOS and Linux arm64 were not run.
 

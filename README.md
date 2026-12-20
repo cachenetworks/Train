@@ -1,6 +1,6 @@
 # Train
 
-The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64. The release toolchain still uses Rust.
+The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64, and the [Train-written compiler `trainself`](selfhost/README.md) bootstraps from LLVM IR seeds with clang alone. The release toolchain still uses Rust.
 
 **Write safe code. Stay on track. Never derail.**
 *Serious performance. Ridiculous branding.*

@@ -1,7 +1,7 @@
 # Known Issues and Limitations
 
 - **Tasks, async functions and signals in the self-hosted compiler (D-071)**
-  work through the LLVM backend only (the C emitter rejects them with T0099).
+  are supported by its only backend, LLVM.
   The pthread half of the task runtime (`platform_unix.ll`) has been run on
   Linux x86-64 only (`selfhost_llvm` task groups and `llvm_tasks_stress_runs`,
   2026-12-20); macOS and Linux arm64 have not been run. Workers and signals
@@ -36,11 +36,14 @@
   compiled runtime objects, so it does not exercise the merge;
   `selfhost_trainself`, parity and the train tool tests do. Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
-  ports every construct the C backend supports, adds floats (D-068),
-  fixed-size arrays and `str` (D-069) and tasks (D-071), and rejects the rest
-  with T0099. Checked arithmetic is emitted as a call into `arith.ll`, which
+  compiles floats (D-068), fixed-size arrays and `str` (D-069) and tasks
+  (D-071), and rejects what it cannot represent with T0099. The earlier C
+  backend is retired (D-089). Checked arithmetic is emitted as a call into `arith.ll`, which
   the merged module lets clang inline. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
-  minutes to compile itself); the clang-built compiler takes 3 seconds.
+  minutes to compile itself when measured, D-065); the seeded compiler takes
+  about 6 s on its own source with the runtime inlined (2026-12-21). Windows
+  has not been re-run since the merged link and the other changes of
+  2026-12-20 and 2026-12-21.
 
 - `trainself` finds and checks Railway and the core library like trainc
   (D-076), without trainc's last fallback, the repository copy next to the
@@ -50,10 +53,10 @@
   after parse errors). Diagnostics are rendered like trainc's plain output, on
   standard error (D-084, D-088), code-generation rejections (T0099) included;
   `trainself` has no themed style, colour or JSON output of its own (the
-  `train` tool has all three). The
-  frozen C drivers (`check_paths`, `compile_paths`) still use the embedded
-  `Option`/`Result` of `selfhost/src/prelude.carriage` and the second input
-  line or `TRAIN_RAILWAY` for Railway.
+  `train` tool has all three). The stdin front-end test drivers (`validate`,
+  `check_paths`) still use the embedded `Option`/`Result` of
+  `selfhost/src/prelude.carriage` and, for Railway, the second input line or
+  `TRAIN_RAILWAY`.
 - Railway and the core library are found at compile time by directory. The
   language server only supports `TRAIN_RAILWAY`/`TRAIN_CORE` and the default
   places, not flags. A custom core library can add or change public types in
@@ -69,14 +72,13 @@
   Structs, generics, ownership checking, task support and full trainc
   compatibility remain *Proposed*. Large recursive calls can exhaust native
   stack space. The fixed point assumes the same C runtime and tools.
-- The self-hosted C backend holds every integer in a 64-bit `I` (`u64` as its
-  bit pattern) and has no floating-point types: the checker accepts floats
-  (D-068) and the C emitter rejects them with T0099. Only the LLVM backend
-  compiles them. Checked width arithmetic uses
-  table-driven helpers in `selfhost/runtime/checked.h` rather than compiler
-  intrinsics.
+- The self-hosted backend holds every integer in a 64-bit word (`u64` as its
+  bit pattern); floats are 64-bit patterns in the same words (D-068). Checked
+  width arithmetic is a call per operation into the helpers of
+  `selfhost/rt/arith.ll`, which use LLVM's overflow intrinsics; the merged
+  module lets clang inline them (D-087).
 - Self-hosted generics (no trait bounds) are monomorphized per distinct
-  argument *shape* in the C backend: every integer width is part of the shape, so
+  argument *shape*: every integer width is part of the shape, so
   `Pair<i32, i64>` and `Pair<i64, i64>` are distinct instances. Instance
   generation is capped differently from `trainc`: type instances nest at most
   64 deep and the struct and enum tables hold fewer than 990 entries (both
@@ -91,18 +93,17 @@
   overwrite (D-058). A panic exits without freeing. Reads of an owned value
   that is stored copy it, so a copy costs time proportional to its size. A
   freed handle number is reused; the runtime panics on a double free or a use
-  of a freed handle. No C sanitizer has been run over the generated code; the
+  of a freed handle. No sanitizer has been run over the generated code; the
   `TRAIN_STATS` live-object counts are the leak check.
 - Self-hosted methods cover inherent and trait `impl` blocks on structs, enums,
   built-in scalar types (`bool`, `char`, integers) and generic types
   (`impl<T> Name<T>`, D-062), and methods with their own type parameters,
-  bounds included (D-080; LLVM backend only, the frozen C backend rejects them
-  with T0099). `unsafe`, native and `async` methods are not part of the
+  bounds included (D-080). `unsafe`, native and `async` methods are not part of the
   language: both parsers reject them with T0010. Impls on `String`/`Vec` are
   T0062. Method bodies of generic impls and generic methods are checked once
   with opaque parameters and once per instance. `pub` on methods is enforced
-  across carriages (T0033; the message shows the mangled type name). In the C backend
-  a built-in receiver is dispatched on its integer width, so impls on `u8` and
+  across carriages (T0033; the message shows the mangled type name). A
+  built-in receiver is dispatched on its integer width, so impls on `u8` and
   `i64` may share method names. A method call
   on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
   `&self` receivers. A
@@ -110,15 +111,15 @@
   `self` by value does not check use-after-move (trainc does not either).
 - The active selfhost parser handles traits, impls, closures and explicit
   move and borrow initializers. It does not check ownership or types.
-  String escapes and interpolation are still raw. Identifiers are ASCII.
+  The lexer decodes escapes and the parser handles interpolation. Identifiers are ASCII.
   After a syntax error the parser recovers as trainc's does and drops the
   failed statement or item (D-083).
   Input is a byte stream on stdin. `load.train` loads named files and boarded
   carriages (`railway.*` modules come from the external Railway directory; dependency packages are named with `trainself --package NAME=DIR`, and
   `manifest.freight` is not read; board names are
   read from source text and a comment inside a `board` path is mishandled).
-  The checker and emitter do not yet resolve `module.name` across carriages, so
-  a program with `board` is still rejected by `compile.train`/`validate.train`.
+  The single-module stdin drivers (`main.train`, `validate.train`) do not
+  follow `board`; `check_paths.train` and `trainself` do.
 
   Integer literals are held as `u64` rather than `u128`, so a literal above
   `u64::MAX` is reported at lex time instead of being carried to a later range
@@ -128,26 +129,17 @@
   underflow threshold is classified on its decimal value, which can differ from
   `trainc` by one rounding.
 - Self-hosted native imports: `f32`/`f64` parameters and results are passed
-  as C `float`/`double` by the LLVM backend (D-083; the C emitter rejects them
-  with T0099). `str` results are rejected by both compilers (T0085).
-  `str` arguments work through the LLVM backend (D-069, `run-pass/foreign_text`);
-  the C emitter rejects `str` with T0099. The C backend declares an import with the C library's
-  natural types (`int` for `i32`, `long long` for `i64`, `_Bool` for `bool`),
-  so declaring a libc function with a different signature than its header
-  (for example `abs(x: i64)`) fails at C compile time rather than being
-  accepted.
+  as C `float`/`double` (D-083). `str` results are rejected by both
+  compilers (T0085). `str` arguments work (D-069, `run-pass/foreign_text`).
 - Self-hosted closures match trainc (D-079): `fn` values in collections,
   struct fields and enum payloads, contextual function types, and the
   local-expansion form `let f = |x| ...`. Environment blocks are
   reference-counted and freed. Remaining differences: after a parser-level
   closure error (T0084) trainc's statement recovery can report an extra
   cascaded code in unusual shapes (a closure name used as a `match` arm pattern
-  gives trainc `T0084 T0010`, the self-host `T0084`). The frozen C backend
-  rejects function values in collections, struct fields and enum payloads, and
-  `fn` parameters of generic callees and methods with their own type
-  parameters, with T0099. The self-hosted checker reports T0031 as trainc does (D-083).
+  gives trainc `T0084 T0010`, the self-host `T0084`). The self-hosted checker reports T0031 as trainc does (D-083).
 - Self-hosted ownership checking covers the supported subset only
-  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on the syntax tree, not on TIR (D-071).
+  ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on a control-flow graph shaped like trainc's TIR (D-088).
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
   (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
   and struct or enum `Vec` elements are boxed on the heap (freed with the Vec).
@@ -159,7 +151,7 @@
   the LLVM backend (D-069). Owned values are `I` handles; `let b = a`, by-value arguments,
   fields and element reads copy deeply as in trainc (D-058); a `&self`
   receiver is lent without a copy.
-- Self-hosted scalar limits: a bool local needs an explicit `: bool`
+- Bootstrap subset (`bootstrap/self`) scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.
 - Differential coverage uses fixed programs under tests/bootstrap/self, not
@@ -321,13 +313,14 @@
   E.A(nan)` is true, `0.0 != -0.0` there).
 - Self-hosted multi-carriage limits: `railway.math` (`f64`, D-068), `railway.vec`
   and `railway.text` compile through the LLVM path (`run-pass/railway` matches);
-  the frozen C emitter rejects `railway.math` with T0099. Dependency packages
+  Dependency packages
   are boarded with `trainself --package NAME=DIR` (D-070). Private field
   access is checked on field reads and `local.field = ..` writes only, a local
   variable named like a boarded module hides the module in that carriage, and
   module names that differ only by `.` versus `_` can collide after mangling.
-  Resolver and checker diagnostics name their file in `trainself` (D-076); in
-  the frozen C drivers and `trainlsp` they carry byte spans without a file name.
+  Resolver and checker diagnostics name their file in `trainself` (D-076) and
+  `trainlsp` (D-077 addendum); in the stdin front-end drivers they carry byte
+  spans without a file name.
 - **`trainlint` (linter in Train, D-074)** matches the Rust linter on every
   Train file of the repository, tasks, `track`, signals and interpolations
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
@@ -364,7 +357,7 @@
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`
   `--timeout` kills the program through `CreateProcess` on Windows and
   `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths have been run
-  on Linux x86-64 only (`selfhost_train_tool`, 19 tests, 2026-12-21).
+  on Linux x86-64 only (`selfhost_train_tool`, 2026-12-21).
   The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
   unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
   linker search path (`LIB` on Windows) when clang links.

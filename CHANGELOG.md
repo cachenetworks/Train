@@ -5,6 +5,24 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Removed
+
+- The self-hosted C backend and its seed (D-089). Removed
+  `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`,
+  `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`,
+  `selfhost/runtime/checked.h`, `selfhost/runtime/strvec.h` and
+  `crates/locomotive/tests/selfhost_fixed_point.rs`. The compiler bootstraps
+  from the IR seeds with clang only (`scripts/trainself_bootstrap.py`). Tests
+  that used the C backend as a vehicle now run through the LLVM drivers
+  (`crates/locomotive/tests/support/llvm_backend.rs`); `selfhost_llvm_fixed_point`
+  and `selfhost_trainself` cover the fixed point and the seed rebuild.
+  `selfhost/src/prelude.carriage` and the C input shims `selfhost/runtime/input.c`
+  and `files.c` stay for the stdin front-end test drivers. Older entries below
+  that name the removed files and the C backend are records of what was true
+  when they were written (since retired, D-089).
+
+### Changed
+
 - `trainlsp` publishes resolver and checker diagnostics for the file they
   belong to (sorted as trainc prints them, with `help:` lines), reads the core
   prelude and Railway from disk like `trainself` and publishes the prelude
@@ -60,7 +78,8 @@ minor versions may contain breaking changes.
   `notes`. New test `selfhost_diagnostics.rs` compares full stderr and exit
   status of `trainself --check` with `trainc --check --style professional
   --color never` on every compile-fail case: 156 of 163 byte-identical, 7
-  allow-listed with reasons. Fixed: `registry.carriage` stored an interpolated
+  allow-listed with reasons (superseded: every case is byte-identical and the
+  allow-list is empty, D-088). Fixed: `registry.carriage` stored an interpolated
   string without a `String` type (T0031).
 - `trainfmt` (D-085) formats a project or directories: with no arguments it
   formats the project's `src/` and `tests/` like `train fmt` (same walk,

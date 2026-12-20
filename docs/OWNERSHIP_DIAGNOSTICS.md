@@ -10,9 +10,9 @@ moves do not exist, so there is no "move out of a field" diagnostic. Aliases
 are scoped loans, `let r = &x;` and `let w = &mut x;`.
 
 "Self-host" is `selfhost/src/check.carriage`. Coverage is for the constructs
-the self-host supports (scalars, structs, enums, String, Vec, match, if,
-while, loop, for-range). Rows marked "not applicable" involve constructs the
-self-host rejects as unsupported (methods, closures, tasks, slices).
+the checker's ownership pass covers (scalars, structs, enums, String, Vec, match, if,
+while, loop, for-range); methods, closures, slices and tasks are checked by the
+later additions (D-054, D-059, D-080, D-088) and are listed at the end.
 
 ## T0080 use of possibly moved value
 
@@ -47,16 +47,16 @@ self-host rejects as unsupported (methods, closures, tasks, slices).
 
 | Rule | trainc site | Self-host |
 | --- | --- | --- |
-| `move self` | types `block` | implemented (methods unsupported anyway) |
+| `move self` | types `block` | implemented |
 | Moving or re-borrowing an alias | types `block` | implemented |
 | Alias with `mut` or a type annotation | types `block` | implemented |
 
-## Not applicable to the self-host subset
+## Constructs added after the first inventory
 
 | Code | Rule | Reason |
 | --- | --- | --- |
 | T0088 | closure captures an alias; closure writes a captured variable | implemented (closure checking, D-054) |
-| T0087 | task handle misuse | tasks unsupported |
-| T0030 | write through a `Slice` | slices unsupported |
+| T0087 | task handle misuse | implemented: a port of trainc's TIR validation (D-088) |
+| T0030 | write through a `Slice` | implemented (`compile-fail/slice_write`) |
 
 Known gaps are listed in KNOWN_ISSUES.md.

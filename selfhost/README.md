@@ -14,8 +14,7 @@ reproduces both seeds, and installs `trainself` with `rt/`, `railway/` and `core
 beside it (`--core`/`--railway` override). No Rust and no C compiler is involved. `trainself` is
 `src/trainself.train`: it emits IR and runs clang (`--clang`, `TRAIN_CLANG`,
 the default Windows install, or `clang` on PATH). Tasks, async functions and
-signals (D-071) compile through the LLVM path only; the C seed's emitter rejects
-them with T0099. `--check` only reports
+signals (D-071) are supported. `--check` only reports
 diagnostics; `--package NAME=DIR` makes a dependency package in `DIR/src`
 boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
@@ -30,13 +29,15 @@ FILE...` prints the same warnings as `train lint`, checked by
 that compiler: `build/train/train new demo`, `train depart`, `train test`. It
 reads `manifest.freight`, resolves dependencies, writes `freight.lock` and
 compiles in process; it needs the extra IR files `rt/fs.ll`, `rt/fs_windows.ll`
-(or `fs_unix.ll`), `rt/io.ll` and `rt/cli.ll`. The Rust `train` still has
-`fmt`, `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login` and the
-registry client (`trainfmt` and `trainlint` are separate commands, see
-below, not `train` subcommands).
+(or `fs_unix.ll`), `rt/io.ll` and `rt/cli.ll`. It has every command of the
+Rust `train` tool, including `fmt`, `lint`, `repair`, `repl`, `doc`,
+`speedtest`, `debug`, `login` and the registry client (`trainfmt` and
+`trainlint` are also separate commands, see below).
 
-The stdin drivers remain for tests: build one with `trainc`, linking the
-objects clang makes from `rt/io.ll` and the platform file.
+The stdin front-end drivers (`main`, `validate`, `load`, `check_paths` in
+`src/`) remain for tests: they are built with `trainc` and link the C input
+shims `runtime/input.c` and `runtime/files.c`, so those tests do not need
+clang. The earlier C backend and its drivers are retired (D-089).
 
 
 In a Windows developer command prompt use the following commands.
@@ -66,7 +67,7 @@ selfhost_lsp` compares it with Signal.
 
 `src/compile_llvm.train` reads source on stdin and prints LLVM IR;
 `src/compile_paths_llvm.train` reads an entry path (loading boarded carriages).
-Both use `src/llvm.carriage`, a port of `emit.carriage` (see D-065).
+Both use `src/llvm.carriage`, the only backend (see D-065; the earlier C backend is retired, D-089).
 
 Build either driver with `trainc`, linking the objects clang makes from
 `rt/io.ll` and the platform file, as the `selfhost_llvm` test does. The IR they

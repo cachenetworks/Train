@@ -20,7 +20,7 @@ reflects the code in this repository.
 | v1.0.0 | All Aboard | Stable release | Local archives verified, public upload pending |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |
 | v1.5.0 | Transcontinental | Expanded platform support | — |
-| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64; the active port (`trainself`, [selfhost/](selfhost/README.md)) bootstraps from LLVM IR seeds with clang alone and matches `trainc` on 165 of 168 test cases (2026-12-20); remaining language and tooling parity pending |
+| v2.0.0 | Autonomous Locomotive | Self-hosting compiler | [Native subset fixed point](bootstrap/README.md) verified on Linux x86-64; the active port (`trainself`, [selfhost/](selfhost/README.md)) bootstraps from LLVM IR seeds with clang alone and matches `trainc` on 337 of 337 test cases, with every compile-fail diagnostic byte-identical (2026-12-21, Linux x86-64); the Train-written `train` tool has every command of the Rust tool. **Not released**: macOS, Linux arm64 and a re-run on Windows are pending, executables are not emitted without clang, `String`/`Vec`/`Slice` are still compiler built-ins, and `trainc` is still the reference and stage 0 |
 
 Toward v2.0.0: Railway and the core prelude are now external libraries
 (D-064), and the self-hosted compiler reads them from disk too (D-076).

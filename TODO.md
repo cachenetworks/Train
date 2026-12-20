@@ -146,9 +146,10 @@ Two compilers written in Train exist. The first is the
 that reached a fixed point on Linux x86-64. The second, and the active one
 (D-048), is the port of `trainc` in [selfhost/](selfhost/): it emits LLVM IR over
 a runtime written in Train (`selfhost/rt/`, D-067) and bootstraps from IR
-seeds with clang alone; its older C emitter over `selfhost/runtime/` is
-frozen. It is checked against `trainc` by differential tests in
-`crates/locomotive/tests/`.
+seeds with clang alone; its older C emitter and seed were removed (D-089). It
+is checked against `trainc` by differential tests in
+`crates/locomotive/tests/`. The Rust compiler `trainc` is still the reference
+and stage 0; see the open items below for what v2.0.0 still lacks.
 
 ### Bootstrap subset (reference, complete)
 - [x] Arithmetic subset compiler and bytecode VM with native differential tests
@@ -162,7 +163,7 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] Parser and arena AST: items, types, expressions, `struct`/`enum`, `match`, `for`, traits, impls, closures, foreign functions (`ast.carriage`, `parser.carriage`)
 - [x] Type checker with literal inference: all integer widths, `bool`, `char`, `String`, `Vec`, `Slice`, structs, enums, exhaustive `match`, generics, traits and bounds, closures (`check.carriage`)
 - [x] Ownership and borrow checking for the supported language (T0080–T0082, D-052)
-- [x] C emitter with value-copy semantics and deterministic frees (`emit.carriage`, D-058)
+- [x] C emitter with value-copy semantics and deterministic frees (`emit.carriage`, D-058; since retired, D-089: `llvm.carriage` carries the same semantics)
 - [x] Source from stdin or a named path; module loading with trainc's `board` lookup order (D-053)
 - [x] Multiple carriages, `pub` visibility, private fields, `railway.*` modules (D-055, D-060)
 - [x] Generic functions, structs and enums, monomorphised (D-054)
@@ -174,7 +175,7 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] Parity harness and scoreboard against every `tests/` case (D-051)
 
 ### Self-hosted port: open
-- [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
+- [x] Self-compile fixed point: the compiler compiled itself to identical C twice (`selfhost_fixed_point` test; D-063; that C path and test were retired, D-089; the fixed point now holds for the LLVM IR seeds, below)
 - [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 337 of 337 match, 0 mismatch, 0 unsupported (2026-12-21, Linux x86-64). Open sub-items below are differences the `tests/` cases did not cover.
   - [x] `f32`/`f64`, float literals, float printing and `as` casts to and from floats; `railway.math` compiles (D-068)
   - [x] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`; D-068)
@@ -190,8 +191,8 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] A `spawn` handle used inside a local closure (D-083); async functions as values and async methods are rejected by trainc too, with the same codes
 - [x] Dependency packages in the module loader: `trainself --package NAME=DIR` (D-070)
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
-  - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`, 13 tests)
-  - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`, 19 tests)
+  - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`)
+  - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`)
   - [x] `train debug` (Conductor) ported; `trainself -g` emits LLVM debug metadata: line tables for every module, functions, primitive scalar locals and parameters (D-086; `selfhost_debuginfo`, checked with llvm-dwarfdump and gdb on Linux)
   - [ ] `trainself -g`: per-file compile units, qualified method and generic names, debug information in ordinary debug builds of the Train-written tool
   - [x] The tool draws compiler diagnostics with source snippets, labels and notes; JSON carries `label` and `notes` (D-084)
@@ -217,9 +218,11 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
   - [ ] Run the Unix platform files on macOS and Linux arm64
+  - [ ] Run the Windows path again: Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21 (CodeView debug information, merged-IR link, fs link in `trainself`, Unix and Windows platform shims); earlier Windows results are dated records
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [ ] Emit objects or executables directly, without clang
-  - [ ] Retire the C emitter and its seed (it rejects floats, arrays, `str` and tasks with T0099; the LLVM path is validated on Linux, D-075)
+  - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)
+  - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
 - [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on every Train file of the repository, tasks, `track`, signals and interpolations included (D-074)
@@ -227,7 +230,7 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] `trainfmt` over a project (`src/` and `tests/`) and over directories, sharing the walk with `train fmt` (D-085); `train fmt` has no standard-input mode, so neither has `trainfmt`
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
-  - [ ] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache
+  - [ ] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (the only open item of this group)
 
 ## Architecture: separate compiler, core, Railway and runtime
 
@@ -235,13 +238,13 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] `--no-railway` minimal mode (the core prelude is still loaded)
 - [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
 - [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
-- [x] The self-hosted compiler (`trainself`) reads the core prelude from `core/`, checks `core.toml`/`railway.toml`, finds both libraries like trainc (`--core`, `--railway`, `--no-railway`, `TRAIN_CORE`, `TRAIN_RAILWAY`, beside the executable, `../lib/train/*`) and prints file and line:column on every diagnostic (D-076); the frozen C drivers keep the embedded prelude
+- [x] The self-hosted compiler (`trainself`) reads the core prelude from `core/`, checks `core.toml`/`railway.toml`, finds both libraries like trainc (`--core`, `--railway`, `--no-railway`, `TRAIN_CORE`, `TRAIN_RAILWAY`, beside the executable, `../lib/train/*`) and prints file and line:column on every diagnostic (D-076); the stdin front-end test drivers still use the embedded `selfhost/src/prelude.carriage`
 - [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066), used by the LLVM backend (D-067)
-- [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
-- [ ] A mode that skips the core prelude
-- [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test)
+- [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library (no design exists; needs an owner decision)
+- [ ] A mode that skips the core prelude (no design exists; it changes the language's safety model, so it needs an owner decision)
+- [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test; since retired, D-089, replaced by the IR seeds and `scripts/trainself_bootstrap.py`)
 
 ## Needs the project owner
 
-- [ ] Deploy the registry at trainlang.xyz (the site is outside this repository)
+- [ ] Deploy the registry at trainlang.xyz (the site is outside this repository; PROGRESS.md and docs/FREIGHT.md record it as live, so this needs the owner's confirmation before it is ticked)
 - [ ] *Proposed* Package signing for Depot (design decision pending)
