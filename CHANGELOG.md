@@ -13,6 +13,12 @@ minor versions may contain breaking changes.
   writes and mutating methods) report T0081 only for mutable owners, and a
   mutating method reserves its receiver while its arguments are checked.
   The inventory is in `docs/OWNERSHIP_DIAGNOSTICS.md`.
+- Self-hosted port: named source paths and module loading. `selfhost/src/load.train`
+  and `loader.carriage` load an entry file and its boarded carriages (sibling,
+  entry-directory and nested `a.b` lookup, cycles allowed) and report
+  T0006/T0012/T0025/T0032/T0034/T0036 like `trainc`; the parser now accepts
+  dotted `carriage a.b;` names. Differentially tested on multi-file projects.
+  Cross-carriage checking and codegen remain open.
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 - VS Code grammar: `move`, `extern` and `signal` are highlighted as keywords only

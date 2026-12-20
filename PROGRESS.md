@@ -33,7 +33,10 @@ assignment, `say`/`assert`) performs literal inference and move/borrow checking
 reservation parity; see [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md)), and a scalar C backend (`emit.carriage`) over
 `runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
 differentially tests the checker (diagnostics, exit status) and codegen (program
-output) against `trainc`. Constructs outside the scalar subset are rejected with
+output) against `trainc`. `load.train` additionally loads a named entry
+file and every carriage it boards (`loader.carriage`, read-only `runtime/files.c`
+shim), validated against `trainc` on multi-file projects; the checker and
+emitter still handle one module, so boarding programs are not yet compiled. Constructs outside the scalar subset are rejected with
 T0099. Generics, traits, closures, the full semantic pass over them, and
 self-compilation remain open. See [build instructions](selfhost/README.md).
 

@@ -1,0 +1,30 @@
+board input;
+board token;
+board lexer;
+board ast;
+board parser;
+board loader;
+
+unsafe extern "C" fn loco_input_reject();
+
+// Reads one line from stdin: the path of the entry `.train` file. Loads the
+// file and every carriage it boards, reports resolver diagnostics, and lists
+// the loaded modules. Exits 1 if there are diagnostics.
+depart {
+    let entry = loader.trim(input.read_source());
+    let out = loader.load(entry);
+    let mut i: u64 = 0;
+    while i < out.diags.len() {
+        let d = out.diags[i];
+        say("{d.code} in {loader.text(out.paths.get(d.file))} at {d.start}..{d.end}: {d.msg}");
+        i += 1;
+    }
+    if out.diags.len() > 0 {
+        unsafe("exit after reporting module errors") { loco_input_reject(); };
+    }
+    i = 0;
+    while i < out.names.size() {
+        say("module {loader.text(out.names.get(i))} {loader.text(out.paths.get(i))}");
+        i += 1;
+    }
+}
