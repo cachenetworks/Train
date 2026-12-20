@@ -5,6 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: struct and enum payloads in enums (boxed on the
+  heap), nested `Vec<Vec<T>>` (up to five levels), a `Vec` in a struct field or
+  enum payload with its element type kept, struct- and enum-valued `if`/`match`,
+  nested patterns in `match` arms, assignment through element paths
+  (`v[i].field = x`), functions whose tail expression diverges in every arm,
+  and foreign functions declared in a boarded carriage (their C names are no
+  longer module-qualified). A `&self` receiver is now lent to the callee
+  instead of deep-copied (D-063). New ownership tests
+  `enum_payloads`, `nested_vec`, `aggregate_branches` and `element_paths`.
 - trainc runtime: unshared strings and vectors are now updated in place with
   doubling capacity, so `push`, `pop` and element writes are amortised O(1)
   instead of copying the whole buffer (D-061). Copies still behave as

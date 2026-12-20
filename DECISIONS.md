@@ -791,3 +791,23 @@ else the integer kind, which carries the width), `Self` is a shape
 method (`MInst`) gets its prototype immediately and its body from `run`'s
 top level, because nesting instance bodies overflows the 1 MiB stack of the
 compiled self-hosted compiler.
+
+## D-063: Self-hosted boxed payloads, nested collections and lent `&self`
+
+*Proposed.* In the self-hosted C emitter an enum payload that is a struct or
+an enum is stored as a pointer to a heap box (`box_mem`), so every enum keeps
+a fixed layout of `I` words and recursive types such as an expression tree
+work. Copy, drop and equality helpers dereference the box. A `Vec` element
+code of `1000000 + inner` (`vbase()`) marks a nested `Vec`, and the runtime's
+`vec_copy_elem`/`vec_drop_elem` recurse on it; the checker encodes `Vec` and
+`Slice` in `ty_code` the same way and rejects more than five levels (T0099),
+which keeps `Ty` a plain comparable integer.
+
+A `&self` receiver is passed as a shallow alias: the caller keeps ownership
+and the callee neither copies nor frees it. The borrow checker already
+guarantees the receiver is not written during the call. Before this, each
+`&self` call deep-copied the receiver, which made the compiler quadratic on
+its own source (every lexer `peek` copied the source buffer). By-value
+`self` is copied by the caller and freed by the callee. Alternative
+considered: reference counting every handle; rejected for now because the
+lent receiver removes the dominant cost with no runtime change.

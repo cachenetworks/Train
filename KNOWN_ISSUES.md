@@ -18,8 +18,7 @@
   generation is capped differently from `trainc`: type instances nest at most
   64 deep and the struct and enum tables hold fewer than 990 entries (both
   report T0071), and generic function instances are capped at 1000 as in
-  `trainc`. A generic enum whose payload is a struct or enum checks but is
-  rejected by the C backend with T0099, like non-generic ones. Trait-bounded
+  `trainc`. Trait-bounded
   generic functions (`<T: Trait>`) are supported (D-057); explicit type
   arguments, generic methods and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
@@ -85,14 +84,14 @@
 - Self-hosted `Slice<T>` and `String.slice` copy their bytes or element words
   (a `Slice` is a snapshot, as in trainc), `for x in v` iterates a snapshot,
   and struct or enum `Vec` elements are boxed on the heap (freed with the Vec).
-  Not supported: `Vec<Vec<T>>` and `Vec<Slice<T>>` (rejected `T0099` by the
-  backend), `for` over arrays or strings, a `Vec` held in a struct field
-  or enum payload (it loses its element kind, so only integer elements read
-  back correctly), mutating a struct inside a `Vec` in place, and enums
-  with struct payloads as elements. Owned values are `I` handles; `let b = a`, arguments, fields and
-  element reads copy deeply as in trainc (D-058). The checker rejects pushing
-  to a `Vec` or `String` held in a struct field in place (T0022), and an `if`
-  or `match` cannot yield a struct or enum value (the C emitter rejects it).
+  Nested `Vec<Vec<T>>`, a `Vec` in a struct field or enum payload, struct and
+  enum payloads (boxed on the heap), struct- or enum-valued `if`/`match`,
+  nested patterns in `match` arms and element paths such as
+  `v[i].field = x` are supported (D-063). Collections nest at most five
+  levels deep (T0099 beyond that). Not supported: `for` over arrays or
+  strings. Owned values are `I` handles; `let b = a`, by-value arguments,
+  fields and element reads copy deeply as in trainc (D-058); a `&self`
+  receiver is lent without a copy.
 - Self-hosted scalar limits: a bool local needs an explicit `: bool`
   annotation, and a literal left operand of a binary operator takes i64, so
   `0 - x` with an i32 `x` is rejected with `type mismatch`.

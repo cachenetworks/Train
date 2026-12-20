@@ -226,12 +226,12 @@ fn generics_codegen_matches_trainc() {
             ));
         }
     }
-    // Unsupported by the backend: reported as T0099 without partial C.
+    // A generic enum with a struct payload compiles: the payload is boxed (D-063).
     {
         let source = "enum Opt<T> { Nothing, Just(T) } struct P { x: i64 } depart { let o = Opt.Just(P { x: 1 }); }";
-        let (status, error) = run(&tools.compile, source.as_bytes());
-        if status != Some(1) || !error.contains("T0099") || error.contains("#include") {
-            failures.push(format!("{source}\n    expected T0099, got {status:?}: {error}"));
+        let (status, code) = run(&tools.compile, source.as_bytes());
+        if status != Some(0) || !code.contains("#include") {
+            failures.push(format!("{source}\n    expected C, got {status:?}: {code}"));
         }
     }
     let _ = std::fs::remove_dir_all(&tools.dir);

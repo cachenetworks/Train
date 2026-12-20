@@ -679,8 +679,9 @@ fn parse_piped_source() {
         assert!(error.contains("T0099") && !error.contains("#include"), "{source}: {error}");
     }
     let (status, error) = run(b"struct S { a: i64 } enum E { P(S) } depart { let e = E.P(S { a: 1 }); }");
-    assert_eq!(status, Some(1));
-    assert!(error.contains("T0099") && !error.contains("#include"));
+    // Struct payloads are boxed and supported (D-063).
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
