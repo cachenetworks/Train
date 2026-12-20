@@ -1,0 +1,160 @@
+// Collections have value semantics even though unshared buffers are
+// updated in place. Every copy below must keep its own contents.
+
+struct Bag {
+    items: Vec<i64>,
+    names: Vec<String>,
+}
+
+impl Bag {
+    fn add(&mut self, x: i64) {
+        self.items.push(x);
+    }
+
+    fn name(&mut self, i: i64) {
+        // The String is allocated in this frame and stored into a buffer
+        // that belongs to the caller.
+        self.names.push("name {i}");
+    }
+
+    fn total(&self) -> i64 {
+        let mut s: i64 = 0;
+        for x in self.items {
+            s += x;
+        }
+        return s;
+    }
+}
+
+struct Group {
+    bags: Vec<Bag>,
+}
+
+impl Group {
+    fn fill(&mut self, at: u64, n: i64) {
+        let mut i: i64 = 0;
+        while i < n {
+            self.bags[at].add(i);
+            self.bags[at].name(i);
+            i += 1;
+        }
+    }
+}
+
+fn grown(v: Vec<i64>) -> Vec<i64> {
+    let mut w = v;
+    w.push(100);
+    return w;
+}
+
+fn build(n: i64) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut i: i64 = 0;
+    while i < n {
+        out.push("s{i}");
+        i += 1;
+    }
+    return out;
+}
+
+fn new_bag() -> Bag {
+    return Bag { items: Vec.new(), names: Vec.new() };
+}
+
+depart {
+    // A copy is unaffected by pushes to the original, and the reverse.
+    let mut a: Vec<i64> = Vec.from([1, 2]);
+    let b = a;
+    a.push(3);
+    let mut c = a;
+    c.push(4);
+    say(b.len());
+    say(a.len());
+    say(c.len());
+
+    // Element writes and pops on one copy only.
+    let mut d = a;
+    d[0] = 50;
+    say(a[0]);
+    say(d.pop());
+    say(a.len());
+
+    // Nested vectors: a snapshot of the outer vector keeps its inner ones.
+    let mut outer = Vec.from([Vec.from([1]), Vec.from([2])]);
+    let snap = outer;
+    outer[0].push(9);
+    say(outer[0].len());
+    say(snap[0].len());
+
+    // A by-value argument is a copy.
+    let g = grown(a);
+    say(g.len());
+    say(a.len());
+
+    // Struct copies keep their own buffers.
+    let mut bag = new_bag();
+    bag.add(1);
+    let kept = bag;
+    bag.add(2);
+    say(bag.total());
+    say(kept.total());
+
+    // A `&mut self` call on a vector element while a snapshot exists.
+    let mut bags = Vec.from([new_bag(), new_bag()]);
+    bags[0].add(7);
+    let before = bags;
+    bags[0].add(8);
+    say(bags[0].total());
+    say(before[0].total());
+
+    // Strings made in callee frames, stored into caller-owned buffers.
+    let mut group = Group { bags: bags };
+    group.fill(1, 300);
+    let mut j: u64 = 0;
+    let mut chars: u64 = 0;
+    while j < group.bags[1].names.len() {
+        chars += group.bags[1].names[j].len();
+        j += 1;
+    }
+    say(chars);
+    say(group.bags[1].names[299]);
+    say(group.bags[1].total());
+    say(before[1].names.len());
+
+    // Strings: appending a string to itself and to a copy.
+    let mut s = String.from("ab");
+    let t = s;
+    s.push_str(t);
+    s.push('!');
+    say(s);
+    say(t);
+
+    // A closure captures a snapshot.
+    let mut v: Vec<i64> = Vec.from([1, 2, 3]);
+    let count = || v.len();
+    v.push(4);
+    say(count());
+    say(v.len());
+
+    // Strings returned from a callee survive and can be extended.
+    let mut built = build(1000);
+    built[999].push_str("x");
+    say(built[999]);
+    say(built[0]);
+
+    // Many pushes stay linear.
+    let mut big: Vec<i64> = Vec.new();
+    let mut k: i64 = 0;
+    while k < 200000 {
+        big.push(k);
+        k += 1;
+    }
+    let mut sum: i64 = 0;
+    k = 0;
+    while k < 200000 {
+        big[k] = big[k] * 2;
+        sum += big[k];
+        k += 1;
+    }
+    say(sum);
+}

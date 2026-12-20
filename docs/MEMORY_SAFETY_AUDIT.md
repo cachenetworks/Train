@@ -13,12 +13,18 @@ Independent review and formal verification remain outstanding.
 | Authority | Bare blocks and unguarded unsafe calls are rejected. Safety reasons authorize calls locally. Transfers remain checked inside the boundary. | `unsafe_call`, `unsafe_reason`, `unsafe_move`, existing bare-block tests |
 | Heap lifetime | Process-lifetime buffers accumulated even after a return. Each heap-using function now records its allocation boundary. A backward fixed point computes live locals at scope cleanup and jumps. Projected writes preserve the whole base. Results and mutable receiver values are roots on return. | `ownership`, `lifetimes`, TIR back-edge test |
 | Nested buffers | A shallow free would lose string and vector payloads. An iterative worklist follows exact addresses in the current allocation list. It never dereferences an arbitrary candidate. Strings have no child cells. Vector cells use eight bytes and narrow writes into new buffers initialize the padding. | `runtime_ownership.c`, `collections`, `lifetimes` |
+| In-place updates | Updating a buffer that another value still names would break value semantics. Every copy of a pointer-holding value (`let`, struct and enum construction, arrays, by-value arguments, closure captures, pushed elements, cloned and sliced buffers) marks the named buffers shared through an address index, which never dereferences a candidate. Push, pop and element writes update a buffer in place only when it is unshared; otherwise they work on a clone, and the clone's inner buffers become shared. A `&mut self` receiver is not marked, because it is written back; its path is made unique before the call. | `runtime_ownership.c`, `value_semantics`, `collections` |
 | Bounds and arithmetic | The allocator checks count times width plus header. Append checks addition. Index and slice operations check lengths before computing a pointer. Empty pop and invalid UTF-8 boundaries panic. | `vector_index`, `vector_pop`, `string_boundary` |
 
-Caller buffers cannot contain a newly allocated callee pointer because
-writes copy the affected buffer chain. This allows the callee to stop
-its traversal at the frame boundary. Escape through raw pointers, foreign
-calls, or shared mutable globals would invalidate this assumption.
+Frames are numbered by depth, and each buffer record carries the depth of
+the frame that frees it. A buffer never holds a pointer to a buffer of a
+newer frame: when a pointer is stored into a buffer in place (a push or an
+element write), the runtime moves every newer buffer it reaches into that
+buffer's frame. This lets a frame's sweep stop at the frame boundary. On
+return the survivors pass to the caller's frame. Sweeps are paced by bytes
+allocated, and a skipped sweep only delays a free. Escape through raw
+pointers, foreign calls, or shared mutable globals would invalidate these
+assumptions.
 
 ## Reproduction and results
 
