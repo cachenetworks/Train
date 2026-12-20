@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
+  with `trainc` and the runtime shims instead of `train run` (which could not
+  link the stdin shim, so every case looked like an empty diagnostic list),
+  and compiles emitted C with the host toolchain (MSVC on Windows) against
+  `selfhost/runtime`. First real result: 47 of 134 cases match.
 - Self-hosted native imports and `unsafe`: `unsafe extern "C" fn` declarations
   validated with train-types' rule (T0085, conflicting signatures for one
   symbol also T0085), `unsafe fn`, and `unsafe("reason")` blocks, outside of
