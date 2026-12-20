@@ -539,3 +539,14 @@ ignored run fails if any listed case regresses or any MISMATCH appears, and
 checks the baseline names real cases, so it stays fast. The self-host drivers
 are `selfhost/src/validate.train` and `compile.train` (stdin source), run via
 `train run`; where they do not exist the case is UNSUPPORTED.
+
+## D-052: Self-hosted ownership checking mirrors trainc's CFG analysis with state merging
+The self-hosted checker is a single AST walk, while `trainc` runs a move
+analysis over the TIR control-flow graph. To match it, `match` arms start from
+the pre-arm state and fall-through states are unioned exactly; loop bodies are
+checked twice with `continue` states feeding the back edge and `break` states
+forming the loop exit; a diverging body contributes no flow. Mutating built-in
+methods reserve their receiver while arguments are evaluated, as
+`reserve_receiver` does. Writes to an immutable owner report T0022 only. Rules
+for constructs the subset rejects (closures, tasks, slices) are listed as not
+applicable in `docs/OWNERSHIP_DIAGNOSTICS.md`.
