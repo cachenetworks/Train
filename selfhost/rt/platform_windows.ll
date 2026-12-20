@@ -65,3 +65,21 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 1
 }
+
+; "%.*g" of the double with bits `bits` and precision `prec`, into `buf` (at
+; most `cap` bytes, NUL-terminated); returns the length. UCRT's snprintf.
+declare i32 @__stdio_common_vsprintf(i64, ptr, i64, ptr, ptr, ptr)
+
+@tr_fmt_g_text = private unnamed_addr constant [5 x i8] c"%.*g\00"
+
+define i64 @tr_fmt_g(i64 %buf, i64 %cap, i64 %prec, i64 %bits) {
+  %args = alloca [2 x i64], align 8
+  %a1 = getelementptr [2 x i64], ptr %args, i64 0, i64 1
+  store i64 %prec, ptr %args, align 8
+  store i64 %bits, ptr %a1, align 8
+  %b = inttoptr i64 %buf to ptr
+  ; Option 2 is standard snprintf behaviour (_CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR).
+  %n = call i32 @__stdio_common_vsprintf(i64 2, ptr %b, i64 %cap, ptr @tr_fmt_g_text, ptr null, ptr %args)
+  %r = sext i32 %n to i64
+  ret i64 %r
+}

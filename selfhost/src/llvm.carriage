@@ -11,7 +11,7 @@ board token;
 // A value's `kind` selects how `say` prints it (0 `i64`, 1 `bool`, 2 `char`,
 // 3 `String`, 4 `Vec`, and 100 plus the checker's type code for every other
 // integer width: 104 `i8`, 105 `i16`, 106 `i32`, 108 `u8`, 109 `u16`, 110 `u32`,
-// 111 `u64`). Every integer is carried in a 64-bit `I`; `u64` as its bit pattern. `sidx` names its struct and `eidx` its enum
+// 111 `u64`, 112 `f32`, 113 `f64`). Every integer is carried in a 64-bit `I`; `u64` as its bit pattern. `sidx` names its struct and `eidx` its enum
 // (`none_id()` when it is neither); at most one is set. `ecode` is the display
 // kind of a `Vec`'s element (`none_id()` for a non-`Vec`). The C type is `I`,
 // `StN` or `EnN` accordingly (a `String` and a `Vec` are both `I` handles).
@@ -171,7 +171,7 @@ struct Emitter {
 fn kind_of_code(c: u32) -> u32 {
     if c == 7 { return 0; }
     if c >= 1 && c <= 3 { return c; }
-    if c >= 4 && c <= 11 { return 100 + c; }
+    if c >= 4 && c <= 13 { return 100 + c; }
     ast.none_id()
 }
 
@@ -205,6 +205,34 @@ fn boxed(kind: i64, ecode: u32) -> bool { kind == 0 && ecode != ast.none_id() &&
 fn vbase() -> u32 { 1000000 }
 fn same_shape(a: Value, b: Value) -> bool { a.kind == b.kind && a.sidx == b.sidx && a.eidx == b.eidx && a.ecode == b.ecode }
 fn shape(v: Value) -> Value { Value { code: String.new(), kind: v.kind, sidx: v.sidx, eidx: v.eidx, ecode: v.ecode } }
+fn is_float_kind(kind: i64) -> bool { kind == 112 || kind == 113 }
+fn float_ty(kind: i64) -> String { if kind == 112 { String.from("float") } else { String.from("double") } }
+
+// The LLVM spelling of a float literal: a decimal with a point and a lower-case
+// `e`, which LLVM rounds to the nearest `double`. A literal LLVM would call an
+// underflow rounds to zero, as it does in trainc.
+fn float_ir(text: String) -> String {
+    let d = token.dec_of(text);
+    if d.digits.len() == 0 { return String.from("0.0"); }
+    if token.dec_cmp(d, token.dec_f64_underflow()) <= 0 { return String.from("0.0"); }
+    let mut out = String.new();
+    let mut dot = false;
+    let mut i: u64 = 0;
+    let n = text.len();
+    while i < n {
+        let c = text.slice(i, i + 1);
+        if c == String.from(".") { dot = true; out.push_str(c); }
+        else if c == String.from("e") || c == String.from("E") {
+            if !dot { out.push_str(String.from(".0")); dot = true; }
+            out.push_str(String.from("e"));
+        }
+        else { out.push_str(c); }
+        i += 1;
+    }
+    if !dot { out.push_str(String.from(".0")); }
+    out
+}
+
 fn no_hint() -> Value { Value { code: String.new(), kind: 0 - 1, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
 
 impl Emitter {
@@ -742,6 +770,8 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_wless(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wless_eq(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wconvert(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_wneg(i64, i64)"));
+        self.line(String.from("declare i64 @rt_ftoi(i64, i64, i64)"));
         if self.lib { return; }
         self.line(String.from("declare i64 @rt_display(i64, i64)"));
         self.line(String.from("declare i64 @rt_demand(i64, ptr)"));
@@ -1262,6 +1292,8 @@ impl Emitter {
         if ty.name == String.from("u16") { out.kind = 109; return out; }
         if ty.name == String.from("u32") { out.kind = 110; return out; }
         if ty.name == String.from("u64") { out.kind = 111; return out; }
+        if ty.name == String.from("f32") { out.kind = 112; return out; }
+        if ty.name == String.from("f64") { out.kind = 113; return out; }
         if ty.name == String.from("fn") {
             out.kind = 5;
             out.ecode = self.fn_desc(id);
@@ -1613,11 +1645,103 @@ impl Emitter {
         self.temp(raw, k)
     }
 
+    // A float is carried as its bit pattern in the `i64` word (an `f32` in the
+    // low 32 bits): `fl_to` reads the word as a `float`/`double`, `fl_from`
+    // turns a result back into a word (D-068).
+    fn fl_to(&mut self, x: String, single: bool) -> String {
+        self.serial += 1;
+        let f: String = "%r{self.serial}";
+        if single {
+            self.line("  {f}t = trunc i64 {x} to i32");
+            self.line("  {f} = bitcast i32 {f}t to float");
+        } else {
+            self.line("  {f} = bitcast i64 {x} to double");
+        }
+        f
+    }
+
+    fn fl_from(&mut self, f: String, single: bool) -> String {
+        self.serial += 1;
+        let w: String = "%r{self.serial}";
+        if single {
+            self.line("  {w}b = bitcast float {f} to i32");
+            self.line("  {w} = zext i32 {w}b to i64");
+        } else {
+            self.line("  {w} = bitcast double {f} to i64");
+        }
+        w
+    }
+
+    // `+ - * /` and the comparisons on two floats: IEEE operations that never
+    // panic. Comparisons are ordered (false with a NaN) except `!=`.
+    fn float_op(&mut self, op: ast.BinOp, a: String, b: String, kind: i64) -> Value {
+        let single = kind == 112;
+        let ty = float_ty(kind);
+        let x = self.fl_to(a, single);
+        let y = self.fl_to(b, single);
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        let sym = ast.binop_sym(op);
+        if ast.is_comparison(op) {
+            let mut pred = String.from("oeq");
+            if sym == String.from("<") { pred = String.from("olt"); }
+            if sym == String.from("<=") { pred = String.from("ole"); }
+            if sym == String.from(">") { pred = String.from("ogt"); }
+            if sym == String.from(">=") { pred = String.from("oge"); }
+            if sym == String.from("!=") { pred = String.from("une"); }
+            self.line("  {r} = fcmp {pred} {ty} {x}, {y}");
+            self.serial += 1;
+            let z: String = "%r{self.serial}";
+            self.line("  {z} = zext i1 {r} to i64");
+            return self.temp(z, 1);
+        }
+        let mut inst = String.from("fdiv");
+        if sym == String.from("+") { inst = String.from("fadd"); }
+        if sym == String.from("-") { inst = String.from("fsub"); }
+        if sym == String.from("*") { inst = String.from("fmul"); }
+        self.line("  {r} = {inst} {ty} {x}, {y}");
+        let w = self.fl_from(r, single);
+        self.temp(w, kind)
+    }
+
+    // `x as T` where a float is involved. Float to float rounds; an integer
+    // converts to the nearest float; a float to an integer is range-checked
+    // by the runtime (NaN and out-of-range values panic) and truncates.
+    fn float_cast(&mut self, v: Value, to: i64) -> Value {
+        let vx = self.ld(v);
+        let from = v.kind;
+        if is_float_kind(to) {
+            if is_float_kind(from) {
+                if from == to { return self.temp(vx, to); }
+                let fx = self.fl_to(vx, from == 112);
+                self.serial += 1;
+                let r: String = "%r{self.serial}";
+                if to == 113 { self.line("  {r} = fpext float {fx} to double"); }
+                else { self.line("  {r} = fptrunc double {fx} to float"); }
+                let w = self.fl_from(r, to == 112);
+                return self.temp(w, to);
+            }
+            self.serial += 1;
+            let r: String = "%r{self.serial}";
+            let ty = float_ty(to);
+            let mut conv = String.from("sitofp");
+            if from >= 108 && from <= 111 { conv = String.from("uitofp"); }
+            self.line("  {r} = {conv} i64 {vx} to {ty}");
+            let w = self.fl_from(r, to == 112);
+            return self.temp(w, to);
+        }
+        let fc = code_of_kind(from);
+        let tc = code_of_kind(to);
+        let c = self.rt(String.from("ftoi"), "i64 {vx}, i64 {fc}, i64 {tc}");
+        self.temp(c, to)
+    }
+
     fn operation(&mut self, op: ast.BinOp, l: Value, r: Value) -> Value {
         let w = code_of_kind(l.kind);
         let k = l.kind;
         let a = self.ld(l);
         let b = self.ld(r);
+        if is_float_kind(k) { return self.float_op(op, a, b, k); }
         if op == ast.BinOp.Add { let x = self.rt(String.from("wadd"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
         if op == ast.BinOp.Sub { let x = self.rt(String.from("wsub"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
         if op == ast.BinOp.Mul { let x = self.rt(String.from("wmul"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
@@ -2727,6 +2851,23 @@ impl Emitter {
         match e.kind {
             ast.EKind.Int(n) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => { let cs: String = "{n}"; self.temp(cs, 2) },
+            ast.EKind.Float(text) => {
+                // An `f32` literal rounds the `double` it spells, as trainc does.
+                let lit = float_ir(text);
+                let single = self.types[id as u64] == 12;
+                self.serial += 1;
+                let r: String = "%r{self.serial}";
+                let mut kind: i64 = 113;
+                if single {
+                    kind = 112;
+                    self.line("  {r}f = fptrunc double {lit} to float");
+                    self.line("  {r}b = bitcast float {r}f to i32");
+                    self.line("  {r} = zext i32 {r}b to i64");
+                } else {
+                    self.line("  {r} = bitcast double {lit} to i64");
+                }
+                self.temp(r, kind)
+            },
             ast.EKind.Bool(b) => {
                 if b { self.temp(String.from("1"), 1) }
                 else { self.temp(String.from("0"), 1) }
@@ -2751,9 +2892,18 @@ impl Emitter {
                 if op == ast.UnOp.Not {
                     self.line("  {r} = xor i64 {vx}, 1");
                     self.temp(r, 1)
+                } else if is_float_kind(v.kind) {
+                    let single = v.kind == 112;
+                    let fx = self.fl_to(vx, single);
+                    self.serial += 1;
+                    let n: String = "%r{self.serial}";
+                    let fty = float_ty(v.kind);
+                    self.line("  {n} = fneg {fty} {fx}");
+                    let w = self.fl_from(n, single);
+                    self.temp(w, v.kind)
                 } else {
                     let wk = code_of_kind(v.kind);
-                    let z = self.rt(String.from("wsub"), "i64 0, i64 {vx}, i64 {wk}");
+                    let z = self.rt(String.from("wneg"), "i64 {vx}, i64 {wk}");
                     self.temp(z, v.kind)
                 }
             }
@@ -2775,6 +2925,7 @@ impl Emitter {
             ast.EKind.Cast(x, ty) => {
                 let v = self.expr(x);
                 let to = self.kind_of(ty);
+                if is_float_kind(to) || is_float_kind(v.kind) { return self.float_cast(v, to); }
                 let vx = self.ld(v);
                 let from = code_of_kind(v.kind);
                 let tk = code_of_kind(to);
@@ -3164,6 +3315,16 @@ impl Emitter {
     // One `eq_` helper per struct and enum. Unused payload slots of an enum
     // literal are zero-filled, so comparing every slot after the tag is exact.
     // Helpers for types the checker forbids from `==` are never called.
+    // `%cd<z>`: the floats `%xa<z>` and `%xb<z>` are equal (never for a NaN,
+    // and `0.0 == -0.0`), as trainc's aggregate equality compares leaves.
+    fn float_eq_line(&mut self, z: u64, kind: i64) {
+        let single = kind == 112;
+        let fa = self.fl_to("%xa{z}", single);
+        let fb = self.fl_to("%xb{z}", single);
+        let fty = float_ty(kind);
+        self.line("  %cd{z} = fcmp oeq {fty} {fa}, {fb}");
+    }
+
     fn emit_equality(&mut self) {
         let mut i: u64 = 0;
         while i < self.eenums.len() {
@@ -3210,6 +3371,8 @@ impl Emitter {
                         self.line("  %lb{z} = load {ty}, ptr %pb{z}");
                         self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+                    } else if is_float_kind(info.vpkinds[v][k]) {
+                        self.float_eq_line(z, info.vpkinds[v][k]);
                     } else {
                         self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
                     }
@@ -3249,6 +3412,8 @@ impl Emitter {
                 } else if fe != ast.none_id() {
                     self.line("  %cc{z} = call i64 @eq_En{fe}({ty} %xa{z}, {ty} %xb{z})");
                     self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+                } else if is_float_kind(info.fkinds[k]) {
+                    self.float_eq_line(z, info.fkinds[k]);
                 } else {
                     self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
                 }

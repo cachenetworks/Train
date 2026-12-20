@@ -23,8 +23,15 @@ declare {i64, i1} @llvm.umul.with.overflow.i64(i64, i64)
 @m.rem0 = private unnamed_addr constant [58 x i8] c"attempt to calculate the remainder with a divisor of zero\00"
 @m.remo = private unnamed_addr constant [49 x i8] c"attempt to calculate the remainder with overflow\00"
 @m.uni = private unnamed_addr constant [42 x i8] c"invalid Unicode scalar in `as` conversion\00"
-@m.range = private unnamed_addr constant [38 x i8] c"value out of range in `as` conversion\00"
-@m.u64 = private unnamed_addr constant [48 x i8] c"value out of range for `u64` in `as` conversion\00"
+@m.r4 = private unnamed_addr constant [47 x i8] c"value out of range for `i8` in `as` conversion\00"
+@m.r5 = private unnamed_addr constant [48 x i8] c"value out of range for `i16` in `as` conversion\00"
+@m.r6 = private unnamed_addr constant [48 x i8] c"value out of range for `i32` in `as` conversion\00"
+@m.r7 = private unnamed_addr constant [48 x i8] c"value out of range for `i64` in `as` conversion\00"
+@m.r8 = private unnamed_addr constant [47 x i8] c"value out of range for `u8` in `as` conversion\00"
+@m.r9 = private unnamed_addr constant [48 x i8] c"value out of range for `u16` in `as` conversion\00"
+@m.r10 = private unnamed_addr constant [48 x i8] c"value out of range for `u32` in `as` conversion\00"
+@m.r11 = private unnamed_addr constant [48 x i8] c"value out of range for `u64` in `as` conversion\00"
+@m.neg = private unnamed_addr constant [32 x i8] c"attempt to negate with overflow\00"
 
 define internal i64 @fail.add() noinline {
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.add to i64))
@@ -66,13 +73,33 @@ define internal i64 @fail.uni() noinline {
   ret i64 %r
 }
 
-define internal i64 @fail.range() noinline {
-  %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.range to i64))
+; The conversion's target width code names its message, as in trainc.
+define internal i64 @fail.range(i64 %to) noinline {
+  switch i64 %to, label %t7 [ i64 4, label %t4  i64 5, label %t5  i64 6, label %t6  i64 7, label %t7  i64 8, label %t8  i64 9, label %t9  i64 10, label %t10  i64 11, label %t11  ]
+t4:
+  br label %done
+t5:
+  br label %done
+t6:
+  br label %done
+t7:
+  br label %done
+t8:
+  br label %done
+t9:
+  br label %done
+t10:
+  br label %done
+t11:
+  br label %done
+done:
+  %p = phi i64 [ ptrtoint (ptr @m.r4 to i64), %t4 ], [ ptrtoint (ptr @m.r5 to i64), %t5 ], [ ptrtoint (ptr @m.r6 to i64), %t6 ], [ ptrtoint (ptr @m.r7 to i64), %t7 ], [ ptrtoint (ptr @m.r8 to i64), %t8 ], [ ptrtoint (ptr @m.r9 to i64), %t9 ], [ ptrtoint (ptr @m.r10 to i64), %t10 ], [ ptrtoint (ptr @m.r11 to i64), %t11 ]
+  %r = call i64 @rt_panic_train(i64 %p)
   ret i64 %r
 }
 
-define internal i64 @fail.u64() noinline {
-  %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.u64 to i64))
+define internal i64 @fail.neg() noinline {
+  %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.neg to i64))
   ret i64 %r
 }
 
@@ -408,7 +435,7 @@ towide:
   %neg = icmp slt i64 %v, 0
   br i1 %neg, label %failu64, label %ok
 failu64:
-  %f1 = call i64 @fail.u64()
+  %f1 = call i64 @fail.range(i64 %to)
   ret i64 %f1
 general:
   %lo = call i64 @rt_w_min(i64 %to)
@@ -418,8 +445,154 @@ general:
   %out = or i1 %below, %above
   br i1 %out, label %failrange, label %ok
 failrange:
-  %f2 = call i64 @fail.range()
+  %f2 = call i64 @fail.range(i64 %to)
   ret i64 %f2
 ok:
   ret i64 %v
+}
+
+; Checked negation: only the narrowest value of a signed width has no negative.
+define i64 @rt_wneg(i64 %a, i64 %w) {
+  %lo = call i64 @rt_w_min(i64 %w)
+  %bad = icmp eq i64 %a, %lo
+  br i1 %bad, label %fail, label %ok
+fail:
+  %f = call i64 @fail.neg()
+  ret i64 %f
+ok:
+  %r = sub i64 0, %a
+  ret i64 %r
+}
+
+; Checked `as` from a float to an integer. `bits` is the float's bit pattern
+; (an f32 in the low 32 bits), `from` is 12 for f32 or 13 for f64 and `to` is
+; the integer width code. As in trainc the value must lie in the target's
+; range once truncated toward zero (a signed target needs lo <= x < hi, an
+; unsigned one -1 < x < hi); NaN fails and panics with the target's message.
+define i64 @rt_ftoi(i64 %bits, i64 %from, i64 %to) {
+  %single = icmp eq i64 %from, 12
+  br i1 %single, label %f32, label %f64
+f32:
+  %lo32 = trunc i64 %bits to i32
+  %f = bitcast i32 %lo32 to float
+  %wide = fpext float %f to double
+  br label %go
+f64:
+  %d = bitcast i64 %bits to double
+  br label %go
+go:
+  %x = phi double [ %wide, %f32 ], [ %d, %f64 ]
+  %hi = call double @ftoi.hi(i64 %to)
+  %signed = icmp ule i64 %to, 7
+  %lo = select i1 %signed, double 0.0, double -1.0
+  %lo2 = call double @ftoi.lo(i64 %to)
+  %lob = select i1 %signed, double %lo2, double %lo
+  %ge = fcmp oge double %x, %lob
+  %gt = fcmp ogt double %x, %lob
+  %above = select i1 %signed, i1 %ge, i1 %gt
+  %below = fcmp olt double %x, %hi
+  %ok = and i1 %above, %below
+  br i1 %ok, label %conv, label %fail
+fail:
+  %f0 = call i64 @fail.range(i64 %to)
+  ret i64 %f0
+conv:
+  br i1 %signed, label %sconv, label %uconv
+sconv:
+  %si = fptosi double %x to i64
+  ret i64 %si
+uconv:
+  %ui = fptoui double %x to i64
+  ret i64 %ui
+}
+
+; 2^(bits-1) for a signed width, 2^bits for an unsigned one.
+define internal double @ftoi.hi(i64 %to) {
+  switch i64 %to, label %d [ i64 4, label %a  i64 5, label %b  i64 6, label %c  i64 8, label %e
+                             i64 9, label %f  i64 10, label %g  i64 11, label %h ]
+a:
+  ret double 128.0
+b:
+  ret double 32768.0
+c:
+  ret double 2147483648.0
+e:
+  ret double 256.0
+f:
+  ret double 65536.0
+g:
+  ret double 4294967296.0
+h:
+  ret double 18446744073709551616.0
+d:
+  ret double 9223372036854775808.0
+}
+
+; -2^(bits-1) for a signed width.
+define internal double @ftoi.lo(i64 %to) {
+  switch i64 %to, label %d [ i64 4, label %a  i64 5, label %b  i64 6, label %c ]
+a:
+  ret double -128.0
+b:
+  ret double -32768.0
+c:
+  ret double -2147483648.0
+d:
+  ret double -9223372036854775808.0
+}
+
+; ---- float formatting support ---------------------------------------------
+; Floats are bit patterns in an i64. Printing (rt.carriage, push_float) finds
+; the shortest "%.Ng" that reads back as the same value, as trainc does; these
+; are the pieces Train cannot express.
+
+declare double @strtod(ptr, ptr)
+
+; 0 for an ordinary number, 1 for NaN, 2 for +inf, 3 for -inf.
+define i64 @tr_fclass(i64 %bits) {
+  %x = bitcast i64 %bits to double
+  %nan = fcmp uno double %x, %x
+  br i1 %nan, label %isnan, label %notnan
+isnan:
+  ret i64 1
+notnan:
+  %pinf = fcmp oeq double %x, 0x7FF0000000000000
+  br i1 %pinf, label %ispinf, label %notpinf
+ispinf:
+  ret i64 2
+notpinf:
+  %ninf = fcmp oeq double %x, 0xFFF0000000000000
+  %r = select i1 %ninf, i64 3, i64 0
+  ret i64 %r
+}
+
+; The bits of the double equal to the f32 whose bits are the low 32 of `bits`.
+define i64 @tr_fwiden(i64 %bits) {
+  %lo = trunc i64 %bits to i32
+  %f = bitcast i32 %lo to float
+  %d = fpext float %f to double
+  %r = bitcast double %d to i64
+  ret i64 %r
+}
+
+; The double `strtod` reads from the NUL-terminated text at `addr`.
+define i64 @tr_strtod(i64 %addr) {
+  %p = inttoptr i64 %addr to ptr
+  %d = call double @strtod(ptr %p, ptr null)
+  %r = bitcast double %d to i64
+  ret i64 %r
+}
+
+; Do two doubles read back the same, as f32s when `single` is nonzero?
+define i64 @tr_fsame(i64 %a, i64 %b, i64 %single) {
+  %x = bitcast i64 %a to double
+  %y = bitcast i64 %b to double
+  %x32 = fptrunc double %x to float
+  %y32 = fptrunc double %y to float
+  %s64 = fcmp oeq double %x, %y
+  %s32 = fcmp oeq float %x32, %y32
+  %one = icmp ne i64 %single, 0
+  %same = select i1 %one, i1 %s32, i1 %s64
+  %r = zext i1 %same to i64
+  ret i64 %r
 }

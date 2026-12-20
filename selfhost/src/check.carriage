@@ -7,7 +7,7 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32), Fn(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32), Fn(u32) }
 
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
@@ -16,7 +16,7 @@ enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16
 // reserved by the runtime (identifiers are ASCII by construction), integer or
 // `bool` parameters, and an integer, `bool` or unit result. trainc also allows
 // `f64` and `str` (`const char*`) parameters; the self-hosted subset has no
-// floats and no borrowed `str`, so those are rejected earlier as unsupported.
+// borrowed `str`, and floats in C imports are rejected as unsupported.
 fn same_tys(a: Vec<Ty>, b: Vec<Ty>) -> bool {
     if a.len() != b.len() { return false; }
     let mut i: u64 = 0;
@@ -44,6 +44,15 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
         i += 1;
     }
     true
+}
+
+fn has_float(tys: Vec<Ty>) -> bool {
+    let mut i: u64 = 0;
+    while i < tys.len() {
+        if float_type(tys[i]) { return true; }
+        i += 1;
+    }
+    false
 }
 
 fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
@@ -74,6 +83,8 @@ fn ty_code(ty: Ty) -> u32 {
         Ty.U16 => 9,
         Ty.U32 => 10,
         Ty.U64 => 11,
+        Ty.F32 => 12,
+        Ty.F64 => 13,
         Ty.Struct(i) => 1000 + i,
         Ty.Enum(i) => 2000 + i,
         Ty.Fn(i) => 6000 + i,
@@ -109,6 +120,8 @@ fn ty_from_code(c: u32) -> Ty {
     if c == 9 { return Ty.U16; }
     if c == 10 { return Ty.U32; }
     if c == 11 { return Ty.U64; }
+    if c == 12 { return Ty.F32; }
+    if c == 13 { return Ty.F64; }
     if c >= 20000000 {
         let d = c - 20000000;
         if d % 2 == 0 { return Ty.Vec(d / 2); }
@@ -145,6 +158,8 @@ fn name(ty: Ty) -> String {
         Ty.U16 => String.from("u16"),
         Ty.U32 => String.from("u32"),
         Ty.U64 => String.from("u64"),
+        Ty.F32 => String.from("f32"),
+        Ty.F64 => String.from("f64"),
         Ty.Struct(_) => String.from("a struct value"),
         Ty.Enum(_) => String.from("an enum value"),
         Ty.Vec(_) => String.from("a Vec value"),
@@ -156,6 +171,15 @@ fn name(ty: Ty) -> String {
 
 fn int_type(ty: Ty) -> bool {
     int_max(ty) > 0
+}
+
+fn float_type(ty: Ty) -> bool {
+    ty == Ty.F32 || ty == Ty.F64
+}
+
+// Integers and floats: the types with arithmetic operators.
+fn numeric(ty: Ty) -> bool {
+    int_type(ty) || float_type(ty)
 }
 
 fn signed(ty: Ty) -> bool {
@@ -189,7 +213,7 @@ struct Local {
 }
 
 fn displayable(ty: Ty) -> bool {
-    int_type(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
+    numeric(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
 }
 
 // `unsafe_fn` marks `unsafe fn` and native imports: calling one needs an
@@ -467,8 +491,9 @@ impl Checker {
         if text == String.from("u32") { return Ty.U32; }
         if text == String.from("u64") { return Ty.U64; }
         if text == String.from("String") { return Ty.Str; }
-        if text == String.from("str")
-            || text == String.from("f32") || text == String.from("f64") {
+        if text == String.from("f32") { return Ty.F32; }
+        if text == String.from("f64") { return Ty.F64; }
+        if text == String.from("str") {
             return self.unsupported("type `{text}`", n.span);
         }
         if text == String.from("Self") && self.self_ty != ast.none_id() { return ty_from_code(self.self_ty); }
@@ -582,6 +607,10 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
+            if has_float(params) || float_type(ret) {
+                self.unsupported(String.from("floats in C imports"), f.span);
+                return;
+            }
             if !native_import_ok(f.name, params, ret) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
                 return;
@@ -868,8 +897,8 @@ impl Checker {
             },
             ast.EKind.Unary(op, inner) => self.unary(op, inner, span, hint),
             ast.EKind.Binary(op, left, right) => self.binary(op, left, right, span, hint),
-            ast.EKind.Assign(target, value) => self.assign(target, value, false, span),
-            ast.EKind.AssignOp(_, target, value) => self.assign(target, value, true, span),
+            ast.EKind.Assign(target, value) => self.assign(target, value, false, false, span),
+            ast.EKind.AssignOp(op, target, value) => self.assign(target, value, true, op == ast.BinOp.Rem, span),
             ast.EKind.Call(id, args) => self.call(id, args, span, hint),
             ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span, hint),
             ast.EKind.Field(base, fname) => self.field_access(base, fname, span, hint),
@@ -910,23 +939,36 @@ impl Checker {
             },
             ast.EKind.Closure(params, body) => self.closure(params, body, span, hint),
             ast.EKind.Cast(inner, target) => self.cast(inner, target, span),
-            ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
+            ast.EKind.Float(text) => self.float_literal(text, hint, span),
             ast.EKind.Str(parts) => self.string_literal(parts),
             ast.EKind.Bad => self.unsupported(String.from("parser recovery nodes"), span),
             _ => self.unsupported(String.from("this expression"), span),
         }
     }
 
-    // `x as T`: integers convert to integers, `bool` and `char` to integers, and
-    // `u8`, `u32` and `char` to `char`. The conversion is range-checked at run
-    // time; a literal operand is range-checked here, like trainc.
+    // A float literal takes the expected float type, else `f64`. As an `f32` it
+    // must not round to infinity (trainc: `(v as f32).is_infinite()`).
+    fn float_literal(&mut self, text: String, hint: Ty, span: token.Span) -> Ty {
+        let mut ty = Ty.F64;
+        if float_type(hint) { ty = hint; }
+        if ty == Ty.F32 && token.dec_cmp(token.dec_of(text), token.dec_f32_overflow()) >= 0 {
+            self.diag(String.from("T0027"), String.from("float literal is out of range for `f32`"), span);
+        }
+        ty
+    }
+
+    // `x as T`: integers and floats convert to integers and floats, `bool` and
+    // `char` to integers, and `u8`, `u32` and `char` to `char`. The conversion
+    // is range-checked at run time; a literal operand is range-checked here,
+    // like trainc.
     fn cast(&mut self, inner: u32, target_id: u32, span: token.Span) -> Ty {
         let target = self.resolve(target_id);
         let source = self.expr(inner, Ty.Infer);
         if source == Ty.Error || source == Ty.Never || target == Ty.Error { return target; }
-        let to_int = int_type(target) && (int_type(source) || source == Ty.Bool || source == Ty.Char);
+        let to_int = int_type(target) && (numeric(source) || source == Ty.Bool || source == Ty.Char);
         let to_char = target == Ty.Char && (source == Ty.U8 || source == Ty.U32 || source == Ty.Char);
-        if !to_int && !to_char {
+        let to_float = float_type(target) && numeric(source);
+        if !to_int && !to_char && !to_float {
             self.diag(String.from("T0069"), "cannot convert `{name(source)}` to `{name(target)}` with `as`", span);
             return Ty.Error;
         }
@@ -960,7 +1002,7 @@ impl Checker {
             _ => {},
         }
         let ty = self.expr(inner, hint);
-        if ty == Ty.Error || ty == Ty.Never || signed(ty) { return ty; }
+        if ty == Ty.Error || ty == Ty.Never || signed(ty) || float_type(ty) { return ty; }
         self.diag(String.from("T0028"), "cannot negate a value of type `{name(ty)}`", span);
         Ty.Error
     }
@@ -992,7 +1034,7 @@ impl Checker {
                 }
                 true
             },
-            _ => int_type(ty) || ty == Ty.Bool || ty == Ty.Char,
+            _ => numeric(ty) || ty == Ty.Bool || ty == Ty.Char,
         }
     }
 
@@ -1011,16 +1053,16 @@ impl Checker {
         }
         let comparison = ast.is_comparison(op);
         let mut numeric_hint = Ty.Infer;
-        if !comparison && int_type(hint) { numeric_hint = hint; }
+        if !comparison && numeric(hint) { numeric_hint = hint; }
         let mut lt = Ty.Error;
         let mut rt = Ty.Error;
         if self.is_int_literal(left) && !self.is_int_literal(right) {
             rt = self.expr(right, numeric_hint);
-            if int_type(rt) { numeric_hint = rt; }
+            if numeric(rt) { numeric_hint = rt; }
             lt = self.expr(left, numeric_hint);
         } else {
             lt = self.expr(left, numeric_hint);
-            if int_type(lt) { numeric_hint = lt; }
+            if numeric(lt) { numeric_hint = lt; }
             // A comparison expects its right operand to have the left's type,
             // so `x == Option.None` infers `T` from `x` as in train-types.
             if comparison && lt != Ty.Error && lt != Ty.Never { numeric_hint = lt; }
@@ -1031,7 +1073,8 @@ impl Checker {
         if lt == Ty.Never { operand = rt; }
         if operand == Ty.Never { return Ty.Never; }
         let equality = op == ast.BinOp.Eq || op == ast.BinOp.Ne;
-        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && self.equatable(operand));
+        let allowed = int_type(operand) || (float_type(operand) && (comparison || op != ast.BinOp.Rem))
+            || (comparison && operand == Ty.Char) || (equality && self.equatable(operand));
         if !allowed || !fits(rt, operand) {
             self.diag(String.from("T0028"), "cannot apply `{ast.binop_sym(op)}` to `{name(lt)}` and `{name(rt)}`", span);
             return Ty.Error;
@@ -1118,7 +1161,7 @@ impl Checker {
         }
     }
 
-    fn assign(&mut self, target: u32, value: u32, compound: bool, span: token.Span) -> Ty {
+    fn assign(&mut self, target: u32, value: u32, compound: bool, rem: bool, span: token.Span) -> Ty {
         let t = self.tree.exprs[target as u64];
         self.note_write(target);
         let mut ty = Ty.Error;
@@ -1226,7 +1269,7 @@ impl Checker {
             local.moved = false;
             self.locals[slot as u64] = local;
         }
-        if compound && ty != Ty.Error && !int_type(ty) {
+        if compound && ty != Ty.Error && !int_type(ty) && !(float_type(ty) && !rem) {
             self.diag(String.from("T0028"), "cannot apply compound assignment to `{name(ty)}`", span);
         }
         Ty.Unit
@@ -1387,6 +1430,8 @@ impl Checker {
             Ty.U16 => ty_code(ty),
             Ty.U32 => ty_code(ty),
             Ty.U64 => ty_code(ty),
+            Ty.F32 => ty_code(ty),
+            Ty.F64 => ty_code(ty),
             _ => ast.none_id(),
         }
     }

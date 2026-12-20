@@ -24,6 +24,11 @@ unsafe extern "C" fn tr_urem10(a: i64) -> i64;
 unsafe extern "C" fn tr_err(byte: i64);
 unsafe extern "C" fn tr_stats_wanted() -> i64;
 unsafe extern "C" fn tr_at_exit();
+unsafe extern "C" fn tr_fclass(bits: i64) -> i64;
+unsafe extern "C" fn tr_fwiden(bits: i64) -> i64;
+unsafe extern "C" fn tr_fmt_g(buf: i64, cap: i64, prec: i64, bits: i64) -> i64;
+unsafe extern "C" fn tr_strtod(text: i64) -> i64;
+unsafe extern "C" fn tr_fsame(a: i64, b: i64, single: i64) -> i64;
 unsafe extern "C" fn malloc(size: i64) -> i64;
 unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
 unsafe extern "C" fn free(block: i64);
@@ -320,8 +325,32 @@ fn push_digits_unsigned(h: i64, x: i64) {
     str_push_byte(h, 48 + r);
 }
 
+// Append a float, given as bits (an f32 in the low 32 bits, `single` set), the
+// way trainc prints it: NaN, inf and -inf by name, else the shortest "%.Ng"
+// (N = 1..17) that reads back as the same value (as an f32 when `single`).
+fn push_float(h: i64, bits: i64, single: i64) {
+    let mut x = bits;
+    if single != 0 { x = unsafe("widens the f32 in the low 32 bits") { tr_fwiden(bits) }; }
+    let class = unsafe("classifies float bits") { tr_fclass(x) };
+    if class == 1 { str_push_byte(h, 78); str_push_byte(h, 97); str_push_byte(h, 78); return; }
+    if class == 3 { str_push_byte(h, 45); }
+    if class >= 2 { str_push_byte(h, 105); str_push_byte(h, 110); str_push_byte(h, 102); return; }
+    let buf = resize(0, 48);
+    let mut p = 1;
+    let mut more = true;
+    while more {
+        unsafe("formats into a 48-byte buffer") { tr_fmt_g(buf, 48, p, x); };
+        let back = unsafe("reads the text back as a double") { tr_strtod(buf) };
+        let same = unsafe("compares the two floats") { tr_fsame(back, x, single) };
+        if same != 0 || p >= 17 { more = false; } else { p += 1; }
+    }
+    str_push_cstr(h, buf);
+    unsafe("frees the format buffer") { free(buf); };
+}
+
 // Append a value formatted the way `say` prints it. `kind`: 1 bool, 2 char,
-// 3 another String, 111 an unsigned 64-bit pattern, anything else an integer.
+// 3 another String, 111 an unsigned 64-bit pattern, 112 an f32 and 113 an f64
+// (as bit patterns), anything else an integer.
 pub fn str_push_value(h: i64, kind: i64, x: i64) -> i64 {
     if kind == 3 { return str_push_handle(h, x); }
     if kind == 2 { return str_push_char(h, x); }
@@ -334,6 +363,8 @@ pub fn str_push_value(h: i64, kind: i64, x: i64) -> i64 {
         return 0;
     }
     if kind == 111 { push_digits_unsigned(h, x); return 0; }
+    if kind == 112 { push_float(h, x, 1); return 0; }
+    if kind == 113 { push_float(h, x, 0); return 0; }
     if x < 0 {
         str_push_byte(h, 45);
         push_digits_neg(h, x);

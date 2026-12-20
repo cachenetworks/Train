@@ -133,9 +133,22 @@ fn llvm_checked_arithmetic_matches_train() {
         ("rt_wquotient", "-128", "-1", "4", "attempt to divide with overflow"),
         ("rt_wremainder", "1", "0", "9", "attempt to calculate the remainder with a divisor of zero"),
         ("rt_wremainder", "-2147483648", "-1", "6", "attempt to calculate the remainder with overflow"),
-        ("rt_wconvert", "256", "7", "8", "value out of range in `as` conversion"),
+        ("rt_wconvert", "256", "7", "8", "value out of range for `u8` in `as` conversion"),
+        ("rt_wconvert", "128", "7", "4", "value out of range for `i8` in `as` conversion"),
+        ("rt_wconvert", "-32769", "7", "5", "value out of range for `i16` in `as` conversion"),
+        ("rt_wconvert", "2147483648", "7", "6", "value out of range for `i32` in `as` conversion"),
+        ("rt_wconvert", "-1", "7", "9", "value out of range for `u16` in `as` conversion"),
+        ("rt_wconvert", "9223372036854775807", "11", "7", "value out of range for `i64` in `as` conversion"),
         ("rt_wconvert", "-1", "7", "11", "value out of range for `u64` in `as` conversion"),
-        ("rt_wconvert", "-1", "11", "10", "value out of range in `as` conversion"),
+        ("rt_wconvert", "-1", "11", "10", "value out of range for `u32` in `as` conversion"),
+        // Float to integer (bits, 12 f32 or 13 f64, target width): NaN, a bound
+        // that is just outside the range, and -1.0 into an unsigned type.
+        ("rt_ftoi", "9221120237041090560", "13", "6", "value out of range for `i32` in `as` conversion"),
+        ("rt_ftoi", "4746794007248502784", "13", "6", "value out of range for `i32` in `as` conversion"),
+        ("rt_ftoi", "-4616189618054758400", "13", "8", "value out of range for `u8` in `as` conversion"),
+        ("rt_ftoi", "4890909195324358656", "13", "7", "value out of range for `i64` in `as` conversion"),
+        ("rt_ftoi", "4895412794951729152", "13", "11", "value out of range for `u64` in `as` conversion"),
+        ("rt_ftoi", "2143289344", "12", "9", "value out of range for `u16` in `as` conversion"),
         ("rt_wconvert", "55296", "10", "2", "invalid Unicode scalar in `as` conversion"),
         ("rt_wconvert", "1114112", "10", "2", "invalid Unicode scalar in `as` conversion"),
     ];
@@ -151,6 +164,19 @@ fn llvm_checked_arithmetic_matches_train() {
         let text = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
         assert_eq!(ran.status.code(), Some(101), "{function}({a}, {b}, {c}): {text}");
         assert_eq!(text.trim_end(), *message, "{function}({a}, {b}, {c})");
+    }
+    // Negation takes two arguments: the narrowest value of a signed width has
+    // no positive counterpart.
+    for (a, w) in [("-128", "4"), ("-32768", "5"), ("-2147483648", "6"), (min, "7")] {
+        let program = format!(
+            "unsafe extern \"C\" fn rt_wneg(a: i64, w: i64) -> i64;\ndepart {{\n    say(unsafe(\"checked operation\") {{ rt_wneg({a}, {w}) }});\n}}\n"
+        );
+        std::fs::write(&source, program).unwrap();
+        build(&source, &exe);
+        let ran = Command::new(&exe).output().unwrap();
+        let text = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+        assert_eq!(ran.status.code(), Some(101), "rt_wneg({a}, {w}): {text}");
+        assert_eq!(text.trim_end(), "attempt to negate with overflow", "rt_wneg({a}, {w})");
     }
     let _ = std::fs::remove_dir_all(&work);
 }

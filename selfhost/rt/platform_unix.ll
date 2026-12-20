@@ -67,3 +67,18 @@ define ptr @tr_stdout() {
 define i32 @tr_is_windows() {
   ret i32 0
 }
+
+; "%.*g" of the double with bits `bits` and precision `prec`, into `buf` (at
+; most `cap` bytes, NUL-terminated); returns the length.
+declare i32 @snprintf(ptr, i64, ptr, ...)
+
+@tr_fmt_g_text = private unnamed_addr constant [5 x i8] c"%.*g\00"
+
+define i64 @tr_fmt_g(i64 %buf, i64 %cap, i64 %prec, i64 %bits) {
+  %b = inttoptr i64 %buf to ptr
+  %p = trunc i64 %prec to i32
+  %x = bitcast i64 %bits to double
+  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %b, i64 %cap, ptr @tr_fmt_g_text, i32 %p, double %x)
+  %r = sext i32 %n to i64
+  ret i64 %r
+}

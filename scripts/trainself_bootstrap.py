@@ -7,8 +7,8 @@ Train-written runtime (selfhost/seed/rt.ll). This script
 
   1. links the seeds with the IR files in selfhost/rt into a compiler,
   2. compiles selfhost/src/trainself.train and selfhost/rt/rt.carriage with it,
-  3. builds that output and compiles both again,
-  4. requires steps 2 and 3 to produce identical IR (a fixed point).
+  3. builds that output and compiles both again, until two consecutive
+     rounds produce identical IR (a fixed point).
 
 Without --update the output must also equal the seeds, which proves they
 match the checked-in sources. With --update the seeds are rewritten once the
@@ -95,7 +95,9 @@ def main():
     try:
         compiler_ir, runtime_ir = SEED, SEED_RT
         outputs = []
-        for generation in (1, 2):
+        # A seed built before a code generation change needs one more round
+        # before the output repeats itself.
+        for generation in (1, 2, 3, 4):
             exe = os.path.join(work, "gen%d%s" % (generation - 1, SUFFIX))
             link(clang, compiler_ir, runtime_ir, exe)
             compiler_ir = os.path.join(work, "gen%d.ll" % generation)
@@ -103,17 +105,19 @@ def main():
             emit(exe, [ENTRY, "--emit-ir", "-o", compiler_ir])
             emit(exe, ["--lib", RUNTIME, "-o", runtime_ir])
             outputs.append((read(compiler_ir), read(runtime_ir)))
-        if outputs[0] != outputs[1]:
+            if len(outputs) >= 2 and outputs[-1] == outputs[-2]:
+                break
+        if len(outputs) < 2 or outputs[-1] != outputs[-2]:
             keep = True
-            sys.exit("trainself_bootstrap: no fixed point: generations 1 and 2 differ (kept in %s)" % work)
-        print("fixed point: compiler %d bytes, runtime %d bytes of IR" % (len(outputs[1][0]), len(outputs[1][1])))
+            sys.exit("trainself_bootstrap: no fixed point after %d generations (kept in %s)" % (len(outputs), work))
+        print("fixed point: compiler %d bytes, runtime %d bytes of IR" % (len(outputs[-1][0]), len(outputs[-1][1])))
         if args.update:
             with open(SEED, "wb") as handle:
-                handle.write(outputs[1][0])
+                handle.write(outputs[-1][0])
             with open(SEED_RT, "wb") as handle:
-                handle.write(outputs[1][1])
+                handle.write(outputs[-1][1])
             print("seeds updated")
-        elif outputs[0] != (read(SEED), read(SEED_RT)):
+        elif outputs[-1] != (read(SEED), read(SEED_RT)):
             keep = True
             sys.exit("trainself_bootstrap: the seeds are stale; run with --update (generations kept in %s)" % work)
         else:
