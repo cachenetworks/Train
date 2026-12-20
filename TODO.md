@@ -173,7 +173,7 @@ by differential tests in `crates/locomotive/tests/`.
 
 ### Self-hosted port: open
 - [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
-- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 83 of 135 match, 3 mismatch, 49 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
+- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 112 of 135 match, 1 mismatch (`run-fail/cast_overflow`), 22 unsupported (2026-12-20).
   - [ ] `f32`/`f64` (blocks `railway.math`)
   - [ ] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`)
   - [ ] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`)

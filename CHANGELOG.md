@@ -5,6 +5,10 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: fixed-size arrays, `str`, `?` and `iter` lowering,
+  nested-pattern exhaustiveness (T0060), diagnostic deduplication and
+  negation-overflow panics (D-069). Parity baseline grows from 85 to 112.
+
 - No C in the LLVM path (D-067). The LLVM backend links the Train-written
   runtime (`selfhost/rt/rt.carriage`, compiled by a new library mode) and
   LLVM IR files for checked arithmetic, raw memory, standard input, files and
