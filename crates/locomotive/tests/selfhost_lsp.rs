@@ -119,7 +119,9 @@ fn signal() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let debug = exe.parent().unwrap().parent().unwrap().to_path_buf();
     let path = debug.join(locomotive::exe_name("signal"));
-    if !path.is_file() {
+    // Always build: a `signal` left from an older checkout answers differently
+    // (cargo does nothing when it is current).
+    {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut build = Command::new(cargo);
         build.args(["build", "-p", "train-lsp", "--target-dir"]).arg(debug.parent().unwrap());
