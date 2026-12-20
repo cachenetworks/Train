@@ -174,8 +174,9 @@ by differential tests in `crates/locomotive/tests/`.
 ### Self-hosted port: open
 - [x] Self-compile fixed point: the compiler compiles itself to identical C twice (`selfhost_fixed_point` test; D-063)
 - [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 83 of 135 match, 3 mismatch, 49 unsupported (2026-12-20). The mismatches are listed in [KNOWN_ISSUES](KNOWN_ISSUES.md).
-  - [ ] `f32`/`f64` (blocks `railway.math`)
-  - [ ] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`)
+  - [x] `f32`/`f64`, float literals, float printing and `as` casts to and from floats; `railway.math` compiles (D-068)
+  - [x] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`; D-068)
+  - [ ] Floats in `unsafe extern "C"` signatures (rejected with T0099; trainc accepts them)
   - [ ] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`)
   - [ ] `for` over arrays and strings; fixed-size arrays
   - [ ] Generic methods; `unsafe`, `async` and native methods in impls
@@ -198,7 +199,8 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
   - [ ] Emit objects or executables directly, without clang
   - [ ] Retire the C emitter and its seed once the LLVM path is validated on Linux
-  - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
+  - [x] `f32`/`f64` (D-068)
+  - [ ] Tasks and the other constructs the C backend rejects
 - [ ] Tooling parity (formatter, linter, language server) before the Rust compiler can be retired
 
 ## Architecture: separate compiler, core, Railway and runtime

@@ -1018,8 +1018,7 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
     // Railway modules load from the external `railway/` directory. `railway.math` has `f64`
-    // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
-    // accepts it), never a crash or generated C. `railway.vec` returns
+    // helpers: the checker accepts them, the C backend rejects them with T0099, never a crash or generated C. `railway.vec` returns
     // `Option<u64>`, which the integer-width backend now compiles.
     let project = dir.join("railway_rejects");
     std::fs::create_dir_all(&project).unwrap();
@@ -1031,11 +1030,14 @@ fn multi_carriage_resolution() {
     assert_eq!(status, Some(0), "{text}");
     assert!(text.contains("#include") && !text.contains("T0099"), "{text}");
     std::fs::write(&entry, "board railway.math; depart { say(math.gcd(12, 18)); }").unwrap();
-    for exe in [&checker, &compiler] {
-        let (status, text) = drive(exe, &entry);
-        assert_eq!(status, Some(1), "{text}");
-        assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
-    }
+    // The checker supports floats now (D-068), so it accepts `railway.math`; the
+    // C backend does not, and rejects it cleanly.
+    let (status, text) = drive(&checker, &entry);
+    assert_eq!(status, Some(0), "{text}");
+    assert!(!text.contains("T0099"), "{text}");
+    let (status, text) = drive(&compiler, &entry);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("T0099") && !text.contains("#include"), "{text}");
     // Railway is not embedded: the already-built self-hosted compiler picks up
     // a modified copy of the library, named on the second input line or by
     // TRAIN_RAILWAY, and reports T0089 when no directory is given.

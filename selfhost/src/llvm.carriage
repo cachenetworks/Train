@@ -3312,11 +3312,9 @@ impl Emitter {
         self.emit_equality();
     }
 
-    // One `eq_` helper per struct and enum. Unused payload slots of an enum
-    // literal are zero-filled, so comparing every slot after the tag is exact.
-    // Helpers for types the checker forbids from `==` are never called.
-    // `%cd<z>`: the floats `%xa<z>` and `%xb<z>` are equal (never for a NaN,
-    // and `0.0 == -0.0`), as trainc's aggregate equality compares leaves.
+    // `%cd<z>`: the float struct fields `%xa<z>` and `%xb<z>` are equal (never
+    // for a NaN, and `0.0 == -0.0`), as trainc's aggregate equality compares
+    // float leaves.
     fn float_eq_line(&mut self, z: u64, kind: i64) {
         let single = kind == 112;
         let fa = self.fl_to("%xa{z}", single);
@@ -3325,6 +3323,9 @@ impl Emitter {
         self.line("  %cd{z} = fcmp oeq {fty} {fa}, {fb}");
     }
 
+    // One `eq_` helper per struct and enum. Unused payload slots of an enum
+    // literal are zero-filled, so comparing every slot after the tag is exact.
+    // Helpers for types the checker forbids from `==` are never called.
     fn emit_equality(&mut self) {
         let mut i: u64 = 0;
         while i < self.eenums.len() {
@@ -3364,6 +3365,7 @@ impl Emitter {
                         let be = self.ecode_eidx(pe);
                         let mut ty: String = "%St{bs}";
                         let mut helper: String = "eq_St{bs}";
+                        if bs != ast.none_id() && self.st_has_float(bs as u64) { helper = "eqb_St{bs}"; }
                         if be != ast.none_id() { ty = "%En{be}"; helper = "eq_En{be}"; }
                         self.line("  %pa{z} = inttoptr i64 %xa{z} to ptr");
                         self.line("  %pb{z} = inttoptr i64 %xb{z} to ptr");
@@ -3371,9 +3373,10 @@ impl Emitter {
                         self.line("  %lb{z} = load {ty}, ptr %pb{z}");
                         self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
-                    } else if is_float_kind(info.vpkinds[v][k]) {
-                        self.float_eq_line(z, info.vpkinds[v][k]);
                     } else {
+                        // trainc compares enum payload cells as integers, so a
+                        // float payload is equal when its bits are (NaN equals
+                        // NaN, 0.0 differs from -0.0): see D-068.
                         self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
                     }
                     self.line("  %ac{z} = and i1 {acc}, %cd{z}");
@@ -3394,38 +3397,64 @@ impl Emitter {
         while i < self.estructs.len() {
             let info = self.estructs[i];
             if info.ntp > 0 { i += 1; continue; }
-            self.line("define i64 @eq_St{i}(%St{i} %a, %St{i} %b) {{");
-            self.line(String.from("entry:"));
-            let mut acc = String.from("true");
-            let mut k: u64 = 0;
-            while k < info.fnames.len() {
-                let fs = info.fsidx[k];
-                let fe = info.feidx[k];
-                self.serial += 1;
-                let z = self.serial;
-                let ty = self.ctype(fs, fe);
-                self.line("  %xa{z} = extractvalue %St{i} %a, {k}");
-                self.line("  %xb{z} = extractvalue %St{i} %b, {k}");
-                if fs != ast.none_id() {
-                    self.line("  %cc{z} = call i64 @eq_St{fs}({ty} %xa{z}, {ty} %xb{z})");
-                    self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
-                } else if fe != ast.none_id() {
-                    self.line("  %cc{z} = call i64 @eq_En{fe}({ty} %xa{z}, {ty} %xb{z})");
-                    self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
-                } else if is_float_kind(info.fkinds[k]) {
-                    self.float_eq_line(z, info.fkinds[k]);
-                } else {
-                    self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
-                }
-                self.line("  %ac{z} = and i1 {acc}, %cd{z}");
-                acc = "%ac{z}";
-                k += 1;
-            }
-            self.line("  %rz{i} = zext i1 {acc} to i64");
-            self.line("  ret i64 %rz{i}");
-            self.line(String.from("}}"));
+            self.struct_equality(i, false);
+            if self.st_has_float(i) { self.struct_equality(i, true); }
             i += 1;
         }
+    }
+
+    // Does a struct hold a float, directly or through struct fields? (Enum
+    // fields compare their payload cells as integers either way.)
+    fn st_has_float(&self, i: u64) -> bool {
+        let info = self.estructs[i];
+        let mut k: u64 = 0;
+        while k < info.fnames.len() {
+            if is_float_kind(info.fkinds[k]) { return true; }
+            if info.fsidx[k] != ast.none_id() && self.st_has_float(info.fsidx[k] as u64) { return true; }
+            k += 1;
+        }
+        false
+    }
+
+    // `eq_St<i>`, or with `bitwise` the `eqb_St<i>` an enum payload uses:
+    // trainc compares everything under an enum as integer cells, so there a
+    // float is equal when its bits are.
+    fn struct_equality(&mut self, i: u64, bitwise: bool) {
+        let info = self.estructs[i];
+        let mut name = String.from("eq_St");
+        if bitwise { name = String.from("eqb_St"); }
+        self.line("define i64 @{name}{i}(%St{i} %a, %St{i} %b) {{");
+        self.line(String.from("entry:"));
+        let mut acc = String.from("true");
+        let mut k: u64 = 0;
+        while k < info.fnames.len() {
+            let fs = info.fsidx[k];
+            let fe = info.feidx[k];
+            self.serial += 1;
+            let z = self.serial;
+            let ty = self.ctype(fs, fe);
+            self.line("  %xa{z} = extractvalue %St{i} %a, {k}");
+            self.line("  %xb{z} = extractvalue %St{i} %b, {k}");
+            if fs != ast.none_id() {
+                let mut helper = String.from("eq_St");
+                if bitwise && self.st_has_float(fs as u64) { helper = String.from("eqb_St"); }
+                self.line("  %cc{z} = call i64 @{helper}{fs}({ty} %xa{z}, {ty} %xb{z})");
+                self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+            } else if fe != ast.none_id() {
+                self.line("  %cc{z} = call i64 @eq_En{fe}({ty} %xa{z}, {ty} %xb{z})");
+                self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+            } else if is_float_kind(info.fkinds[k]) && !bitwise {
+                self.float_eq_line(z, info.fkinds[k]);
+            } else {
+                self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
+            }
+            self.line("  %ac{z} = and i1 {acc}, %cd{z}");
+            acc = "%ac{z}";
+            k += 1;
+        }
+        self.line("  %rz{i} = zext i1 {acc} to i64");
+        self.line("  ret i64 %rz{i}");
+        self.line(String.from("}}"));
     }
 
     // ---- closures and function values ----------------------------------

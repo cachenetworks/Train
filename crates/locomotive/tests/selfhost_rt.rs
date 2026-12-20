@@ -138,7 +138,7 @@ fn llvm_checked_arithmetic_matches_train() {
         ("rt_wconvert", "-32769", "7", "5", "value out of range for `i16` in `as` conversion"),
         ("rt_wconvert", "2147483648", "7", "6", "value out of range for `i32` in `as` conversion"),
         ("rt_wconvert", "-1", "7", "9", "value out of range for `u16` in `as` conversion"),
-        ("rt_wconvert", "9223372036854775807", "11", "7", "value out of range for `i64` in `as` conversion"),
+        ("rt_wconvert", min, "11", "7", "value out of range for `i64` in `as` conversion"),
         ("rt_wconvert", "-1", "7", "11", "value out of range for `u64` in `as` conversion"),
         ("rt_wconvert", "-1", "11", "10", "value out of range for `u32` in `as` conversion"),
         // Float to integer (bits, 12 f32 or 13 f64, target width): NaN, a bound

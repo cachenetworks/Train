@@ -1,0 +1,6 @@
+// error: T0004 T0004 T0004
+depart {
+    let a = 1.5abc;
+    let b = 1e999;
+    let c = 2.5e;
+}

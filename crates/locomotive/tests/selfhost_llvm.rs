@@ -300,6 +300,111 @@ const GENERIC_PROGRAMS: &[&str] = &[
     "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; say(id(a) + 6); }",
 ];
 
+// f32 and f64 (D-068): literals, arithmetic, comparisons, shortest printing, structs, enums, vectors, generics, traits and closures. Every program must pass through LLVM, none may be rejected.
+const FLOAT_PROGRAMS: &[&str] = &[
+    r##"depart { say(0.1 + 0.2); say(1.5); say(3.0); say(-0.25); say(1e21); say(2.5e-8); say(1.0 / 3.0); say(2.0 * 3.5 - 1.0); say(10.0 / 4.0); say(1e15 + 0.5); say(123456789.125); }"##,
+    r##"depart { say(100000.0); say(1000000.0); say(123456.0); say(1234567.0); say(0.0001); say(0.00001); say(1e100); say(1.7976931348623157e308); say(5e-324); say(1e-320); say(4.9e-324); say(2.2250738585072014e-308); }"##,
+    r##"depart { say(1_000.5); say(1E3); say(2.5e+3); say(0.000001); say(1e22); say(1e23); say(9007199254740993.0); say(0.1e1); say(00012.50); say(1.0e0); say(5.0e-1); say(123456789012345678901234567890.0); }"##,
+    r##"depart { let a: f32 = 0.1; let b: f32 = 0.2; say(a + b); say(a * b); say(a / b); say(a - b); let c: f32 = 16777216.0; say(c + 1.0); say(c); let d: f32 = 3.4028235e38; say(d); let e: f32 = 1e-45; say(e); say(e / 2.0); }"##,
+    r##"depart { let x: f32 = 1.0 / 3.0; say(x); let y: f32 = 2.0 / 3.0; say(y); let z: f32 = 100.0 / 7.0; say(z); say("{x} {y} {z}"); let w: f32 = 0.3; say(w); }"##,
+    r##"depart { let zero = 0.0; say(1.0 / zero); say(-1.0 / zero); say(zero / zero); say(-zero); say(-(zero / zero)); let big = 1e308; say(big * 10.0); say(-big * 10.0); let neg_zero = -0.0; say(neg_zero); say(neg_zero == 0.0); say(zero / neg_zero); }"##,
+    r##"depart { let nan = 0.0 / 0.0; say(nan == nan); say(nan != nan); say(nan < 1.0); say(nan > 1.0); say(nan <= nan); say(nan >= nan); say(1.0 < 2.0); say(2.0 <= 2.0); say(3.0 > 2.5); say(2.5 >= 2.5); say(-0.0 == 0.0); say(1.0 != 1.0); let inf = 1.0 / 0.0; say(inf > 1e308); say(-inf < -1e308); }"##,
+    r##"depart { let a: f32 = 1.5; let b: f32 = 2.5; say(a < b); say(a == b); say(a != b); say(a >= b); let nan: f32 = 0.0 / 0.0; say(nan == nan); say(nan != nan); say(nan < a); }"##,
+    r##"depart { let mut acc = 0.0; let mut i = 0; while i < 10 { acc += 0.1; i += 1; } say(acc); acc -= 0.5; say(acc); acc *= 3.0; say(acc); acc /= 4.0; say(acc); let mut f: f32 = 1.0; f += 0.1; f *= 1.1; f -= 0.01; f /= 3.0; say(f); }"##,
+    r##"depart { let mut acc = 0.0; for i in 0..4 { acc += i as f64 * 0.5; } say("acc = {acc}"); let mut s: f32 = 0.0; for i in 1..=5 { s += 1.0 / (i as f32); } say(s); }"##,
+    r##"depart { let c = true; let x = if c { 1.5 } else { 2.5 }; say(x); let y: f32 = if c { 1.5 } else { 2.5 }; say(y); let z = match 3 { 1 => 0.5, 2 => 1.5, _ => 9.25 }; say(z); let b = { let t = 2.0; t * t }; say(b); }"##,
+    r##"fn dist2(a: f64, b: f64, c: f64, d: f64) -> f64 { let dx = a - c; let dy = b - d; dx * dx + dy * dy } fn half(x: f32) -> f32 { x / 2.0 } fn neg(x: f64) -> f64 { -x } depart { say(dist2(0.0, 0.0, 3.0, 4.0)); say(half(5.0)); say(neg(2.5)); say(neg(neg(1.25))); say(half(half(1.0))); }"##,
+    r##"fn sqrt(n: f64) -> f64 { let mut x = n; let mut i = 0; while i < 30 { x = (x + n / x) / 2.0; i += 1; } x } fn fact(n: i64) -> f64 { if n <= 1 { 1.0 } else { n as f64 * fact(n - 1) } } depart { say(sqrt(2.0)); say(sqrt(144.0)); say(fact(20)); say(fact(25)); say(fact(170)); say(fact(171)); }"##,
+    r##"fn fib(n: i64) -> f64 { if n < 2 { n as f64 } else { fib(n - 1) + fib(n - 2) } } fn pow(b: f64, e: i64) -> f64 { let mut r = 1.0; let mut i = 0; while i < e { r *= b; i += 1; } r } depart { say(fib(20)); say(pow(2.0, 10)); say(pow(1.1, 10)); say(pow(10.0, 22)); say(pow(10.0, 23)); }"##,
+    r##"struct Point { x: f64, y: f64 } fn dist2(a: Point, b: Point) -> f64 { let dx = a.x - b.x; let dy = a.y - b.y; dx * dx + dy * dy } depart { say(dist2(Point { x: 0.0, y: 0.0 }, Point { x: 3.0, y: 4.0 })); let mut p = Point { x: 1.5, y: 2.5 }; p.x += 1.0; p.y *= 2.0; say(p.x); say(p.y); say("{p.x},{p.y}"); }"##,
+    r##"struct P { x: f32, y: f64, n: i32, ok: bool } depart { let p = P { x: 0.1, y: 0.1, n: 3, ok: true }; say(p.x); say(p.y); say(p.n); say(p.ok); let q = P { x: p.x * 2.0, y: p.y * 2.0, n: p.n * 2, ok: false }; say(q.x); say(q.y); say(q.n); }"##,
+    r##"struct P { x: f64, y: f64 } depart { say(P { x: 1.0, y: 2.0 } == P { x: 1.0, y: 2.0 }); say(P { x: 1.0, y: 2.0 } != P { x: 1.0, y: 2.5 }); say(P { x: 0.0, y: 0.0 } == P { x: -0.0, y: 0.0 }); let nan = 0.0 / 0.0; say(P { x: nan, y: 0.0 } == P { x: nan, y: 0.0 }); say(P { x: nan, y: 0.0 } != P { x: nan, y: 0.0 }); }"##,
+    r##"struct Q { a: f32, b: u8 } struct R { q: Q, w: f64 } depart { let r = R { q: Q { a: 0.5, b: 7 }, w: 8.25 }; say(r.q.a + 1.0); say(r.w); say(r.q.b); let s = R { q: Q { a: 0.5, b: 7 }, w: 8.25 }; say(r.q == s.q); }"##,
+    r##"struct C { v: f64 } impl C { fn new(v: f64) -> C { C { v: v } } fn get(&self) -> f64 { self.v } fn scale(&mut self, k: f64) { self.v *= k; } fn half(self) -> f64 { self.v / 2.0 } } depart { let mut c = C.new(3.0); c.scale(1.5); say(c.get()); say(c.half()); }"##,
+    r##"struct C { v: f32 } impl C { fn add(&mut self, d: f32) { self.v += d; } fn get(&self) -> f32 { self.v } } depart { let mut c = C { v: 0.0 }; let mut i = 0; while i < 7 { c.add(0.1); i += 1; } say(c.get()); }"##,
+    r##"enum Reading { Missing, Value(f32) } depart { let r = Reading.Value(2.5); match r { Reading.Value(v) => say(v * 2.0), Reading.Missing => say("none") } let m = Reading.Missing; match m { Reading.Value(v) => say(v), Reading.Missing => say("none") } }"##,
+    r##"enum Shape { Circle(f64), Rect(f64, f64), Unit } fn area(s: Shape) -> f64 { match s { Shape.Circle(r) => 3.14159 * r * r, Shape.Rect(w, h) => w * h, Shape.Unit => 1.0 } } depart { say(area(Shape.Circle(2.0))); say(area(Shape.Rect(3.0, 4.5))); say(area(Shape.Unit)); }"##,
+    r##"enum E { A(f64), B(f32, i64) } depart { say(E.A(1.5) == E.A(1.5)); say(E.A(1.5) == E.A(2.5)); say(E.B(0.5, 1) == E.B(0.5, 1)); say(E.B(0.5, 1) != E.B(0.5, 2)); let nan = 0.0 / 0.0; say(E.A(nan) == E.A(nan)); say(E.A(1.0) == E.B(1.0, 0)); say(E.A(0.0) == E.A(-0.0)); }"##,
+    r##"fn half(n: f64) -> Option<f64> { if n > 0.0 { Option.Some(n / 2.0) } else { Option.None } } depart { match half(5.0) { Option.Some(v) => say(v), Option.None => say("none") } match half(-1.0) { Option.Some(v) => say(v), Option.None => say("none") } }"##,
+    r##"fn div(a: f64, b: f64) -> Result<f64, String> { if b == 0.0 { Result.Err(String.from("div by zero")) } else { Result.Ok(a / b) } } depart { match div(1.0, 4.0) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } match div(1.0, 0.0) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } }"##,
+    r##"struct P { x: f64 } enum E { A(P), B } struct S { e: E, p: P } depart { let nan = 0.0 / 0.0; say(E.A(P { x: nan }) == E.A(P { x: nan })); say(E.A(P { x: 0.0 }) == E.A(P { x: -0.0 })); say(S { e: E.B, p: P { x: nan } } == S { e: E.B, p: P { x: nan } }); say(S { e: E.A(P { x: 0.0 }), p: P { x: 0.0 } } == S { e: E.A(P { x: -0.0 }), p: P { x: 0.0 } }); say(S { e: E.B, p: P { x: 0.0 } } == S { e: E.B, p: P { x: -0.0 } }); say(P { x: 1.5 } == P { x: 1.5 }); }"##,
+    r##"struct In { a: f32 } struct Mid { i: In, b: f64 } enum E { M(Mid), N(f32) } depart { let nan = 0.0 / 0.0; let z: f32 = 0.0; let nz: f32 = -0.0; say(E.M(Mid { i: In { a: z }, b: 1.0 }) == E.M(Mid { i: In { a: nz }, b: 1.0 })); say(E.N(z) == E.N(nz)); say(Mid { i: In { a: z }, b: nan } == Mid { i: In { a: z }, b: nan }); say(Mid { i: In { a: z }, b: 2.0 } == Mid { i: In { a: nz }, b: 2.0 }); }"##,
+    r##"depart { let mut v: Vec<f64> = Vec.new(); v.push(1.5); v.push(2.25); v.push(-3.0); let mut sum = 0.0; for x in v { sum += x; } say(sum); say(v[1]); say(v.len()); v[0] += 10.0; say(v[0]); v[2] = 0.5; say(v[2]); }"##,
+    r##"depart { let v = Vec.from([0.5, 1.5, 2.5]); let mut t = 0.0; let mut i: u64 = 0; while i < v.len() { t += v[i]; i += 1; } say(t); let w: Vec<f32> = Vec.from([0.1, 0.2, 0.3]); say(w[0] + w[1]); say(w[2]); }"##,
+    r##"fn total(s: Slice<f64>) -> f64 { let mut t = 0.0; for x in s { t += x; } t } depart { let v = Vec.from([1.5, 2.5, 3.5, 4.5]); say(total(v.slice(1, 3))); say(total(v.slice(0, 4))); }"##,
+    r##"depart { let mut v: Vec<f64> = Vec.new(); let mut i = 0; while i < 5 { v.push(i as f64 / 4.0); i += 1; } let mut j: u64 = 0; while j < v.len() { say(v[j]); j += 1; } let last = v.pop(); say(v.len()); }"##,
+    r##"struct P { x: f64 } depart { let mut v: Vec<P> = Vec.new(); v.push(P { x: 1.5 }); v.push(P { x: 2.5 }); let mut t = 0.0; for p in v { t += p.x; } say(t); say(v[1].x); }"##,
+    r##"fn id<T>(x: T) -> T { x } depart { say(id(1.5)); let a: f32 = 0.1; say(id(a)); say(id(id(-2.25))); say(id(3)); say(id(0.1 + 0.2)); }"##,
+    r##"fn pick<T>(first: bool, a: T, b: T) -> T { if first { a } else { b } } depart { say(pick(true, 1.5, 2.5)); say(pick(false, 1.5, 2.5)); let x: f32 = 0.1; let y: f32 = 0.7; say(pick(false, x, y)); say(pick(true, 1, 2)); }"##,
+    r##"struct Pair<A, B> { first: A, second: B } fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { Pair { first: p.second, second: p.first } } depart { let q = swap(Pair { first: 1.5, second: true }); say(q.first); say(q.second); let r = swap(Pair { first: 0.1, second: 7 }); say(r.first); say(r.second); let s: Pair<f32, f64> = Pair { first: 0.1, second: 0.1 }; say(s.first); say(s.second); }"##,
+    r##"enum Opt<T> { Nothing, Just(T) } fn unwrap_or<T>(o: Opt<T>, d: T) -> T { match o { Opt.Just(v) => v, Opt.Nothing => d } } depart { say(unwrap_or(Opt.Just(2.5), 9.0)); let n: Opt<f64> = Opt.Nothing; say(unwrap_or(n, 9.5)); let f: Opt<f32> = Opt.Just(0.1); say(unwrap_or(f, 1.0)); }"##,
+    r##"struct W<T> { v: T } fn mk<T>(x: T) -> W<T> { W { v: x } } depart { let a = mk(1.5); say(a.v); let b = mk(0.25); say(a.v + b.v); let c: W<f32> = W { v: 0.1 }; say(c.v); }"##,
+    r##"trait Area { fn area(&self) -> f64; } struct Sq { s: f64 } struct Rect { w: f64, h: f64 } impl Area for Sq { fn area(&self) -> f64 { self.s * self.s } } impl Area for Rect { fn area(&self) -> f64 { self.w * self.h } } fn total<A: Area, B: Area>(a: A, b: B) -> f64 { a.area() + b.area() } depart { say(total(Sq { s: 1.5 }, Rect { w: 2.0, h: 4.25 })); }"##,
+    r##"trait Scale { fn scale(&self, k: f32) -> f32; } struct S { v: f32 } impl Scale for S { fn scale(&self, k: f32) -> f32 { self.v * k } } fn go<T: Scale>(x: T) -> f32 { x.scale(3.0) } depart { say(go(S { v: 0.1 })); }"##,
+    r##"fn apply(f: fn(f64) -> f64, x: f64) -> f64 { f(x) } depart { say(apply(|x| x * 2.0, 1.25)); let k = 0.5; say(apply(|x| x + k, 1.0)); }"##,
+    r##"fn adder(n: f64) -> fn(f64) -> f64 { |x| x + n } depart { let a = adder(0.1); say(a(0.2)); let b = adder(-1.5); say(b(1.5)); say(a(b(0.0))); }"##,
+    r##"fn twice(f: fn(f32) -> f32, x: f32) -> f32 { f(f(x)) } fn dbl(x: f32) -> f32 { x * 2.0 } depart { say(twice(dbl, 0.1)); let s: f32 = 0.7; say(twice(|v| v + s, 0.1)); }"##,
+    r##"fn pick() -> fn(i64) -> f64 { |n| n as f64 / 8.0 } depart { let f = pick(); say(f(1)); say(f(7)); }"##,
+    r##"depart { let a = 1.5; let b: f32 = 0.1; let c = 0.0 / 0.0; let d = 1.0 / 0.0; say("a={a} b={b} c={c} d={d} e={-d}"); let s: String = "{a}{b}"; say(s); say(s.len()); }"##,
+    r##"depart { assert(0.1 + 0.2 != 0.3); assert(0.5 + 0.25 == 0.75); let x = 2.0; assert(x * x == 4.0); say("ok"); }"##,
+    r##"depart { let a: f32 = 3.4028235e38; let b: f32 = 3.4028234e38; say(a); say(b); let c: f32 = 1e-46; say(c); let d: f32 = 1.00000001; say(d); let e: f32 = 16777217.0; say(e); let f: f64 = 1e-400; say(f); }"##,
+    r##"depart { say(1e-323); say(2.4703282292062327e-324); say(2.4703282292062328e-324); say(2.5e-324); say(1e-325); say(0.0); say(0e10); say(0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001); }"##,
+    r##"depart { say(0.30000000000000004 == 0.1 + 0.2); say(1e16 + 1.0); say(1e16 + 2.0); say(4503599627370496.5); say(4503599627370497.5); say(8.5); say(0.5); say(1.0000000000000002); say(0.9999999999999999); }"##,
+    r##"depart { let x: f64 = 2.0; let y = x * x; let z: f32 = 1.5; let w = z * z; say(y); say(w); say(y + 1.0); say(w + 1.0); let t = -x; say(t); let u = -z; say(u); }"##,
+    r##"fn f(x: f64, y: f32, n: i32, b: bool, c: char) -> f64 { if b { x + y as f64 + n as f64 } else { -x } } depart { say(f(1.5, 2.5, 3, true, 'a')); say(f(1.5, 2.5, 3, false, 'a')); }"##,
+    r##"depart { let mut best = 0.0; let vals = Vec.from([3.5, 9.25, 1.0, 9.0]); for v in vals { if v > best { best = v; } } say(best); let mut n = 0; for v in vals { if v >= 3.5 { n += 1; } } say(n); }"##,
+];
+
+// `as` between integers, floats, `char` and `bool`, with trainc's range panics and messages, and checked negation (D-068).
+const CAST_PROGRAMS: &[&str] = &[
+    r##"depart { let a: i8 = -128; let b: i16 = -32768; let c: i32 = -2147483648; let d: i64 = -9223372036854775807 - 1; say(a as f64); say(b as f64); say(c as f64); say(d as f64); say(a as f32); say(b as f32); say(c as f32); say(d as f32); }"##,
+    r##"depart { let a: u8 = 255; let b: u16 = 65535; let c: u32 = 4294967295; let d: u64 = 18446744073709551615; say(a as f64); say(b as f64); say(c as f64); say(d as f64); say(a as f32); say(b as f32); say(c as f32); say(d as f32); }"##,
+    r##"depart { let n: i32 = 16777217; say(n as f32); say(n as f64); let m: i64 = 9007199254740993; say(m as f64); say(m as f32); let k: u64 = 9223372036854775809; say(k as f64); say(k as f32); say(7 as f64 / 2.0); say(1 as f32); }"##,
+    r##"depart { say(-7.9 as i32); say(7.9 as i32); say(255.9 as u8); say(0.9 as u8); say(-0.5 as u8); say(-0.0 as u8); say(127.99 as i8); say(-128.99 as i8); say(32767.5 as i16); say(-32768.5 as i16); say(65535.99 as u16); say(2147483647.5 as i32); say(-2147483648.9 as i32); say(4294967295.5 as u32); }"##,
+    r##"depart { say(9223372036854774784.0 as i64); say(-9223372036854775808.0 as i64); say(18446744073709549568.0 as u64); say(1e18 as i64); say(1e18 as u64); say(12345.678 as u64); say(0.0 as i64); let x: f32 = 16777216.0; say(x as i32); let y: f32 = 1.9; say(y as u8); let z: f32 = -2.9; say(z as i8); }"##,
+    r##"depart { let a = 3.99; let b: f32 = -3.99; say(a as i64); say(b as i64); say(a as u8); say((a * 100.0) as i32); say((b * 100.0) as i32); say(1e9 as u32); say(4e9 as u32); }"##,
+    r##"depart { let a: f32 = 0.1; say(a as f64); let b = 0.1; say(b as f32); say((b as f32) as f64); let c: f32 = 3.4028235e38; say(c as f64); let d = 1e300; say(d as f32); say(-d as f32); let e = 1e-300; say(e as f32); let f = 5e-324; say(f as f32); let g: f64 = 1.0; say(g as f64); let h: f32 = 1.5; say(h as f32); }"##,
+    r##"depart { let n = 0.0 / 0.0; say(n as f32); let m: f32 = 0.0 / 0.0; say(m as f64); let i = 1.0 / 0.0; say(i as f32); let j: f32 = -1.0 / 0.0; say(j as f64); }"##,
+    r##"depart { let zero = 0.0; let nan = zero / zero; say(2.9 as i32); say(nan as i32); }"##,
+    r##"depart { let x = 2147483648.0; say(x as i32); }"##,
+    r##"depart { let x = -2147483649.0; say(x as i32); }"##,
+    r##"depart { let x = -1.0; say(x as u8); }"##,
+    r##"depart { let x = 256.0; say(x as u8); }"##,
+    r##"depart { let x = 1e19; say(x as i64); }"##,
+    r##"depart { let x = 9223372036854775808.0; say(x as i64); }"##,
+    r##"depart { let x = 18446744073709551616.0; say(x as u64); }"##,
+    r##"depart { let x: f32 = 0.0 / 0.0; say(x as u8); }"##,
+    r##"depart { let x: f32 = 1.0 / 0.0; say(x as u64); }"##,
+    r##"depart { let x: f32 = -1.0 / 0.0; say(x as i64); }"##,
+    r##"depart { let x: f32 = 3e9; say(x as i32); }"##,
+    r##"depart { let x: f32 = 65536.0; say(x as u16); }"##,
+    r##"depart { let a: u8 = 200; say(a as i64 + 1000); let n: i32 = -5; say(n as i64); say(true as u8 + 1); let big: u64 = 255; say(big as u8); let m: i8 = -128; say(m as i16 * 2); let k: i16 = 7; say(-k as i32 * 2); say(false as i64); say(true as u64); say(true as i8); }"##,
+    r##"depart { let a: i32 = 65; say(a as u8); say(a as u16); say(a as i64); say(a as u64); say(a as i8); say(a as u32); say(a as i16); let b: u64 = 4294967296; say(b as u64); say(b as i64); say(255 as u8 as i32); say(127 as i8 as i64); }"##,
+    r##"depart { say(97 as u8 as char); say(955 as u32 as char); say(128640 as u32 as char); say('a' as u32); say('λ' as u32); say('a' as u8); say('a' as i64); say('€' as u32); say('a' as char); say(('a' as u32 + 1) as char); say(true as i32); }"##,
+    r##"depart { let c = '€'; say(c as u8); }"##,
+    r##"depart { let n: u32 = 55296; say(n as char); }"##,
+    r##"depart { let n: u32 = 1114112; say(n as char); }"##,
+    r##"depart { let n: i32 = -1; say(n as u32); }"##,
+    r##"depart { let n: i8 = -1; say(n as u64); }"##,
+    r##"depart { let n: i64 = -1; say(n as u8); }"##,
+    r##"depart { let n: u64 = 9223372036854775808; say(n as i64); }"##,
+    r##"depart { let n: u64 = 18446744073709551615; say(n as u32); }"##,
+    r##"depart { let n: i64 = 4294967296; say(n as u32); }"##,
+    r##"depart { let n: i64 = 128; say(n as i8); }"##,
+    r##"depart { let n: u16 = 300; say(n as u8); }"##,
+    r##"depart { let n: i16 = -129; say(n as i8); }"##,
+    r##"depart { let n: i32 = 32768; say(n as i16); }"##,
+    r##"depart { let n: u32 = 4294967295; say(n as i32); }"##,
+    r##"depart { let n: u8 = 255; say(n as i8); }"##,
+    r##"depart { let n: i64 = -1; say(n as u64); }"##,
+    r##"depart { let n: i8 = -128; say(n as u8); }"##,
+    r##"fn neg(a: i16) -> i16 { -a } depart { say(neg(5)); say(neg(-5)); say(neg(32767)); say(neg(-32768)); }"##,
+    r##"fn neg(a: i8) -> i8 { -a } depart { say(neg(-128)); }"##,
+    r##"fn neg(a: i32) -> i32 { -a } depart { say(neg(2147483647)); say(neg(-2147483648)); }"##,
+    r##"fn neg(a: i64) -> i64 { -a } depart { say(neg(9223372036854775807)); say(neg(-9223372036854775807 - 1)); }"##,
+    r##"depart { let a: i64 = 5; say(-a); say(-(a + 1)); say(- -a); let b: i8 = -127; say(-b); }"##,
+];
+
 const TRAIT_PROGRAMS: &[&str] = &[
     "trait Describe { fn code(&self) -> i64; fn weight(&self, loaded: bool) -> i64; }
 trait Refuel { fn refuel(&mut self, amount: i64); }
@@ -540,14 +645,19 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
             String::from_utf8_lossy(&actual.stdout)
         ));
     }
-    // The C runtime words a few panics differently from trainc (casts, negation,
-    // slices); the LLVM backend shares that runtime, so only the messages the
-    // two agree on by design are compared.
+    // Messages that name a source position or a runtime handle differ by design;
+    // the arithmetic, `as` and negation panics must read exactly as trainc's.
     let want_line = panic_line(&want_err);
-    let comparable = ["assertion failed at", "index out of bounds", "pop from empty vector", "attempt to"]
-        .iter()
-        .any(|p| want_line.starts_with(p))
-        && !want_line.starts_with("attempt to negate");
+    let comparable = [
+        "assertion failed at",
+        "index out of bounds",
+        "pop from empty vector",
+        "attempt to",
+        "value out of range for",
+        "invalid Unicode scalar",
+    ]
+    .iter()
+    .any(|p| want_line.starts_with(p));
     if expected.status.code() == Some(101) && comparable && want_line != panic_line(&got_err) {
         return Outcome::Failed(format!("panic message differs: {want_err} / {got_err}"));
     }
@@ -616,13 +726,15 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 6] = [
+    let groups: [(&str, &[&str], bool); 8] = [
         ("scalar", SCALAR_PROGRAMS, false),
         ("panic", PANIC_PROGRAMS, false),
         ("ownership", OWNERSHIP_PROGRAMS, true),
         ("leak-free", LEAK_FREE_PROGRAMS, true),
         ("generics", GENERIC_PROGRAMS, false),
         ("traits", TRAIT_PROGRAMS, false),
+        ("floats", FLOAT_PROGRAMS, false),
+        ("casts", CAST_PROGRAMS, false),
     ];
     for (label, programs, leak) in groups {
         let before = (tally.passed, tally.rejected);
@@ -635,6 +747,9 @@ fn llvm_backend_matches_trainc() {
             tally.passed - before.0,
             tally.rejected - before.1
         );
+        if label == "floats" || label == "casts" {
+            assert_eq!(tally.rejected - before.1, 0, "the {label} programs must all compile through LLVM");
+        }
     }
     let before = (tally.passed, tally.rejected);
     for (id, file) in baseline_cases() {

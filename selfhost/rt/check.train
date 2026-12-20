@@ -42,6 +42,24 @@ depart {
     rt.display(1, 1);
     rt.display(955, 2);
     rt.display(-1, 111);
+    rt.display(4591870180066957722, 113);
+    rt.display(4599075939470750516, 113);
+    rt.display(-9223372036854775808, 113);
+    rt.display(4921056587992461136, 113);
+    rt.display(4681608360884174848, 113);
+    rt.display(1, 113);
+    rt.display(9218868437227405311, 113);
+    rt.display(4683220299150161609, 113);
+    rt.display(9221120237041090560, 113);
+    rt.display(9218868437227405312, 113);
+    rt.display(-4503599627370496, 113);
+    rt.display(4493141015233605448, 113);
+    rt.display(-4613937818241073152, 113);
+    rt.display(1051372203, 112);
+    rt.display(1266679808, 112);
+    rt.display(2139095039, 112);
+    rt.display(1, 112);
+    rt.display(1036831949, 112);
     let v = rt.vec_new();
     let mut i = 0;
     while i < 1000 {
