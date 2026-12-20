@@ -1152,3 +1152,66 @@ copy a Depot dependency reports "is not in the Depot at ..." and says the
 registry client is missing. Compiler diagnostics are printed in `trainself`'s
 one-line form (`T0021 in file at a..b: message`), not as Rust's source
 snippets, and warnings do not exist yet (the summary says `0 warnings`).
+## D-077: The language server in Train (`trainlsp`)
+
+Status: accepted, implemented.
+
+`selfhost/src/trainlsp.train` (with `lsp_text`, `lsp_json`, `lsp_front` and
+`lsp_fmt` carriages beside it) is `crates/train-lsp` ported to Train and built
+by `trainself`: JSON-RPC over standard input and output with `Content-Length`
+framing, a JSON reader (an arena of parallel vectors, because the language has
+no recursive types) and writer, and the same requests as Signal: `initialize`
+(same capabilities), `shutdown`, `exit`, document sync (full text), diagnostics,
+hover, definition, document symbols and formatting (Rail ported from
+`crates/train-fmt`, with the same token and comment verification). Positions
+are UTF-16 as in Signal. Diagnostics come from the Train front end in the same
+process: the loader gained `load_with`, which takes open editor buffers as an
+overlay over the files on disk (keys are paths with `/` separators, lower case
+on Windows), then `modules.resolve`, `prelude.add` and
+`check.check_program_in_types` run on the result.
+
+Runtime additions (LLVM IR in `io.ll` and both platform files, never C):
+`loco_stdout_binary` (so `\n` stays one byte on Windows) and `loco_flush`
+(`fflush`, called after every message). Standard input needed nothing new:
+`loco_input_next` refills from a single `read` that returns what a pipe has.
+Output bytes go out through `putchar`.
+
+Where it differs from Signal (all but the first because the self-hosted front
+end differs; the test `selfhost_lsp` compares both servers on scripted
+sessions and allows exactly these):
+
+- `serverInfo.name` is `trainlsp`; the version is the workspace version.
+- Signal also publishes empty diagnostics for the core library file; Train's
+  prelude is built from source text and has no file.
+- Signal appends a `help:` line to some messages; the Train checker has none.
+- Syntax errors (T0010, T0011) are worded differently, are reported at another
+  token and there can be more of them (the Train parser's recovery).
+- A name or carriage that cannot be found in a program of several carriages is
+  worded differently (`util__double`) and marks another range.
+- The resolver and checker do not say which file a diagnostic is in (TODO), so
+  their diagnostics are placed in the entry file. Loader and parser
+  diagnostics name their file.
+- Construct the Train front end rejects (T0099: floats, fixed arrays, tasks,
+  and others) are published as such; Signal accepts them.
+- The outline is answered even when the program has type errors (Signal
+  answers `[]`); hover needs a program that checks.
+- Hover types come from the checker's type codes. Unit, never, closures,
+  function values and generic instances (`Option<i64>`) have no code, so
+  those hovers answer null, except where the expression itself says it is `()`
+  (`say`, assignments, loops, calls of functions without a result). A string
+  literal is `str`; a `String` in a `let` with a declared `String` type may
+  print `str`. The ranges are rebuilt from the tokens because the Train parser
+  records only the first token of most expressions.
+- Definition follows the same things as Signal (functions, methods, `let`
+  locals; not parameters, `for` variables or match bindings, not types or
+  fields). Methods are found through the receiver's type code, so only
+  non-generic structs.
+- Documents are expected to be UTF-8 with ASCII identifiers (the Train
+  lexer's rule).
+
+Consequences: `trainlsp` is built by `scripts/trainself_bootstrap.py --install
+DIR` as `DIR/trainlsp`; it finds Railway through TRAIN_RAILWAY or `railway/`
+beside its executable and needs a large stack on Windows (linked with
+`/STACK:268435456`, as `trainself` is). It re-checks the whole program on every
+request, like Signal. Signal remains the editor's default server until the
+parity gaps above close.

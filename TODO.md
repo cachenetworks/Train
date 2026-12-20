@@ -209,6 +209,9 @@ by differential tests in `crates/locomotive/tests/`.
   - [ ] `f32`/`f64`, tasks and the other constructs the C backend rejects
 - [x] The linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on the repository corpus except files using tasks, `track` or closure statements, which are reported unsupported (D-074)
 - [ ] Tooling parity (formatter, language server, `train repair`, lint of closure statements and tasks) before the Rust compiler can be retired
+  - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
+  - [ ] Formatter (Rail) as its own command in Train (it exists inside `trainlsp`)
+  - [ ] Linter in Train
 
 ## Architecture: separate compiler, core, Railway and runtime
 

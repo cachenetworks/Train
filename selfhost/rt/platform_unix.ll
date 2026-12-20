@@ -89,3 +89,8 @@ define void @tr_stdout_to_stderr() {
   %r = call i32 @dup2(i32 2, i32 1)
   ret void
 }
+
+; Standard output has no text mode here.
+define void @tr_stdout_binary() {
+  ret void
+}

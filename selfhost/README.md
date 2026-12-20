@@ -50,6 +50,14 @@ retain their spelling. This frontend does not type-check, check loans or
 generate executables. Run train test from selfhost for the Train tickets.
 The Cargo selfhost integration test builds and links the shim automatically.
 
+## Language server
+
+`src/trainlsp.train` is the language server (Signal's counterpart, D-077). Build
+it with `python scripts/trainself_bootstrap.py --install DIR`; it is
+`DIR/trainlsp`, speaks LSP over standard input and output and finds Railway
+beside itself or in TRAIN_RAILWAY. `cargo test -p locomotive --test
+selfhost_lsp` compares it with Signal.
+
 ## LLVM backend
 
 `src/compile_llvm.train` reads source on stdin and prints LLVM IR;

@@ -26,6 +26,17 @@ Railway from disk (its embedded copy is gone); it keeps its own prelude
 (KNOWN_ISSUES). The self-hosted compiler compiles itself to a fixed point:
 three stages emit byte-identical C (`selfhost_fixed_point` test, D-063). What stays built in: docs/INTRINSICS.md.
 
+## Language server in Train (D-077)
+
+`selfhost/src/trainlsp.train` (`lsp_text`, `lsp_json`, `lsp_front`, `lsp_fmt`)
+is Signal ported to Train and built by `trainself`: JSON-RPC over stdio,
+diagnostics from the Train front end in process (open buffers override files
+through `loader.load_with`), hover, definition, outline and Rail formatting.
+`cargo test -p locomotive --test selfhost_lsp` builds it from the seeds and
+compares its replies with Signal's on scripted sessions; the differences it
+allows are listed in D-077. Installed by `scripts/trainself_bootstrap.py
+--install DIR`.
+
 ## LLVM backend (D-065)
 
 `selfhost/src/llvm.carriage` ports the C emitter to textual LLVM IR. Since

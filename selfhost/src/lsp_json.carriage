@@ -1,0 +1,414 @@
+carriage lsp_json;
+
+// A JSON reader for the language server. The language has no recursive
+// types, so a document is a node arena in parallel vectors: `kind` (0 null,
+// 1 false, 2 true, 3 number, 4 string, 5 array, 6 object), the integer value of
+// a number, the decoded bytes of a string (a range of `pool`), the first and
+// last child and the next sibling of a node, and, for a member of an object,
+// the bytes of its key (a range of `pool` too). Numbers keep only their
+// integer part. Anything serde_json would reject is rejected here (`ok` is
+// false).
+board lsp_text;
+
+pub struct Doc {
+    pub kind: Vec<i64>,
+    pub num: Vec<i64>,
+    pub s0: Vec<i64>,
+    pub s1: Vec<i64>,
+    pub first: Vec<i64>,
+    pub last: Vec<i64>,
+    pub next: Vec<i64>,
+    pub k0: Vec<i64>,
+    pub k1: Vec<i64>,
+    pub pool: Vec<i64>,
+    pub ok: bool,
+}
+
+struct Parser {
+    src: Vec<i64>,
+    at: u64,
+    depth: u64,
+    d: Doc,
+}
+
+fn hex(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    return -1;
+}
+
+impl Parser {
+    fn peek(&self) -> i64 {
+        if self.at < self.src.len() { return self.src[self.at]; }
+        return -1;
+    }
+
+    fn ws(&mut self) {
+        while self.at < self.src.len() {
+            let c = self.src[self.at];
+            if c == 32 || c == 9 || c == 10 || c == 13 { self.at += 1; } else { break; }
+        }
+    }
+
+    fn node(&mut self, kind: i64) -> i64 {
+        let id = self.d.kind.len() as i64;
+        self.d.kind.push(kind);
+        self.d.num.push(0);
+        self.d.s0.push(0);
+        self.d.s1.push(0);
+        self.d.first.push(-1);
+        self.d.last.push(-1);
+        self.d.next.push(-1);
+        self.d.k0.push(0);
+        self.d.k1.push(0);
+        id
+    }
+
+    fn fail(&mut self) -> i64 {
+        self.d.ok = false;
+        return -1;
+    }
+
+    fn word(&mut self, w: Vec<i64>) -> bool {
+        let mut i: u64 = 0;
+        while i < w.len() {
+            if self.at + i >= self.src.len() || self.src[self.at + i] != w[i] { return false; }
+            i += 1;
+        }
+        self.at += w.len();
+        true
+    }
+
+    // Four hex digits at `at`, or -1.
+    fn hex4(&mut self) -> i64 {
+        let mut v: i64 = 0;
+        let mut i: u64 = 0;
+        while i < 4 {
+            if self.at >= self.src.len() { return -1; }
+            let h = hex(self.src[self.at]);
+            if h < 0 { return -1; }
+            v = v * 16 + h;
+            self.at += 1;
+            i += 1;
+        }
+        v
+    }
+
+    fn utf8(&mut self, cp: i64) {
+        if cp < 128 {
+            self.d.pool.push(cp);
+        } else if cp < 2048 {
+            self.d.pool.push(192 + cp / 64);
+            self.d.pool.push(128 + cp % 64);
+        } else if cp < 65536 {
+            self.d.pool.push(224 + cp / 4096);
+            self.d.pool.push(128 + (cp / 64) % 64);
+            self.d.pool.push(128 + cp % 64);
+        } else {
+            self.d.pool.push(240 + cp / 262144);
+            self.d.pool.push(128 + (cp / 4096) % 64);
+            self.d.pool.push(128 + (cp / 64) % 64);
+            self.d.pool.push(128 + cp % 64);
+        }
+    }
+
+    // A string starting at its opening quote; its bytes go to `pool`. Returns
+    // false on a syntax error.
+    fn string_into_pool(&mut self) -> bool {
+        self.at += 1;
+        loop {
+            if self.at >= self.src.len() { return false; }
+            let c = self.src[self.at];
+            self.at += 1;
+            if c == 34 { return true; }
+            if c < 32 { return false; }
+            if c != 92 {
+                self.d.pool.push(c);
+            } else {
+                if self.at >= self.src.len() { return false; }
+                let e = self.src[self.at];
+                self.at += 1;
+                if e == 34 { self.d.pool.push(34); }
+                else if e == 92 { self.d.pool.push(92); }
+                else if e == 47 { self.d.pool.push(47); }
+                else if e == 98 { self.d.pool.push(8); }
+                else if e == 102 { self.d.pool.push(12); }
+                else if e == 110 { self.d.pool.push(10); }
+                else if e == 114 { self.d.pool.push(13); }
+                else if e == 116 { self.d.pool.push(9); }
+                else if e == 117 {
+                    let mut cp = self.hex4();
+                    if cp < 0 { return false; }
+                    if cp >= 55296 && cp < 56320 {
+                        // A high surrogate must be followed by a low one.
+                        if self.at + 1 < self.src.len() && self.src[self.at] == 92 && self.src[self.at + 1] == 117 {
+                            self.at += 2;
+                            let low = self.hex4();
+                            if low < 56320 || low > 57343 { return false; }
+                            cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
+                        } else {
+                            return false;
+                        }
+                    } else if cp >= 56320 && cp < 57344 {
+                        return false;
+                    }
+                    self.utf8(cp);
+                } else {
+                    return false;
+                }
+            }
+        }
+    }
+
+    fn number(&mut self) -> i64 {
+        let id = self.node(3);
+        let mut neg = false;
+        if self.peek() == 45 { neg = true; self.at += 1; }
+        let c = self.peek();
+        if c < 48 || c > 57 { return self.fail(); }
+        let mut v: i64 = 0;
+        if c == 48 {
+            self.at += 1;
+        } else {
+            while self.peek() >= 48 && self.peek() <= 57 {
+                let digit = self.peek() - 48;
+                if v < 922337203685477580 { v = v * 10 + digit; }
+                self.at += 1;
+            }
+        }
+        if self.peek() == 46 {
+            self.at += 1;
+            if self.peek() < 48 || self.peek() > 57 { return self.fail(); }
+            while self.peek() >= 48 && self.peek() <= 57 { self.at += 1; }
+        }
+        if self.peek() == 101 || self.peek() == 69 {
+            self.at += 1;
+            if self.peek() == 43 || self.peek() == 45 { self.at += 1; }
+            if self.peek() < 48 || self.peek() > 57 { return self.fail(); }
+            while self.peek() >= 48 && self.peek() <= 57 { self.at += 1; }
+        }
+        if neg { v = 0 - v; }
+        self.d.num[id as u64] = v;
+        id
+    }
+
+    fn append(&mut self, parent: i64, child: i64) {
+        let p = parent as u64;
+        if self.d.first[p] < 0 {
+            self.d.first[p] = child;
+        } else {
+            let l = self.d.last[p] as u64;
+            self.d.next[l] = child;
+        }
+        self.d.last[p] = child;
+    }
+
+    fn value(&mut self) -> i64 {
+        self.ws();
+        let c = self.peek();
+        if c < 0 { return self.fail(); }
+        if self.depth > 256 { return self.fail(); }
+        if c == 34 {
+            let id = self.node(4);
+            let start = self.d.pool.len();
+            if !self.string_into_pool() { return self.fail(); }
+            self.d.s0[id as u64] = start as i64;
+            self.d.s1[id as u64] = self.d.pool.len() as i64;
+            return id;
+        }
+        if c == 123 {
+            let id = self.node(6);
+            self.at += 1;
+            self.depth += 1;
+            self.ws();
+            if self.peek() == 125 {
+                self.at += 1;
+                self.depth -= 1;
+                return id;
+            }
+            loop {
+                self.ws();
+                if self.peek() != 34 { return self.fail(); }
+                let k0 = self.d.pool.len();
+                if !self.string_into_pool() { return self.fail(); }
+                let k1 = self.d.pool.len();
+                self.ws();
+                if self.peek() != 58 { return self.fail(); }
+                self.at += 1;
+                let v = self.value();
+                if v < 0 { return -1; }
+                self.d.k0[v as u64] = k0 as i64;
+                self.d.k1[v as u64] = k1 as i64;
+                self.append(id, v);
+                self.ws();
+                let d = self.peek();
+                self.at += 1;
+                if d == 44 { continue; }
+                if d == 125 { break; }
+                return self.fail();
+            }
+            self.depth -= 1;
+            return id;
+        }
+        if c == 91 {
+            let id = self.node(5);
+            self.at += 1;
+            self.depth += 1;
+            self.ws();
+            if self.peek() == 93 {
+                self.at += 1;
+                self.depth -= 1;
+                return id;
+            }
+            loop {
+                let v = self.value();
+                if v < 0 { return -1; }
+                self.append(id, v);
+                self.ws();
+                let d = self.peek();
+                self.at += 1;
+                if d == 44 { continue; }
+                if d == 93 { break; }
+                return self.fail();
+            }
+            self.depth -= 1;
+            return id;
+        }
+        if c == 116 {
+            if !self.word(lsp_text.lit(String.from("true"))) { return self.fail(); }
+            return self.node(2);
+        }
+        if c == 102 {
+            if !self.word(lsp_text.lit(String.from("false"))) { return self.fail(); }
+            return self.node(1);
+        }
+        if c == 110 {
+            if !self.word(lsp_text.lit(String.from("null"))) { return self.fail(); }
+            return self.node(0);
+        }
+        return self.number();
+    }
+}
+
+// Parse a whole document; the root is node 0.
+pub fn parse(src: Vec<i64>) -> Doc {
+    let d = Doc {
+        kind: Vec.new(), num: Vec.new(), s0: Vec.new(), s1: Vec.new(), first: Vec.new(),
+        last: Vec.new(), next: Vec.new(), k0: Vec.new(), k1: Vec.new(), pool: Vec.new(), ok: true,
+    };
+    let mut p = Parser { src: src, at: 0, depth: 0, d: d };
+    let root = p.value();
+    if root >= 0 {
+        p.ws();
+        if p.at < p.src.len() { p.d.ok = false; }
+    }
+    p.d
+}
+
+impl Doc {
+    fn range(&self, a: i64, b: i64) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec.new();
+        let mut i = a as u64;
+        while i < (b as u64) {
+            out.push(self.pool[i]);
+            i += 1;
+        }
+        out
+    }
+
+    fn key_is(&self, c: u64, key: Vec<i64>) -> bool {
+        let a = self.k0[c] as u64;
+        let b = self.k1[c] as u64;
+        if b - a != key.len() { return false; }
+        let mut i: u64 = 0;
+        while i < key.len() {
+            if self.pool[a + i] != key[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    // Child of object `node` named `name` (the last one wins), or -1.
+    pub fn get(&self, node: i64, name: String) -> i64 {
+        if node < 0 || self.kind[node as u64] != 6 { return -1; }
+        let key = lsp_text.lit(name);
+        let mut found: i64 = -1;
+        let mut c = self.first[node as u64];
+        while c >= 0 {
+            if self.key_is(c as u64, key) { found = c; }
+            c = self.next[c as u64];
+        }
+        found
+    }
+
+    // The `i`th element of array `node`, or -1.
+    pub fn at(&self, node: i64, i: u64) -> i64 {
+        if node < 0 || self.kind[node as u64] != 5 { return -1; }
+        let mut c = self.first[node as u64];
+        let mut k: u64 = 0;
+        while c >= 0 {
+            if k == i { return c; }
+            k += 1;
+            c = self.next[c as u64];
+        }
+        return -1;
+    }
+
+    pub fn is_string(&self, node: i64) -> bool { node >= 0 && self.kind[node as u64] == 4 }
+
+    pub fn is_array(&self, node: i64) -> bool { node >= 0 && self.kind[node as u64] == 5 }
+
+    // Non-negative integer (serde's `as_u64`).
+    pub fn is_uint(&self, node: i64) -> bool {
+        node >= 0 && self.kind[node as u64] == 3 && self.num[node as u64] >= 0
+    }
+
+    pub fn string(&self, node: i64) -> Vec<i64> {
+        if !self.is_string(node) { return Vec.new(); }
+        self.range(self.s0[node as u64], self.s1[node as u64])
+    }
+
+    pub fn last_child(&self, node: i64) -> i64 {
+        if node < 0 || self.kind[node as u64] != 5 { return -1; }
+        self.last[node as u64]
+    }
+
+    // Write `node` back out as JSON.
+    pub fn write(&self, node: i64, o: lsp_text.Out) -> lsp_text.Out {
+        let mut out = o;
+        if node < 0 {
+            out.lit(String.from("null"));
+            return out;
+        }
+        let n = node as u64;
+        let k = self.kind[n];
+        if k == 0 { out.lit(String.from("null")); }
+        else if k == 1 { out.lit(String.from("false")); }
+        else if k == 2 { out.lit(String.from("true")); }
+        else if k == 3 { out.num(self.num[n]); }
+        else if k == 4 { out.string(self.string(node)); }
+        else if k == 5 {
+            out.byte(91);
+            let mut c = self.first[n];
+            while c >= 0 {
+                out = self.write(c, out);
+                if self.next[c as u64] >= 0 { out.byte(44); }
+                c = self.next[c as u64];
+            }
+            out.byte(93);
+        } else {
+            out.byte(123);
+            let mut c = self.first[n];
+            while c >= 0 {
+                out.string(self.range(self.k0[c as u64], self.k1[c as u64]));
+                out.byte(58);
+                out = self.write(c, out);
+                if self.next[c as u64] >= 0 { out.byte(44); }
+                c = self.next[c as u64];
+            }
+            out.byte(125);
+        }
+        out
+    }
+}

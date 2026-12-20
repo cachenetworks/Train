@@ -91,3 +91,10 @@ define void @tr_stdout_to_stderr() {
   %r = call i32 @_dup2(i32 2, i32 1)
   ret void
 }
+
+; Standard output in binary mode, so the C library does not turn `\n` into `\r\n`.
+define void @tr_stdout_binary() {
+  ; 0x8000 is _O_BINARY.
+  %m = call i32 @_setmode(i32 1, i32 32768)
+  ret void
+}

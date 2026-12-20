@@ -229,13 +229,13 @@ fn windows() -> bool {
 }
 
 fn exe_name(name: Vec<i64>) -> Vec<i64> {
-    if windows() { return sys.cat(name, sys.b(".exe")); }
+    if windows() { return sys.cat(name, sys.b(String.from(".exe"))); }
     name
 }
 
 // ---- projects ----
 
-fn manifest_file() -> Vec<i64> { sys.b("manifest.freight") }
+fn manifest_file() -> Vec<i64> { sys.b(String.from("manifest.freight")) }
 
 struct Proj {
     ok: bool,
@@ -246,7 +246,7 @@ struct Proj {
 }
 
 fn no_project(msg: String) -> Proj {
-    Proj { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b("")).m, pkgs: Vec.new() }
+    Proj { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m, pkgs: Vec.new() }
 }
 
 struct Parent {
@@ -335,11 +335,11 @@ fn header(o: Opts) {
         sys.err("Locomotive {version()}");
     } else {
         // "TRAIN COMPILER - LOCOMOTIVE v..." with a real em dash.
-        let mut line = sys.b("TRAIN COMPILER ");
+        let mut line = sys.b(String.from("TRAIN COMPILER "));
         line.push(226);
         line.push(128);
         line.push(148);
-        line = sys.cat(line, sys.b(" LOCOMOTIVE v"));
+        line = sys.cat(line, sys.b(String.from(" LOCOMOTIVE v")));
         line = sys.cat(line, sys.b(version()));
         sys.err_bytes(line);
         sys.err(String.new());
@@ -354,9 +354,9 @@ fn stage(o: Opts, themed: String, plain: String) {
     if o.color {
         let mut line: Vec<i64> = Vec.new();
         line.push(27);
-        line = sys.cat(line, sys.b("[1;32m[OK]"));
+        line = sys.cat(line, sys.b(String.from("[1;32m[OK]")));
         line.push(27);
-        line = sys.cat(line, sys.b("[0m "));
+        line = sys.cat(line, sys.b(String.from("[0m ")));
         line = sys.cat(line, sys.b(text));
         sys.err_bytes(line);
     } else {
@@ -372,18 +372,18 @@ fn plural(n: u64, word: String) -> String {
 // ---- compiling ----
 
 fn profile(o: Opts) -> Vec<i64> {
-    if o.release { return sys.b("release"); }
-    sys.b("debug")
+    if o.release { return sys.b(String.from("release")); }
+    sys.b(String.from("debug"))
 }
 
 // The Railway directory: the flag, else TRAIN_RAILWAY (read by the loader),
 // else the copy beside this executable.
 fn railway_dir(o: Opts) -> Vec<i64> {
     if o.railway.len() > 0 { return o.railway; }
-    let env = sys.env(sys.b("TRAIN_RAILWAY"));
+    let env = sys.env(sys.b(String.from("TRAIN_RAILWAY")));
     if env.ok { return env.text; }
-    let beside = sys.join_native(own_dir(), sys.b("railway"));
-    if sys.is_file(sys.join_native(beside, sys.b("railway.toml"))) { return beside; }
+    let beside = sys.join_native(own_dir(), sys.b(String.from("railway")));
+    if sys.is_file(sys.join_native(beside, sys.b(String.from("railway.toml")))) { return beside; }
     Vec.new()
 }
 
@@ -422,7 +422,7 @@ fn cancelled(o: Opts, errors: u64) {
     if o.professional {
         sys.err("Build failed: {counted}, 0 warnings.");
     } else {
-        sys.err("Departure cancelled.");
+        sys.err(String.from("Departure cancelled."));
         sys.err("{counted}, 0 warnings.");
     }
 }
@@ -475,17 +475,17 @@ fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
 }
 
 fn find_clang() -> Vec<i64> {
-    let named = sys.env(sys.b("TRAIN_CLANG"));
+    let named = sys.env(sys.b(String.from("TRAIN_CLANG")));
     if named.ok && named.text.len() > 0 { return named.text; }
-    if windows() && sys.is_file(sys.b("C:/Program Files/LLVM/bin/clang.exe")) { return sys.b("C:/Program Files/LLVM/bin/clang.exe"); }
-    sys.b("clang")
+    if windows() && sys.is_file(sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe"))) { return sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe")); }
+    sys.b(String.from("clang"))
 }
 
 fn find_rt() -> Vec<i64> {
-    let named = sys.env(sys.b("TRAIN_RT"));
-    let mut dir = sys.join_native(own_dir(), sys.b("rt"));
+    let named = sys.env(sys.b(String.from("TRAIN_RT")));
+    let mut dir = sys.join_native(own_dir(), sys.b(String.from("rt")));
     if named.ok && named.text.len() > 0 { dir = named.text; }
-    if !sys.is_file(sys.join_native(dir, sys.b("rt.ll"))) {
+    if !sys.is_file(sys.join_native(dir, sys.b(String.from("rt.ll")))) {
         let shown = sys.t(dir);
         tool_error("no runtime in `{shown}` (rt.ll not found); set TRAIN_RT");
     }
@@ -521,7 +521,7 @@ fn native_inputs(p: Proj) -> Vec<i64> {
     while i < p.m.native.len() {
         let v = p.m.native[i].value;
         i += 1;
-        if sys.starts_with(v, sys.b("lib:")) {
+        if sys.starts_with(v, sys.b(String.from("lib:"))) {
             let name = sys.sub(v, 4, v.len());
             let mut valid = name.len() > 0 && name[0] != 45;
             let mut k: u64 = 0;
@@ -535,15 +535,15 @@ fn native_inputs(p: Proj) -> Vec<i64> {
                 let shown = sys.t(name);
                 tool_error("invalid system library name `{shown}`");
             }
-            if windows() { out = quoted(out, sys.cat(name, sys.b(".lib"))); }
-            else { out = quoted(out, sys.cat(sys.b("-l"), name)); }
+            if windows() { out = quoted(out, sys.cat(name, sys.b(String.from(".lib")))); }
+            else { out = quoted(out, sys.cat(sys.b(String.from("-l")), name)); }
         } else {
             let path = sys.join_native(p.root, v);
             let mut ext: Vec<i64> = Vec.new();
             let dot = last_dot(v);
             if dot >= 0 { ext = lower(sys.sub(v, (dot as u64) + 1, v.len())); }
-            let mut allowed = sys.eq(ext, sys.b("o")) || sys.eq(ext, sys.b("a"));
-            if windows() { allowed = sys.eq(ext, sys.b("obj")) || sys.eq(ext, sys.b("o")) || sys.eq(ext, sys.b("lib")); }
+            let mut allowed = sys.eq(ext, sys.b(String.from("o"))) || sys.eq(ext, sys.b(String.from("a")));
+            if windows() { allowed = sys.eq(ext, sys.b(String.from("obj"))) || sys.eq(ext, sys.b(String.from("o"))) || sys.eq(ext, sys.b(String.from("lib"))); }
             if !allowed {
                 let shown = sys.t(path);
                 tool_error("unsupported native input `{shown}`: use a target object or static library");
@@ -575,12 +575,12 @@ fn base_name(path: Vec<i64>) -> Vec<i64> {
 // Link `ir` with the runtime into `exe`; an empty string on success, else
 // what went wrong.
 fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) -> String {
-    let obj_dir = sys.join_native(out_dir, sys.b("obj"));
+    let obj_dir = sys.join_native(out_dir, sys.b(String.from("obj")));
     if !sys.mkdir_all(obj_dir) {
         let shown = sys.t(obj_dir);
         return "cannot create `{shown}`";
     }
-    let ir_path = sys.cat(sys.join_native(obj_dir, base_name(exe)), sys.b(".ll"));
+    let ir_path = sys.cat(sys.join_native(obj_dir, base_name(exe)), sys.b(String.from(".ll")));
     if !driver.write_ir(ir_path, ir) {
         let shown = sys.t(ir_path);
         return "cannot write `{shown}`";
@@ -588,24 +588,24 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
     let clang = find_clang();
-    let mut platform = sys.b("platform_unix.ll");
-    if windows() { platform = sys.b("platform_windows.ll"); }
+    let mut platform = sys.b(String.from("platform_unix.ll"));
+    if windows() { platform = sys.b(String.from("platform_windows.ll")); }
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
     command.push(34);
     command = sys.cat(command, clang);
     command.push(34);
-    if o.release { command = sys.cat(command, sys.b(" -O2 -Wno-override-module")); }
-    else { command = sys.cat(command, sys.b(" -O1 -Wno-override-module")); }
+    if o.release { command = sys.cat(command, sys.b(String.from(" -O2 -Wno-override-module"))); }
+    else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
     command = quoted(command, ir_path);
-    command = quoted(command, sys.join_native(rt, sys.b("rt.ll")));
-    command = quoted(command, sys.join_native(rt, sys.b("arith.ll")));
-    command = quoted(command, sys.join_native(rt, sys.b("mem.ll")));
-    command = quoted(command, sys.join_native(rt, sys.b("exit.ll")));
+    command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
+    command = quoted(command, sys.join_native(rt, sys.b(String.from("arith.ll"))));
+    command = quoted(command, sys.join_native(rt, sys.b(String.from("mem.ll"))));
+    command = quoted(command, sys.join_native(rt, sys.b(String.from("exit.ll"))));
     command = quoted(command, sys.join_native(rt, platform));
     command = sys.cat(command, native_inputs(p));
-    command = sys.cat(command, sys.b(" -o"));
+    command = sys.cat(command, sys.b(String.from(" -o")));
     command = quoted(command, exe);
     if windows() { command.push(34); }
     let status = sys.run(command);
@@ -623,7 +623,7 @@ fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>
 }
 
 fn src_entry(p: Proj) -> Vec<i64> {
-    sys.join_native(sys.join_native(p.root, sys.b("src")), sys.b("main.train"))
+    sys.join_native(sys.join_native(p.root, sys.b(String.from("src"))), sys.b(String.from("main.train")))
 }
 
 // Build the project; returns the executable path.
@@ -634,7 +634,7 @@ fn assemble(o: Opts) -> Vec<i64> {
     if !p.ok { tool_error(p.err); }
     header(o);
     let prof = profile(o);
-    let out_dir = sys.join_native(sys.join_native(p.root, sys.b("build")), prof);
+    let out_dir = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), prof);
     let exe = sys.join_native(out_dir, exe_name(p.m.name));
     build_exe(o, p, src_entry(p), out_dir, exe);
     stage(o, String.from("All signals green"), String.from("Done"));
@@ -645,10 +645,10 @@ fn assemble(o: Opts) -> Vec<i64> {
         if o.professional {
             sys.err("Built {shown} [{prof_name}]");
         } else {
-            sys.err("");
-            sys.err("ALL ABOARD!");
+            sys.err(String.from(""));
+            sys.err(String.from("ALL ABOARD!"));
             sys.err("Departure successful: {shown} [{prof_name}]");
-            sys.err("");
+            sys.err(String.from(""));
         }
     }
     exe
@@ -703,7 +703,7 @@ fn remove_tree(dir: Vec<i64>) {
 fn cmd_clean() {
     let p = find_project(false);
     if !p.ok { tool_error(p.err); }
-    let dir = sys.join_native(p.root, sys.b("build"));
+    let dir = sys.join_native(p.root, sys.b(String.from("build")));
     if sys.kind(dir) != 0 {
         remove_tree(dir);
         if sys.kind(dir) != 0 {
@@ -725,7 +725,7 @@ fn find_tickets(dir: Vec<i64>, found: Vec<Vec<i64>>) -> Vec<Vec<i64>> {
         let path = sys.join_native(dir, names.names[i]);
         if sys.is_dir(path) {
             out = find_tickets(path, out);
-        } else if sys.ends_with(names.names[i], sys.b(".ticket")) && names.names[i].len() > 7 {
+        } else if sys.ends_with(names.names[i], sys.b(String.from(".ticket"))) && names.names[i].len() > 7 {
             out.push(path);
         }
         i += 1;
@@ -776,7 +776,7 @@ fn named_entry(text: Vec<i64>, n: Named, name: String) -> Vec<i64> {
     if n.has_depart && n.from <= n.to && n.to <= text.len() {
         return sys.cat(sys.cat(sys.sub(text, 0, n.from), call), sys.sub(text, n.to, text.len()));
     }
-    sys.cat(sys.cat(sys.cat(text, sys.b("\n")), call), sys.b("\n"))
+    sys.cat(sys.cat(sys.cat(text, sys.b(String.from("\n"))), call), sys.b(String.from("\n")))
 }
 
 fn contains(hay: Vec<i64>, needle: Vec<i64>) -> bool {
@@ -810,14 +810,14 @@ struct Case {
 }
 
 fn case_id(c: Case) -> Vec<i64> {
-    if c.has_name { return sys.cat(sys.cat(c.rel, sys.b("::")), sys.b(c.name)); }
+    if c.has_name { return sys.cat(sys.cat(c.rel, sys.b(String.from("::"))), sys.b(c.name)); }
     c.rel
 }
 
 // A file name for the case's executable.
 fn case_stem(id: Vec<i64>) -> Vec<i64> {
     let mut base = id;
-    if sys.ends_with(base, sys.b(".ticket")) { base = sys.sub(base, 0, base.len() - 7); }
+    if sys.ends_with(base, sys.b(String.from(".ticket"))) { base = sys.sub(base, 0, base.len() - 7); }
     let mut out: Vec<i64> = Vec.new();
     let mut i: u64 = 0;
     while i < base.len() {
@@ -832,11 +832,11 @@ fn case_stem(id: Vec<i64>) -> Vec<i64> {
 // next to the project's sources so that `board` finds them; returns the
 // diagnostics and IR.
 fn build_ticket(o: Opts, p: Proj, ticket: Vec<i64>, text: Vec<i64>, want_ir: bool) -> driver.Built {
-    let src = sys.join_native(p.root, sys.b("src"));
+    let src = sys.join_native(p.root, sys.b(String.from("src")));
     let mut entry = ticket;
     let mut temp = false;
     if sys.is_dir(src) {
-        entry = sys.join_native(src, sys.b("ticket-entry.train"));
+        entry = sys.join_native(src, sys.b(String.from("ticket-entry.train")));
         temp = true;
     }
     if temp && !sys.write(entry, text) {
@@ -875,16 +875,16 @@ fn run_case(o: Opts, p: Proj, c: Case, work: Vec<i64>) -> String {
     let failure = link_program(o, p, built.ir, work, exe);
     if failure.len() > 0 { return failure; }
     // Standard output is discarded; standard error is kept for the report.
-    let errfile = sys.cat(exe, sys.b(".stderr"));
+    let errfile = sys.cat(exe, sys.b(String.from(".stderr")));
     sys.flush();
     let mut status: i32 = 0;
     if windows() {
         status = sys.spawn(exe, errfile, o.timeout as i32);
     } else {
-        let mut command = sys.b("timeout -s KILL ");
+        let mut command = sys.b(String.from("timeout -s KILL "));
         command = sys.cat(command, sys.number(o.timeout));
         command = quoted(command, exe);
-        command = sys.cat(command, sys.b(" >/dev/null 2>"));
+        command = sys.cat(command, sys.b(String.from(" >/dev/null 2>")));
         command = quoted(command, errfile);
         status = sys.run(command);
         if status == 137 { status = -2; }
@@ -906,12 +906,12 @@ fn cmd_test(o: Opts) {
     reject_json(o);
     let p = find_project(o.locked);
     if !p.ok { tool_error(p.err); }
-    let tickets = find_tickets(sys.join_native(p.root, sys.b("tests")), Vec.new());
+    let tickets = find_tickets(sys.join_native(p.root, sys.b(String.from("tests"))), Vec.new());
     if tickets.len() == 0 {
-        sys.err("No tickets found under tests/. Add a `.ticket` file containing a `depart` block.");
+        sys.err(String.from("No tickets found under tests/. Add a `.ticket` file containing a `depart` block."));
         return;
     }
-    let work = sys.join_native(sys.join_native(sys.join_native(p.root, sys.b("build")), profile(o)), sys.b("tickets"));
+    let work = sys.join_native(sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), profile(o)), sys.b(String.from("tickets")));
     let mut quiet = o;
     quiet.quiet = true;
     let mut passed: u64 = 0;
@@ -954,7 +954,7 @@ fn cmd_test(o: Opts) {
     }
     let filtered = total - selected.len();
     sys.err("Checking {selected.len()} test(s)");
-    sys.err("");
+    sys.err(String.from(""));
     i = 0;
     while i < selected.len() {
         let c = selected[i];
@@ -963,7 +963,7 @@ fn cmd_test(o: Opts) {
         if why.len() == 0 { passed += 1; } else { failed += 1; }
         report_case(case_id(c), why.len() == 0, why);
     }
-    sys.err("");
+    sys.err(String.from(""));
     if filtered > 0 { sys.err("result: {passed} passed, {failed} failed, {filtered} filtered out"); }
     else { sys.err("result: {passed} passed, {failed} failed"); }
     if failed > 0 { sys.exit(1); }
@@ -972,11 +972,11 @@ fn cmd_test(o: Opts) {
 // ---- new and init ----
 
 fn main_template() -> Vec<i64> {
-    sys.b("depart {{\n    say(\"Hello from Train!\");\n\n    let a = 20;\n    let b = 22;\n\n    say(\"The answer is {{a + b}}\");\n}}\n")
+    sys.b(String.from("depart {{\n    say(\"Hello from Train!\");\n\n    let a = 20;\n    let b = 22;\n\n    say(\"The answer is {{a + b}}\");\n}}\n"))
 }
 
 fn ticket_template() -> Vec<i64> {
-    sys.b("fn add(a: i64, b: i64) -> i64 {{\n    a + b\n}}\n\ndepart {{\n    assert(add(20, 22) == 42);\n    say(\"addition works\");\n}}\n")
+    sys.b(String.from("fn add(a: i64, b: i64) -> i64 {{\n    a + b\n}}\n\ndepart {{\n    assert(add(20, 22) == 42);\n    say(\"addition works\");\n}}\n"))
 }
 
 // `dir` joined with a `/`-separated relative path.
@@ -998,9 +998,9 @@ fn rel_path(dir: Vec<i64>, rel: Vec<i64>) -> Vec<i64> {
 fn scaffold(dir: Vec<i64>, name: Vec<i64>) {
     let mut rels: Vec<Vec<i64>> = Vec.new();
     rels.push(manifest_file());
-    rels.push(sys.b("src/main.train"));
-    rels.push(sys.b("tests/basics.ticket"));
-    rels.push(sys.b(".gitignore"));
+    rels.push(sys.b(String.from("src/main.train")));
+    rels.push(sys.b(String.from("tests/basics.ticket")));
+    rels.push(sys.b(String.from(".gitignore")));
     let mut i: u64 = 0;
     while i < rels.len() {
         let path = rel_path(dir, rels[i]);
@@ -1014,7 +1014,7 @@ fn scaffold(dir: Vec<i64>, name: Vec<i64>) {
     contents.push(manifest.template(name));
     contents.push(main_template());
     contents.push(ticket_template());
-    contents.push(sys.b("/build/\n"));
+    contents.push(sys.b(String.from("/build/\n")));
     i = 0;
     while i < rels.len() {
         let path = rel_path(dir, rels[i]);
@@ -1056,7 +1056,7 @@ fn cmd_init() {
     let here = sys.cwd();
     if !here.ok { tool_error(String.from("cannot find the working directory")); }
     let mut name = base_name(here.text);
-    if !manifest.valid_name(name) { name = sys.b("train-project"); }
+    if !manifest.valid_name(name) { name = sys.b(String.from("train-project")); }
     scaffold(here.text, name);
     let shown = sys.t(name);
     say("Initialised Train project `{shown}`. Run `train depart` to start.");
@@ -1067,8 +1067,8 @@ fn cmd_init() {
 fn cmd_publish(o: Opts) {
     let p = find_project(o.locked);
     if !p.ok { tool_error(p.err); }
-    let lib = rel_path(p.root, sys.b("src/lib.carriage"));
-    let main = rel_path(p.root, sys.b("src/main.train"));
+    let lib = rel_path(p.root, sys.b(String.from("src/lib.carriage")));
+    let main = rel_path(p.root, sys.b(String.from("src/main.train")));
     let module = sys.replace(p.m.name, 45, 95);
     if !sys.is_file(lib) && !sys.is_file(main) {
         tool_error(String.from("nothing to publish: add src/lib.carriage (a library) or src/main.train"));
@@ -1076,15 +1076,15 @@ fn cmd_publish(o: Opts) {
     // A library is checked by boarding it from a throwaway entry point.
     let mut with_self = p;
     if sys.is_file(lib) {
-        let check_entry = rel_path(p.root, sys.b("src/publish-check.train"));
-        let text = sys.cat(sys.cat(sys.b("board "), module), sys.b(";\ndepart {{}}\n"));
+        let check_entry = rel_path(p.root, sys.b(String.from("src/publish-check.train")));
+        let text = sys.cat(sys.cat(sys.b(String.from("board ")), module), sys.b(String.from(";\ndepart {{}}\n")));
         if !sys.write(check_entry, text) { tool_error(String.from("cannot write src/publish-check.train")); }
         with_self.pkgs.push(freight.Resolved { name: p.m.name, version: p.m.version, root: p.root, checksum: Vec.new(), depot: false });
         let built = driver.compile(request(o, with_self, check_entry), true, Vec.new());
         sys.remove(check_entry);
         if !built.ok {
             show_diags(built.diags);
-            sys.err("train publish: fix the errors above first; nothing was published.");
+            sys.err(String.from("train publish: fix the errors above first; nothing was published."));
             sys.exit(1);
         }
     }
@@ -1092,7 +1092,7 @@ fn cmd_publish(o: Opts) {
         let built = driver.compile(request(o, p, main), true, Vec.new());
         if !built.ok {
             show_diags(built.diags);
-            sys.err("train publish: fix the errors above first; nothing was published.");
+            sys.err(String.from("train publish: fix the errors above first; nothing was published."));
             sys.exit(1);
         }
     }

@@ -25,6 +25,7 @@ object = { version = "0.40", default-features = false, features = ["read"] }
 [dev-dependencies]
 proptest.workspace = true
 train-fmt.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 cc.workspace = true

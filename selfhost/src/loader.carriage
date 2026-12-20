@@ -31,7 +31,7 @@ impl Table {
         self.starts.len()
     }
 
-    fn add(&mut self, bytes: Vec<i64>) {
+    pub fn add(&mut self, bytes: Vec<i64>) {
         self.starts.push(self.data.len() as i64);
         let mut i: u64 = 0;
         while i < bytes.len() {
@@ -300,6 +300,26 @@ struct Loader {
     // Arena sizes at the start of each module (stride 8: exprs, types, pats,
     // items, lets, params, fors, closure params), plus one closing record.
     marks: Vec<u64>,
+    // Editor buffers that stand in for files on disk: normalised path keys
+    // (see `path_key`) and the text of each, index for index.
+    ov_keys: Table,
+    ov_srcs: Table,
+    fold: bool,
+}
+
+// A path as compared against editor buffers: separators are `/`, and ASCII
+// letters are lower case when `fold` is set (Windows).
+pub fn path_key(path: Vec<i64>, fold: bool) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let c = path[i];
+        if c == 92 { out.push(47); }
+        else if fold && c >= 65 && c <= 90 { out.push(c + 32); }
+        else { out.push(c); }
+        i += 1;
+    }
+    out
 }
 
 // 0 = other, 1 = board, 2 = carriage, 3 = depart
@@ -442,6 +462,17 @@ impl Loader {
         a
     }
 
+    fn has_file(&self, path: Vec<i64>) -> bool {
+        if self.ov_keys.find(path_key(path, self.fold)) >= 0 { return true; }
+        exists(path)
+    }
+
+    fn read_at(&self, path: Vec<i64>) -> Read {
+        let at = self.ov_keys.find(path_key(path, self.fold));
+        if at >= 0 { return Read { found: true, bytes: self.ov_srcs.get(at as u64) }; }
+        read_file(path)
+    }
+
     // Find the file for `target`, boarded from module `m`, and load it. Looked
     // up next to the boarding file, then next to the entry file.
     fn queue(&mut self, m: u64, target: Vec<i64>, start: u64, end: u64) {
@@ -469,7 +500,7 @@ impl Loader {
                 }
             }
             real = concat(real, ext());
-            let found = read_file(real);
+            let found = self.read_at(real);
             if !found.found {
                 self.diag(String.from("T0032"), "package `{text(head)}` has no carriage `{wanted}`", m, start, end);
                 return;
@@ -497,7 +528,7 @@ impl Loader {
                 k += 1;
             }
             real = concat(real, ext());
-            let lib = read_file(real);
+            let lib = self.read_at(real);
             if !lib.found {
                 self.diag(String.from("T0032"), "no Railway module `{wanted}`", m, start, end);
                 return;
@@ -514,11 +545,11 @@ impl Loader {
         let file_name = concat(slashed(target), ext());
         let beside = concat(dir_of(self.paths.get(m)), file_name);
         let mut found = beside;
-        let mut ok = exists(found);
+        let mut ok = self.has_file(found);
         if !ok {
             let at_root = concat(self.root, file_name);
             found = at_root;
-            ok = exists(found);
+            ok = self.has_file(found);
         }
         if !ok {
             self.diag(String.from("T0032"), "cannot find carriage `{wanted}`", m, start, end);
@@ -528,7 +559,7 @@ impl Loader {
             self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
             return;
         }
-        let read = read_file(found);
+        let read = self.read_at(found);
         self.names.add(target);
         self.paths.add(found);
         self.srcs.add(read.bytes);
@@ -587,6 +618,12 @@ fn with_slash(dir: Vec<i64>) -> Vec<i64> {
 // dependency package, whose carriages are read from `directory/src`. Railway
 // is never embedded in the compiler.
 pub fn load(request: Vec<i64>) -> LoadOut {
+    load_with(request, new_table(), new_table(), false)
+}
+
+// `load`, with editor buffers standing in for files on disk: `ov_keys` holds
+// `path_key`s and `ov_srcs` the text of each, index for index.
+pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) -> LoadOut {
     let first = line_at(request, 0);
     let mut at = first.len() + 1;
     let second = line_at(request, at);
@@ -628,9 +665,12 @@ pub fn load(request: Vec<i64>) -> LoadOut {
         pkg_names: pkg_names,
         pkg_dirs: pkg_dirs,
         marks: Vec.new(),
+        ov_keys: ov_keys,
+        ov_srcs: ov_srcs,
+        fold: fold,
     };
     let mut shared = ast.new_ast();
-    let read = read_file(entry);
+    let read = l.read_at(entry);
     if !read.found {
         l.names.add(main_name());
         l.paths.add(entry);

@@ -16,6 +16,9 @@ declare void @exit(i32)
 declare void @tr_err(i64)
 ; Read up to `size` bytes of standard input (binary); 0 at end, -1 on error.
 declare i64 @tr_stdin_read(ptr, i64)
+; Switch standard output to binary mode (a no-op where there is no difference).
+declare void @tr_stdout_binary()
+declare i32 @fflush(ptr)
 
 @io.buffer = internal global [4096 x i8] zeroinitializer
 @io.have = internal global i64 0
@@ -206,4 +209,17 @@ take:
   ret i32 %r
 none:
   ret i32 -1
+}
+
+; Standard output for a server that talks over a pipe (the language server):
+; binary mode, so `\n` stays one byte, and a flush after each message. The
+; bytes themselves are written with `putchar`, as `say` does.
+define void @loco_stdout_binary() {
+  call void @tr_stdout_binary()
+  ret void
+}
+
+define void @loco_flush() {
+  %r = call i32 @fflush(ptr null)
+  ret void
 }

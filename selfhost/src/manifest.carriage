@@ -200,7 +200,7 @@ impl P {
             let key = self.toks[self.pos].text;
             self.pos += 1;
             let mut full = key;
-            if prefix.len() > 0 { full = sys.cat(sys.cat(prefix, sys.b(".")), key); }
+            if prefix.len() > 0 { full = sys.cat(sys.cat(prefix, sys.b(String.from("."))), key); }
             let shown = sys.t(full);
             if self.punct_at(123) {
                 if !self.table(full) { return false; }
@@ -258,7 +258,7 @@ pub fn parse(src: Vec<i64>) -> Parsed {
     let lexed = tokenize(src);
     if !lexed.ok { return failure(lexed.err); }
     let mut p = P { toks: lexed.toks, pos: 0, entries: Vec.new(), err: String.new() };
-    let first_ok = p.pos < p.toks.len() && p.toks[0].kind == 0 && sys.eq(p.toks[0].text, sys.b("freight"));
+    let first_ok = p.pos < p.toks.len() && p.toks[0].kind == 0 && sys.eq(p.toks[0].text, sys.b(String.from("freight")));
     p.pos += 1;
     if !first_ok { return failure(String.from("line 1: a manifest starts with `freight {{`")); }
     if !p.table(Vec.new()) { return failure(p.err); }
@@ -273,19 +273,19 @@ pub fn parse(src: Vec<i64>) -> Parsed {
         let v = p.entries[i].value;
         let shown = sys.t(k);
         i += 1;
-        if sys.eq(k, sys.b("name")) { m.name = v; }
-        else if sys.eq(k, sys.b("version")) { m.version = v; }
-        else if sys.eq(k, sys.b("edition")) { m.has_edition = true; m.edition = v; }
-        else if sys.eq(k, sys.b("license")) { m.has_license = true; m.license = v; }
-        else if sys.starts_with(k, sys.b("dependencies.")) {
+        if sys.eq(k, sys.b(String.from("name"))) { m.name = v; }
+        else if sys.eq(k, sys.b(String.from("version"))) { m.version = v; }
+        else if sys.eq(k, sys.b(String.from("edition"))) { m.has_edition = true; m.edition = v; }
+        else if sys.eq(k, sys.b(String.from("license"))) { m.has_license = true; m.license = v; }
+        else if sys.starts_with(k, sys.b(String.from("dependencies."))) {
             let rest = sys.sub(k, 13, k.len());
             let at = dot(rest);
             let mut name = rest;
-            let mut field = sys.b("version");
+            let mut field = sys.b(String.from("version"));
             if at >= 0 {
                 name = sys.sub(rest, 0, at as u64);
                 field = sys.sub(rest, (at as u64) + 1, rest.len());
-                if !sys.eq(field, sys.b("path")) && !sys.eq(field, sys.b("version")) {
+                if !sys.eq(field, sys.b(String.from("path"))) && !sys.eq(field, sys.b(String.from("version"))) {
                     return failure("unknown dependency key `{shown}`: use `path` or `version`");
                 }
             }
@@ -308,14 +308,14 @@ pub fn parse(src: Vec<i64>) -> Parsed {
                 }
             }
             let idx = dep_slot(m, name);
-            if sys.eq(field, sys.b("path")) {
+            if sys.eq(field, sys.b(String.from("path"))) {
                 m.deps[idx].has_path = true;
                 m.deps[idx].path = v;
             } else {
                 m.deps[idx].has_version = true;
                 m.deps[idx].version = v;
             }
-        } else if sys.starts_with(k, sys.b("native.")) {
+        } else if sys.starts_with(k, sys.b(String.from("native."))) {
             let alias = sys.sub(k, 7, k.len());
             if sys.has(alias, 46) || v.len() == 0 {
                 return failure("invalid native input `{shown}`: expected a nonempty file path");
@@ -337,7 +337,7 @@ pub fn parse(src: Vec<i64>) -> Parsed {
 
 // The manifest `train new` writes.
 pub fn template(name: Vec<i64>) -> Vec<i64> {
-    let mut out = sys.b("freight {{\n    name: \"");
+    let mut out = sys.b(String.from("freight {{\n    name: \""));
     out = sys.cat(out, name);
-    sys.cat(out, sys.b("\",\n    version: \"0.1.0\",\n    edition: \"2026\",\n\n    dependencies {{\n    }}\n}}\n"))
+    sys.cat(out, sys.b(String.from("\",\n    version: \"0.1.0\",\n    edition: \"2026\",\n\n    dependencies {{\n    }}\n}}\n")))
 }

@@ -26,6 +26,8 @@ DIR/trainlint, the linter written in Train (selfhost/src/trainlint.train),
 with the installed compiler.
 compiler looks for its runtime and standard library, and builds the project
 tool DIR/train (selfhost/src/train.train) with that compiler.
+compiler looks for its runtime and standard library, and builds the language
+server DIR/trainlsp with it.
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -178,6 +180,18 @@ def main():
                 command += ["--link", "-Wl,/STACK:268435456"]
             emit(final, command)
             print("installed: %s" % tool)
+            # The language server, written in Train and built by the compiler just installed.
+            server = os.path.join(target, "trainlsp" + SUFFIX)
+            command = [final, os.path.join(SELF, "src", "trainlsp.train"), "--rt", os.path.join(target, "rt"), "--clang", clang]
+            for name in ("io.ll", "cli.ll"):
+                command += ["--link", os.path.join(RT, name)]
+            if WINDOWS:
+                command += ["--link", "-Wl,/STACK:268435456"]
+            command += ["-o", server]
+            done = subprocess.run(command, capture_output=True, text=True)
+            if done.returncode != 0:
+                sys.exit("trainself_bootstrap: building trainlsp failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
+            print("installed: %s" % server)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

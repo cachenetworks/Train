@@ -1,0 +1,318 @@
+carriage lsp_text;
+
+// Byte-string helpers for the language server (`trainlsp`): text is a vector
+// of bytes, output is built in an `Out`, and positions are LSP positions (zero
+// based lines, UTF-16 columns). Port of `crates/train-lsp/src/position.rs` and
+// the URI functions in `crates/train-lsp/src/main.rs`.
+
+// The printable ASCII characters in order, starting at byte 32.
+fn table() -> String {
+    String.from(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{{|}}~")
+}
+
+// The bytes of an ASCII text (the language cannot read a String's bytes).
+pub fn lit(s: String) -> Vec<i64> {
+    let t = table();
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s.slice(i, i + 1);
+        if c == String.from("\n") {
+            out.push(10);
+        } else if c == String.from("\r") {
+            out.push(13);
+        } else if c == String.from("\t") {
+            out.push(9);
+        } else {
+            let mut j: u64 = 0;
+            while j < t.len() {
+                if t.slice(j, j + 1) == c {
+                    out.push(32 + (j as i64));
+                    break;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn starts_with(a: Vec<i64>, prefix: Vec<i64>) -> bool {
+    if prefix.len() > a.len() { return false; }
+    let mut i: u64 = 0;
+    while i < prefix.len() {
+        if a[i] != prefix[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn from(a: Vec<i64>, start: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = start;
+    while i < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn part(a: Vec<i64>, start: u64, end: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = start;
+    while i < end && i < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn join(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> {
+    let mut out = a;
+    let mut i: u64 = 0;
+    while i < b.len() {
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+fn is_alpha(c: i64) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+fn hex_value(c: i64) -> i64 {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    return -1;
+}
+
+pub fn hex_digit(n: i64) -> i64 {
+    if n < 10 { return 48 + n; }
+    55 + n
+}
+
+// Output being built: JSON text, or a whole message.
+pub struct Out { pub b: Vec<i64> }
+
+impl Out {
+    pub fn byte(&mut self, c: i64) { self.b.push(c); }
+
+    pub fn lit(&mut self, s: String) {
+        let v = lit(s);
+        let mut i: u64 = 0;
+        while i < v.len() {
+            self.b.push(v[i]);
+            i += 1;
+        }
+    }
+
+    pub fn bytes(&mut self, v: Vec<i64>) {
+        let mut i: u64 = 0;
+        while i < v.len() {
+            self.b.push(v[i]);
+            i += 1;
+        }
+    }
+
+    pub fn num(&mut self, n: i64) {
+        if n < 0 {
+            self.b.push(45);
+            self.unsigned(0 - n);
+        } else {
+            self.unsigned(n);
+        }
+    }
+
+    fn unsigned(&mut self, n: i64) {
+        if n >= 10 { self.unsigned(n / 10); }
+        self.b.push(48 + n % 10);
+    }
+
+    // A JSON string literal for UTF-8 bytes.
+    pub fn string(&mut self, v: Vec<i64>) {
+        self.b.push(34);
+        let mut i: u64 = 0;
+        while i < v.len() {
+            let c = v[i];
+            if c == 34 {
+                self.b.push(92);
+                self.b.push(34);
+            } else if c == 92 {
+                self.b.push(92);
+                self.b.push(92);
+            } else if c == 10 {
+                self.b.push(92);
+                self.b.push(110);
+            } else if c == 13 {
+                self.b.push(92);
+                self.b.push(114);
+            } else if c == 9 {
+                self.b.push(92);
+                self.b.push(116);
+            } else if c < 32 {
+                self.lit(String.from("\\u00"));
+                self.b.push(hex_digit(c / 16));
+                self.b.push(hex_digit(c % 16));
+            } else {
+                self.b.push(c);
+            }
+            i += 1;
+        }
+        self.b.push(34);
+    }
+}
+
+pub fn new_out() -> Out { Out { b: Vec.new() } }
+
+// `file://` URI to a path; `ok` is false when it is not one or is malformed.
+pub struct Path { pub ok: bool, pub bytes: Vec<i64> }
+
+pub fn uri_to_path(uri: Vec<i64>) -> Path {
+    let none = Path { ok: false, bytes: Vec.new() };
+    if !starts_with(uri, lit(String.from("file://"))) { return none; }
+    let mut s: Vec<i64> = Vec.new();
+    let mut i: u64 = 7;
+    while i < uri.len() {
+        let c = uri[i];
+        if c == 37 && i + 2 < uri.len() {
+            let hi = hex_value(uri[i + 1]);
+            let lo = hex_value(uri[i + 2]);
+            if hi < 0 || lo < 0 { return none; }
+            s.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            s.push(c);
+            i += 1;
+        }
+    }
+    // `/C:/x` on Windows.
+    if s.len() >= 3 && s[0] == 47 && is_alpha(s[1]) && s[2] == 58 {
+        return Path { ok: true, bytes: from(s, 1) };
+    }
+    Path { ok: true, bytes: s }
+}
+
+pub fn path_to_uri(path: Vec<i64>) -> Vec<i64> {
+    let mut s: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < path.len() {
+        if path[i] == 92 { s.push(47); } else { s.push(path[i]); }
+        i += 1;
+    }
+    if starts_with(s, lit(String.from("//?/"))) { s = from(s, 4); }
+    let mut out = lit(String.from("file://"));
+    let mut at: u64 = 0;
+    if s.len() >= 2 && is_alpha(s[0]) && s[1] == 58 {
+        out.push(47);
+        out.push(s[0]);
+        out.push(s[1]);
+        at = 2;
+    }
+    while at < s.len() {
+        let c = s[at];
+        let plain = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+            || c == 47 || c == 45 || c == 95 || c == 46 || c == 126;
+        if plain {
+            out.push(c);
+        } else {
+            out.push(37);
+            out.push(hex_digit(c / 16));
+            out.push(hex_digit(c % 16));
+        }
+        at += 1;
+    }
+    out
+}
+
+pub struct Pos { pub line: u64, pub character: u64 }
+
+// A text with its line starts, for position mapping.
+pub struct Text {
+    pub b: Vec<i64>,
+    pub starts: Vec<u64>,
+}
+
+pub fn new_text(b: Vec<i64>) -> Text {
+    let mut starts: Vec<u64> = Vec.new();
+    starts.push(0);
+    let mut i: u64 = 0;
+    while i < b.len() {
+        if b[i] == 10 { starts.push(i + 1); }
+        i += 1;
+    }
+    Text { b: b, starts: starts }
+}
+
+impl Text {
+    fn is_cont(&self, i: u64) -> bool {
+        let c = self.b[i];
+        c >= 128 && c < 192
+    }
+
+    // Position of byte `offset`, clamped to the text and to a character start.
+    pub fn position(&self, offset: u64) -> Pos {
+        let mut off = offset;
+        if off > self.b.len() { off = self.b.len(); }
+        while off > 0 && off < self.b.len() && self.is_cont(off) { off -= 1; }
+        let mut line: u64 = 0;
+        let mut k: u64 = 0;
+        while k < self.starts.len() {
+            if self.starts[k] <= off { line = k; }
+            k += 1;
+        }
+        let mut units: u64 = 0;
+        let mut i = self.starts[line];
+        while i < off {
+            let c = self.b[i];
+            if c < 128 || c >= 192 {
+                units += 1;
+                if c >= 240 { units += 1; }
+            }
+            i += 1;
+        }
+        Pos { line: line, character: units }
+    }
+
+    // Byte offset of `line`/`character`, clamped to the text.
+    pub fn offset(&self, line: u64, character: u64) -> u64 {
+        if line >= self.starts.len() { return self.b.len(); }
+        let mut i = self.starts[line];
+        let mut units: u64 = 0;
+        while i < self.b.len() {
+            let c = self.b[i];
+            if units >= character || c == 10 { return i; }
+            let mut width: u64 = 1;
+            let mut wide: u64 = 1;
+            if c >= 240 { width = 4; wide = 2; }
+            else if c >= 224 { width = 3; }
+            else if c >= 192 { width = 2; }
+            units += wide;
+            i += width;
+        }
+        self.b.len()
+    }
+}
+
+impl Out {
+    // `{"line":L,"character":C}`
+    pub fn pos(&mut self, p: Pos) {
+        self.lit(String.from("{{\"line\":"));
+        self.num(p.line as i64);
+        self.lit(String.from(",\"character\":"));
+        self.num(p.character as i64);
+        self.byte(125);
+    }
+}

@@ -252,6 +252,11 @@
   rename, references or workspace symbols. It does not load Freight
   dependencies, so `board` of a package reports T0032 in the editor. Go to
   definition covers functions, methods and `let` locals, not types or fields.
+- **`trainlsp` (the language server written in Train, D-077) is not a drop-in
+  replacement for Signal yet.** It answers the same requests, but its front end
+  rejects floats, fixed arrays and tasks (T0099), words syntax errors
+  differently, places resolver and checker diagnostics in the entry file, and
+  cannot print hover types for unit, closures or generic instances. See D-077.
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
   `cargo install --path crates/train-lsp`.

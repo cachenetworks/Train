@@ -18,6 +18,9 @@ language cannot express:
 | `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, the runtime's 16 words of global state, and the float primitives (classify, widen an `f32`, `strtod`, compare) |
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics, checked `as` (integer and float to integer, with trainc's per-type panic messages) and checked negation |
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims) |
+| `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, and the runtime's 16 words of global state |
+| `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics |
+| `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims), binary standard output and flush (`trainlsp`) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`) |
 | `fs.ll` | for the project tool: file and directory services, environment, SHA-256, writing files, redirecting standard output, a process with a time limit, exit with a chosen status (`fs_windows.ll` / `fs_unix.ll` hold the system-dependent part) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |

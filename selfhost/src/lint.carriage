@@ -567,10 +567,10 @@ impl Linter {
                     if vf.ok {
                         let nb = self.bytes(vf.start, vf.end);
                         if !is_camel(nb) {
-                            let msg = "variant `{v.name}` should be UpperCamelCase";
+                            let msg: String = "variant `{v.name}` should be UpperCamelCase";
                             self.warn(
                                 4,
-                                String.from(msg),
+                                msg,
                                 v.span.start,
                                 v.span.end,
                                 String.from("rename the variant, for example `Ready` or `TimedOut`"),
@@ -595,10 +595,10 @@ impl Linter {
         let nb = self.bytes(f.start, f.end);
         if !is_camel(nb) {
             let name = text_of(self.bytes(f.start, f.end));
-            let msg = "{what} `{name}` should be UpperCamelCase";
+            let msg: String = "{what} `{name}` should be UpperCamelCase";
             self.warn(
                 4,
-                String.from(msg),
+                msg,
                 f.start,
                 f.end,
                 String.from("type names start with a capital letter and contain no underscores"),
@@ -611,9 +611,9 @@ impl Linter {
         let nb = self.bytes(f.start, f.end);
         if !is_snake(nb) {
             let snake = text_of(to_snake(self.bytes(f.start, f.end)));
-            let msg = "function `{name}` should be snake_case";
-            let help = "rename it to `{snake}`";
-            self.warn(3, String.from(msg), f.start, f.end, String.from(help));
+            let msg: String = "function `{name}` should be snake_case";
+            let help: String = "rename it to `{snake}`";
+            self.warn(3, msg, f.start, f.end, help);
         }
     }
 
@@ -687,19 +687,19 @@ impl Linter {
             let nb = self.bytes(v.name_start, v.name_end);
             let name = text_of(self.bytes(v.name_start, v.name_end));
             if !v.used && !(nb.len() > 0 && nb[0] == 95) {
-                let msg = "variable `{name}` is never used";
-                let help = "remove it, or rename it to `_{name}` to keep it on purpose";
-                let repl = "_{name}";
-                self.warn_fix(1, String.from(msg), v.name_start, v.name_end, String.from(help), v.name_start, v.name_end, String.from(repl));
+                let msg: String = "variable `{name}` is never used";
+                let help: String = "remove it, or rename it to `_{name}` to keep it on purpose";
+                let repl: String = "_{name}";
+                self.warn_fix(1, msg, v.name_start, v.name_end, help, v.name_start, v.name_end, repl);
             }
             if v.mutable && !v.mutated {
                 self.unused_mut(v, name);
             }
             if !is_snake(self.bytes(v.name_start, v.name_end)) {
                 let snake = text_of(to_snake(self.bytes(v.name_start, v.name_end)));
-                let msg = "variable `{name}` should be snake_case";
-                let help = "rename it to `{snake}`";
-                self.warn(3, String.from(msg), v.name_start, v.name_end, String.from(help));
+                let msg: String = "variable `{name}` should be snake_case";
+                let help: String = "rename it to `{snake}`";
+                self.warn(3, msg, v.name_start, v.name_end, help);
             }
         }
         while self.svars.len() > mark {
@@ -717,7 +717,7 @@ impl Linter {
             if head[i] == 109 && head[i + 1] == 117 && head[i + 2] == 116 { at = i as i64; }
             i += 1;
         }
-        let msg = "variable `{name}` is declared `mut` but never changed";
+        let msg: String = "variable `{name}` is declared `mut` but never changed";
         let help = String.from("remove `mut`");
         if at >= 0 {
             let start = v.let_start + at as u64;
@@ -729,11 +729,11 @@ impl Linter {
             }
             let before_ok = start > 0 && is_space(self.src[start - 1]);
             if gap > 0 && before_ok {
-                self.warn_fix(2, String.from(msg), v.name_start, v.name_end, help, start, start + 3 + gap, String.new());
+                self.warn_fix(2, msg, v.name_start, v.name_end, help, start, start + 3 + gap, String.new());
                 return;
             }
         }
-        self.warn(2, String.from(msg), v.name_start, v.name_end, help);
+        self.warn(2, msg, v.name_start, v.name_end, help);
     }
 
     // ---- blocks and statements ----
@@ -1036,18 +1036,18 @@ impl Linter {
         let t = shown.text;
         let mut lit_text = String.from("false");
         if lit { lit_text = String.from("true"); }
-        let msg = "comparison with `{lit_text}` is redundant";
-        let mut suggestion = String.from("`!{t}`");
-        let mut replacement = String.from("!{t}");
+        let msg: String = "comparison with `{lit_text}` is redundant";
+        let mut suggestion: String = "`!{t}`";
+        let mut replacement: String = "!{t}";
         if keep {
-            suggestion = String.from("`{t}`");
+            suggestion = "`{t}`";
             replacement = t;
         }
-        let help = "write {suggestion}";
+        let help: String = "write {suggestion}";
         if simple && text.len() > 0 && exact {
-            self.warn_fix(5, String.from(msg), whole.start, whole.end, String.from(help), whole.start, whole.end, replacement);
+            self.warn_fix(5, msg, whole.start, whole.end, help, whole.start, whole.end, replacement);
         } else {
-            self.warn(5, String.from(msg), whole.start, whole.end, String.from(help));
+            self.warn(5, msg, whole.start, whole.end, help);
         }
     }
 }
