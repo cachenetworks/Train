@@ -58,6 +58,7 @@ unsafe extern "C" fn loco_out_begin() -> i32;
 unsafe extern "C" fn loco_out_end() -> i32;
 unsafe extern "C" fn loco_run() -> i32;
 unsafe extern "C" fn loco_remove();
+unsafe extern "C" fn loco_stdout_to_stderr();
 
 // ".ll"
 fn k_ll() -> Vec<i64> { Vec.from([46, 108, 108]) }
@@ -236,8 +237,18 @@ fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
 // problem, T0089), then stop.
 fn fail_at_entry(entry: Vec<i64>, code: String, message: String, help: String) {
     let read = loader.read_file(entry);
-    report.show(code, message, help, entry, read.bytes, 0);
+    let mut d = token.diag(code, message, 0, 0);
+    d.help = help;
+    show(d, entry, read.bytes);
     stop();
+}
+
+// Print a diagnostic on standard error, as trainc does. Everything `say`
+// prints afterwards goes there too: a compiler that has reported a
+// diagnostic writes nothing else and stops.
+fn show(d: token.Diag, path: Vec<i64>, src: Vec<i64>) {
+    unsafe("sends what `say` prints to standard error") { loco_stdout_to_stderr(); };
+    report.show(d, path, src);
 }
 
 struct Core { path: Vec<i64>, bytes: Vec<i64> }
@@ -260,7 +271,7 @@ fn load_core(entry: Vec<i64>, flag: Vec<i64>, here: Vec<i64>) -> Core {
     let problems = prelude.problems(read.bytes);
     if problems.len() > 0 {
         let d = problems[0];
-        report.show(d.code, d.msg, String.new(), path, read.bytes, d.start);
+        show(d, path, read.bytes);
         stop();
     }
     Core { path: path, bytes: read.bytes }
@@ -295,11 +306,11 @@ fn later(a: u64, b: u64, files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> 
 
 // Print the diagnostic `d` of module `file`: a loaded module, or (one past
 // them) the core prelude.
-fn show_in(d: token.Diag, file: u64, help: String, out: loader.LoadOut, core_path: Vec<i64>, core: Vec<i64>) {
+fn show_in(d: token.Diag, file: u64, out: loader.LoadOut, core_path: Vec<i64>, core: Vec<i64>) {
     if file < out.names.size() {
-        report.show(d.code, d.msg, help, out.paths.get(file), out.srcs.get(file), d.start);
+        show(d, out.paths.get(file), out.srcs.get(file));
     } else {
-        report.show(d.code, d.msg, help, core_path, core, d.start);
+        show(d, core_path, core);
     }
 }
 
@@ -312,11 +323,11 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
     }
     let lexed = lexer.lex(read.bytes);
     for d in lexed.diags.slice(0, lexed.diags.len()) {
-        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start);
+        show(d, entry, read.bytes);
     }
     let parsed = parser.parse(lexed.tokens);
     for d in parsed.diags.slice(0, parsed.diags.len()) {
-        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start);
+        show(d, entry, read.bytes);
     }
     if lexed.diags.len() + parsed.diags.len() > 0 { stop(); }
     let tree = prelude.add_from(parsed.ast, core);
@@ -326,7 +337,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
     let mut errors: u64 = 0;
     for d in checked.diags.slice(0, checked.diags.len()) {
         if d.code != String.from("T0012") {
-            report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start);
+            show(d, entry, read.bytes);
             errors += 1;
         }
     }
@@ -335,7 +346,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
     loc.add(0, entry, read.bytes);
     let generated = llvm.generate_lib(tree, checked.types, loc);
     for d in generated.diags.slice(0, generated.diags.len()) {
-        report.show(d.code, d.msg, String.new(), entry, read.bytes, d.start);
+        show(d, entry, read.bytes);
     }
     if generated.diags.len() > 0 { stop(); }
     set_text(out_path);
@@ -512,13 +523,15 @@ depart {
     let mut i: u64 = 0;
     while i < out.diags.len() {
         let d = out.diags[lorder[i]];
-        let mut message = d.msg;
-        let mut help = d.help;
-        if d.code == String.from("T0089") && message == String.from("unavailable") {
-            message = railway_message;
-            help = railway_help;
+        let mut shown = token.diag(d.code, d.msg, d.start, d.end);
+        shown.label = d.label;
+        shown.notes = d.notes;
+        shown.help = d.help;
+        if d.code == String.from("T0089") && d.msg == String.from("unavailable") {
+            shown.msg = railway_message;
+            shown.help = railway_help;
         }
-        report.show(d.code, message, help, out.paths.get(d.file), out.srcs.get(d.file), d.start);
+        show(shown, out.paths.get(d.file), out.srcs.get(d.file));
         i += 1;
     }
     if out.diags.len() > 0 { stop(); }
@@ -528,7 +541,7 @@ depart {
     let rorder = print_order(resolved.files, rstarts, out.ranks);
     i = 0;
     while i < resolved.diags.len() {
-        show_in(resolved.diags[rorder[i]], resolved.files[rorder[i]], String.new(), out, core_path, core);
+        show_in(resolved.diags[rorder[i]], resolved.files[rorder[i]], out, core_path, core);
         i += 1;
     }
     let mut fatal = false;
@@ -537,14 +550,20 @@ depart {
     }
     if fatal { stop(); }
     let program = prelude.add_from(resolved.ast, core);
-    let checked = check.check_program_in_types(program, resolved.marks, resolved.owners);
+    let mut module_names: Vec<String> = Vec.new();
+    let mut mn: u64 = 0;
+    while mn < out.names.size() {
+        module_names.push(loader.text(out.names.get(mn)));
+        mn += 1;
+    }
+    let checked = check.check_program_named(program, resolved.marks, resolved.owners, module_names);
     let errors = checked.diags;
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
     let corder = print_order(checked.files, cstarts, out.ranks);
     i = 0;
     while i < errors.len() {
-        show_in(errors[corder[i]], checked.files[corder[i]], String.new(), out, core_path, core);
+        show_in(errors[corder[i]], checked.files[corder[i]], out, core_path, core);
         i += 1;
     }
     if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }

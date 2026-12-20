@@ -242,12 +242,12 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
     std::fs::write(&app, "board geo.nothing;\n\ndepart {}\n").unwrap();
     let out = run(&[&os("--check"), app.as_os_str(), &os("--package"), &geo_arg]);
     assert_eq!(out.status.code(), Some(1));
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("T0032") && text.contains("package `geo` has no carriage `geo.nothing`"), "{text}");
     // Without the flag the name is an ordinary carriage, which is not there.
     std::fs::write(&app, "board geo.shapes;\n\ndepart {}\n").unwrap();
     let out = run(&[&os("--check"), app.as_os_str()]);
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("T0032") && text.contains("cannot find carriage `geo.shapes`"), "{text}");
     let out = run(&[&os("--check"), app.as_os_str(), &os("--package"), &os("geo")]);
     assert_eq!(out.status.code(), Some(1));
@@ -257,12 +257,12 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
     // and write no executable.
     let out = run(&[&os("missing.train")]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("T0032"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("T0032"));
     let wrong = home.join("wrong.train");
     std::fs::write(&wrong, "depart { let x: i64 = true; }\n").unwrap();
     let out = run(&[wrong.as_os_str()]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("T0021"), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("T0021"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!home.join(locomotive::exe_name("wrong")).exists());
     let out = run(&[&os("--frobnicate")]);
     assert_eq!(out.status.code(), Some(1));

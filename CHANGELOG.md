@@ -5,6 +5,44 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted diagnostics (D-084): `trainself` prints diagnostics in
+  `trainc`'s plain format on standard error (`error [CODE]: message`,
+  `--> path:line:col`, context lines, gutter, carets, label, notes, help);
+  `selfhost/src/report.carriage` ports `train-diagnostics`' professional style
+  without colour. The self-hosted lexer, parser, loader, resolver and checker
+  carry trainc's messages, labels, notes, help and spans. The Train-written
+  `train` tool draws compiler diagnostics like the Rust tool (themed and
+  professional), and its `--message-format json` objects carry `label` and
+  `notes`. New test `selfhost_diagnostics.rs` compares full stderr and exit
+  status of `trainself --check` with `trainc --check --style professional
+  --color never` on every compile-fail case: 156 of 163 byte-identical, 7
+  allow-listed with reasons. Fixed: `registry.carriage` stored an interpolated
+  string without a `String` type (T0031).
+- `trainfmt` (D-085) formats a project or directories: with no arguments it
+  formats the project's `src/` and `tests/` like `train fmt` (same walk,
+  messages, exit codes, non-UTF-8 and size-limit handling); a directory
+  argument is walked for `.train`, `.carriage` and `.ticket` files. The walk,
+  format loop and project lookup are shared with the `train` tool
+  (`fmtrun.carriage`, `project.carriage`). Rail accepts integer literals up to
+  `u128::MAX` as `train fmt` does. `trainfmt` is built with `fs.ll` and the
+  platform fs file as well as `io.ll` and `cli.ll`.
+
+- Self-hosted compiler (D-083): `f32`/`f64` parameters and results in
+  `unsafe extern "C" fn` (LLVM backend; passed as C `float`/`double`).
+  `==`/`!=` on arrays of structs, enums, floats and nested arrays, alone and
+  inside struct fields and enum payloads, with trainc's float rules; this
+  fixes a wrong result for a struct holding an array of structs. A `spawn`
+  handle used in a local closure is analysed as trainc does. T0031 for an
+  interpolated string without an expected `String` type; arguments of a call
+  to an unknown function are checked. The slice bound panic reads `slice out
+  of bounds`, as in trainc.
+- Self-hosted parser (D-083): error recovery is a port of train-parser's (a
+  syntax error abandons the statement or item and parsing resumes at the same
+  token), so syntax-error code lists match. T0012 and T0011 for "expected an
+  item/expression/pattern" are T0010. `x as T < y` and `Option<u8>= v` parse.
+  A duplicate parameter of a closure value is reported by the parser. A local
+  named like a boarded carriage no longer hides it in other functions of the
+  file. Parity is 240 of 240 cases.
 - `trainlint` and the Train-written `train lint`/`train repair` handle tasks,
   `track`, `cancel`, signals and boolean-literal comparisons inside string
   interpolations exactly like the Rust linter; no repository file is

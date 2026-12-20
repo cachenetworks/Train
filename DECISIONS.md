@@ -1464,3 +1464,73 @@ The self-hosted client bounds a reply by the body file's size before reading
 it (curl's `max-filesize` alone is not enforced by older curl without a
 Content-Length) and writes private files through the descriptor it opened with
 O_NOFOLLOW and mode 0600.
+
+## D-083: The self-hosted parser recovers like train-parser; array equality helpers (2026-12-21)
+
+Accepted, implemented.
+
+trainc unwinds to the enclosing block or item with `Err(Bail)`. The
+Train-written parser has no `Result` plumbing, so `fail` records the token
+position, sets `bail`, and moves to the end-of-file token. Every parsing
+function then returns without reporting, and the statement loop of `block` or
+the item loop restores the position, drops the failed statement or item, and
+runs ports of `recover_stmt`, `recover_item` and `skip_construct`. An
+interpolation hole clears the flag, because trainc uses a sub-parser there.
+`clos_err` and `task_err` are both trainc's `advanced_error` (T0084 and bail).
+The two partial recovery implementations that the closures (D-079) and
+generic-methods (D-080) work had added were removed in favour of this one.
+
+The task handle analysis has no closure special case: local closures arrive
+lowered by the parser (D-079), and `Flow.let_stmt` treats `let g = h;` as
+trainc's transfer of the handle to `g` under a fresh number.
+
+Array equality is generated per element code as `eq_Ar<code>` / `eqb_Ar<code>`
+helpers (the bitwise variant is used under enums, as trainc compares floats bit
+for bit there), requested on demand and emitted with the struct and enum
+helpers. `rt_vec_equal` remains for plain words.
+
+## D-084: Self-hosted diagnostics mirror trainc's (2026-12-21)
+
+`token.Diag` has `label`, `notes` and `help` and is built with
+`token.diag(code, msg, start, end)` (no struct literals); `loader.LDiag`,
+`driver.Diag` and `render.D` carry the same fields. Spans needed only for
+diagnostics live in side tables of `ast.Ast` (`wide`, `named`, `fn_names`,
+`struct_names`, `enum_names`, `trait_names`, `let_names`, `pat_names`,
+`pat_types`, bound and generic name tables); the node `span` that lint, LSP and
+the LLVM backend rely on keeps its meaning, except that `span_to` ends at the
+last consumed token and `FieldInit.span` is the field name.
+
+The parser has one error path on top of the bail mechanism of D-083:
+`expected(what, context)` / `expect(tag, context)` / `expect_ident(context)`
+with train-parser's context strings, `fail_dressed` for errors with a label,
+note or help, and `unimplemented` for reserved keywords. The checker tracks the
+current expression, prints types as Rust's `Display` does, and receives module
+names through `check.check_program_named`.
+
+There are two renderers on purpose. `report.carriage` (plain, used by
+`trainself`) and `render.carriage` (bytes, colour, themed style, JSON; used by
+the tool) cannot be one, because `render` boards `sys` and `trainself.train`
+cannot (both declare the same C imports, T0025), and `trainself` is not linked
+with `fs.ll`. Tests hold both to trainc's bytes. `trainself` writes
+diagnostics to standard error and orders each phase by (module rank, start),
+stable, as trainc does.
+
+T0087 reasons are mapped to trainc's wording only where the correspondence is
+definitional (a handle live at scope end, a handle transfer); the rest is
+allow-listed, not imitated. A case that differs from trainc must be on the
+allow-list of `selfhost_diagnostics.rs` with a reason, and the test fails when
+a listed case becomes identical, so the list can only shrink.
+
+## D-085: `trainfmt` project mode and shared walk (2026-12-21)
+
+`find_sources`, `same_as_lf`, `valid_utf8` and the format loop moved into
+`selfhost/src/fmtrun.carriage`, and the project lookup into
+`project.carriage`, so `train fmt` and `trainfmt` cannot drift. `trainfmt`
+with no PATH means project mode, the same as `train fmt` (it previously
+printed usage and exited 2). This supersedes D-073's "Not ported: walking
+`src/` and `tests/`".
+
+Rail ignores the "integer literal is too large" lexer diagnostic for values up
+to `u128::MAX`, because trainc's lexer holds literals in 128 bits and Rail
+never reads literal values. The proper fix, a 128-bit integer in
+`token.carriage`/`lexer.carriage`, was left out of scope.

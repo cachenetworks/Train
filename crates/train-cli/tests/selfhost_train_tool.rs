@@ -6,11 +6,10 @@
 //! `trainself` compiles `train.train`. The Rust tool is the reference: the
 //! manifest reader, dependency resolution (every error message), SHA-256
 //! checksums, `freight.lock` bytes, the Depot, `new`/`init`/`clean`, tickets
-//! and the exit codes must agree. Compiler diagnostics are rendered
-//! differently (the Rust tool draws source snippets), so for those only the
-//! exit status and the diagnostic code are compared. With `--message-format
-//! json` both write the same objects, except that the Train-written compiler
-//! has no labels or notes and some of its spans end elsewhere. `fmt`, `lint`
+//! and the exit codes must agree. Compiler diagnostics are drawn the
+//! same way (source line, carets, label, notes, advice) and compared whole
+//! for sample programs; elsewhere the exit status and the diagnostic code are
+//! compared. With `--message-format json` both write the same objects. `fmt`, `lint`
 //! and `repair` must give the same bytes: messages, exit codes and files.
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
@@ -608,6 +607,14 @@ fn scaffolding_clean_exit_codes_and_options_match() {
     assert!(bad.err.contains("1 error, 0 warnings."), "{}", bad.err);
     let rust_bad = run_in(Which::Rust, tool, &panics, None, &["assemble"]);
     assert_eq!(rust_bad.code, 1);
+    // The diagnostic is drawn as the Rust tool draws it: source line, carets,
+    // label, in both styles.
+    assert!(bad.err.contains("this is `str`"), "{}", bad.err);
+    assert_eq!(rust_bad.err, bad.err);
+    let plain = run_in(Which::Train, tool, &panics, None, &["assemble", "--professional"]);
+    let rust_plain = run_in(Which::Rust, tool, &panics, None, &["assemble", "--professional"]);
+    assert!(plain.err.contains("error [T0021]") && plain.err.contains("   |"), "{}", plain.err);
+    assert_eq!(rust_plain.err, plain.err);
     // Progress output of a successful build.
     write(&panics.join("src/main.train"), "depart { say(7); }\n");
     let built = run_in(Which::Train, tool, &panics, None, &["assemble", "--release"]);
@@ -775,7 +782,7 @@ fn tree(dir: &Path) -> String {
             if path.is_dir() {
                 walk(&path, root, out);
             } else {
-                out.push((rel, std::fs::read(&path).unwrap()));
+                out.push((rel, std::fs::read(&path).unwrap_or_else(|e| e.to_string().into_bytes())));
             }
         }
     }
@@ -873,6 +880,189 @@ fn fmt_rewrites_and_reports_like_the_rust_tool() {
     assert_eq!((ra.code, rb.code), (2, 2));
     assert_eq!(ra.err, rb.err);
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// `trainfmt` (selfhost/src/trainfmt.train), built from the seeds beside the
+/// tool by the same `trainself`.
+fn trainfmt(tool: &Tool) -> &'static Path {
+    static FMT: OnceLock<PathBuf> = OnceLock::new();
+    FMT.get_or_init(|| {
+        let root = repo();
+        let path = tool.home.join(locomotive::exe_name("trainfmt"));
+        let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+        let trainself = tool.home.join(locomotive::exe_name("trainself"));
+        let mut compile = if cfg!(unix) {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg("ulimit -s unlimited 2>/dev/null; exec \"$0\" \"$@\"").arg(&trainself);
+            c
+        } else {
+            Command::new(&trainself)
+        };
+        compile
+            .arg(root.join("selfhost/src/trainfmt.train"))
+            .arg("-o")
+            .arg(&path)
+            .env_remove("TRAIN_RAILWAY")
+            .env_remove("TRAIN_RT")
+            .env("TRAIN_CORE", root.join("core"))
+            .env("TRAIN_CLANG", &tool.clang);
+        for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
+            compile.arg("--link").arg(tool.home.join("rt").join(name));
+        }
+        if cfg!(windows) {
+            compile.arg("--link").arg("-Wl,/STACK:268435456");
+        }
+        let built = compile.output().unwrap();
+        assert!(
+            built.status.success(),
+            "trainself could not build trainfmt.train: {}{}",
+            String::from_utf8_lossy(&built.stdout),
+            String::from_utf8_lossy(&built.stderr)
+        );
+        path
+    })
+}
+
+/// Runs `train fmt ARGS` in a copy of a project made by `make`, and
+/// `trainfmt` with `fmt_args` in another, and requires the same exit status,
+/// messages (with `trainfmt` read as `train fmt`) and files. Returns the
+/// results of the Rust tool.
+fn fmt_same(tool: &Tool, name: &str, make: &dyn Fn(&Path), rust_args: &[&str], fmt_args: &[&str]) -> Run {
+    let base = scratch(name);
+    let (a, b) = (base.join("rust"), base.join("trainfmt"));
+    make(&a);
+    make(&b);
+    let ra = run_in(Which::Rust, tool, &a, None, rust_args);
+    let out = Command::new(trainfmt(tool)).current_dir(&b).args(fmt_args).env("NO_COLOR", "1").output().unwrap();
+    let code = out.status.code().unwrap_or(-1);
+    let err = String::from_utf8_lossy(&out.stderr)
+        .replace("trainfmt: skipped ", "train fmt: skipped ")
+        .replace("trainfmt: ", "train: ");
+    let label = format!("{name} {fmt_args:?}");
+    assert_eq!(ra.code, code, "{label}: exit status\nrust: {}\ntrainfmt: {err}", ra.err);
+    assert_eq!(norm(&ra.err, &[&a]), norm(&err, &[&b]), "{label}: messages differ");
+    assert_eq!(ra.out, String::from_utf8_lossy(&out.stdout), "{label}: output differs");
+    assert_eq!(tree(&a), tree(&b), "{label}: files differ");
+    let _ = std::fs::remove_dir_all(base);
+    ra
+}
+
+#[test]
+fn trainfmt_formats_a_project_like_train_fmt() {
+    let Some(tool) = tool() else { return };
+    let manifest = |dir: &Path| write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+    let project = |dir: &Path| {
+        manifest(dir);
+        write(&dir.join("src/main.train"), "depart {\nsay( 1 );\n   let v=[1,2 , 3];\n}\n");
+        write(&dir.join("src/deep/a.carriage"), "carriage deep.a;\r\npub fn f() -> i64 {\r\n    1\r\n}\r\n");
+        write(&dir.join("src/b.carriage"), "carriage b;\r\npub fn f()->i64{\r\n 1\r\n}\r\n");
+        write(&dir.join("src/bad.train"), "depart { say(\"unterminated); }\n");
+        write(&dir.join("tests/more/odd.ticket"), "depart { let x = 1 $ 2; }\n");
+        write(&dir.join("src/.train"), "depart {say(2);}\n");
+        write(&dir.join("src/notes.txt"), "depart {say(2);}\n");
+        write(&dir.join("src/x.train.bak"), "depart {say(2);}\n");
+        write(&dir.join("src/.hidden/h.train"), "depart {say(2);}\n");
+        write(&dir.join("tests/uni.ticket"), "// caf\u{e9} \u{2713}\ndepart {say(\"h\u{e9}\");}\n");
+        write(&dir.join("tests/empty.ticket"), "");
+        write(&dir.join("tests/nonl.ticket"), "depart {say(1);}");
+        write(&dir.join("other/skip.train"), "depart {say(2);}\n");
+    };
+    // No arguments: the project, like `train fmt`, also from a subdirectory.
+    for (rust, ours) in [
+        (&["fmt", "--check"][..], &["--check"][..]),
+        (&["fmt", "--check", "-q"], &["--check", "-q"]),
+        (&["fmt"], &[]),
+        (&["fmt", "-q"], &["--quiet"]),
+    ] {
+        let r = fmt_same(tool, "tf-project", &project, rust, ours);
+        assert!(r.code == 1 || r.code == 0);
+    }
+    // Directories named on the command line are walked in the same order.
+    let r = fmt_same(tool, "tf-dirs", &project, &["fmt", "--check"], &["--check", "src", "tests"]);
+    assert_eq!(r.code, 1);
+    assert!(r.err.contains("would reformat src/main.train"), "{}", r.err);
+    assert!(r.err.contains("9 file(s) checked, 6 need formatting."), "{}", r.err);
+    let r = fmt_same(tool, "tf-dirs-write", &project, &["fmt"], &["src", "tests"]);
+    assert!(r.err.contains("train fmt: skipped src/bad.train: T0002"), "{}", r.err);
+    // Lexer differences: floats, integers beyond u64 (accepted up to u128),
+    // hexadecimal and malformed literals.
+    for (i, text) in [
+        "depart { let x = 1e999; }\n",
+        "depart { let x = 18446744073709551616; }\n",
+        "depart { let x=340282366920938463463374607431768211455; }\n",
+        "depart { let x = 340282366920938463463374607431768211456; }\n",
+        "depart { let x = 0000_340282366920938463463374607431768211455; }\n",
+        "depart { let x = 99999999999999999999999.5; let y=1e-999; }\n",
+        "depart { let x = 0xFF; }\n",
+        "depart { let x = 1e; let y = 18446744073709551616; }\n",
+        "depart { let y = 18446744073709551616; let x = 1e; }\n",
+        "depart { let x = 18446744073709551616u8; }\n",
+        "depart { let x = 1.e5; let z = 1__0; let w = 0..5; }\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let make = |dir: &Path| {
+            manifest(dir);
+            write(&dir.join("src/main.train"), text);
+        };
+        fmt_same(tool, &format!("tf-lex{i}"), &make, &["fmt"], &[]);
+    }
+    // A file that is not UTF-8 stops the run with a tool error.
+    let binary = |dir: &Path| {
+        manifest(dir);
+        write(&dir.join("src/a.train"), "depart {say(2);}\n");
+        std::fs::write(dir.join("src/zz.train"), b"// bad \xff\xfe\ndepart {}\n").unwrap();
+    };
+    let r = fmt_same(tool, "tf-binary", &binary, &["fmt"], &[]);
+    assert_eq!(r.code, 2);
+    assert!(r.err.contains("cannot read `src/zz.train`: stream did not contain valid UTF-8"), "{}", r.err);
+    // Only a project's `src/` and `tests/`: none present, nothing checked.
+    let r = fmt_same(tool, "tf-bare", &manifest, &["fmt"], &[]);
+    assert!(r.err.contains("0 file(s) checked, 0 reformatted."), "{}", r.err);
+    // No project, a broken manifest.
+    let r = fmt_same(tool, "tf-none", &|d| std::fs::create_dir_all(d).unwrap(), &["fmt"], &[]);
+    assert_eq!(r.code, 2);
+    let broken = |dir: &Path| write(&dir.join("manifest.freight"), "freight { name: ");
+    let r = fmt_same(tool, "tf-broken", &broken, &["fmt"], &[]);
+    assert_eq!(r.code, 2);
+    // A dependency that cannot be resolved is a project error too.
+    let missing = |dir: &Path| {
+        write(
+            &dir.join("manifest.freight"),
+            "freight { name: \"a\", version: \"0.1.0\", dependencies { nope { path: \"../nope\" } } }",
+        )
+    };
+    let r = fmt_same(tool, "tf-dep", &missing, &["fmt"], &[]);
+    assert_eq!(r.code, 2);
+    // Unreadable and dangling files: the same tool error as `train fmt`.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = |dir: &Path| {
+            manifest(dir);
+            write(&dir.join("src/a.train"), "depart {say(2);}\n");
+            write(&dir.join("src/u.train"), "depart {say(3);}\n");
+            std::fs::set_permissions(dir.join("src/u.train"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        };
+        let probe = scratch("tf-probe");
+        std::fs::create_dir_all(&probe).unwrap();
+        std::fs::write(probe.join("f"), "x").unwrap();
+        std::fs::set_permissions(probe.join("f"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let is_root = std::fs::read(probe.join("f")).is_ok();
+        if !is_root {
+            let r = fmt_same(tool, "tf-locked", &locked, &["fmt"], &[]);
+            assert_eq!(r.code, 2);
+            assert!(r.err.contains("Permission denied (os error 13)"), "{}", r.err);
+        }
+        let dangling = |dir: &Path| {
+            manifest(dir);
+            write(&dir.join("src/a.train"), "depart {say(2);}\n");
+            std::os::unix::fs::symlink("nowhere", dir.join("src/z.train")).unwrap();
+        };
+        let r = fmt_same(tool, "tf-dangling", &dangling, &["fmt"], &[]);
+        assert_eq!(r.code, 2);
+    }
 }
 
 /// A project whose two carriages have every kind of lint.
@@ -1090,8 +1280,8 @@ fn repair_applies_the_same_fixes_as_the_rust_tool() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// The JSON diagnostics on standard error, with the fields the Train-written
-/// compiler does not have (`label`, `notes`) and the span's end removed.
+/// The JSON diagnostics on standard error, whole: the Train-written compiler
+/// carries trainc's labels and notes.
 fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
     // The lines are parsed as they are: files are relative to the project
     // (`./src/...`), so the two workspaces already agree.
@@ -1121,8 +1311,6 @@ fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
                 "{line}"
             );
             assert!(line.starts_with("{\"code\":") && line.ends_with("}}"), "{line}");
-            o.remove("label");
-            o.remove("notes");
             v
         })
         .collect()
@@ -1359,12 +1547,16 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
         assert!(r.err.contains("cannot read the core library manifest `empty/core.toml`: "), "{}", r.err);
         assert!(r.err.contains("A core library directory must contain `core.toml`."), "{}", r.err);
     }
-    // In the human form the Train tool prints the message and the advice.
-    let (_, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
+    // In the human form both tools draw the same diagnostic, with the advice.
+    let (ra, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
     assert_eq!(rb.code, 1);
     assert!(rb.err.contains("T0089") && rb.err.contains("(from `--core`) does not exist"), "{}", rb.err);
-    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert!(rb.err.contains("    Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
     assert!(rb.err.contains("Departure cancelled.") && rb.err.contains("1 error, 0 warnings."), "{}", rb.err);
+    let (ra, rb) = run(false, &["inspect", "--core", "nowhere", "--professional"], &[]);
+    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
     // Option errors.
     for args in [&["inspect", "--core"][..], &["inspect", "--no-railway", "--railway"]] {
         let (ra, rb) = run(false, args, &[]);
