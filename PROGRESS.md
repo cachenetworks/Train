@@ -28,6 +28,7 @@ non-generic `struct`s with inherent `impl` methods, non-generic `enum`s and `mat
 checking, `Vec<T>` for scalar `T` (construction, `len`, `push`, indexing and
 element assignment, `pop`, `slice`, `for` over a `Vec`/`Slice`, `Slice<T>`,
 and `String`/struct/enum elements), `String.slice`, `==`/`!=` on structs and enums of scalars,
+`unsafe extern "C"` imports, `unsafe fn` and `unsafe("reason")` blocks,
 functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking

@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted native imports and `unsafe`: `unsafe extern "C" fn` declarations
+  validated with train-types' rule (T0085, conflicting signatures for one
+  symbol also T0085), `unsafe fn`, and `unsafe("reason")` blocks, outside of
+  which calling an unsafe function is T0083 (an `unsafe fn` body is not itself
+  an unsafe context). The C backend declares each import with the C library's
+  own parameter types (`int`, `long long`, ...) and calls it directly.
 - Self-hosted checker: ownership and borrow parity with `trainc` for the
   supported subset. `match` arms are checked independently and merged
   exactly, `break` and `continue` carry their move state to the loop exit and

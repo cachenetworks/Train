@@ -235,6 +235,50 @@ impl Emitter {
 
     // The display kind of a `Vec<T>` type's element, or `none_id()` when the
     // type is not a `Vec`.
+    // The C type a native import is declared with. These are the types the C
+    // library itself uses (`int abs(int)`, `long long llabs(long long)`), so
+    // a prototype for a libc function agrees with the system headers.
+    fn native_ctype(&mut self, id: u32) -> String {
+        let n = self.tree.types[id as u64].name;
+        if n == String.from("i8") { return String.from("signed char"); }
+        if n == String.from("u8") { return String.from("unsigned char"); }
+        if n == String.from("i16") { return String.from("short"); }
+        if n == String.from("u16") { return String.from("unsigned short"); }
+        if n == String.from("i32") { return String.from("int"); }
+        if n == String.from("u32") { return String.from("unsigned int"); }
+        if n == String.from("i64") { return String.from("long long"); }
+        if n == String.from("u64") { return String.from("unsigned long long"); }
+        if n == String.from("bool") { return String.from("_Bool"); }
+        self.reject(self.tree.types[id as u64].span);
+        String.from("I")
+    }
+
+    // `unsafe extern "C" fn name(..) -> T;` becomes an `extern` prototype; the
+    // checker has already enforced train-types' import rule (T0085).
+    fn native_prototype(&mut self, f: ast.FnNode) {
+        let mut params = String.new();
+        for id in f.params.slice(0, f.params.len()) {
+            let p = self.tree.params[id as u64];
+            if params.len() > 0 { params.push(','); }
+            params.push_str(self.native_ctype(p.ty));
+        }
+        if params.len() == 0 { params.push_str("void"); }
+        let mut ret = String.from("void");
+        if f.has_ret { ret = self.native_ctype(f.ret); }
+        self.line("extern {ret} {f.name}({params});");
+    }
+
+    // The import node called `name`, or `none_id()` for an ordinary function.
+    fn native_node(&self, name: String) -> u32 {
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            let f = self.tree.fns[fi];
+            if f.is_foreign && f.name == name { return fi as u32; }
+            fi += 1;
+        }
+        ast.none_id()
+    }
+
     fn type_ecode(&mut self, id: u32) -> u32 {
         let ty = self.tree.types[id as u64];
         if ty.name != String.from("Vec") && ty.name != String.from("Slice") { return ast.none_id(); }
@@ -679,6 +723,17 @@ impl Emitter {
             return self.temp("display({list},{kind})", 0);
         }
         if name == String.from("assert") { return self.temp("demand({list})", 0); }
+        let native = self.native_node(name);
+        if native != ast.none_id() {
+            let f = self.tree.fns[native as u64];
+            if !f.has_ret {
+                self.line("{name}({list});");
+                return zero();
+            }
+            let mut nkind: i64 = 0;
+            if self.tree.types[f.ret as u64].name == String.from("bool") { nkind = 1; }
+            return self.temp("(I)({name}({list}))", nkind);
+        }
         let mut result: i64 = 0;
         let mut sidx = ast.none_id();
         let mut eidx = ast.none_id();
@@ -870,6 +925,10 @@ impl Emitter {
     }
 
     fn function(&mut self, f: ast.FnNode, prototype: bool, msidx: u32) {
+        if f.is_foreign {
+            if prototype { self.native_prototype(f); }
+            return;
+        }
         self.locals = Vec.new();
         self.cur_self = msidx;
         let mut fname: String = "fn_{f.name}";

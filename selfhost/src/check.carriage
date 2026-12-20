@@ -12,6 +12,36 @@ enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
 // allows (scalars, String, structs and enums).
+// train-types' rule for `unsafe extern "C"` imports: a symbol that is not
+// reserved by the runtime (identifiers are ASCII by construction), integer or
+// `bool` parameters, and an integer, `bool` or unit result. trainc also allows
+// `f64` and `str` (`const char*`) parameters; the self-hosted subset has no
+// floats and no borrowed `str`, so those are rejected earlier as unsupported.
+fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
+    if sig.ret != ret || sig.params.len() != params.len() { return false; }
+    let mut i: u64 = 0;
+    while i < params.len() {
+        if sig.params[i] != params[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
+    let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
+        || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
+        || name == String.from("__stdio_common_vsprintf");
+    if reserved { return false; }
+    if name.len() >= 6 && name.slice(0, 6) == String.from("train_") { return false; }
+    if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
+    let mut i: u64 = 0;
+    while i < params.len() {
+        if !int_type(params[i]) && params[i] != Ty.Bool { return false; }
+        i += 1;
+    }
+    int_type(ret) || ret == Ty.Bool || ret == Ty.Unit
+}
+
 fn ty_code(ty: Ty) -> u32 {
     match ty {
         Ty.Bool => 1,
@@ -110,11 +140,16 @@ fn displayable(ty: Ty) -> bool {
     int_type(ty) || ty == Ty.Bool || ty == Ty.Char || ty == Ty.Str
 }
 
+// `unsafe_fn` marks `unsafe fn` and native imports: calling one needs an
+// enclosing `unsafe("reason") { ... }` block. `foreign` marks an
+// `unsafe extern "C"` import, which has no body.
 struct Signature {
     name: String,
     node: u32,
     params: Vec<Ty>,
     ret: Ty,
+    unsafe_fn: bool,
+    foreign: bool,
 }
 
 // A registered struct declaration: field names paired with their resolved
@@ -172,6 +207,8 @@ struct Checker {
     ret: Ty,
     depth: u32,
     loops: u64,
+    // Number of enclosing `unsafe("reason")` blocks in the current function.
+    unsafe_depth: u64,
     broke: bool,
     // Ownership flow state (see the "ownership flow" section below).
     reserved: Vec<u32>,
@@ -295,12 +332,8 @@ impl Checker {
 
     fn signature(&mut self, id: u32) {
         let f = self.tree.fns[id as u64];
-        if f.is_unsafe || f.is_foreign || f.is_async || f.receiver != 0 || f.generics.len() > 0 || f.body == ast.none_id() {
-            self.unsupported(String.from("unsafe, native, async, generic or receiver functions and declarations without bodies"), f.span);
-            return;
-        }
-        if f.name == String.from("say") || f.name == String.from("assert") || self.function(f.name) != ast.none_id() {
-            self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
+        if f.is_async || f.receiver != 0 || f.generics.len() > 0 || (!f.is_foreign && f.body == ast.none_id()) {
+            self.unsupported(String.from("async, generic or receiver functions and declarations without bodies"), f.span);
             return;
         }
         let mut params: Vec<Ty> = Vec.new();
@@ -311,17 +344,37 @@ impl Checker {
         }
         let mut ret = Ty.Unit;
         if f.has_ret { ret = self.resolve(f.ret); }
-        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret });
+        let existing = self.function(f.name);
+        // As in train-types, an import is validated, then checked against an
+        // earlier import of the same symbol, before the duplicate-name check.
+        if f.is_foreign {
+            if !native_import_ok(f.name, params, ret) {
+                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
+                return;
+            }
+            if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
+                self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
+                return;
+            }
+        }
+        if f.name == String.from("say") || f.name == String.from("assert") || existing != ast.none_id() {
+            self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
+            return;
+        }
+        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret, unsafe_fn: f.is_unsafe || f.is_foreign, foreign: f.is_foreign });
     }
 
     fn body(&mut self, id: u32, ret: Ty) {
         self.ret = ret;
+        // An `unsafe fn` body is not itself an unsafe context, as in trainc.
+        self.unsafe_depth = 0;
         let actual = self.block(id, ret);
         self.expect(actual, ret, self.tree.blocks[id as u64].span);
     }
 
     fn check_fn(&mut self, index: u64) {
         let sig = self.functions[index];
+        if sig.foreign { return; }
         let f = self.tree.fns[sig.node as u64];
         let mut i: u64 = 0;
         while i < f.params.len() {
@@ -335,9 +388,14 @@ impl Checker {
 
     fn block(&mut self, id: u32, hint: Ty) -> Ty {
         let b = self.tree.blocks[id as u64];
-        if b.unsafe_reason.len() > 0 {
-            return self.unsupported(String.from("unsafe blocks"), b.span);
-        }
+        let boundary: u64 = if b.unsafe_reason.len() > 0 { 1 } else { 0 };
+        self.unsafe_depth += boundary;
+        let result = self.block_inner(b, hint);
+        self.unsafe_depth -= boundary;
+        result
+    }
+
+    fn block_inner(&mut self, b: ast.BlockNode, hint: Ty) -> Ty {
         let base = self.locals.len();
         let mut diverges = false;
         let mut i: u64 = 0;
@@ -1595,6 +1653,9 @@ impl Checker {
             let f = self.functions[index as u64];
             parameters = f.params;
             ret = f.ret;
+            if f.unsafe_fn && self.unsafe_depth == 0 {
+                self.diag(String.from("T0083"), "call to unsafe function `{id}` requires an unsafe block with a reason", span);
+            }
         }
         let count = parameters.len();
         if args.len() != count {
@@ -1773,6 +1834,7 @@ fn check_with(tree: ast.Ast, resolved: bool) -> Vec<token.Diag> {
         ret: Ty.Unit,
         depth: 0,
         loops: 0,
+        unsafe_depth: 0,
         broke: false,
         reserved: Vec.new(),
         brk: Vec.new(),

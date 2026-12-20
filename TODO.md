@@ -207,5 +207,6 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [ ] *Proposed* Remaining module work: private field access through `.`, `railway.*` modules and Freight dependency packages, file names on checker diagnostics
   - [ ] *Proposed* Generics, traits and closures
   - [x] *Proposed* Ownership and borrow checking (parity with train-types) for the supported subset: exact branch/`match` merges, `break`/`continue` flow, field and element writes to moved variables, write conflicts with live loans, and method-receiver reservations; inventory in [docs/OWNERSHIP_DIAGNOSTICS.md](docs/OWNERSHIP_DIAGNOSTICS.md), 90 differential cases. Closure, task and slice rules (T0088, T0087, T0030) stay open with those constructs
-  - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
+  - [x] *Proposed* Foreign functions in the self-hosted subset: `unsafe extern "C"` imports with integer/`bool` parameters and integer/`bool`/unit results (T0085, including conflicting signatures), `unsafe fn`, and `unsafe("reason")` blocks gating calls (T0083), checker + C backend, checked against trainc. `f64`/`str` import parameters are rejected (T0099) because the subset has no floats or borrowed `str`
+  - [ ] *Proposed* Tasks and the Cranelift-equivalent backend or a native emitter for Windows
   - [~] *Proposed* Harness and scoreboard done (D-051); parity itself is 0 of 131 until drivers exist. Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case

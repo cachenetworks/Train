@@ -30,6 +30,14 @@
   `u64::MAX` is reported at lex time instead of being carried to a later range
   check. Float literals keep their cleaned source text; the exact `f64` bit
   pattern is not decoded yet.
+- Self-hosted native imports: `f64` and `str` parameters and `str` results are
+  rejected with T0099 (trainc accepts them; the subset has no floats or
+  borrowed `str`). The C backend declares an import with the C library's
+  natural types (`int` for `i32`, `long long` for `i64`, `_Bool` for `bool`),
+  so declaring a libc function with a different signature than its header
+  (for example `abs(x: i64)`) fails at C compile time rather than being
+  accepted. `extern "C" fn` without `unsafe` reports T0012 first where trainc
+  reports T0010 (a parser recovery difference).
 - Self-hosted ownership checking covers the supported subset only
   ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Closure captures (T0088),
   task handles (T0087) and slice writes (T0030) are not checked because those

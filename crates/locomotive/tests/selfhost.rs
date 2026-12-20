@@ -253,6 +253,20 @@ fn parse_piped_source() {
         ("enum S { M(String) } depart { say(S.M(String.from(\"x\")) == S.M(String.from(\"x\"))); }", "T0028"),
         ("struct S { s: String } depart { let a = S { s: String.from(\"x\") }; say(a == S { s: String.from(\"x\") }); }", "T0028"),
         ("enum E { A } depart { say(E.A == 3); }", "T0028"),
+        // Native imports and unsafe blocks (T0083/T0085/T0025 as in trainc).
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#, ""),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = abs(-5); }"#, "T0083"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; fn h() -> i32 { abs(1) } depart { say(unsafe("x") { h() }); }"#, "T0083"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe fn g() -> i32 { abs(-3) } depart { say(unsafe("l") { g() }); }"#, "T0083"),
+        ("unsafe fn g() -> i64 { 4 } depart { say(g()); }", "T0083"),
+        (r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#, ""),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { if true { say(abs(-4)); } }; }"#, ""),
+        (r#"unsafe extern "C" fn main() -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn train_x() -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn f(s: String) -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i64) -> i32; depart { }"#, "T0085"),
+        (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
+        (r#"fn abs(x: i32) -> i32 { x } unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
     ] {
         std::fs::write(&fixture, source).unwrap();
@@ -349,6 +363,12 @@ fn parse_piped_source() {
         "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
         "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
         "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { let a = unsafe("libc") { abs(-5) }; say(a); }"#,
+        r#"unsafe extern "C" fn putchar(c: i32) -> i32; depart { unsafe("libc") { putchar(65); putchar(10); }; say(1); }"#,
+        r#"unsafe extern "C" fn llabs(x: i64) -> i64; depart { say(unsafe("libc") { llabs(-7) }); }"#,
+        r#"unsafe extern "C" fn srand(s: u32); depart { unsafe("libc") { srand(1); }; say(2); }"#,
+        r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#,
+        r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { let f = { abs(-1) }; say(f); }; }"#,
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
