@@ -82,6 +82,9 @@ fn ident(c: i64) -> bool {
     (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 36 || c == 45
 }
 
+// The longest body, in lines, that is generated in place of a call to it.
+fn inline_lines() -> i64 { 40 }
+
 fn fits32(v: i64) -> bool { v >= -2147483648 && v <= 2147483647 }
 
 // The integer registers that carry arguments, in order.
@@ -140,6 +143,11 @@ struct Gen {
     sgot: Vec<i64>,
     sused: Vec<i64>,
     sent: Vec<i64>,
+    // For a function: where its `define` line and its body start, and
+    // whether its body is generated in place of calls to it.
+    sdef: Vec<i64>,
+    sbody: Vec<i64>,
+    sinl: Vec<i64>,
     // Functions to generate: symbol and where the `define` line starts.
     fsym: Vec<i64>,
     fpos: Vec<i64>,
@@ -187,6 +195,7 @@ struct Gen {
     ls: Vec<i64>,
     le: Vec<i64>,
     lh: Vec<i64>,
+    lsc: Vec<i64>,
     lk: Vec<i64>,
     lt: Vec<i64>,
     lo: Vec<i64>,
@@ -203,6 +212,20 @@ struct Gen {
     jfu: Vec<i64>,
     // The function being generated.
     frame: i64,
+    frame_max: i64,
+    // Bodies generated in place: the scope of names in use (0 the function's
+    // own), how many scopes the function has opened, how deep the current
+    // one is nested and the local that receives its result.
+    scope: i64,
+    nscope: i64,
+    depth: i64,
+    inl_d: i64,
+    // The call being parsed (see `call_head`).
+    c_rt: i64,
+    c_callee: Opnd,
+    c_var: bool,
+    c_ns: i64,
+    c_ne: i64,
     fret: i64,
     sret: i64,
     curb: i64,
@@ -576,6 +599,9 @@ impl Gen {
         self.sgot.push(-1);
         self.sused.push(0);
         self.sent.push(id);
+        self.sdef.push(0);
+        self.sbody.push(0);
+        self.sinl.push(0);
         self.ek[id] = 2;
         self.ev[id] = sym;
         sym
@@ -861,7 +887,22 @@ impl Gen {
         self.sk[sym] = 1;
         self.fsym.push(sym);
         self.fpos.push(start);
-        // Skip the body: it ends with a line that starts with `}`.
+        self.sdef[sym] = start;
+        // `noinline` on the line?
+        let mut marked = false;
+        while self.cur() != 10 {
+            if self.cur() == 110 && self.src[self.p + 1] == 111 && self.src[self.p + 2] == 105 && self.src[self.p + 3] == 110 && self.src[self.p + 4] == 108 && self.src[self.p + 5] == 105 && self.src[self.p + 6] == 110 && self.src[self.p + 7] == 101 {
+                marked = true;
+            }
+            self.p += 1;
+        }
+        self.sbody[sym] = self.p + 1;
+        // Skip the body: it ends with a line that starts with `}`. A body
+        // without a branch (no label after its first line, no `br`, no
+        // `switch`) of at most `inline_lines()` lines is generated in place
+        // where it is called (see `inline`).
+        let mut lines: i64 = 0;
+        let mut straight = true;
         loop {
             self.eol();
             if self.p + 1 >= self.n {
@@ -869,8 +910,24 @@ impl Gen {
                 return;
             }
             self.p += 1;
-            if self.cur() == 125 { return; }
+            if self.cur() == 125 { break; }
+            let mut q = self.p;
+            while self.src[q] == 32 || self.src[q] == 9 { q += 1; }
+            let c = self.src[q];
+            if c != 10 && c != 59 && c != 13 {
+                let mut r = q;
+                while ident(self.src[r]) { r += 1; }
+                if r > q && self.src[r] == 58 {
+                    if lines > 0 { straight = false; }
+                } else if c == 98 && self.src[q + 1] == 114 && self.src[q + 2] == 32 {
+                    straight = false;
+                } else if c == 115 && self.src[q + 1] == 119 {
+                    straight = false;
+                }
+                lines += 1;
+            }
         }
+        if straight && !marked && lines <= inline_lines() { self.sinl[sym] = 1; }
     }
 
     fn declare_line(&mut self) {
@@ -1596,13 +1653,18 @@ impl Gen {
 
     // ---- locals ------------------------------------------------------------
 
+    // A local's hash: its name's, and the scope it is in.
+    fn lhash(&self, s: i64, e: i64) -> i64 {
+        (self.hash(s, e) + self.scope * 7919) % 1000000007
+    }
+
     fn lfind(&self, s: i64, e: i64) -> i64 {
-        let h = self.hash(s, e);
+        let h = self.lhash(s, e);
         let mut i = h % self.lcap;
         loop {
             if self.lgen[i] != self.gen { return -1; }
             let id = self.lbkt[i];
-            if self.lh[id] == h && self.same(self.ls[id], self.le[id], s, e) { return id; }
+            if self.lh[id] == h && self.lsc[id] == self.scope && self.same(self.ls[id], self.le[id], s, e) { return id; }
             i += 1;
             if i == self.lcap { i = 0; }
         }
@@ -1627,7 +1689,8 @@ impl Gen {
         let id = self.ls.len() as i64;
         self.ls.push(s);
         self.le.push(e);
-        self.lh.push(self.hash(s, e));
+        self.lh.push(self.lhash(s, e));
+        self.lsc.push(self.scope);
         self.lk.push(kind);
         self.lt.push(t);
         self.lo.push(off);
@@ -1660,6 +1723,7 @@ impl Gen {
         let mut a = align;
         if a < 8 { a = 8; }
         self.frame = up(self.frame + bytes, a);
+        if self.frame > self.frame_max { self.frame_max = self.frame; }
         self.frame
     }
 
@@ -1828,6 +1892,8 @@ impl Gen {
         let c = self.cur();
         if c == 10 { return; }
         if self.label_line() {
+            // A body generated in place has no branches: its one label is not needed.
+            if self.depth > 0 { return; }
             if self.seen_any { self.past_entry = true; }
             self.seen_any = true;
             let id = self.ladd(self.ws, self.we, 3, 0, self.p);
@@ -1839,9 +1905,19 @@ impl Gen {
             self.bphn.push(0);
             return;
         }
-        self.seen_any = true;
+        if self.depth == 0 { self.seen_any = true; }
         if c != 37 {
-            self.note_branches();
+            let line = self.p;
+            let mut op = self.word();
+            if op == 29 { op = self.word(); }
+            if op == 34 {
+                // A call without a result may still be generated in place.
+                self.call_head(false);
+                if self.ok && self.inlined() { self.inline(self.c_callee.v, -1, false); }
+            } else if self.depth == 0 {
+                self.p = line;
+                self.note_branches();
+            }
             return;
         }
         let line = self.p;
@@ -1854,7 +1930,8 @@ impl Gen {
         if op == 30 {
             // alloca T[, align N]
             // Outside the entry block it must not be in a loop (see `function`).
-            if self.past_entry { self.late.push(line); }
+            // In a body generated in place it is that call's own, as in a call.
+            if self.past_entry && self.depth == 0 { self.late.push(line); }
             let t = self.ty();
             if !self.ok { return; }
             let mut align = self.tal[t];
@@ -1895,9 +1972,10 @@ impl Gen {
             if !self.ok { return; }
             self.value(s, e, t);
         } else if op == 34 {
-            let t = self.ty();
+            self.call_head(false);
             if !self.ok { return; }
-            self.value(s, e, t);
+            let id = self.value(s, e, self.c_rt);
+            if id >= 0 && self.inlined() { self.inline(self.c_callee.v, id, false); }
         } else if op == 39 {
             let t = self.ty();
             if !self.ok { return; }
@@ -2066,6 +2144,7 @@ impl Gen {
         let c = self.cur();
         if c == 10 { return; }
         if self.label_line() {
+            if self.depth > 0 { return; }
             let l = self.lfind(self.ws, self.we);
             self.place_label(l);
             return;
@@ -2688,6 +2767,26 @@ impl Gen {
         self.skip();
         let t = self.ty();
         if !self.ok { return; }
+        if self.depth > 0 {
+            // The end of a body generated in place: its value is the call's result.
+            if t == 0 || self.inl_d < 0 { return; }
+            let v = self.opnd(t, true);
+            if !self.ok { return; }
+            let d = self.inl_d;
+            if self.aggregate(t) {
+                if v.k == 3 {
+                    self.zero(5, 0 - self.lo[d], self.tsz[t]);
+                } else if v.k == 1 && self.lk[v.v] == 1 {
+                    self.copy(5, 0 - self.lo[d], 5, 0 - self.lo[v.v], self.tsz[t]);
+                } else {
+                    self.fail(String.from("an aggregate constant"));
+                }
+            } else {
+                self.load(0, v);
+                self.keep(d);
+            }
+            return;
+        }
         if t == 0 {
             self.leave();
             return;
@@ -2834,41 +2933,43 @@ impl Gen {
         true
     }
 
-    fn do_call(&mut self, d: i64) {
-        let rt = self.ty();
+    // Parse a call from after the `call` word: the result type, the callee
+    // and the arguments. Sets `c_rt`, `c_callee`, `c_var` (variadic), the
+    // callee's name span `c_ns..c_ne` and the arguments `at`/`ak`/`av`.
+    fn call_head(&mut self, known: bool) {
+        self.c_rt = self.ty();
         if !self.ok { return; }
         self.skip();
-        let mut variadic = false;
+        self.c_var = false;
         if self.cur() == 40 {
             // The callee's type, `(ptr, i64, ...)`.
             while self.cur() != 41 && self.cur() != 10 {
-                if self.cur() == 46 { variadic = true; }
+                if self.cur() == 46 { self.c_var = true; }
                 self.p += 1;
             }
             if !self.expect(41) { return; }
             self.skip();
         }
         let c = self.cur();
-        let mut callee = Opnd { k: 3, v: 0 };
-        let mut ns: i64 = 0;
-        let mut ne: i64 = 0;
+        self.c_callee = Opnd { k: 3, v: 0 };
+        self.c_ns = 0;
+        self.c_ne = 0;
         if c == 64 {
-            callee = self.opnd(6, true);
-            ns = self.ws;
-            ne = self.we;
+            self.c_callee = self.opnd(6, known);
+            self.c_ns = self.ws;
+            self.c_ne = self.we;
         } else if c == 37 {
-            callee = self.opnd(6, true);
+            self.c_callee = self.opnd(6, known);
         } else {
             self.fail(String.from("a call this back end does not know"));
         }
         if !self.expect(40) { return; }
-        // The arguments.
         self.an = 0;
         loop {
             self.skip();
             if self.cur() == 41 { break; }
             let t = self.ty();
-            let v = self.opnd(t, true);
+            let v = self.opnd(t, known);
             if !self.ok { return; }
             if self.an < self.at.len() as i64 {
                 self.at[self.an] = t;
@@ -2888,10 +2989,128 @@ impl Gen {
                 return;
             }
         }
+    }
+
+    // Is the call just parsed one whose callee's body is generated in place?
+    fn inlined(&self) -> bool {
+        let c = self.c_callee;
+        c.k == 2 && self.sk[c.v] == 1 && self.sinl[c.v] == 1 && self.depth < 3 && !self.c_var
+    }
+
+    // Generate (or, with `emit` false, scan) the body of function `sym` in
+    // place of the call just parsed, whose result is local `d` (or -1).
+    // Only a function without branches is treated so (`sinl`): its lines are
+    // translated like the caller's own, in a scope of their own for names.
+    // A parameter is another name for the argument's place when the argument
+    // is a local value, and otherwise a slot the argument is stored into.
+    // The frame room the body takes is free again after it, since nothing
+    // outside refers to it: the result is copied into `d` by its `ret`.
+    fn inline(&mut self, sym: i64, d: i64, emit: bool) {
+        let back = self.p;
+        let outer = self.scope;
+        let outer_d = self.inl_d;
+        let frame = self.frame;
+        self.nscope += 1;
+        let inner = self.nscope;
+        self.p = self.sdef[sym];
+        while self.cur() != 64 { self.p += 1; }
+        if !self.name() { return; }
+        if !self.expect(40) { return; }
+        let mut i: i64 = 0;
+        loop {
+            self.skip();
+            if self.cur() == 41 { break; }
+            let t = self.ty();
+            if !self.ok { return; }
+            loop {
+                self.skip();
+                if self.cur() == 37 { break; }
+                let w = self.word();
+                if w != 84 && w != 85 {
+                    self.fail(String.from("a parameter this back end does not know"));
+                    return;
+                }
+            }
+            if !self.name() { return; }
+            let ps = self.ws + 1;
+            let pe = self.we;
+            if i >= self.an {
+                self.p = back;
+                self.fail(String.from("a call with fewer arguments than the function has parameters"));
+                return;
+            }
+            let a = Opnd { k: self.ak[i], v: self.av[i] };
+            self.scope = inner;
+            if !emit {
+                if a.k == 1 && a.v >= 0 && (self.lk[a.v] == 1 || self.lk[a.v] == 2) {
+                    self.ladd(ps, pe, self.lk[a.v], t, self.lo[a.v]);
+                } else {
+                    self.value(ps, pe, t);
+                }
+            } else {
+                let id = self.lfind(ps, pe);
+                if id < 0 {
+                    self.fail(String.from("a parameter the scan did not see"));
+                    return;
+                }
+                let same = a.k == 1 && self.lk[a.v] == self.lk[id] && self.lo[a.v] == self.lo[id];
+                if !same {
+                    if self.aggregate(t) {
+                        if a.k != 1 || self.lk[a.v] != 1 {
+                            self.fail(String.from("an aggregate constant as an argument"));
+                            return;
+                        }
+                        self.copy(5, 0 - self.lo[id], 5, 0 - self.lo[a.v], self.tsz[t]);
+                    } else {
+                        self.load(0, a);
+                        self.keep(id);
+                    }
+                }
+            }
+            self.scope = outer;
+            if !self.ok { return; }
+            i += 1;
+            self.skip();
+            if self.cur() == 44 { self.p += 1; }
+        }
+        if i != self.an {
+            self.p = back;
+            self.fail(String.from("a call with more arguments than the function has parameters"));
+            return;
+        }
+        self.scope = inner;
+        self.depth += 1;
+        self.inl_d = d;
+        self.p = self.sbody[sym];
+        while self.ok && self.cur() != 125 {
+            if emit { self.emit_line(); } else { self.scan_line(); }
+            self.eol();
+            self.p += 1;
+        }
+        if !self.ok { return; }
+        self.depth -= 1;
+        self.inl_d = outer_d;
+        self.scope = outer;
+        self.frame = frame;
+        self.p = back;
+    }
+
+    fn do_call(&mut self, d: i64) {
+        self.call_head(true);
+        if !self.ok { return; }
+        let rt = self.c_rt;
+        let callee = self.c_callee;
+        let variadic = self.c_var;
+        let ns = self.c_ns;
+        let ne = self.c_ne;
         if callee.k == 2 && self.is_intrinsic(ns, ne) {
             if !self.overflow(ns, ne, d) {
                 self.fail(String.from("an intrinsic this back end does not know"));
             }
+            return;
+        }
+        if self.inlined() {
+            self.inline(callee.v, d, true);
             return;
         }
         if self.aggregate(rt) && d < 0 {
@@ -3005,6 +3224,11 @@ impl Gen {
         self.gen += 1;
         self.lbase = self.ls.len() as i64;
         self.frame = 0;
+        self.frame_max = 0;
+        self.scope = 0;
+        self.nscope = 0;
+        self.depth = 0;
+        self.inl_d = -1;
         self.sret = 0;
         self.curb = -1;
         self.seen_any = false;
@@ -3096,7 +3320,7 @@ impl Gen {
         self.b(137);
         self.b(229);
         self.ir(0, 1, 129, 5, 4);
-        self.d32(up(self.frame, 16));
+        self.d32(up(self.frame_max, 16));
         // Parameters into their slots.
         let mut ni: i64 = 0;
         if self.sret > 0 {
@@ -3140,6 +3364,7 @@ impl Gen {
         // The code.
         self.p = body;
         self.curb = -1;
+        self.nscope = 0;
         while self.ok && self.cur() != 125 {
             self.emit_line();
             self.eol();
@@ -3563,16 +3788,18 @@ pub fn build(ir: Vec<i64>) -> Built {
         cap: 0, bkt: Vec.new(), es: Vec.new(), ee: Vec.new(), eh: Vec.new(), ek: Vec.new(), ev: Vec.new(),
         tk: Vec.new(), tsz: Vec.new(), tal: Vec.new(), ta: Vec.new(), tb: Vec.new(), tbody: Vec.new(), tdone: Vec.new(),
         fty: Vec.new(), foff: Vec.new(),
-        sk: Vec.new(), ssec: Vec.new(), soff: Vec.new(), sgot: Vec.new(), sused: Vec.new(), sent: Vec.new(),
+        sk: Vec.new(), ssec: Vec.new(), soff: Vec.new(), sgot: Vec.new(), sused: Vec.new(), sent: Vec.new(), sdef: Vec.new(), sbody: Vec.new(), sinl: Vec.new(),
         fsym: Vec.new(), fpos: Vec.new(), ctors: Vec.new(),
         ro: Vec.new(), da: Vec.new(), bss: 0, tls: 0, code: Vec.new(), sec: 1,
         ro_base: 0, da_base: 0, got_base: 0, bss_base: 0, text_base: 0, d0: 0, dfile_end: 0, dmem_end: 0, t0: 0, ngot: 0,
         cfp: Vec.new(), cfs: Vec.new(), afp: Vec.new(), afs: Vec.new(), dfc: Vec.new(), dfp: Vec.new(), dfs: Vec.new(),
         lcap: 0, lbkt: Vec.new(), lgen: Vec.new(), gen: 1, lbase: 0,
-        ls: Vec.new(), le: Vec.new(), lh: Vec.new(), lk: Vec.new(), lt: Vec.new(), lo: Vec.new(), lx: Vec.new(),
+        ls: Vec.new(), le: Vec.new(), lh: Vec.new(), lsc: Vec.new(), lk: Vec.new(), lt: Vec.new(), lo: Vec.new(), lx: Vec.new(),
         bpos: Vec.new(), bphi: Vec.new(), bphn: Vec.new(), ppos: Vec.new(),
         jfp: Vec.new(), jfl: Vec.new(), jfu: Vec.new(),
-        frame: 0, fret: 0, sret: 0, curb: -1, seen_any: false, past_entry: false, late: Vec.new(), bet: Vec.new(), bes: Vec.new(),
+        frame: 0, frame_max: 0, scope: 0, nscope: 0, depth: 0, inl_d: -1,
+        c_rt: 0, c_callee: Opnd { k: 3, v: 0 }, c_var: false, c_ns: 0, c_ne: 0,
+        fret: 0, sret: 0, curb: -1, seen_any: false, past_entry: false, late: Vec.new(), bet: Vec.new(), bes: Vec.new(),
         g_base: Opnd { k: 3, v: 0 }, g_off: 0, g_var: false, w_off: 0, w_ty: 0, mb: 0, md: 0,
         at: Vec.new(), ak: Vec.new(), av: Vec.new(), al: Vec.new(), an: 0, atexit: -1, cxa: -1,
         out: Vec.new(),
