@@ -91,7 +91,7 @@ const CHECK: &[(&str, &str)] = &[
     ("struct Pair<A, B> { first: A, second: B } depart { let p = Pair { first: 1 }; }", "T0038"),
     ("struct Pair<A, B> { first: A, second: B } depart { let p: Pair<i32, bool> = Pair { first: 1, second: 2 }; }", "T0021"),
     ("struct Holder<T> { v: Vec<T> } depart { let h: Holder<i64> = Holder { v: Vec.new() }; say(h.v.len()); }", ""),
-    ("struct Holder<T> { v: Vec<T> } depart { let h = Holder { v: Vec.new() }; }", "T0099"),
+    ("struct Holder<T> { v: Vec<T> } depart { let h = Holder { v: Vec.new() }; }", "T0070"),
     ("struct Pair<A, B> { first: A, second: B } fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { Pair { first: p.second, second: p.first } } depart { let q = swap(Pair { first: 1, second: true }); say(q.first); say(q.second); }", ""),
     ("struct Pair<A, B> { first: A, second: B } fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { Pair { first: p.first, second: p.second } } depart { }", "T0021"),
     ("struct Wrap<T> { inner: Pair<T, T> } struct Pair<A, B> { first: A, second: B } depart { let w = Wrap { inner: Pair { first: 1, second: 2 } }; say(w.inner.second); }", ""),

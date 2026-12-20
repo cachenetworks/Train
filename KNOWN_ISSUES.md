@@ -47,18 +47,10 @@
   compiler's source tree: pass `--core`/`--railway` or install the
   directories beside it. Its T0089 help says "trainself executable", and a
   missing `core/` is reported before the program is read (trainc reports it
-  after parse errors). Front-end diagnostics are rendered like trainc's plain
-  output, on standard error (D-084): `selfhost_diagnostics` holds 156 of the
-  163 compile-fail cases byte-identical, with a seven-entry allow-list. Known
-  differences: (a) the reason text of T0087, and the name and location for a
-  handle misused inside a closure value, come from different analyses (six
-  cases); (b) an unknown Railway module lacks the `available:` and
-  `Railway directory:` notes (one case); (c) code-generation rejections
-  (T0099) are one plain line without file or snippet, on standard output;
-  (d) `trainself` has no themed style, colour or JSON output of its own (the
-  `train` tool has all three). The stdin checking tools (`check.train`,
-  `check_paths.train`) print diagnostics in emission order, in the old
-  one-line form. The
+  after parse errors). Diagnostics are rendered like trainc's plain output, on
+  standard error (D-084, D-088), code-generation rejections (T0099) included;
+  `trainself` has no themed style, colour or JSON output of its own (the
+  `train` tool has all three). The
   frozen C drivers (`check_paths`, `compile_paths`) still use the embedded
   `Option`/`Result` of `selfhost/src/prelude.carriage` and the second input
   line or `TRAIN_RAILWAY` for Railway.
@@ -308,19 +300,15 @@
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
 - **Self-host parity** (parity harness through `trainself`, 2026-12-21, Linux
-  x86-64): 240 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 240 cases. The harness
-  compares diagnostic codes, program output and exit status; the rendering of
-  diagnostics is not compared by it. Differences found by a mutation fuzzer
-  over `tests/` (not checked in) that no case covers: the self-hosted checker
-  can report several type errors of one function in a different order than
-  trainc, and in rare programs misses or adds one (a T0022, T0025 reported as
-  T0024, an extra T0080, a missing T0039); lexical errors inside an
-  interpolation hole can be ordered differently relative to a syntax error;
-  unknown `String` methods (`String.insert`) give T0099 where trainc gives
-  T0039; an untyped array literal of generic enum values
-  (`[Option.Some(1), Option.None]`) is T0099 in the LLVM backend; a local
-  named like a boarded carriage hides the carriage for its whole function
-  (trainc: only where the local is in scope).
+  x86-64): 337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 cases, and
+  `selfhost_diagnostics` holds every compile-fail case byte-identical to
+  trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
+  (not checked in) found no further difference in its last rounds. Known
+  differences: an integer literal between 2^64 and 2^128 gives T0027 in
+  trainc and T0004 in the self-hosted lexer; T0087 names for closures inside
+  generic instances and in non-entry carriage modules are best effort and not
+  proven by tests; `tests/bootstrap/self/vectors.train` is rejected with
+  T0099 (`Vec.from` of a non-array).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`
@@ -362,7 +350,7 @@
   non-ASCII text in messages as `?` per byte, so both registry clients reduce
   text from the registry to printable ASCII. Compiler diagnostics are drawn like the Rust tool's, in
   both styles and in JSON with `label` and `notes` (D-084); code-generator
-  diagnostics (T0099) stay one plain line with an empty `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
+  diagnostics (T0099) are located and drawn the same way (D-088). `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
   changed) for a file the Train-written linter cannot model; no known input
   reaches it. `repair` lists repaired files in path order (the
   Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.

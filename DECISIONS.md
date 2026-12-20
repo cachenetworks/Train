@@ -1565,3 +1565,19 @@ merged, the `rt_w*` calls inline with constant width codes and fold to the
 same code. Measured on Linux x86-64: self-compile about 16 s to about 5.5 s;
 `benches/` programs 3 to 5 times faster; building a small program about
 0.1 s slower.
+
+## D-088: Self-hosted T0087 mirrors trainc's TIR validation (2026-12-21)
+
+The self-hosted T0087 check builds trainc's TIR-shaped control-flow graph in
+`check.carriage` and ports `validate_handles`, instead of using its own walk of
+the syntax tree: matching trainc exactly (reasons, merge points, closure ids)
+needs the same graph. Closure ids come from a post-order expression/pattern
+counter in the AST (`Ast.eids`) that copies trainc's ExprId numbering. Like
+trainc, task checks run only when type checking is clean, and T0080 is dropped
+when other diagnostics exist.
+
+`trainself` links `fs.ll` plus the platform fs file so it can list the Railway
+directory in its notes; this was chosen over leaving the listing to trainc
+only. The bootstrap script and all test link lines changed together.
+`llvm.reject` records the module of the function being generated
+(`Output.mods`), so T0099 is rendered with file and snippet.

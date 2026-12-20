@@ -5,6 +5,19 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-host diagnostic parity (D-088): T0087 task-handle checks follow
+  trainc's control-flow graph, with the same reasons, closure names, spans and
+  help. `trainself` lists the available Railway modules and the Railway
+  directory for an unknown module, and links the fs runtime. Code-generation
+  T0099 rejections are located and rendered like other diagnostics in
+  `trainself` and the `train` tool (JSON `file` is set). The stdin tools and
+  `lsp_front` sort diagnostics by (module, start). Many self-hosted messages
+  now match trainc (if/else types, T0064 `self` outside `impl`, built-in
+  arity, `Vec`/`String` associated functions, enum variant arguments,
+  block-scoped shadowing of carriage names, T0039 for unknown methods). The
+  `selfhost_diagnostics` allow-list is empty. trainc now names the expected
+  keyword (``expected `let` ``) instead of printing an empty name.
+
 - Runtime inlining (D-087): `trainself`, the Train-written `train` tool and
   the bootstrap merge a program's LLVM IR with the runtime IR (`rt.ll`,
   `arith.ll`, `mem.ll`, `exit.ll`, the platform file and `--link` `.ll`

@@ -97,15 +97,17 @@ compared, 143 lints, 0 unsupported, 21 rejected by trainc's parser).
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
 `trainc` and `trainself`, built once from the IR seeds with clang (`--check`
 for diagnostics; run cases through LLVM IR and the Train runtime). Measured on
-main after the diagnostics merge (D-084; 2026-12-21, Linux x86-64), over
-240 cases: 240 MATCH, 0 MISMATCH, 0 UNSUPPORTED (run-pass 54, run-fail 23,
-compile-fail 163). `tests/parity-baseline.txt` holds all 240 cases.
+main after the diagnostic-parity merge (D-088; 2026-12-21, Linux x86-64), over
+337 cases: 337 MATCH, 0 MISMATCH, 0 UNSUPPORTED (run-pass 57, run-fail 83,
+compile-fail 197). `tests/parity-baseline.txt` holds all 337 cases.
 
 The self-hosted compiler's front-end diagnostics match the reference compiler
-byte for byte on 156 of the 163 compile-fail cases (header, location, snippet,
+byte for byte on every compile-fail case (header, location, snippet,
 carets, label, notes, help, exit status), checked by `selfhost_diagnostics.rs`
-with a seven-entry allow-list (six T0087 reason texts, one Railway note;
-D-084). The Train-written `train` tool draws the same diagnostics as the Rust
+with an empty allow-list (D-084, D-088). T0087 task-handle analysis is a port
+of trainc's TIR validation, and code-generation rejections are located.
+Programs are built with the runtime inlined (D-087): `trainself` takes about
+6 s on its own source (it was about 16 s), measured here on 2026-12-21. The Train-written `train` tool draws the same diagnostics as the Rust
 tool in both styles and in JSON. `trainfmt` has project and directory modes
 and shares `fmtrun` and `project` with `train` (D-085).
 
