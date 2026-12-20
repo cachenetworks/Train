@@ -6,11 +6,10 @@
 //! `trainself` compiles `train.train`. The Rust tool is the reference: the
 //! manifest reader, dependency resolution (every error message), SHA-256
 //! checksums, `freight.lock` bytes, the Depot, `new`/`init`/`clean`, tickets
-//! and the exit codes must agree. Compiler diagnostics are rendered
-//! differently (the Rust tool draws source snippets), so for those only the
-//! exit status and the diagnostic code are compared. With `--message-format
-//! json` both write the same objects, except that the Train-written compiler
-//! has no labels or notes and some of its spans end elsewhere. `fmt`, `lint`
+//! and the exit codes must agree. Compiler diagnostics are drawn the
+//! same way (source line, carets, label, notes, advice) and compared whole
+//! for sample programs; elsewhere the exit status and the diagnostic code are
+//! compared. With `--message-format json` both write the same objects. `fmt`, `lint`
 //! and `repair` must give the same bytes: messages, exit codes and files.
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
@@ -608,6 +607,14 @@ fn scaffolding_clean_exit_codes_and_options_match() {
     assert!(bad.err.contains("1 error, 0 warnings."), "{}", bad.err);
     let rust_bad = run_in(Which::Rust, tool, &panics, None, &["assemble"]);
     assert_eq!(rust_bad.code, 1);
+    // The diagnostic is drawn as the Rust tool draws it: source line, carets,
+    // label, in both styles.
+    assert!(bad.err.contains("this is `str`"), "{}", bad.err);
+    assert_eq!(rust_bad.err, bad.err);
+    let plain = run_in(Which::Train, tool, &panics, None, &["assemble", "--professional"]);
+    let rust_plain = run_in(Which::Rust, tool, &panics, None, &["assemble", "--professional"]);
+    assert!(plain.err.contains("error [T0021]") && plain.err.contains("   |"), "{}", plain.err);
+    assert_eq!(rust_plain.err, plain.err);
     // Progress output of a successful build.
     write(&panics.join("src/main.train"), "depart { say(7); }\n");
     let built = run_in(Which::Train, tool, &panics, None, &["assemble", "--release"]);
@@ -1067,8 +1074,8 @@ fn repair_applies_the_same_fixes_as_the_rust_tool() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// The JSON diagnostics on standard error, with the fields the Train-written
-/// compiler does not have (`label`, `notes`) and the span's end removed.
+/// The JSON diagnostics on standard error, whole: the Train-written compiler
+/// carries trainc's labels and notes.
 fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
     // The lines are parsed as they are: files are relative to the project
     // (`./src/...`), so the two workspaces already agree.
@@ -1098,8 +1105,6 @@ fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
                 "{line}"
             );
             assert!(line.starts_with("{\"code\":") && line.ends_with("}}"), "{line}");
-            o.remove("label");
-            o.remove("notes");
             v
         })
         .collect()
@@ -1336,12 +1341,16 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
         assert!(r.err.contains("cannot read the core library manifest `empty/core.toml`: "), "{}", r.err);
         assert!(r.err.contains("A core library directory must contain `core.toml`."), "{}", r.err);
     }
-    // In the human form the Train tool prints the message and the advice.
-    let (_, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
+    // In the human form both tools draw the same diagnostic, with the advice.
+    let (ra, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
     assert_eq!(rb.code, 1);
     assert!(rb.err.contains("T0089") && rb.err.contains("(from `--core`) does not exist"), "{}", rb.err);
-    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert!(rb.err.contains("    Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
     assert!(rb.err.contains("Departure cancelled.") && rb.err.contains("1 error, 0 warnings."), "{}", rb.err);
+    let (ra, rb) = run(false, &["inspect", "--core", "nowhere", "--professional"], &[]);
+    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
     // Option errors.
     for args in [&["inspect", "--core"][..], &["inspect", "--no-railway", "--railway"]] {
         let (ra, rb) = run(false, args, &[]);

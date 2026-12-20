@@ -432,30 +432,34 @@ fn shown_root(p: Proj) -> Vec<i64> {
     render.shown_path(p.root)
 }
 
-// Print the diagnostics of a compile: one line each, or with
-// `--message-format json` one JSON object each, as the Rust tool writes them.
-// With `relative` the project root is shown as `.`.
+// Print the diagnostics of a compile as the Rust tool writes them: drawn
+// with their source line, or with `--message-format json` one JSON object
+// each. With `relative` the project root is shown as `.`.
 fn show_diags(o: Opts, p: Proj, built: driver.Built, relative: bool) {
     let mut i: u64 = 0;
-    if !o.json {
-        while i < built.diags.len() {
-            sys.err(built.diags[i]);
-            i += 1;
-        }
-        return;
-    }
     while i < built.list.len() {
         let d = built.list[i];
         i += 1;
         let mut path: Vec<i64> = Vec.new();
         let mut src: Vec<i64> = Vec.new();
         // The code generator does not say which file a diagnostic is in: it
-        // is reported without a file, at line 1.
+        // is reported without a file, at line 1 (as one plain line when the
+        // output is for people).
         if d.located {
             path = render.shown_path(built.paths.get(d.file));
             src = built.srcs.get(d.file);
         }
-        let mut line = render.json(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, path: path, src: src, start: d.start, end: d.end });
+        if !o.json {
+            if !d.located {
+                sys.err("{d.code} at {d.start}..{d.end}: {d.msg}");
+                continue;
+            }
+            let mut text = render.human(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, label: d.label, notes: d.notes, path: path, src: src, start: d.start, end: d.end }, !o.professional, o.color);
+            if relative { text = render.replace_all(text, shown_root(p), sys.b(String.from("."))); }
+            sys.err_bytes(text);
+            continue;
+        }
+        let mut line = render.json(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, label: d.label, notes: d.notes, path: path, src: src, start: d.start, end: d.end });
         if relative { line = render.replace_all(line, shown_root(p), sys.b(String.from("."))); }
         sys.err_bytes(line);
     }
@@ -1115,7 +1119,7 @@ fn cmd_lint(o: Opts) {
             i += 1;
             count += 1;
             if l.fixed { fixable += 1; }
-            let d = render.D { warning: true, code: "L000{l.code}", msg: l.msg, help: l.help, path: render.shown_path(path), src: src, start: l.start, end: l.end };
+            let d = render.D { warning: true, code: "L000{l.code}", msg: l.msg, help: l.help, label: String.new(), notes: Vec.new(), path: render.shown_path(path), src: src, start: l.start, end: l.end };
             let mut text: Vec<i64> = Vec.new();
             if o.json { text = render.json(d); } else { text = render.human(d, !o.professional, o.color); }
             sys.err_bytes(render.replace_all(text, shown_root(p), sys.b(String.from("."))));
@@ -1854,7 +1858,7 @@ fn platform_run(o: Opts, p: Proj, src: Vec<i64>, work: Vec<i64>) -> Outcome {
                 dpath = render.shown_path(built.paths.get(d.file));
                 dsrc = built.srcs.get(d.file);
             }
-            text = sys.cat(text, render.human(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, path: dpath, src: dsrc, start: d.start, end: d.end }, false, false));
+            text = sys.cat(text, render.human(render.D { warning: false, code: d.code, msg: d.msg, help: d.help, label: d.label, notes: d.notes, path: dpath, src: dsrc, start: d.start, end: d.end }, false, false));
             text.push(10);
         }
         return failed(text);
