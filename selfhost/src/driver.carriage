@@ -28,14 +28,17 @@ fn bad(diags: Vec<String>) -> Built {
 
 // `request` is lines: the entry path, the Railway directory (may be empty),
 // then one `name=directory` line per dependency package (see loader.load).
-// With `check_only` no IR is produced.
-pub fn compile(request: Vec<i64>, check_only: bool) -> Built {
+// With `check_only` no IR is produced. A non-empty `shown` is the path the
+// entry module is reported as in diagnostics and panic messages (for an entry
+// that was copied to where its `board`s resolve).
+pub fn compile(request: Vec<i64>, check_only: bool, shown: Vec<i64>) -> Built {
     let mut lines: Vec<String> = Vec.new();
     let out = loader.load(request);
     let mut i: u64 = 0;
     while i < out.diags.len() {
         let d = out.diags[i];
-        let path = loader.text(out.paths.get(d.file));
+        let mut path = loader.text(out.paths.get(d.file));
+        if d.file == 0 && shown.len() > 0 { path = loader.text(shown); }
         lines.push("{d.code} in {path} at {d.start}..{d.end}: {d.msg}");
         i += 1;
     }
@@ -58,7 +61,9 @@ pub fn compile(request: Vec<i64>, check_only: bool) -> Built {
     let mut loc = llvm.new_loc();
     let mut m: u64 = 0;
     while m < out.names.size() {
-        loc.add(out.marks[m * 8], out.paths.get(m), out.srcs.get(m));
+        let mut at = out.paths.get(m);
+        if m == 0 && shown.len() > 0 { at = shown; }
+        loc.add(out.marks[m * 8], at, out.srcs.get(m));
         m += 1;
     }
     let generated = llvm.generate_at(program, checked.types, loc);

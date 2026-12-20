@@ -19,7 +19,8 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py --install DIR  # also install
 
 --install lays out DIR/trainself, DIR/rt and DIR/railway, which is where the
-compiler looks for its runtime and standard library.
+compiler looks for its runtime and standard library, and builds the project
+tool DIR/train (selfhost/src/train.train) with that compiler.
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
@@ -36,6 +37,7 @@ RT = os.path.join(SELF, "rt")
 SEED = os.path.join(SELF, "seed", "trainself.ll")
 SEED_RT = os.path.join(SELF, "seed", "rt.ll")
 ENTRY = os.path.join(SELF, "src", "trainself.train")
+TOOL = os.path.join(SELF, "src", "train.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
@@ -124,13 +126,24 @@ def main():
             final = os.path.join(target, "trainself" + SUFFIX)
             link(clang, compiler_ir, runtime_ir, final)
             shutil.copy(runtime_ir, os.path.join(target, "rt", "rt.ll"))
-            for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "platform_windows.ll", "platform_unix.ll"):
+            for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "platform_windows.ll", "platform_unix.ll"):
                 shutil.copy(os.path.join(RT, name), os.path.join(target, "rt", name))
             railway = os.path.join(target, "railway")
             if os.path.isdir(railway):
                 shutil.rmtree(railway)
             shutil.copytree(os.path.join(ROOT, "railway"), railway)
             print("installed: %s" % final)
+            # The project tool, compiled by the compiler just installed.
+            tool = os.path.join(target, "train" + SUFFIX)
+            fs_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
+            command = [TOOL, "-o", tool]
+            for name in ("fs.ll", fs_platform, "io.ll", "cli.ll"):
+                command += ["--link", os.path.join(target, "rt", name)]
+            if WINDOWS:
+                # The compiler inside the tool recurses deeply on its input.
+                command += ["--link", "-Wl,/STACK:268435456"]
+            emit(final, command)
+            print("installed: %s" % tool)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

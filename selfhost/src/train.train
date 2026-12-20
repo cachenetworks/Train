@@ -452,7 +452,7 @@ fn compile_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> String {
         let why = sys.open_error(entry);
         tool_error("cannot read `{shown}`: {why}");
     }
-    let built = driver.compile(request(o, p, entry), !want_ir);
+    let built = driver.compile(request(o, p, entry), !want_ir, Vec.new());
     show_diags(built.diags);
     if !built.ok || (o.strict && built.diags.len() > 0) {
         cancelled(o, built.diags.len());
@@ -572,18 +572,18 @@ fn base_name(path: Vec<i64>) -> Vec<i64> {
     sys.sub(path, start, path.len())
 }
 
-// Generate code for `entry` and link it into `exe`.
-fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>) {
-    let ir = compile_entry(o, p, entry, true);
+// Link `ir` with the runtime into `exe`; an empty string on success, else
+// what went wrong.
+fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) -> String {
     let obj_dir = sys.join_native(out_dir, sys.b("obj"));
     if !sys.mkdir_all(obj_dir) {
         let shown = sys.t(obj_dir);
-        tool_error("cannot create `{shown}`");
+        return "cannot create `{shown}`";
     }
     let ir_path = sys.cat(sys.join_native(obj_dir, base_name(exe)), sys.b(".ll"));
     if !driver.write_ir(ir_path, ir) {
         let shown = sys.t(ir_path);
-        tool_error("cannot write `{shown}`");
+        return "cannot write `{shown}`";
     }
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
@@ -610,8 +610,16 @@ fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>
     if windows() { command.push(34); }
     let status = sys.run(command);
     sys.remove(ir_path);
-    if status != 0 { tool_error(String.from("the linker failed")); }
+    if status != 0 { return String.from("the linker failed"); }
     stage(o, String.from("Coupling carriages (linking)"), String.from("Linked"));
+    String.new()
+}
+
+// Generate code for `entry` and link it into `exe`.
+fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>) {
+    let ir = compile_entry(o, p, entry, true);
+    let failure = link_program(o, p, ir, out_dir, exe);
+    if failure.len() > 0 { tool_error(failure); }
 }
 
 fn src_entry(p: Proj) -> Vec<i64> {
@@ -704,6 +712,256 @@ fn cmd_clean() {
         }
     }
     say("Yard cleared.");
+}
+
+// ---- tickets ----
+
+fn find_tickets(dir: Vec<i64>, found: Vec<Vec<i64>>) -> Vec<Vec<i64>> {
+    let mut out = found;
+    let names = sys.list(dir);
+    if !names.ok { return out; }
+    let mut i: u64 = 0;
+    while i < names.names.len() {
+        let path = sys.join_native(dir, names.names[i]);
+        if sys.is_dir(path) {
+            out = find_tickets(path, out);
+        } else if sys.ends_with(names.names[i], sys.b(".ticket")) && names.names[i].len() > 7 {
+            out.push(path);
+        }
+        i += 1;
+    }
+    out
+}
+
+struct Named {
+    names: Vec<String>,
+    has_depart: bool,
+    from: u64,
+    to: u64,
+}
+
+// Free `fn test_*()` functions without parameters or result, and the byte
+// range of the `depart` block.
+fn named_tests(text: Vec<i64>) -> Named {
+    let mut out = Named { names: Vec.new(), has_depart: false, from: 0, to: 0 };
+    let lexed = lexer.lex(text);
+    let parsed = parser.parse(lexed.tokens);
+    let tree = parsed.ast;
+    let mut i: u64 = 0;
+    while i < tree.items.len() {
+        let item = tree.items[i];
+        match item.kind {
+            ast.IKind.FnItem(idx) => {
+                let f = tree.fns[idx as u64];
+                if f.name.len() > 5 && f.name.slice(0, 5) == String.from("test_") && !f.is_foreign && !f.is_unsafe
+                    && f.generics.len() == 0 && f.receiver == 0 && f.params.len() == 0 && !f.has_ret {
+                    out.names.push(f.name);
+                }
+            },
+            ast.IKind.DepartItem(_) => {
+                out.has_depart = true;
+                out.from = item.span.start;
+                out.to = item.span.end;
+            },
+            _ => {},
+        }
+        i += 1;
+    }
+    out
+}
+
+// The ticket text with its `depart` block replaced by a call to `name`.
+fn named_entry(text: Vec<i64>, n: Named, name: String) -> Vec<i64> {
+    let call = sys.b("depart {{ {name}(); }}");
+    if n.has_depart && n.from <= n.to && n.to <= text.len() {
+        return sys.cat(sys.cat(sys.sub(text, 0, n.from), call), sys.sub(text, n.to, text.len()));
+    }
+    sys.cat(sys.cat(sys.cat(text, sys.b("\n")), call), sys.b("\n"))
+}
+
+fn contains(hay: Vec<i64>, needle: Vec<i64>) -> bool {
+    if needle.len() == 0 { return true; }
+    if needle.len() > hay.len() { return false; }
+    let mut i: u64 = 0;
+    while i + needle.len() <= hay.len() {
+        if sys.eq(sys.sub(hay, i, i + needle.len()), needle) { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn matches_filter(o: Opts, id: Vec<i64>) -> bool {
+    if o.positional.len() == 0 { return true; }
+    let mut i: u64 = 0;
+    while i < o.positional.len() {
+        if contains(id, o.positional[i]) { return true; }
+        i += 1;
+    }
+    false
+}
+
+struct Case {
+    ticket: Vec<i64>,
+    rel: Vec<i64>,
+    has_name: bool,
+    name: String,
+    text: Vec<i64>,
+    parsed: Named,
+}
+
+fn case_id(c: Case) -> Vec<i64> {
+    if c.has_name { return sys.cat(sys.cat(c.rel, sys.b("::")), sys.b(c.name)); }
+    c.rel
+}
+
+// A file name for the case's executable.
+fn case_stem(id: Vec<i64>) -> Vec<i64> {
+    let mut base = id;
+    if sys.ends_with(base, sys.b(".ticket")) { base = sys.sub(base, 0, base.len() - 7); }
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < base.len() {
+        let c = base[i];
+        if c == 47 || c == 92 || c == 58 || c == 46 { out.push(95); } else { out.push(c); }
+        i += 1;
+    }
+    out
+}
+
+// Compile `text` as the entry of a ticket at `ticket`. The entry is written
+// next to the project's sources so that `board` finds them; returns the
+// diagnostics and IR.
+fn build_ticket(o: Opts, p: Proj, ticket: Vec<i64>, text: Vec<i64>, want_ir: bool) -> driver.Built {
+    let src = sys.join_native(p.root, sys.b("src"));
+    let mut entry = ticket;
+    let mut temp = false;
+    if sys.is_dir(src) {
+        entry = sys.join_native(src, sys.b("ticket-entry.train"));
+        temp = true;
+    }
+    if temp && !sys.write(entry, text) {
+        let shown = sys.t(entry);
+        tool_error("cannot write `{shown}`");
+    }
+    let mut shown: Vec<i64> = Vec.new();
+    if temp { shown = ticket; }
+    let built = driver.compile(request(o, p, entry), !want_ir, shown);
+    if temp { sys.remove(entry); }
+    built
+}
+
+fn trim_end(s: Vec<i64>) -> Vec<i64> {
+    let mut hi = s.len();
+    while hi > 0 && (s[hi - 1] == 10 || s[hi - 1] == 13 || s[hi - 1] == 32 || s[hi - 1] == 9) { hi -= 1; }
+    sys.sub(s, 0, hi)
+}
+
+fn report_case(id: Vec<i64>, ok: bool, why: String) {
+    let shown = sys.t(id);
+    if ok { sys.err("ticket {shown} ... punched"); }
+    else { sys.err("ticket {shown} ... REJECTED: {why}"); }
+}
+
+// Run one case; an empty string when it passes, else why it failed.
+fn run_case(o: Opts, p: Proj, c: Case, work: Vec<i64>) -> String {
+    let mut text = c.text;
+    if c.has_name { text = named_entry(c.text, c.parsed, c.name); }
+    let built = build_ticket(o, p, c.ticket, text, true);
+    if !built.ok {
+        show_diags(built.diags);
+        return String.from("did not compile");
+    }
+    let exe = sys.join_native(work, exe_name(case_stem(case_id(c))));
+    let failure = link_program(o, p, built.ir, work, exe);
+    if failure.len() > 0 { return failure; }
+    // Standard output is discarded; standard error is kept for the report.
+    let errfile = sys.cat(exe, sys.b(".stderr"));
+    let mut command: Vec<i64> = Vec.new();
+    if windows() { command.push(34); }
+    command = quoted(command, exe);
+    if windows() { command = sys.cat(command, sys.b(" >NUL 2>")); }
+    else { command = sys.cat(command, sys.b(" >/dev/null 2>")); }
+    command = quoted(command, errfile);
+    if windows() { command.push(34); }
+    sys.flush();
+    let status = sys.run(command);
+    let captured = sys.read(errfile);
+    sys.remove(errfile);
+    if status == 0 { return String.new(); }
+    if status < 0 {
+        let shown = sys.t(exe);
+        return "could not run: `{shown}`";
+    }
+    let mut err_text = String.new();
+    if captured.found { err_text = sys.t(trim_end(captured.bytes)); }
+    "exited with {status}\n{err_text}"
+}
+
+fn cmd_test(o: Opts) {
+    reject_json(o);
+    let p = find_project(o.locked);
+    if !p.ok { tool_error(p.err); }
+    let tickets = find_tickets(sys.join_native(p.root, sys.b("tests")), Vec.new());
+    if tickets.len() == 0 {
+        sys.err("No tickets found under tests/. Add a `.ticket` file containing a `depart` block.");
+        return;
+    }
+    let work = sys.join_native(sys.join_native(sys.join_native(p.root, sys.b("build")), profile(o)), sys.b("tickets"));
+    let mut quiet = o;
+    quiet.quiet = true;
+    let mut passed: u64 = 0;
+    let mut failed: u64 = 0;
+    let mut cases: Vec<Case> = Vec.new();
+    let mut i: u64 = 0;
+    while i < tickets.len() {
+        let ticket = tickets[i];
+        i += 1;
+        let rel = sys.replace(sys.sub(ticket, p.root.len() + 1, ticket.len()), 92, 47);
+        let read = sys.read(ticket);
+        let mut text: Vec<i64> = Vec.new();
+        if read.found { text = read.bytes; }
+        let built = build_ticket(quiet, p, ticket, text, false);
+        if !built.ok || (o.strict && built.diags.len() > 0) {
+            show_diags(built.diags);
+            if matches_filter(o, rel) {
+                failed += 1;
+                report_case(rel, false, String.from("did not compile"));
+            }
+            continue;
+        }
+        let parsed = named_tests(text);
+        if parsed.names.len() == 0 {
+            cases.push(Case { ticket: ticket, rel: rel, has_name: false, name: String.new(), text: text, parsed: parsed });
+        } else {
+            let mut k: u64 = 0;
+            while k < parsed.names.len() {
+                cases.push(Case { ticket: ticket, rel: rel, has_name: true, name: parsed.names[k], text: text, parsed: parsed });
+                k += 1;
+            }
+        }
+    }
+    let total = cases.len();
+    let mut selected: Vec<Case> = Vec.new();
+    i = 0;
+    while i < cases.len() {
+        if matches_filter(o, case_id(cases[i])) { selected.push(cases[i]); }
+        i += 1;
+    }
+    let filtered = total - selected.len();
+    sys.err("Checking {selected.len()} test(s)");
+    sys.err("");
+    i = 0;
+    while i < selected.len() {
+        let c = selected[i];
+        i += 1;
+        let why = run_case(quiet, p, c, work);
+        if why.len() == 0 { passed += 1; } else { failed += 1; }
+        report_case(case_id(c), why.len() == 0, why);
+    }
+    sys.err("");
+    if filtered > 0 { sys.err("result: {passed} passed, {failed} failed, {filtered} filtered out"); }
+    else { sys.err("result: {passed} passed, {failed} failed"); }
+    if failed > 0 { sys.exit(1); }
 }
 
 // ---- new and init ----
@@ -817,7 +1075,7 @@ fn cmd_publish(o: Opts) {
         let text = sys.cat(sys.cat(sys.b("board "), module), sys.b(";\ndepart {{}}\n"));
         if !sys.write(check_entry, text) { tool_error(String.from("cannot write src/publish-check.train")); }
         with_self.pkgs.push(freight.Resolved { name: p.m.name, version: p.m.version, root: p.root, checksum: Vec.new(), depot: false });
-        let built = driver.compile(request(o, with_self, check_entry), true);
+        let built = driver.compile(request(o, with_self, check_entry), true, Vec.new());
         sys.remove(check_entry);
         if !built.ok {
             show_diags(built.diags);
@@ -826,7 +1084,7 @@ fn cmd_publish(o: Opts) {
         }
     }
     if sys.is_file(main) {
-        let built = driver.compile(request(o, p, main), true);
+        let built = driver.compile(request(o, p, main), true, Vec.new());
         if !built.ok {
             show_diags(built.diags);
             sys.err("train publish: fix the errors above first; nothing was published.");
@@ -889,6 +1147,7 @@ depart {
     else if is(cmd, String.from("depart")) || is(cmd, String.from("run")) { cmd_depart(o); }
     else if is(cmd, String.from("assemble")) || is(cmd, String.from("build")) { assemble(o); }
     else if is(cmd, String.from("inspect")) || is(cmd, String.from("check")) { cmd_inspect(o); }
+    else if is(cmd, String.from("test")) { cmd_test(o); }
     else if is(cmd, String.from("clean")) { cmd_clean(); }
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {

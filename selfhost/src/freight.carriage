@@ -455,13 +455,13 @@ fn pick(name: Vec<i64>, req: Vec<i64>, locked: Vec<Locked>) -> Picked {
         if pinned { cached = contains_version(local.list, locked[li as u64].version); }
         else { cached = local.list.len() > 0; }
     }
-    if !cached && manifest.valid_name(name) {
-        let at_dir = sys.t(dir);
-        return picked_fail("package `{shown}` is not in the Depot at {at_dir} and the registry client is not part of the Train-written tool yet; publish it with `train publish --local`");
-    }
     if !sys.is_dir(dir) {
         let at_dir = sys.t(dir);
         return picked_fail("package `{shown}` is not in the Depot at {at_dir}");
+    }
+    if !cached && manifest.valid_name(name) {
+        let at_dir = sys.t(dir);
+        return picked_fail("package `{shown}` has no copy in the Depot at {at_dir} that fits, and the registry client is not part of the Train-written tool yet; publish it with `train publish --local`");
     }
     if !local.ok { return picked_fail(local.err); }
     let versions = local.list;
