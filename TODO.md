@@ -190,8 +190,14 @@ frozen. It is checked against `trainc` by differential tests in
 - [x] Freight in Train: `selfhost/src/train.train` reads `manifest.freight`, resolves path and Depot dependencies, writes `freight.lock` byte-identically to the Rust tool, and runs `new`, `init`, `inspect`, `assemble`, `depart`, `test`, `clean` and `publish --local` (D-072)
   - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`, 13 tests)
   - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`, 19 tests)
-  - [ ] Left in Rust: `train debug` (needs debug information from the LLVM backend)
-  - [ ] Draw the tool's compiler diagnostics with source snippets (`render.human`) once the self-hosted compiler carries labels and notes
+  - [x] `train debug` (Conductor) ported; `trainself -g` emits LLVM debug metadata: line tables for every module, functions, primitive scalar locals and parameters (D-086; `selfhost_debuginfo`, checked with llvm-dwarfdump and gdb on Linux)
+  - [ ] `trainself -g`: per-file compile units, qualified method and generic names, debug information in ordinary debug builds of the Train-written tool
+  - [x] The tool draws compiler diagnostics with source snippets, labels and notes; JSON carries `label` and `notes` (D-084)
+  - [x] `trainself` diagnostics identical to trainc's plain output (`selfhost_diagnostics`: 156 of 163 compile-fail cases byte-identical, 7 allow-listed; D-084)
+  - [ ] `trainself`: T0087 reason text and closure naming identical to trainc (port the handle validation of `train-tir/src/tasks.rs`; 6 allow-listed cases)
+  - [ ] `trainself`: `available:` / `Railway directory:` notes for an unknown Railway module (needs a directory listing; 1 allow-listed case)
+  - [ ] `trainself` and tool: render code-generation diagnostics (T0099) with file and snippet (`llvm.reject` must record the module)
+  - [ ] Sort diagnostics by (module, start) in the stdin tools (`check.train`, `check_paths.train`, `compile_paths*.train`) and `lsp_front`
   - [x] `train lint`/`train repair` on files with `track`, tasks and signals
 - [x] File names on resolver and checker diagnostics in `trainself` (D-076)
 - [x] The self-hosted compiler needs no C compiler: LLVM backend, Train runtime and IR shims (D-065, D-066, D-067)
@@ -209,14 +215,14 @@ frozen. It is checked against `trainc` by differential tests in
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
   - [ ] Run the Unix platform files on macOS and Linux arm64
-  - [ ] Inline checked arithmetic and runtime calls (emit intrinsics directly, or link with LTO)
+  - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [ ] Emit objects or executables directly, without clang
   - [ ] Retire the C emitter and its seed (it rejects floats, arrays, `str` and tasks with T0099; the LLVM path is validated on Linux, D-075)
 - [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on every Train file of the repository, tasks, `track`, signals and interpolations included (D-074)
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
-  - [ ] `trainfmt` over a project (`src/` and `tests/`) and from standard input
+  - [x] `trainfmt` over a project (`src/` and `tests/`) and over directories, sharing the walk with `train fmt` (D-085); `train fmt` has no standard-input mode, so neither has `trainfmt`
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [ ] `trainlsp`: file names on resolver and checker diagnostics (placed in the entry file today), the core prelude from disk, and the other differences from Signal in D-077
 

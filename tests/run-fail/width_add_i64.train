@@ -1,0 +1,6 @@
+// panic: attempt to add with overflow
+fn op(a: i64, b: i64) -> i64 { a + b }
+depart {
+    say(op(9223372036854775806, 1));
+    say(op(9223372036854775807, 1));
+}

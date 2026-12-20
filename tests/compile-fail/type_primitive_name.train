@@ -1,0 +1,4 @@
+// error: T0025 T0025
+enum u8 { A, B }
+struct bool { x: i64 }
+depart { say(1); }

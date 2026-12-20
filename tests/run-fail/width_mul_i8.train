@@ -1,0 +1,6 @@
+// panic: attempt to multiply with overflow
+fn op(a: i8, b: i8) -> i8 { a * b }
+depart {
+    say(op(0 - 127, 1));
+    say(op(64, 2));
+}

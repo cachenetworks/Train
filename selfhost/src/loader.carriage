@@ -655,6 +655,35 @@ pub struct LoadOut {
     pub ranks: Vec<u64>,
 }
 
+// The order trainc prints diagnostics in: by file (its numbering, `ranks`),
+// then by start offset, keeping the given order among equals. `files[i]` and
+// `starts[i]` belong to diagnostic `i`; the result lists diagnostic indices.
+pub fn print_order(files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> Vec<u64> {
+    let mut order: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < files.len() {
+        order.push(i);
+        let mut j = order.len() - 1;
+        while j > 0 && sorts_after(order[j - 1], order[j], files, starts, ranks) {
+            let hold = order[j - 1];
+            order[j - 1] = order[j];
+            order[j] = hold;
+            j -= 1;
+        }
+        i += 1;
+    }
+    order
+}
+
+fn sorts_after(a: u64, b: u64, files: Vec<u64>, starts: Vec<u64>, ranks: Vec<u64>) -> bool {
+    let mut ra = files[a];
+    let mut rb = files[b];
+    if ra < ranks.len() { ra = ranks[ra]; }
+    if rb < ranks.len() { rb = ranks[rb]; }
+    if ra != rb { return ra > rb; }
+    starts[a] > starts[b]
+}
+
 // trainc loads boarded files from a stack (the last queued is loaded first)
 // and numbers them in load order; this is that numbering.
 fn file_ranks(deps: Vec<u64>, dep_starts: Vec<u64>, count: u64) -> Vec<u64> {

@@ -1488,3 +1488,80 @@ Array equality is generated per element code as `eq_Ar<code>` / `eqb_Ar<code>`
 helpers (the bitwise variant is used under enums, as trainc compares floats bit
 for bit there), requested on demand and emitted with the struct and enum
 helpers. `rt_vec_equal` remains for plain words.
+
+## D-084: Self-hosted diagnostics mirror trainc's (2026-12-21)
+
+`token.Diag` has `label`, `notes` and `help` and is built with
+`token.diag(code, msg, start, end)` (no struct literals); `loader.LDiag`,
+`driver.Diag` and `render.D` carry the same fields. Spans needed only for
+diagnostics live in side tables of `ast.Ast` (`wide`, `named`, `fn_names`,
+`struct_names`, `enum_names`, `trait_names`, `let_names`, `pat_names`,
+`pat_types`, bound and generic name tables); the node `span` that lint, LSP and
+the LLVM backend rely on keeps its meaning, except that `span_to` ends at the
+last consumed token and `FieldInit.span` is the field name.
+
+The parser has one error path on top of the bail mechanism of D-083:
+`expected(what, context)` / `expect(tag, context)` / `expect_ident(context)`
+with train-parser's context strings, `fail_dressed` for errors with a label,
+note or help, and `unimplemented` for reserved keywords. The checker tracks the
+current expression, prints types as Rust's `Display` does, and receives module
+names through `check.check_program_named`.
+
+There are two renderers on purpose. `report.carriage` (plain, used by
+`trainself`) and `render.carriage` (bytes, colour, themed style, JSON; used by
+the tool) cannot be one, because `render` boards `sys` and `trainself.train`
+cannot (both declare the same C imports, T0025), and `trainself` is not linked
+with `fs.ll`. Tests hold both to trainc's bytes. `trainself` writes
+diagnostics to standard error and orders each phase by (module rank, start),
+stable, as trainc does.
+
+T0087 reasons are mapped to trainc's wording only where the correspondence is
+definitional (a handle live at scope end, a handle transfer); the rest is
+allow-listed, not imitated. A case that differs from trainc must be on the
+allow-list of `selfhost_diagnostics.rs` with a reason, and the test fails when
+a listed case becomes identical, so the list can only shrink.
+
+## D-085: `trainfmt` project mode and shared walk (2026-12-21)
+
+`find_sources`, `same_as_lf`, `valid_utf8` and the format loop moved into
+`selfhost/src/fmtrun.carriage`, and the project lookup into
+`project.carriage`, so `train fmt` and `trainfmt` cannot drift. `trainfmt`
+with no PATH means project mode, the same as `train fmt` (it previously
+printed usage and exited 2). This supersedes D-073's "Not ported: walking
+`src/` and `tests/`".
+
+Rail ignores the "integer literal is too large" lexer diagnostic for values up
+to `u128::MAX`, because trainc's lexer holds literals in 128 bits and Rail
+never reads literal values. The proper fix, a 128-bit integer in
+`token.carriage`/`lexer.carriage`, was left out of scope.
+
+## D-086: Self-hosted debug information (2026-12-21)
+
+The LLVM backend emits debug metadata directly while generating IR. The
+current `, !dbg !N` suffix is appended by `line()` to indented instruction
+lines, and nested functions (generic instances, closures) save and restore it.
+Declares use the `llvm.dbg.declare` intrinsic form, which clang 23 upgrades
+and older clang reads. Module flags select CodeView on Windows and DWARF 4
+elsewhere. There is one compile unit, with one DIFile per module. The working
+directory comes from a new `tr_cwd` platform shim. Conductor builds in the
+Train-written tool are `-O0 -g` so stepping and locals work (at `-O1` gdb
+could not stop inside an inlined function); `trainself -g` alone keeps `-O1`.
+
+## D-087: Inline the runtime by merging textual IR modules (2026-12-21)
+
+clang compiles each `.ll` argument separately, and `-flto` needs a linker
+plugin (LLVMgold or lld) that users may not have, so `trainself`, the
+Train-written `train` tool and the bootstrap script merge the IR themselves
+(`selfhost/src/irlink.carriage`; `merge_ir()` in `scripts/trainself_bootstrap.py`
+is a Python port of the same rules). Runtime locals that clash are renamed
+`NAME.mK`, a `declare` of a defined or already-declared symbol is dropped, and
+runtime bodies over 40 lines are marked `noinline`, because inlining every
+runtime function made clang about six times slower on the compiler (76 s
+against 13 s) for no run-time gain. Anything the merger does not understand
+falls back to separate compilation, so correctness does not depend on it.
+
+Emitting overflow intrinsics inline in `llvm.carriage` was not taken: once
+merged, the `rt_w*` calls inline with constant width codes and fold to the
+same code. Measured on Linux x86-64: self-compile about 16 s to about 5.5 s;
+`benches/` programs 3 to 5 times faster; building a small program about
+0.1 s slower.

@@ -606,6 +606,7 @@ impl Parser {
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
         let mut params: Vec<u32> = Vec.new();
+        let recv_start = self.cur_span();
         if self.at(1) && self.is_self(self.pos) {
             self.bump();
             receiver = 1;
@@ -619,6 +620,8 @@ impl Parser {
             self.bump();
             receiver = 3;
         }
+        let mut receiver_span = recv_start;
+        if receiver != 0 { receiver_span = self.span_to(recv_start); }
         if receiver != 0 && !self.at(11) {
             self.expect(16, String.from("after the `self` parameter"));
         }
@@ -659,6 +662,7 @@ impl Parser {
             name: name,
             generics: generics,
             receiver: receiver,
+            receiver_span: receiver_span,
             params: params,
             has_ret: has_ret,
             ret: ret,
@@ -752,7 +756,7 @@ impl Parser {
         self.bump();
         if !empty {
             loop {
-                if self.at(46) || self.peek_tag() == 0 {
+                if self.at(46) {
                     break;
                 }
                 let pstart = self.cur_span();
@@ -879,7 +883,9 @@ impl Parser {
     }
 
     // The value of the current integer token (0 otherwise), consuming it.
-    fn int_value(&mut self) -> u64 {
+    fn int_value(&mut self) -> u64 { self.int_value_for(String.from("for the array length")) }
+
+    fn int_value_for(&mut self, context: String) -> u64 {
         let k = self.toks[self.pos].kind;
         let v = match k {
             token.TokKind.Int(n) => n,
@@ -889,7 +895,7 @@ impl Parser {
             self.bump();
         } else {
             let at = self.cur_span();
-            self.fail_dressed(String.from("T0010"), "expected an integer literal for the array length, found {self.found()}", at, String.from("array lengths must be integer literals"), String.from("constant expressions are not supported yet"), String.new());
+            self.fail_dressed(String.from("T0010"), "expected an integer literal {context}, found {self.found()}", at, String.from("array lengths must be integer literals"), String.from("constant expressions are not supported yet"), String.new());
         }
         v
     }
@@ -1604,7 +1610,8 @@ impl Parser {
                 self.widen(e, whole);
             } else if t == 47 {
                 // `x?` lowers to a `match` that returns the `Err` (train-parser).
-                let es = self.ast.exprs[e as u64].span;
+                // trainc's span of `x?` starts where the whole operand does.
+                let es = self.ast.wide[e as u64];
                 let whole = token.Span { start: es.start, end: self.cur_span().end };
                 self.bump();
                 e = self.propagate(e, whole);
@@ -2008,7 +2015,7 @@ impl Parser {
         let first = self.expr_fresh();
         if self.at(17) {
             self.bump();
-            let count = self.int_value();
+            let count = self.int_value_for(String.from("for the repeat count"));
             self.expect(15, String.from("to close the array"));
             return self.ast.add_expr(ast.EKind.ArrayRepeat(first, count), start);
         }
@@ -2239,7 +2246,7 @@ impl Parser {
                 type_at = last_at;
                 self.bump();
                 last_at = self.cur_span();
-                let seg = self.expect_ident(String.from("in a pattern path"));
+                let seg = self.expect_ident(String.from("in the pattern path"));
                 path.push(seg);
             }
             if self.at(10) {

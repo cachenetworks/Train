@@ -24,14 +24,22 @@
   as on Windows (D-075, docs/PLATFORMS.md), and again natively on Linux x86-64
   (Arch Linux, clang 23, 2026-12-20) with floats, tasks and the `train` tool;
   macOS and Linux arm64 have not been run.
-  Runtime calls are not inlined into compiled programs (separate objects, no
-  LTO), so the LLVM-built compiler takes about three times as long on its own
-  source as with the old C runtime (9 s against 3 s). Statistics come from
+  The runtime IR is merged into each program's module and its small functions
+  are inlined (D-087). Runtime functions longer than 40 lines stay out of
+  line, and the textual merge adds about 0.1 s to building a small program.
+  If the merge is refused (metadata, named types or attributes in a runtime
+  module, quoted names, a symbol defined twice), the files are compiled
+  separately and nothing is inlined, silently; no current test reaches that
+  path. The merged link has been run only on Linux x86-64; on Windows and
+  macOS the merged IR was only compiled (`clang -c --target=...`), not linked
+  or run. `selfhost_llvm.rs` still links its test programs against separately
+  compiled runtime objects, so it does not exercise the merge;
+  `selfhost_trainself`, parity and the train tool tests do. Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
   ports every construct the C backend supports, adds floats (D-068),
   fixed-size arrays and `str` (D-069) and tasks (D-071), and rejects the rest
-  with T0099. Checked arithmetic is a call into `arith.ll` per operation,
-  not inline IR. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
+  with T0099. Checked arithmetic is emitted as a call into `arith.ll`, which
+  the merged module lets clang inline. Cast, negation and slice bound panics read as in `trainc` (D-068, D-083). The stage-0 build of the LLVM driver by `trainc` is slow (about 7.5
   minutes to compile itself); the clang-built compiler takes 3 seconds.
 
 - `trainself` finds and checks Railway and the core library like trainc
@@ -39,11 +47,18 @@
   compiler's source tree: pass `--core`/`--railway` or install the
   directories beside it. Its T0089 help says "trainself executable", and a
   missing `core/` is reported before the program is read (trainc reports it
-  after parse errors). Diagnostics have the header and location (file,
-  line:column) of trainc's plain output but no source lines, labels or notes
-  (for example `this is \`bool\``, or the list of Railway modules on T0032),
-  and `trainself` writes them to standard output. Spans are those of the self-hosted checker,
-  so a few differ from trainc's (a call `a.f()` points at the `.`). The
+  after parse errors). Front-end diagnostics are rendered like trainc's plain
+  output, on standard error (D-084): `selfhost_diagnostics` holds 156 of the
+  163 compile-fail cases byte-identical, with a seven-entry allow-list. Known
+  differences: (a) the reason text of T0087, and the name and location for a
+  handle misused inside a closure value, come from different analyses (six
+  cases); (b) an unknown Railway module lacks the `available:` and
+  `Railway directory:` notes (one case); (c) code-generation rejections
+  (T0099) are one plain line without file or snippet, on standard output;
+  (d) `trainself` has no themed style, colour or JSON output of its own (the
+  `train` tool has all three). The stdin checking tools (`check.train`,
+  `check_paths.train`) print diagnostics in emission order, in the old
+  one-line form. The
   frozen C drivers (`check_paths`, `compile_paths`) still use the embedded
   `Option`/`Result` of `selfhost/src/prelude.carriage` and the second input
   line or `TRAIN_RAILWAY` for Railway.
@@ -234,13 +249,11 @@
   called is not reported. Unused parameters, unused closures and dead code are
   not linted yet. Naming lints (L0003, L0004) have no automatic fix because
   renaming needs every reference updated.
-- **`trainfmt` (Rail in Train) takes files, not a project.** There is no
-  directory listing service in the runtime, so `trainfmt` formats the files
-  named on the command line (use a shell glob), not `src/` and `tests/` like
-  `train fmt`, and does not read standard input. It lexes with the self-hosted
-  lexer: lexer diagnostics for float literals (`1e999`) and integers above
-  `u64::MAX` differ from `trainc`'s, so such a file is formatted or refused
-  differently by the two tools.
+- **`trainfmt` read and write failures use an approximate OS error text.**
+  The runtime has no errno, so a file that exists but cannot be opened is
+  reported as `Permission denied (os error 13)`, and a directory as
+  `Is a directory (os error 21)`. `train fmt` has no standard-input mode, so
+  neither has `trainfmt` (D-085).
 - **Rail does not wrap long lines.** It keeps the author's line breaks inside
   parentheses and brackets and never joins or splits expressions, so long
   lines stay long. Spacing around `<`, `>` and `|` follows the source, because
@@ -284,7 +297,7 @@
 - **The VS Code extension is not published to the Marketplace.** Build the
   `.vsix` locally. It does not download `signal`; install it with
   `cargo install --path crates/train-lsp`.
-- **Conductor has not been exercised in a live debugging session here.** The
+- **Conductor has not been exercised in a live debugging session here.** (Scripted gdb batch sessions do run in the tests on Linux, for both tools' builds.) The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on
   the development machine to step through a program. Conductor has no
@@ -329,9 +342,16 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
-- **The Train-written `train` tool lacks `debug`** (D-072, D-078, D-081).
-  Conductor is not ported because the Train-written compiler emits no debug
-  information. `speedtest`'s build time includes a second front-end pass.
+- **The Train-written compiler's debug information (`-g`, D-086) has been
+  checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows) and
+  Mach-O output are emitted but untested. `trainself -g` keeps `-O1`, so
+  locals can be optimised out (Conductor builds of the Train-written tool use
+  `-O0`). Methods and generic instances are named without their type or type
+  arguments, and there is one compile unit for all files. Ordinary
+  `train assemble` in the Train-written tool does not add debug information,
+  unlike the Rust tool.
+- **The Train-written `train` tool** (D-072, D-078, D-081):
+  `speedtest`'s build time includes a second front-end pass.
   Registry requests (`login`, `publish`, fetching on resolve) need the system
   `curl`; the wording of a network failure after "cannot reach the registry at
   URL: " differs from the Rust tool's. The Windows halves of the new runtime
@@ -340,12 +360,9 @@
   are created without an owner-only ACL, like the Rust tool: they rely on the
   user profile and `%TEMP%` being private. The self-hosted `train` prints
   non-ASCII text in messages as `?` per byte, so both registry clients reduce
-  text from the registry to printable ASCII. Human compiler diagnostics print in a one-line form with
-  no source snippets and no warnings (lints are drawn in full, like the Rust
-  tool). With `--message-format json` the objects have the Rust tool's shape,
-  but `label` is always empty, `notes` is always `[]`, some spans end a few
-  bytes later than trainc's, and code-generator diagnostics have an empty
-  `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
+  text from the registry to printable ASCII. Compiler diagnostics are drawn like the Rust tool's, in
+  both styles and in JSON with `label` and `notes` (D-084); code-generator
+  diagnostics (T0099) stay one plain line with an empty `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
   changed) for a file the Train-written linter cannot model; no known input
   reaches it. `repair` lists repaired files in path order (the
   Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.

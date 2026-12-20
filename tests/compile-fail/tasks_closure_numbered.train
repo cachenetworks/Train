@@ -1,0 +1,5 @@
+// error: T0087 T0087
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+enum E { A(i64), B }
+depart { match E.A(2) { E.A(v) => say(v), E.B => say(0) } let s: String = "a{1}"; say(s); let h = spawn sq(1); say(ap(|| ap(|| await h))); }

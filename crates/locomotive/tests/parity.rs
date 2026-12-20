@@ -129,7 +129,9 @@ fn tools(work: &Path) -> Option<Tools> {
     std::fs::create_dir_all(home.join("rt")).unwrap();
     std::fs::create_dir_all(home.join("railway")).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    // trainself lists the Railway directory for an unknown `board railway.*`.
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
@@ -138,7 +140,7 @@ fn tools(work: &Path) -> Option<Tools> {
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(&clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
-    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(home.join("rt").join(name));
     }
     link.arg("-o").arg(&trainself);
@@ -232,7 +234,8 @@ fn classify(id: &str, file: &Path, work: &Path, tools: Option<&Tools>) -> Class 
         Err(e) => return Class::Unsupported(e),
     };
     let text = norm(&out.stdout);
-    if text.contains("T0099") {
+    // Code generation rejections are rendered diagnostics on stderr.
+    if text.contains("T0099") || norm(&out.stderr).contains("[T0099]") {
         return Class::Unsupported("self-host reported T0099".into());
     }
     if !out.status.success() {

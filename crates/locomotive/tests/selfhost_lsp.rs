@@ -11,10 +11,9 @@
 //! order; the core prelude is published as a file as well; hover, definition and
 //! outline answers are equal at every identifier of several programs.
 //!
-//! Known differences that the sessions avoid (see KNOWN_ISSUES.md): a function
-//! whose body lacks its result is worded differently by the self-hosted checker;
-//! `track` groups and closure parameters inside task closures pick another
-//! expression where several have the same span.
+//! Known differences that the sessions avoid (see KNOWN_ISSUES.md): `track`
+//! groups, and definitions of task handles declared in a loop, where `signal`
+//! answers with another expression or nothing.
 //!
 //! Without clang the test prints a notice and passes without checking.
 use serde_json::{json, Value};
@@ -46,7 +45,9 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
     std::fs::create_dir_all(home.join("rt")).unwrap();
     std::fs::create_dir_all(home.join("railway")).unwrap();
     let platform = if cfg!(windows) { "platform_windows.ll" } else { "platform_unix.ll" };
-    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    // trainself lists the Railway directory for an unknown `board railway.*`.
+    let fs_platform = if cfg!(windows) { "fs_windows.ll" } else { "fs_unix.ll" };
+    for name in ["arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     // The core library beside the executable, where `trainlsp` looks for it.
@@ -67,7 +68,7 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
-    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(home.join("rt").join(name));
     }
     link.arg("-o").arg(&trainself);
@@ -527,6 +528,7 @@ fn trainlsp_answers_like_signal() {
 
     // 6. Programs of several files: every diagnostic is published for its own
     // file with trainc's message and range; unsaved edits count.
+    #[allow(clippy::type_complexity)]
     let scenarios: &[(&str, &[(&str, &str)], &[&str])] = &[
         (
             "clean",
@@ -701,7 +703,6 @@ fn trainlsp_answers_like_signal() {
     let broken: Vec<(&str, PathBuf)> = vec![
         ("syntax", make("syntax", Some(&format!("{good}\nfn broken( {{\n")), true)),
         ("no_prelude", make("no_prelude", None, true)),
-        ("no_manifest", make("no_manifest", Some(&good), false)),
         ("missing", work.join("core_missing")),
         ("fine", make("fine", Some(&good), true)),
     ];
@@ -710,6 +711,20 @@ fn trainlsp_answers_like_signal() {
         s.open(&uri_of(&docs.join(format!("core_{name}.train"))), "depart { say(1); }\n");
         let (diags, _) = compare_with(&format!("core {name}"), &trainlsp, &signal, s.finish(), Some(dir));
         assert_eq!(*name == "fine", diags.iter().all(|(_, d)| d.as_array().unwrap().is_empty()), "core {name}");
+    }
+    // Both report a missing manifest; only the operating system's wording of why differs.
+    let no_manifest = make("no_manifest", Some(&good), false);
+    let mut s = Session::new();
+    s.open(&uri_of(&docs.join("core_no_manifest.train")), "depart { say(1); }\n");
+    let input = s.finish();
+    for server in [&trainlsp, &signal] {
+        let (diags, _) = normalise(&drive(server, input.clone(), Some(&no_manifest)));
+        let message = diags.iter().flat_map(|(_, d)| d.as_array().unwrap().iter()).find_map(|d| d["message"].as_str());
+        assert!(
+            message.is_some_and(|m| m.starts_with("cannot read the core library manifest")
+                && m.contains("help: A core library directory must contain `core.toml`.")),
+            "{server:?}: {message:?}"
+        );
     }
     // With nothing set, `trainlsp` finds `core/` next to itself and publishes it.
     let mut s = Session::new();

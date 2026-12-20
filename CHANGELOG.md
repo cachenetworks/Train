@@ -5,6 +5,48 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Runtime inlining (D-087): `trainself`, the Train-written `train` tool and
+  the bootstrap merge a program's LLVM IR with the runtime IR (`rt.ll`,
+  `arith.ll`, `mem.ll`, `exit.ll`, the platform file and `--link` `.ll`
+  files) into one module before running clang (`selfhost/src/irlink.carriage`).
+  Checked arithmetic, casts and small runtime helpers are inlined. Measured on
+  Linux x86-64 (2026-12-21, machine shared with other builds): the compiler
+  takes about 5.5 s on its own source instead of about 16 s, and the
+  `benches/` programs run 3 to 5 times faster. Panic messages, exit codes and
+  checks are unchanged. New `trainself --keep-ir`. Only clang is needed (no
+  llvm-link, lld or LTO). 60 new `tests/run-fail/width_*` cases cover
+  overflow, division, remainder, negation and cast panics per integer width.
+
+- Self-hosted debug information (D-086): `trainself -g` emits LLVM debug
+  metadata (DWARF on Linux/macOS, CodeView on Windows) with line tables for
+  every module, functions, and primitive scalar locals and parameters; `-g`
+  reaches clang. Output without `-g` is unchanged. The Train-written `train`
+  tool has `debug` (Conductor), with the Rust command's messages and exit
+  codes; its builds are `-O0 -g`. Verified with llvm-dwarfdump and gdb on
+  Linux; Windows and macOS output is untested.
+
+- Self-hosted diagnostics (D-084): `trainself` prints diagnostics in
+  `trainc`'s plain format on standard error (`error [CODE]: message`,
+  `--> path:line:col`, context lines, gutter, carets, label, notes, help);
+  `selfhost/src/report.carriage` ports `train-diagnostics`' professional style
+  without colour. The self-hosted lexer, parser, loader, resolver and checker
+  carry trainc's messages, labels, notes, help and spans. The Train-written
+  `train` tool draws compiler diagnostics like the Rust tool (themed and
+  professional), and its `--message-format json` objects carry `label` and
+  `notes`. New test `selfhost_diagnostics.rs` compares full stderr and exit
+  status of `trainself --check` with `trainc --check --style professional
+  --color never` on every compile-fail case: 156 of 163 byte-identical, 7
+  allow-listed with reasons. Fixed: `registry.carriage` stored an interpolated
+  string without a `String` type (T0031).
+- `trainfmt` (D-085) formats a project or directories: with no arguments it
+  formats the project's `src/` and `tests/` like `train fmt` (same walk,
+  messages, exit codes, non-UTF-8 and size-limit handling); a directory
+  argument is walked for `.train`, `.carriage` and `.ticket` files. The walk,
+  format loop and project lookup are shared with the `train` tool
+  (`fmtrun.carriage`, `project.carriage`). Rail accepts integer literals up to
+  `u128::MAX` as `train fmt` does. `trainfmt` is built with `fs.ll` and the
+  platform fs file as well as `io.ll` and `cli.ll`.
+
 - Self-hosted compiler (D-083): `f32`/`f64` parameters and results in
   `unsafe extern "C" fn` (LLVM backend; passed as C `float`/`double`).
   `==`/`!=` on arrays of structs, enums, floats and nested arrays, alone and

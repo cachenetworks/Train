@@ -1,0 +1,2 @@
+// error: T0021 T0021 T0021 T0021
+depart { let v = loop { break; }; let x = say(1); let y: i64 = say(2); let w = if true { } else { }; }

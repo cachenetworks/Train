@@ -36,6 +36,11 @@ struct Res {
     // carriage of the same name only inside its own function.
     locals: Vec<String>,
     local_at: Vec<u64>,
+    // Where each local's scope ends (`max` for the rest of its item), and
+    // the source position being resolved (`max` where no local can hide a
+    // carriage: types, patterns and struct literal paths).
+    local_end: Vec<u64>,
+    pos: u64,
     lo: u64,
     hi: u64,
     cur: u64,
@@ -92,13 +97,65 @@ impl Res {
         self.s_kind[i as u64]
     }
 
+    // Whether a local named `name` is in scope at `pos`: from its declaration
+    // to the end of its block, as trainc resolves names.
     fn is_local(&self, name: String) -> bool {
+        let max: u64 = 18446744073709551615;
+        if self.pos == max { return false; }
         let mut i: u64 = 0;
         while i < self.locals.len() {
-            if self.locals[i] == name && self.local_at[i] >= self.lo && self.local_at[i] < self.hi { return true; }
+            if self.locals[i] == name && self.local_at[i] >= self.lo && self.local_at[i] < self.hi
+                && self.local_at[i] <= self.pos && (self.local_end[i] == max || self.pos < self.local_end[i]) {
+                return true;
+            }
             i += 1;
         }
         false
+    }
+
+    fn add_local(&mut self, name: String, at: u64, end: u64) {
+        self.locals.push(name);
+        self.local_at.push(at);
+        self.local_end.push(end);
+    }
+
+    // The end of the innermost block of module `m` around position `at`.
+    fn block_end(&self, m: u64, at: u64) -> u64 {
+        let mut best: u64 = 18446744073709551615;
+        let mut best_start: u64 = 0;
+        let mut i = self.marks[m * 8];
+        let end = self.marks[(m + 1) * 8];
+        while i < end {
+            let mut b = ast.none_id();
+            match self.a.exprs[i].kind {
+                ast.EKind.Block(x) => { b = x; },
+                ast.EKind.If(_, y, _) => { b = y; },
+                ast.EKind.While(_, x) => { b = x; },
+                ast.EKind.Loop(x) => { b = x; },
+                ast.EKind.For(fi) => { b = self.a.fors[fi as u64].body; },
+                _ => {},
+            }
+            if b != ast.none_id() {
+                let sp = self.a.blocks[b as u64].span;
+                if sp.start <= at && at < sp.end && sp.start >= best_start {
+                    best = sp.end;
+                    best_start = sp.start;
+                }
+            }
+            i += 1;
+        }
+        best
+    }
+
+    fn pattern_locals(&mut self, pid: u32, end: u64) {
+        let p = self.a.pats[pid as u64];
+        match p.kind {
+            ast.PatKind.Ident(n) => { self.add_local(n, p.span.start, end); },
+            ast.PatKind.Variant(_, _, args) => {
+                for a in args.slice(0, args.len()) { self.pattern_locals(a, end); }
+            },
+            _ => {},
+        }
     }
 
     // Narrow the locals to those of the item of module `m` that holds source
@@ -196,36 +253,54 @@ impl Res {
     }
 
     fn collect_locals(&mut self, m: u64) {
+        let max: u64 = 18446744073709551615;
         self.locals = Vec.new();
         self.local_at = Vec.new();
+        self.local_end = Vec.new();
         self.lo = 0;
-        self.hi = 18446744073709551615;
+        self.hi = max;
+        // A `let` is in scope after its initializer, to the end of its block.
         let mut i = self.marks[m * 8 + 4];
         let mut end = self.marks[(m + 1) * 8 + 4];
         while i < end {
-            self.locals.push(self.a.lets[i].name);
-            self.local_at.push(self.a.lets[i].span.start);
+            let l = self.a.lets[i];
+            let mut from = l.span.start;
+            if l.init != ast.none_id() { from = self.a.wide[l.init as u64].end; }
+            self.add_local(l.name, from, self.block_end(m, l.span.start));
             i += 1;
         }
         i = self.marks[m * 8 + 5];
         end = self.marks[(m + 1) * 8 + 5];
         while i < end {
-            self.locals.push(self.a.params[i].name);
-            self.local_at.push(self.a.params[i].span.start);
+            self.add_local(self.a.params[i].name, self.a.params[i].span.start, max);
             i += 1;
         }
         i = self.marks[m * 8 + 6];
         end = self.marks[(m + 1) * 8 + 6];
         while i < end {
-            self.locals.push(self.a.fors[i].name);
-            self.local_at.push(self.a.fors[i].span.start);
+            let f = self.a.fors[i];
+            self.add_local(f.name, f.span.start, self.a.blocks[f.body as u64].span.end);
             i += 1;
         }
-        i = self.marks[m * 8 + 7];
-        end = self.marks[(m + 1) * 8 + 7];
+        // Closure parameters, over their closure; match bindings, over their arm.
+        i = self.marks[m * 8];
+        end = self.marks[(m + 1) * 8];
         while i < end {
-            self.locals.push(self.a.closure_params[i].name);
-            self.local_at.push(self.a.closure_params[i].span.start);
+            match self.a.exprs[i].kind {
+                ast.EKind.Closure(ps, _) => {
+                    for p in ps.slice(0, ps.len()) {
+                        let cp = self.a.closure_params[p as u64];
+                        self.add_local(cp.name, cp.span.start, self.a.wide[i].end);
+                    }
+                },
+                ast.EKind.Match(_, arms) => {
+                    for k in arms.slice(0, arms.len()) {
+                        let arm = self.a.arms[k as u64];
+                        self.pattern_locals(arm.pat, self.a.wide[arm.body as u64].end);
+                    }
+                },
+                _ => {},
+            }
             i += 1;
         }
     }
@@ -236,6 +311,7 @@ impl Res {
         while i < end {
             let e = self.a.exprs[i];
             self.enter_item(m, e.span.start);
+            self.pos = e.span.start;
             match e.kind {
                 ast.EKind.Call(name, args) => {
                     if m != 0 && self.own_kind(name) == 1 {
@@ -294,6 +370,8 @@ impl Res {
                             self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(module, self.mangle(m, sname), inits), span: e.span };
                         }
                     } else {
+                        // A local does not hide a carriage in a struct literal's path.
+                        self.pos = 18446744073709551615;
                         let t = self.target(module);
                         if t < 0 {
                             self.diag(String.from("T0032"), "module `{module}` is not boarded here", e.span);
@@ -349,7 +427,9 @@ impl Res {
         }
     }
 
+    // A local never hides a carriage in a type or a pattern.
     fn rewrite_types(&mut self, m: u64) {
+        self.pos = 18446744073709551615;
         let mut i = self.marks[m * 8 + 1];
         let end = self.marks[(m + 1) * 8 + 1];
         while i < end {
@@ -376,6 +456,7 @@ impl Res {
     }
 
     fn rewrite_pats(&mut self, m: u64) {
+        self.pos = 18446744073709551615;
         let mut i = self.marks[m * 8 + 2];
         let end = self.marks[(m + 1) * 8 + 2];
         while i < end {
@@ -459,6 +540,8 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         v_target: Vec.new(),
         locals: Vec.new(),
         local_at: Vec.new(),
+        local_end: Vec.new(),
+        pos: 18446744073709551615,
         lo: 0,
         hi: 0,
         cur: 0,

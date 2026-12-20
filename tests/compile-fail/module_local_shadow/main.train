@@ -1,0 +1,12 @@
+// error: T0039 T0039
+// Inside its scope a local hides the carriage in expressions (a field and a
+// match binding), but not in types or patterns.
+board shapes;
+depart {
+    let k = shapes.K.A;
+    match k { shapes.K.A => say(1), shapes.K.B => say(0) }
+    let shapes = 3;
+    let j = shapes.K.B;
+    let v = match 1 { shapes => shapes.one() };
+    say(v);
+}

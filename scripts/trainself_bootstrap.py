@@ -28,6 +28,7 @@ clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,8 @@ RUNTIME = os.path.join(RT, "rt.carriage")
 CORE = os.path.join(ROOT, "core")
 WINDOWS = os.name == "nt"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
+# trainself lists the Railway directory for an unknown `board railway.*`.
+FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
 
 
@@ -62,14 +65,105 @@ def find_clang():
     sys.exit("trainself_bootstrap: clang not found; set TRAIN_CLANG")
 
 
+IDENT = re.compile(rb"[-A-Za-z0-9_.$]*")
+BIG_BODY = 40
+
+
+def merge_ir(paths):
+    """Merge textual IR modules into one, as selfhost/src/irlink.carriage does
+    for trainself: module 0 is the program; runtime locals whose names another
+    module uses are renamed NAME.mK, declarations of defined (or already
+    declared) symbols are dropped, and runtime functions longer than BIG_BODY
+    lines are marked noinline. Returns None when the merge is refused."""
+    modules = []
+    for path in paths:
+        data = read(path).replace(b"\r", b"")
+        if any(c > 126 or (c < 32 and c not in (9, 10)) for c in data):
+            return None
+        lines = data.split(b"\n")
+        if lines and lines[-1] == b"":
+            lines.pop()
+        modules.append(lines)
+    syms = []  # (module, line index, kind, name, local); kind 1 define, 2 declare, 3 variable
+    for m, lines in enumerate(modules):
+        for i, line in enumerate(lines):
+            kind, local = 0, False
+            if line.startswith(b"define "):
+                kind = 1
+                local = line.startswith((b"define internal ", b"define private "))
+            elif line.startswith(b"declare "):
+                kind = 2
+            elif line.startswith(b"@"):
+                kind = 3
+            elif m > 0 and (line[:1] in (b"!", b"$", b"%") or line.startswith((b"attributes", b"module ", b"source_", b"target ", b"uselist"))):
+                return None
+            if kind == 0:
+                continue
+            at = line.find(b"@")
+            if at < 0 or line[at + 1:at + 2] in (b"", b'"'):
+                return None
+            name = IDENT.match(line, at + 1).group(0)
+            if kind == 3:
+                rest = line[at + 1 + len(name):].lstrip(b" ")
+                if not rest.startswith(b"="):
+                    continue
+                local = rest[1:].lstrip(b" ").startswith((b"internal ", b"private "))
+            syms.append((m, i, kind, name, local))
+    uses = {}
+    for m, i, kind, name, local in syms:
+        uses.setdefault(name, set()).add(m)
+    renamed = set()  # (module, name)
+    for m, i, kind, name, local in syms:
+        if kind != 2 and local and m > 0 and len(uses[name]) > 1:
+            renamed.add((m, name))
+    defined = {}
+    for m, i, kind, name, local in syms:
+        if kind != 2 and (m, name) not in renamed:
+            if name in defined and defined[name] != m:
+                return None
+            defined[name] = m
+    drop, declared = set(), set()
+    for m, i, kind, name, local in syms:
+        if kind == 2:
+            if name in defined or name in declared:
+                drop.add((m, i))
+            declared.add(name)
+    out = []
+    for m, lines in enumerate(modules):
+        names = {name for (k, name) in renamed if k == m}
+        pattern = re.compile(rb"@(" + b"|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + rb")(?![-A-Za-z0-9_.$])") if names else None
+        for i, line in enumerate(lines):
+            if (m, i) in drop:
+                continue
+            if m > 0 and line.startswith(b"define ") and line.endswith(b"{") and b"inline" not in line:
+                k = i + 1
+                while k < len(lines) and lines[k] != b"}":
+                    k += 1
+                if k - i > BIG_BODY:
+                    line = line[:-1].rstrip(b" ") + b" noinline {"
+            if pattern is not None:
+                line = pattern.sub(lambda found: b"@" + found.group(1) + b".m" + str(m).encode(), line)
+            out.append(line)
+    return b"\n".join(out) + b"\n"
+
+
 def link(clang, compiler_ir, runtime_ir, exe):
-    """Build a compiler from its IR, the runtime IR and the IR files in rt/."""
-    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", PLATFORM)]
+    """Build a compiler from its IR, the runtime IR and the IR files in rt/,
+    merged into one module so the runtime's small functions are inlined."""
+    parts = [compiler_ir, runtime_ir] + [os.path.join(RT, name) for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", FS_PLATFORM, PLATFORM)]
+    merged = merge_ir(parts)
+    if merged is not None:
+        whole = exe + ".merged.ll"
+        with open(whole, "wb") as handle:
+            handle.write(merged)
+        parts = [whole]
     command = [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
     if WINDOWS:
         # The compiler recurses deeply on its own source.
         command.append("-Wl,/STACK:268435456")
     done = subprocess.run(command, capture_output=True, text=True)
+    if merged is not None:
+        os.remove(whole)
     if done.returncode != 0:
         sys.exit("trainself_bootstrap: clang failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
 

@@ -82,7 +82,7 @@ fn build_tool() -> Option<Tool> {
     let trainself = home.join(locomotive::exe_name("trainself"));
     let mut link = Command::new(&clang);
     link.args(["-O1", "-Wno-override-module"]).arg(seed.join("trainself.ll"));
-    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", platform] {
+    for name in ["rt.ll", "arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", fs_platform, platform] {
         link.arg(home.join("rt").join(name));
     }
     link.arg("-o").arg(&trainself);
@@ -2354,12 +2354,145 @@ fn repl_evaluates_like_the_rust_tool() {
     }
     let rb = repl_session(Which::Train, tool, sessions[0]);
     assert_eq!(rb.out.lines().take(3).collect::<Vec<_>>(), ["42", "400", "hi 20"]);
+}
 
-    // `debug` is not ported (no debug information): a clear tool error.
-    let base = scratch("debug");
-    std::fs::create_dir_all(&base).unwrap();
-    let r = run_in(Which::Train, tool, &base, None, &["debug"]);
-    assert_eq!(r.code, 2, "{}", r.err);
-    assert!(r.err.contains("does not emit debug information"), "{}", r.err);
-    let _ = std::fs::remove_dir_all(base);
+/// `run_in` with `PATH` replaced.
+fn run_with_path(which: Which, tool: &Tool, dir: &Path, path: &std::ffi::OsStr, args: &[&str]) -> Run {
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let out: Output = Command::new(exe)
+        .current_dir(dir)
+        .args(args)
+        .env("PATH", path)
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env_remove("TRAIN_CORE")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// The first directory on `PATH` holding `name`.
+fn which_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|f| f.is_file())
+}
+
+#[test]
+fn debug_launches_the_debugger_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    // A stand-in debugger (as in conductor.rs): the launch line, the
+    // arguments it receives and the exit status are compared.
+    let echo = if cfg!(windows) { "cmd /c echo DBG" } else { "echo DBG" };
+    let runs: &[&[&str]] = &[
+        &["debug", "--debugger", echo, "arg1", "arg two"],
+        &["debug", "-q", "--debugger", echo, "x"],
+        &["debug", "--debugger", "train-no-such-debugger-xyz"],
+        &["debug", "--debugger", "./missing/dbg"],
+        &["debug", "--debugger", "   "],
+        &["debug", "--debugger"],
+    ];
+    for args in runs {
+        let (ra, rb, a, b) = both(tool, "debug", &|_| {}, args);
+        assert_same_failure(&format!("{args:?}"), &ra, &rb, &a, &b);
+    }
+    if cfg!(unix) {
+        // The debugger's exit status is the tool's.
+        let (ra, rb, a, b) = both(tool, "debug-status", &|_| {}, &["debug", "--debugger", "false"]);
+        assert_eq!(ra.code, 1);
+        assert_same_failure("false", &ra, &rb, &a, &b);
+    }
+    // A project that does not build: the compile error and status 1.
+    let (ra, rb, a, b) = both(
+        tool,
+        "debug-bad",
+        &|ws| write(&ws.join("app/src/main.train"), "depart { let x: i64 = \"a\"; }\n"),
+        &["debug", "--debugger", echo],
+    );
+    assert_eq!((ra.code, rb.code), (1, 1), "rust: {}\ntrain: {}", ra.err, rb.err);
+    assert!(rb.err.contains("T0021"), "{}", rb.err);
+    let _ = (a, b);
+
+    // The build carries debug information mapping to the sources.
+    let base = scratch("debug-info");
+    workspace(&base);
+    let r = run_in(Which::Train, tool, &base.join("app"), None, &["debug", "--debugger", echo]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    let exe = base.join("app/build/debug").join(locomotive::exe_name("app"));
+    let bytes = std::fs::read(&exe).unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(bytes.windows(11).any(|w| w == b".debug_line"), "no line tables");
+        if Command::new("llvm-dwarfdump").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            let dump = Command::new("llvm-dwarfdump").arg("--debug-line").arg(&exe).output().unwrap();
+            let text = String::from_utf8_lossy(&dump.stdout);
+            for file in ["main.train", "lib.carriage", "shapes.carriage"] {
+                assert!(text.contains(&format!("\"{file}\"")), "no {file} in the line table:\n{text}");
+            }
+        }
+    }
+    // A real debugger in batch mode, when gdb is installed: the program runs
+    // under it with the arguments and stops at a source breakpoint.
+    if cfg!(unix) && which_on_path("gdb").is_some() {
+        let r = run_in(
+            Which::Train,
+            tool,
+            &base.join("app"),
+            None,
+            &["debug", "-q", "--debugger", "gdb -batch -nx -ex run"],
+        );
+        assert_eq!(r.code, 0, "{}", r.err);
+        assert!(r.out.contains("36"), "{}", r.out);
+        let script = base.join("session.gdb");
+        write(&script, "break shapes.carriage:4\nrun\nprint x\nkill\n");
+        let command = format!("gdb -batch -nx -x {}", script.display());
+        let r = run_in(Which::Train, tool, &base.join("app"), None, &["debug", "-q", "--debugger", &command]);
+        assert_eq!(r.code, 0, "{}", r.err);
+        assert!(r.out.contains("shapes.carriage:4"), "the breakpoint was not hit:\n{}\n{}", r.out, r.err);
+        assert!(r.out.contains("$1 = 6"), "the parameter was not printed:\n{}\n{}", r.out, r.err);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+
+    // No debugger on PATH: the same advice from both tools. PATH keeps only
+    // the compilers and linkers the builds need.
+    if cfg!(unix) {
+        let bin = scratch("debug-path-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["cc", "gcc", "clang", "ld", "ld.lld", "as"] {
+            if let Some(found) = which_on_path(name) {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&found, bin.join(name)).unwrap();
+            }
+        }
+        let base = scratch("debug-nodebugger");
+        let (a, b) = (base.join("rust"), base.join("train"));
+        let mut results = Vec::new();
+        for (which, ws) in [(Which::Rust, &a), (Which::Train, &b)] {
+            workspace(ws);
+            results.push(run_with_path(which, tool, &ws.join("app"), bin.as_os_str(), &["debug"]));
+        }
+        assert_eq!(results[1].code, 2, "{}", results[1].err);
+        assert!(results[1].err.contains("no debugger was found on PATH"), "{}", results[1].err);
+        assert_same_failure("no debugger", &results[0], &results[1], &a, &b);
+        let _ = std::fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(bin);
+    }
+
+    // `help` lists the command and its option with the Rust tool's wording.
+    let ra = run_in(Which::Rust, tool, &repo(), None, &["help"]);
+    let rb = run_in(Which::Train, tool, &repo(), None, &["help"]);
+    for line in [
+        "    debug [ARGS...]      Conductor: build with debug info and start a debugger",
+        "    --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)",
+    ] {
+        assert!(ra.out.lines().any(|l| l == line), "rust help lacks {line:?}");
+        assert!(rb.out.lines().any(|l| l == line), "train help lacks {line:?}");
+    }
+    assert!(!rb.out.contains("use the Rust `train`"), "{}", rb.out);
 }

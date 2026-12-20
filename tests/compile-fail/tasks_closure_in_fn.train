@@ -1,0 +1,5 @@
+// error: T0087
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+fn later() -> i64 { let w = 2; ap(|| { let k = spawn sq(w); 3 }) }
+depart { say(later()); }

@@ -227,6 +227,15 @@ pub fn compile(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs
 // `compile`, with texts standing in for files on disk: `ov_keys` holds
 // `loader.path_key`s and `ov_srcs` the text of each (see loader.load_with).
 pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool) -> Built {
+    compile_full(request, check_only, shown, found, ov_keys, ov_srcs, fold, false)
+}
+
+// `compile` with debug information in the IR (`trainself -g`).
+pub fn compile_debug(request: Vec<i64>, shown: Vec<i64>, found: Libs) -> Built {
+    compile_full(request, false, shown, found, loader.new_table(), loader.new_table(), false, true)
+}
+
+fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, debug: bool) -> Built {
     let mut acc = Acc { lines: Vec.new(), list: Vec.new(), paths: loader.new_table(), srcs: loader.new_table(), modules: 1, ranks: Vec.from([0, 1]) };
     if !found.core_ok {
         // A library problem belongs to the start of the entry file, a
@@ -292,6 +301,8 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
     }
     if fatal { return done(acc, false, String.new()); }
 
+    // The core prelude's expressions follow the loaded modules' in the arena.
+    let core_first = resolved.ast.exprs.len();
     let program = prelude.add_from(resolved.ast, found.core);
     let mut module_names: Vec<String> = Vec.new();
     let mut mn: u64 = 0;
@@ -319,10 +330,25 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
         loc.add(out.marks[m * 8], acc.paths.get(m), acc.srcs.get(m));
         m += 1;
     }
+    loc.add(core_first, found.core_path, found.core);
+    if debug {
+        loc.debug = true;
+        loc.codeview = sys.sep() == 92;
+        let here = sys.cwd();
+        loc.dir = Vec.from([46]);
+        if here.ok { loc.dir = here.text; }
+    }
     let generated = llvm.generate_at(program, checked.types, loc);
-    for d in generated.diags.slice(0, generated.diags.len()) {
-        acc.lines.push("{d.code} at {d.start}..{d.end}: {d.msg}");
-        acc.list.push(Diag { code: d.code, msg: d.msg, help: String.new(), label: String.new(), notes: Vec.new(), located: false, file: 0, start: d.start, end: d.end });
+    // What the backend cannot generate, located in its module like every
+    // other diagnostic.
+    let mut gstarts: Vec<u64> = Vec.new();
+    for d in generated.diags.slice(0, generated.diags.len()) { gstarts.push(d.start); }
+    let gorder = print_order(generated.mods, gstarts, out.ranks);
+    i = 0;
+    while i < generated.diags.len() {
+        let d = generated.diags[gorder[i]];
+        acc.add(d.code, d.msg, d.help, d.label, d.notes, generated.mods[gorder[i]], d.start, d.end, true);
+        i += 1;
     }
     if generated.diags.len() > 0 { return done(acc, false, String.new()); }
     done(acc, true, generated.code)
