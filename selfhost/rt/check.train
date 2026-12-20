@@ -1,0 +1,86 @@
+// Exercises the Train-written runtime (rt.carriage) directly. Expected output:
+// check.out on standard output, check.err on standard error, exit status 101
+// (the last line indexes an empty vec on purpose).
+board rt;
+
+fn show(h: i64) { rt.str_say(h); }
+
+depart {
+    rt.train_runtime_start(0, 0, 1);
+    let s = rt.str_new();
+    rt.str_push_char(s, 104);
+    rt.str_push_char(s, 105);
+    rt.str_push_char(s, 233);
+    rt.str_push_char(s, 8364);
+    rt.str_push_char(s, 128640);
+    show(s);
+    say(rt.str_len(s));
+    let t = rt.str_copy(s);
+    rt.str_push_handle(t, t);
+    show(t);
+    say(rt.str_equal(s, t));
+    let u = rt.str_slice(t, 0, 2);
+    show(u);
+    let head = rt.str_slice(s, 0, 2);
+    say(rt.str_equal(u, head));
+    rt.str_free(head);
+    let n = rt.str_new();
+    rt.str_push_value(n, 0, -9223372036854775807 - 1);
+    rt.str_push_char(n, 32);
+    rt.str_push_value(n, 0, 9223372036854775807);
+    rt.str_push_char(n, 32);
+    rt.str_push_value(n, 111, -1);
+    rt.str_push_char(n, 32);
+    rt.str_push_value(n, 1, 1);
+    rt.str_push_value(n, 1, 0);
+    rt.str_push_value(n, 3, u);
+    rt.str_push_value(n, 0, 0);
+    show(n);
+    rt.display(-42, 0);
+    rt.display(1, 1);
+    rt.display(955, 2);
+    rt.display(-1, 111);
+    let v = rt.vec_new();
+    let mut i = 0;
+    while i < 1000 {
+        rt.vec_push(v, i * i);
+        i += 1;
+    }
+    say(rt.vec_len(v));
+    say(rt.vec_get(v, 999));
+    rt.vec_set(v, 3, 7);
+    say(rt.vec_get(v, 3));
+    say(rt.vec_pop(v));
+    let w = rt.vec_slice(v, 2, 5);
+    say(rt.vec_len(w));
+    say(rt.vec_get(w, 1));
+    // A vec of strings and a vec of vecs: element kinds 3 and 1000000.
+    let names = rt.vec_new();
+    rt.vec_pushk(names, rt.str_copy(s), 3);
+    rt.vec_pushk(names, rt.str_copy(u), 3);
+    let both = rt.vec_copy(names);
+    show(rt.vec_get(both, 1));
+    rt.vec_set_own(both, 1, rt.str_copy(t), 3);
+    show(rt.vec_get(both, 1));
+    let nest = rt.vec_new();
+    rt.vec_pushk(nest, both, 1000003);
+    rt.vec_pushk(nest, rt.vec_copy(names), 1000003);
+    let nest2 = rt.vec_copy(nest);
+    say(rt.vec_len(rt.vec_get(nest2, 0)));
+    rt.vec_free(nest);
+    rt.vec_free(nest2);
+    rt.vec_free(names);
+    rt.vec_free(v);
+    rt.vec_free(w);
+    rt.str_free(s);
+    rt.str_free(t);
+    rt.str_free(u);
+    rt.str_free(n);
+    rt.str_free(-1);
+    // Slots are reused after a free.
+    let again = rt.str_new();
+    say(again);
+    rt.str_free(again);
+    rt.train_runtime_finish();
+    say(rt.vec_get(rt.vec_new(), 0));
+}

@@ -192,6 +192,10 @@ by differential tests in `crates/locomotive/tests/`.
 - [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
 - [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
 - [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
+- [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066; not yet used by a backend)
+- [ ] LLVM IR backend for the self-hosted compiler (replaces the C emitter; D-065)
+- [ ] The LLVM backend links the Train runtime instead of the C headers; checked arithmetic as LLVM overflow intrinsics
+- [ ] A `trainself` command line that compiles a file to a native executable through LLVM
 - [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
 - [ ] A mode that skips the core prelude
 - [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test)

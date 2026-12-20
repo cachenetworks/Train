@@ -812,6 +812,23 @@ its own source (every lexer `peek` copied the source buffer). By-value
 considered: reference counting every handle; rejected for now because the
 lent receiver removes the dominant cost with no runtime change.
 
+## D-066: The self-hosted runtime is written in Train over LLVM IR primitives
+
+*Proposed.* The project owner wants no C in the Train-written compiler's
+toolchain. The string/vector/box runtime is therefore ported to Train
+(`selfhost/rt/rt.carriage`). Train has no raw pointers and no global
+variables, so a minimal layer is written directly in LLVM IR: load and store
+at an address, an indirect call, unsigned divide by ten, 16 words of state
+(`mem.ll`), and one byte to standard error per platform. Addresses are `i64`
+values and the C library is reached through `unsafe extern "C"` declarations,
+as Rust's standard library does. The runtime uses only integers, functions
+and loops, never `String` or `Vec`, because those compile into calls to it.
+Checked arithmetic stays a compiler concern (LLVM overflow intrinsics), since
+it needs wrapping and unsigned operations the language does not have.
+Alternatives considered: adding raw-pointer intrinsics to both compilers
+first (larger change in two code generators; can follow later and replace
+`mem.ll`), or keeping the C headers (rejected by the owner).
+
 ## D-064: Railway and the core prelude are external libraries (2026-12-20)
 
 Railway moved from `crates/locomotive/railway` (embedded with `include_str!`,

@@ -1,0 +1,605 @@
+carriage rt;
+
+// The Train runtime for owned strings, vectors and boxes, written in Train.
+// It replaces selfhost/runtime/strvec.h and the printing half of checked.h
+// for the LLVM backend. A String or Vec is an `i64` handle into a heap table;
+// a freed slot joins an intrusive free list (its `len` holds the next free
+// index, its `cap` is -1) and is reused. Freeing the handle -1 is a no-op;
+// freeing or using a dead slot panics. Allocation failure exits with 101.
+//
+// Everything here uses only integers, functions and loops: the runtime must
+// not use `String` or `Vec`, because those are compiled into calls to it.
+// Memory is reached through the primitives in mem.ll, and the C library
+// supplies allocation and standard output.
+
+unsafe extern "C" fn tr_state() -> i64;
+unsafe extern "C" fn tr_peek8(addr: i64) -> i64;
+unsafe extern "C" fn tr_poke8(addr: i64, value: i64);
+unsafe extern "C" fn tr_peek64(addr: i64) -> i64;
+unsafe extern "C" fn tr_poke64(addr: i64, value: i64);
+unsafe extern "C" fn tr_call2(f: i64, a: i64, b: i64) -> i64;
+unsafe extern "C" fn tr_call2v(f: i64, a: i64, b: i64);
+unsafe extern "C" fn tr_udiv10(a: i64) -> i64;
+unsafe extern "C" fn tr_urem10(a: i64) -> i64;
+unsafe extern "C" fn tr_err(byte: i64);
+unsafe extern "C" fn malloc(size: i64) -> i64;
+unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
+unsafe extern "C" fn free(block: i64);
+unsafe extern "C" fn memcpy(to: i64, from: i64, size: i64) -> i64;
+unsafe extern "C" fn memcmp(a: i64, b: i64, size: i64) -> i32;
+unsafe extern "C" fn putchar(byte: i32) -> i32;
+unsafe extern "C" fn exit(status: i32);
+
+fn peek8(a: i64) -> i64 { unsafe("reads a byte the runtime allocated") { tr_peek8(a) } }
+fn poke8(a: i64, v: i64) { unsafe("writes a byte the runtime allocated") { tr_poke8(a, v); }; }
+fn peek(a: i64) -> i64 { unsafe("reads a word the runtime allocated") { tr_peek64(a) } }
+fn poke(a: i64, v: i64) { unsafe("writes a word the runtime allocated") { tr_poke64(a, v); }; }
+fn err(c: i64) { unsafe("writes one byte to standard error") { tr_err(c); }; }
+fn quit(status: i32) { unsafe("ends the process") { exit(status); }; }
+
+fn out(c: i64) {
+    let r = unsafe("writes one byte to standard output") { putchar(c as i32) };
+    if r < 0 { quit(102); }
+}
+
+// Runtime state: word `k` of the block in mem.ll.
+//  0 string table   1 string count   2 string capacity   3 string free head + 1
+//  4 live strings   5 vec table      6 vec count         7 vec capacity
+//  8 vec free head + 1   9 live vecs   10 live boxes
+// 11 copy hook      12 drop hook     13 print statistics at exit
+fn st(k: i64) -> i64 {
+    let base = unsafe("address of the runtime state block") { tr_state() };
+    peek(base + k * 8)
+}
+
+fn set_st(k: i64, v: i64) {
+    let base = unsafe("address of the runtime state block") { tr_state() };
+    poke(base + k * 8, v);
+}
+
+// "allocation failed"
+fn m_alloc() { err(97); err(108); err(108); err(111); err(99); err(97); err(116); err(105); err(111); err(110); err(32); err(102); err(97); err(105); err(108); err(101); err(100); }
+// "string handle out of range"
+fn m_str_range() { err(115); err(116); err(114); err(105); err(110); err(103); err(32); err(104); err(97); err(110); err(100); err(108); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
+// "use of a freed String"
+fn m_str_freed() { err(117); err(115); err(101); err(32); err(111); err(102); err(32); err(97); err(32); err(102); err(114); err(101); err(101); err(100); err(32); err(83); err(116); err(114); err(105); err(110); err(103); }
+// "vec handle out of range"
+fn m_vec_range() { err(118); err(101); err(99); err(32); err(104); err(97); err(110); err(100); err(108); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
+// "use of a freed Vec"
+fn m_vec_freed() { err(117); err(115); err(101); err(32); err(111); err(102); err(32); err(97); err(32); err(102); err(114); err(101); err(101); err(100); err(32); err(86); err(101); err(99); }
+// "missing drop hook"
+fn m_drop_hook() { err(109); err(105); err(115); err(115); err(105); err(110); err(103); err(32); err(100); err(114); err(111); err(112); err(32); err(104); err(111); err(111); err(107); }
+// "missing copy hook"
+fn m_copy_hook() { err(109); err(105); err(115); err(115); err(105); err(110); err(103); err(32); err(99); err(111); err(112); err(121); err(32); err(104); err(111); err(111); err(107); }
+// "index out of bounds: the length is "
+fn m_oob() { err(105); err(110); err(100); err(101); err(120); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(98); err(111); err(117); err(110); err(100); err(115); err(58); err(32); err(116); err(104); err(101); err(32); err(108); err(101); err(110); err(103); err(116); err(104); err(32); err(105); err(115); err(32); }
+// "vec index out of range"
+fn m_vec_index() { err(118); err(101); err(99); err(32); err(105); err(110); err(100); err(101); err(120); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
+// "pop from empty vector"
+fn m_pop() { err(112); err(111); err(112); err(32); err(102); err(114); err(111); err(109); err(32); err(101); err(109); err(112); err(116); err(121); err(32); err(118); err(101); err(99); err(116); err(111); err(114); }
+// "slice out of range"
+fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
+// "invalid UTF-8 boundary"
+fn m_utf8() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(85); err(84); err(70); err(45); err(56); err(32); err(98); err(111); err(117); err(110); err(100); err(97); err(114); err(121); }
+// "train: panic: "
+fn m_prefix() { err(116); err(114); err(97); err(105); err(110); err(58); err(32); err(112); err(97); err(110); err(105); err(99); err(58); err(32); }
+// "train-stats: live strings="
+fn m_stats_a() { err(116); err(114); err(97); err(105); err(110); err(45); err(115); err(116); err(97); err(116); err(115); err(58); err(32); err(108); err(105); err(118); err(101); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
+// " vecs="
+fn m_stats_b() { err(32); err(118); err(101); err(99); err(115); err(61); }
+// " boxes="
+fn m_stats_c() { err(32); err(98); err(111); err(120); err(101); err(115); err(61); }
+// " high strings="
+fn m_stats_d() { err(32); err(104); err(105); err(103); err(104); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
+
+fn err_cstr(text: i64) {
+    let mut p = text;
+    loop {
+        let c = peek8(p);
+        if c == 0 { break; }
+        err(c);
+        p += 1;
+    }
+}
+
+fn err_int(x: i64) {
+    if x < 0 {
+        err(45);
+        // The digits of a negative number, most significant first, without
+        // negating it (the minimum has no positive counterpart).
+        if x <= -10 { err_digits_neg(x / 10); }
+        err(48 - x % 10);
+        return;
+    }
+    if x >= 10 { err_int(x / 10); }
+    err(48 + x % 10);
+}
+
+fn err_digits_neg(x: i64) {
+    if x <= -10 { err_digits_neg(x / 10); }
+    err(48 - x % 10);
+}
+
+fn die() -> i64 {
+    err(10);
+    quit(101);
+    0
+}
+
+// Panic with a NUL-terminated message at address `reason`.
+pub fn panic_train(reason: i64) -> i64 {
+    m_prefix();
+    err_cstr(reason);
+    die()
+}
+
+pub fn demand(a: i64, message: i64) -> i64 {
+    if a != 0 { return 0; }
+    panic_train(message)
+}
+
+fn sv_fail() -> i64 {
+    m_prefix();
+    m_alloc();
+    die()
+}
+
+fn max_word() -> i64 { 9223372036854775807 }
+
+// Grow a byte buffer to at least `need` bytes; returns the new capacity.
+fn grown_cap(cap: i64, need: i64, least: i64) -> i64 {
+    let mut next = cap;
+    if next < least { next = least; }
+    while next < need {
+        if next > max_word() / 2 { sv_fail(); }
+        next *= 2;
+    }
+    next
+}
+
+fn resize(block: i64, bytes: i64) -> i64 {
+    let grown = unsafe("realloc of a block this runtime owns, or of 0") { realloc(block, bytes) };
+    if grown == 0 { sv_fail(); }
+    grown
+}
+
+// String slots are three words: len, cap, bytes.
+fn s_slot(h: i64) -> i64 { st(0) + h * 24 }
+
+fn sv_handle() -> i64 {
+    set_st(4, st(4) + 1);
+    let head = st(3) - 1;
+    if head >= 0 {
+        let r = s_slot(head);
+        set_st(3, peek(r) + 1);
+        poke(r, 0);
+        poke(r + 8, 0);
+        poke(r + 16, 0);
+        return head;
+    }
+    if st(1) == st(2) {
+        let mut next = st(2) * 2;
+        if st(2) < 16 { next = 16; }
+        if next > max_word() / 24 { sv_fail(); }
+        set_st(0, resize(st(0), next * 24));
+        set_st(2, next);
+    }
+    let h = st(1);
+    let o = s_slot(h);
+    poke(o, 0);
+    poke(o + 8, 0);
+    poke(o + 16, 0);
+    set_st(1, h + 1);
+    h
+}
+
+fn sv_obj(h: i64) -> i64 {
+    if h < 0 || h >= st(1) { m_prefix(); m_str_range(); die(); }
+    let o = s_slot(h);
+    if peek(o + 8) == -1 { m_prefix(); m_str_freed(); die(); }
+    o
+}
+
+// Make room for `need` bytes in string slot `o`.
+fn s_reserve(o: i64, need: i64) {
+    if need > peek(o + 8) {
+        let cap = grown_cap(peek(o + 8), need, 16);
+        poke(o + 16, resize(peek(o + 16), cap));
+        poke(o + 8, cap);
+    }
+}
+
+pub fn str_free(h: i64) -> i64 {
+    if h == -1 { return 0; }
+    let o = sv_obj(h);
+    unsafe("frees the bytes of a live string") { free(peek(o + 16)); };
+    poke(o + 16, 0);
+    poke(o + 8, -1);
+    poke(o, st(3) - 1);
+    set_st(3, h + 1);
+    set_st(4, st(4) - 1);
+    0
+}
+
+pub fn str_new() -> i64 { sv_handle() }
+
+pub fn str_copy(h: i64) -> i64 {
+    let n = peek(sv_obj(h));
+    let r = sv_handle();
+    if n > 0 {
+        let dst = sv_obj(r);
+        s_reserve(dst, n);
+        unsafe("copies n live bytes into a buffer of at least n bytes") { memcpy(peek(dst + 16), peek(sv_obj(h) + 16), n); };
+        poke(dst, n);
+    }
+    r
+}
+
+pub fn str_push_byte(h: i64, c: i64) -> i64 {
+    let o = sv_obj(h);
+    let n = peek(o);
+    s_reserve(o, n + 1);
+    poke8(peek(o + 16) + n, c);
+    poke(o, n + 1);
+    0
+}
+
+// Append one Unicode scalar as UTF-8.
+pub fn str_push_char(h: i64, c: i64) -> i64 {
+    if c < 128 {
+        str_push_byte(h, c);
+    } else if c < 2048 {
+        str_push_byte(h, 192 + c / 64);
+        str_push_byte(h, 128 + c % 64);
+    } else if c < 65536 {
+        str_push_byte(h, 224 + c / 4096);
+        str_push_byte(h, 128 + c / 64 % 64);
+        str_push_byte(h, 128 + c % 64);
+    } else {
+        str_push_byte(h, 240 + c / 262144);
+        str_push_byte(h, 128 + c / 4096 % 64);
+        str_push_byte(h, 128 + c / 64 % 64);
+        str_push_byte(h, 128 + c % 64);
+    }
+    0
+}
+
+pub fn str_len(h: i64) -> i64 { peek(sv_obj(h)) }
+
+// Append `n` bytes at address `from`.
+fn s_append(h: i64, from: i64, n: i64) {
+    let o = sv_obj(h);
+    let len = peek(o);
+    if n > 0 {
+        s_reserve(o, len + n);
+        unsafe("copies n readable bytes into reserved space") { memcpy(peek(o + 16) + len, from, n); };
+    }
+    poke(o, len + n);
+}
+
+// Append the bytes of `src` to `h`. `src` may equal `h`: its bytes are read
+// after the destination has grown.
+pub fn str_push_handle(h: i64, src: i64) -> i64 {
+    let n = peek(sv_obj(src));
+    let o = sv_obj(h);
+    let len = peek(o);
+    if n > 0 {
+        s_reserve(o, len + n);
+        unsafe("copies n live bytes into reserved space") { memcpy(peek(o + 16) + len, peek(sv_obj(src) + 16), n); };
+    }
+    poke(o, len + n);
+    0
+}
+
+// Append a NUL-terminated byte string at address `text`.
+pub fn str_push_cstr(h: i64, text: i64) -> i64 {
+    let mut n = 0;
+    while peek8(text + n) != 0 { n += 1; }
+    s_append(h, text, n);
+    0
+}
+
+fn push_digits(h: i64, x: i64) {
+    if x >= 10 { push_digits(h, x / 10); }
+    str_push_byte(h, 48 + x % 10);
+}
+
+fn push_digits_neg(h: i64, x: i64) {
+    if x <= -10 { push_digits_neg(h, x / 10); }
+    str_push_byte(h, 48 - x % 10);
+}
+
+// The decimal digits of the unsigned 64-bit pattern `x`.
+fn push_digits_unsigned(h: i64, x: i64) {
+    if x >= 0 { push_digits(h, x); return; }
+    let q = unsafe("unsigned division of a bit pattern") { tr_udiv10(x) };
+    let r = unsafe("unsigned remainder of a bit pattern") { tr_urem10(x) };
+    push_digits(h, q);
+    str_push_byte(h, 48 + r);
+}
+
+// Append a value formatted the way `say` prints it. `kind`: 1 bool, 2 char,
+// 3 another String, 111 an unsigned 64-bit pattern, anything else an integer.
+pub fn str_push_value(h: i64, kind: i64, x: i64) -> i64 {
+    if kind == 3 { return str_push_handle(h, x); }
+    if kind == 2 { return str_push_char(h, x); }
+    if kind == 1 {
+        if x != 0 {
+            str_push_byte(h, 116); str_push_byte(h, 114); str_push_byte(h, 117); str_push_byte(h, 101);
+        } else {
+            str_push_byte(h, 102); str_push_byte(h, 97); str_push_byte(h, 108); str_push_byte(h, 115); str_push_byte(h, 101);
+        }
+        return 0;
+    }
+    if kind == 111 { push_digits_unsigned(h, x); return 0; }
+    if x < 0 {
+        str_push_byte(h, 45);
+        push_digits_neg(h, x);
+        return 0;
+    }
+    push_digits(h, x);
+    0
+}
+
+pub fn str_equal(a: i64, b: i64) -> i64 {
+    let x = sv_obj(a);
+    let y = sv_obj(b);
+    let n = peek(x);
+    if n != peek(y) { return 0; }
+    if n == 0 { return 1; }
+    let d = unsafe("compares n live bytes of two strings") { memcmp(peek(x + 16), peek(y + 16), n) };
+    if d == 0 { return 1; }
+    0
+}
+
+// Print the string and a newline.
+pub fn str_say(h: i64) -> i64 {
+    let o = sv_obj(h);
+    let n = peek(o);
+    let bytes = peek(o + 16);
+    let mut i = 0;
+    while i < n {
+        out(peek8(bytes + i));
+        i += 1;
+    }
+    out(10);
+    0
+}
+
+// `say` for a scalar. `kind` as in `str_push_value`.
+pub fn display(a: i64, kind: i64) -> i64 {
+    let h = str_new();
+    str_push_value(h, kind, a);
+    str_say(h);
+    str_free(h);
+    0
+}
+
+// Vec slots are four words: len, cap, data, element kind.
+fn v_slot(h: i64) -> i64 { st(5) + h * 32 }
+
+pub fn vec_new() -> i64 {
+    set_st(9, st(9) + 1);
+    let head = st(8) - 1;
+    if head >= 0 {
+        let r = v_slot(head);
+        set_st(8, peek(r) + 1);
+        poke(r, 0);
+        poke(r + 8, 0);
+        poke(r + 16, 0);
+        poke(r + 24, 0);
+        return head;
+    }
+    if st(6) == st(7) {
+        let mut next = st(7) * 2;
+        if st(7) < 16 { next = 16; }
+        if next > max_word() / 32 { sv_fail(); }
+        set_st(5, resize(st(5), next * 32));
+        set_st(7, next);
+    }
+    let h = st(6);
+    let o = v_slot(h);
+    poke(o, 0);
+    poke(o + 8, 0);
+    poke(o + 16, 0);
+    poke(o + 24, 0);
+    set_st(6, h + 1);
+    h
+}
+
+fn vec_obj(h: i64) -> i64 {
+    if h < 0 || h >= st(6) { m_prefix(); m_vec_range(); die(); }
+    let o = v_slot(h);
+    if peek(o + 8) == -1 { m_prefix(); m_vec_freed(); die(); }
+    o
+}
+
+// Element kind `ek`: 3 a String handle, 1000 and up a boxed struct or enum,
+// 1000000 and up a nested Vec handle, anything else a plain word.
+fn vec_drop_elem(ek: i64, w: i64) {
+    if ek == 3 {
+        str_free(w);
+    } else if ek >= 1000000 {
+        vec_free(w);
+    } else if ek >= 1000 {
+        if st(12) == 0 { m_prefix(); m_drop_hook(); die(); }
+        unsafe("calls the drop hook the compiled program installed") { tr_call2v(st(12), ek, w); };
+    }
+}
+
+fn vec_copy_elem(ek: i64, w: i64) -> i64 {
+    if ek == 3 { return str_copy(w); }
+    if ek >= 1000000 { return vec_copy(w); }
+    if ek >= 1000 {
+        if st(11) == 0 { m_prefix(); m_copy_hook(); die(); }
+        return unsafe("calls the copy hook the compiled program installed") { tr_call2(st(11), ek, w) };
+    }
+    w
+}
+
+pub fn vec_free(h: i64) -> i64 {
+    if h == -1 { return 0; }
+    let first = vec_obj(h);
+    let n = peek(first);
+    let ek = peek(first + 24);
+    let mut i = 0;
+    while i < n {
+        // Dropping an element can move the table, so the slot is found again.
+        vec_drop_elem(ek, peek(peek(v_slot(h) + 16) + i * 8));
+        i += 1;
+    }
+    let o = v_slot(h);
+    unsafe("frees the element words of a live vec") { free(peek(o + 16)); };
+    poke(o + 16, 0);
+    poke(o + 8, -1);
+    poke(o, st(8) - 1);
+    set_st(8, h + 1);
+    set_st(9, st(9) - 1);
+    0
+}
+
+pub fn vec_len(h: i64) -> i64 { peek(vec_obj(h)) }
+
+pub fn vec_push(h: i64, x: i64) -> i64 {
+    let o = vec_obj(h);
+    let n = peek(o);
+    if n + 1 > peek(o + 8) {
+        let cap = grown_cap(peek(o + 8), n + 1, 8);
+        if cap > max_word() / 8 { sv_fail(); }
+        poke(o + 16, resize(peek(o + 16), cap * 8));
+        poke(o + 8, cap);
+    }
+    poke(peek(o + 16) + n * 8, x);
+    poke(o, n + 1);
+    0
+}
+
+fn oob(len: i64) -> i64 {
+    m_prefix();
+    m_oob();
+    err_int(len);
+    die()
+}
+
+pub fn vec_get(h: i64, i: i64) -> i64 {
+    let o = vec_obj(h);
+    if i < 0 || i >= peek(o) { oob(peek(o)); }
+    peek(peek(o + 16) + i * 8)
+}
+
+pub fn vec_set(h: i64, i: i64, x: i64) -> i64 {
+    let o = vec_obj(h);
+    if i < 0 || i >= peek(o) { oob(peek(o)); }
+    poke(peek(o + 16) + i * 8, x);
+    0
+}
+
+// `vec_push` that also records the element kind.
+pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
+    poke(vec_obj(h) + 24, ek);
+    vec_push(h, x)
+}
+
+// Overwrite element `i` with an owned word, dropping the old element.
+pub fn vec_set_own(h: i64, i: i64, x: i64, ek: i64) -> i64 {
+    let o = vec_obj(h);
+    if i < 0 || i >= peek(o) { m_prefix(); m_vec_index(); die(); }
+    poke(o + 24, ek);
+    let at = peek(o + 16) + i * 8;
+    let old = peek(at);
+    poke(at, x);
+    vec_drop_elem(ek, old);
+    0
+}
+
+pub fn vec_pop(h: i64) -> i64 {
+    let o = vec_obj(h);
+    let n = peek(o);
+    if n <= 0 { m_prefix(); m_pop(); die(); }
+    poke(o, n - 1);
+    peek(peek(o + 16) + (n - 1) * 8)
+}
+
+fn continuation(byte: i64) -> bool { byte >= 128 && byte < 192 }
+
+// `s.slice(a, b)`: a new String holding bytes a..b. Panics unless
+// 0 <= a <= b <= len and neither offset splits a UTF-8 character.
+pub fn str_slice(h: i64, a: i64, b: i64) -> i64 {
+    let n = peek(sv_obj(h));
+    if a < 0 || b < a || b > n { m_prefix(); m_slice(); die(); }
+    let bytes = peek(sv_obj(h) + 16);
+    let mut split = false;
+    if a < n { if continuation(peek8(bytes + a)) { split = true; } }
+    if b < n { if continuation(peek8(bytes + b)) { split = true; } }
+    if split { m_prefix(); m_utf8(); die(); }
+    let r = str_new();
+    if b > a {
+        let dst = sv_obj(r);
+        s_reserve(dst, b - a);
+        unsafe("copies b - a live bytes into reserved space") { memcpy(peek(dst + 16), peek(sv_obj(h) + 16) + a, b - a); };
+        poke(dst, b - a);
+    }
+    r
+}
+
+// `v.slice(a, b)`: a fresh Vec holding deep copies of elements a..b.
+pub fn vec_slice(h: i64, a: i64, b: i64) -> i64 {
+    let n = peek(vec_obj(h));
+    if a < 0 || b < a || b > n { m_prefix(); m_slice(); die(); }
+    let ek = peek(v_slot(h) + 24);
+    let r = vec_new();
+    poke(v_slot(r) + 24, ek);
+    if b > a {
+        if b - a > max_word() / 8 { sv_fail(); }
+        let data = unsafe("allocates the element words of the new vec") { malloc((b - a) * 8) };
+        if data == 0 { sv_fail(); }
+        poke(v_slot(r) + 16, data);
+        poke(v_slot(r) + 8, b - a);
+        let mut i = a;
+        while i < b {
+            // Copying an element can move the table, so slots are found again.
+            let w = vec_copy_elem(ek, peek(peek(v_slot(h) + 16) + i * 8));
+            poke(data + (i - a) * 8, w);
+            poke(v_slot(r), i - a + 1);
+            i += 1;
+        }
+    }
+    r
+}
+
+pub fn vec_copy(h: i64) -> i64 { vec_slice(h, 0, peek(vec_obj(h))) }
+
+// Copy `n` bytes at address `p` (a struct or enum value) to the heap, so a
+// Vec element or an enum payload can hold it in one word.
+pub fn box_mem(p: i64, n: i64) -> i64 {
+    let m = unsafe("allocates a box of n bytes") { malloc(n) };
+    if m == 0 { sv_fail(); }
+    set_st(10, st(10) + 1);
+    unsafe("copies the n bytes of a value into its box") { memcpy(m, p, n); };
+    m
+}
+
+pub fn box_free(w: i64) {
+    unsafe("frees a box made by box_mem") { free(w); };
+    set_st(10, st(10) - 1);
+}
+
+// Install the element copy and drop hooks (function addresses) and choose
+// whether `train_runtime_finish` prints object counts.
+pub fn train_runtime_start(copy_hook: i64, drop_hook: i64, stats: i64) {
+    set_st(11, copy_hook);
+    set_st(12, drop_hook);
+    set_st(13, stats);
+}
+
+// Called when `depart` returns: prints live and high-water object counts if
+// statistics were requested (a leak and double-free check for tests).
+pub fn train_runtime_finish() {
+    if st(13) == 0 { return; }
+    m_stats_a(); err_int(st(4));
+    m_stats_b(); err_int(st(9));
+    m_stats_c(); err_int(st(10));
+    m_stats_d(); err_int(st(1));
+    m_stats_b(); err_int(st(6));
+    err(10);
+}
