@@ -297,6 +297,15 @@ impl Emitter {
             if op == ast.BinOp.Eq { return self.temp("str_equal({l.code},{r.code})", 1); }
             if op == ast.BinOp.Ne { return self.temp("!str_equal({l.code},{r.code})", 1); }
         }
+        // The checker admits `==`/`!=` only on aggregates of plain scalars, so
+        // the generated `eq_` helpers compare member by member.
+        let mut helper = String.new();
+        if l.sidx != ast.none_id() { helper = "eq_St{l.sidx}"; }
+        if l.eidx != ast.none_id() { helper = "eq_En{l.eidx}"; }
+        if helper.len() > 0 {
+            if op == ast.BinOp.Eq { return self.temp("{helper}({l.code},{r.code})", 1); }
+            return self.temp("!{helper}({l.code},{r.code})", 1);
+        }
         self.temp("{l.code} {ast.binop_sym(op)} {r.code}", 1)
     }
 
@@ -1021,6 +1030,52 @@ impl Emitter {
                 k += 1;
             }
             self.line("typedef struct {{ {body}}} St{i};");
+            i += 1;
+        }
+        self.emit_equality();
+    }
+
+    // One `eq_` helper per struct and enum. Unused payload slots of an enum
+    // literal are zero-filled, so comparing every slot after the tag is exact.
+    // Helpers for types the checker forbids from `==` are never called.
+    fn emit_equality(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.eenums.len() {
+            self.line("static inline int eq_En{i}(En{i} a, En{i} b);");
+            i += 1;
+        }
+        i = 0;
+        while i < self.estructs.len() {
+            self.line("static inline int eq_St{i}(St{i} a, St{i} b);");
+            i += 1;
+        }
+        i = 0;
+        while i < self.eenums.len() {
+            let mut body = String.from("a.tag == b.tag");
+            let mut k: u64 = 0;
+            while k < self.eenums[i].maxar {
+                let part: String = " && a.p{k} == b.p{k}";
+                body.push_str(part);
+                k += 1;
+            }
+            self.line("static inline int eq_En{i}(En{i} a, En{i} b) {{ return {body}; }}");
+            i += 1;
+        }
+        i = 0;
+        while i < self.estructs.len() {
+            let info = self.estructs[i];
+            let mut body = String.from("1");
+            let mut k: u64 = 0;
+            while k < info.fnames.len() {
+                let fs = info.fsidx[k];
+                let fe = info.feidx[k];
+                let mut part: String = " && a.f{k} == b.f{k}";
+                if fs != ast.none_id() { part = " && eq_St{fs}(a.f{k}, b.f{k})"; }
+                if fe != ast.none_id() { part = " && eq_En{fe}(a.f{k}, b.f{k})"; }
+                body.push_str(part);
+                k += 1;
+            }
+            self.line("static inline int eq_St{i}(St{i} a, St{i} b) {{ return {body}; }}");
             i += 1;
         }
     }

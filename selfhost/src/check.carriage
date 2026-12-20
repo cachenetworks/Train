@@ -584,6 +584,42 @@ impl Checker {
         Ty.Error
     }
 
+    // Values made only of integers, `bool` and `char` (directly or through
+    // struct fields and enum payloads) compare with `==`, as in train-types.
+    fn comparable(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => {
+                let fields = self.structs[i as u64].field_types;
+                let mut k: u64 = 0;
+                while k < fields.len() {
+                    if !self.comparable(fields[k]) { return false; }
+                    k += 1;
+                }
+                true
+            },
+            Ty.Enum(i) => {
+                let variants = self.enums[i as u64].variants;
+                let mut k: u64 = 0;
+                while k < variants.len() {
+                    let payload = variants[k].payload;
+                    let mut j: u64 = 0;
+                    while j < payload.len() {
+                        if !self.comparable(payload[j]) { return false; }
+                        j += 1;
+                    }
+                    k += 1;
+                }
+                true
+            },
+            _ => int_type(ty) || ty == Ty.Bool || ty == Ty.Char,
+        }
+    }
+
+    // `==` also compares strings by content, but only at the top level.
+    fn equatable(&self, ty: Ty) -> bool {
+        ty == Ty.Str || self.comparable(ty)
+    }
+
     fn binary(&mut self, op: ast.BinOp, left: u32, right: u32, span: token.Span, hint: Ty) -> Ty {
         if op == ast.BinOp.And || op == ast.BinOp.Or {
             self.check_expr(left, Ty.Bool);
@@ -611,7 +647,7 @@ impl Checker {
         if lt == Ty.Never { operand = rt; }
         if operand == Ty.Never { return Ty.Never; }
         let equality = op == ast.BinOp.Eq || op == ast.BinOp.Ne;
-        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && operand == Ty.Bool) || (equality && operand == Ty.Str);
+        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && self.equatable(operand));
         if !allowed || !fits(rt, operand) {
             self.diag(String.from("T0028"), "cannot apply `{ast.binop_sym(op)}` to `{name(lt)}` and `{name(rt)}`", span);
             return Ty.Error;

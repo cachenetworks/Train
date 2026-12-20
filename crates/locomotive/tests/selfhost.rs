@@ -246,6 +246,14 @@ fn parse_piped_source() {
         ("struct P { x: i64 } depart { let v = Vec.from([P { x: 1 }]); for p in v { say(p); } }", "T0021"),
         ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([4]); say(f(v.slice(0, 1))); }", ""),
         ("fn f(s: Slice<i64>) -> i64 { s[0] } depart { let v = Vec.from([true]); say(f(v.slice(0, 1))); }", "T0021"),
+        ("enum E { A, B } depart { let e = E.A; say(e == E.A); say(e != E.B); }", ""),
+        ("enum T { N, S(i64) } depart { say(T.S(3) == T.N); }", ""),
+        ("struct P { x: i64, y: bool } depart { let p = P { x: 1, y: true }; say(p == P { x: 1, y: true }); }", ""),
+        ("enum E { A, B } depart { say(E.A < E.B); }", "T0028"),
+        ("enum S { M(String) } depart { say(S.M(String.from(\"x\")) == S.M(String.from(\"x\"))); }", "T0028"),
+        ("struct S { s: String } depart { let a = S { s: String.from(\"x\") }; say(a == S { s: String.from(\"x\") }); }", "T0028"),
+        ("enum E { A } depart { say(E.A == 3); }", "T0028"),
+        ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -338,6 +346,9 @@ fn parse_piped_source() {
         r#"fn names() -> Vec<String> { Vec.from([String.from("p"), String.from("q")]) } depart { let v = names(); say(v[1]); }"#,
         "fn total(s: Slice<i64>) -> i64 { let mut t = 0; for x in s { t += x; } t } depart { let v = Vec.from([1, 2, 3]); say(total(v.slice(0, 3))); }",
         "depart { let v = Vec.from([1, 2, 3]); let s: Slice<i64> = v.slice(0, 2); say(s.len()); }",
+        "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
+        "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
+        "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
