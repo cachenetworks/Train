@@ -662,6 +662,7 @@ impl Parser {
             }
             let before = self.pos;
             self.clos_quiet = false;
+            let reported = self.diags.len();
             if self.at(127) {
                 let group = self.track_group();
                 for st in group.slice(0, group.len()) { stmts.push(st); }
@@ -684,9 +685,14 @@ impl Parser {
                     let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
                     stmts.push(st);
                 } else {
-                    self.err(String.from("T0010"), String.from("expected `;` after this statement"));
+                    // trainc abandons a statement at its first error, so one
+                    // that already reported is not also missing its `;`.
+                    if self.diags.len() == reported {
+                        self.err(String.from("T0010"), String.from("expected `;` after this statement"));
+                    }
                     let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
                     stmts.push(st);
+                    self.recover_stmt();
                 }
             }
             if self.pos == before {
@@ -708,6 +714,43 @@ impl Parser {
             tail: tail,
             span: self.span_to(start),
         })
+    }
+
+    // After a statement that does not end, skip to the next one as
+    // train-parser does: past the next `;` outside brackets, stopping before a
+    // `let` or the block's `}}`, so the rest of the statement (`fs[0](1)`)
+    // is not reported again.
+    fn recover_stmt(&mut self) {
+        let mut nesting: u64 = 0;
+        loop {
+            let t = self.peek_tag();
+            if t == 0 || t == 13 || t == 101 { return; }
+            if t == 14 || t == 10 {
+                nesting += 1;
+                self.bump();
+            } else if t == 15 || t == 11 {
+                if nesting > 0 { nesting -= 1; }
+                self.bump();
+            } else if t == 17 {
+                self.bump();
+                if nesting == 0 { return; }
+            } else if t == 12 {
+                // A braced construct: through its closing brace.
+                let mut depth: u64 = 0;
+                loop {
+                    let b = self.peek_tag();
+                    if b == 0 { return; }
+                    if b == 12 { depth += 1; }
+                    if b == 13 {
+                        depth -= 1;
+                        if depth == 0 { self.bump(); break; }
+                    }
+                    self.bump();
+                }
+            } else {
+                self.bump();
+            }
+        }
     }
 
     fn is_block_like(&self, id: u32) -> bool {

@@ -1,0 +1,129 @@
+struct B { on: fn(i64) -> i64 }
+struct S { f: fn(i64) -> i64 }
+struct G<T> { v: T, f: fn(T) -> T }
+enum E<T> { A(fn(T) -> T), B(T) }
+enum Op { Un(fn(i64) -> i64), Bin(fn(i64, i64) -> i64), Nop }
+struct Pair { a: fn(i64) -> i64, b: fn(i64) -> i64 }
+trait Go { fn go(&self) -> i64; }
+
+fn dbl(x: i64) -> i64 { x * 2 }
+fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n }
+fn map2<T, U>(v: Vec<T>, f: fn(T) -> U) -> Vec<U> {
+    let mut out: Vec<U> = Vec.new();
+    for x in v { out.push(f(x)); }
+    out
+}
+fn ap2<T, U>(f: fn(T) -> U, x: T) -> U { f(x) }
+fn pick(c: bool) -> fn(i64) -> i64 {
+    if c { |x| x + 1 } else { |x| x * 2 }
+}
+fn pickm(c: i64) -> fn(i64) -> i64 {
+    match c { 0 => |x| x + 1, 1 => dbl, _ => |x| 0 - x }
+}
+fn run(o: Op, x: i64) -> i64 {
+    match o { Op.Un(f) => f(x), Op.Bin(g) => g(x, x), Op.Nop => x }
+}
+fn go<T>(e: E<T>, x: T) -> T { match e { E.A(f) => f(x), E.B(y) => y } }
+fn ap(f: fn(i64) -> i64, g: fn(fn(i64) -> i64) -> i64) -> i64 { g(f) }
+fn mk() -> fn() -> fn(i64) -> i64 { || adder(9) }
+fn early(v: Vec<fn(i64) -> i64>, i: u64) -> fn(i64) -> i64 {
+    for k in 0..10 {
+        if k == 3 { break; }
+        if k == 1 { continue; }
+        let t = v[i];
+        if k == 2 { return t; }
+    }
+    v[0]
+}
+fn drive<X: Go>(x: X) -> i64 { x.go() }
+
+impl S {
+    fn new(f: fn(i64) -> i64) -> S { S { f: f } }
+    fn set(&mut self, f: fn(i64) -> i64) { self.f = f; }
+}
+impl<T> G<T> {
+    fn run(&self) -> T { let f = self.f; f(self.v) }
+    fn with(self, f: fn(T) -> T) -> G<T> { G { v: self.v, f: f } }
+}
+impl Go for B { fn go(&self) -> i64 { let f = self.on; f(1) } }
+
+depart {
+    let s = map2(Vec.from([1, 2, 3]), |x: i64| x > 1);
+    say(s[0]);
+    say(s[2]);
+    say(ap2(|x: i64| x > 1, 5));
+    say(ap2(dbl, 5));
+    let p = pick(true);
+    say(p(10));
+    let q = pickm(1);
+    say(q(10));
+    let q2 = pickm(7);
+    say(q2(10));
+    say(run(Op.Un(|x| x + 100), 1));
+    say(run(Op.Bin(|a, b| a * b + 1), 5));
+    say(run(Op.Nop, 5));
+    let o: Option<fn(i64) -> i64> = Option.Some(|x| x - 1);
+    match o { Option.Some(f) => say(f(1)), Option.None => say("none") }
+    let o2 = Option.Some(|x: i64| x + 1);
+    match o2 { Option.Some(f) => say(f(1)), Option.None => say(0) }
+    let pr = Pair { a: dbl, b: |x| x + 7 };
+    let fa = pr.a;
+    let fb = pr.b;
+    say(fa(fb(1)));
+    let vs: Vec<fn(i64) -> i64> = Vec.from([dbl, |x| x + 1]);
+    let mut acc = 1;
+    for f in vs { acc = f(acc); }
+    say(acc);
+    let c = 2;
+    let m = match c { 0 => dbl, 1 => |x| x + 1, _ => |x| x - 1 };
+    say(m(1));
+    let i1 = if c == 2 { |x: i64| x + 1 } else { dbl };
+    say(i1(1));
+    let i2 = if c == 0 { dbl } else { |x| x + 1 };
+    say(i2(1));
+    let v = Vec.from([dbl, |x| x + 1]);
+    let v1 = v[1];
+    say(v1(1));
+    let a = [dbl, |x| x + 2];
+    let a1 = a[1];
+    say(a1(1));
+    let mut st = S.new(|x| x + 1);
+    let s1 = st.f;
+    say(s1(1));
+    st.set(|x| x * 9);
+    let s2 = st.f;
+    say(s2(1));
+    st.f = |x| x - 5;
+    let s3 = st.f;
+    say(s3(1));
+    say(ap(dbl, |h| h(21)));
+    let hh: fn(fn(i64) -> i64, i64) -> i64 = |h, x| h(h(x));
+    say(hh(dbl, 1));
+    say(hh(|x| x + 5, 1));
+    let g = G { v: 3, f: dbl };
+    say(g.run());
+    let g2 = g.with(|x| x + 100);
+    say(g2.run());
+    let gs = G { v: String.from("a"), f: |x: String| { let mut t = x; t.push('!'); t } };
+    say(gs.run());
+    say(go(E.A(dbl), 4));
+    say(go(E.B(1), 4));
+    let e: E<i64> = E.A(|x| x + 1);
+    say(go(e, 1));
+    let r: fn(i64) -> i64 = |x| { if x > 0 { return 1; } 2 };
+    say(r(1));
+    say(r(0));
+    let held = Vec.from([1]);
+    let own: fn() -> i64 = || { let w = move held; w[0] };
+    say(own());
+    say(own());
+    say(held[0]);
+    say(drive(B { on: adder(4) }));
+    let mk1 = mk();
+    let mk2 = mk1();
+    say(mk2(1));
+    let makers = Vec.from([mk1, mk()]);
+    for mm in makers { let n = mm(); say(n(2)); }
+    let ep = early(Vec.from([dbl, adder(1)]), 1);
+    say(ep(5));
+}

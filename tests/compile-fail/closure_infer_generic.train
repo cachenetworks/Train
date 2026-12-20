@@ -1,0 +1,2 @@
+// error: T0070 T0088
+depart { let o = Option.Some(|x| x + 1); }

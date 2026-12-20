@@ -1058,6 +1058,28 @@ impl Emitter {
             if i < f.params.len() {
                 let pt = self.tree.params[f.params[i] as u64].ty;
                 if m.gnames.len() == 0 && self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                // A generic impl's method on a known instance: the receiver's
+                // type arguments give each argument its expected shape.
+                let mut targs: Vec<Value> = Vec.new();
+                let mut inst = false;
+                if rsh.sidx != ast.none_id() && self.estructs[rsh.sidx as u64].tmpl != ast.none_id() { targs = self.estructs[rsh.sidx as u64].targs; inst = true; }
+                else if rsh.eidx != ast.none_id() && self.eenums[rsh.eidx as u64].tmpl != ast.none_id() { targs = self.eenums[rsh.eidx as u64].targs; inst = true; }
+                if m.gnames.len() > 0 && inst && targs.len() == m.gnames.len() {
+                    let saved_names = self.tnames;
+                    let saved_vals = self.tvals;
+                    let saved_self = self.cur_self;
+                    let saved_selfv = self.cur_selfv;
+                    self.tnames = m.gnames;
+                    self.tvals = targs;
+                    self.cur_self = rsh.sidx;
+                    self.cur_selfv = shape(rsh);
+                    let ps = self.type_value(pt, false);
+                    self.tnames = saved_names;
+                    self.tvals = saved_vals;
+                    self.cur_self = saved_self;
+                    self.cur_selfv = saved_selfv;
+                    if ps.kind == 5 && ps.ecode != ast.none_id() { self.set_hint(margs[i], ps); }
+                }
             }
             let ov = self.expr(margs[i]);
             let v = self.own(ov);
@@ -2228,6 +2250,7 @@ impl Emitter {
                 let es = self.ecode_shape(hint.ecode);
                 if self.wants_hint(es) { self.set_hint(items[j], es); }
             }
+            if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
             let ov = self.expr(items[j]);
             let v = self.own(ov);
             if j == 0 { h.ecode = self.value_ecode(v); }
@@ -2284,6 +2307,7 @@ impl Emitter {
                             let es = self.ecode_shape(hint.ecode);
                             if es.kind == 5 { self.set_hint(items[j], es); }
                         }
+                        if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
                         let ov = self.expr(items[j]);
                         let v = self.own(ov);
                         if j == 0 { h.ecode = self.value_ecode(v); }
@@ -2698,6 +2722,7 @@ impl Emitter {
             self.line("{lbody}:");
             self.line("  store i64 1, ptr {done.code}");
             self.inherit_hint(id, arm.body);
+            if have_shape { self.fn_hint_from(result, arm.body); }
             let mark = self.pending.len();
             let ov = self.expr(arm.body);
             let b = self.own(ov);
@@ -3132,6 +3157,7 @@ impl Emitter {
             self.line("  br label %{le}");
             self.line("{ln}:");
             self.inherit_hint(id, no);
+            self.fn_hint_from(y, no);
             let mark = self.pending.len();
             let no_v = self.expr(no);
             let n = self.own(no_v);
@@ -3163,6 +3189,9 @@ impl Emitter {
             ast.EKind.Ident(n) => {
                 let dst = self.lookup(n, t.span);
                 if dst.kind == 5 { self.want = dst.ecode; }
+                // The target's shape is what the value is expected to have
+                // (`o = Option.None`).
+                else if !compound && self.wants_hint(dst) && self.find_hint(rhs).kind < 0 { self.set_hint(rhs, shape(dst)); }
                 let mut v = self.expr(rhs);
                 if compound { v = self.operation(op, dst, v); } else { v = self.own(v); }
                 if self.owning(dst) { let dl = self.drop_line(dst); self.line(dl); }
@@ -3893,6 +3922,14 @@ impl Emitter {
         }
         self.efns.push(d);
         (self.efns.len() - 1) as u32
+    }
+
+    // A function value fixes the type expected of the expression `id` that
+    // must agree with it (a later branch, arm or element), unless it has one.
+    fn fn_hint_from(&mut self, v: Value, id: u32) {
+        if id == ast.none_id() || v.kind != 5 || v.ecode == ast.none_id() { return; }
+        if self.find_hint(id).kind >= 0 { return; }
+        self.set_hint(id, shape(v));
     }
 
     // The shape of a function value of type `efns[w]`.

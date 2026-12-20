@@ -1095,6 +1095,13 @@ impl Checker {
                             self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
                             return Ty.Error;
                         }
+                        // Only a plain function is a value: not an unsafe
+                        // function, a native import or a generic one.
+                        let fidx = self.function(id);
+                        if self.functions[fidx as u64].unsafe_fn || self.functions[fidx as u64].foreign || self.generic_of(fidx as u64) != ast.none_id() {
+                            self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
+                            return Ty.Error;
+                        }
                         return self.fn_value(id);
                     }
                     self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
@@ -2611,7 +2618,7 @@ impl Checker {
             // Later arms take the first arm's integer type as a hint, so a bare
             // literal arm adopts it (as `if`/`else` does).
             let mut arm_hint = hint;
-            if have && int_type(result) { arm_hint = result; }
+            if have && (int_type(result) || self.is_fn(result)) { arm_hint = result; }
             let bty = self.expr(arm.body, arm_hint);
             while self.locals.len() > base { self.locals.pop(); }
             if bty != Ty.Never {
@@ -3318,6 +3325,7 @@ impl Checker {
             Ty.Slice(c) => "Slice<{self.tname(ty_from_code(c))}>",
             Ty.Param(i) => self.pnames[i as u64],
             Ty.Array(i) => "[{self.tname(ty_from_code(self.arrays[i as u64].elem))}; {self.arrays[i as u64].len}]",
+            Ty.Fn(i) => "fn({self.args_label(self.fn_types[i as u64].params)}) -> {self.tname(self.fn_types[i as u64].ret)}",
             _ => name(ty),
         }
     }

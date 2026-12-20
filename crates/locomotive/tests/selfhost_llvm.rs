@@ -499,9 +499,32 @@ const TASK_PANIC_PROGRAMS: &[&str] = &[
     "signal s: i64; async fn waits() -> i64 { listen s() } async fn dies() -> i64 { assert(false); 0 } depart { track { let a = waits(); let b = dies(); } say(a); }",
 ];
 
+// First-class function values and closures: `fn` values in `Vec`s, arrays,
+// struct fields and enum payloads (generic ones too), function types taken
+// from context (`if`/`match` branches, returns, generic arguments, earlier
+// elements) and the local-expansion form `let f = |x| ...;`, lowered by the
+// parser as trainc lowers it. Every program must pass through LLVM and end
+// with no live strings, vecs or boxes: an environment block is counted and
+// freed, with the copies it captured, by its last holder.
+const CLOSURE_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/closures_first_class.train"),
+    include_str!("../../../tests/run-pass/closures_generic.train"),
+    include_str!("../../../tests/run-pass/closures_stored.train"),
+    include_str!("../../../tests/run-pass/closures_contextual.train"),
+    include_str!("../../../tests/run-pass/closures_local_expansion.train"),
+    "fn dbl(x: i64) -> i64 { x * 2 } depart { let f = dbl; let g = f; let h: fn(i64) -> i64 = g; say(h(f(g(1)))); }",
+    "fn mk(s: String, v: Vec<String>) -> fn(u64) -> String { |i| { let mut o = s; o.push_str(v[i]); o } } depart { let mut fs: Vec<fn(u64) -> String> = Vec.new(); for i in 0..50 { let f = mk(String.from(\"k\"), Vec.from([String.from(\"a\"), String.from(\"b\")])); if i % 2 == 0 { fs.push(f); } } let g = fs[3]; say(g(1)); fs[0] = mk(String.from(\"z\"), Vec.from([String.from(\"q\")])); let z = fs[0]; say(z(0)); say(fs.len()); }",
+    "struct P { name: String, xs: Vec<i64> } struct H { f: fn(i64) -> String, tag: String } fn show(p: P) -> fn(i64) -> String { |n| { let mut o = p.name; if n + p.xs[0] > 3 { o.push('!'); } o } } depart { let h = H { f: show(P { name: String.from(\"pn\"), xs: Vec.from([2]) }), tag: String.from(\"t\") }; let h2 = h; let mut h3 = h2; h3.f = show(P { name: String.from(\"other\"), xs: Vec.from([9]) }); let a = h.f; let b = h3.f; say(a(1)); say(a(2)); say(b(0)); say(h2.tag); }",
+    "enum Step { Go(fn(i64) -> i64), Twice(fn(i64) -> i64, fn(i64) -> i64), Halt } fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn run(steps: Vec<Step>, x: i64) -> i64 { let mut acc = x; for s in steps { match s { Step.Go(f) => { acc = f(acc); }, Step.Twice(f, g) => { acc = g(f(acc)); }, Step.Halt => { return acc; }, } } acc } depart { let k = 10; let steps = Vec.from([Step.Go(adder(1)), Step.Twice(|x| x * k, adder(k)), Step.Halt, Step.Go(adder(1000))]); say(run(steps, 1)); let again = steps; say(run(again, 2)); let mut st = steps; let last = st.pop(); match last { Step.Go(f) => say(f(0)), _ => say(0) } say(st.len()); }",
+    "fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn twice(f: fn(i64) -> i64) -> fn(i64) -> i64 { |x| f(f(x)) } fn nest(d: i64) -> fn(i64) -> i64 { if d == 0 { adder(1) } else { twice(nest(d - 1)) } } depart { let f = nest(4); say(f(0)); let mut cur = adder(0); for i in 0..20 { let prev = cur; cur = |x| prev(x) + i; } say(cur(0)); }",
+    "fn first<T>(v: Vec<T>) -> T { v[0] } fn keep<T>(v: Vec<T>, ok: fn(T) -> bool) -> Vec<T> { let mut out: Vec<T> = Vec.new(); for x in v { if ok(x) { out.push(x); } } out } fn fold<T, A>(v: Vec<T>, a: A, f: fn(A, T) -> A) -> A { let mut acc = a; for x in v { acc = f(acc, x); } acc } depart { let lim = 2; say(keep(Vec.from([1, 2, 3, 4]), |x| x > lim).len()); let names = keep(Vec.from([String.from(\"ab\"), String.from(\"c\")]), |s| s.len() > 1); say(names[0]); say(fold(Vec.from([1, 2, 3]), 10, |a, x| a + x)); let joined = fold(Vec.from([String.from(\"x\"), String.from(\"y\")]), String.new(), |a: String, s: String| { let mut o = a; o.push_str(s); o }); say(joined); let fs = keep(Vec.from([|x: i64| x + 1, |x: i64| x + 2]), |f| f(0) > 1); let f0 = first(fs); say(f0(10)); }",
+    "depart { let base = String.from(\"b\"); let tag = |s| \"{base}{s}\"; let mut out = String.new(); for i in 0..3 { let t: String = tag(i); out.push_str(t); let u: String = tag(i > 0); out.push_str(u); } say(out); let pick = |v, i| v[i]; say(pick(Vec.from([1, 2]), 1)); say(pick(Vec.from([String.from(\"p\"), String.from(\"q\")]), 0)); let unused = |z| z.nope + missing(z); }",
+    "fn dbl(x: i64) -> i64 { x * 2 } depart { let mut grid: Vec<Vec<fn(i64) -> i64>> = Vec.new(); for i in 0..3 { let mut row: Vec<fn(i64) -> i64> = Vec.new(); for j in 0..3 { row.push(|x| x * i + j); } grid.push(row); } let g2 = grid; let r = g2[2]; let f = r[1]; say(f(10)); let rep = [dbl; 3]; let r2 = rep; let s0 = r2[2]; say(s0(4)); let sl = g2[0].slice(1, 3); let s1 = sl[1]; say(s1(5)); let mut o: Option<Vec<fn(i64) -> i64>> = Option.Some(grid[1]); match o { Option.Some(v) => { let h = v[2]; say(h(1)); }, Option.None => say(0) } o = Option.None; match o { Option.Some(v) => say(1), Option.None => say(2) } }",
+];
+
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 397 + 23;
+const MIN_PASSING_PROGRAMS: usize = 397 + 23 + 13;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
@@ -787,8 +810,9 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 10] = [
+    let groups: [(&str, &[&str], bool); 11] = [
         ("tasks", TASK_PROGRAMS, true),
+        ("closures", CLOSURE_PROGRAMS, true),
         ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
         ("panic", PANIC_PROGRAMS, false),
@@ -810,7 +834,7 @@ fn llvm_backend_matches_trainc() {
             tally.passed - before.0,
             tally.rejected - before.1
         );
-        if label == "floats" || label == "casts" {
+        if label == "floats" || label == "casts" || label == "closures" {
             assert_eq!(tally.rejected - before.1, 0, "the {label} programs must all compile through LLVM");
         }
     }
