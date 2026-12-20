@@ -125,6 +125,14 @@ fn parse_piped_source() {
         ("depart { let x = 5; say(x[0]); }", "T0066"),
         ("depart { let mut v = Vec.from([1, 2]); let x = v.pop(); say(x); say(v.len()); }", ""),
         ("depart { let v = Vec.from([1]); let x = v.pop(); say(x); }", "T0022"),
+        ("enum E { A, B } depart { let e = E.A; say(e == E.A); say(e != E.B); }", ""),
+        ("enum T { N, S(i64) } depart { say(T.S(3) == T.N); }", ""),
+        ("struct P { x: i64, y: bool } depart { let p = P { x: 1, y: true }; say(p == P { x: 1, y: true }); }", ""),
+        ("enum E { A, B } depart { say(E.A < E.B); }", "T0028"),
+        ("enum S { M(String) } depart { say(S.M(String.from(\"x\")) == S.M(String.from(\"x\"))); }", "T0028"),
+        ("struct S { s: String } depart { let a = S { s: String.from(\"x\") }; say(a == S { s: String.from(\"x\") }); }", "T0028"),
+        ("enum E { A } depart { say(E.A == 3); }", "T0028"),
+        ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -192,6 +200,9 @@ fn parse_piped_source() {
         "depart { let mut s = 0; for i in 0..5 { if i == 2 { continue; } s += i; } say(s); }",
         "depart { let n = 4; let mut p = 1; for _ in 0..n { p *= 2; } say(p); }",
         "depart { let mut s = 0; for i in 2..2 { s += i; } say(s); }",
+        "enum K { Z, V(i64, i64) } depart { let k = K.V(1, 2); say(k == K.V(1, 2)); say(k == K.V(1, 3)); say(k != K.Z); say(K.Z == K.Z); }",
+        "struct P { x: i64, y: bool } struct Q { p: P, c: char } depart { let q = Q { p: P { x: 1, y: true }, c: 'z' }; say(q == Q { p: P { x: 1, y: true }, c: 'z' }); say(q != Q { p: P { x: 2, y: true }, c: 'z' }); }",
+        "enum K { Z, V(i64) } struct R { k: K, n: i64 } depart { let r = R { k: K.V(1), n: 0 }; say(r == R { k: K.V(1), n: 0 }); say(r == R { k: K.V(2), n: 0 }); say(r == R { k: K.Z, n: 0 }); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");

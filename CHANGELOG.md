@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted `==`/`!=` on structs and enums, checker and codegen, matching
+  train-types: allowed when every field or payload is an integer, `bool`,
+  `char` or another such aggregate; a `String` or `Vec` inside, or `<`/`>` on
+  an aggregate, is T0028. The emitter generates one `eq_StN`/`eq_EnN` helper
+  per type and compares member by member.
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 
