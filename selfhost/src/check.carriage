@@ -7,7 +7,7 @@ board token;
 
 // `Struct(i)` names the i-th registered struct declaration. Its scalar payload
 // keeps `Ty` comparable with `==`, so the existing equality checks still work.
-enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32) }
+enum Ty { Infer, Error, Never, Unit, Bool, Char, Str, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32), Vec(u32), Slice(u32), Param(u32), Fn(u32) }
 
 // A `Vec`'s element type is encoded as a `u32` so `Ty` stays a flat, `==`-able
 // value. `ty_code`/`ty_from_code` are inverse for every element type the subset
@@ -57,6 +57,7 @@ fn ty_code(ty: Ty) -> u32 {
         Ty.U64 => 11,
         Ty.Struct(i) => 1000 + i,
         Ty.Enum(i) => 2000 + i,
+        Ty.Fn(i) => 6000 + i,
         Ty.Param(i) => 3000 + i,
         _ => 0,
     }
@@ -74,6 +75,7 @@ fn ty_from_code(c: u32) -> Ty {
     if c == 9 { return Ty.U16; }
     if c == 10 { return Ty.U32; }
     if c == 11 { return Ty.U64; }
+    if c >= 6000 { return Ty.Fn(c - 6000); }
     if c >= 3000 { return Ty.Param(c - 3000); }
     if c >= 2000 { return Ty.Enum(c - 2000); }
     if c >= 1000 { return Ty.Struct(c - 1000); }
@@ -109,6 +111,7 @@ fn name(ty: Ty) -> String {
         Ty.Vec(_) => String.from("a Vec value"),
         Ty.Param(_) => String.from("a type parameter"),
         Ty.Slice(_) => String.from("a Slice value"),
+        Ty.Fn(_) => String.from("a function value"),
     }
 }
 
@@ -153,6 +156,12 @@ fn displayable(ty: Ty) -> bool {
 // `unsafe_fn` marks `unsafe fn` and native imports: calling one needs an
 // enclosing `unsafe("reason") { ... }` block. `foreign` marks an
 // `unsafe extern "C"` import, which has no body.
+// A function type `fn(params) -> ret`, interned in `Checker.fn_types`.
+struct FnTy {
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
 struct Signature {
     name: String,
     node: u32,
@@ -269,6 +278,22 @@ struct Checker {
     cnt: Vec<bool>,
     // Set by `check_program`: board/carriage items were already resolved.
     resolved: bool,
+    // Closure state (see the "closures" section): the interned function
+    // types, and for each closure being checked the local count at its entry,
+    // its span, the outer locals it has captured, whether a capture error was
+    // reported and whether it has a known result type.
+    fn_types: Vec<FnTy>,
+    marks: Vec<u32>,
+    mark_spans: Vec<token.Span>,
+    captured: Vec<Vec<u32>>,
+    clos_bad: Vec<bool>,
+    clos_ret: Vec<bool>,
+    // `let name = |..| body;` (no `mut`, no type) is the older local-expansion
+    // form: the name must be called directly and may not be shadowed while it
+    // is in scope. `legacy_at` is each name's local slot.
+    legacy: Vec<String>,
+    legacy_at: Vec<u32>,
+    legacy_now: bool,
 }
 
 impl Checker {
@@ -289,14 +314,19 @@ impl Checker {
 
     fn resolve(&mut self, id: u32) -> Ty {
         let n = self.tree.types[id as u64];
+        if n.name == String.from("fn") && n.module.len() == 0 && !n.is_array {
+            return self.resolve_fn_type(n);
+        }
         if n.name == String.from("Vec") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
+            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return Ty.Vec(ty_code(elem));
         }
         if n.name == String.from("Slice") && n.module.len() == 0 && !n.is_array && n.args.len() == 1 {
             let elem = self.resolve(n.args[0]);
             if elem == Ty.Error { return Ty.Error; }
+            if self.is_fn(elem) { return self.unsupported(String.from("function values inside collections"), n.span); }
             return Ty.Slice(ty_code(elem));
         }
         if n.is_array || n.module.len() != 0 {
@@ -480,6 +510,8 @@ impl Checker {
             self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: params[i], mutable: p.mutable });
             i += 1;
         }
+        self.legacy = Vec.new();
+        self.legacy_at = Vec.new();
         self.body(f.body, ret);
         self.locals = Vec.new();
     }
@@ -509,18 +541,37 @@ impl Checker {
         let mut result = Ty.Unit;
         if b.has_tail { result = self.expr(b.tail, hint); }
         while self.locals.len() > base { self.locals.pop(); }
+        while self.legacy.len() > 0 && self.legacy_at[self.legacy_at.len() - 1] >= base as u32 {
+            self.legacy.pop();
+            self.legacy_at.pop();
+        }
         if diverges { return Ty.Never; }
         result
     }
 
     fn let_stmt(&mut self, id: u32) -> Ty {
         let l = self.tree.lets[id as u64];
+        if self.legacy_active(l.name) {
+            self.diag(String.from("T0084"), String.from("cannot shadow an active closure"), l.span);
+        }
         if l.binding != ast.Binding.Value {
             return self.transfer(l);
         }
         let mut wanted = Ty.Infer;
         if l.has_ty { wanted = self.resolve(l.ty); }
+        let mut legacy_form = false;
+        if !l.mutable && !l.has_ty {
+            match self.tree.exprs[l.init as u64].kind {
+                ast.EKind.Closure(_, cbody) => {
+                    legacy_form = true;
+                    self.legacy_now = true;
+                    self.legacy_body(cbody);
+                },
+                _ => {},
+            }
+        }
         let actual = self.expr(l.init, wanted);
+        self.legacy_now = false;
         if actual == Ty.Unit {
             self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", l.span);
         } else {
@@ -529,6 +580,10 @@ impl Checker {
         let mut ty = actual;
         if l.has_ty { ty = wanted; }
         if ty == Ty.Unit { ty = Ty.Error; }
+        if legacy_form && self.is_fn(ty) {
+            self.legacy.push(l.name);
+            self.legacy_at.push(self.locals.len() as u32);
+        }
         self.locals.push(Local { owner: ast.none_id(), moved: false, name: l.name, ty: ty, mutable: l.mutable });
         actual
     }
@@ -547,6 +602,7 @@ impl Checker {
 
     fn read(&mut self, index: u32, span: token.Span) -> Ty {
         let local = self.locals[index as u64];
+        self.note_capture(index);
         if local.moved {
             self.diag(String.from("T0080"), "use of possibly moved value {local.name}", span);
         }
@@ -565,6 +621,10 @@ impl Checker {
         let index = self.local(source);
         if index == ast.none_id() {
             self.diag(String.from("T0020"), "unknown binding {source}", e.span);
+            return Ty.Error;
+        }
+        if self.legacy_active(source) {
+            self.diag(String.from("T0084"), String.from("a local closure must be called directly"), e.span);
             return Ty.Error;
         }
         let mut owner = self.locals[index as u64];
@@ -590,7 +650,10 @@ impl Checker {
                 self.expect(owner.ty, declared, e.span);
             }
             owner.moved = true;
-            self.locals[index as u64] = owner;
+            // A closure body moves its own copy of a captured local.
+            if self.marks.len() == 0 || index >= self.marks[self.marks.len() - 1] {
+                self.locals[index as u64] = owner;
+            }
             slot = ast.none_id();
             writable = l.mutable;
         } else if l.mutable || l.has_ty {
@@ -664,9 +727,12 @@ impl Checker {
                 let index = self.local(id);
                 if index == ast.none_id() {
                     if self.function(id) != ast.none_id() {
-                        return self.unsupported(String.from("function values"), span);
+                        return self.fn_value(id);
                     }
                     self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
+                    Ty.Error
+                } else if self.legacy_active(id) {
+                    self.diag(String.from("T0084"), String.from("a local closure must be called directly"), span);
                     Ty.Error
                 } else {
                     self.read(index, span)
@@ -703,6 +769,10 @@ impl Checker {
             },
             ast.EKind.Block(block) => self.block(block, hint),
             ast.EKind.Return(value) => {
+                if self.clos_ret.len() > 0 && !self.clos_ret[self.clos_ret.len() - 1] {
+                    self.diag(String.from("T0088"), String.from("`return` or `?` in a closure needs a known result type"), span);
+                    return Ty.Error;
+                }
                 if value == ast.none_id() {
                     self.expect(Ty.Unit, self.ret, span);
                 } else {
@@ -710,6 +780,7 @@ impl Checker {
                 }
                 Ty.Never
             },
+            ast.EKind.Closure(params, body) => self.closure(params, body, span, hint),
             ast.EKind.Cast(_, _) => self.unsupported(String.from("casts"), span),
             ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
             ast.EKind.Str(parts) => self.string_literal(parts),
@@ -819,6 +890,7 @@ impl Checker {
 
     fn assign(&mut self, target: u32, value: u32, compound: bool, span: token.Span) -> Ty {
         let t = self.tree.exprs[target as u64];
+        self.note_write(target);
         let mut ty = Ty.Error;
         let mut slot = ast.none_id();
         match t.kind {
@@ -1326,6 +1398,7 @@ impl Checker {
         match re.kind {
             ast.EKind.Ident(n) => {
                 let idx = self.local(n);
+                self.note_write(recv);
                 if idx != ast.none_id() {
                     if !self.locals[idx as u64].mutable {
                         self.diag(String.from("T0022"), "cannot mutate immutable `{n}`", span);
@@ -1769,6 +1842,13 @@ impl Checker {
     }
 
     fn call(&mut self, id: String, args: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        let li = self.local(id);
+        if li != ast.none_id() {
+            match self.locals[li as u64].ty {
+                Ty.Fn(fi) => { return self.indirect_call(li, fi, args, span, id); },
+                _ => {},
+            }
+        }
         let say = id == String.from("say");
         let assert_call = id == String.from("assert");
         let mut parameters: Vec<Ty> = Vec.new();
@@ -1847,7 +1927,8 @@ impl Checker {
                 j += 1;
             }
             if dup { self.diag(String.from("T0038"), "field `{fd.name}` is declared more than once", fd.span); }
-            let ty = self.resolve(fd.ty);
+            let mut ty = self.resolve(fd.ty);
+            if self.is_fn(ty) { ty = self.unsupported(String.from("function values in struct fields"), fd.span); }
             names.push(fd.name);
             types.push(ty);
             k += 1;
@@ -1894,7 +1975,9 @@ impl Checker {
             let mut payload: Vec<Ty> = Vec.new();
             let mut j: u64 = 0;
             while j < vd.fields.len() {
-                payload.push(self.resolve(vd.fields[j]));
+                let mut pty = self.resolve(vd.fields[j]);
+                if self.is_fn(pty) { pty = self.unsupported(String.from("function values in enum payloads"), vd.span); }
+                payload.push(pty);
                 j += 1;
             }
             variants.push(VariantInfo { name: vd.name, payload: payload });
@@ -2442,6 +2525,294 @@ impl Checker {
         self.diags = kept;
     }
 
+    // ---- closures and function values ----------------------------------
+    //
+    // A function type `fn(A, B) -> R` is `Ty.Fn(i)`, an index into
+    // `fn_types`, so `Ty` stays comparable with `==`. A closure is checked as
+    // its own function: its body sees no enclosing loop or return type, and
+    // every outer local it reads is a copy-capture. Captured locals are
+    // read-only inside the body (`T0088`), and a borrowed alias cannot be
+    // captured (`T0088`). `marks` holds the local count at each open closure's
+    // entry, so a local below the innermost mark is an outer local.
+
+    fn is_fn(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Fn(_) => true,
+            _ => false,
+        }
+    }
+
+    fn intern_fn(&mut self, params: Vec<Ty>, ret: Ty) -> Ty {
+        if ret == Ty.Error { return Ty.Error; }
+        let mut k: u64 = 0;
+        while k < params.len() {
+            if params[k] == Ty.Error { return Ty.Error; }
+            k += 1;
+        }
+        let mut i: u64 = 0;
+        while i < self.fn_types.len() {
+            let ft = self.fn_types[i];
+            if ft.ret == ret && ft.params.len() == params.len() {
+                let mut same = true;
+                let mut j: u64 = 0;
+                while j < params.len() {
+                    if ft.params[j] != params[j] { same = false; }
+                    j += 1;
+                }
+                if same { return Ty.Fn(i as u32); }
+            }
+            i += 1;
+        }
+        self.fn_types.push(FnTy { params: params, ret: ret });
+        Ty.Fn((self.fn_types.len() - 1) as u32)
+    }
+
+    fn resolve_fn_type(&mut self, n: ast.TypeNode) -> Ty {
+        let mut params: Vec<Ty> = Vec.new();
+        let mut i: u64 = 0;
+        while i < n.args.len() {
+            params.push(self.resolve(n.args[i]));
+            i += 1;
+        }
+        let mut ret = Ty.Unit;
+        if n.elem != ast.none_id() { ret = self.resolve(n.elem); }
+        self.intern_fn(params, ret)
+    }
+
+    // A named function used as a value has its function type.
+    fn fn_value(&mut self, id: String) -> Ty {
+        let f = self.functions[self.function(id) as u64];
+        self.intern_fn(f.params, f.ret)
+    }
+
+    // Record that the local at `index` is read inside every open closure that
+    // began after it was declared, rejecting a borrowed alias.
+    fn note_capture(&mut self, index: u32) {
+        let mut k: u64 = 0;
+        while k < self.marks.len() {
+            if index < self.marks[k] {
+                let mut list = self.captured[k];
+                let mut seen = false;
+                let mut j: u64 = 0;
+                while j < list.len() {
+                    if list[j] == index { seen = true; }
+                    j += 1;
+                }
+                if !seen {
+                    list.push(index);
+                    self.captured[k] = list;
+                    if self.locals[index as u64].owner != ast.none_id() {
+                        self.diag(String.from("T0088"), String.from("a closure cannot capture a borrowed alias"), self.mark_spans[k]);
+                        self.clos_bad[k] = true;
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+
+    // A write whose root is an outer local, from inside a closure.
+    fn note_write(&mut self, target: u32) {
+        if self.marks.len() == 0 { return; }
+        let mut cur = target;
+        loop {
+            let e = self.tree.exprs[cur as u64];
+            match e.kind {
+                ast.EKind.Field(base, _) => { cur = base; },
+                ast.EKind.Index(base, _) => { cur = base; },
+                _ => { break; },
+            }
+        }
+        let root = self.tree.exprs[cur as u64];
+        match root.kind {
+            ast.EKind.Ident(n) => {
+                let idx = self.local(n);
+                if idx == ast.none_id() { return; }
+                let mut k: u64 = 0;
+                let mut hit = false;
+                while k < self.marks.len() {
+                    if idx < self.marks[k] { hit = true; self.clos_bad[k] = true; }
+                    k += 1;
+                }
+                if hit {
+                    self.diag(String.from("T0088"), String.from("cannot change a captured variable inside a closure"), root.span);
+                }
+            },
+            _ => {},
+        }
+    }
+
+    fn legacy_active(&self, name: String) -> bool {
+        let mut i: u64 = 0;
+        while i < self.legacy.len() {
+            if self.legacy[i] == name { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // The older local-expansion form accepts only value expressions: no
+    // blocks, `if`, `match`, loops, closures, struct literals or assignments.
+    // Reports the first expression outside that set and returns.
+    fn legacy_body(&mut self, id: u32) {
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(_) => {},
+            ast.EKind.Int(_) => {},
+            ast.EKind.Char(_) => {},
+            ast.EKind.Float(_) => {},
+            ast.EKind.Bool(_) => {},
+            ast.EKind.Unary(_, x) => { self.legacy_body(x); },
+            ast.EKind.Cast(x, _) => { self.legacy_body(x); },
+            ast.EKind.Field(x, _) => { self.legacy_body(x); },
+            ast.EKind.Binary(_, a, b) => { self.legacy_body(a); self.legacy_body(b); },
+            ast.EKind.Index(a, b) => { self.legacy_body(a); self.legacy_body(b); },
+            ast.EKind.Call(_, args) => { self.legacy_list(args); },
+            ast.EKind.ArrayLit(args) => { self.legacy_list(args); },
+            ast.EKind.MethodCall(r, _, args) => { self.legacy_body(r); self.legacy_list(args); },
+            ast.EKind.Str(parts) => {
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(x) => { self.legacy_body(x); },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {
+                self.diag(String.from("T0084"), String.from("closure bodies must be value expressions without control flow"), e.span);
+            },
+        }
+    }
+
+    fn legacy_list(&mut self, args: Vec<u32>) {
+        let mut i: u64 = 0;
+        while i < args.len() {
+            self.legacy_body(args[i]);
+            i += 1;
+        }
+    }
+
+    fn indirect_call(&mut self, li: u32, fi: u32, args: Vec<u32>, span: token.Span, id: String) -> Ty {
+        let ft = self.fn_types[fi as u64];
+        self.read(li, span);
+        if ft.params.len() != args.len() && self.legacy_active(id) {
+            self.diag(String.from("T0084"), String.from("wrong number of closure arguments"), span);
+            return Ty.Error;
+        }
+        if ft.params.len() != args.len() {
+            self.diag(String.from("T0023"), "`{id}` takes {ft.params.len()} argument(s) but {args.len()} were supplied", span);
+            return Ty.Error;
+        }
+        let mut i: u64 = 0;
+        while i < args.len() {
+            self.check_expr(args[i], ft.params[i]);
+            i += 1;
+        }
+        ft.ret
+    }
+
+    fn closure(&mut self, params: Vec<u32>, body: u32, span: token.Span, hint: Ty) -> Ty {
+        let legacy_form = self.legacy_now;
+        self.legacy_now = false;
+        // Duplicate parameter names are a syntax-level error in trainc.
+        let mut di: u64 = 0;
+        while di < params.len() {
+            let mut dj: u64 = 0;
+            while dj < di {
+                if self.tree.closure_params[params[di] as u64].name == self.tree.closure_params[params[dj] as u64].name {
+                    self.diag(String.from("T0084"), String.from("duplicate closure parameter"), self.tree.closure_params[params[di] as u64].span);
+                    return Ty.Error;
+                }
+                dj += 1;
+            }
+            di += 1;
+        }
+        let mut want_params: Vec<Ty> = Vec.new();
+        let mut want_ret = Ty.Infer;
+        let mut have_want = false;
+        match hint {
+            Ty.Fn(fi) => {
+                let ft = self.fn_types[fi as u64];
+                want_params = ft.params;
+                want_ret = ft.ret;
+                have_want = true;
+            },
+            _ => {},
+        }
+        if have_want && want_params.len() != params.len() {
+            self.diag(String.from("T0023"), "this closure takes {params.len()} parameter(s) but `fn` type expects {want_params.len()}", span);
+            return Ty.Error;
+        }
+        let mut tys: Vec<Ty> = Vec.new();
+        let mut names: Vec<String> = Vec.new();
+        let mut i: u64 = 0;
+        while i < params.len() {
+            let cp = self.tree.closure_params[params[i] as u64];
+            let mut t = Ty.Error;
+            if cp.has_ty {
+                t = self.resolve(cp.ty);
+            } else if have_want {
+                t = want_params[i];
+            } else if legacy_form {
+                self.unsupported(String.from("inferred parameter types in a local closure"), cp.span);
+            } else {
+                self.diag(String.from("T0088"), "closure parameter `{cp.name}` needs a type", cp.span);
+            }
+            tys.push(t);
+            names.push(cp.name);
+            i += 1;
+        }
+        i = 0;
+        while i < tys.len() {
+            if tys[i] == Ty.Error { return Ty.Error; }
+            i += 1;
+        }
+        let saved_loops = self.loops;
+        let saved_ret = self.ret;
+        let saved_broke = self.broke;
+        let saved_brk = self.brk;
+        let saved_cnt = self.cnt;
+        let base = self.locals.len();
+        self.marks.push(base as u32);
+        self.mark_spans.push(span);
+        self.captured.push(Vec.new());
+        self.clos_bad.push(false);
+        self.clos_ret.push(have_want);
+        self.loops = 0;
+        self.broke = false;
+        self.brk = Vec.new();
+        self.cnt = Vec.new();
+        self.ret = Ty.Error;
+        if have_want { self.ret = want_ret; }
+        i = 0;
+        while i < tys.len() {
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: names[i], ty: tys[i], mutable: false });
+            i += 1;
+        }
+        let got = self.expr(body, want_ret);
+        while self.locals.len() > base { self.locals.pop(); }
+        self.loops = saved_loops;
+        self.ret = saved_ret;
+        self.broke = saved_broke;
+        self.brk = saved_brk;
+        self.cnt = saved_cnt;
+        let bad = self.clos_bad[self.clos_bad.len() - 1];
+        self.marks.pop();
+        self.mark_spans.pop();
+        self.captured.pop();
+        self.clos_bad.pop();
+        self.clos_ret.pop();
+        let mut ret = got;
+        if have_want {
+            self.expect(got, want_ret, self.tree.exprs[body as u64].span);
+            ret = want_ret;
+        } else if got == Ty.Never {
+            ret = Ty.Unit;
+        }
+        if ret == Ty.Error || bad { return Ty.Error; }
+        self.intern_fn(tys, ret)
+    }
+
     fn run(&mut self) {
         let mut i: u64 = 0;
         while i < self.tree.items.len() {
@@ -2549,6 +2920,15 @@ fn check_with(tree: ast.Ast, resolved: bool) -> Vec<token.Diag> {
         brk: Vec.new(),
         cnt: Vec.new(),
         resolved: resolved,
+        fn_types: Vec.new(),
+        marks: Vec.new(),
+        mark_spans: Vec.new(),
+        captured: Vec.new(),
+        clos_bad: Vec.new(),
+        clos_ret: Vec.new(),
+        legacy: Vec.new(),
+        legacy_at: Vec.new(),
+        legacy_now: false,
     };
     checker.run();
     checker.diags

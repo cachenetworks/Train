@@ -276,6 +276,47 @@ fn parse_piped_source() {
         ("depart { let x: Option<i64> = Option.Some(true); }", "T0021"),
         ("depart { let x: Option<i64> = Option.None; say(Option.None == x); }", "T0070"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
+        (r#"fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) } depart { say(apply(|x| x + 1, 2)); }"#, ""),
+        (r#"depart { let f = |x: i64| x + 1; say(f(2)); }"#, ""),
+        (r#"depart { let n = 3; let f: fn(i64) -> i64 = |x| x + n; say(f(1)); }"#, ""),
+        (r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } depart { let a = adder(2); say(a(3)); }"#, ""),
+        (r#"fn d(x: i64) -> i64 { x * 2 } fn app(f: fn(i64) -> i64) -> i64 { f(4) } depart { say(app(d)); }"#, ""),
+        (r#"fn d(x: i64) -> i64 { x } depart { let f = d; say(f(4)); }"#, ""),
+        (r#"fn compose(f: fn(i64) -> i64, g: fn(i64) -> i64) -> fn(i64) -> i64 { |x| g(f(x)) } depart { let h = compose(|a| a + 1, |b| b * 2); say(h(3)); }"#, ""),
+        (r#"depart { let f: fn(i64) -> i64 = |x| { let y = x * 2; y + 1 }; say(f(3)); }"#, ""),
+        (r#"depart { let f: fn(i64) -> i64 = |x| { return x; }; say(f(3)); }"#, ""),
+        (r#"depart { let f: fn(i64) = |x| { say(x); }; f(1); }"#, ""),
+        (r#"depart { let mut f: fn(i64) -> i64 = |x| x; f = |y| y + 7; say(f(1)); }"#, ""),
+        (r#"depart { let mut n = 5; let f: fn(i64) -> i64 = |x| x + n; n = 9; say(f(1)); say(n); }"#, ""),
+        (r#"depart { let v = 1; let f: fn(i64) -> i64 = |x| { let y = v; y + x }; say(f(1)); say(v); }"#, ""),
+        (r#"depart { let v = Vec.from([1]); let f: fn() -> i64 = || { let w = move v; 1 }; say(f()); say(v.len()); }"#, ""),
+        (r#"depart { let f: fn(i64) -> i64 = |x| { loop { break; } x }; say(f(3)); }"#, ""),
+        (r#"struct P { x: i64 } fn app(f: fn(P) -> i64, p: P) -> i64 { f(p) } depart { say(app(|q| q.x, P { x: 4 })); }"#, ""),
+        (r#"struct S { n: i64 } impl S { fn run(&self, f: fn(i64) -> i64) -> i64 { f(self.n) } } depart { let s = S { n: 3 }; say(s.run(|x| x * 2)); }"#, ""),
+        (r#"depart { say(|x| x); }"#, "T0088"),
+        (r#"depart { let v = 5; let r = &v; let f: fn(i64) -> i64 = |x| x + r; say(f(1)); }"#, "T0088"),
+        (r#"depart { let mut c = 0; let f: fn(i64) -> i64 = |x| { c = x; x }; say(f(1)); }"#, "T0088"),
+        (r#"depart { let v = Vec.from([1]); let f: fn(i64) -> i64 = |x| { v.push(1); x }; say(f(1)); }"#, "T0088"),
+        (r#"depart { let mut c = 0; let f: fn(i64) -> i64 = |x| { c += x; x }; say(f(1)); }"#, "T0088"),
+        (r#"depart { let f: fn(i64) -> i64 = |a, b| a; }"#, "T0023"),
+        (r#"depart { let n = 1; let f: fn() -> i64 = || n; say(f(1)); }"#, "T0023"),
+        (r#"depart { let f: fn(i64) -> bool = |x| x; }"#, "T0021"),
+        (r#"depart { let f: fn(i64) = |x| { say(x); }; f(true); }"#, "T0021"),
+        (r#"fn d(x: i64) -> i64 { x } depart { let f = d; say(f); }"#, "T0021"),
+        (r#"depart { let f: fn(i64) -> i64 = |x| x; say(f == f); }"#, "T0028"),
+        (r#"depart { let f: fn(i64) -> i64 = |x| { break; x }; say(f(3)); }"#, "T0029"),
+        (r#"depart { let g = |x: i64| x + 1; say(g(true)); }"#, "T0021"),
+        (r#"depart { let g = |x: i64| x + 1; let h = g; }"#, "T0084"),
+        (r#"fn app(f: fn(i64) -> i64) -> i64 { f(1) } depart { let g = |x: i64| x + 1; say(app(g)); }"#, "T0084"),
+        (r#"depart { let g = |x: i64| x + 1; { let g = 3; } say(g(1)); }"#, "T0084"),
+        (r#"depart { let g = |x: i64| x + 1; say(g()); }"#, "T0084"),
+        (r#"depart { let g = |x: i64, x: i64| x; }"#, "T0084"),
+        (r#"depart { let g: fn(i64) -> i64 = |x: i64, x: i64| x; }"#, "T0084"),
+        (r#"depart { let g = |x: i64| { x }; say(g(1)); }"#, "T0084"),
+        (r#"depart { let g = |x: i64| { return x; }; say(g(1)); }"#, "T0084"),
+        (r#"depart { let f = 9; let f = || 1; let x = move f; }"#, "T0084"),
+        (r#"depart { let g: fn(i64) -> i64 = |x| x; let g = |y: i64| y; say(g(1)); }"#, ""),
+        (r#"depart { let n = 1; let g = |x: i64| x + n; let n = 5; say(g(1)); }"#, ""),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -381,9 +422,35 @@ fn parse_piped_source() {
         "fn div(a: i64, b: i64) -> Result<i64, bool> { if b == 0 { Result.Err(false) } else { Result.Ok(a / b) } } depart { match div(9, 3) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } match div(1, 0) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } }",
         "enum Option { A, B } depart { let x = Option.A; say(1); }",
         "depart { let x: Option<i64> = Option.None; let y = Option.Some(3); say(x == Option.None); say(y == Option.Some(3)); }",
+        r#"fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) } fn double(x: i64) -> i64 { x * 2 } depart { say(apply(|x| x + 1, 2)); say(apply(double, 4)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } depart { let a = adder(5); say(a(10)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } depart { let a = adder(5); let b = adder(50); say(a(1)); say(b(1)); say(a(2)); }"#,
+        r#"fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn double(x: i64) -> i64 { x * 2 } fn compose(f: fn(i64) -> i64, g: fn(i64) -> i64) -> fn(i64) -> i64 { |x| g(f(x)) } depart { let h = compose(adder(1), double); say(h(20)); let k = compose(h, h); say(k(1)); }"#,
+        r#"depart { let n = 3; let f = |x: i64| x * n; say(f(4)); say(f(5)); }"#,
+        r#"depart { let mut n = 5; let f: fn(i64) -> i64 = |x| x + n; n = 9; say(f(1)); say(n); }"#,
+        r#"depart { let b = true; let c = 'q'; let f: fn(i64) -> bool = |x| b && x > 2; let g: fn() -> char = || c; say(f(3)); say(f(1)); say(g()); }"#,
+        r#"depart { let f: fn(i64) -> i64 = |x| if x > 0 { x } else { 0 - x }; say(f(5)); say(f(-7)); }"#,
+        r#"depart { let f: fn(i64) -> i64 = |x| { let y = x * 2; let z = y + 1; z }; say(f(3)); }"#,
+        r#"fn count_if(v: Vec<i64>, keep: fn(i64) -> bool) -> i64 { let mut n = 0; for x in v { if keep(x) { n += 1; } } n } depart { let limit = 3; say(count_if(Vec.from([1, 5, 2, 8, 3]), |x| x > limit)); }"#,
+        r#"fn greet(name: String) -> fn(String) -> String { |g| { let mut s = String.from("");  s.push_str(g); s.push_str(", "); s.push_str(name); s } } depart { let hello = greet(String.from("Train")); say(hello(String.from("Hello"))); }"#,
+        r#"struct P { x: i64, y: i64 } fn app(f: fn(P) -> i64, p: P) -> i64 { f(p) } depart { say(app(|q| q.x + q.y, P { x: 4, y: 5 })); }"#,
+        r#"struct P { x: i64, y: i64 } fn mk() -> fn(i64) -> P { |n| P { x: n, y: n * 2 } } depart { let f = mk(); let p = f(7); say(p.x); say(p.y); }"#,
+        r#"struct P { x: i64 } depart { let base = P { x: 10 }; let f: fn(i64) -> i64 = |n| base.x + n; say(f(5)); }"#,
+        r#"enum E { A, B(i64) } fn pick() -> fn(E) -> i64 { |e| match e { E.A => 100, E.B(n) => n } } depart { let f = pick(); say(f(E.B(4))); say(f(E.A)); }"#,
+        r#"depart { let a = 1; let f: fn(i64) -> fn(i64) -> i64 = |x| |y| x + y + a; let g = f(10); say(g(100)); }"#,
+        r#"fn twice(f: fn(i64) -> i64, x: i64) -> i64 { f(f(x)) } depart { let k = 3; say(twice(|v| v * k, 2)); }"#,
+        r#"depart { let f: fn(i64) = |x| { say(x); say(x + 1); }; f(1); f(5); }"#,
+        r#"depart { let mut f: fn(i64) -> i64 = |x| x; f = |y| y + 7; say(f(1)); }"#,
+        r#"depart { let mut s = 0; for i in 0..4 { let f: fn(i64) -> i64 = |x| x * i; s += f(2); } say(s); }"#,
+        r#"struct S { n: i64 } impl S { fn run(&self, f: fn(i64) -> i64) -> i64 { f(self.n) } fn mk(&self) -> fn(i64) -> i64 { |x| x * 2 } } depart { let s = S { n: 3 }; say(s.run(|x| x * 2)); let g = s.mk(); say(g(21)); }"#,
+        r#"struct S { n: i64 } impl S { fn adder(&self) -> fn(i64) -> i64 { let m = self.n; |x| x + m } } depart { let s = S { n: 3 }; let g = s.adder(); say(g(4)); }"#,
+        r#"depart { let s = String.from("ab"); let f: fn(String) -> String = |t| { let mut r = String.from(""); r.push_str(s); r.push_str(t); r }; say(f(String.from("cd"))); }"#,
+        r#"depart { let mut s = String.from("ab"); let f: fn(String) -> String = |t| { let mut r = String.from(""); r.push_str(s); r.push_str(t); r }; s.push('z'); say(f(String.from("cd"))); say(f(String.from("!"))); say(s); }"#,
+        r#"depart { let mut v = Vec.from([1, 2]); let f: fn(i64) -> i64 = |i| v[1] + i; v.push(9); say(f(1)); say(v.len()); }"#,
+        r#"fn mk(n: String) -> fn(String) -> String { |g| { let mut s = String.from(""); s.push_str(g); s.push_str(n); s } } depart { let a = mk(String.from("x")); let b = mk(String.from("y")); say(a(String.from("1"))); say(b(String.from("2"))); say(a(String.from("3"))); }"#,
     ] {
         let (status, code) = run(source.as_bytes());
-        assert_eq!(status, Some(0), "{code}");
+        assert_eq!(status, Some(0), "{source}: {code}");
         std::fs::write(dir.join("program.c"), &code).unwrap();
         let mut cc = tool.to_command();
         cc.current_dir(&dir).arg("program.c");
@@ -412,6 +479,7 @@ fn parse_piped_source() {
         "depart { let v = Vec.from([1, 2]); let s = v.slice(0, 2); say(s[2]); }",
         r#"depart { let s = String.from("café"); say(s.slice(0, 4)); }"#,
         r#"depart { let s = String.from("abc"); say(s.slice(2, 5)); }"#,
+        "depart { let f: fn(i64) -> i64 = |x| x * 9223372036854775807; say(f(2)); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
@@ -437,6 +505,16 @@ fn parse_piped_source() {
         assert_eq!(expected.status.code(), Some(101), "{source}");
         assert_eq!(actual.status.code(), expected.status.code(), "{source}");
         assert_eq!(actual.stdout, expected.stdout, "{source}");
+    }
+    // Closure forms the self-host does not support are rejected, not guessed.
+    for source in [
+        "depart { let f = |x| x + 1; say(f(2)); }",
+        "depart { let v: Vec<fn(i64) -> i64> = Vec.new(); }",
+        "struct S { f: fn(i64) -> i64 } depart { say(1); }",
+    ] {
+        let (status, error) = run(source.as_bytes());
+        assert_eq!(status, Some(1), "{source}");
+        assert!(error.contains("T0099") && !error.contains("#include"), "{source}: {error}");
     }
     let (status, error) = run(b"depart { let n: u8 = 1; say(n); }");
     assert_eq!(status, Some(1));

@@ -660,3 +660,33 @@ place of a sanitizer (none is available in this environment's toolchain).
 
 Limits unchanged: `if`/`match` cannot yield a struct or enum value, and a `Vec`
 inside a struct still cannot be mutated in place (the checker rejects it).
+
+## D-059: Self-hosted closures use environment blocks and a contextual `fn` type
+
+A function type is `Ty.Fn(i)`, an index into a table in the checker, so `Ty`
+stays `==`-able (`ty_code` 3000 + i). A closure is checked as its own
+function: no enclosing loops or result type, and a stack of local-count marks
+identifies outer locals, which are copy-captured. Reads of an outer alias,
+writes rooted at an outer local and `return` without a known result type
+report T0088 as in train-types; parameters take their types from annotations
+or the expected `fn` type, otherwise T0088. A moved captured local moves the
+closure's own copy. `let name = |..| body;` (no `mut`, no type) is trainc's
+older local-expansion form, so its T0084 rules (value expressions only, call
+directly, no shadowing, arity) are reproduced; its parameters must be
+annotated (T0099 otherwise) because the self-host does not infer them from
+call sites.
+
+The emitter represents a function value as an `I` handle to a heap block
+`[code pointer, captured words...]`. A closure body is lifted to
+`static R cloN(I env, params...)`, which reloads its captures (structs and
+enums boxed with `box_mem`); a named function used as a value gets a thunk
+`frN`. Both are placed before the function bodies. A call casts the code
+pointer to the signature recorded in a per-type shape table (`EFn`). The
+emitter has no types, so the checker's contextual `fn` type is re-derived by
+passing the expected shape to call arguments, annotated `let`s, function
+tails and `return`s; a closure with unannotated parameters and no such
+context is rejected with T0099 rather than guessed. Owned captures (`String`, `Vec`, structs and enums holding them) are deep-copied
+into the environment at closure creation (D-058 helpers), as trainc snapshots
+them; the body reads them as non-owning aliases and copies on use. A closure
+body frees its own parameters and temporaries. Environment blocks and the
+copies they hold are never freed.
