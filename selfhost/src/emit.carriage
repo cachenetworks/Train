@@ -633,7 +633,9 @@ impl Emitter {
             list.push_str(addr);
         } else if f.receiver != 0 {
             let mut rv = self.expr(recv);
-            if f.receiver == 2 { rv = self.own(rv); }
+            // A `&self` receiver is lent: the caller keeps ownership and the
+            // callee neither copies nor frees it. Only by-value `self` is owned.
+            if f.receiver == 1 { rv = self.own(rv); }
             list.push_str(rv.code);
         }
         self.method_finish(mi, list, margs, span)
@@ -2130,7 +2132,7 @@ impl Emitter {
         self.cur_self = msidx;
         let mut params = String.new();
         if f.receiver == 1 || f.receiver == 2 {
-            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("self"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() }, owned: f.receiver == 2 });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("self"), kind: 0, sidx: msidx, eidx: ast.none_id(), ecode: ast.none_id() }, owned: f.receiver == 1 });
             let rp: String = "St{msidx} self";
             params.push_str(rp);
         }
@@ -2170,7 +2172,12 @@ impl Emitter {
             self.ret_want = saved_rw;
             self.take_pending(result.code);
             self.drop_locals(0);
-            self.line("return {result.code}; }}");
+            // A body whose tail diverges (every arm returns) leaves a plain
+            // placeholder; the closing return is then unreachable.
+            let rct = self.ctype(result.sidx, result.eidx);
+            if rct == ret { self.line("return {result.code}; }}"); }
+            else if ret == String.from("I") { self.line(String.from("return 0; }}")); }
+            else { self.line("{{ {ret} unreached = {{0}}; return unreached; }} }}"); }
         }
         self.cur_self = ast.none_id();
     }
