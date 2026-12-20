@@ -523,3 +523,18 @@ sets binary stdin on Windows to preserve byte offsets, distinguishes I/O
 errors from EOF and provides process failure status. Train handles decoding,
 input size limits and diagnostics. Binding modes survive into the AST for
 future ownership analysis.
+
+## D-051 Module loading through a read-only file shim
+
+The self-hosted compiler loads files via `selfhost/runtime/files.c`: the
+program builds a path one byte at a time (`loco_path_push`), opens it read-only
+(`loco_file_open`), streams bytes (`loco_file_next`) and closes it. One file is
+open at a time, paths are capped at 4096 bytes, NUL bytes invalidate the path,
+nothing is written, and I/O errors exit with status 102. The entry path arrives
+on stdin because Train has no `argv`. `loader.carriage` mirrors
+`check_program_with` in `crates/locomotive`: lookup next to the boarding file,
+then the entry file's directory, with cycles and duplicate-alias rules intact.
+Module names are recovered from item spans because `String` has no per-byte
+access. `railway.*` and Freight packages are rejected with T0032 until
+supported. The loader is a separate driver (`load.train`) so `check.carriage`
+and `emit.carriage` stay single-module until cross-carriage resolution lands.

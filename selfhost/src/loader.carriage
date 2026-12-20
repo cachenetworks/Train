@@ -1,0 +1,460 @@
+carriage loader;
+
+// Module loading for named source paths: reads the entry file and every
+// carriage it boards, mirroring `check_program_with` in `crates/locomotive`
+// (no packages or Railway modules yet). Name bytes are recovered from item
+// spans because the language has no per-byte `String` access.
+board token;
+board lexer;
+board ast;
+board parser;
+
+unsafe extern "C" fn loco_path_clear();
+unsafe extern "C" fn loco_path_push(byte: i32);
+unsafe extern "C" fn loco_file_open() -> i32;
+unsafe extern "C" fn loco_file_next() -> i32;
+unsafe extern "C" fn loco_file_close();
+
+pub fn max_modules() -> u64 {
+    4096
+}
+
+// Variable-length byte strings stored back to back.
+pub struct Table {
+    pub data: Vec<i64>,
+    pub starts: Vec<i64>,
+}
+
+impl Table {
+    pub fn size(&self) -> u64 {
+        self.starts.len()
+    }
+
+    fn add(&mut self, bytes: Vec<i64>) {
+        self.starts.push(self.data.len() as i64);
+        let mut i: u64 = 0;
+        while i < bytes.len() {
+            self.data.push(bytes[i]);
+            i += 1;
+        }
+        self.data.push(-1);
+    }
+
+    pub fn get(&self, index: u64) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec.new();
+        let mut i = self.starts[index] as u64;
+        while self.data[i] != -1 {
+            out.push(self.data[i]);
+            i += 1;
+        }
+        out
+    }
+
+    fn find(&self, bytes: Vec<i64>) -> i64 {
+        let mut k: u64 = 0;
+        while k < self.size() {
+            let have = self.get(k);
+            if same(have, bytes) { return k as i64; }
+            k += 1;
+        }
+        return -1;
+    }
+}
+
+pub fn new_table() -> Table {
+    Table { data: Vec.new(), starts: Vec.new() }
+}
+
+fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn text(bytes: Vec<i64>) -> String {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c >= 32 && c < 127 { s.push(c as u8 as char); } else { s.push('?'); }
+        i += 1;
+    }
+    s
+}
+
+fn is_space(c: i64) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+// Strip leading and trailing whitespace.
+pub fn trim(bytes: Vec<i64>) -> Vec<i64> {
+    let mut lo: u64 = 0;
+    let mut hi = bytes.len();
+    while lo < hi && is_space(bytes[lo]) { lo += 1; }
+    while hi > lo && is_space(bytes[hi - 1]) { hi -= 1; }
+    let mut out: Vec<i64> = Vec.new();
+    while lo < hi {
+        out.push(bytes[lo]);
+        lo += 1;
+    }
+    out
+}
+
+fn concat(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+    i = 0;
+    while i < b.len() {
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+fn ext() -> Vec<i64> {
+    // ".carriage"
+    Vec.from([46, 99, 97, 114, 114, 105, 97, 103, 101])
+}
+
+fn railway_prefix() -> Vec<i64> {
+    // "railway."
+    Vec.from([114, 97, 105, 108, 119, 97, 121, 46])
+}
+
+fn main_name() -> Vec<i64> {
+    Vec.from([109, 97, 105, 110])
+}
+
+// `a.b.c` becomes `a/b/c`.
+fn slashed(name: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name[i] == 46 { out.push(47); } else { out.push(name[i]); }
+        i += 1;
+    }
+    out
+}
+
+// Directory part of a path, including its trailing separator; empty if none.
+fn dir_of(path: Vec<i64>) -> Vec<i64> {
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < path.len() {
+        if path[i] == 47 || path[i] == 92 { cut = i + 1; }
+        i += 1;
+    }
+    let mut out: Vec<i64> = Vec.new();
+    i = 0;
+    while i < cut {
+        out.push(path[i]);
+        i += 1;
+    }
+    out
+}
+
+// The last dotted segment, the name a module is referred to by.
+fn last_segment(name: Vec<i64>) -> Vec<i64> {
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name[i] == 46 { from = i + 1; }
+        i += 1;
+    }
+    let mut out: Vec<i64> = Vec.new();
+    i = from;
+    while i < name.len() {
+        out.push(name[i]);
+        i += 1;
+    }
+    out
+}
+
+fn starts_with(bytes: Vec<i64>, prefix: Vec<i64>) -> bool {
+    if bytes.len() < prefix.len() { return false; }
+    let mut i: u64 = 0;
+    while i < prefix.len() {
+        if bytes[i] != prefix[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub struct Read {
+    pub found: bool,
+    pub bytes: Vec<i64>,
+}
+
+fn open_path(path: Vec<i64>) -> bool {
+    unsafe("loco_path_clear resets the shim's path buffer") { loco_path_clear(); };
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let byte = path[i] as i32;
+        unsafe("loco_path_push appends one byte to the shim's path buffer") { loco_path_push(byte); };
+        i += 1;
+    }
+    let opened = unsafe("loco_file_open opens the buffered path read-only") { loco_file_open() };
+    opened == 1
+}
+
+pub fn exists(path: Vec<i64>) -> bool {
+    let ok = open_path(path);
+    unsafe("loco_file_close closes the file opened above") { loco_file_close(); };
+    ok
+}
+
+// Read the file at `path`. Streams in short frames, like input.carriage.
+struct Streamer { bytes: Vec<i64> }
+
+impl Streamer {
+    fn batch(&mut self) -> bool {
+        let mut i = 0;
+        while i < 128 {
+            let byte = unsafe("loco_file_next reads one byte of the open file") { loco_file_next() };
+            if byte < 0 { return false; }
+            self.bytes.push(byte as i64);
+            if self.bytes.len() > lexer.max_source_bytes() { return false; }
+            i += 1;
+        }
+        true
+    }
+}
+
+pub fn read_file(path: Vec<i64>) -> Read {
+    if !open_path(path) {
+        unsafe("loco_file_close closes the file, if any") { loco_file_close(); };
+        return Read { found: false, bytes: Vec.new() };
+    }
+    let mut s = Streamer { bytes: Vec.new() };
+    while s.batch() {}
+    unsafe("loco_file_close closes the file opened above") { loco_file_close(); };
+    Read { found: true, bytes: s.bytes }
+}
+
+// A diagnostic tied to a module (`file` indexes the module table).
+pub struct LDiag {
+    pub code: String,
+    pub msg: String,
+    pub file: u64,
+    pub start: u64,
+    pub end: u64,
+}
+
+struct Loader {
+    names: Table,
+    paths: Table,
+    srcs: Table,
+    diags: Vec<LDiag>,
+    // Entry directory, used as the second place `board` looks.
+    root: Vec<i64>,
+}
+
+// 0 = other, 1 = board, 2 = carriage, 3 = depart
+fn kind_code(k: ast.IKind) -> i64 {
+    match k {
+        ast.IKind.BoardItem(_) => 1,
+        ast.IKind.CarriageItem(_) => 2,
+        ast.IKind.DepartItem(_) => 3,
+        _ => 0,
+    }
+}
+
+impl Loader {
+    fn diag(&mut self, code: String, msg: String, file: u64, start: u64, end: u64) {
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end });
+    }
+
+    // The dotted name after the leading keyword of the item spanning
+    // `start..end` of module `file` (e.g. `board a.b;` gives `a.b`).
+    fn item_name(&self, file: u64, start: u64, end: u64, keyword: u64) -> Vec<i64> {
+        let src = self.srcs.get(file);
+        let mut out: Vec<i64> = Vec.new();
+        let mut i = start + keyword;
+        while i < end && i < src.len() {
+            let c = src[i];
+            if c == 59 { return out; }
+            if !is_space(c) { out.push(c); }
+            i += 1;
+        }
+        out
+    }
+
+    // Process module `m`: parse it, validate its `carriage` declaration, and
+    // queue what it boards.
+    fn process(&mut self, m: u64) {
+        let src = self.srcs.get(m);
+        let lexed = lexer.lex(src);
+        let mut k: u64 = 0;
+        while k < lexed.diags.len() {
+            let d = lexed.diags[k];
+            self.diag(d.code, d.msg, m, d.start, d.end);
+            k += 1;
+        }
+        let out = parser.parse(lexed.tokens);
+        k = 0;
+        while k < out.diags.len() {
+            let d = out.diags[k];
+            self.diag(d.code, d.msg, m, d.start, d.end);
+            k += 1;
+        }
+        let a = out.ast;
+        let name = self.names.get(m);
+        let is_entry = m == 0;
+        let n = a.items.len();
+
+        let mut carriages: u64 = 0;
+        let mut first_carriage_at: u64 = n;
+        let mut has_depart = false;
+        let mut i: u64 = 0;
+        while i < n {
+            let item = a.items[i];
+            let code = kind_code(item.kind);
+            if code == 2 {
+                carriages += 1;
+                if first_carriage_at == n { first_carriage_at = i; }
+            }
+            if code == 3 {
+                has_depart = true;
+                if !is_entry {
+                    self.diag(String.from("T0036"), String.from("`depart` is only allowed in the entry `.train` file"), m, item.span.start, item.span.end);
+                }
+            }
+            i += 1;
+        }
+
+        if is_entry {
+            i = 0;
+            while i < n {
+                let item = a.items[i];
+                if kind_code(item.kind) == 2 {
+                    self.diag(String.from("T0034"), String.from("`carriage` declarations belong in `.carriage` files"), m, item.span.start, item.span.end);
+                }
+                i += 1;
+            }
+        } else {
+            let shown = text(name);
+            if carriages == 0 {
+                self.diag(String.from("T0034"), "missing `carriage {shown};` declaration", m, 0, 1);
+            } else {
+                let item = a.items[first_carriage_at];
+                let declared = self.item_name(m, item.span.start, item.span.end, 8);
+                if !same(declared, self.names.get(m)) {
+                    self.diag(String.from("T0034"), "carriage name `{text(declared)}` does not match its file name `{shown}.carriage`", m, item.span.start, item.span.end);
+                } else if first_carriage_at != 0 {
+                    self.diag(String.from("T0034"), String.from("`carriage` must be the first item in the file"), m, item.span.start, item.span.end);
+                }
+                i = first_carriage_at + 1;
+                while i < n {
+                    let more = a.items[i];
+                    if kind_code(more.kind) == 2 {
+                        self.diag(String.from("T0034"), String.from("duplicate `carriage` declaration"), m, more.span.start, more.span.end);
+                    }
+                    i += 1;
+                }
+            }
+        }
+
+        // Boards: each is `board a.b;`, keyword length 5. A module is referred
+        // to by its last segment, so two boards sharing it collide.
+        let mut seen = new_table();
+        i = 0;
+        while i < n {
+            let item = a.items[i];
+            if kind_code(item.kind) == 1 {
+                let target = self.item_name(m, item.span.start, item.span.end, 5);
+                let alias = last_segment(self.item_name(m, item.span.start, item.span.end, 5));
+                if seen.find(alias) >= 0 {
+                    let shown = text(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
+                    self.diag(String.from("T0025"), "a module named `{shown}` is boarded more than once", m, item.span.start, item.span.end);
+                } else {
+                    seen.add(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
+                    self.queue(m, target, item.span.start, item.span.end);
+                }
+            }
+            i += 1;
+        }
+        if is_entry && !has_depart && self.diags.len() == 0 {
+            let end = self.srcs.get(m).len();
+            self.diag(String.from("T0012"), String.from("no `depart` block found"), m, end, end);
+        }
+    }
+
+    // Find the file for `target`, boarded from module `m`, and load it. Looked
+    // up next to the boarding file, then next to the entry file.
+    fn queue(&mut self, m: u64, target: Vec<i64>, start: u64, end: u64) {
+        let shown = text(self.names.get(0));
+        if same(self.names.get(0), main_name()) && same(target, main_name()) {
+            self.diag(String.from("T0032"), String.from("the entry module cannot be boarded"), m, start, end);
+            return;
+        }
+        if self.names.find(target) >= 0 { return; }
+        let wanted = text(target);
+        if starts_with(target, railway_prefix()) {
+            self.diag(String.from("T0032"), "Railway module `{wanted}` is not supported by the self-hosted compiler yet", m, start, end);
+            return;
+        }
+        let file_name = concat(slashed(target), ext());
+        let beside = concat(dir_of(self.paths.get(m)), file_name);
+        let mut found = beside;
+        let mut ok = exists(found);
+        if !ok {
+            let at_root = concat(self.root, file_name);
+            found = at_root;
+            ok = exists(found);
+        }
+        if !ok {
+            self.diag(String.from("T0032"), "cannot find carriage `{wanted}`", m, start, end);
+            return;
+        }
+        if self.names.size() >= max_modules() {
+            self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+            return;
+        }
+        let read = read_file(found);
+        self.names.add(target);
+        self.paths.add(found);
+        self.srcs.add(read.bytes);
+    }
+}
+
+pub struct LoadOut {
+    pub diags: Vec<LDiag>,
+    pub names: Table,
+    pub paths: Table,
+}
+
+// Load the entry file at `entry` and every carriage it reaches.
+pub fn load(entry: Vec<i64>) -> LoadOut {
+    let mut l = Loader {
+        names: new_table(),
+        paths: new_table(),
+        srcs: new_table(),
+        diags: Vec.new(),
+        root: dir_of(entry),
+    };
+    let read = read_file(entry);
+    if !read.found {
+        l.names.add(main_name());
+        l.paths.add(entry);
+        l.srcs.add(Vec.new());
+        l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
+        return LoadOut { diags: l.diags, names: l.names, paths: l.paths };
+    }
+    l.names.add(main_name());
+    l.paths.add(entry);
+    l.srcs.add(read.bytes);
+    let mut m: u64 = 0;
+    while m < l.names.size() {
+        l.process(m);
+        m += 1;
+    }
+    LoadOut { diags: l.diags, names: l.names, paths: l.paths }
+}

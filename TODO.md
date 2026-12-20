@@ -190,7 +190,7 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
 - [ ] Self-compile fixed point and full differential test against `trainc`
   (needs aggregates, strings, generics and the rest of the language first)
 - [x] Read redirected source bytes from stdin and report frontend errors
-- [ ] Named source paths and module file loading
+- [x] Named source paths and module file loading: `selfhost/src/load.train` reads an entry path from stdin and loads it and every boarded carriage through a read-only file shim, with trainc's `board` lookup order and T0006/T0012/T0025/T0032/T0034/T0036 diagnostics (D-051). Checking and code generation across carriages is still open (see below)
 
 ## Beyond the bootstrap subset
 
@@ -201,7 +201,7 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [x] *Proposed* `Vec.pop()` and integer-range `for` loops (`for i in a..b`/`a..=b`) in the self-hosted subset, checker + codegen, checked against trainc
   - [ ] *Proposed* Owned strings and growable arrays, remainder: `slice` views, collection iteration (`for x in v.slice(..)`), owned (`String`/struct/enum) elements, `u64`/other-width locals and per-width checked arithmetic in the backend, freeing, and move and ownership checks in the self-hosted subset
   - [x] *Proposed* Structs, enums and match
-  - [ ] *Proposed* Multiple carriages and the full Freight module resolver
+  - [ ] *Proposed* Multiple carriages and the full Freight module resolver. Done: module discovery and `carriage`/`board` validation (`loader.carriage`). Remaining: qualified `module.name` resolution and visibility (T0032/T0033) in the checker, cross-module codegen, `railway.*` modules and Freight dependency packages
   - [ ] *Proposed* Generics, traits and closures
   - [ ] *Proposed* Ownership and borrow checking (parity with train-types)
   - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows

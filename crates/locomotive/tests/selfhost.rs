@@ -222,3 +222,177 @@ fn parse_piped_source() {
     assert!(error.contains("T0099") && !error.contains("#include"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The self-hosted module loader, driven by a named source path, against
+/// trainc's own resolver on multi-file projects.
+#[test]
+fn load_named_paths_and_carriages() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../selfhost");
+    let dir = std::env::temp_dir().join(format!("train-loader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let objects = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .static_crt(true)
+        .cargo_metadata(false)
+        .out_dir(&dir)
+        .file(root.join("runtime/input.c"))
+        .file(root.join("runtime/files.c"))
+        .compile_intermediates();
+    let exe = dir.join(locomotive::exe_name("load"));
+    let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
+    build.arg(root.join("src/load.train"));
+    for object in &objects {
+        build.arg("--link").arg(object);
+    }
+    assert!(build.arg("-o").arg(&exe).status().unwrap().success());
+    let load = |path: &Path| {
+        let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(path.to_str().unwrap().replace('\\', "/").as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        (result.status.code(), String::from_utf8(result.stdout).unwrap().replace("\r\n", "\n"))
+    };
+    const MAIN: &str = "depart { say(1); }";
+    // (name, files as (relative path, text), expected diagnostic code or "", modules loaded)
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize);
+    let cases: &[Case] = &[
+        ("plain", &[("main.train", MAIN)], "", 1),
+        (
+            "sibling",
+            &[
+                ("main.train", "board util; depart { say(util.one()); }"),
+                ("util.carriage", "carriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "",
+            2,
+        ),
+        (
+            "nested",
+            &[
+                ("main.train", "board engine.boiler; depart { say(boiler.heat()); }"),
+                ("engine/boiler.carriage", "carriage engine.boiler;\npub fn heat() -> i64 { 3 }"),
+            ],
+            "",
+            2,
+        ),
+        (
+            "root fallback",
+            &[
+                ("main.train", "board engine.boiler; depart { say(boiler.heat()); }"),
+                (
+                    "engine/boiler.carriage",
+                    "carriage engine.boiler;\nboard shared;\npub fn heat() -> i64 { shared.k() }",
+                ),
+                ("shared.carriage", "carriage shared;\npub fn k() -> i64 { 3 }"),
+            ],
+            "",
+            3,
+        ),
+        (
+            "cycle",
+            &[
+                ("main.train", "board a; depart { say(a.f()); }"),
+                ("a.carriage", "carriage a;\nboard b;\npub fn f() -> i64 { 1 }"),
+                ("b.carriage", "carriage b;\nboard a;\npub fn g() -> i64 { 2 }"),
+            ],
+            "",
+            3,
+        ),
+        ("missing", &[("main.train", "board nope; depart { say(1); }")], "T0032", 0),
+        (
+            "wrong name",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage other;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        (
+            "no declaration",
+            &[("main.train", "board util; depart { say(1); }"), ("util.carriage", "pub fn one() -> i64 { 1 }")],
+            "T0034",
+            0,
+        ),
+        (
+            "not first",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "fn two() -> i64 { 2 }\ncarriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        (
+            "duplicate declaration",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\ncarriage util;\npub fn one() -> i64 { 1 }"),
+            ],
+            "T0034",
+            0,
+        ),
+        ("entry declares carriage", &[("main.train", "carriage main;\ndepart { say(1); }")], "T0034", 0),
+        (
+            "depart in carriage",
+            &[
+                ("main.train", "board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\ndepart { say(2); }"),
+            ],
+            "T0036",
+            0,
+        ),
+        (
+            "same last segment",
+            &[
+                ("main.train", "board a.x; board b.x; depart { say(1); }"),
+                ("a/x.carriage", "carriage a.x;\npub fn f() -> i64 { 1 }"),
+                ("b/x.carriage", "carriage b.x;\npub fn f() -> i64 { 1 }"),
+            ],
+            "T0025",
+            0,
+        ),
+        (
+            "boarded twice",
+            &[
+                ("main.train", "board util; board util; depart { say(1); }"),
+                ("util.carriage", "carriage util;\npub fn f() -> i64 { 1 }"),
+            ],
+            "T0025",
+            0,
+        ),
+        ("boards entry", &[("main.train", "board main; depart { say(1); }")], "T0032", 0),
+        ("no depart", &[("main.train", "fn f() -> i64 { 1 }")], "T0012", 0),
+        (
+            "syntax error in carriage",
+            &[("main.train", "board util; depart { say(1); }"), ("util.carriage", "carriage util;\nfn (")],
+            "T00",
+            0,
+        ),
+    ];
+    for (index, (name, files, code, modules)) in cases.iter().enumerate() {
+        let project = dir.join(format!("case{index}"));
+        for (relative, text) in *files {
+            let path = project.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let entry = project.join("main.train");
+        let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&entry).arg("--check").output().unwrap();
+        let errors = String::from_utf8_lossy(&reference.stderr);
+        let (status, text) = load(&entry);
+        assert_eq!(reference.status.success(), code.is_empty(), "{name}: {errors}");
+        assert_eq!(status, Some(i32::from(!code.is_empty())), "{name}: {text}");
+        assert!(text.contains(code) && errors.contains(code), "{name}: {text} / {errors}");
+        if code.is_empty() {
+            assert_eq!(text.lines().filter(|l| l.starts_with("module ")).count(), *modules, "{name}: {text}");
+        }
+    }
+    // A missing entry file is reported, not a crash.
+    let (status, text) = load(&dir.join("absent.train"));
+    assert_eq!(status, Some(1));
+    assert!(text.contains("T0032"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

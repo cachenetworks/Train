@@ -15,8 +15,11 @@
   move and borrow initializers. It does not check ownership or types.
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
-  Input is a byte stream on stdin. Named files, module loading and code
-  generation are pending.
+  Input is a byte stream on stdin. `load.train` loads named files and boarded
+  carriages (no `railway.*` modules or Freight packages; board names are
+  read from source text and a comment inside a `board` path is mishandled).
+  The checker and emitter do not yet resolve `module.name` across carriages, so
+  a program with `board` is still rejected by `compile.train`/`validate.train`.
 
   Integer literals are held as `u64` rather than `u128`, so a literal above
   `u64::MAX` is reported at lex time instead of being carried to a later range
