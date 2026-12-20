@@ -262,8 +262,10 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 83
-  MATCH, 3 MISMATCH, 49 UNSUPPORTED of 135 cases): `run-fail/cast_overflow` and
+- **Self-host parity MISMATCHes** (parity harness, 2026-12-20: 124
+  MATCH, 3 MISMATCH, 36 UNSUPPORTED of 163 cases, after tasks, async and
+  signals (D-071); `run-pass/tasks` and `tasks_wide` stay UNSUPPORTED because they use
+  floats): `run-fail/cast_overflow` and
   `run-fail/negate_overflow` (panic behaviour differs, newly runnable with
   integer widths) and `compile-fail/nested_not_exhaustive` (nested patterns are
   not checked for exhaustiveness; T0060 missing).
