@@ -31,7 +31,13 @@ struct Res {
     v_owner: Vec<u64>,
     v_alias: Vec<String>,
     v_target: Vec<u64>,
+    // The current module's local names with where each is declared, and the
+    // source range of the item being rewritten: a local hides a boarded
+    // carriage of the same name only inside its own function.
     locals: Vec<String>,
+    local_at: Vec<u64>,
+    lo: u64,
+    hi: u64,
     cur: u64,
 }
 
@@ -80,10 +86,29 @@ impl Res {
     fn is_local(&self, name: String) -> bool {
         let mut i: u64 = 0;
         while i < self.locals.len() {
-            if self.locals[i] == name { return true; }
+            if self.locals[i] == name && self.local_at[i] >= self.lo && self.local_at[i] < self.hi { return true; }
             i += 1;
         }
         false
+    }
+
+    // Narrow the locals to those of the item of module `m` that holds source
+    // position `at` (every local of the module when no item does).
+    fn enter_item(&mut self, m: u64, at: u64) {
+        if self.lo < self.hi && at >= self.lo && at < self.hi && self.hi != 18446744073709551615 { return; }
+        self.lo = 0;
+        self.hi = 18446744073709551615;
+        let mut i = self.marks[m * 8 + 3];
+        let end = self.marks[(m + 1) * 8 + 3];
+        while i < end {
+            let span = self.a.items[i].span;
+            if at >= span.start && at < span.end {
+                self.lo = span.start;
+                self.hi = span.end;
+                return;
+            }
+            i += 1;
+        }
     }
 
     // The module a boarded alias names from the current module, or -1. A
@@ -161,28 +186,35 @@ impl Res {
 
     fn collect_locals(&mut self, m: u64) {
         self.locals = Vec.new();
+        self.local_at = Vec.new();
+        self.lo = 0;
+        self.hi = 18446744073709551615;
         let mut i = self.marks[m * 8 + 4];
         let mut end = self.marks[(m + 1) * 8 + 4];
         while i < end {
             self.locals.push(self.a.lets[i].name);
+            self.local_at.push(self.a.lets[i].span.start);
             i += 1;
         }
         i = self.marks[m * 8 + 5];
         end = self.marks[(m + 1) * 8 + 5];
         while i < end {
             self.locals.push(self.a.params[i].name);
+            self.local_at.push(self.a.params[i].span.start);
             i += 1;
         }
         i = self.marks[m * 8 + 6];
         end = self.marks[(m + 1) * 8 + 6];
         while i < end {
             self.locals.push(self.a.fors[i].name);
+            self.local_at.push(self.a.fors[i].span.start);
             i += 1;
         }
         i = self.marks[m * 8 + 7];
         end = self.marks[(m + 1) * 8 + 7];
         while i < end {
             self.locals.push(self.a.closure_params[i].name);
+            self.local_at.push(self.a.closure_params[i].span.start);
             i += 1;
         }
     }
@@ -192,6 +224,7 @@ impl Res {
         let end = self.marks[(m + 1) * 8];
         while i < end {
             let e = self.a.exprs[i];
+            self.enter_item(m, e.span.start);
             match e.kind {
                 ast.EKind.Call(name, args) => {
                     if m != 0 && self.own_kind(name) == 1 {
@@ -237,6 +270,10 @@ impl Res {
                 },
                 ast.EKind.Ident(x) => {
                     if m != 0 && self.own_kind(x) == 3 {
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
+                    } else if m != 0 && self.own_kind(x) == 2 && !self.is_local(x) {
+                        // A struct named as a value is the receiver of an
+                        // associated function call (`Engine.make()`).
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
                     }
                 },
@@ -409,6 +446,9 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         v_alias: Vec.new(),
         v_target: Vec.new(),
         locals: Vec.new(),
+        local_at: Vec.new(),
+        lo: 0,
+        hi: 0,
         cur: 0,
     };
     let mut j: u64 = 0;
@@ -425,6 +465,9 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         r.cur = m;
         r.collect_locals(m);
         r.rewrite_exprs(m);
+        // Types, patterns and declarations see every local of the module.
+        r.lo = 0;
+        r.hi = 18446744073709551615;
         r.rewrite_types(m);
         r.rewrite_pats(m);
         r.rewrite_decls(m);

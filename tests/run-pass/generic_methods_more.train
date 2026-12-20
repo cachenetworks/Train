@@ -1,0 +1,144 @@
+// Methods with their own type parameters: bounds, closures and function
+// values as arguments, generic and plain impls, structs and enums.
+
+trait Show { fn show(&self) -> String; }
+trait Area { fn area(&self) -> i64; fn twice(&self) -> i64 { self.area() * 2 } }
+struct Sq { s: i64 }
+struct Named { name: String, id: u8 }
+impl Show for Sq { fn show(&self) -> String { "Sq({self.s})" } }
+impl Area for Sq { fn area(&self) -> i64 { self.s * self.s } }
+impl Show for Named { fn show(&self) -> String { "{self.name}#{self.id}" } }
+impl Show for i64 { fn show(&self) -> String { String.from("i64") } }
+
+enum Opt<T> { No, Yes(T) }
+struct Pair<A, B> { a: A, b: B }
+struct Box<T> { v: T }
+struct Acc { total: i64, log: Vec<String> }
+
+fn ident<T>(t: T) -> T { t }
+fn describe<S: Show>(s: S) -> String { s.show() }
+
+impl<T> Opt<T> {
+    fn map<U>(self, f: fn(T) -> U) -> Opt<U> {
+        match self {
+            Opt.Yes(v) => Opt.Yes(f(v)),
+            Opt.No => Opt.No,
+        }
+    }
+    fn or<U>(self, other: U, pick: fn(T, U) -> T, d: T) -> T {
+        match self {
+            Opt.Yes(v) => pick(v, other),
+            Opt.No => d,
+        }
+    }
+    fn zip<U>(self, other: Opt<U>) -> Opt<Pair<T, U>> {
+        match self {
+            Opt.Yes(a) => match other {
+                Opt.Yes(b) => Opt.Yes(Pair { a: a, b: b }),
+                Opt.No => Opt.No,
+            },
+            Opt.No => Opt.No,
+        }
+    }
+    fn is_yes(&self) -> bool { match self { Opt.Yes(_) => true, Opt.No => false } }
+}
+
+impl<T> Box<T> {
+    fn with<U>(self, u: U) -> Pair<T, U> { Pair { a: self.v, b: u } }
+    fn swap_in<U>(&self, u: U) -> Box<U> { Box { v: u } }
+    fn pack<U>(t: T, u: U) -> Pair<Box<T>, Box<U>> { Pair { a: Box { v: t }, b: Box { v: u } } }
+    fn shown<S: Show + Area>(&self, s: S) -> String { let mut out = s.show(); let extra: String = "/{s.twice()}"; out.push_str(extra); out }
+    fn many<U>(&self, u: U, n: u64) -> Vec<U> {
+        let mut out: Vec<U> = Vec.new();
+        let mut i: u64 = 0;
+        while i < n { out.push(u); i += 1; }
+        out
+    }
+}
+
+impl Acc {
+    fn new() -> Acc { Acc { total: 0, log: Vec.new() } }
+    fn note<S: Show>(&mut self, s: S, w: i64) {
+        self.log.push(s.show());
+        self.total += w;
+    }
+    fn fold<U>(&self, init: U, f: fn(U, String) -> U) -> U {
+        let mut cur = init;
+        for l in self.log { cur = f(cur, l); }
+        cur
+    }
+    fn first_of<U>(items: Vec<U>) -> U { items[0] }
+    fn keep<U>(&self, u: U) -> U { ident(u) }
+    fn both<U, V>(&self, u: U, v: V) -> Pair<V, U> { Pair { a: self.keep(v), b: self.keep(u) } }
+    fn conv<U>(&self, f: fn(i64) -> U) -> U { f(self.total) }
+}
+
+enum Shape { Dot, Line(i64) }
+impl Shape {
+    fn tag<U>(&self, u: U) -> Pair<i64, U> {
+        match self {
+            Shape.Dot => Pair { a: 0, b: u },
+            Shape.Line(n) => Pair { a: n, b: u },
+        }
+    }
+}
+
+fn lenplus(n: i64, s: String) -> i64 { n + (s.len() as i64) }
+fn pick_first(a: i64, b: bool) -> i64 { if b { a } else { 0 - a } }
+
+depart {
+    let o: Opt<i64> = Opt.Yes(20);
+    let m = o.map(|x: i64| x > 3);
+    match m { Opt.Yes(b) => say(b), Opt.No => say("none") }
+    let o2: Opt<i64> = Opt.Yes(4);
+    let m2 = o2.map(|x: i64| { let s: String = "v{x}"; s });
+    match m2 { Opt.Yes(s) => say(s), Opt.No => say("none") }
+    let o3: Opt<i64> = Opt.Yes(5);
+    say(o3.or(true, pick_first, 1));
+    let o4: Opt<i64> = Opt.No;
+    say(o4.or(false, pick_first, 77));
+    let za: Opt<u8> = Opt.Yes(9);
+    let zb: Opt<char> = Opt.Yes('z');
+    let z = za.zip(zb);
+    say(z.is_yes());
+    match z { Opt.Yes(p) => say("{p.a}{p.b}"), Opt.No => say("none") }
+
+    let b = Box { v: 3 };
+    let nb = b.swap_in(String.from("hi"));
+    say(nb.v);
+    let nbb = nb.swap_in(Named { name: String.from("n"), id: 7 });
+    say(describe(nbb.v));
+    let pk = Box.pack(1.5, 'c');
+    say("{pk.a.v} {pk.b.v}");
+    say(b.shown(Sq { s: 3 }));
+    let many = b.many("ab", 3);
+    say(many.len());
+    say(many[2]);
+    let manyb = b.many(Sq { s: 2 }, 2);
+    say(manyb[1].s);
+    let w = b.with(Sq { s: 8 });
+    say("{w.a} {w.b.s}");
+
+    let mut acc = Acc.new();
+    acc.note(Sq { s: 2 }, 5);
+    acc.note(Named { name: String.from("zed"), id: 200 }, 6);
+    acc.note(41, 1);
+    say(acc.total);
+    say(acc.fold(0, lenplus));
+    say(acc.fold(String.new(), |a: String, l: String| { let mut t = a; t.push_str(l); t.push(';'); t }));
+    say(Acc.first_of(Vec.from([7, 8])));
+    say(Acc.first_of(Vec.from([String.from("x"), String.from("y")])));
+    let bt = acc.both(1, "one");
+    say("{bt.a} {bt.b}");
+    let f: f64 = acc.conv(|n: i64| n as f64 / 8.0);
+    say(f);
+    let small: u8 = acc.keep(250);
+    say(small);
+    let neg: bool = acc.conv(|n| n > 100);
+    say(neg);
+    let t = Shape.Line(6).tag('q');
+    say("{t.a} {t.b}");
+    let d = Shape.Dot;
+    let t2 = d.tag(Opt.Yes(3));
+    say(t2.a);
+}

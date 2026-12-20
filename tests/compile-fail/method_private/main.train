@@ -1,0 +1,10 @@
+// error: T0033 T0033 T0033
+board depot;
+
+depart {
+    let e = depot.Engine.make();
+    say(e.both());
+    say(e.secret());
+    say(depot.Engine.hidden());
+    say(e.pick(true));
+}

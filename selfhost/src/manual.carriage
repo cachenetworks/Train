@@ -1,0 +1,392 @@
+carriage manual;
+
+// Manual, the documentation generator of `train doc`, ported from
+// crates/train-cli/src/doc.rs. Each module gets a page listing its public
+// items (every item for the entry module) with the signature taken from the
+// source text and the `///` comment lines directly above it. Everything is
+// bytes so non-ASCII text in comments passes through unchanged.
+board sys;
+board token;
+board lexer;
+board ast;
+board parser;
+
+pub struct Entry {
+    pub kind: String,
+    pub name: Vec<i64>,
+    pub signature: Vec<i64>,
+    pub doc: Vec<i64>,
+}
+
+pub struct Page {
+    pub module: Vec<i64>,
+    pub doc: Vec<i64>,
+    pub entries: Vec<Entry>,
+}
+
+// Rust's `char::is_whitespace` for the ASCII range.
+fn space(c: i64) -> bool {
+    c == 32 || (c >= 9 && c <= 13)
+}
+
+// A non-ASCII whitespace character at `at` (U+0085, U+00A0, U+1680,
+// U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000): its length, else 0.
+fn wide_space(s: Vec<i64>, at: u64) -> u64 {
+    let c = s[at];
+    if c == 194 && at + 1 < s.len() && (s[at + 1] == 133 || s[at + 1] == 160) { return 2; }
+    if at + 2 >= s.len() { return 0; }
+    let d = s[at + 1];
+    let e = s[at + 2];
+    if c == 225 && d == 154 && e == 128 { return 3; }
+    if c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) { return 3; }
+    if c == 226 && d == 129 && e == 159 { return 3; }
+    if c == 227 && d == 128 && e == 128 { return 3; }
+    0
+}
+
+// Length of the whitespace character at `at`, or 0.
+fn ws_at(s: Vec<i64>, at: u64) -> u64 {
+    if space(s[at]) { return 1; }
+    if s[at] >= 128 { return wide_space(s, at); }
+    0
+}
+
+fn trim_start(s: Vec<i64>) -> Vec<i64> {
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let n = ws_at(s, i);
+        if n == 0 { break; }
+        i += n;
+    }
+    sys.sub(s, i, s.len())
+}
+
+fn trim_end(s: Vec<i64>) -> Vec<i64> {
+    // Scan forwards, remembering where the trailing run of whitespace starts.
+    let mut i: u64 = 0;
+    let mut keep: u64 = 0;
+    while i < s.len() {
+        let n = ws_at(s, i);
+        if n == 0 {
+            i += 1;
+            while i < s.len() && s[i] >= 128 && s[i] < 192 { i += 1; }
+            keep = i;
+        } else {
+            i += n;
+        }
+    }
+    sys.sub(s, 0, keep)
+}
+
+// `str::lines`: split at `\n`, dropping a `\r` before it.
+fn lines(s: Vec<i64>) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if s[i] == 10 {
+            let mut end = i;
+            if end > from && s[end - 1] == 13 { end -= 1; }
+            out.push(sys.sub(s, from, end));
+            from = i + 1;
+        }
+        i += 1;
+    }
+    if from < s.len() { out.push(sys.sub(s, from, s.len())); }
+    out
+}
+
+fn strip_prefix(s: Vec<i64>, head: Vec<i64>) -> Vec<i64> {
+    sys.sub(s, head.len(), s.len())
+}
+
+fn join(parts: Vec<Vec<i64>>, with: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < parts.len() {
+        if i > 0 { out = sys.cat(out, with); }
+        out = sys.cat(out, parts[i]);
+        i += 1;
+    }
+    out
+}
+
+fn nl() -> Vec<i64> { sys.b(String.from("\n")) }
+
+// The text after a doc-comment marker, without one leading space.
+fn after_marker(rest: Vec<i64>) -> Vec<i64> {
+    if rest.len() > 0 && rest[0] == 32 { return sys.sub(rest, 1, rest.len()); }
+    rest
+}
+
+// `///` lines immediately above byte offset `at`, without the markers.
+fn doc_above(text: Vec<i64>, at: u64) -> Vec<i64> {
+    let mut end = at;
+    if end > text.len() { end = text.len(); }
+    while end > 0 && (text[end - 1] == 32 || text[end - 1] == 9) { end -= 1; }
+    if end == 0 || text[end - 1] != 10 { return Vec.new(); }
+    let all = lines(sys.sub(text, 0, end - 1));
+    let marker = sys.b(String.from("///"));
+    let mut found: Vec<Vec<i64>> = Vec.new();
+    let mut i = all.len();
+    while i > 0 {
+        i -= 1;
+        let line = trim_start(all[i]);
+        if !sys.starts_with(line, marker) { break; }
+        found.push(after_marker(strip_prefix(line, marker)));
+    }
+    let mut ordered: Vec<Vec<i64>> = Vec.new();
+    let mut k = found.len();
+    while k > 0 {
+        k -= 1;
+        ordered.push(found[k]);
+    }
+    join(ordered, nl())
+}
+
+// `//!` lines at the top of a module.
+fn module_doc(text: Vec<i64>) -> Vec<i64> {
+    let all = lines(text);
+    let marker = sys.b(String.from("//!"));
+    let mut found: Vec<Vec<i64>> = Vec.new();
+    let mut i: u64 = 0;
+    while i < all.len() {
+        let line = trim_start(all[i]);
+        if !sys.starts_with(line, marker) { break; }
+        found.push(after_marker(strip_prefix(line, marker)));
+        i += 1;
+    }
+    join(found, nl())
+}
+
+fn clip(text: Vec<i64>, start: u64, end: u64) -> Vec<i64> {
+    if start > end || end > text.len() { return Vec.new(); }
+    sys.sub(text, start, end)
+}
+
+// The source between `start` and `end` with whitespace runs collapsed.
+fn slice(text: Vec<i64>, start: u64, end: u64) -> Vec<i64> {
+    let s = clip(text, start, end);
+    let mut words: Vec<Vec<i64>> = Vec.new();
+    let mut word: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let n = ws_at(s, i);
+        if n > 0 {
+            if word.len() > 0 { words.push(word); word = Vec.new(); }
+            i += n;
+        } else {
+            word.push(s[i]);
+            i += 1;
+        }
+    }
+    if word.len() > 0 { words.push(word); }
+    join(words, sys.b(String.from(" ")))
+}
+
+fn blank(s: Vec<i64>) -> bool {
+    trim_start(s).len() == 0
+}
+
+// Source text of a declaration with `//` comments removed.
+fn text_block(text: Vec<i64>, start: u64, end: u64) -> Vec<i64> {
+    let all = lines(clip(text, start, end));
+    let mut kept: Vec<Vec<i64>> = Vec.new();
+    let mut i: u64 = 0;
+    while i < all.len() {
+        let line = all[i];
+        i += 1;
+        let mut cut = line.len();
+        let mut k: u64 = 0;
+        while k + 1 < line.len() {
+            if line[k] == 47 && line[k + 1] == 47 { cut = k; break; }
+            k += 1;
+        }
+        let code = trim_end(sys.sub(line, 0, cut));
+        if !blank(code) { kept.push(code); }
+    }
+    join(kept, nl())
+}
+
+fn trim_semis(s: Vec<i64>) -> Vec<i64> {
+    let mut end = s.len();
+    while end > 0 && s[end - 1] == 59 { end -= 1; }
+    sys.sub(s, 0, end)
+}
+
+// The end of the trait's name: the first identifier token after `start`
+// spelled `name`.
+fn name_end(text: Vec<i64>, toks: Vec<token.Token>, start: u64, name: Vec<i64>) -> u64 {
+    let mut i: u64 = 0;
+    while i < toks.len() {
+        let sp = toks[i].span;
+        i += 1;
+        if sp.start < start { continue; }
+        if sys.eq(clip(text, sp.start, sp.end), name) { return sp.end; }
+    }
+    start
+}
+
+// Where a function's body starts (its end when it has none).
+fn body_start(a: ast.Ast, f: ast.FnNode) -> u64 {
+    if (f.body as u64) < a.blocks.len() { return a.blocks[f.body as u64].span.start; }
+    f.span.end
+}
+
+fn fn_signature(a: ast.Ast, text: Vec<i64>, from: u64, f: ast.FnNode) -> Vec<i64> {
+    trim_end(trim_semis(trim_end(slice(text, from, body_start(a, f)))))
+}
+
+// The documentation page of one module. `entry` lists private items too.
+// The module is named `main` when it is the entry, else by its `carriage`
+// line.
+pub fn page(text: Vec<i64>, entry: bool) -> Page {
+    let mut module = sys.b(String.from("main"));
+    let lexed = lexer.lex(text);
+    let parsed = parser.parse(lexed.tokens);
+    let a = parsed.ast;
+    let mut entries: Vec<Entry> = Vec.new();
+    let mut i: u64 = 0;
+    while i < a.items.len() {
+        let item = a.items[i];
+        i += 1;
+        match item.kind {
+            ast.IKind.FnItem(id) => {
+                let f = a.fns[id as u64];
+                if f.public || entry {
+                    // trainc's span of a function starts at `pub` when there
+                    // is one, else at `fn` (after `unsafe`, `async`, `extern`).
+                    let mut from = f.span.start;
+                    if f.public { from = item.span.start; }
+                    entries.push(Entry { kind: String.from("fn"), name: sys.b(f.name), signature: fn_signature(a, text, from, f), doc: doc_above(text, from) });
+                }
+            },
+            ast.IKind.StructItem(id) => {
+                let s = a.structs[id as u64];
+                if s.public || entry {
+                    entries.push(Entry { kind: String.from("struct"), name: sys.b(s.name), signature: text_block(text, s.span.start, s.span.end), doc: doc_above(text, s.span.start) });
+                }
+            },
+            ast.IKind.EnumItem(id) => {
+                let e = a.enums[id as u64];
+                if e.public || entry {
+                    entries.push(Entry { kind: String.from("enum"), name: sys.b(e.name), signature: text_block(text, e.span.start, e.span.end), doc: doc_above(text, e.span.start) });
+                }
+            },
+            ast.IKind.TraitItem(id) => {
+                let t = a.traits[id as u64];
+                if t.public || entry {
+                    let mut sigs: Vec<Vec<i64>> = Vec.new();
+                    let mut k: u64 = 0;
+                    while k < t.methods.len() {
+                        let f = a.fns[t.methods[k] as u64];
+                        k += 1;
+                        let sig = trim_end(trim_semis(slice(text, f.span.start, body_start(a, f))));
+                        sigs.push(sys.cat(sys.cat(sys.b(String.from("    ")), sig), sys.b(String.from(";"))));
+                    }
+                    let name = sys.b(t.name);
+                    let head = slice(text, t.span.start, name_end(text, lexed.tokens, t.span.start, name));
+                    let mut sig = sys.cat(head, sys.b(String.from(" {{\n")));
+                    sig = sys.cat(sig, join(sigs, nl()));
+                    sig = sys.cat(sig, sys.b(String.from("\n}}")));
+                    entries.push(Entry { kind: String.from("trait"), name: name, signature: sig, doc: doc_above(text, t.span.start) });
+                }
+            },
+            ast.IKind.CarriageItem(n) => { if !entry { module = sys.b(n); } },
+            _ => {},
+        }
+    }
+    Page { module: module, doc: module_doc(text), entries: entries }
+}
+
+fn esc(s: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c == 38 { out = sys.cat(out, sys.b(String.from("&amp;"))); }
+        else if c == 60 { out = sys.cat(out, sys.b(String.from("&lt;"))); }
+        else if c == 62 { out = sys.cat(out, sys.b(String.from("&gt;"))); }
+        else if c == 34 { out = sys.cat(out, sys.b(String.from("&quot;"))); }
+        else { out.push(c); }
+    }
+    out
+}
+
+fn style() -> Vec<i64> {
+    let mut s = sys.b(String.from(":root{{--bg:#fbfaf7;--fg:#1d1c1a;--muted:#6b6760;--code:#f0eee8;--accent:#8a3b12}}"));
+    s = sys.cat(s, sys.b(String.from("@media (prefers-color-scheme:dark){{:root{{--bg:#161514;--fg:#ecebe8;--muted:#a19d96;--code:#23211f;--accent:#e58a5a}}}}")));
+    s = sys.cat(s, sys.b(String.from("body{{background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif;max-width:52rem;margin:0 auto;padding:2rem 1rem}}")));
+    s = sys.cat(s, sys.b(String.from("a{{color:var(--accent)}}pre{{background:var(--code);padding:.75rem 1rem;border-radius:6px;overflow-x:auto}}")));
+    s = sys.cat(s, sys.b(String.from("h2{{margin-top:2.2rem;font-size:1.1rem}}.kind{{color:var(--muted);font-weight:normal}}p.doc{{white-space:pre-wrap}}")));
+    s
+}
+
+fn html(title: Vec<i64>, body: Vec<i64>) -> Vec<i64> {
+    let mut s = sys.b(String.from("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"));
+    s = sys.cat(s, esc(title));
+    s = sys.cat(s, sys.b(String.from("</title><style>")));
+    s = sys.cat(s, style());
+    s = sys.cat(s, sys.b(String.from("</style></head><body>\n")));
+    s = sys.cat(s, body);
+    sys.cat(s, sys.b(String.from("</body></html>\n")))
+}
+
+pub fn file_name(module: Vec<i64>) -> Vec<i64> {
+    sys.cat(sys.replace(module, 46, 45), sys.b(String.from(".html")))
+}
+
+fn tag(open: String, inner: Vec<i64>, close: String) -> Vec<i64> {
+    sys.cat(sys.cat(sys.b(open), inner), sys.b(close))
+}
+
+// Write `index.html` and one page per module into `out`; the path of the
+// first file that could not be written, or an empty vector.
+pub fn write(project: Vec<i64>, pages: Vec<Page>, out: Vec<i64>) -> Vec<i64> {
+    if !sys.mkdir_all(out) { return out; }
+    let mut index = tag(String.from("<h1>"), esc(project), String.from("</h1>\n<ul>\n"));
+    let mut i: u64 = 0;
+    while i < pages.len() {
+        let p = pages[i];
+        i += 1;
+        let n = p.entries.len();
+        index = sys.cat(index, tag(String.from("<li><a href=\""), file_name(p.module), String.from("\">")));
+        index = sys.cat(index, tag(String.from(""), esc(p.module), String.from("</a> <span class=\"kind\">(")));
+        index = sys.cat(index, sys.number(n));
+        if n == 1 { index = sys.cat(index, sys.b(String.from(" item)</span></li>\n"))); }
+        else { index = sys.cat(index, sys.b(String.from(" items)</span></li>\n"))); }
+        let mut body = tag(String.from("<p><a href=\"index.html\">"), esc(project), String.from("</a></p>\n<h1>"));
+        body = sys.cat(body, tag(String.from(""), esc(p.module), String.from("</h1>\n")));
+        if p.doc.len() > 0 {
+            body = sys.cat(body, tag(String.from("<p class=\"doc\">"), esc(p.doc), String.from("</p>\n")));
+        }
+        let mut k: u64 = 0;
+        while k < p.entries.len() {
+            let e = p.entries[k];
+            k += 1;
+            let kind = sys.b(e.kind);
+            let name = esc(e.name);
+            body = sys.cat(body, tag(String.from("<h2 id=\""), kind, String.from(".")));
+            body = sys.cat(body, tag(String.from(""), name, String.from("\"><span class=\"kind\">")));
+            body = sys.cat(body, tag(String.from(""), kind, String.from("</span> ")));
+            body = sys.cat(body, tag(String.from(""), name, String.from("</h2>\n<pre><code>")));
+            body = sys.cat(body, tag(String.from(""), esc(e.signature), String.from("</code></pre>\n")));
+            if e.doc.len() > 0 {
+                body = sys.cat(body, tag(String.from("<p class=\"doc\">"), esc(e.doc), String.from("</p>\n")));
+            }
+        }
+        // "{module} — {project}" with a real em dash.
+        let mut title = sys.cat(p.module, sys.b(String.from(" ")));
+        title.push(226);
+        title.push(128);
+        title.push(148);
+        title = sys.cat(sys.cat(title, sys.b(String.from(" "))), project);
+        let path = sys.join_native(out, file_name(p.module));
+        if !sys.write(path, html(title, body)) { return path; }
+    }
+    index = sys.cat(index, sys.b(String.from("</ul>\n")));
+    let path = sys.join_native(out, sys.b(String.from("index.html")));
+    if !sys.write(path, html(project, index)) { return path; }
+    Vec.new()
+}

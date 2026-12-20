@@ -8,7 +8,10 @@
 //! checksums, `freight.lock` bytes, the Depot, `new`/`init`/`clean`, tickets
 //! and the exit codes must agree. Compiler diagnostics are rendered
 //! differently (the Rust tool draws source snippets), so for those only the
-//! exit status and the diagnostic code are compared.
+//! exit status and the diagnostic code are compared. With `--message-format
+//! json` both write the same objects, except that the Train-written compiler
+//! has no labels or notes and some of its spans end elsewhere. `fmt`, `lint`
+//! and `repair` must give the same bytes: messages, exit codes and files.
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
 //! `CARGO_BIN_EXE_train` binary. Without clang it prints a notice and passes.
@@ -62,6 +65,15 @@ fn build_tool() -> Option<Tool> {
         std::fs::copy(rt.join(name), home.join("rt").join(name)).unwrap();
     }
     std::fs::copy(seed.join("rt.ll"), home.join("rt/rt.ll")).unwrap();
+    // The core library sits beside the tool, where it looks without a flag
+    // or TRAIN_CORE (the Rust tool falls back to the repository's copy).
+    std::fs::create_dir_all(home.join("core")).unwrap();
+    for entry in std::fs::read_dir(root.join("core")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::copy(&path, home.join("core").join(path.file_name().unwrap())).unwrap();
+        }
+    }
     for entry in std::fs::read_dir(root.join("railway")).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() {
@@ -113,7 +125,7 @@ fn build_tool() -> Option<Tool> {
     Some(Tool { home, train, clang })
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Which {
     Rust,
     Train,
@@ -137,6 +149,7 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         .env("TRAIN_RAILWAY", repo().join("railway"))
         .env("TRAIN_CLANG", &tool.clang)
         .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+        .env_remove("TRAIN_CORE")
         .env("NO_COLOR", "1");
     if let Some(depot) = depot {
         command.env("TRAIN_DEPOT", depot);
@@ -510,12 +523,16 @@ fn depot_publish_resolve_and_lock_like_the_rust_tool() {
             &ws.join("app/manifest.freight"),
             "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^7.0\" } }",
         );
-        // The Rust tool then asks the (unreachable) registry and says so; the
-        // Train tool has no registry client and says that instead. Both name
-        // the package and the Depot directory.
+        // Both tools then ask the (unreachable) registry and say so; only the
+        // network library's wording of the failure differs.
         let none = run_in(which, tool, &ws.join("app"), Some(&depot), &["inspect", "-q"]);
         assert_eq!(none.code, 2);
         assert!(none.err.contains("package `units` is not in the Depot at"), "{}", none.err);
+        assert!(
+            none.err.contains("and the registry http://127.0.0.1:1 could not be used: cannot reach the registry at http://127.0.0.1:1/depot/api/v1/units/index: "),
+            "{}",
+            none.err
+        );
         write(
             &ws.join("app/manifest.freight"),
             "freight { name: \"app\", version: \"0.1.0\", dependencies { ghost: \"1.0\" } }",
@@ -742,5 +759,1213 @@ fn dependency_names_with_dashes_are_boarded_with_underscores() {
     assert_eq!(r.out.replace("\r\n", "\n"), "42\n", "{}", r.err);
     let lock = std::fs::read_to_string(base.join("app/freight.lock")).unwrap();
     assert!(lock.contains("name = \"unit-kit\"\nversion = \"2.0.0\"\npath = \"../unit-kit\""), "{lock}");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Every file under `dir` (but not `build/`), as `path\ncontents\n`, sorted.
+fn tree(dir: &Path) -> String {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if rel == "build" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files.iter().map(|(rel, bytes)| format!("{rel}\n{}\n", String::from_utf8_lossy(bytes).escape_debug())).collect()
+}
+
+/// Runs each of `steps` in two copies of a project (`make` writes one), with
+/// the Rust tool and the Train tool, and requires the same output, exit
+/// status and files after every step. Returns the Train tool's runs.
+fn same_steps(tool: &Tool, name: &str, make: &dyn Fn(&Path), steps: &[&[&str]]) -> Vec<Run> {
+    let base = scratch(name);
+    let (a, b) = (base.join("rust"), base.join("train"));
+    make(&a);
+    make(&b);
+    let mut runs = Vec::new();
+    for args in steps {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, rb.code, "{args:?}: exit status\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(norm(&ra.err, &[&a]), norm(&rb.err, &[&b]), "{args:?}: messages differ");
+        assert_eq!(norm(&ra.out, &[&a]), norm(&rb.out, &[&b]), "{args:?}: output differs");
+        assert_eq!(tree(&a), tree(&b), "{args:?}: files differ");
+        runs.push(rb);
+    }
+    let _ = std::fs::remove_dir_all(base);
+    runs
+}
+
+#[test]
+fn fmt_rewrites_and_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\nsay( 1 );\n   let v=[1,2 , 3];\n}\n");
+        // Formatted already but with CRLF line ends: left alone.
+        write(&dir.join("src/deep/a.carriage"), "carriage deep.a;\r\npub fn f() -> i64 {\r\n    1\r\n}\r\n");
+        write(&dir.join("src/b.carriage"), "carriage b;\r\npub fn f()->i64{\r\n 1\r\n}\r\n");
+        // Files that do not lex are skipped with the lexer's message.
+        write(&dir.join("src/bad.train"), "depart { say(\"unterminated); }\n");
+        write(&dir.join("tests/more/odd.ticket"), "depart { let x = 1 $ 2; }\n");
+        // Not sources: no extension (a dot file), another extension.
+        write(&dir.join("src/.train"), "depart {say(2);}\n");
+        write(&dir.join("src/notes.txt"), "depart {say(2);}\n");
+        write(&dir.join("src/x.train.bak"), "depart {say(2);}\n");
+        write(&dir.join("src/.hidden/h.train"), "depart {say(2);}\n");
+        write(&dir.join("tests/uni.ticket"), "// caf\u{e9} \u{2713}\ndepart {say(\"h\u{e9}\");}\n");
+        write(&dir.join("tests/empty.ticket"), "");
+        // Outside src/ and tests/: never touched.
+        write(&dir.join("other/skip.train"), "depart {say(2);}\n");
+    };
+    for steps in [
+        &[&["fmt", "--check"][..], &["fmt", "--check", "-q"], &["fmt"], &["fmt"], &["fmt", "--check"]][..],
+        &[&["fmt", "-q"][..], &["fmt", "--check", "--quiet"]],
+    ] {
+        let runs = same_steps(tool, "fmt", &project, steps);
+        assert_eq!(runs[0].code, 1, "{}", runs[0].err);
+    }
+    let runs = same_steps(tool, "fmt-once", &project, &[&["fmt", "--check"], &["fmt"], &["fmt", "--check"]]);
+    assert!(runs[0].err.contains("would reformat src/main.train"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("8 file(s) checked, 5 need formatting."), "{}", runs[0].err);
+    assert!(runs[1].err.contains("train fmt: skipped src/bad.train: T0002"), "{}", runs[1].err);
+    assert!(runs[1].err.contains("8 file(s) checked, 5 reformatted."), "{}", runs[1].err);
+    assert!(runs[2].err.contains("8 file(s) checked, 0 need formatting."), "{}", runs[2].err);
+
+    // A clean project: status 0. No sources at all: nothing checked.
+    let clean = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\n    say(1);\n}\n");
+    };
+    let runs = same_steps(tool, "fmt-clean", &clean, &[&["fmt", "--check"], &["fmt"]]);
+    assert_eq!((runs[0].code, runs[1].code), (0, 0));
+    let bare = |dir: &Path| write(&dir.join("manifest.freight"), "freight { name: \"rail\", version: \"0.1.0\" }");
+    let runs = same_steps(tool, "fmt-bare", &bare, &[&["fmt"]]);
+    assert!(runs[0].err.contains("0 file(s) checked, 0 reformatted."), "{}", runs[0].err);
+
+    // A file that is not UTF-8 stops the run with a tool error; the files
+    // before it were already rewritten, as by the Rust tool.
+    let binary = |dir: &Path| {
+        clean(dir);
+        write(&dir.join("src/a.train"), "depart {say(2);}\n");
+        std::fs::write(dir.join("src/zz.train"), b"// bad \xff\xfe\ndepart {}\n").unwrap();
+    };
+    let runs = same_steps(tool, "fmt-binary", &binary, &[&["fmt"]]);
+    assert_eq!(runs[0].code, 2);
+    assert!(runs[0].err.contains("cannot read `src/zz.train`: stream did not contain valid UTF-8"), "{}", runs[0].err);
+    // No project.
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let base = scratch("fmt-none");
+    nothing(&base);
+    let (ra, rb) =
+        (run_in(Which::Rust, tool, &base, None, &["fmt"]), run_in(Which::Train, tool, &base, None, &["fmt"]));
+    assert_eq!((ra.code, rb.code), (2, 2));
+    assert_eq!(ra.err, rb.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A project whose two carriages have every kind of lint.
+fn linty(dir: &Path) {
+    write(&dir.join("manifest.freight"), "freight { name: \"linty\", version: \"0.1.0\" }");
+    write(
+        &dir.join("src/main.train"),
+        "board util;\n\nstruct point { x: i64 }\n\nfn BadName(a: i64) -> i64 {\n    let unused = 3;\n    let mut never = 4;\n    let mut both = 5;\n    if (a == 1) == true { return never; }\n    if (a != 2) == false { return 0; }\n    // caf\u{e9}: a comment with wide characters before the next finding\n    let s = \"h\u{e9}\"; let gone = 1;\n    say(s);\n    a\n}\n\ndepart {\n    let p = point { x: 1 };\n    say(BadName(p.x));\n    say(util.three());\n}\n",
+    );
+    write(
+        &dir.join("src/util.carriage"),
+        "carriage util;\npub fn three() -> i32 {\n    let mut y: i32 = 3;\n    y\n}\n",
+    );
+    // Not boarded by the program: never inspected.
+    write(&dir.join("src/stray.carriage"), "carriage stray;\npub fn f() -> i64 {\n    let mut z = 1;\n    z\n}\n");
+}
+
+#[test]
+fn lint_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let runs = same_steps(
+        tool,
+        "lint",
+        &linty,
+        &[
+            &["lint"],
+            &["lint", "-q"],
+            &["lint", "--verbose"],
+            &["lint", "--professional"],
+            &["lint", "--professional", "--strict", "-q"],
+            &["lint", "--strict"],
+            &["lint", "--color", "always"],
+            &["lint", "--color", "always", "--professional"],
+            &["lint", "--message-format", "json"],
+            &["lint", "--message-format", "json", "--strict"],
+        ],
+    );
+    assert_eq!(runs[0].code, 0);
+    assert!(runs[0].err.contains("CAUTION [L0001]: variable `unused` is never used"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("  --> ./src/util.carriage:3:13"), "{}", runs[0].err);
+    assert!(runs[0].err.contains("`train repair` can fix"), "{}", runs[0].err);
+    assert!(!runs[0].err.contains("stray"), "{}", runs[0].err);
+    assert_eq!(runs[5].code, 1);
+    assert!(runs[8].err.lines().all(|l| l.starts_with("{\"code\":\"L000")), "{}", runs[8].err);
+
+    // Nothing to report, with and without --strict.
+    let clean = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"clean\", version: \"0.1.0\" }");
+        write(&dir.join("src/main.train"), "depart {\n    say(1);\n}\n");
+    };
+    let runs = same_steps(tool, "lint-clean", &clean, &[&["lint"], &["lint", "--strict", "--professional"]]);
+    assert!(runs[0].err.contains("Inspector found nothing to report."), "{}", runs[0].err);
+    assert_eq!(runs[1].code, 0);
+
+    // Lints in a path dependency are not this project's: only `app` is
+    // inspected, in both tools.
+    let (a, b, ra, rb) = both(
+        tool,
+        "lint-deps",
+        &|ws| {
+            write(
+                &ws.join("geo/src/lib.carriage"),
+                "carriage geo;\n\nboard units;\n\npub fn double(x: i64) -> i64 {\n    let mut twice = units.scale(x, 2);\n    twice\n}\n",
+            );
+            write(
+                &ws.join("app/src/main.train"),
+                "board geo;\nboard geo.shapes;\n\ndepart {\n    let mut side = geo.double(3);\n    say(shapes.square(side));\n}\n",
+            );
+        },
+        &["lint", "-q"],
+    );
+    assert_same_failure("lint with dependencies", &a, &b, &ra.join("app"), &rb.join("app"));
+    assert!(b.err.contains("variable `side`") && !b.err.contains("twice"), "{}", b.err);
+    let _ = std::fs::remove_dir_all(ra.parent().unwrap());
+
+    // A program that does not compile: status 1 and the compiler's code from
+    // both, no Inspector summary.
+    let broken = |dir: &Path| {
+        linty(dir);
+        write(&dir.join("src/util.carriage"), "carriage util;\npub fn three() -> i32 {\n    true\n}\n");
+    };
+    let base = scratch("lint-broken");
+    broken(&base);
+    for which in [Which::Rust, Which::Train] {
+        let r = run_in(which, tool, &base, None, &["lint"]);
+        assert_eq!(r.code, 1, "{}", r.err);
+        assert!(r.err.contains("T0021") && r.err.contains("Departure cancelled."), "{}", r.err);
+        assert!(!r.err.contains("Inspector") && !r.err.contains("L000"), "{}", r.err);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn repair_applies_the_same_fixes_as_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    // The Rust tool lists the repaired files in hash order, so the lines are
+    // compared sorted; the files themselves must be the same bytes.
+    let base = scratch("repair");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    linty(&a);
+    linty(&b);
+    let before = tree(&b);
+    for (args, changes) in [
+        (&["repair", "--dry-run"][..], false),
+        (&["repair"], true),
+        (&["repair"], false),
+        (&["repair", "--dry-run"], false),
+        (&["lint", "--strict", "-q"], false),
+    ] {
+        let was = tree(&b);
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, rb.code, "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        let sorted = |r: &Run, root: &Path| {
+            let text = norm(&r.err, &[root]);
+            let mut lines: Vec<&str> = text.lines().collect();
+            if args[0] == "repair" {
+                lines.sort();
+            }
+            lines.join("\n")
+        };
+        assert_eq!(sorted(&ra, &a), sorted(&rb, &b), "{args:?}");
+        assert_eq!(tree(&a), tree(&b), "{args:?}: files differ");
+        assert_eq!(tree(&b) != was, changes, "{args:?}");
+    }
+    let after = tree(&b);
+    assert_ne!(before, after);
+    assert!(after.contains("let _unused = 3;") && after.contains("let never = 4;"), "{after}");
+    assert!(after.contains("let _both = 5;") && after.contains("let y: i32 = 3;"), "{after}");
+    // The file the program does not board is not repaired.
+    assert!(after.contains("let mut z = 1;"), "{after}");
+    let again = run_in(Which::Train, tool, &b, None, &["repair"]);
+    assert_eq!(again.err.replace("\r\n", "\n"), "Nothing to repair.\n");
+
+    // A program that does not compile is left alone, with the same message.
+    for dir in [&a, &b] {
+        write(
+            &dir.join("src/util.carriage"),
+            "carriage util;\npub fn three() -> i32 {\n    let mut y = true;\n    y\n}\n",
+        );
+    }
+    let was = tree(&b);
+    let ra = run_in(Which::Rust, tool, &a, None, &["repair"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["repair"]);
+    assert_eq!((ra.code, rb.code), (1, 1), "{}{}", ra.err, rb.err);
+    let last = |r: &Run| r.err.replace('\r', "").lines().last().unwrap_or_default().to_string();
+    assert_eq!(last(&ra), "train repair: fix the compile errors above first; nothing was changed.");
+    assert_eq!(last(&ra), last(&rb));
+    assert!(rb.err.contains("T0021"), "{}", rb.err);
+    assert_eq!(tree(&b), was);
+
+    // A closure bound with `let` is lowered by both parsers, so both tools
+    // repair such a file the same way.
+    let other = "carriage other;\npub fn one() -> i64 {\n    let mut k = 1;\n    k\n}\n";
+    let (ca, cb) = (base.join("closure-rust"), base.join("closure-train"));
+    for dir in [&ca, &cb] {
+        write(&dir.join("manifest.freight"), "freight { name: \"closure\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "board other;\ndepart {\n    let f = |x: i64| x + 1;\n    let mut unused = 2;\n    say(f(2) + other.one());\n}\n",
+        );
+        write(&dir.join("src/other.carriage"), other);
+    }
+    let was = tree(&cb);
+    let ra = run_in(Which::Rust, tool, &ca, None, &["repair"]);
+    let rb = run_in(Which::Train, tool, &cb, None, &["repair"]);
+    assert_eq!((ra.code, rb.code), (0, 0), "{}{}", ra.err, rb.err);
+    assert_eq!(tree(&ca), tree(&cb));
+    assert_ne!(tree(&cb), was);
+
+    // A construct the Train-written linter does not model as trainc does (a
+    // `track` group, which trainc lowers before linting): the Rust tool
+    // repairs the file; the Train tool refuses the whole run instead of
+    // applying repairs that could differ, and `lint` reports the file and fails.
+    let tracked = base.join("tracked");
+    write(&tracked.join("manifest.freight"), "freight { name: \"tracked\", version: \"0.1.0\" }");
+    write(
+        &tracked.join("src/main.train"),
+        "board other;\nasync fn sq(n: i64) -> i64 { n * n }\ndepart {\n    track {\n        let a = sq(2);\n    }\n    let mut unused = 2;\n    say(a + other.one());\n}\n",
+    );
+    write(&tracked.join("src/other.carriage"), other);
+    let was = tree(&tracked);
+    let refused = run_in(Which::Train, tool, &tracked, None, &["repair"]);
+    assert_eq!(refused.code, 2, "{}", refused.err);
+    assert!(refused.err.contains("cannot inspect `src/main.train`"), "{}", refused.err);
+    assert!(refused.err.contains("nothing was changed"), "{}", refused.err);
+    assert_eq!(tree(&tracked), was);
+    let lint = run_in(Which::Train, tool, &tracked, None, &["lint"]);
+    assert_eq!(lint.code, 2, "{}", lint.err);
+    assert!(lint.err.contains("train lint: cannot inspect `src/main.train`"), "{}", lint.err);
+    assert!(lint.err.contains("variable `k` is declared `mut` but never changed"), "{}", lint.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The JSON diagnostics on standard error, with the fields the Train-written
+/// compiler does not have (`label`, `notes`) and the span's end removed.
+fn json_diagnostics(r: &Run, _root: &Path) -> Vec<serde_json::Value> {
+    // The lines are parsed as they are: files are relative to the project
+    // (`./src/...`), so the two workspaces already agree.
+    r.err
+        .replace('\r', "")
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+            let o = v.as_object_mut().unwrap();
+            let keys: Vec<&str> = o.keys().map(String::as_str).collect();
+            assert_eq!(
+                keys,
+                [
+                    "code",
+                    "column",
+                    "end_column",
+                    "end_line",
+                    "file",
+                    "help",
+                    "label",
+                    "line",
+                    "message",
+                    "notes",
+                    "severity",
+                    "span"
+                ],
+                "{line}"
+            );
+            assert!(line.starts_with("{\"code\":") && line.ends_with("}}"), "{line}");
+            o.remove("label");
+            o.remove("notes");
+            v
+        })
+        .collect()
+}
+
+#[test]
+fn json_messages_have_the_rust_tools_shape() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"jsonish\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "board util;\n\ndepart {\n    let x: i64 = \"a \\\"quoted\\\" caf\u{e9}\";\n    say(util.three() + nope);\n}\n",
+        );
+        write(
+            &dir.join("src/util.carriage"),
+            "carriage util;\npub fn three() -> i32 {\n    let y: bool = 3;\n    3\n}\n",
+        );
+        write(
+            &dir.join("tests/good.ticket"),
+            "fn test_one() { assert(1 == 1); }\nfn test_two() { assert(1 == 2); }\ndepart {}\n",
+        );
+        write(&dir.join("tests/bad.ticket"), "depart { let b: bool = 1; }\n");
+    };
+    let base = scratch("json");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    // Type errors in two files: the same objects, in the same order, on
+    // standard error and nothing else (no progress, no summary).
+    for args in [
+        &["inspect", "--message-format", "json"][..],
+        &["assemble", "--message-format", "json"],
+        &["depart", "--message-format", "json"],
+        &["lint", "--message-format", "json"],
+        &["inspect", "--message-format", "json", "--professional", "--verbose"],
+    ] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (1, 1), "{args:?}: {}{}", ra.err, rb.err);
+        assert_eq!(json_diagnostics(&ra, &a), json_diagnostics(&rb, &b), "{args:?}");
+        assert_eq!(json_diagnostics(&rb, &b).len(), 3);
+        assert_eq!((ra.out.as_str(), rb.out.as_str()), ("", ""));
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["inspect", "--message-format", "json"]);
+    assert!(rb.err.contains("\"file\":\"./src/util.carriage\""), "{}", rb.err);
+    assert!(rb.err.contains("\"severity\":\"error\"") && rb.err.contains("\"help\":null"), "{}", rb.err);
+    // `repair` on a program with errors: the diagnostics, then its message.
+    let ra = run_in(Which::Rust, tool, &a, None, &["repair", "--message-format", "json"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["repair", "--message-format", "json"]);
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert_eq!(ra.err.lines().last(), rb.err.lines().last());
+    assert_eq!(ra.err.lines().count(), rb.err.lines().count());
+
+    // Tickets: one object per case on standard output; the diagnostics of a
+    // ticket that does not compile on standard error; no summary.
+    for dir in [&a, &b] {
+        write(&dir.join("src/main.train"), "depart { say(1); }\n");
+        std::fs::remove_file(dir.join("src/util.carriage")).unwrap();
+    }
+    let ra = run_in(Which::Rust, tool, &a, None, &["test", "--message-format", "json"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["test", "--message-format", "json"]);
+    assert_eq!((ra.code, rb.code), (1, 1), "{}{}", ra.err, rb.err);
+    assert_eq!(json_diagnostics(&ra, &a), json_diagnostics(&rb, &b));
+    assert_eq!(json_diagnostics(&rb, &b)[0]["file"], "./tests/bad.ticket");
+    let cases = |r: &Run| -> Vec<String> {
+        r.out
+            .replace('\r', "")
+            .lines()
+            // The reason of a failed run quotes the panic message, which the
+            // two compilers' programs word alike but locate differently.
+            .map(|l| l.split(",\"reason\":\"exited").next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(cases(&ra), cases(&rb));
+    assert_eq!(
+        cases(&rb),
+        [
+            "{\"ticket\":\"tests/bad.ticket\",\"status\":\"failed\",\"reason\":\"did not compile\"}",
+            "{\"ticket\":\"tests/good.ticket::test_one\",\"status\":\"passed\"}",
+            "{\"ticket\":\"tests/good.ticket::test_two\",\"status\":\"failed\"",
+        ]
+    );
+    // A clean program: no output at all.
+    for which in [Which::Rust, Which::Train] {
+        let dir = if which == Which::Rust { &a } else { &b };
+        let r = run_in(which, tool, dir, None, &["inspect", "--message-format", "json"]);
+        assert_eq!((r.code, r.err.as_str(), r.out.as_str()), (0, "", ""));
+        std::fs::remove_dir_all(dir.join("tests")).unwrap();
+        let r = run_in(which, tool, dir, None, &["test", "--message-format", "json"]);
+        assert_eq!((r.code, r.err.as_str(), r.out.as_str()), (0, "", ""));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn libraries_are_found_and_checked_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("libs");
+    let core = repo().join("core");
+    let project = |dir: &Path, railway: bool| {
+        write(&dir.join("manifest.freight"), "freight { name: \"libs\", version: \"0.1.0\" }");
+        let board = if railway { "board railway.math;\n" } else { "" };
+        let call = if railway { "math.abs(0 - 2)" } else { "2" };
+        write(
+            &dir.join("src/main.train"),
+            &format!("{board}fn half(x: i64) -> Result<i64, String> {{\n    if x % 2 == 0 {{ return Result.Ok(x / 2); }}\n    Result.Err(String.from(\"odd\"))\n}}\n\ndepart {{\n    match half({call}) {{\n        Result.Ok(v) => say(v),\n        Result.Err(e) => say(e),\n    }}\n}}\n"),
+        );
+        // Library directories that cannot be used.
+        write(&dir.join("oldcore/core.toml"), "name = \"core\"\nversion = \"9.0.0\"\ncompiler = \"9\"\n");
+        std::fs::copy(core.join("prelude.carriage"), dir.join("oldcore/prelude.carriage")).unwrap();
+        write(&dir.join("named/core.toml"), "name = \"kernel\"\nversion = \"1.0.0\"\ncompiler = \"1\"\n");
+        write(
+            &dir.join("keyed/core.toml"),
+            "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \"1\"\ncolour = \"red\"\n",
+        );
+        write(&dir.join("unlisted/core.toml"), "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \" , \"\n");
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        write(&dir.join("oldrail/railway.toml"), "name = \"railway\"\nversion = \"0.1.0\"\ncompiler = \"0.9, 0.8\"\n");
+    };
+    let (a, b) = (base.join("rust"), base.join("train"));
+    let run = |railway: bool, args: &[&str], env: &[(&str, &str)]| -> (Run, Run) {
+        let mut out = Vec::new();
+        for (which, dir) in [(Which::Rust, &a), (Which::Train, &b)] {
+            let _ = std::fs::remove_dir_all(dir);
+            project(dir, railway);
+            let exe =
+                if which == Which::Rust { PathBuf::from(env!("CARGO_BIN_EXE_train")) } else { tool.train.clone() };
+            let mut command = Command::new(exe);
+            command
+                .current_dir(dir)
+                .args(args)
+                .env("TRAIN_RAILWAY", repo().join("railway"))
+                .env_remove("TRAIN_CORE")
+                .env("TRAIN_CLANG", &tool.clang)
+                .env("NO_COLOR", "1");
+            for (name, value) in env {
+                command.env(name, value);
+            }
+            let o = command.output().unwrap();
+            out.push(Run {
+                code: o.status.code().unwrap_or(-1),
+                out: String::from_utf8_lossy(&o.stdout).into_owned(),
+                err: String::from_utf8_lossy(&o.stderr).into_owned(),
+            });
+        }
+        let rb = out.pop().unwrap();
+        (out.pop().unwrap(), rb)
+    };
+    let json = ["--message-format", "json"];
+    let with = |args: &[&'static str]| -> Vec<&'static str> { args.iter().copied().chain(json).collect() };
+
+    // The program runs with the libraries found without any flag, with a
+    // core named by flag or variable, and with Railway disabled when it is
+    // not boarded.
+    let core_dir = core.to_string_lossy().into_owned();
+    for (railway, args, env) in [
+        (true, vec!["depart", "-q"], vec![]),
+        (true, vec!["depart", "-q", "--core", core_dir.as_str()], vec![]),
+        (true, vec!["depart", "-q"], vec![("TRAIN_CORE", core_dir.as_str())]),
+        (false, vec!["depart", "-q", "--no-railway"], vec![]),
+        // A bad Railway does not matter to a program that does not board it.
+        (false, vec!["depart", "-q", "--railway", "nowhere"], vec![]),
+        (false, vec!["depart", "-q"], vec![("TRAIN_RAILWAY", "nowhere")]),
+        // An empty variable is no variable.
+        (true, vec!["depart", "-q"], vec![("TRAIN_CORE", "")]),
+    ] {
+        let (ra, rb) = run(railway, &args, &env);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?} {env:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.out.replace("\r\n", "\n"), "1\n");
+        assert_eq!(rb.out.replace("\r\n", "\n"), "1\n");
+    }
+
+    // Every way a library can be unusable is T0089 with the same message
+    // and advice from both tools, and status 1.
+    for (railway, args, env, needle) in [
+        (true, with(&["inspect", "--no-railway"]), vec![], "cannot board `railway.math`: Railway is disabled"),
+        (
+            true,
+            with(&["inspect", "--core", "nowhere"]),
+            vec![],
+            "the core library directory `nowhere` (from `--core`) does not exist",
+        ),
+        (false, with(&["inspect"]), vec![("TRAIN_CORE", "nowhere")], "(from `TRAIN_CORE`) does not exist"),
+        (
+            false,
+            with(&["inspect", "--core", "oldcore"]),
+            vec![],
+            "core library 9.0.0 supports trainc 9, but this is trainc 1.0.0",
+        ),
+        (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
+        (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
+        (false, with(&["inspect", "--core", "unlisted"]), vec![], "`compiler` lists no versions"),
+        // The flag wins over the variable.
+        (false, with(&["inspect", "--core", "oldcore"]), vec![("TRAIN_CORE", core_dir.as_str())], "supports trainc 9"),
+        (
+            true,
+            with(&["inspect", "--railway", "nowhere"]),
+            vec![],
+            "the Railway directory `nowhere` (from `--railway`) does not exist",
+        ),
+        (true, with(&["inspect"]), vec![("TRAIN_RAILWAY", "nowhere")], "(from `TRAIN_RAILWAY`) does not exist"),
+        (
+            true,
+            with(&["inspect", "--railway", "oldrail"]),
+            vec![],
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 1.0.0",
+        ),
+        (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
+    ] {
+        let (ra, rb) = run(railway, &args, &env);
+        if args[0] == "test" {
+            // No tickets: nothing is compiled, so nothing is wrong.
+            assert_eq!((ra.code, rb.code), (0, 0), "{args:?}");
+            continue;
+        }
+        assert_eq!((ra.code, rb.code), (1, 1), "{args:?} {env:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        let (ja, jb) = (json_diagnostics(&ra, &a), json_diagnostics(&rb, &b));
+        assert_eq!(jb.len(), 1, "{args:?}: {}", rb.err);
+        assert_eq!(ja.len(), 1, "{args:?}: {}", ra.err);
+        for key in ["code", "message", "help", "file", "line", "column", "severity"] {
+            assert_eq!(ja[0][key], jb[0][key], "{args:?} {env:?}: `{key}`");
+        }
+        assert_eq!(jb[0]["code"], "T0089");
+        assert!(jb[0]["message"].as_str().unwrap().contains(needle), "{args:?}: {}", rb.err);
+    }
+    // A directory without a manifest: the same diagnostic, but the reason
+    // the file cannot be read is worded by the operating system in the Rust
+    // tool.
+    let (ra, rb) = run(false, &with(&["inspect", "--core", "empty"]), &[]);
+    assert_eq!((ra.code, rb.code), (1, 1));
+    for r in [&ra, &rb] {
+        assert!(r.err.contains("\"code\":\"T0089\""), "{}", r.err);
+        assert!(r.err.contains("cannot read the core library manifest `empty/core.toml`: "), "{}", r.err);
+        assert!(r.err.contains("A core library directory must contain `core.toml`."), "{}", r.err);
+    }
+    // In the human form the Train tool prints the message and the advice.
+    let (_, rb) = run(false, &["inspect", "--core", "nowhere"], &[]);
+    assert_eq!(rb.code, 1);
+    assert!(rb.err.contains("T0089") && rb.err.contains("(from `--core`) does not exist"), "{}", rb.err);
+    assert!(rb.err.contains("= help: Point `--core` at a directory containing `core.toml`."), "{}", rb.err);
+    assert!(rb.err.contains("Departure cancelled.") && rb.err.contains("1 error, 0 warnings."), "{}", rb.err);
+    // Option errors.
+    for args in [&["inspect", "--core"][..], &["inspect", "--no-railway", "--railway"]] {
+        let (ra, rb) = run(false, args, &[]);
+        assert_eq!((ra.code, rb.code), (64, 64));
+        assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Every file under `dir/build/<sub>`, as `tree` lists them.
+fn built_tree(dir: &Path, sub: &str) -> String {
+    tree(&dir.join("build").join(sub))
+}
+
+/// A project with doc comments in every position Manual reads them.
+fn documented(dir: &Path) {
+    write(&dir.join("manifest.freight"), "freight { name: \"depot-docs\", version: \"0.1.0\" }");
+    write(
+        &dir.join("src/main.train"),
+        "board shapes;\nboard deep.inner;\nboard z.one;\n\n/// Entry helper.\n///no space\nfn helper() {}\n\n   ///   indented doc\nstruct Pt {\n    x: i64, // comment\n    // only comment\n\n    y: i64,\n}\n\nenum Color { Red, Green(i64) }\n\n/// A trait.\ntrait Show {\n    fn show(&self) -> String;\n    fn twice(&self) -> String { self.show() }\n}\n\nimpl Show for Pt { fn show(&self) -> String { String.from(\"p\") } }\n\nfn generic<T>(x: T,\n     y: i64)\n   -> T { x }\n\n/// not attached\nunsafe extern \"C\" fn abs(x: i32) -> i32;\nasync fn later() -> i64 { 2 }\nunsafe fn raw() -> i64 { 3 }\n/// Doc then blank\n\nfn after_blank() {}\ntrait Bare {}\n\ndepart { helper(); say(shapes.area(2)); say(inner.one()); }\n",
+    );
+    write(
+        &dir.join("src/shapes.carriage"),
+        "//! Geometry for <squares>.\n//! Second \"line\"\ncarriage shapes;\n\n/// Area of a square\n/// with side `s`.\npub fn area(s: i64) -> i64 {\n    s * s\n}\n\nfn secret() {}\n\npub struct Square {\n    side: i64, // in metres\n}\npub enum E<T> { A(T), B }\npub trait Empty {}\n/// caf\u{e9} \u{2713} & more\npub trait Tr { fn a(&self) -> i64; }\npub unsafe fn danger() -> i64 { 1 }\npub trait Tr2 {\n    fn u(&self);\n    fn d(&self) -> i64 { 1 }\n}\n",
+    );
+    write(
+        &dir.join("src/deep/inner.carriage"),
+        "carriage deep.inner;\r\n/// crlf doc\r\npub fn one() -> i64 { 1 }\r\n",
+    );
+    write(&dir.join("src/z/one.carriage"), "carriage z.one;\npub fn f() {}\n");
+    // Not boarded: not documented.
+    write(&dir.join("src/stray.carriage"), "carriage stray;\npub fn g() {}\n");
+}
+
+#[test]
+fn doc_writes_the_same_pages_as_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    for args in [&["doc"][..], &["doc", "-q"]] {
+        let base = scratch("doc");
+        let (a, b) = (base.join("rust"), base.join("train"));
+        documented(&a);
+        documented(&b);
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(norm(&ra.err, &[&a]), norm(&rb.err, &[&b]), "{args:?}: messages differ");
+        assert_eq!(ra.out, rb.out);
+        let pages = built_tree(&a, "doc");
+        assert!(pages.contains("deep-inner.html") && pages.contains("z-one.html"), "{pages}");
+        assert!(!pages.contains("stray"), "{pages}");
+        assert_eq!(pages, built_tree(&b, "doc"), "{args:?}: pages differ");
+        assert_eq!(tree(&a), tree(&b));
+        let _ = std::fs::remove_dir_all(base);
+    }
+    let runs = same_steps(tool, "doc-steps", &documented, &[&["doc"], &["doc"]]);
+    assert!(
+        runs[0].err.starts_with("Documented 4 module(s) in ") && runs[0].err.contains("index.html"),
+        "{}",
+        runs[0].err
+    );
+
+    // Errors: the output directory blocked by a file, a page blocked by a
+    // directory, no project, a program that does not check.
+    let blocked = |dir: &Path| {
+        documented(dir);
+        write(&dir.join("build"), "");
+    };
+    let runs = same_steps(tool, "doc-blocked", &blocked, &[&["doc"]]);
+    assert_eq!(runs[0].code, 2);
+    if cfg!(unix) {
+        assert!(runs[0].err.contains("/build/doc`: Not a directory"), "{}", runs[0].err);
+    }
+    let page_dir = |dir: &Path| {
+        documented(dir);
+        std::fs::create_dir_all(dir.join("build/doc/main.html")).unwrap();
+    };
+    let base = scratch("doc-page-dir");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    page_dir(&a);
+    page_dir(&b);
+    let (ra, rb) = (run_in(Which::Rust, tool, &a, None, &["doc"]), run_in(Which::Train, tool, &b, None, &["doc"]));
+    assert_same_failure("doc into a directory", &ra, &rb, &a, &b);
+    let _ = std::fs::remove_dir_all(base);
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let runs = same_steps(tool, "doc-none", &nothing, &[&["doc"]]);
+    assert_eq!(runs[0].code, 2);
+    let broken = |dir: &Path| {
+        documented(dir);
+        write(&dir.join("src/main.train"), "depart { let x: i64 = \"s\"; }\n");
+    };
+    let base = scratch("doc-broken");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    broken(&a);
+    broken(&b);
+    let (ra, rb) = (run_in(Which::Rust, tool, &a, None, &["doc"]), run_in(Which::Train, tool, &b, None, &["doc"]));
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert!(ra.err.contains("T0021") && rb.err.contains("T0021"), "{}\n{}", ra.err, rb.err);
+    assert!(!b.join("build/doc").exists());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Speedometer output with every time (`<digits>.<3 digits>`) replaced by `T`
+/// and runs of spaces collapsed, so the two tools' reports compare by shape.
+fn timings_shape(text: &str) -> String {
+    let mut out = String::new();
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if b.len() >= j + 4 && b[j] == b'.' && b[j + 1..j + 4].iter().all(u8::is_ascii_digit) {
+                out.push('T');
+                i = j + 4;
+                continue;
+            }
+            out.push_str(&text[i..j]);
+            i = j;
+            continue;
+        }
+        if b[i] == b' ' && out.ends_with(' ') {
+            i += 1;
+            continue;
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn speedtest_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"speedy\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "depart {\n    let mut t: i64 = 0;\n    for i in 0..1000 {\n        t += i;\n    }\n    say(t);\n}\n",
+        );
+    };
+    let base = scratch("speedtest");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    for args in [&["speedtest", "--runs", "3"][..], &["speedtest", "--runs", "4", "--message-format", "json"]] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.err, rb.err, "{args:?}");
+        assert_eq!(timings_shape(&ra.out), timings_shape(&rb.out), "{args:?}\nrust: {}\ntrain: {}", ra.out, rb.out);
+        assert!(b.join("build/speedtest").join(locomotive::exe_name("speedy")).is_file());
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["speedtest", "--runs", "3"]);
+    assert_eq!(timings_shape(&rb.out), "Speedometer: speedy [release]\n check (parse, types, ownership) T ms\n build (codegen, link) T ms\n run x3 min T ms, median T ms, mean T ms, max T ms\nWall-clock times on this machine, including process start-up.\n");
+    let _ = std::fs::remove_dir_all(&base);
+
+    // Option errors, a program that fails, one that does not check, no project.
+    let failing = |dir: &Path| {
+        project(dir);
+        write(&dir.join("src/main.train"), "depart {\n    assert(false);\n}\n");
+    };
+    for args in [&["speedtest", "--runs", "0"][..], &["speedtest", "--runs"], &["speedtest", "--runs", "2"]] {
+        let runs = same_steps(tool, "speedtest-fail", &failing, &[args]);
+        assert_ne!(runs[0].code, 0);
+    }
+    let runs = same_steps(tool, "speedtest-fail", &failing, &[&["speedtest", "--runs", "2"]]);
+    assert!(runs[0].err.contains("run 1 of the program exited with 101"), "{}", runs[0].err);
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let runs = same_steps(tool, "speedtest-none", &nothing, &[&["speedtest"]]);
+    assert_eq!(runs[0].code, 2);
+    let base = scratch("speedtest-broken");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    for dir in [&a, &b] {
+        project(dir);
+        write(&dir.join("src/main.train"), "depart { let x: i64 = \"s\"; }\n");
+    }
+    let (ra, rb) =
+        (run_in(Which::Rust, tool, &a, None, &["speedtest"]), run_in(Which::Train, tool, &b, None, &["speedtest"]));
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert!(ra.err.contains("T0021") && rb.err.contains("T0021"), "{}\n{}", ra.err, rb.err);
+    assert!(ra.out.is_empty() && rb.out.is_empty());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `scripts/depot_server.py` on a random localhost port, stopped when dropped.
+struct DepotServer {
+    child: std::process::Child,
+    url: String,
+    data: PathBuf,
+}
+
+impl Drop for DepotServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn depot_server(tag: &str) -> Option<DepotServer> {
+    use std::io::BufRead;
+    let python = ["python3", "python"].into_iter().find(|p| {
+        Command::new(p).arg("--version").output().is_ok_and(|o| {
+            o.status.success()
+                && format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+                    .starts_with("Python 3")
+        })
+    })?;
+    let data = scratch(&format!("{tag}-server")).join("data");
+    let mut child = Command::new(python)
+        .arg(repo().join("scripts/depot_server.py"))
+        .args(["--host", "127.0.0.1", "--port", "0", "--data-dir"])
+        .arg(&data)
+        .env("DEPOT_RATE_TOKENS_PER_MINUTE", "1000")
+        .env("DEPOT_RATE_PUBLISH_PER_MINUTE", "1000")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let url = line.trim().strip_prefix("Depot listening on ")?.to_string();
+    Some(DepotServer { child, url, data })
+}
+
+/// A token from `POST /depot/api/v1/tokens`, through `curl`.
+fn issue_token(base: &str, label: &str) -> String {
+    let out = Command::new("curl")
+        .args(["-s", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary"])
+        .arg(format!("{{\"name\": \"{label}\"}}"))
+        .arg(format!("{base}/depot/api/v1/tokens"))
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    value["token"].as_str().unwrap().to_string()
+}
+
+/// Runs a tool with its own Depot, credentials home and registry.
+fn run_registry(which: Which, tool: &Tool, dir: &Path, home: &Path, registry: &str, args: &[&str]) -> Run {
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let out = Command::new(exe)
+        .current_dir(dir)
+        .args(args)
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env("TRAIN_REGISTRY", registry)
+        .env("TRAIN_HOME", home)
+        .env("TRAIN_DEPOT", home.join("depot"))
+        .env_remove("TRAIN_CORE")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn curl_available() -> bool {
+    Command::new("curl").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn registry_publish_login_and_install_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() {
+        println!("skipped: curl not found");
+        return;
+    }
+    let base = scratch("registry");
+    let mut transcripts = Vec::new();
+    for which in [Which::Rust, Which::Train] {
+        let Some(srv) = depot_server(if which == Which::Rust { "registry-rust" } else { "registry-train" }) else {
+            println!("skipped: no Python 3");
+            return;
+        };
+        let ws = base.join(if which == Which::Rust { "rust" } else { "train" });
+        let (home_a, home_b, home_c) = (ws.join("home-a"), ws.join("home-b"), ws.join("home-c"));
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
+        write(
+            &ws.join("units/src/lib.carriage"),
+            "carriage units;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    x * k\n}\n",
+        );
+        write(&ws.join("units/src/deep/more.carriage"), "carriage units.more;\npub fn one() -> i64 { 1 }\n");
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+        let log = std::cell::RefCell::new(String::new());
+        let step = |dir: &str, home: &Path, registry: &str, args: &[&str]| {
+            let r = run_registry(which, tool, &ws.join(dir), home, registry, args);
+            let entry = format!("{dir} {args:?} [{}]\n{}{}", r.code, norm(&r.err, &[&ws]), r.out);
+            log.borrow_mut().push_str(&entry.replace(&srv.url, "URL"));
+            r
+        };
+        let url = srv.url.as_str();
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains("no token for"), "{}", r.err);
+        step("units", &home_a, url, &["login", "trn_not-a-real-token-at-all-but-long-enough"]);
+        let r = step("units", &home_a, url, &["login", "not a token"]);
+        assert!(r.err.contains("starts with `trn_`"), "{}", r.err);
+        step("units", &home_a, url, &["login"]);
+        step("units", &home_a, url, &["login", "a", "b"]);
+        step("units", &home_a, "http://example.com", &["login", "trn_not-a-real-token-at-all-but-long-enough"]);
+        let token_a = issue_token(url, "publisher-a");
+        // Logging in again replaces the token; another registry gets its own section.
+        let r = run_registry(which, tool, &ws.join("units"), &home_a, url, &["login", &token_a]);
+        assert_eq!(r.code, 0, "{}", r.err);
+        step("units", &home_a, "https://depot.example.org/", &["login", "trn_another-registry-token-0123"]);
+        let creds = std::fs::read_to_string(home_a.join("credentials")).unwrap();
+        assert!(creds.contains(&token_a) && !creds.contains("trn_not-a-real"), "{creds}");
+        log.borrow_mut().push_str(&creds.replace(&token_a, "TOKEN-A").replace(url, "URL"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(home_a.join("credentials")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{which:?}: credentials must be private");
+        }
+        // Publish (the archive checksum is part of the message), duplicate (409).
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains(&format!("Published units 0.3.1 to {url} (sha256 ")), "{}", r.err);
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains("already published"), "{}", r.err);
+        step("units", &home_a, url, &["publish", "--local", "--registry", url]);
+        step("units", &home_a, url, &["publish", "--registry", "http://example.com"]);
+        // Another publisher (403), then the owner.
+        let token_b = issue_token(url, "publisher-b");
+        assert_eq!(run_registry(which, tool, &ws.join("units"), &home_b, url, &["login", &token_b]).code, 0);
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.2\" }");
+        let r = step("units", &home_b, url, &["publish"]);
+        assert!(r.err.contains("belongs to another publisher"), "{}", r.err);
+        step("units", &home_a, url, &["publish"]);
+        // A forged token (401).
+        write(&home_b.join("credentials"), &format!("[{url}]\ntoken = \"trn_forged-token-value-0123\"\n"));
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.3\" }");
+        let r = step("units", &home_b, url, &["publish"]);
+        assert!(r.err.contains("run `train login <token>`"), "{}", r.err);
+        // Names and versions the registry would refuse.
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"1.02.0\" }");
+        step("units", &home_a, url, &["publish"]);
+        // Installing through a dependent project into an empty Depot.
+        let r = step("app", &home_c, url, &["depart", "-q"]);
+        assert_eq!(r.out, "15\n", "{}", r.err);
+        log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("app/freight.lock")).unwrap());
+        assert!(home_c.join("depot/units/0.3.2/.checksum").is_file());
+        assert!(home_c.join("depot/units/0.3.2/src/deep/more.carriage").is_file());
+        step("app", &home_c, url, &["inspect", "--locked", "-q"]);
+        // A pinned version is fetched exactly, into another empty Depot.
+        write(
+            &ws.join("app/freight.lock"),
+            &std::fs::read_to_string(ws.join("app/freight.lock")).unwrap().replace("0.3.2", "0.3.1"),
+        );
+        let home_d = ws.join("home-d");
+        step("app", &home_d, url, &["inspect", "-q"]);
+        assert!(home_d.join("depot/units/0.3.1").is_dir() && !home_d.join("depot/units/0.3.2").exists());
+        write(
+            &ws.join("app/freight.lock"),
+            &std::fs::read_to_string(ws.join("app/freight.lock")).unwrap().replace("0.3.1", "0.3.9"),
+        );
+        step("app", &ws.join("home-e"), url, &["inspect", "-q"]);
+        std::fs::remove_file(ws.join("app/freight.lock")).unwrap();
+        // Unknown packages and requirements nothing satisfies.
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { nothere: \"1.0.0\" } }",
+        );
+        step("app", &home_c, url, &["inspect"]);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^5.0\" } }",
+        );
+        step("app", &ws.join("home-f"), url, &["inspect"]);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        // A corrupted archive: refused, nothing cached.
+        let archive = srv.data.join("packages/units/0.3.2.tar");
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(&archive, bytes).unwrap();
+        let home_g = ws.join("home-g");
+        let r = step("app", &home_g, url, &["inspect"]);
+        assert!(r.err.contains("checksum mismatch"), "{}", r.err);
+        assert!(!home_g.join("depot/units").exists(), "nothing may be cached from a bad archive");
+        // A registry URL that is not allowed.
+        step("app", &home_g, "http://example.com", &["inspect"]);
+        transcripts.push(log.into_inner());
+    }
+    // The sha256 of the archive is the same: both tools write the same bytes.
+    assert_eq!(transcripts[0], transcripts[1]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A registry that answers every index and download request with `archive`
+/// (and its true sha256), on a random localhost port.
+fn hostile_registry(archive: Vec<u8>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sha = {
+        let out =
+            Command::new("sha256sum").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn();
+        let mut child = out.unwrap();
+        child.stdin.take().unwrap().write_all(&archive).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8_lossy(&out.stdout)[..64].to_string()
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body: Vec<u8> = if head.contains("/index ") {
+                format!("{{\"name\":\"units\",\"versions\":[{{\"version\":\"0.4.0\",\"sha256\":\"{sha}\"}}]}}")
+                    .into_bytes()
+            } else {
+                archive.clone()
+            };
+            let _ = stream.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes(),
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// A ustar archive with arbitrary names and type flags.
+fn raw_tar(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, kind, data) in entries {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+        h[148..156].copy_from_slice(b"        ");
+        h[156] = *kind;
+        h[257..263].copy_from_slice(b"ustar\0");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(data);
+        out.resize(out.len() + (512 - data.len() % 512) % 512, 0);
+    }
+    out.extend_from_slice(&[0u8; 1024]);
+    out
+}
+
+#[test]
+fn hostile_registry_archives_are_refused_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() || Command::new("sha256sum").arg("--version").output().is_err() {
+        println!("skipped: curl or sha256sum not found");
+        return;
+    }
+    let manifest: &[u8] = b"freight { name: \"units\", version: \"0.4.0\" }";
+    let lib: &[u8] = b"carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k }\n";
+    let mut bad_sum = raw_tar(&[("manifest.freight", b'0', manifest)]);
+    bad_sum[148] = b'7';
+    let mut huge = raw_tar(&[("manifest.freight", b'0', manifest)]);
+    huge[124..136].copy_from_slice(b"77777777777\0");
+    let mut fixed = huge[..512].to_vec();
+    fixed[148..156].copy_from_slice(b"        ");
+    let sum: u32 = fixed.iter().map(|&b| u32::from(b)).sum();
+    huge[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("parent traversal", raw_tar(&[("manifest.freight", b'0', manifest), ("../evil.train", b'0', b"x")])),
+        ("absolute path", raw_tar(&[("manifest.freight", b'0', manifest), ("/tmp/evil.train", b'0', b"x")])),
+        ("backslash", raw_tar(&[("manifest.freight", b'0', manifest), ("src\\evil.train", b'0', b"x")])),
+        ("symlink", raw_tar(&[("manifest.freight", b'0', manifest), ("src/link.train", b'2', b"/etc/passwd")])),
+        ("directory", raw_tar(&[("manifest.freight", b'0', manifest), ("src/", b'5', b"")])),
+        ("outside src", raw_tar(&[("manifest.freight", b'0', manifest), ("README.md", b'0', b"x")])),
+        ("twice", raw_tar(&[("manifest.freight", b'0', manifest), ("manifest.freight", b'0', manifest)])),
+        ("other name", raw_tar(&[("manifest.freight", b'0', b"freight { name: \"other\", version: \"0.4.0\" }")])),
+        ("no manifest", raw_tar(&[("src/lib.carriage", b'0', lib)])),
+        (
+            "path dependency",
+            raw_tar(&[(
+                "manifest.freight",
+                b'0',
+                b"freight { name: \"units\", version: \"0.4.0\", dependencies { x: { path: \"../x\" } } }",
+            )]),
+        ),
+        ("not a tar", b"hello world".to_vec()),
+        ("header checksum", bad_sum),
+        ("too large", huge),
+        (
+            "truncated",
+            raw_tar(&[("manifest.freight", b'0', manifest), ("src/lib.carriage", b'0', lib)])[..1100].to_vec(),
+        ),
+        ("good", raw_tar(&[("manifest.freight", b'0', manifest), ("src/lib.carriage", b'0', lib)])),
+    ];
+    let base = scratch("hostile");
+    for (what, archive) in cases {
+        let url = hostile_registry(archive);
+        let mut results = Vec::new();
+        for which in [Which::Rust, Which::Train] {
+            let ws = base.join(format!("{what}-{}", if which == Which::Rust { "rust" } else { "train" }));
+            write(
+                &ws.join("app/manifest.freight"),
+                "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.4.0\" } }",
+            );
+            write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+            let home = ws.join("home");
+            let r = run_registry(which, tool, &ws.join("app"), &home, &url, &["inspect", "-q"]);
+            let cached = home.join("depot/units/0.4.0").exists();
+            let leftovers: Vec<_> =
+                std::fs::read_dir(home.join("depot/units")).map(|d| d.flatten().count()).into_iter().collect();
+            results.push((r.code, norm(&r.err, &[&ws]).replace(&url, "URL"), cached, leftovers));
+        }
+        assert_eq!(results[0], results[1], "{what}");
+        if what == "good" {
+            assert_eq!(results[1].0, 0, "{}", results[1].1);
+            assert!(results[1].2);
+        } else {
+            assert_eq!(results[1].0, 2, "{what}: {}", results[1].1);
+            assert!(!results[1].2, "{what}: nothing may be cached");
+        }
+    }
+    // Without curl the Train tool says so (the Rust tool has its own client).
+    if cfg!(unix) {
+        let ws = base.join("no-curl");
+        write(
+            &ws.join("manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.4.0\" } }",
+        );
+        write(&ws.join("src/main.train"), "depart {}\n");
+        let out = Command::new(&tool.train)
+            .current_dir(&ws)
+            .arg("inspect")
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .env("TRAIN_DEPOT", ws.join("depot"))
+            .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+            .env("TRAIN_RAILWAY", repo().join("railway"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(err.contains("could not be used: the registry client runs `curl`, which was not found"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// Runs `train repl` with `input` on standard input.
+fn repl_session(which: Which, tool: &Tool, input: &[u8]) -> Run {
+    use std::io::Write;
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let mut child = Command::new(exe)
+        .arg("repl")
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env_remove("TRAIN_CORE")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        err: String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
+    }
+}
+
+/// The diagnostic codes and failure lines of a session (the compilers word
+/// and place some diagnostics differently, and the Rust tool draws labels;
+/// the work directory's name differs).
+fn repl_headings(err: &str) -> Vec<String> {
+    err.lines()
+        .filter_map(|l| {
+            if l.starts_with("error [") || l.starts_with("warning [") {
+                return Some(l[..l.find(']').unwrap() + 1].to_string());
+            }
+            let at = l.find("/platform.train").map_or(l.len(), |at| l[..at].rfind(' ').map_or(0, |s| s + 1));
+            l.starts_with("train: ").then(|| l[..at].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn repl_evaluates_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let sessions: &[&[u8]] = &[
+        b"let x = 20\nx + 22\nfn sq(n: i64) -> i64 {\n    n * n\n}\nsq(x)\nsay(\"hi {x}\")\n:show\n:help\n",
+        b"let y: i32 = true\nlet y = 5\ny\n:reset\ny\n",
+        b"\n   \nstruct P { x: i64 }\nimpl P {\n    fn twice(&self) -> i64 { self.x * 2 }\n}\nlet p = P { x: 4 }\np.twice()\nsay(\"caf\xc3\xa9 {p.x}\")\nlet mut n = 0\nn += 3\nn\nif n > 2 {\n    say(\"big\")\n}\n:show\n",
+        b"say(\"before\")\nassert(false)\nsay(\"after\")\nlet s = \"{\"\ns\n:quit\nsay(\"never\")\n",
+        // (Inputs that do not parse are left out: the Train-written parser
+        // recovers from syntax errors differently from trainc's.)
+        b"board nowhere;\nlet z: bool = 1\nfn twice(n: i64) -> i64 { n * 2 }\ntwice(true)\ntwice(4)\n",
+        b"",
+    ];
+    for input in sessions {
+        let ra = repl_session(Which::Rust, tool, input);
+        let rb = repl_session(Which::Train, tool, input);
+        let shown = String::from_utf8_lossy(input);
+        assert_eq!((ra.code, rb.code), (0, 0), "{shown}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.out, rb.out, "{shown}: output differs\ntrain stderr: {}", rb.err);
+        assert_eq!(repl_headings(&ra.err), repl_headings(&rb.err), "{shown}\nrust: {}\ntrain: {}", ra.err, rb.err);
+    }
+    let rb = repl_session(Which::Train, tool, sessions[0]);
+    assert_eq!(rb.out.lines().take(3).collect::<Vec<_>>(), ["42", "400", "hi 20"]);
+
+    // `debug` is not ported (no debug information): a clear tool error.
+    let base = scratch("debug");
+    std::fs::create_dir_all(&base).unwrap();
+    let r = run_in(Which::Train, tool, &base, None, &["debug"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("does not emit debug information"), "{}", r.err);
     let _ = std::fs::remove_dir_all(base);
 }

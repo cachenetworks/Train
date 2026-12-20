@@ -87,8 +87,8 @@ compiler needs 3 seconds.
 test compares its diagnostics (code, message, span, help, fix, order) with
 `train_lint` over the repository corpus and the Rust linter's own unit-test
 inputs. Counts are printed by `cargo test -p locomotive --test selfhost_lint
--- --nocapture`; files that need trainc's lowering of tasks, `track` or closure
-statements are skipped and listed as unsupported.
+-- --nocapture`; files that need trainc's lowering of tasks or `track`
+are skipped and listed as unsupported.
 
 ## Self-hosting work
 
@@ -97,10 +97,17 @@ statements are skipped and listed as unsupported.
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
 `trainc` and `trainself`, built once from the IR seeds with clang (`--check`
 for diagnostics; run cases through LLVM IR and the Train runtime). Measured on
-main after the D-068 to D-077 merges (2026-12-20, Linux x86-64), over 168
-cases: 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED (run-pass 39/0/3, run-fail 20/0/0,
-compile-fail 106/0/0). The UNSUPPORTED cases are listed in
-KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 165 MATCH cases.
+main after the closures merge (D-079; 2026-12-21, Linux x86-64), over 188
+cases: 187 MATCH, 0 MISMATCH, 1 UNSUPPORTED (run-pass 44/0/1, run-fail 20/0/0,
+compile-fail 123/0/0). The UNSUPPORTED case is listed in
+KNOWN_ISSUES. `tests/parity-baseline.txt` holds the 187 MATCH cases.
+
+Closures in the self-hosted compiler are at parity with trainc (D-079).
+Function values are owned, reference-counted blocks that can live in
+collections, struct fields and enum payloads; expected function types flow
+through branches, elements and generic arguments; and `let f = |x| ...;` is
+lowered by the Train parser as train-parser lowers it. `selfhost_llvm` gained a
+`closures` group of 13 leak-checked programs.
 
 ### Self-hosted port (`selfhost/`, in progress)
 
@@ -155,9 +162,15 @@ carriages) ports the Rust `train` tool's manifest reader, Freight resolution,
 same trees by `crates/train-cli/tests/selfhost_train_tool.rs` (8 tests:
 lockfile bytes, every resolution and manifest error, Depot flow, scaffolding,
 exit codes, tickets with timeouts, native inputs; they pass on Windows and,
-since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`). Not ported: `fmt`, `lint`,
-`repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry
-client, JSON messages (see KNOWN_ISSUES).
+since 2026-12-20, on Linux x86-64, the first run of `fs_unix.ll`).
+
+Since D-078 the tool also formats, lints and repairs: `train fmt`, `train
+lint` and `train repair` run Rail and the Inspector in process and match the
+Rust tool's messages, exit codes and resulting files on the differential tests
+(13 tests in all, run on Linux x86-64). It writes JSON diagnostics and reads
+the core library and Railway from disk with the same discovery and version
+checks as `trainself`. Left in Rust: `repl`, `doc`, `speedtest`, `debug`,
+`login` and the registry client (see KNOWN_ISSUES).
 
 ### Bootstrap subset (`bootstrap/self`)
 

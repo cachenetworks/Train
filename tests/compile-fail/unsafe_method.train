@@ -1,4 +1,11 @@
 // error: T0010 T0010
-struct P { x: i64 }
-impl P { unsafe fn raw(self) -> i64 { self.x } }
-depart { }
+struct C { n: i64 }
+
+impl C {
+    unsafe fn peek(&self) -> i64 { self.n }
+}
+
+depart {
+    let c = C { n: 1 };
+    say(unsafe("reads a field") { c.peek() });
+}

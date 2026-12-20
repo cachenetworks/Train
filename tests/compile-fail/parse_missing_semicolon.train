@@ -1,0 +1,6 @@
+// error: T0010
+struct P { x: i64 }
+depart {
+    let p = P { x: 4 }
+    say(p.x);
+}

@@ -127,15 +127,16 @@
   (for example `abs(x: i64)`) fails at C compile time rather than being
   accepted. `extern "C" fn` without `unsafe` reports T0012 first where trainc
   reports T0010 (a parser recovery difference).
-- Self-hosted closures (D-059) support `fn` types, closure literals, named
-  functions as values and copy captures. Not supported (T0099 or rejected by
-  the backend): `fn` values inside `Vec`/`Slice`, struct fields or enum
-  payloads, an unannotated `let f = |x| ...` whose parameters need call-site
-  inference, and function values whose parameter types the backend cannot
-  recover from context (for example a closure that is the branch of an `if`
-  returned as a function value). Closure environment blocks and the String/Vec copies they capture are
-  never freed (they show as live objects under `TRAIN_STATS`). The self-hosted checker also type-checks
-  the body of a local-expansion closure even when it is never called.
+- Self-hosted closures match trainc (D-079): `fn` values in collections,
+  struct fields and enum payloads, contextual function types, and the
+  local-expansion form `let f = |x| ...`. Environment blocks are
+  reference-counted and freed. Remaining differences: after a parser-level
+  closure error (T0084) trainc's statement recovery can report an extra
+  cascaded code in unusual shapes (a closure name used as a `match` arm pattern
+  gives trainc `T0084 T0010`, the self-host `T0084`). The frozen C backend
+  rejects function values in collections, struct fields and enum payloads, and
+  `fn` parameters of generic callees, with T0099. The self-hosted checker does
+  not report trainc's T0031 for `s.push_str("{x}")`.
 - Self-hosted ownership checking covers the supported subset only
   ([inventory](docs/OWNERSHIP_DIAGNOSTICS.md)). Task handles (T0087) are checked on the syntax tree, not on TIR (D-071). A parser difference remains: `say(move x)`,
   `move x + 1` and `&x + 1` report T0011 in addition to trainc's T0010.
@@ -292,10 +293,9 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
-- **Self-host parity** (parity harness through `trainself`, 2026-12-20, Linux
-  x86-64: 165 MATCH, 0 MISMATCH, 3 UNSUPPORTED of 168 cases). UNSUPPORTED: `run-pass/generic_methods` (generic methods),
-  `run-pass/closures_first_class` and `run-pass/closures_generic` (function
-  values in collections and unannotated `let f = |x| ...` closures).
+- **Self-host parity** (parity harness through `trainself`, 2026-12-21, Linux
+  x86-64: 187 MATCH, 0 MISMATCH, 1 UNSUPPORTED of 188 cases). UNSUPPORTED:
+  `run-pass/generic_methods` (generic methods).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`
@@ -312,21 +312,29 @@
   module names that differ only by `.` versus `_` can collide after mangling.
   Resolver and checker diagnostics name their file in `trainself` (D-076); in
   the frozen C drivers and `trainlsp` they carry byte spans without a file name.
-- **`trainlint` (linter in Train, D-074)**: files that use tasks, `spawn`/`await`, `track`, signals or
-  `let f = |x| ...;` closure statements are reported `unsupported` (trainc lowers those before linting; the
-  Train parser does not), as is a comparison with a boolean literal inside a string interpolation. It prints a
+- **`trainlint` (linter in Train, D-074)**: files that use tasks, `spawn`/`await`, `track` or signals are reported `unsupported` (trainc lowers
+  those before linting; the Train linter does not model them), as is a comparison with a boolean literal inside a string interpolation. It prints a
   line-oriented format rather than the Rust renderer's snippets, and does not apply fixes (`train repair`).
-- **The Train-written `train` tool is partial** (D-072). Not ported: `fmt`,
-  `lint`, `repair`, `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP
-  registry client (a Depot dependency with no matching local copy fails with
-  "is not in the Depot at ..." and a note), `--message-format json` and
-  `--no-railway`. Compiler diagnostics print in `trainself`'s one-line form,
-  with no source snippets and no warnings. Names and paths in messages show
-  non-ASCII bytes as `?`. A ticket is compiled from a temporary
+- **The Train-written `train` tool is partial** (D-072, D-078). Not ported:
+  `repl`, `doc`, `speedtest`, `debug`, `login`, the HTTP registry client (a
+  Depot dependency with no matching local copy fails with "is not in the Depot
+  at ..." and a note). Human compiler diagnostics print in a one-line form with
+  no source snippets and no warnings (lints are drawn in full, like the Rust
+  tool). With `--message-format json` the objects have the Rust tool's shape,
+  but `label` is always empty, `notes` is always `[]`, some spans end a few
+  bytes later than trainc's, and code-generator diagnostics have an empty
+  `file`. `lint` exits with status 2 after reporting, and `repair` refuses to
+  change anything, when a project file uses a construct the Train-written
+  linter does not model as trainc does (D-074: `track`, tasks, signals). `repair` lists repaired files in path order (the
+  Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.
+  The tool needs a core library beside it (or `--core`/`TRAIN_CORE`); there is
+  no repository fallback. `--color auto` is `never`. The Windows paths of the
+  new commands are untested. Names and paths in messages show non-ASCII bytes
+  as `?`. A ticket is compiled from a temporary
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`
   `--timeout` kills the program through `CreateProcess` on Windows and
   `timeout -s KILL` elsewhere; `fs_unix.ll` and the Unix paths have been run
-  on Linux x86-64 only (`selfhost_train_tool`, 8 tests, 2026-12-20).
+  on Linux x86-64 only (`selfhost_train_tool`, 13 tests, 2026-12-20).
   The tool needs a large stack on Windows (linked with `/STACK`) and `ulimit -s
   unlimited` elsewhere. Fetching and `lib:` system libraries need the platform
   linker search path (`LIB` on Windows) when clang links.

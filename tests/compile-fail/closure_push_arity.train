@@ -1,0 +1,2 @@
+// error: T0023
+depart { let mut fs: Vec<fn(i64) -> i64> = Vec.new(); fs.push(|x| x + 1); fs.push(|a, b| a); }

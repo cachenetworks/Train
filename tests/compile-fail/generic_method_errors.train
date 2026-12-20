@@ -1,0 +1,33 @@
+// error: T0039 T0024 T0025 T0025 T0074 T0074 T0021 T0070 T0023 T0021 T0021 T0070 T0088
+trait Show { fn show(&self) -> i64; }
+struct C { n: i64 }
+struct D { n: i64 }
+struct B<T> { v: T }
+impl Show for C { fn show(&self) -> i64 { self.n } }
+
+impl C {
+    fn sh<U: Show>(&self, u: U) -> i64 { u.show() }
+    fn bad<U>(&self, u: U) -> i64 { u.show() }
+    fn unk<U: Nope>(&self, u: U) -> i64 { 1 }
+    fn dup<U, U>(&self, u: U) -> i64 { 1 }
+    fn conv<U>(&self, f: fn(i64) -> U) -> U { f(self.n) }
+}
+
+impl<T> B<T> {
+    fn with<T>(&self, u: T) -> T { u }
+    fn two<U>(&self, a: U, b: U) -> U { a }
+    fn need<U>(&self) -> i64 { 1 }
+}
+
+depart {
+    let c = C { n: 1 };
+    say(c.sh(D { n: 2 }));
+    say(c.sh(3));
+    say(c.sh(C { n: 2 }));
+    let b = B { v: 1 };
+    say(b.two(1, true));
+    say(b.need());
+    say(b.two(1));
+    let x: bool = b.two(1, 2);
+    let y = c.conv(|n| n > 100);
+}

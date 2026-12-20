@@ -1,0 +1,60 @@
+struct P { x: i64, name: String }
+fn twice(f: fn(i64) -> i64, x: i64) -> i64 { f(f(x)) }
+fn dbl(x: i64) -> i64 { x * 2 }
+depart {
+    let k = 3;
+    let add = |x| x + k;
+    say(add(1));
+    say(add(add(2)));
+    let poly = |a, b| a == b;
+    say(poly(1, 1));
+    say(poly('a', 'b'));
+    say(poly(true, true));
+    let s = String.from("hey");
+    let p = P { x: 4, name: String.from("pp") };
+    let show = |n| "{s} {n} {p.name} {p.x + k}";
+    let t: String = show(5);
+    say(t);
+    let u: String = show("str");
+    say(u);
+    let unused = |q| q.nothing + missing(q);
+    let v = Vec.from([1, 2, 3]);
+    let at = |i: u64| v[i] + v.len() as i64;
+    say(at(2));
+    let mut total = 0;
+    for i in 0..5 {
+        let step = |x: i64| x + i * k;
+        total = step(total);
+    }
+    say(total);
+    let none = || k * 2;
+    say(none());
+    let f2 = |x| twice(dbl, x) + dbl(x);
+    say(f2(3));
+    let arr = |a, b| [a, b, a];
+    let r = arr(1, 2);
+    say(r[2]);
+    let fl = |x: f64| x * 1.5 - (0.5 as f64);
+    say(fl(2.0));
+    let neg = |x| -x;
+    say(neg(4));
+    say(neg(2.5));
+    {
+        let k = 100;
+        say(add(1));
+        let inner = |x| x + k;
+        say(inner(1));
+    }
+    let mut m = 5;
+    let snap = |x| x + m;
+    m = 50;
+    say(snap(1));
+    let f = |x| x + 1;
+    say("{f(2)} and {f(3)}");
+    let held = Vec.from([7]);
+    let keep = |x| held;
+    let w = keep(1);
+    say(w[0]);
+    let gone = move held;
+    say(keep(2)[0] + gone[0]);
+}

@@ -312,6 +312,29 @@ const GENERIC_PROGRAMS: &[&str] = &[
     "fn id<T>(x: T) -> T { x } depart { let a: u8 = 250; say(id(a) + 6); }",
 ];
 
+// Methods with their own type parameters (monomorphised per instance), in
+// plain and generic impls, with bounds, closures and function values.
+// Every program must pass through LLVM, none may be rejected.
+const GENERIC_METHOD_PROGRAMS: &[&str] = &[
+    r##"struct Pair<A, B> { a: A, b: B } struct C { n: u32 } impl C { fn tag<T>(&self, v: T) -> Pair<u32, T> { Pair { a: self.n, b: v } } } depart { let c = C { n: 3 }; let t = c.tag(false); say(t.a); say(t.b); let u = c.tag(String.from("s")); say(u.b); let w = c.tag(c.tag('k')); say(w.b.b); }"##,
+    r##"struct Pair<A, B> { a: A, b: B } struct Bx<T> { v: T } impl<T> Bx<T> { fn with<U>(self, u: U) -> Pair<T, U> { Pair { a: self.v, b: u } } fn swap_in<U>(&self, u: U) -> Bx<U> { Bx { v: u } } } depart { let b = Bx { v: 3 }; let n = b.swap_in(true); say(n.v); let p = b.with('x'); say(p.a); say(p.b); let q = n.swap_in(String.from("deep")).with(7); say(q.a); say(q.b); }"##,
+    r##"struct C { n: i64 } struct Pair<A, B> { a: A, b: B } struct Bx<T> { v: T } impl C { fn id<U>(u: U) -> U { u } fn first<U>(v: Vec<U>) -> U { v[0] } } impl<T> Bx<T> { fn pack<U>(t: T, u: U) -> Pair<Bx<T>, U> { Pair { a: Bx { v: t }, b: u } } } depart { say(C.id('q')); let z: u8 = C.id(250); say(z); say(C.first(Vec.from([true, false]))); say(C.first(Vec.from([String.from("a")]))); let p = Bx.pack(5, false); say(p.a.v); say(p.b); }"##,
+    r##"trait Show { fn show(&self) -> i64; fn twice(&self) -> i64 { self.show() * 2 } } struct A { n: i64 } struct B { m: i64 } impl Show for A { fn show(&self) -> i64 { self.n } } impl Show for B { fn show(&self) -> i64 { self.m + 100 } fn twice(&self) -> i64 { 0 } } impl Show for i64 { fn show(&self) -> i64 { 7 } } struct Acc { total: i64 } impl Acc { fn note<S: Show>(&mut self, s: S) { self.total += s.show() + s.twice(); } fn peek<S: Show>(&self, s: S) -> i64 { s.show() + self.total } } depart { let mut acc = Acc { total: 0 }; acc.note(A { n: 2 }); say(acc.total); acc.note(B { m: 1 }); say(acc.total); acc.note(5); say(acc.total); say(acc.peek(A { n: 1 })); }"##,
+    r##"struct Pair<A, B> { a: A, b: B } struct C { n: i64 } fn ident<T>(t: T) -> T { t } impl C { fn keep<U>(&self, u: U) -> U { ident(u) } fn both<U, V>(&self, u: U, v: V) -> Pair<V, U> { Pair { a: self.keep(v), b: self.keep(u) } } fn rep<U>(&self, u: U, n: u64) -> Vec<U> { let mut out: Vec<U> = Vec.new(); let mut i: u64 = 0; while i < n { out.push(u); i += 1; } out } } fn via<T>(c: C, t: T) -> T { c.keep(t) } depart { let c = C { n: 1 }; let p = c.both(1, true); say(p.a); say(p.b); let v = c.rep(String.from("ab"), 3); say(v.len()); say(v[2]); let w = c.rep(c.both('a', 2), 2); say(w[1].a); say(via(c, 9)); }"##,
+    r##"struct Pair<A, B> { a: A, b: B } enum Shape { Dot, Line(i64) } impl Shape { fn tag<U>(&self, u: U) -> Pair<i64, U> { match self { Shape.Dot => Pair { a: 0, b: u }, Shape.Line(n) => Pair { a: n, b: u } } } } depart { let t = Shape.Line(6).tag('q'); say(t.a); say(t.b); let d = Shape.Dot; let x: u8 = 200; let t2 = d.tag(x); say(t2.b + 55); let y: u64 = 18446744073709551615; say(d.tag(y).b / 3); say(d.tag(1.5).b); }"##,
+    r##"struct N { name: String } struct C { n: i64 } impl C { fn pick<U>(&self, first: bool, a: U, b: U) -> U { if first { a } else { b } } } depart { let c = C { n: 0 }; say(c.pick(true, 1, 2)); say(c.pick(false, true, false)); say(c.pick(false, String.from("a"), String.from("b"))); let v = c.pick(true, Vec.from([1, 2, 3]), Vec.new()); say(v.len()); let n = c.pick(false, N { name: String.from("x") }, N { name: String.from("y") }); say(n.name); let i: i8 = c.pick(true, -128, 0); say(i); }"##,
+    r##"enum Opt<T> { No, Yes(T) } impl<T> Opt<T> { fn none() -> Opt<T> { Opt.No } fn wrap(t: T) -> Opt<T> { Opt.Yes(t) } fn set<U>(&self, u: U) -> Opt<U> { Opt.wrap(u) } fn has(&self) -> bool { match self { Opt.Yes(_) => true, Opt.No => false } } } depart { let a: Opt<i64> = Opt.none(); say(a.has()); let b = a.set('c'); say(b.has()); let c: Opt<bool> = Opt.none(); say(c.set(1).has()); }"##,
+];
+
+// As above with closures and function values as arguments.
+const GENERIC_METHOD_FN_PROGRAMS: &[&str] = &[
+    // A free function whose type parameter appears only in a `fn(..)` parameter.
+    r##"struct P { a: i64, b: bool } fn apply<U>(n: i64, f: fn(i64) -> U) -> U { f(n) } fn dbl(x: i64) -> i64 { x * 2 } fn mk(x: i64) -> P { P { a: x, b: true } } depart {     say(apply(4, dbl));     say(apply(4, |x: i64| x > 2));     let p = apply(4, mk);     say("{p.a} {p.b}");     let q = apply(4, |x: i64| P { a: x + 1, b: false });     say("{q.a} {q.b}");     let s = apply(4, |x: i64| { let t: String = "s{x}"; t });     say(s); }"##,
+    r##"struct P { a: i64, b: bool } struct C { n: i64 } impl C { fn map<U>(&self, f: fn(i64) -> U) -> U { f(self.n) } } fn dbl(x: i64) -> i64 { x * 2 } fn mk(x: i64) -> P { P { a: x, b: true } } depart { let c = C { n: 4 }; say(c.map(dbl)); say(c.map(|x: i64| x > 2)); let p = c.map(mk); say(p.a); say(p.b); let q = c.map(|x: i64| P { a: x + 1, b: false }); say(q.a); let k = 10; say(c.map(|x: i64| x + k)); let r: bool = c.map(|x| x == 4); say(r); let f: f64 = c.map(|x| x as f64 / 8.0); say(f); }"##,
+    r##"enum Opt<T> { No, Yes(T) } struct Pair<A, B> { a: A, b: B } impl<T> Opt<T> { fn map<U>(self, f: fn(T) -> U) -> Opt<U> { match self { Opt.Yes(v) => Opt.Yes(f(v)), Opt.No => Opt.No } } fn zip<U>(self, o: Opt<U>) -> Opt<Pair<T, U>> { match self { Opt.Yes(a) => match o { Opt.Yes(b) => Opt.Yes(Pair { a: a, b: b }), Opt.No => Opt.No }, Opt.No => Opt.No } } fn or(self, d: T) -> T { match self { Opt.Yes(v) => v, Opt.No => d } } } depart { let o: Opt<i64> = Opt.Yes(20); say(o.map(|x: i64| x > 3).or(false)); let n: Opt<i64> = Opt.No; say(n.map(|x: i64| x + 1).or(-1)); let a: Opt<u8> = Opt.Yes(9); let b: Opt<char> = Opt.Yes('z'); match a.zip(b) { Opt.Yes(p) => { say(p.a); say(p.b); }, Opt.No => say(0) } }"##,
+    r##"struct Log { lines: Vec<String> } impl Log { fn add<U>(&mut self, tag: U, line: String) -> U { self.lines.push(line); tag } fn fold<U>(&self, init: U, f: fn(U, String) -> U) -> U { let mut cur = init; for l in self.lines { cur = f(cur, l); } cur } } fn lenplus(n: i64, s: String) -> i64 { n + (s.len() as i64) } depart { let mut log = Log { lines: Vec.new() }; say(log.add(1, String.from("one"))); say(log.add('t', String.from("three"))); say(log.fold(0, lenplus)); say(log.fold(String.new(), |a: String, l: String| { let mut t = a; t.push_str(l); t.push(';'); t })); }"##,
+];
+
 // f32 and f64 (D-068): literals, arithmetic, comparisons, shortest printing, structs, enums, vectors, generics, traits and closures. Every program must pass through LLVM, none may be rejected.
 const FLOAT_PROGRAMS: &[&str] = &[
     r##"depart { say(0.1 + 0.2); say(1.5); say(3.0); say(-0.25); say(1e21); say(2.5e-8); say(1.0 / 3.0); say(2.0 * 3.5 - 1.0); say(10.0 / 4.0); say(1e15 + 0.5); say(123456789.125); }"##,
@@ -544,9 +567,32 @@ const TASK_PANIC_PROGRAMS: &[&str] = &[
     "signal s: i64; async fn waits() -> i64 { listen s() } async fn dies() -> i64 { assert(false); 0 } depart { track { let a = waits(); let b = dies(); } say(a); }",
 ];
 
+// First-class function values and closures: `fn` values in `Vec`s, arrays,
+// struct fields and enum payloads (generic ones too), function types taken
+// from context (`if`/`match` branches, returns, generic arguments, earlier
+// elements) and the local-expansion form `let f = |x| ...;`, lowered by the
+// parser as trainc lowers it. Every program must pass through LLVM and end
+// with no live strings, vecs or boxes: an environment block is counted and
+// freed, with the copies it captured, by its last holder.
+const CLOSURE_PROGRAMS: &[&str] = &[
+    include_str!("../../../tests/run-pass/closures_first_class.train"),
+    include_str!("../../../tests/run-pass/closures_generic.train"),
+    include_str!("../../../tests/run-pass/closures_stored.train"),
+    include_str!("../../../tests/run-pass/closures_contextual.train"),
+    include_str!("../../../tests/run-pass/closures_local_expansion.train"),
+    "fn dbl(x: i64) -> i64 { x * 2 } depart { let f = dbl; let g = f; let h: fn(i64) -> i64 = g; say(h(f(g(1)))); }",
+    "fn mk(s: String, v: Vec<String>) -> fn(u64) -> String { |i| { let mut o = s; o.push_str(v[i]); o } } depart { let mut fs: Vec<fn(u64) -> String> = Vec.new(); for i in 0..50 { let f = mk(String.from(\"k\"), Vec.from([String.from(\"a\"), String.from(\"b\")])); if i % 2 == 0 { fs.push(f); } } let g = fs[3]; say(g(1)); fs[0] = mk(String.from(\"z\"), Vec.from([String.from(\"q\")])); let z = fs[0]; say(z(0)); say(fs.len()); }",
+    "struct P { name: String, xs: Vec<i64> } struct H { f: fn(i64) -> String, tag: String } fn show(p: P) -> fn(i64) -> String { |n| { let mut o = p.name; if n + p.xs[0] > 3 { o.push('!'); } o } } depart { let h = H { f: show(P { name: String.from(\"pn\"), xs: Vec.from([2]) }), tag: String.from(\"t\") }; let h2 = h; let mut h3 = h2; h3.f = show(P { name: String.from(\"other\"), xs: Vec.from([9]) }); let a = h.f; let b = h3.f; say(a(1)); say(a(2)); say(b(0)); say(h2.tag); }",
+    "enum Step { Go(fn(i64) -> i64), Twice(fn(i64) -> i64, fn(i64) -> i64), Halt } fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn run(steps: Vec<Step>, x: i64) -> i64 { let mut acc = x; for s in steps { match s { Step.Go(f) => { acc = f(acc); }, Step.Twice(f, g) => { acc = g(f(acc)); }, Step.Halt => { return acc; }, } } acc } depart { let k = 10; let steps = Vec.from([Step.Go(adder(1)), Step.Twice(|x| x * k, adder(k)), Step.Halt, Step.Go(adder(1000))]); say(run(steps, 1)); let again = steps; say(run(again, 2)); let mut st = steps; let last = st.pop(); match last { Step.Go(f) => say(f(0)), _ => say(0) } say(st.len()); }",
+    "fn adder(n: i64) -> fn(i64) -> i64 { |x| x + n } fn twice(f: fn(i64) -> i64) -> fn(i64) -> i64 { |x| f(f(x)) } fn nest(d: i64) -> fn(i64) -> i64 { if d == 0 { adder(1) } else { twice(nest(d - 1)) } } depart { let f = nest(4); say(f(0)); let mut cur = adder(0); for i in 0..20 { let prev = cur; cur = |x| prev(x) + i; } say(cur(0)); }",
+    "fn first<T>(v: Vec<T>) -> T { v[0] } fn keep<T>(v: Vec<T>, ok: fn(T) -> bool) -> Vec<T> { let mut out: Vec<T> = Vec.new(); for x in v { if ok(x) { out.push(x); } } out } fn fold<T, A>(v: Vec<T>, a: A, f: fn(A, T) -> A) -> A { let mut acc = a; for x in v { acc = f(acc, x); } acc } depart { let lim = 2; say(keep(Vec.from([1, 2, 3, 4]), |x| x > lim).len()); let names = keep(Vec.from([String.from(\"ab\"), String.from(\"c\")]), |s| s.len() > 1); say(names[0]); say(fold(Vec.from([1, 2, 3]), 10, |a, x| a + x)); let joined = fold(Vec.from([String.from(\"x\"), String.from(\"y\")]), String.new(), |a: String, s: String| { let mut o = a; o.push_str(s); o }); say(joined); let fs = keep(Vec.from([|x: i64| x + 1, |x: i64| x + 2]), |f| f(0) > 1); let f0 = first(fs); say(f0(10)); }",
+    "depart { let base = String.from(\"b\"); let tag = |s| \"{base}{s}\"; let mut out = String.new(); for i in 0..3 { let t: String = tag(i); out.push_str(t); let u: String = tag(i > 0); out.push_str(u); } say(out); let pick = |v, i| v[i]; say(pick(Vec.from([1, 2]), 1)); say(pick(Vec.from([String.from(\"p\"), String.from(\"q\")]), 0)); let unused = |z| z.nope + missing(z); }",
+    "fn dbl(x: i64) -> i64 { x * 2 } depart { let mut grid: Vec<Vec<fn(i64) -> i64>> = Vec.new(); for i in 0..3 { let mut row: Vec<fn(i64) -> i64> = Vec.new(); for j in 0..3 { row.push(|x| x * i + j); } grid.push(row); } let g2 = grid; let r = g2[2]; let f = r[1]; say(f(10)); let rep = [dbl; 3]; let r2 = rep; let s0 = r2[2]; say(s0(4)); let sl = g2[0].slice(1, 3); let s1 = sl[1]; say(s1(5)); let mut o: Option<Vec<fn(i64) -> i64>> = Option.Some(grid[1]); match o { Option.Some(v) => { let h = v[2]; say(h(1)); }, Option.None => say(0) } o = Option.None; match o { Option.Some(v) => say(1), Option.None => say(2) } }",
+];
+
 /// Minimum programs that must go through LLVM and match (a regression guard;
 /// raise it as more of the backend is ported).
-const MIN_PASSING_PROGRAMS: usize = 397 + 23 + 26;
+const MIN_PASSING_PROGRAMS: usize = 397 + 23 + 13 + 12 + 26;
 
 fn find_clang() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("TRAIN_CLANG") {
@@ -834,12 +880,13 @@ fn llvm_backend_matches_trainc() {
     };
     let tools = build_tools(clang);
     let mut tally = Tally::default();
-    let groups: [(&str, &[&str], bool); 14] = [
+    let groups: [(&str, &[&str], bool); 17] = [
         ("tasks", TASK_PROGRAMS, true),
         ("task closures", TASK_CLOSURE_PROGRAMS, false),
         ("array equality", ARRAY_EQUALITY_PROGRAMS, true),
         ("foreign", FOREIGN_PROGRAMS, false),
         ("parsing", PARSE_PROGRAMS, false),
+        ("closures", CLOSURE_PROGRAMS, true),
         ("task panics", TASK_PANIC_PROGRAMS, false),
         ("scalar", SCALAR_PROGRAMS, false),
         ("panic", PANIC_PROGRAMS, false),
@@ -847,6 +894,8 @@ fn llvm_backend_matches_trainc() {
         ("leak-free", LEAK_FREE_PROGRAMS, true),
         ("generics", GENERIC_PROGRAMS, false),
         ("traits", TRAIT_PROGRAMS, false),
+        ("generic methods", GENERIC_METHOD_PROGRAMS, true),
+        ("generic method closures", GENERIC_METHOD_FN_PROGRAMS, true),
         ("floats", FLOAT_PROGRAMS, false),
         ("casts", CAST_PROGRAMS, false),
     ];
@@ -861,7 +910,9 @@ fn llvm_backend_matches_trainc() {
             tally.passed - before.0,
             tally.rejected - before.1
         );
-        if ["floats", "casts", "task closures", "array equality", "foreign", "parsing"].contains(&label) {
+        if ["floats", "casts", "closures", "task closures", "array equality", "foreign", "parsing"].contains(&label)
+            || label.starts_with("generic method")
+        {
             assert_eq!(tally.rejected - before.1, 0, "the {label} programs must all compile through LLVM");
         }
     }

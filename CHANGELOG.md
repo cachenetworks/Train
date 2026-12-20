@@ -5,6 +5,27 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted compiler: first-class function values are complete (D-079).
+  `fn(...) -> R` values can be stored in `Vec`s, arrays, struct fields and enum
+  payloads (generic ones included), and take their type from context in
+  `if`/`match` branches, returns, later elements and generic arguments.
+  Environment blocks are reference-counted and freed with their captured
+  copies, so closure programs are leak-free under `TRAIN_STATS`. The Train
+  parser lowers `let f = |x| ...;` exactly as trainc does (parameter types per
+  call, unused bodies unchecked, T0084 rules). `trainlint` handles files with
+  closure statements. `run-pass/closures_first_class` and
+  `run-pass/closures_generic` now match trainc.
+- Self-hosted parser: a statement that already reported an error no longer
+  also reports a missing `;`, and the rest of it is skipped as trainc does.
+- Self-hosted LLVM backend: assigning `Option.None` (any generic enum value
+  without payload) to an existing local compiles.
+- The Train-written `train` tool gains `fmt` (`--check`), `lint`, `repair`
+  (`--dry-run`), `--message-format json`, `--no-railway` and a working
+  `--core` (D-078). It finds and version-checks the core library and Railway
+  on disk exactly as `trainself` does; the tool no longer uses the embedded
+  prelude. `fmt`, `lint` and `repair` output, exit codes and resulting files
+  match the Rust tool. New `selfhost/src/render.carriage` ports the Rust
+  diagnostic renderers (human snippets and JSON).
 - Self-hosted parity after the merges of D-068 to D-077 (2026-12-20, Linux
   x86-64, clang 23): 165 match, 0 mismatch, 3 unsupported of 168 cases
   (`run-pass/generic_methods`, `closures_first_class` and `closures_generic`
