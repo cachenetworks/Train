@@ -39,11 +39,18 @@
   compiler's source tree: pass `--core`/`--railway` or install the
   directories beside it. Its T0089 help says "trainself executable", and a
   missing `core/` is reported before the program is read (trainc reports it
-  after parse errors). Diagnostics have the header and location (file,
-  line:column) of trainc's plain output but no source lines, labels or notes
-  (for example `this is \`bool\``, or the list of Railway modules on T0032),
-  and `trainself` writes them to standard output. Spans are those of the self-hosted checker,
-  so a few differ from trainc's (a call `a.f()` points at the `.`). The
+  after parse errors). Front-end diagnostics are rendered like trainc's plain
+  output, on standard error (D-084): `selfhost_diagnostics` holds 156 of the
+  163 compile-fail cases byte-identical, with a seven-entry allow-list. Known
+  differences: (a) the reason text of T0087, and the name and location for a
+  handle misused inside a closure value, come from different analyses (six
+  cases); (b) an unknown Railway module lacks the `available:` and
+  `Railway directory:` notes (one case); (c) code-generation rejections
+  (T0099) are one plain line without file or snippet, on standard output;
+  (d) `trainself` has no themed style, colour or JSON output of its own (the
+  `train` tool has all three). The stdin checking tools (`check.train`,
+  `check_paths.train`) print diagnostics in emission order, in the old
+  one-line form. The
   frozen C drivers (`check_paths`, `compile_paths`) still use the embedded
   `Option`/`Result` of `selfhost/src/prelude.carriage` and the second input
   line or `TRAIN_RAILWAY` for Railway.
@@ -234,13 +241,11 @@
   called is not reported. Unused parameters, unused closures and dead code are
   not linted yet. Naming lints (L0003, L0004) have no automatic fix because
   renaming needs every reference updated.
-- **`trainfmt` (Rail in Train) takes files, not a project.** There is no
-  directory listing service in the runtime, so `trainfmt` formats the files
-  named on the command line (use a shell glob), not `src/` and `tests/` like
-  `train fmt`, and does not read standard input. It lexes with the self-hosted
-  lexer: lexer diagnostics for float literals (`1e999`) and integers above
-  `u64::MAX` differ from `trainc`'s, so such a file is formatted or refused
-  differently by the two tools.
+- **`trainfmt` read and write failures use an approximate OS error text.**
+  The runtime has no errno, so a file that exists but cannot be opened is
+  reported as `Permission denied (os error 13)`, and a directory as
+  `Is a directory (os error 21)`. `train fmt` has no standard-input mode, so
+  neither has `trainfmt` (D-085).
 - **Rail does not wrap long lines.** It keeps the author's line breaks inside
   parentheses and brackets and never joins or splits expressions, so long
   lines stay long. Spacing around `<`, `>` and `|` follows the source, because
@@ -340,12 +345,9 @@
   are created without an owner-only ACL, like the Rust tool: they rely on the
   user profile and `%TEMP%` being private. The self-hosted `train` prints
   non-ASCII text in messages as `?` per byte, so both registry clients reduce
-  text from the registry to printable ASCII. Human compiler diagnostics print in a one-line form with
-  no source snippets and no warnings (lints are drawn in full, like the Rust
-  tool). With `--message-format json` the objects have the Rust tool's shape,
-  but `label` is always empty, `notes` is always `[]`, some spans end a few
-  bytes later than trainc's, and code-generator diagnostics have an empty
-  `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
+  text from the registry to printable ASCII. Compiler diagnostics are drawn like the Rust tool's, in
+  both styles and in JSON with `label` and `notes` (D-084); code-generator
+  diagnostics (T0099) stay one plain line with an empty `file`. `lint` and `repair` keep a refusal ("cannot inspect", exit 2, nothing
   changed) for a file the Train-written linter cannot model; no known input
   reaches it. `repair` lists repaired files in path order (the
   Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.
