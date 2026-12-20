@@ -187,3 +187,10 @@ static I vec_set(I h, I i, I x) {
     o->data[i] = x;
     return 0;
 }
+
+static I vec_pop(I h) {
+    VObj *o = vec_obj(h);
+    if (o->len <= 0) { panic_train("pop from empty vec"); }
+    o->len -= 1;
+    return o->data[o->len];
+}

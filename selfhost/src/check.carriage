@@ -862,6 +862,11 @@ impl Checker {
             if margs.len() > 0 { self.check_expr(margs[0], elem); }
             return Ty.Unit;
         }
+        if mname == String.from("pop") {
+            self.require_mut_receiver(recv, span);
+            if margs.len() != 0 { self.diag(String.from("T0023"), String.from("`pop` takes no arguments"), span); }
+            return elem;
+        }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
         self.unsupported("`Vec.{mname}`", span)

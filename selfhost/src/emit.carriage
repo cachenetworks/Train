@@ -308,6 +308,11 @@ impl Emitter {
             self.line("vec_push({rv.code},{a.code});");
             return zero();
         }
+        if mname == String.from("pop") && margs.len() == 0 {
+            let mut k: i64 = 0;
+            if rv.ecode != ast.none_id() { k = rv.ecode as i64; }
+            return self.temp("vec_pop({rv.code})", k);
+        }
         self.reject(span)
     }
 

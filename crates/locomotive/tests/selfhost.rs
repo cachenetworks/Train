@@ -123,6 +123,8 @@ fn parse_piped_source() {
         ("depart { let v = Vec.from([1]); say(v); }", "T0021"),
         ("depart { let v = Vec.from([1, true]); }", "T0021"),
         ("depart { let x = 5; say(x[0]); }", "T0066"),
+        ("depart { let mut v = Vec.from([1, 2]); let x = v.pop(); say(x); say(v.len()); }", ""),
+        ("depart { let v = Vec.from([1]); let x = v.pop(); say(x); }", "T0022"),
     ] {
         std::fs::write(&fixture, source).unwrap();
         let reference = Command::new(env!("CARGO_BIN_EXE_trainc")).arg(&fixture).arg("--check").output().unwrap();
@@ -183,6 +185,7 @@ fn parse_piped_source() {
         "depart { let mut v: Vec<i64> = Vec.new(); v.push(5); v.push(7); say(v[0] + v[1]); }",
         "depart { let mut v = Vec.from([1, 2, 3]); v[1] = 9; v[2] += 10; say(v[0]); say(v[1]); say(v[2]); }",
         "depart { let v = Vec.from([true, false]); say(v[0]); say(v[1]); }",
+        "depart { let mut v = Vec.from([10, 20, 30]); let a = v.pop(); let b = v.pop(); say(a); say(b); say(v.len()); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");
