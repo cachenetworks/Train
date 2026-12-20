@@ -903,8 +903,11 @@ impl Checker {
                 let index = self.local(id);
                 if index == ast.none_id() {
                     if self.function(id) != ast.none_id() {
+                        // An async function is only reachable through `await`,
+                        // `spawn` and `track`: its bare name is not in scope.
                         if self.functions[self.function(id) as u64].is_async {
-                            return self.unsupported(String.from("async functions as values"), span);
+                            self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
+                            return Ty.Error;
                         }
                         return self.fn_value(id);
                     }
@@ -3932,6 +3935,8 @@ struct Flow {
     bad: bool,
     why: String,
     opaque: bool,
+    // A handle used inside a closure: valid in trainc, not analysed here.
+    captured: bool,
     ops: bool,
     lp_entry: Vec<Vec<u32>>,
     lp_exit: Vec<Vec<u32>>,
@@ -4037,7 +4042,11 @@ impl Flow {
         match self.tree.exprs[args[0] as u64].kind {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
-                if k == ast.none_id() || self.hid[k as u64] == ast.none_id() || self.cdepth[k as u64] != self.closure {
+                if k != ast.none_id() && self.hid[k as u64] != ast.none_id() && self.cdepth[k as u64] != self.closure {
+                    self.captured = true;
+                    return;
+                }
+                if k == ast.none_id() || self.hid[k as u64] == ast.none_id() {
                     self.fail(String.from("join requires one private handle"));
                     return;
                 }
@@ -4122,7 +4131,8 @@ impl Flow {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
                 if k != ast.none_id() && self.hid[k as u64] != ast.none_id() {
-                    self.fail(String.from("task handle used as an ordinary value"));
+                    if self.closure > 0 { self.captured = true; }
+                    else { self.fail(String.from("task handle used as an ordinary value")); }
                 }
             },
             ast.EKind.Unary(_, x) => { self.expr(x); },
@@ -4225,6 +4235,12 @@ impl Flow {
                 let k = self.lp_entry.len();
                 if k > 0 {
                     let top = k - 1;
+                    // A handle declared inside the loop cannot outlive it.
+                    let mut j: u64 = 0;
+                    while j < self.live.len() {
+                        if !has_id(self.lp_entry[top], self.live[j]) { self.fail(String.from("a task handle is still live at the end of its scope")); }
+                        j += 1;
+                    }
                     if self.lp_loop[top] {
                         if self.lp_have[top] {
                             if !same_set(self.lp_exit[top], self.live) { self.fail(String.from("inconsistent live task handles at merge")); }
@@ -4301,11 +4317,14 @@ impl Flow {
         self.closure = 0;
         self.bad = false;
         self.opaque = false;
+        self.captured = false;
         self.ops = false;
         let mut i: u64 = 0;
         while i < params.len() { self.bind(params[i], ast.none_id()); i += 1; }
         self.block(block);
-        if self.bad {
+        if self.captured && self.ops {
+            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support a handle used in a closure in {what} yet", start: span.start, end: span.end });
+        } else if self.bad {
             let why = self.why;
             out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in {what}: {why}", start: span.start, end: span.end });
         } else if self.opaque && self.ops {
@@ -4319,7 +4338,7 @@ fn task_flow(tree: ast.Ast) -> Vec<token.Diag> {
     let mut flow = Flow {
         tree: tree,
         names: Vec.new(), hid: Vec.new(), cdepth: Vec.new(), live: Vec.new(),
-        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, ops: false,
+        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, captured: false, ops: false,
         lp_entry: Vec.new(), lp_exit: Vec.new(), lp_loop: Vec.new(), lp_have: Vec.new(),
     };
     let mut diags: Vec<token.Diag> = Vec.new();
