@@ -162,3 +162,8 @@
   artifacts yet, so `junction install` copies binaries from a local build
   directory (for example `target/release`). There is no self-update and no
   `train` proxy on PATH; use `junction run train ...`.
+- **Self-host parity is 0 of 131 cases.** The parity harness
+  (`cargo test -p locomotive --test parity -- --ignored`) reports every
+  `tests/` case UNSUPPORTED because the self-host has no `validate.train` or
+  `compile.train` driver, checker or C emitter yet. There are no MISMATCHes
+  to list. The harness's driver path is untested against a real driver.

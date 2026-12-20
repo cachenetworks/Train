@@ -514,3 +514,20 @@ Stage 2a parses items (`fn`, `depart`, `board`, `carriage`), types, blocks and
 the expression grammar; declarations, `match`, `for`, closures, struct and
 array literals and interpolation decoding are Stage 2b and are reported rather
 than miscompiled where they appear.
+
+## D-050: Differential parity harness is an ignored cargo test with a checked-in baseline (2026-12-20)
+
+The self-host versus `trainc` comparison over every `tests/` case lives in
+`crates/locomotive/tests/parity.rs`, not an xtask, so it reuses
+`locomotive::check_file` and the temp-dir helpers and needs no new crate. The
+full run is `#[ignore]` (it shells out to `train run` and a C compiler per
+case): `cargo test -p locomotive --test parity -- --ignored --nocapture`. It
+classifies each case MATCH, MISMATCH or UNSUPPORTED (no driver, no C
+compiler, or the self-host reported T0099), prints a table, and writes
+`target/parity-report.json`. The default-suite guard is
+`tests/parity-baseline.txt`, a list of cases that must keep matching: the
+ignored run fails if any listed case regresses or any MISMATCH appears, and
+`TRAIN_PARITY_UPDATE=1` regenerates the list. The default `cargo test` only
+checks the baseline names real cases, so it stays fast. The self-host drivers
+are `selfhost/src/validate.train` and `compile.train` (stdin source), run via
+`train run`; where they do not exist the case is UNSUPPORTED.

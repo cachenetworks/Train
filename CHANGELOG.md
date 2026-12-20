@@ -5,6 +5,8 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Differential parity harness (`crates/locomotive/tests/parity.rs`, D-050): classifies every `tests/` case as MATCH, MISMATCH or UNSUPPORTED between `trainc` and the self-hosted compiler, writes `target/parity-report.json`, and guards regressions with `tests/parity-baseline.txt`.
+
 - Self-hosted port (`selfhost/`): the active self-hosting approach (D-048)
   ports `trainc` into the full Train language as a Freight project built by
   `trainc`. Stage 1 is the lexer: `token.carriage` defines the token kinds and

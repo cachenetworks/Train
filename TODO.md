@@ -186,4 +186,4 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   - [ ] *Proposed* Generics, traits and closures
   - [ ] *Proposed* Ownership and borrow checking (parity with train-types)
   - [ ] *Proposed* Tasks, foreign functions and the Cranelift-equivalent backend or a native emitter for Windows
-  - [ ] *Proposed* Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case
+  - [~] *Proposed* Harness and scoreboard done (D-050); parity itself is 0 of 131 until drivers exist. Differential test: self-hosted compiler matches trainc on every run-pass/run-fail/compile-fail case
