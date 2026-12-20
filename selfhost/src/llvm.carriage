@@ -1057,7 +1057,7 @@ impl Emitter {
         while i < margs.len() {
             if i < f.params.len() {
                 let pt = self.tree.params[f.params[i] as u64].ty;
-                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                if m.gnames.len() == 0 && self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
             }
             let ov = self.expr(margs[i]);
             let v = self.own(ov);
@@ -2132,7 +2132,7 @@ impl Emitter {
             ast.EKind.Ident(n) => {
                 if self.find_local(n) == ast.none_id() {
                     if n == String.from("String") { return self.string_ctor(mname, margs, span); }
-                    if n == String.from("Vec") { return self.vec_ctor(mname, margs, span); }
+                    if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, id); }
                     let eidx = self.eenum_index(n);
                     if eidx != ast.none_id() {
                         if self.evariant_index(eidx, mname) == ast.none_id() {
@@ -2261,7 +2261,7 @@ impl Emitter {
         h
     }
 
-    fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
+    fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, id: u32) -> Value {
         // `Vec.new()` yields an empty handle; its element kind is unknown here
         // and is filled in by a `let` annotation.
         if mname == String.from("new") {
@@ -2277,8 +2277,13 @@ impl Emitter {
                     let x = self.rt(String.from("vec_new"), String.new());
                     let mut h = self.emit_temp(x, 4, ast.none_id(), ast.none_id());
                     self.pend(h);
+                    let hint = self.find_hint(id);
                     let mut j: u64 = 0;
                     while j < items.len() {
+                        if hint.kind == 4 {
+                            let es = self.ecode_shape(hint.ecode);
+                            if es.kind == 5 { self.set_hint(items[j], es); }
+                        }
                         let ov = self.expr(items[j]);
                         let v = self.own(ov);
                         if j == 0 { h.ecode = self.value_ecode(v); }
@@ -2309,6 +2314,8 @@ impl Emitter {
             return self.temp(x, 0);
         }
         if mname == String.from("push") && margs.len() == 1 {
+            let es = self.ecode_shape(rv.ecode);
+            if self.wants_hint(es) { self.set_hint(margs[0], es); }
             let ov = self.expr(margs[0]);
             let a = self.own(ov);
             let w = self.store_word(a);
@@ -2900,9 +2907,14 @@ impl Emitter {
         for id in args.slice(0, args.len()) {
             if callee != ast.none_id() && ai < self.tree.fns[callee as u64].params.len() {
                 let pt = self.tree.params[self.tree.fns[callee as u64].params[ai] as u64].ty;
-                if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
                 if self.tree.fns[callee as u64].generics.len() == 0 {
+                    if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
                     let ps = self.type_value(pt, false);
+                    if self.wants_hint(ps) { self.set_hint(id, ps); }
+                } else {
+                    // A generic callee: the type arguments the earlier
+                    // arguments fix give this one its expected shape.
+                    let ps = self.generic_arg_hint(self.tree.fns[callee as u64], vals, ai, cid);
                     if self.wants_hint(ps) { self.set_hint(id, ps); }
                 }
             }
@@ -3167,6 +3179,7 @@ impl Emitter {
                 let target = self.gep(dst.code, "%St{dst.sidx}", k as u64);
                 let finfo = self.estructs[dst.sidx as u64];
                 let fv = Value { code: target, kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: ast.none_id() };
+                if finfo.fkinds[k as u64] == 5 { self.want = finfo.fecode[k as u64]; }
                 let mut v = self.expr(rhs);
                 if compound { v = self.operation(op, fv, v); } else { v = self.own(v); }
                 if self.owning(fv) { let dl = self.drop_line(fv); self.line(dl); }
@@ -3179,6 +3192,7 @@ impl Emitter {
                 let b = self.expr(base);
                 if b.kind != 4 { return self.reject(t.span); }
                 let iv = self.expr(idx);
+                if is_fcode(b.ecode) { self.want = b.ecode - fbase(); }
                 let mut v = self.expr(rhs);
                 if compound {
                     let bh0 = self.targ(b);
@@ -3216,8 +3230,15 @@ impl Emitter {
 
     fn expr_inner(&mut self, id: u32) -> Value {
         let e = self.tree.exprs[id as u64];
-        let w = self.want;
+        let mut w = self.want;
         self.want = ast.none_id();
+        // The expected function type is also an expected shape, so it reaches
+        // the branches of an `if` or `match` and the tail of a block.
+        if w != ast.none_id() { self.set_hint(id, self.fn_shape(w)); }
+        else {
+            let h = self.find_hint(id);
+            if h.kind == 5 && h.ecode != ast.none_id() { w = h.ecode; }
+        }
         match e.kind {
             ast.EKind.Int(n) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => { let cs: String = "{n}"; self.temp(cs, 2) },
@@ -4176,7 +4197,15 @@ impl Emitter {
         let saved_brk = self.loop_brk;
         let saved_cur_ret = self.cur_ret;
         let saved_has_ret = self.has_ret_hint;
+        let saved_ret_hint = self.ret_hint;
         self.has_ret_hint = false;
+        if w != ast.none_id() {
+            // The expected result shape reaches the body and its `return`s.
+            let d = self.efns[w as u64];
+            self.ret_hint = Value { code: String.new(), kind: d.rkind, sidx: d.rsidx, eidx: d.reidx, ecode: d.recode };
+            self.has_ret_hint = true;
+            if self.wants_hint(self.ret_hint) { self.set_hint(body, self.ret_hint); }
+        }
         self.pending = Vec.new();
         self.loop_lbase = Vec.new();
         self.loop_pmark = Vec.new();
@@ -4195,7 +4224,7 @@ impl Emitter {
             let ov = cap_vals[j];
             let ct = self.ctype(ov.sidx, ov.eidx);
             let sl = self.slot(ct);
-            let slotk = j + 1;
+            let slotk = j + 3;
             self.line("  %kp{cn}_{j} = getelementptr i64, ptr %envp, i64 {slotk}");
             self.line("  %kw{cn}_{j} = load i64, ptr %kp{cn}_{j}");
             if ov.sidx != ast.none_id() || ov.eidx != ast.none_id() {
@@ -4241,6 +4270,7 @@ impl Emitter {
         self.loop_brk = saved_brk;
         self.cur_ret = saved_cur_ret;
         self.has_ret_hint = saved_has_ret;
+        self.ret_hint = saved_ret_hint;
         let mut head: String = "define {rct} @clo{cn}(i64 %env";
         i = 0;
         while i < names.len() {
@@ -4254,17 +4284,66 @@ impl Emitter {
         self.lifted.push_str(body_entry);
         self.lifted.push_str(body_code);
         self.lifted.push_str(String.from("}}\n"));
-        // The environment block: the code pointer, then each captured word.
-        let slots = cap_names.len() + 1;
+        // The drop function: frees the captured copies (and the boxes that
+        // hold captured structs and enums) when the last holder lets go.
+        let mut dbody = String.new();
+        j = 0;
+        while j < cap_names.len() {
+            let cv = cap_vals[j];
+            let slotk = j + 3;
+            let agg = cv.sidx != ast.none_id() || cv.eidx != ast.none_id();
+            if agg || self.owning(cv) {
+                let ld: String = "  %dp{j} = getelementptr i64, ptr %envp, i64 {slotk}\n  %dw{j} = load i64, ptr %dp{j}\n";
+                dbody.push_str(ld);
+                if agg {
+                    if self.owning(cv) {
+                        let mut helper: String = "dr_St{cv.sidx}";
+                        if cv.eidx != ast.none_id() { helper = "dr_En{cv.eidx}"; }
+                        let dl: String = "  %db{j} = inttoptr i64 %dw{j} to ptr\n  call void @{helper}(ptr %db{j})\n";
+                        dbody.push_str(dl);
+                    }
+                    let fl: String = "  call i64 @rt_box_free(i64 %dw{j})\n";
+                    dbody.push_str(fl);
+                } else {
+                    let mut freer = String.from("rt_vec_free");
+                    if cv.kind == 3 { freer = String.from("rt_str_free"); }
+                    if cv.kind == 5 { freer = String.from("rt_fn_free"); }
+                    let fl: String = "  call i64 @{freer}(i64 %dw{j})\n";
+                    dbody.push_str(fl);
+                }
+            }
+            j += 1;
+        }
+        let mut dropper = String.from("0");
+        if dbody.len() > 0 {
+            let dhead: String = "define void @cld{cn}(i64 %env, i64 %unused) {{\nentry:\n  %envp = inttoptr i64 %env to ptr\n";
+            self.lifted.push_str(dhead);
+            self.lifted.push_str(dbody);
+            self.lifted.push_str(String.from("  ret void\n}}\n"));
+            self.serial += 1;
+            dropper = "%r{self.serial}";
+            self.line("  {dropper} = ptrtoint ptr @cld{cn} to i64");
+        }
+        // The environment block: the code pointer, a count of one, the drop
+        // function, then each captured word.
+        let slots = cap_names.len() + 3;
         let arr = self.slot("[{slots} x i64]");
         self.serial += 1;
         let cpx: String = "%r{self.serial}";
         self.line("  {cpx} = ptrtoint ptr @clo{cn} to i64");
         self.line("  store i64 {cpx}, ptr {arr}");
+        self.serial += 1;
+        let hp1: String = "%g{self.serial}";
+        self.line("  {hp1} = getelementptr i64, ptr {arr}, i64 1");
+        self.line("  store i64 1, ptr {hp1}");
+        self.serial += 1;
+        let hp2: String = "%g{self.serial}";
+        self.line("  {hp2} = getelementptr i64, ptr {arr}, i64 2");
+        self.line("  store i64 {dropper}, ptr {hp2}");
         j = 0;
         while j < cap_names.len() {
             let word = self.store_word(cap_store[j]);
-            let idx = j + 1;
+            let idx = j + 3;
             self.serial += 1;
             let ep: String = "%g{self.serial}";
             self.line("  {ep} = getelementptr i64, ptr {arr}, i64 {idx}");
@@ -4274,6 +4353,7 @@ impl Emitter {
         let bytes = slots * 8;
         let bx = self.rt(String.from("box_mem"), "ptr {arr}, i64 {bytes}");
         let mut v = self.temp(bx, 5);
+        self.pending.push(v);
         if w != ast.none_id() {
             v.ecode = w;
         } else {
@@ -4286,8 +4366,7 @@ impl Emitter {
                 d.pecode.push(pvals[i].ecode);
                 i += 1;
             }
-            self.efns.push(d);
-            v.ecode = (self.efns.len() - 1) as u32;
+            v.ecode = self.intern_efn(d);
         }
         v
     }
