@@ -191,6 +191,19 @@ fn plain_name(name: String) -> String {
     name.slice(from, name.len())
 }
 
+// A function name as written at the call: `util__double` is `util.double`.
+fn written_name(name: String) -> String {
+    let mut at: u64 = 0;
+    let mut found = false;
+    let mut i: u64 = 0;
+    while i + 2 <= name.len() {
+        if name.slice(i, i + 2) == String.from("__") { at = i; found = true; }
+        i += 1;
+    }
+    if !found || at == 0 || at + 2 >= name.len() { return name; }
+    "{name.slice(0, at)}.{name.slice(at + 2, name.len())}"
+}
+
 fn operator_note(equality: bool) -> String {
     if equality { return String.from("`==` compares structs, enums and arrays only when they contain no `str`"); }
     String.from("structs, enums and arrays support only `==` and `!=`")
@@ -445,6 +458,10 @@ struct Checker {
     // Set by `check_program`: board/carriage items were already resolved.
     resolved: bool,
     types: Vec<u32>,
+    // With `want_shown` (language server): the type of every expression as
+    // trainc shows it (`tname`), empty where none was recorded.
+    shown: Vec<String>,
+    want_shown: bool,
     // Closure state (see the "closures" section): the interned function
     // types, and for each closure being checked the local count at its entry,
     // its span, the outer locals it has captured, whether a capture error was
@@ -1159,6 +1176,7 @@ impl Checker {
             self.diag(String.from("T0082"), String.from("write a scoped alias as `let r = &x;` or `let r = &mut x;`"), e.span);
         }
         self.locals.push(Local { name: l.name, ty: owner.ty, mutable: writable, owner: slot, moved: false });
+        self.note_shown(l.init, owner.ty);
         owner.ty
     }
 
@@ -1235,6 +1253,24 @@ impl Checker {
         self.at = outer;
         self.depth -= 1;
         self.types[id as u64] = ty_code(result);
+        if self.want_shown && self.shown[id as u64].len() == 0 {
+            self.shown[id as u64] = self.shown_name(result);
+            // trainc keeps a string literal's own type (`str`); text with `{..}`
+            // holes where a `String` is expected is an owned `String`.
+            match e.kind {
+                ast.EKind.Str(parts) => {
+                    let mut holes = false;
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Hole(_) => { holes = true; },
+                            _ => {},
+                        }
+                    }
+                    if holes && hint == Ty.Str { self.shown[id as u64] = String.from("String"); } else { self.shown[id as u64] = String.from("str"); }
+                },
+                _ => {},
+            }
+        }
         result
     }
 
@@ -1554,6 +1590,18 @@ impl Checker {
     // The type of an assignable place made of fields and Vec elements of a
     // mutable variable, with the root checked like a direct assignment.
     fn place_ty(&mut self, id: u32, span: token.Span) -> Ty {
+        let t = self.place_ty_raw(id, span);
+        self.note_shown(id, t);
+        t
+    }
+
+    // For the language server: the type of a place the checker walks without
+    // `expr` (an assignment's target and the parts it is made of).
+    fn note_shown(&mut self, id: u32, t: Ty) {
+        if self.want_shown && t != Ty.Error && self.shown[id as u64].len() == 0 { self.shown[id as u64] = self.shown_name(t); }
+    }
+
+    fn place_ty_raw(&mut self, id: u32, span: token.Span) -> Ty {
         let e = self.tree.exprs[id as u64];
         match e.kind {
             ast.EKind.Ident(n) => {
@@ -1660,6 +1708,7 @@ impl Checker {
                                 self.diag(String.from("T0080"), "use of possibly moved value `{bn}`", self.place_span);
                                 self.help(String.from("Assign a new value on every incoming path before using this variable."));
                             }
+                            self.note_shown(base, local.ty);
                             match local.ty {
                                 Ty.Struct(si) => {
                                     let fidx = self.field_index(si, fname);
@@ -1698,6 +1747,7 @@ impl Checker {
                     self.help(String.from("Assign a new value on every incoming path before using this variable."));
                 } else if self.is_path(base) { bt = self.place_ty(base, span); }
                 else { bt = self.expr(base, Ty.Infer); }
+                self.note_shown(base, bt);
                 self.check_index_type(idx);
                 let mut seq = false;
                 match bt {
@@ -1744,6 +1794,7 @@ impl Checker {
                 ty = tt;
             },
         }
+        self.note_shown(target, ty);
         self.check_expr(value, ty);
         if slot != ast.none_id() {
             let mut local = self.locals[slot as u64];
@@ -3675,7 +3726,7 @@ impl Checker {
         } else {
             let index = self.function(id);
             if index == ast.none_id() {
-                self.diag(String.from("T0020"), "cannot find function `{plain_name(id)}`", callee_at);
+                self.diag(String.from("T0020"), "cannot find function `{written_name(id)}`", callee_at);
                 self.label(String.from("not found"));
                 if id == String.from("print") || id == String.from("println") { self.help(String.from("Train prints with `say(...)`.")); }
                 // The arguments are still checked, as in trainc.
@@ -3986,6 +4037,23 @@ impl Checker {
             Ty.Error => String.from("{{error}}"),
             _ => name(ty),
         }
+    }
+
+    // `tname`, but a generic type written without arguments inside its own
+    // definition shows its parameters (`Stack<T>`), as hover does.
+    fn shown_name(&self, ty: Ty) -> String {
+        match ty {
+            Ty.Struct(i) => {
+                let info = self.structs[i as u64];
+                if info.tmpl == ast.none_id() && info.generics.len() > 0 { return "{plain_name(info.name)}<{self.args_label(info.generics)}>"; }
+            },
+            Ty.Enum(i) => {
+                let info = self.enums[i as u64];
+                if info.tmpl == ast.none_id() && info.generics.len() > 0 { return "{plain_name(info.name)}<{self.args_label(info.generics)}>"; }
+            },
+            _ => {},
+        }
+        self.tname(ty)
     }
 
     fn args_label(&self, args: Vec<Ty>) -> String {
@@ -4972,7 +5040,7 @@ impl Checker {
 // The diagnostics plus, for every expression id, the `ty_code` of the type the
 // checker settled on (0 for unit, never or an unencoded `Vec`). The backend
 // reads these to pick integer widths.
-pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32>, pub files: Vec<u64> }
+pub struct Typed { pub diags: Vec<token.Diag>, pub types: Vec<u32>, pub files: Vec<u64>, pub shown: Vec<String> }
 
 // Check a program whose carriages were flattened by `modules.resolve`.
 pub fn check_program(tree: ast.Ast) -> Vec<token.Diag> {
@@ -5008,12 +5076,29 @@ pub fn check_program_named(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, nam
     check_with(tree, true, marks, owners, names)
 }
 
+// As `check_program_named`, also recording each expression's type as text
+// (`Typed.shown`), which the language server shows on hover.
+pub fn check_program_shown(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>) -> Typed {
+    check_with_shown(tree, true, marks, owners, names, true)
+}
+
 fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>) -> Typed {
+    check_with_shown(tree, resolved, marks, owners, names, false)
+}
+
+fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool) -> Typed {
     let mut types: Vec<u32> = Vec.new();
+    let mut shown: Vec<String> = Vec.new();
     let mut n: u64 = 0;
-    while n < tree.exprs.len() { types.push(0); n += 1; }
+    while n < tree.exprs.len() {
+        types.push(0);
+        if want_shown { shown.push(String.new()); }
+        n += 1;
+    }
     let mut checker = Checker {
         types: types,
+        shown: shown,
+        want_shown: want_shown,
         tree: tree,
         diags: Vec.new(),
         functions: Vec.new(),
@@ -5103,7 +5188,7 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, 
         }
     }
     let sorted = sort_diags(checker.diags, checker.diag_mods);
-    Typed { diags: sorted.diags, types: checker.types, files: sorted.files }
+    Typed { diags: sorted.diags, types: checker.types, files: sorted.files, shown: checker.shown }
 }
 
 struct Sorted { diags: Vec<token.Diag>, files: Vec<u64> }

@@ -1565,3 +1565,32 @@ merged, the `rt_w*` calls inline with constant width codes and fold to the
 same code. Measured on Linux x86-64: self-compile about 16 s to about 5.5 s;
 `benches/` programs 3 to 5 times faster; building a small program about
 0.1 s slower.
+
+## D-088: Self-hosted T0087 mirrors trainc's TIR validation (2026-12-21)
+
+The self-hosted T0087 check builds trainc's TIR-shaped control-flow graph in
+`check.carriage` and ports `validate_handles`, instead of using its own walk of
+the syntax tree: matching trainc exactly (reasons, merge points, closure ids)
+needs the same graph. Closure ids come from a post-order expression/pattern
+counter in the AST (`Ast.eids`) that copies trainc's ExprId numbering. Like
+trainc, task checks run only when type checking is clean, and T0080 is dropped
+when other diagnostics exist.
+
+`trainself` links `fs.ll` plus the platform fs file so it can list the Railway
+directory in its notes; this was chosen over leaving the listing to trainc
+only. The bootstrap script and all test link lines changed together.
+`llvm.reject` records the module of the function being generated
+(`Output.mods`), so T0099 is rendered with file and snippet.
+
+## Addendum to D-077: `trainlsp` uses the file tables and the core from disk (2026-12-21)
+
+Differences 4 to 6 of D-077 are closed: file names, the core from disk, and
+the `help:` line. Diagnostics come from the resolver's and checker's file
+tables and are sorted in trainc's order. Hover types come from `Typed.shown`
+(recorded by the checker only for the language server) instead of being
+reconstructed from type codes, and expression extents are the parser's `wide`
+spans. The core is found by a copy of `driver.find_libs` in `lsp_front`,
+because boarding `driver` would pull in `sys` and `input`, which clash with
+the extern declarations of `trainlsp.train` (T0025) and need `fs.ll`. Two
+Signal bugs (definition of generic calls, definition of aliased locals) were
+fixed in `crates/locomotive/src/ide.rs` instead of being copied.
