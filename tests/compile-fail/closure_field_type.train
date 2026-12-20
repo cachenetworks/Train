@@ -1,0 +1,3 @@
+// error: T0021
+struct B { on: fn(i64) -> i64 }
+depart { let b = B { on: |x| true }; }

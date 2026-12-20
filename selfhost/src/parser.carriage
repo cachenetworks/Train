@@ -43,6 +43,19 @@ struct Parser {
     workers: Vec<String>,
     // Inside an `async fn` body, where `cancelled()` is the runtime query.
     in_async: bool,
+    // Local-expansion closures in scope (`let f = |x| body;`), lowered as
+    // train-parser lowers them: each closure's name, its parameters' hidden
+    // names and type ids (`none_id()` when not annotated) and its renamed
+    // body. `cap_*` are scratch for the capture walk; `clos_quiet` drops
+    // further closure errors of a statement, which trainc abandons at the first.
+    clos_names: Vec<String>,
+    clos_params: Vec<Vec<String>>,
+    clos_tys: Vec<Vec<u32>>,
+    clos_body: Vec<u32>,
+    cap_from: Vec<String>,
+    cap_to: Vec<String>,
+    cap_stmts: Vec<u32>,
+    clos_quiet: bool,
 }
 
 impl Parser {
@@ -642,11 +655,14 @@ impl Parser {
         let mut stmts: Vec<u32> = Vec.new();
         let mut has_tail = false;
         let mut tail: u32 = ast.none_id();
+        let saved_closures = self.clos_names.len();
         loop {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
             let before = self.pos;
+            self.clos_quiet = false;
+            let reported = self.diags.len();
             if self.at(127) {
                 let group = self.track_group();
                 for st in group.slice(0, group.len()) { stmts.push(st); }
@@ -654,8 +670,8 @@ impl Parser {
                 let st = self.cancel_stmt();
                 stmts.push(st);
             } else if self.at(101) {
-                let st = self.let_stmt();
-                stmts.push(st);
+                let group = self.let_stmt();
+                for st in group.slice(0, group.len()) { stmts.push(st); }
             } else {
                 let e = self.expr();
                 if self.at(17) {
@@ -669,14 +685,26 @@ impl Parser {
                     let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
                     stmts.push(st);
                 } else {
-                    self.err(String.from("T0010"), String.from("expected `;` after this statement"));
+                    // trainc abandons a statement at its first error, so one
+                    // that already reported is not also missing its `;`.
+                    if self.diags.len() == reported {
+                        self.err(String.from("T0010"), String.from("expected `;` after this statement"));
+                    }
                     let st = self.ast.add_stmt(ast.SKind.ExprStmt(e), self.cur_span());
                     stmts.push(st);
+                    self.recover_stmt();
                 }
             }
             if self.pos == before {
                 self.bump();
             }
+        }
+        self.clos_quiet = false;
+        while self.clos_names.len() > saved_closures {
+            self.clos_names.pop();
+            self.clos_params.pop();
+            self.clos_tys.pop();
+            self.clos_body.pop();
         }
         self.expect(13, String.from("expected `}}` to close a block"));
         self.ast.add_block(ast.BlockNode {
@@ -686,6 +714,43 @@ impl Parser {
             tail: tail,
             span: self.span_to(start),
         })
+    }
+
+    // After a statement that does not end, skip to the next one as
+    // train-parser does: past the next `;` outside brackets, stopping before a
+    // `let` or the block's `}}`, so the rest of the statement (`fs[0](1)`)
+    // is not reported again.
+    fn recover_stmt(&mut self) {
+        let mut nesting: u64 = 0;
+        loop {
+            let t = self.peek_tag();
+            if t == 0 || t == 13 || t == 101 { return; }
+            if t == 14 || t == 10 {
+                nesting += 1;
+                self.bump();
+            } else if t == 15 || t == 11 {
+                if nesting > 0 { nesting -= 1; }
+                self.bump();
+            } else if t == 17 {
+                self.bump();
+                if nesting == 0 { return; }
+            } else if t == 12 {
+                // A braced construct: through its closing brace.
+                let mut depth: u64 = 0;
+                loop {
+                    let b = self.peek_tag();
+                    if b == 0 { return; }
+                    if b == 12 { depth += 1; }
+                    if b == 13 {
+                        depth -= 1;
+                        if depth == 0 { self.bump(); break; }
+                    }
+                    self.bump();
+                }
+            } else {
+                self.bump();
+            }
+        }
     }
 
     fn is_block_like(&self, id: u32) -> bool {
@@ -704,10 +769,13 @@ impl Parser {
         }
     }
 
-    fn let_stmt(&mut self) -> u32 {
+    // One statement, or for a local-expansion closure its capture bindings.
+    fn let_stmt(&mut self) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec.new();
         let start = self.cur_span();
         self.bump();
         let mutable = self.eat(102);
+        let name_span = self.cur_span();
         let name = self.expect_ident(String.from("expected a variable name"));
         let mut has_ty = false;
         let mut ty: u32 = ast.none_id();
@@ -716,8 +784,15 @@ impl Parser {
             has_ty = true;
         }
         self.expect(30, String.from("expected `=` in a `let` binding"));
+        if self.clos_index(name) != ast.none_id() {
+            self.clos_err(String.from("cannot shadow an active closure"), name_span);
+        }
         if self.at(1) && self.ident_at(self.pos) == String.from("spawn") && self.peek_tag_at(1) == 1 && self.peek_tag_at(2) == 10 {
-            return self.spawn_stmt(start, mutable, has_ty, name);
+            out.push(self.spawn_stmt(start, mutable, has_ty, name));
+            return out;
+        }
+        if (self.at(46) || self.at(38)) && !mutable && !has_ty {
+            return self.closure_stmt(name, start);
         }
         let mut binding = ast.Binding.Value;
         let mut explicit = false;
@@ -732,6 +807,9 @@ impl Parser {
         let init = if explicit {
             let span = self.cur_span();
             let source = self.expect_ident(String.from("expected a move or borrow source"));
+            if self.clos_index(source) != ast.none_id() {
+                self.clos_err(String.from("local closures cannot be moved or borrowed as values"), span);
+            }
             self.ast.add_expr(ast.EKind.Ident(source), span)
         } else { self.expr() };
         self.expect(17, String.from("expected `;` after a `let` binding"));
@@ -746,7 +824,232 @@ impl Parser {
             slot: 0,
             span: self.span_to(start),
         });
-        self.ast.add_stmt(ast.SKind.Let(l), self.span_to(start))
+        out.push(self.ast.add_stmt(ast.SKind.Let(l), self.span_to(start)));
+        out
+    }
+
+    // --- local-expansion closures, lowered as train-parser lowers them ---
+    //
+    // `let f = |x| body;` (no `mut`, no type) declares no value. Every free
+    // name of the body is copied into a hidden `@closureN.name` binding where
+    // the closure is written, and each call `f(a)` becomes the block
+    // `{ let @closureN.x = a; body }` with a fresh copy of the body, so the
+    // body is type-checked once per call with that call's argument types.
+
+    fn clos_index(&self, name: String) -> u32 {
+        if name.len() == 0 { return ast.none_id(); }
+        let mut i = self.clos_names.len();
+        while i > 0 {
+            i -= 1;
+            if self.clos_names[i] == name { return i as u32; }
+        }
+        ast.none_id()
+    }
+
+    fn clos_err(&mut self, msg: String, span: token.Span) {
+        if !self.clos_quiet {
+            self.diags.push(token.Diag { code: String.from("T0084"), msg: msg, start: span.start, end: span.end });
+        }
+        self.clos_quiet = true;
+    }
+
+    // `|params| body;` after `let name =`. Returns the capture bindings.
+    fn closure_stmt(&mut self, name: String, start: token.Span) -> Vec<u32> {
+        let prefix: String = "@closure{start.start}.";
+        let mut from: Vec<String> = Vec.new();
+        let mut to: Vec<String> = Vec.new();
+        let mut tys: Vec<u32> = Vec.new();
+        let mut ok = true;
+        if !self.eat(38) {
+            self.expect(46, String.from("expected `|` to start closure parameters"));
+            loop {
+                let at = self.cur_span();
+                let pname = self.expect_ident(String.from("expected a closure parameter"));
+                let mut ty: u32 = ast.none_id();
+                if self.eat(18) { ty = self.type_expr(); }
+                let mut k: u64 = 0;
+                while k < from.len() {
+                    if from[k] == pname && ok {
+                        self.clos_err(String.from("duplicate closure parameter"), at);
+                        ok = false;
+                    }
+                    k += 1;
+                }
+                from.push(pname);
+                let unique: String = "{prefix}{pname}";
+                to.push(unique);
+                tys.push(ty);
+                if !self.eat(16) { break; }
+            }
+            self.expect(46, String.from("expected `|` to close closure parameters"));
+        }
+        let params = to;
+        let body = self.expr();
+        self.cap_from = from;
+        self.cap_to = to;
+        self.cap_stmts = Vec.new();
+        if ok { ok = self.capture(body, prefix); }
+        self.expect(17, String.from("expected `;` after a closure"));
+        let captures = self.cap_stmts;
+        self.cap_from = Vec.new();
+        self.cap_to = Vec.new();
+        self.cap_stmts = Vec.new();
+        if !ok { return Vec.new(); }
+        self.clos_names.push(name);
+        self.clos_params.push(params);
+        self.clos_tys.push(tys);
+        self.clos_body.push(body);
+        captures
+    }
+
+    // Rename the body's names to their hidden bindings, adding a capture
+    // binding for each free name. Only value expressions are allowed.
+    fn capture(&mut self, id: u32, prefix: String) -> bool {
+        let e = self.ast.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Ident(n) => {
+                let mut at = ast.none_id();
+                let mut k: u64 = 0;
+                while k < self.cap_from.len() {
+                    if self.cap_from[k] == n { at = k as u32; }
+                    k += 1;
+                }
+                if at == ast.none_id() {
+                    let unique: String = "{prefix}{n}";
+                    let value = self.ast.add_expr(ast.EKind.Ident(n), e.span);
+                    let st = self.let_node(unique, value, String.new(), 0, e.span);
+                    self.cap_stmts.push(st);
+                    at = self.cap_from.len() as u32;
+                    self.cap_from.push(n);
+                    self.cap_to.push(unique);
+                }
+                self.ast.exprs[id as u64] = ast.Expr { kind: ast.EKind.Ident(self.cap_to[at as u64]), span: e.span };
+                true
+            },
+            ast.EKind.Unary(_, x) => self.capture(x, prefix),
+            ast.EKind.Cast(x, _) => self.capture(x, prefix),
+            ast.EKind.Field(x, _) => self.capture(x, prefix),
+            ast.EKind.Binary(_, a, b) => self.capture(a, prefix) && self.capture(b, prefix),
+            ast.EKind.Index(a, b) => self.capture(a, prefix) && self.capture(b, prefix),
+            ast.EKind.Call(_, args) => self.capture_list(args, prefix),
+            ast.EKind.ArrayLit(args) => self.capture_list(args, prefix),
+            ast.EKind.MethodCall(r, _, args) => self.capture(r, prefix) && self.capture_list(args, prefix),
+            ast.EKind.Str(parts) => {
+                let mut i: u64 = 0;
+                while i < parts.len() {
+                    match parts[i] {
+                        ast.StrPart.Hole(x) => { if x != ast.none_id() && !self.capture(x, prefix) { return false; } },
+                        _ => {},
+                    }
+                    i += 1;
+                }
+                true
+            },
+            ast.EKind.Int(_) => true,
+            ast.EKind.Char(_) => true,
+            ast.EKind.Float(_) => true,
+            ast.EKind.Bool(_) => true,
+            _ => {
+                self.clos_err(String.from("closure bodies must be value expressions without control flow"), e.span);
+                false
+            },
+        }
+    }
+
+    fn capture_list(&mut self, args: Vec<u32>, prefix: String) -> bool {
+        let mut i: u64 = 0;
+        while i < args.len() {
+            if !self.capture(args[i], prefix) { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    // A fresh copy of a closure body (value expressions only, see `capture`).
+    fn clone_expr(&mut self, id: u32) -> u32 {
+        if id == ast.none_id() { return id; }
+        let e = self.ast.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Unary(op, x) => { let nx = self.clone_expr(x); self.ast.add_expr(ast.EKind.Unary(op, nx), e.span) },
+            ast.EKind.Cast(x, ty) => { let nx = self.clone_expr(x); self.ast.add_expr(ast.EKind.Cast(nx, ty), e.span) },
+            ast.EKind.Field(x, name) => { let nx = self.clone_expr(x); self.ast.add_expr(ast.EKind.Field(nx, name), e.span) },
+            ast.EKind.Binary(op, a, b) => {
+                let na = self.clone_expr(a);
+                let nb = self.clone_expr(b);
+                self.ast.add_expr(ast.EKind.Binary(op, na, nb), e.span)
+            },
+            ast.EKind.Index(a, b) => {
+                let na = self.clone_expr(a);
+                let nb = self.clone_expr(b);
+                self.ast.add_expr(ast.EKind.Index(na, nb), e.span)
+            },
+            ast.EKind.Call(name, args) => { let na = self.clone_list(args); self.ast.add_expr(ast.EKind.Call(name, na), e.span) },
+            ast.EKind.ArrayLit(args) => { let na = self.clone_list(args); self.ast.add_expr(ast.EKind.ArrayLit(na), e.span) },
+            ast.EKind.MethodCall(r, name, args) => {
+                let nr = self.clone_expr(r);
+                let na = self.clone_list(args);
+                self.ast.add_expr(ast.EKind.MethodCall(nr, name, na), e.span)
+            },
+            ast.EKind.Str(parts) => {
+                let mut next: Vec<ast.StrPart> = Vec.new();
+                let mut i: u64 = 0;
+                while i < parts.len() {
+                    match parts[i] {
+                        ast.StrPart.Hole(x) => { let nx = self.clone_expr(x); next.push(ast.StrPart.Hole(nx)); },
+                        ast.StrPart.Lit(text, cps) => { next.push(ast.StrPart.Lit(text, cps)); },
+                    }
+                    i += 1;
+                }
+                self.ast.add_expr(ast.EKind.Str(next), e.span)
+            },
+            _ => self.ast.add_expr(e.kind, e.span),
+        }
+    }
+
+    fn clone_list(&mut self, args: Vec<u32>) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec.new();
+        let mut i: u64 = 0;
+        while i < args.len() {
+            out.push(self.clone_expr(args[i]));
+            i += 1;
+        }
+        out
+    }
+
+    // `f(args)` on closure `index`: `{ let param = arg; ...; body }`.
+    fn invoke(&mut self, index: u32, args: Vec<u32>, span: token.Span) -> u32 {
+        let params = self.clos_params[index as u64];
+        let tys = self.clos_tys[index as u64];
+        if args.len() != params.len() {
+            self.clos_err(String.from("wrong number of closure arguments"), span);
+            return self.ast.add_expr(ast.EKind.Bad, span);
+        }
+        let mut stmts: Vec<u32> = Vec.new();
+        let mut i: u64 = 0;
+        while i < params.len() {
+            let l = self.ast.add_let(ast.LetNode {
+                binding: ast.Binding.Value,
+                mutable: false,
+                name: params[i],
+                has_ty: tys[i] != ast.none_id(),
+                ty: tys[i],
+                init: args[i],
+                task: String.new(),
+                slot: 0,
+                span: span,
+            });
+            stmts.push(self.ast.add_stmt(ast.SKind.Let(l), span));
+            i += 1;
+        }
+        let body = self.clone_expr(self.clos_body[index as u64]);
+        let b = self.ast.add_block(ast.BlockNode {
+            unsafe_reason: String.new(),
+            stmts: stmts,
+            has_tail: true,
+            tail: body,
+            span: span,
+        });
+        self.ast.add_expr(ast.EKind.Block(b), span)
     }
 
     // --- tasks: lowered to `@start_w`, `@join_w`, `@cancel_w`, `@emit_s`,
@@ -835,7 +1138,11 @@ impl Parser {
             if !self.expect(101, String.from("expected `let` to bind a task result")) {
                 if self.pos == before { self.bump(); }
             } else {
+                let result_span = self.cur_span();
                 let result = self.expect_ident(String.from("expected the task result name"));
+                if self.clos_index(result) != ast.none_id() {
+                    self.clos_err(String.from("cannot shadow an active closure"), result_span);
+                }
                 self.expect(30, String.from("expected `=` after the task result"));
                 let name = self.expect_ident(String.from("expected an async function name"));
                 let args = self.call_args();
@@ -1345,7 +1652,13 @@ impl Parser {
             self.bump();
             if self.at(10) {
                 let args = self.call_args();
+                let ci = self.clos_index(name);
+                if ci != ast.none_id() { return self.invoke(ci, args, self.span_to(start)); }
                 return self.ast.add_expr(ast.EKind.Call(name, args), start);
+            }
+            if self.clos_index(name) != ast.none_id() {
+                self.clos_err(String.from("a local closure must be called directly"), start);
+                return self.ast.add_expr(ast.EKind.Bad, start);
             }
             if !self.no_struct && self.struct_lit_ahead() {
                 return self.struct_lit(String.new(), name, start);
@@ -1527,7 +1840,11 @@ impl Parser {
     fn for_expr(&mut self) -> u32 {
         let start = self.cur_span();
         self.bump();
+        let name_span = self.cur_span();
         let name = self.expect_ident(String.from("expected a loop variable after `for`"));
+        if self.clos_index(name) != ast.none_id() {
+            self.clos_err(String.from("cannot shadow an active closure"), name_span);
+        }
         self.expect(107, String.from("expected `in` in a `for` loop"));
         let saved = self.no_struct;
         self.no_struct = true;
@@ -1672,6 +1989,9 @@ impl Parser {
                 if only == String.from("_") {
                     return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Wild, span: self.span_to(start) });
                 }
+                if self.clos_index(only) != ast.none_id() {
+                    self.clos_err(String.from("cannot shadow an active closure in a pattern"), self.span_to(start));
+                }
                 return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Ident(only), span: self.span_to(start) });
             }
             return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Variant(path, false, Vec.new()), span: self.span_to(start) });
@@ -1706,6 +2026,14 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         tasks: Vec.new(),
         workers: Vec.new(),
         in_async: false,
+        clos_names: Vec.new(),
+        clos_params: Vec.new(),
+        clos_tys: Vec.new(),
+        clos_body: Vec.new(),
+        cap_from: Vec.new(),
+        cap_to: Vec.new(),
+        cap_stmts: Vec.new(),
+        clos_quiet: false,
     };
     p.program();
     p.finish()

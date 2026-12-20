@@ -11,7 +11,7 @@
 //! A file is compared only when both parsers accept it and `trainlint` does
 //! not declare it unsupported. `trainlint` declares a file unsupported when
 //! trainc lowers a construct that the Train parser keeps (tasks, `track`,
-//! closure statements, comparisons inside string interpolations); those files
+//! comparisons inside string interpolations); those files
 //! are counted and listed, never linted wrongly. Without clang the test prints
 //! a notice and passes without checking.
 use std::collections::BTreeMap;
@@ -159,6 +159,11 @@ const SNIPPETS: &[&str] = &[
     "depart { let myValue = 1; say(myValue); }",
     "fn ok() -> bool { true }\ndepart { let b = ok(); if b == true { say(1); } if ok() != true { say(2); } }",
     "depart { let f: fn(i64) -> i64 = |x| x + 1; say(f(2)); }",
+    // Closure statements, lowered by both parsers to hidden bindings and a
+    // block per call: captures count as uses, hidden names are never linted.
+    "depart { let k = 3; let unused = 4; let add = |x| x + k; say(add(1)); say(add(2)); }",
+    "depart { let k = 3; let mut m = 1; let never = |x| x + k + m; let flag = true; let test = |b| b == true; if test(flag) { say(1); } }",
+    "depart { let myBase = 2; let scale = |someValue: i64| someValue * myBase; let mut out = 0; for i in 0..3 { out = scale(out + i); } say(\"{scale(out)}\"); }",
     "depart { let b = true; if (b) == true { say(1); } if ((b == false)) { say(2); } if true == b { say(3); } }",
     "depart { let v = Vec.new(); if (v.len() > 0) == true { say(1); } if false != v.is_empty() { say(2); } }",
     "enum shape { circle_one, Square(i64), Tri }\ntrait shape_like { fn Area(&self) -> i64; fn Perimeter(&self) -> i64 { 0 } }\ndepart {}",

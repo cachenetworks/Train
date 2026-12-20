@@ -1,0 +1,4 @@
+// error: T0039
+struct B { on: fn(i64) -> i64 }
+fn dbl(x: i64) -> i64 { x * 2 }
+depart { let b = B { on: dbl }; say(b.on(1)); }
