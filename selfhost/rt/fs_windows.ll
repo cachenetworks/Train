@@ -342,6 +342,16 @@ no:
   ret i32 0
 }
 
+declare i32 @_isatty(i32)
+
+; Untested: written without a Windows machine.
+define i32 @tr_fs_stdin_tty() {
+  %r = call i32 @_isatty(i32 0)
+  %t = icmp ne i32 %r, 0
+  %v = zext i1 %t to i32
+  ret i32 %v
+}
+
 ; ---------------------------------------------------------------- clock
 
 declare i32 @QueryPerformanceCounter(ptr)

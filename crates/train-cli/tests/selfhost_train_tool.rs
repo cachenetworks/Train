@@ -1878,3 +1878,78 @@ fn hostile_registry_archives_are_refused_like_the_rust_tool() {
     }
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Runs `train repl` with `input` on standard input.
+fn repl_session(which: Which, tool: &Tool, input: &[u8]) -> Run {
+    use std::io::Write;
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let mut child = Command::new(exe)
+        .arg("repl")
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env_remove("TRAIN_CORE")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        err: String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
+    }
+}
+
+/// The diagnostic codes and failure lines of a session (the compilers word
+/// and place some diagnostics differently, and the Rust tool draws labels;
+/// the work directory's name differs).
+fn repl_headings(err: &str) -> Vec<String> {
+    err.lines()
+        .filter_map(|l| {
+            if l.starts_with("error [") || l.starts_with("warning [") {
+                return Some(l[..l.find(']').unwrap() + 1].to_string());
+            }
+            let at = l.find("/platform.train").map_or(l.len(), |at| l[..at].rfind(' ').map_or(0, |s| s + 1));
+            l.starts_with("train: ").then(|| l[..at].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn repl_evaluates_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let sessions: &[&[u8]] = &[
+        b"let x = 20\nx + 22\nfn sq(n: i64) -> i64 {\n    n * n\n}\nsq(x)\nsay(\"hi {x}\")\n:show\n:help\n",
+        b"let y: i32 = true\nlet y = 5\ny\n:reset\ny\n",
+        b"\n   \nstruct P { x: i64 }\nimpl P {\n    fn twice(&self) -> i64 { self.x * 2 }\n}\nlet p = P { x: 4 }\np.twice()\nsay(\"caf\xc3\xa9 {p.x}\")\nlet mut n = 0\nn += 3\nn\nif n > 2 {\n    say(\"big\")\n}\n:show\n",
+        b"say(\"before\")\nassert(false)\nsay(\"after\")\nlet s = \"{\"\ns\n:quit\nsay(\"never\")\n",
+        // (Inputs that do not parse are left out: the Train-written parser
+        // recovers from syntax errors differently from trainc's.)
+        b"board nowhere;\nlet z: bool = 1\nfn twice(n: i64) -> i64 { n * 2 }\ntwice(true)\ntwice(4)\n",
+        b"",
+    ];
+    for input in sessions {
+        let ra = repl_session(Which::Rust, tool, input);
+        let rb = repl_session(Which::Train, tool, input);
+        let shown = String::from_utf8_lossy(input);
+        assert_eq!((ra.code, rb.code), (0, 0), "{shown}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.out, rb.out, "{shown}: output differs\ntrain stderr: {}", rb.err);
+        assert_eq!(repl_headings(&ra.err), repl_headings(&rb.err), "{shown}\nrust: {}\ntrain: {}", ra.err, rb.err);
+    }
+    let rb = repl_session(Which::Train, tool, sessions[0]);
+    assert_eq!(rb.out.lines().take(3).collect::<Vec<_>>(), ["42", "400", "hi 20"]);
+
+    // `debug` is not ported (no debug information): a clear tool error.
+    let base = scratch("debug");
+    std::fs::create_dir_all(&base).unwrap();
+    let r = run_in(Which::Train, tool, &base, None, &["debug"]);
+    assert_eq!(r.code, 2, "{}", r.err);
+    assert!(r.err.contains("does not emit debug information"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(base);
+}

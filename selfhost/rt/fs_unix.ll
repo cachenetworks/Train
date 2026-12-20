@@ -138,6 +138,15 @@ define void @tr_fs_binary(i32 %fd) {
   ret void
 }
 
+declare i32 @isatty(i32)
+
+define i32 @tr_fs_stdin_tty() {
+  %r = call i32 @isatty(i32 0)
+  %t = icmp ne i32 %r, 0
+  %v = zext i1 %t to i32
+  ret i32 %v
+}
+
 declare i32 @chmod(ptr, i32)
 
 ; A directory (mode 0700) or an empty file (mode 0600) only this user can

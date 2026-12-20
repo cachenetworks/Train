@@ -36,6 +36,8 @@ unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
 unsafe extern "C" fn loco_fs_flush();
 unsafe extern "C" fn loco_fs_clock() -> i64;
 unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
+unsafe extern "C" fn loco_fs_out_byte(byte: i32);
+unsafe extern "C" fn loco_fs_stdin_tty() -> i32;
 unsafe extern "C" fn loco_sha_init();
 unsafe extern "C" fn loco_sha_byte(byte: i32);
 unsafe extern "C" fn loco_sha_finish();
@@ -441,6 +443,22 @@ pub fn run(command: Vec<i64>) -> i32 {
         i += 1;
     }
     unsafe("runs the command") { loco_run() }
+}
+
+// Write `bytes` to standard output as they are.
+pub fn out_bytes(bytes: Vec<i64>) {
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as i32;
+        unsafe("writes one byte to standard output") { loco_fs_out_byte(c); };
+        i += 1;
+    }
+}
+
+// Whether standard input is a terminal.
+pub fn stdin_is_tty() -> bool {
+    let r = unsafe("asks whether standard input is a terminal") { loco_fs_stdin_tty() };
+    r == 1
 }
 
 // Nanoseconds on a monotonic clock.

@@ -27,6 +27,7 @@ declare void @tr_fs_list_close()
 declare i32 @tr_fs_spawn(ptr, ptr, i32)
 declare i64 @tr_fs_clock()
 declare i32 @tr_fs_private(ptr, i32)
+declare i32 @tr_fs_stdin_tty()
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
 declare i32 @tr_fs_open_out(ptr)
@@ -678,6 +679,19 @@ define void @loco_fs_flush() {
   %out = call ptr @tr_stdout()
   %fl = call i32 @fflush(ptr %out)
   ret void
+}
+
+; Write one byte to standard output (the stream `say` writes to).
+define void @loco_fs_out_byte(i32 %byte) {
+  %out = call ptr @tr_stdout()
+  %r = call i32 @fputc(i32 %byte, ptr %out)
+  ret void
+}
+
+; 1 when standard input is a terminal, else 0.
+define i32 @loco_fs_stdin_tty() {
+  %r = call i32 @tr_fs_stdin_tty()
+  ret i32 %r
 }
 
 ; Nanoseconds on a monotonic clock, for measuring how long things take.
