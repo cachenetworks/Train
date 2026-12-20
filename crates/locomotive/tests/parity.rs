@@ -204,11 +204,18 @@ fn classify(id: &str, file: &Path, work: &Path, tools: Option<&Tools>) -> Class 
     let want: Vec<String> = reference.diagnostics.iter().map(|d| d.code.to_string()).collect();
     let got = match run_driver(tools, &[std::ffi::OsStr::new("--check"), file.as_os_str()]) {
         Ok(o) => {
-            let text = norm(&o.stdout);
-            if text.contains("T0099") {
+            // Diagnostics are on stderr in trainc's format, with source
+            // lines; only the header lines (`error [T0021]: ...`) carry codes.
+            let text = norm(&o.stderr);
+            let found: Vec<String> = text
+                .lines()
+                .filter_map(|l| l.strip_prefix("error ["))
+                .flat_map(|l| codes(&l[..l.len().min(5)]))
+                .collect();
+            if norm(&o.stdout).contains("T0099") || found.iter().any(|c| c == "T0099") {
                 return Class::Unsupported("self-host reported T0099".into());
             }
-            codes(&text)
+            found
         }
         Err(e) => return Class::Unsupported(e),
     };

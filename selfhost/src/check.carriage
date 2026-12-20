@@ -1485,7 +1485,7 @@ impl Checker {
     // T0022 for the assignment at `span` whose target's root variable
     // `root` is immutable (`place_what` says what the target is).
     fn immutable_target(&mut self, root: String, span: token.Span) {
-        let mut what = "cannot assign to a field of immutable variable `{root}`";
+        let mut what: String = "cannot assign to a field of immutable variable `{root}`";
         if self.place_what == 0 { what = "cannot assign twice to immutable variable `{root}`"; }
         if self.place_what == 1 { what = "cannot assign to an element of immutable variable `{root}`"; }
         self.diag(String.from("T0022"), what, span);
@@ -2969,7 +2969,8 @@ impl Checker {
                             }
                             if !self.rows_exhaustive(rows, variants[vi].payload) {
                                 if missing { names.push_str(", "); }
-                                names.push_str("{self.tname(st)}.{variants[vi].name}");
+                                let one: String = "{self.tname(st)}.{variants[vi].name}";
+                                names.push_str(one);
                                 missing = true;
                             }
                             vi += 1;
@@ -3674,8 +3675,8 @@ impl Checker {
             Ty.Array(i) => "[{self.tname(ty_from_code(self.arrays[i as u64].elem))}; {self.arrays[i as u64].len}]",
             Ty.Fn(i) => {
                 let f = self.fn_types[i as u64];
-                let mut out = "fn({self.args_label(f.params)})";
-                if f.ret != Ty.Unit { out.push_str(" -> {self.tname(f.ret)}"); }
+                let mut out: String = "fn({self.args_label(f.params)})";
+                if f.ret != Ty.Unit { out.push_str(" -> "); out.push_str(self.tname(f.ret)); }
                 out
             },
             Ty.Never => String.from("!"),

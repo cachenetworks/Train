@@ -366,14 +366,11 @@ fn trainself_finds_checks_and_names_libraries() {
         t.lines().filter_map(|l| l.strip_prefix("error [")?.split(']').next().map(str::to_string)).collect()
     };
     assert_eq!(codes(&ours), codes(&theirs));
-    // The output carries no source lines, so a program that quotes a diagnostic code
-    // in a comment is not mistaken for one that reports it.
+    // The output shows source lines as trainc's does, so a diagnostic code quoted in
+    // a comment can appear in it; the codes reported are those of the header lines.
     write("quoted.train", "// error: T0001 T0002\ndepart {\n    let x: i64 = true;\n}\n");
     let quoted = text(&full.run(&proj, &["--check", "quoted.train"], &[]));
-    assert!(
-        !quoted.contains("T0001") && quoted.contains("T0021") && quoted.contains("--> quoted.train:3:18"),
-        "{quoted}"
-    );
+    assert!(codes(&quoted) == ["T0021"] && quoted.contains("--> quoted.train:3:18"), "{quoted}");
 
     // Resolver diagnostics (visibility) name their file as well.
     write("helper.carriage", "carriage helper;\nfn hidden() -> i64 {\n    1\n}\npub fn f() -> i64 {\n    2\n}\n");

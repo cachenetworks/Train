@@ -47,8 +47,21 @@ struct Parser {
 
 // The spelling of the punctuation or keyword token with tag `t`.
 fn symbol(t: u32) -> String {
-    let names = ["(", ")", "{{", "}}", "[", "]", ",", ";", ":", "::", ".", "..", "..=", "->", "=>", "+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!", "&", "+=", "-=", "*=", "/=", "%=", "|", "?"];
-    if t >= 10 && t <= 47 { return String.from(names[(t - 10) as u64]); }
+    // Space-separated, in tag order from 10.
+    let names = String.from("( ) {{ }} [ ] , ; : :: . .. ..= -> => + - * / % = == != < <= > >= && || ! & += -= *= /= %= | ? ");
+    if t >= 10 && t <= 47 {
+        let mut skip = t - 10;
+        let mut from: u64 = 0;
+        let mut i: u64 = 0;
+        while i < names.len() {
+            if names.slice(i, i + 1) == String.from(" ") {
+                if skip == 0 { return names.slice(from, i); }
+                skip -= 1;
+                from = i + 1;
+            }
+            i += 1;
+        }
+    }
     if t == 101 { return String.from("let"); }
     if t == 107 { return String.from("in"); }
     String.from("token")
