@@ -668,6 +668,9 @@ impl Emitter {
             self.line(String.from("}}"));
             return dst;
         }
+        // `x == Option.None`: the right operand takes the left's shape, as the
+        // checker inferred it.
+        if ast.is_comparison(op) && (l.sidx != ast.none_id() || l.eidx != ast.none_id()) { self.set_hint(right, l); }
         let r = self.expr(right);
         self.operation(op, l, r)
     }

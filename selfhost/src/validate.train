@@ -4,6 +4,7 @@ board token;
 board lexer;
 board ast;
 board parser;
+board prelude;
 
 unsafe extern "C" fn loco_input_reject();
 
@@ -19,7 +20,8 @@ depart {
     if lexed.diags.len() + out.diags.len() > 0 {
         unsafe("terminates the process after reporting invalid source") { loco_input_reject(); };
     }
-    let errors = check.check(out.ast);
+    let tree = prelude.add(out.ast);
+    let errors = check.check(tree);
     for d in errors.slice(0, errors.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }

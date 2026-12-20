@@ -267,6 +267,14 @@ fn parse_piped_source() {
         (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i64) -> i32; depart { }"#, "T0085"),
         (r#"unsafe extern "C" fn abs(x: i32) -> i32; unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
         (r#"fn abs(x: i32) -> i32 { x } unsafe extern "C" fn abs(x: i32) -> i32; depart { }"#, "T0025"),
+        // Prelude `Option<T>` / `Result<T, E>` (train-types `prelude`).
+        ("fn half(n: i64) -> Option<i64> { if n % 2 == 0 { Option.Some(n / 2) } else { Option.None } } depart { match half(8) { Option.Some(v) => say(v), Option.None => say(0) } }", ""),
+        ("fn div(a: i64, b: i64) -> Result<i64, bool> { if b == 0 { Result.Err(false) } else { Result.Ok(a / b) } } depart { match div(9, 3) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } }", ""),
+        ("enum Option { A, B } depart { let x = Option.A; say(1); }", ""),
+        ("depart { let x: Option<i64> = Option.None; say(x == Option.None); }", ""),
+        ("depart { let x = Option.None; }", "T0070"),
+        ("depart { let x: Option<i64> = Option.Some(true); }", "T0021"),
+        ("depart { let x: Option<i64> = Option.None; say(Option.None == x); }", "T0070"),
         ("struct V { v: Vec<i64> } depart { let a = V { v: Vec.from([1]) }; say(a == V { v: Vec.from([1]) }); }", "T0028"),
     ] {
         std::fs::write(&fixture, source).unwrap();
@@ -369,6 +377,10 @@ fn parse_piped_source() {
         r#"unsafe extern "C" fn srand(s: u32); depart { unsafe("libc") { srand(1); }; say(2); }"#,
         r#"unsafe fn g() -> i64 { 4 } depart { say(unsafe("g") { g() }); }"#,
         r#"unsafe extern "C" fn abs(x: i32) -> i32; depart { unsafe("a") { let f = { abs(-1) }; say(f); }; }"#,
+        "fn half(n: i64) -> Option<i64> { if n % 2 == 0 { Option.Some(n / 2) } else { Option.None } } depart { match half(8) { Option.Some(v) => say(v), Option.None => say(0) } match half(3) { Option.Some(v) => say(v), Option.None => say(-1) } }",
+        "fn div(a: i64, b: i64) -> Result<i64, bool> { if b == 0 { Result.Err(false) } else { Result.Ok(a / b) } } depart { match div(9, 3) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } match div(1, 0) { Result.Ok(v) => say(v), Result.Err(e) => say(e) } }",
+        "enum Option { A, B } depart { let x = Option.A; say(1); }",
+        "depart { let x: Option<i64> = Option.None; let y = Option.Some(3); say(x == Option.None); say(y == Option.Some(3)); }",
     ] {
         let (status, code) = run(source.as_bytes());
         assert_eq!(status, Some(0), "{code}");

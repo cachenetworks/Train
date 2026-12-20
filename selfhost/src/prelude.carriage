@@ -1,0 +1,51 @@
+carriage prelude;
+
+// trainc's prelude: `Result<T, E> { Ok(T), Err(E) }` and
+// `Option<T> { Some(T), None }`, visible in every module unless the program
+// declares its own type of that name (train-types `prelude`, which inserts
+// them with `or_insert`). The declarations are parsed into the program's arena
+// after its own items, so every later pass sees them as ordinary generic
+// enums. Their spans index this prelude text, not the program; nothing in
+// them can produce a diagnostic.
+board ast;
+board lexer;
+board parser;
+
+// `pub enum Result<T, E> { Ok(T), Err(E) }` as source bytes (there is no
+// per-byte access to a `String` to build this from text).
+fn result_source() -> Vec<i64> {
+    Vec.from([112, 117, 98, 32, 101, 110, 117, 109, 32, 82, 101, 115, 117, 108, 116, 60, 84, 44, 32, 69, 62, 32, 123, 32, 79, 107, 40, 84, 41, 44, 32, 69, 114, 114, 40, 69, 41, 32, 125])
+}
+
+// `pub enum Option<T> { Some(T), None }` as source bytes.
+fn option_source() -> Vec<i64> {
+    Vec.from([112, 117, 98, 32, 101, 110, 117, 109, 32, 79, 112, 116, 105, 111, 110, 60, 84, 62, 32, 123, 32, 83, 111, 109, 101, 40, 84, 41, 44, 32, 78, 111, 110, 101, 32, 125])
+}
+
+fn declares(tree: ast.Ast, name: String) -> bool {
+    let mut i: u64 = 0;
+    while i < tree.enums.len() {
+        if tree.enums[i].name == name { return true; }
+        i += 1;
+    }
+    i = 0;
+    while i < tree.structs.len() {
+        if tree.structs[i].name == name { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn append(tree: ast.Ast, source: Vec<i64>) -> ast.Ast {
+    let lexed = lexer.lex(source);
+    let out = parser.parse_into(tree, lexed.tokens);
+    out.ast
+}
+
+// Add the prelude enums the program does not declare itself.
+pub fn add(tree: ast.Ast) -> ast.Ast {
+    let mut t = tree;
+    if !declares(t, String.from("Result")) { t = append(t, result_source()); }
+    if !declares(t, String.from("Option")) { t = append(t, option_source()); }
+    t
+}

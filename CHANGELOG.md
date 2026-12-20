@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted prelude: `Option<T>` (`Some`, `None`) and `Result<T, E>` (`Ok`,
+  `Err`) are added to every program that does not declare its own type of that
+  name (`selfhost/src/prelude.carriage`, used by all four drivers), as in
+  train-types. A comparison's right operand now takes the left operand's type
+  as its expected type, so `x == Option.None` infers `T` in the checker and
+  the emitter.
 - Parity harness: builds the self-hosted `check_paths`/`compile_paths` drivers
   with `trainc` and the runtime shims instead of `train run` (which could not
   link the stdin shim, so every case looked like an empty diagnostic list),

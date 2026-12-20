@@ -26,6 +26,7 @@ checking, generic functions, structs and enums without trait bounds (inferred ty
 element assignment, `pop`, `slice`, `for` over a `Vec`/`Slice`, `Slice<T>`,
 and `String`/struct/enum elements), `String.slice`, `==`/`!=` on structs and enums of scalars,
 `unsafe extern "C"` imports, `unsafe fn` and `unsafe("reason")` blocks,
+the prelude `Option<T>`/`Result<T, E>`,
 functions, `if`/`else`, `while`,
 `loop`/`break`/`continue`, integer-range `for`, `let`,
 assignment, `say`/`assert`) performs literal inference and move/borrow checking

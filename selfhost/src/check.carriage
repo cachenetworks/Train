@@ -798,6 +798,9 @@ impl Checker {
         } else {
             lt = self.expr(left, numeric_hint);
             if int_type(lt) { numeric_hint = lt; }
+            // A comparison expects its right operand to have the left's type,
+            // so `x == Option.None` infers `T` from `x` as in train-types.
+            if comparison && lt != Ty.Error && lt != Ty.Never { numeric_hint = lt; }
             rt = self.expr(right, numeric_hint);
         }
         if lt == Ty.Error || rt == Ty.Error { return Ty.Error; }

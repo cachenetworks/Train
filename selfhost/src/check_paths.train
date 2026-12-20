@@ -5,6 +5,7 @@ board token;
 board lexer;
 board ast;
 board parser;
+board prelude;
 board loader;
 
 unsafe extern "C" fn loco_input_reject();
@@ -30,7 +31,7 @@ depart {
     if resolved.diags.len() > 0 {
         unsafe("exit after reporting name errors") { loco_input_reject(); };
     }
-    let errors = check.check_program(resolved.ast);
+    let errors = check.check_program(prelude.add(resolved.ast));
     for d in errors.slice(0, errors.len()) {
         say("{d.code} at {d.start}..{d.end}: {d.msg}");
     }
