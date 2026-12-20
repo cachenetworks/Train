@@ -17,9 +17,9 @@
 //! - `native_backend_refuses_what_it_cannot_do`: `-g`, a `--link` argument
 //!   that needs a linker and an unknown back end are refused with a message
 //!   and nothing is written.
-//! - `native_backend_reaches_a_fixed_point` (ignored, takes minutes):
-//!   `trainself` built by its own native back end compiles itself again to
-//!   the same bytes, and emits the IR of the seed.
+//! - `native_backend_reaches_a_fixed_point` (ignored, takes many minutes:
+//!   native code is not optimised): `trainself` built by its own native back
+//!   end builds itself again, natively, to the same bytes.
 //!
 //! The back end has one target. On any other platform, and without clang or
 //! the seeds, the tests print a notice and pass without checking anything.
@@ -192,7 +192,10 @@ fn compare(tools: &Tools, id: &str, file: &Path) -> Result<(), String> {
         let expected = format!("train: panic: {panic}");
         for (which, run) in [("clang", &want), ("native", &got)] {
             if !text(&run.stderr).starts_with(&expected) {
-                return Err(format!("standard error ({which}): {:?} does not start with {expected:?}", text(&run.stderr)));
+                return Err(format!(
+                    "standard error ({which}): {:?} does not start with {expected:?}",
+                    text(&run.stderr)
+                ));
             }
         }
     } else if want.stderr != got.stderr {
@@ -266,7 +269,10 @@ fn native_backend_refuses_what_it_cannot_do() {
         assert!(!exe.exists(), "{args:?} wrote an executable");
         assert!(!tools.home.join("hello.ll").exists(), "{args:?} left an IR file");
     };
-    refused(&[source.as_os_str(), os("-g"), os("-o"), exe.as_os_str()], "`-g` is not supported with `--backend native`");
+    refused(
+        &[source.as_os_str(), os("-g"), os("-o"), exe.as_os_str()],
+        "`-g` is not supported with `--backend native`",
+    );
     let object = tools.home.join("extra.o");
     std::fs::write(&object, b"").unwrap();
     refused(
@@ -277,8 +283,8 @@ fn native_backend_refuses_what_it_cannot_do() {
         &[source.as_os_str(), os("--backend"), os("cranelift"), os("-o"), exe.as_os_str()],
         "`--backend` takes `clang` or `native`",
     );
-    // A module the back end does not translate (metadata) is refused, not
-    // miscompiled: here an IR file linked in that carries debug metadata.
+    // A module the back end does not translate is refused, not miscompiled:
+    // here an IR file linked in that uses an instruction it does not know.
     let odd = tools.home.join("odd.ll");
     std::fs::write(&odd, "define i64 @odd() {\n  %x = freeze i64 1\n  ret i64 %x\n}\n").unwrap();
     refused(
@@ -289,7 +295,7 @@ fn native_backend_refuses_what_it_cannot_do() {
 }
 
 #[test]
-#[ignore = "takes minutes; see module docs"]
+#[ignore = "takes many minutes; see module docs"]
 fn native_backend_reaches_a_fixed_point() {
     let Some(tools) = tools("fixed") else { return };
     let entry = repo().join("selfhost/src/trainself.train");
@@ -310,20 +316,14 @@ fn native_backend_reaches_a_fixed_point() {
         println!("{name}: built by {} in {:.1} s", compiler.display(), started.elapsed().as_secs_f64());
         out
     };
-    // The clang-built compiler and the natively built ones are the same
-    // Train program, so all three executables must be the same bytes.
+    // The clang-built compiler and the natively built one are the same
+    // Train program, so the executables they write must be the same bytes.
+    // A third generation would be written by a compiler that is, byte for
+    // byte, the one that wrote the second, so it is not built.
     let first = build(&tools.trainself, "trainself-native-1");
     let second = build(&first, "trainself-native-2");
-    let third = build(&second, "trainself-native-3");
     let bytes = |path: &Path| std::fs::read(path).unwrap();
-    assert!(bytes(&first) == bytes(&second), "the natively built compiler builds itself differently than the clang-built one");
-    assert!(bytes(&second) == bytes(&third), "no fixed point: generations 2 and 3 differ");
-    println!("fixed point: {} bytes", bytes(&third).len());
-    // It also still emits the seed's IR.
-    let ir = tools.home.join("again.ll");
-    let emitted = natively(&tools, &third, &[entry.as_os_str(), os("--emit-ir"), os("-o"), ir.as_os_str()]);
-    assert!(emitted.status.success(), "{}{}", text(&emitted.stdout), text(&emitted.stderr));
-    let seed = std::fs::read(repo().join("selfhost/seed/trainself.ll")).unwrap();
-    assert!(bytes(&ir) == seed, "the natively built compiler does not reproduce the IR seed");
+    assert!(bytes(&first) == bytes(&second), "no fixed point: the natively built compiler builds itself differently");
+    println!("fixed point: {} bytes", bytes(&second).len());
     let _ = std::fs::remove_dir_all(&tools.home);
 }

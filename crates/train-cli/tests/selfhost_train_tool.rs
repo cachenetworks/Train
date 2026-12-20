@@ -14,6 +14,8 @@
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
 //! `CARGO_BIN_EXE_train` binary. Without clang it prints a notice and passes.
+//! With `TRAIN_TOOL_BACKEND=native` the tools are built by `trainself`'s
+//! native back end instead (see `native_backend`).
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -31,6 +33,14 @@ fn clang() -> Option<PathBuf> {
     }
     let installed = Path::new(r"C:\Program Files\LLVM\bin\clang.exe");
     installed.is_file().then(|| installed.to_path_buf())
+}
+
+/// `TRAIN_TOOL_BACKEND=native` builds the Train-written tools with
+/// `trainself --backend native` (D-090, Linux x86-64 only) instead of clang,
+/// so that this whole file checks natively generated code. The programs the
+/// tool itself builds still go through clang.
+fn native_backend() -> bool {
+    std::env::var("TRAIN_TOOL_BACKEND").is_ok_and(|v| v == "native")
 }
 
 struct Tool {
@@ -108,6 +118,9 @@ fn build_tool() -> Option<Tool> {
         .env_remove("TRAIN_RT")
         .env("TRAIN_CORE", root.join("core"))
         .env("TRAIN_CLANG", &clang);
+    if native_backend() {
+        compile.args(["--backend", "native"]);
+    }
     for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
         compile.arg("--link").arg(home.join("rt").join(name));
     }
@@ -906,6 +919,9 @@ fn trainfmt(tool: &Tool) -> &'static Path {
             .env_remove("TRAIN_RT")
             .env("TRAIN_CORE", root.join("core"))
             .env("TRAIN_CLANG", &tool.clang);
+        if native_backend() {
+            compile.args(["--backend", "native"]);
+        }
         for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
             compile.arg("--link").arg(tool.home.join("rt").join(name));
         }
