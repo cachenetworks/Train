@@ -622,3 +622,25 @@ typedefs are emitted last, in dependency order. Instance numbers follow
 first-use order, so output is deterministic. The result of `if`/`match` is now
 declared after its branches so it can have a struct or enum C type.
 
+## D-057: Self-hosted traits by registry, `Self` parameters and per-impl method copies
+
+*Proposed.* A trait is a `TraitInfo` holding method signatures resolved with a
+fresh `Ty.Param` standing for `Self`. `impl Trait for Struct` registers its
+methods as ordinary methods of the struct (trait and inherent methods share a
+namespace, as in trainc), re-resolves each trait signature with `Self` bound to
+the struct and compares receiver, parameters and result (T0073), and copies
+every default method the impl does not override as a `Method` with an `origin`.
+Default bodies are checked once with `Self` opaque; a failing body is not
+checked again per impl (as trainc). `<T: A + B>` is kept by the parser as the
+text `T: A + B`; `ast.bare_name`/`ast.bound_names` split it. Bounds become
+(param, trait) pairs; a method call on a `Ty.Param` receiver must come from a
+bound (T0039) with `Self` substituted by that parameter, a call checks each
+bound against the inferred argument (T0074, no instance after a failure), and
+instance bodies are re-checked with concrete types so the call resolves to the
+struct's method. The C backend has no type table, so dispatch is free: an
+instance's receiver value already carries its struct. Trait method nodes are
+never emitted as plain functions; each impl contributes `mt_<sidx>_<name>`
+for its methods and for defaults it inherits. Checker diagnostics are sorted
+by position because trainc sorts them. Impls on enums, built-in types and
+generic types, generic trait methods and bounds on type declarations are
+rejected with T0099 until the method machinery supports them.

@@ -15,7 +15,8 @@
   report T0071), and generic function instances are capped at 1000 as in
   `trainc`. A generic enum whose payload is a struct or enum checks but is
   rejected by the C backend with T0099, like non-generic ones. Trait-bounded
-  generics (`<T: Trait>`), explicit type arguments and generic methods stay
+  generic functions (`<T: Trait>`) are supported (D-057); explicit type
+  arguments, generic methods and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
   the expected type of a `let` annotation, function result or `return`; a type
   argument only a later use would determine is rejected.
@@ -23,8 +24,13 @@
   that copy or push owned values grow the heap until allocation fails with
   `train: panic: allocation failed` (status 101), where trainc frees them.
   Freeing waits for scope-based drops, which depend on the ownership checks.
-- Self-hosted methods cover only inherent `impl` blocks on non-generic structs.
-  Methods on enums, trait or generic impls, `pub` visibility across modules
+- Self-hosted methods cover inherent and trait `impl` blocks on non-generic
+  structs. Impls on enums, built-in types (`impl Trait for u8`) and generic
+  types (`impl<T> Trait for Pair<T>`) are rejected with T0099 (the parity cases
+  `run-pass/traits` and `run-pass/trait_defaults` stay UNSUPPORTED for this
+  reason), as are trait-bound generic methods. In the C backend a method call
+  on a non-place struct value (`a.merge(b).merge(c)`) works only for `self` and
+  `&self` receivers. `pub` visibility across modules
   and unsafe/native/async/generic methods are rejected with T0099. A
   `&mut self` call needs a local or field-path receiver in the backend, and
   `self` by value does not check use-after-move (trainc does not either).

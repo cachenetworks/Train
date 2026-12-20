@@ -16,6 +16,14 @@ at 87a6bc1 (2026-12-20), before the generics and integer-width merges, over
 
 ### Self-hosted port (`selfhost/`, in progress)
 
+Traits (D-057): the checker registers trait declarations, checks `impl Trait
+for Struct` against them and supports `<T: A + B>` bounds on generic functions;
+the C backend copies default methods into each impl and reuses the per-instance
+monomorphization for static dispatch. Impls on enums, built-in and generic
+types are still T0099, so the two run-pass trait cases remain UNSUPPORTED in
+the parity harness; the two trait compile-fail cases MATCH (49 of 134 overall
+on this branch, with the same 10 unrelated MISMATCHes).
+
 The active Freight project reads source from stdin, lexes (UTF-8 with byte
 offsets), parses into an arena AST, type-checks and emits C. The parser covers
 structs, enums, match, loops, traits, impls, closures, interpolation and

@@ -14,6 +14,41 @@ pub fn none_id() -> u32 {
     4294967295
 }
 
+// A parsed type parameter is `T` or `T: A + B`. These split the two parts.
+pub fn bare_name(g: String) -> String {
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < g.len() {
+        let c = g.slice(i, i + 1);
+        if c == String.from(":") { break; }
+        out.push_str(c);
+        i += 1;
+    }
+    out
+}
+
+pub fn bound_names(g: String) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut cur = String.new();
+    let mut after = false;
+    let mut i: u64 = 0;
+    while i < g.len() {
+        let c = g.slice(i, i + 1);
+        if after {
+            if c == String.from("+") {
+                if cur.len() > 0 { out.push(cur); }
+                cur = String.new();
+            } else if c != String.from(" ") {
+                cur.push_str(c);
+            }
+        }
+        if c == String.from(":") { after = true; }
+        i += 1;
+    }
+    if cur.len() > 0 { out.push(cur); }
+    out
+}
+
 pub enum UnOp {
     Neg,
     Not,
