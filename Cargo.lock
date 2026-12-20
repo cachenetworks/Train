@@ -533,6 +533,7 @@ dependencies = [
  "train-ast",
  "train-codegen",
  "train-diagnostics",
+ "train-fmt",
  "train-lexer",
  "train-lint",
  "train-parser",

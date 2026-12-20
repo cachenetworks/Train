@@ -2,6 +2,17 @@
 
 **Current version:** 1.0.0 "All Aboard" (2026-12-19)
 
+## Formatter in Train (D-073)
+
+`selfhost/src/fmt.carriage` ports Rail (`crates/train-fmt`) to Train and
+`selfhost/src/trainfmt.train` is its command line, built by `trainself`
+(`scripts/trainself_bootstrap.py --install DIR` installs `DIR/trainfmt`).
+`selfhost_fmt` compiles it with a seed-built `trainself` and compares it with
+`train_fmt::format` on all 222 Train files of the repository plus 55 further
+inputs (the Rust unit-test inputs and corner cases): 266 give identical bytes
+(198 of them already formatted), 11 are refused with the same message; a second
+run changes nothing. `trainfmt` takes files, not a project directory.
+
 ## Library separation (D-064)
 
 Railway (`railway/`) and the core prelude (`core/`) are external directories

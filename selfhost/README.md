@@ -55,3 +55,13 @@ clang -Wno-override-module program.ll rt.o -o program
 
 Tests: `cargo test -p locomotive --test selfhost_llvm` (skips without clang;
 `TRAIN_CLANG` selects it) and the ignored `selfhost_llvm_fixed_point`.
+
+## Formatter
+
+`src/fmt.carriage` is Rail, the formatter, ported from `crates/train-fmt`;
+`src/trainfmt.train` is its command line (D-073). Build it with the installed
+compiler: `trainself src/trainfmt.train -o trainfmt --link rt/io.ll --link
+rt/cli.ll` (`scripts/trainself_bootstrap.py --install DIR` does this). `trainfmt
+[--check] [--quiet] FILE...` rewrites or checks the files, `trainfmt --out OUT
+FILE` writes the result elsewhere. Tested by `selfhost_fmt` against
+`train_fmt` on the whole repository.

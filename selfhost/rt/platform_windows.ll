@@ -83,3 +83,11 @@ define i64 @tr_fmt_g(i64 %buf, i64 %cap, i64 %prec, i64 %bits) {
   %r = sext i32 %n to i64
   ret i64 %r
 }
+
+; Make file descriptor 1 (standard output) refer to standard error.
+declare i32 @_dup2(i32, i32)
+
+define void @tr_stdout_to_stderr() {
+  %r = call i32 @_dup2(i32 2, i32 1)
+  ret void
+}

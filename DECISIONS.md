@@ -1019,3 +1019,32 @@ because the backend output changed (gen2 equals gen3). Still rejected: generic
 methods, function values in struct fields, floats, tasks, async, signals,
 array equality over boxed elements in the backend; `emit.carriage` rejects
 arrays and `str` with T0099.
+
+## D-073: The formatter in Train
+
+Status: accepted, implemented.
+
+`selfhost/src/fmt.carriage` is a line-by-line port of `crates/train-fmt`:
+the same token-stream walk (gaps split into line breaks and comments, a frame
+per open bracket, `breaks_after`, `space`), the same verification (the output
+must lex to the same tokens and comments, else the file is refused). It uses
+the self-hosted lexer unchanged and works on integer arrays (token tags and
+offsets) so no aggregate is copied in the loops. The one difference it has to
+paper over is the lexer message for an unexpected character: `trainc` names
+the character (`char::escape_default`), the Train lexer does not, so `fmt`
+adds it, because the refusal text is part of the observable behaviour.
+`trim_end` on comments follows Unicode white space, as Rust's does.
+
+`trainfmt` needs OS services the compiler did not: writing many files
+(`loco_out_begin` reuses standard output, so only one file per process),
+exit statuses other than 1, and messages on standard error. They are LLVM IR
+in `cli.ll` and the platform files (`loco_wfile_begin/byte/end`,
+`loco_exit`, `loco_stdout_to_stderr`, which points descriptor 1 at standard
+error so `say` reports there), as D-067 requires; none is C. They are not in
+the seeds, so no seed changed. A program using them links `io.ll` and `cli.ll`
+with `--link`. Messages and exit codes follow `train fmt` (1: a file was
+skipped or, with `--check`, needs formatting; 2: tool error). A file equal to
+its result after reading CRLF as LF is not rewritten, as in `train fmt`.
+
+Not ported: walking `src/` and `tests/` (no directory listing in the runtime)
+and the project lookup; files are named on the command line.

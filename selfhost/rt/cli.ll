@@ -13,6 +13,8 @@ declare i32 @fflush(ptr)
 declare i32 @fclose(ptr)
 declare i32 @system(ptr)
 declare i32 @remove(ptr)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fputc(i32, ptr)
 declare i32 @tr_argc()
 declare ptr @tr_argv()
 declare ptr @tr_self_path()
@@ -21,6 +23,7 @@ declare i32 @tr_is_windows()
 
 @cli.text = internal global [16385 x i8] zeroinitializer
 @cli.len = internal global i64 0
+@cli.wfile = internal global ptr null
 @cli.write_mode = private unnamed_addr constant [3 x i8] c"wb\00"
 @cli.env0 = private unnamed_addr constant [9 x i8] c"TRAIN_RT\00"
 @cli.env1 = private unnamed_addr constant [12 x i8] c"TRAIN_CLANG\00"
@@ -188,5 +191,71 @@ go:
   %r = call i32 @remove(ptr @cli.text)
   br label %done
 done:
+  ret void
+}
+
+; Write a file byte by byte (the formatter): `loco_wfile_begin` creates the
+; file named by the text buffer (binary, replacing it) and returns 1, or 0 on
+; failure; `loco_wfile_byte` appends one byte; `loco_wfile_end` closes it and
+; returns 1 if every byte was written. Unlike `loco_out_begin` it leaves
+; standard output alone, so many files can be written in one run.
+define i32 @loco_wfile_begin() {
+entry:
+  %ok = call i1 @cli.usable()
+  br i1 %ok, label %open, label %no
+open:
+  %f = call ptr @fopen(ptr @cli.text, ptr @cli.write_mode)
+  store ptr %f, ptr @cli.wfile, align 8
+  %failed = icmp eq ptr %f, null
+  br i1 %failed, label %no, label %yes
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
+define void @loco_wfile_byte(i32 %byte) {
+entry:
+  %f = load ptr, ptr @cli.wfile, align 8
+  %none = icmp eq ptr %f, null
+  br i1 %none, label %done, label %put
+put:
+  %r = call i32 @fputc(i32 %byte, ptr %f)
+  br label %done
+done:
+  ret void
+}
+
+define i32 @loco_wfile_end() {
+entry:
+  %f = load ptr, ptr @cli.wfile, align 8
+  %none = icmp eq ptr %f, null
+  br i1 %none, label %no, label %close
+close:
+  store ptr null, ptr @cli.wfile, align 8
+  %r = call i32 @fclose(ptr %f)
+  %ok = icmp eq i32 %r, 0
+  %v = zext i1 %ok to i32
+  ret i32 %v
+no:
+  ret i32 0
+}
+
+; End the process with the given status (the formatter's exit codes).
+declare void @exit(i32)
+
+define void @loco_exit(i32 %code) {
+  call void @exit(i32 %code)
+  unreachable
+}
+
+; After this, everything `say` prints goes to standard error (the formatter
+; reports on standard error and writes its results to files).
+declare void @tr_stdout_to_stderr()
+
+define void @loco_stdout_to_stderr() {
+  %out = call ptr @tr_stdout()
+  %flushed = call i32 @fflush(ptr %out)
+  call void @tr_stdout_to_stderr()
   ret void
 }
