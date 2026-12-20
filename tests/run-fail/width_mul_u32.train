@@ -1,0 +1,6 @@
+// panic: attempt to multiply with overflow
+fn op(a: u32, b: u32) -> u32 { a * b }
+depart {
+    say(op(2147483647, 2));
+    say(op(2147483648, 2));
+}

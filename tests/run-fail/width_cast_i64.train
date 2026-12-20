@@ -1,0 +1,6 @@
+// panic: value out of range for `i64` in `as` conversion
+fn op(v: u64) -> i64 { v as i64 }
+depart {
+    say(op(9223372036854775807));
+    say(op(9223372036854775808));
+}

@@ -1,0 +1,6 @@
+// panic: attempt to divide by zero
+fn op(a: i8, b: i8) -> i8 { a / b }
+depart {
+    say(op(127, 1));
+    say(op(127, 0));
+}

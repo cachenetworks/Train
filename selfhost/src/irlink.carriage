@@ -1,0 +1,379 @@
+carriage irlink;
+
+// Merging textual LLVM IR modules into one, so that clang optimises a program
+// together with its runtime: the checked arithmetic of `arith.ll`, the memory
+// helpers of `mem.ll` and the small functions of `rt.ll` are then inlined
+// instead of being called. clang alone does this; no llvm-link, lld or LTO
+// plugin is needed. Passing several `.ll` files to clang compiles each one
+// separately, which is what this replaces.
+//
+// Module 0 is the program and is copied unchanged except that its `declare`
+// lines for symbols another module defines are dropped. In the other modules
+// (the runtime):
+//
+//   - a function or variable with internal or private linkage whose name is
+//     also used by another module is renamed `NAME.mK` (K the module index);
+//   - a `declare` of a symbol some module defines, or one declared already,
+//     is dropped;
+//   - a function body longer than `big_body()` lines is marked `noinline`:
+//     inlining the large runtime functions everywhere makes clang several
+//     times slower for no measurable gain.
+//
+// The merge refuses (`ok` false, `why` says why) anything it does not
+// understand: quoted names, metadata, attribute groups, comdats, module asm,
+// target lines in a runtime module, bytes outside ASCII, a symbol defined by
+// two modules, or a program symbol with local linkage that a runtime module
+// defines globally. The caller then links the modules separately, as before.
+//
+// Bytes are `Vec<i64>`, as in the loader; the result is a `String` (the
+// modules are ASCII). A carriage return is dropped.
+
+board loader;
+
+pub struct Merged { pub ok: bool, pub why: String, pub text: String }
+
+// Runtime function bodies longer than this many lines are not inlined.
+fn big_body() -> u64 { 40 }
+
+fn hash_mod() -> i64 { 1000000007 }
+
+struct Linker {
+    // Every module's bytes, back to back; module `m` is `mstart[m]..mstart[m + 1]`
+    // and ends with a newline.
+    all: Vec<i64>,
+    mstart: Vec<u64>,
+    // One entry per line that names a symbol, in order: the line's span and
+    // module, its kind (1 `define`, 2 `declare`, 3 global variable), the
+    // name's span and hash, whether its linkage is local, and whether it is
+    // renamed `NAME.mK`.
+    sl: Vec<u64>,
+    se: Vec<u64>,
+    smod: Vec<u64>,
+    skind: Vec<u64>,
+    ns: Vec<u64>,
+    ne: Vec<u64>,
+    nh: Vec<i64>,
+    nlocal: Vec<bool>,
+    renamed: Vec<bool>,
+    // Modules with at least one renamed symbol, and the renamed entries.
+    mrename: Vec<bool>,
+    rlist: Vec<u64>,
+    why: String,
+}
+
+fn ident(c: i64) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 36 || c == 45
+}
+
+impl Linker {
+    fn starts(&self, at: u64, end: u64, word: Vec<i64>) -> bool {
+        if at + word.len() > end { return false; }
+        let mut i: u64 = 0;
+        while i < word.len() {
+            if self.all[at + i] != word[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    fn hash(&self, s: u64, e: u64) -> i64 {
+        let mut h: i64 = 7;
+        let mut i = s;
+        while i < e {
+            h = (h * 131 + self.all[i]) % hash_mod();
+            i += 1;
+        }
+        h
+    }
+
+    fn same(&self, a: u64, b: u64) -> bool {
+        if self.nh[a] != self.nh[b] { return false; }
+        let n = self.ne[a] - self.ns[a];
+        if self.ne[b] - self.ns[b] != n { return false; }
+        let mut i: u64 = 0;
+        while i < n {
+            if self.all[self.ns[a] + i] != self.all[self.ns[b] + i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    fn refuse(&mut self, why: String) -> bool {
+        if self.why.len() == 0 { self.why = why; }
+        false
+    }
+
+    // Find the symbol each line names. Only lines that start with `d`, `@`
+    // or (in a runtime module) a module-level keyword need a closer look.
+    fn scan(&mut self) -> bool {
+        let mut m: u64 = 0;
+        while m + 1 < self.mstart.len() {
+            let mut s = self.mstart[m];
+            let end = self.mstart[m + 1];
+            while s < end {
+                let mut e = s;
+                while self.all[e] != 10 { e += 1; }
+                if e > s {
+                    let c = self.all[s];
+                    if c == 100 || c == 64 || (m > 0 && (c == 33 || c == 36 || c == 37 || c == 97 || c == 109 || c == 115 || c == 116 || c == 117)) {
+                        if !self.line(m, s, e) { return false; }
+                    }
+                }
+                s = e + 1;
+            }
+            m += 1;
+        }
+        true
+    }
+
+    fn line(&mut self, m: u64, s: u64, e: u64) -> bool {
+        let mut kind: u64 = 0;
+        let mut local = false;
+        if self.starts(s, e, Vec.from([100, 101, 102, 105, 110, 101, 32])) {
+            kind = 1;
+            local = self.starts(s + 7, e, Vec.from([105, 110, 116, 101, 114, 110, 97, 108, 32]))
+                || self.starts(s + 7, e, Vec.from([112, 114, 105, 118, 97, 116, 101, 32]));
+        } else if self.starts(s, e, Vec.from([100, 101, 99, 108, 97, 114, 101, 32])) {
+            kind = 2;
+        } else if self.all[s] == 64 {
+            kind = 3;
+        } else if m > 0 {
+            // `!` metadata, `$` comdats, `%` named types, `attributes`,
+            // `module asm`, `source_filename`, `target`, `uselistorder`.
+            let c = self.all[s];
+            if c == 33 || c == 36 || c == 37
+                || self.starts(s, e, Vec.from([97, 116, 116, 114, 105, 98, 117, 116, 101, 115]))
+                || self.starts(s, e, Vec.from([109, 111, 100, 117, 108, 101, 32]))
+                || self.starts(s, e, Vec.from([115, 111, 117, 114, 99, 101, 95]))
+                || self.starts(s, e, Vec.from([116, 97, 114, 103, 101, 116, 32]))
+                || self.starts(s, e, Vec.from([117, 115, 101, 108, 105, 115, 116]))
+            {
+                return self.refuse(String.from("a runtime module has named types, metadata, attributes or target lines"));
+            }
+        }
+        if kind == 0 { return true; }
+        let mut a = s;
+        while a < e && self.all[a] != 64 { a += 1; }
+        if a + 1 >= e || self.all[a + 1] == 34 {
+            return self.refuse(String.from("a symbol name is quoted or missing"));
+        }
+        a += 1;
+        let mut b = a;
+        while b < e && ident(self.all[b]) { b += 1; }
+        if kind == 3 {
+            // `@name = internal ...` or `@name = private ...`
+            let mut k = b;
+            while k < e && self.all[k] == 32 { k += 1; }
+            if k >= e || self.all[k] != 61 { return true; }
+            k += 1;
+            while k < e && self.all[k] == 32 { k += 1; }
+            local = self.starts(k, e, Vec.from([105, 110, 116, 101, 114, 110, 97, 108, 32]))
+                || self.starts(k, e, Vec.from([112, 114, 105, 118, 97, 116, 101, 32]));
+        }
+        self.sl.push(s);
+        self.se.push(e);
+        self.smod.push(m);
+        self.skind.push(kind);
+        self.ns.push(a);
+        self.ne.push(b);
+        self.nh.push(self.hash(a, b));
+        self.nlocal.push(local);
+        self.renamed.push(false);
+        true
+    }
+
+    // Rename runtime locals whose names another module uses, and check that
+    // no symbol is defined twice.
+    fn resolve(&mut self) -> bool {
+        let n = self.sl.len();
+        let mut x: u64 = 0;
+        while x < n {
+            if self.skind[x] != 2 && self.nlocal[x] && self.smod[x] > 0 {
+                let mut y: u64 = 0;
+                while y < n {
+                    if self.smod[y] != self.smod[x] && self.same(x, y) { self.renamed[x] = true; }
+                    y += 1;
+                }
+                if self.renamed[x] {
+                    self.mrename[self.smod[x]] = true;
+                    self.rlist.push(x);
+                }
+            }
+            x += 1;
+        }
+        x = 0;
+        while x < n {
+            if self.skind[x] != 2 && !self.renamed[x] {
+                let mut y = x + 1;
+                while y < n {
+                    if self.skind[y] != 2 && !self.renamed[y] && self.smod[y] != self.smod[x] && self.same(x, y) {
+                        return self.refuse(String.from("a symbol is defined by two modules"));
+                    }
+                    y += 1;
+                }
+            }
+            x += 1;
+        }
+        true
+    }
+
+    // Whether the `declare` of entry `x` is dropped: a definition of the name
+    // survives, or an earlier `declare` is kept.
+    fn dropped(&self, x: u64) -> bool {
+        let mut y: u64 = 0;
+        while y < self.sl.len() {
+            if y != x && self.same(x, y) {
+                if self.skind[y] != 2 && !self.renamed[y] { return true; }
+                if self.skind[y] == 2 && y < x { return true; }
+            }
+            y += 1;
+        }
+        false
+    }
+
+    // Whether `@name` at `s..e` in module `m` is a renamed local of `m`.
+    fn renames(&self, m: u64, s: u64, e: u64) -> bool {
+        let h = self.hash(s, e);
+        let mut j: u64 = 0;
+        while j < self.rlist.len() {
+            let y = self.rlist[j];
+            if self.smod[y] == m && self.nh[y] == h && self.ne[y] - self.ns[y] == e - s {
+                let mut k: u64 = 0;
+                let mut eq = true;
+                while k < e - s {
+                    if self.all[s + k] != self.all[self.ns[y] + k] { eq = false; }
+                    k += 1;
+                }
+                if eq { return true; }
+            }
+            j += 1;
+        }
+        false
+    }
+
+    // Whether the function whose `define` line ends at `e` has more than
+    // `big_body()` lines before its closing `}` (or the module's end).
+    fn big(&self, e: u64, end: u64) -> bool {
+        let mut lines: u64 = 0;
+        let mut i = e + 1;
+        while i < end {
+            if self.all[i] == 125 && self.all[i - 1] == 10 && (i + 1 >= end || self.all[i + 1] == 10) {
+                return lines >= big_body();
+            }
+            if self.all[i] == 10 { lines += 1; }
+            i += 1;
+        }
+        lines >= big_body()
+    }
+
+    fn has_inline(&self, s: u64, e: u64) -> bool {
+        let word: Vec<i64> = Vec.from([105, 110, 108, 105, 110, 101]);
+        let mut i = s;
+        while i < e {
+            if self.starts(i, e, word) { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    fn emit(&self) -> String {
+        let mut out = String.new();
+        let mut k: u64 = 0;
+        let mut m: u64 = 0;
+        while m + 1 < self.mstart.len() {
+            let end = self.mstart[m + 1];
+            let renaming = self.mrename[m];
+            let mut s = self.mstart[m];
+            while s < end {
+                let mut e = s;
+                while self.all[e] != 10 { e += 1; }
+                let mut keep = true;
+                // Where ` noinline` goes: before the final `{` of a big runtime function.
+                let mut brace = e;
+                if k < self.sl.len() && self.sl[k] == s {
+                    let kind = self.skind[k];
+                    if kind == 2 && self.dropped(k) { keep = false; }
+                    if m > 0 && kind == 1 && e > s && self.all[e - 1] == 123 && !self.has_inline(s, e) && self.big(e, end) {
+                        brace = e - 1;
+                        while brace > s && self.all[brace - 1] == 32 { brace -= 1; }
+                    }
+                    k += 1;
+                }
+                if keep {
+                    let mut i = s;
+                    while i < e {
+                        if i == brace { out.push_str(" noinline"); }
+                        let c = self.all[i];
+                        out.push(c as u8 as char);
+                        i += 1;
+                        if c == 64 && renaming {
+                            let from = i;
+                            while i < e && ident(self.all[i]) {
+                                out.push(self.all[i] as u8 as char);
+                                i += 1;
+                            }
+                            if i > from && self.renames(m, from, i) {
+                                let tail: String = ".m{m}";
+                                out.push_str(tail);
+                            }
+                        }
+                    }
+                    out.push('\n');
+                }
+                s = e + 1;
+            }
+            m += 1;
+        }
+        out
+    }
+}
+
+// Merge the IR files at `paths` (each a byte path; the first is the program)
+// into one module.
+pub fn merge(paths: loader.Table) -> Merged {
+    let mut l = Linker {
+        all: Vec.new(), mstart: Vec.new(), sl: Vec.new(), se: Vec.new(), smod: Vec.new(), skind: Vec.new(),
+        ns: Vec.new(), ne: Vec.new(), nh: Vec.new(), nlocal: Vec.new(), renamed: Vec.new(),
+        mrename: Vec.new(), rlist: Vec.new(), why: String.new(),
+    };
+    let mut m: u64 = 0;
+    while m < paths.size() {
+        let path = paths.get(m);
+        let read = loader.read_file(path);
+        if !read.found {
+            let why: String = "cannot read `{loader.text(path)}`";
+            return Merged { ok: false, why: why, text: String.new() };
+        }
+        let bytes = read.bytes;
+        let mut plain = true;
+        let mut i: u64 = 0;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c < 0 || c > 126 || (c < 32 && c != 9 && c != 10 && c != 13) {
+                let why: String = "`{loader.text(path)}` holds a byte outside printable ASCII";
+                return Merged { ok: false, why: why, text: String.new() };
+            }
+            if c == 13 { plain = false; }
+            i += 1;
+        }
+        l.mstart.push(l.all.len());
+        l.mrename.push(false);
+        if m == 0 && plain {
+            l.all = bytes;
+        } else {
+            i = 0;
+            while i < bytes.len() {
+                if bytes[i] != 13 { l.all.push(bytes[i]); }
+                i += 1;
+            }
+        }
+        // Every module ends with a newline, so no line spans two modules.
+        if l.all.len() > l.mstart[m] && l.all[l.all.len() - 1] != 10 { l.all.push(10); }
+        m += 1;
+    }
+    l.mstart.push(l.all.len());
+    if !l.scan() || !l.resolve() {
+        return Merged { ok: false, why: l.why, text: String.new() };
+    }
+    Merged { ok: true, why: String.new(), text: l.emit() }
+}
