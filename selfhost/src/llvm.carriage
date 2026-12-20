@@ -41,8 +41,9 @@ struct GInst { fidx: u64, args: Vec<Value>, cname: String, ret: Value }
 // A method: the checker-style code of its impl's type (`1000 + struct`,
 // `2000 + enum`, or a scalar's `ty_code`; a generic type's template), its name
 // and node id in `tree.fns`, and the impl's type parameter names. A method of
-// a generic impl is emitted once per instance (`MInst`).
-struct EMeth { key: u32, name: String, node: u32, gnames: Vec<String>, ity: u32 }
+// a generic impl is emitted once per instance (`MInst`). `gnames` also lists
+// the method's own type parameters, after the impl's `nimpl`.
+struct EMeth { key: u32, name: String, node: u32, gnames: Vec<String>, ity: u32, nimpl: u64 }
 
 // One instantiation of a method of a generic impl.
 struct MInst { mi: u32, args: Vec<Value>, cname: String, ret: Value, selfv: Value, done: bool }
@@ -1053,32 +1054,71 @@ impl Emitter {
         let f = self.tree.fns[m.node as u64];
         let mut list = first;
         let mut vals: Vec<Value> = Vec.new();
+        // Type arguments of a generic method (the impl's, then its own): the
+        // receiver's instance fixes the impl's, the arguments bind the rest as
+        // they are evaluated and the expected result fills what is left.
+        // `hm`/`hb` are the bindings the expected result alone would give;
+        // they only shape a closure argument's expected function type.
+        let ng = m.gnames.len();
+        let mut um: Vec<Value> = Vec.new();
+        let mut ub: Vec<bool> = Vec.new();
+        let mut hm: Vec<Value> = Vec.new();
+        let mut hb: Vec<bool> = Vec.new();
+        if ng > 0 {
+            let mut known: Vec<Value> = Vec.new();
+            if rsh.sidx != ast.none_id() && self.estructs[rsh.sidx as u64].tmpl != ast.none_id() { known = self.estructs[rsh.sidx as u64].targs; }
+            else if rsh.eidx != ast.none_id() && self.eenums[rsh.eidx as u64].tmpl != ast.none_id() { known = self.eenums[rsh.eidx as u64].targs; }
+            self.begin_infer(m.gnames);
+            let mut j: u64 = 0;
+            while j < known.len() && j < m.nimpl { self.bind_param(j as u32, known[j]); j += 1; }
+            um = self.umap;
+            ub = self.ubound;
+            let h = self.find_hint(cid);
+            if h.kind >= 0 && f.has_ret {
+                if self.tree.types[f.ret as u64].name == String.from("Self") { self.unify_type(m.ity, h); } else { self.unify_type(f.ret, h); }
+            }
+            hm = self.umap;
+            hb = self.ubound;
+        }
         let mut i: u64 = 0;
         while i < margs.len() {
             if i < f.params.len() {
                 let pt = self.tree.params[f.params[i] as u64].ty;
-                if m.gnames.len() == 0 && self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
-                // A generic impl's method on a known instance: the receiver's
-                // type arguments give each argument its expected shape.
-                let mut targs: Vec<Value> = Vec.new();
-                let mut inst = false;
-                if rsh.sidx != ast.none_id() && self.estructs[rsh.sidx as u64].tmpl != ast.none_id() { targs = self.estructs[rsh.sidx as u64].targs; inst = true; }
-                else if rsh.eidx != ast.none_id() && self.eenums[rsh.eidx as u64].tmpl != ast.none_id() { targs = self.eenums[rsh.eidx as u64].targs; inst = true; }
-                if m.gnames.len() > 0 && inst && targs.len() == m.gnames.len() {
-                    let saved_names = self.tnames;
-                    let saved_vals = self.tvals;
-                    let saved_self = self.cur_self;
-                    let saved_selfv = self.cur_selfv;
-                    self.tnames = m.gnames;
-                    self.tvals = targs;
-                    self.cur_self = rsh.sidx;
-                    self.cur_selfv = shape(rsh);
-                    let ps = self.type_value(pt, false);
-                    self.tnames = saved_names;
-                    self.tvals = saved_vals;
-                    self.cur_self = saved_self;
-                    self.cur_selfv = saved_selfv;
-                    if ps.kind == 5 && ps.ecode != ast.none_id() { self.set_hint(margs[i], ps); }
+                if ng == 0 {
+                    if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                } else {
+                    // The parameter's shape under the callee's type arguments,
+                    // when all it mentions are known (from the receiver, the
+                    // earlier arguments or the expected result): a function
+                    // value argument is lifted to that function type.
+                    let mut wm = um;
+                    let mut wb = ub;
+                    let mut j: u64 = 0;
+                    while j < ng {
+                        if !wb[j] && hb[j] { wm[j] = hm[j]; wb[j] = true; }
+                        j += 1;
+                    }
+                    if self.type_bound_in(pt, m.gnames, wb) {
+                        let saved_names = self.tnames;
+                        let saved_vals = self.tvals;
+                        let saved_self = self.cur_self;
+                        let saved_selfv = self.cur_selfv;
+                        self.tnames = m.gnames;
+                        self.tvals = wm;
+                        if rsh.sidx != ast.none_id() || rsh.eidx != ast.none_id() {
+                            self.cur_self = rsh.sidx;
+                            self.cur_selfv = shape(rsh);
+                        }
+                        let ps = self.type_value(pt, false);
+                        self.tnames = saved_names;
+                        self.tvals = saved_vals;
+                        self.cur_self = saved_self;
+                        self.cur_selfv = saved_selfv;
+                        if ps.kind == 5 && ps.ecode != ast.none_id() {
+                            self.want = ps.ecode;
+                            self.set_hint(margs[i], ps);
+                        }
+                    }
                 }
             }
             let ov = self.expr(margs[i]);
@@ -1087,6 +1127,15 @@ impl Emitter {
             let ta = self.targ(v);
             list.push_str(ta);
             vals.push(v);
+            if ng > 0 && i < f.params.len() {
+                // Evaluating the argument may have run another inference.
+                self.unames = m.gnames;
+                self.umap = um;
+                self.ubound = ub;
+                self.unify_type(self.tree.params[f.params[i] as u64].ty, v);
+                um = self.umap;
+                ub = self.ubound;
+            }
             i += 1;
         }
         let mut cname: String = "mt_{m.key}_{m.name}";
@@ -1094,32 +1143,14 @@ impl Emitter {
         let mut rs = ast.none_id();
         let mut re = ast.none_id();
         let mut rec = ast.none_id();
-        if m.gnames.len() > 0 {
-            // A method of a generic impl: the receiver's instance fixes the
-            // type arguments; an associated function infers them from its
-            // arguments.
-            let mut shapes: Vec<Value> = Vec.new();
-            if rsh.sidx != ast.none_id() && self.estructs[rsh.sidx as u64].tmpl != ast.none_id() { shapes = self.estructs[rsh.sidx as u64].targs; }
-            else if rsh.eidx != ast.none_id() && self.eenums[rsh.eidx as u64].tmpl != ast.none_id() { shapes = self.eenums[rsh.eidx as u64].targs; }
-            else {
-                self.begin_infer(m.gnames);
-                let mut j: u64 = 0;
-                while j < vals.len() && j < f.params.len() {
-                    self.unify_type(self.tree.params[f.params[j] as u64].ty, vals[j]);
-                    j += 1;
-                }
-                // The expected result type fixes what no argument does.
-                let h = self.find_hint(cid);
-                if h.kind >= 0 && f.has_ret {
-                    if self.tree.types[f.ret as u64].name == String.from("Self") { self.unify_type(m.ity, h); } else { self.unify_type(f.ret, h); }
-                }
-                j = 0;
-                while j < self.ubound.len() {
-                    if !self.ubound[j] { return self.reject(span); }
-                    j += 1;
-                }
-                shapes = self.umap;
+        if ng > 0 {
+            let mut j: u64 = 0;
+            while j < ng {
+                if !ub[j] && hb[j] { um[j] = hm[j]; ub[j] = true; }
+                if !ub[j] { return self.reject(span); }
+                j += 1;
             }
+            let shapes = um;
             let at = self.meth_instance(mi, shapes);
             let g = self.minst[at];
             cname = g.cname;
@@ -1163,7 +1194,12 @@ impl Emitter {
         let at = self.minst.len();
         let cname: String = "mt_g{at}_{m.name}";
         let mut selfv = Value { code: String.new(), kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() };
-        if m.key >= 2000 { selfv.eidx = self.inst_enum(m.key - 2000, shapes); } else { selfv.sidx = self.inst_struct(m.key - 1000, shapes); }
+        // `Self` is the impl's type under the impl's own type arguments.
+        let mut ishapes: Vec<Value> = Vec.new();
+        let mut si: u64 = 0;
+        while si < m.nimpl && si < shapes.len() { ishapes.push(shapes[si]); si += 1; }
+        if m.nimpl == 0 { selfv = self.self_shape(m.key); }
+        else if m.key >= 2000 { selfv.eidx = self.inst_enum(m.key - 2000, ishapes); } else { selfv.sidx = self.inst_struct(m.key - 1000, ishapes); }
         let saved_names = self.tnames;
         let saved_vals = self.tvals;
         let saved_locals = self.locals;
@@ -1577,6 +1613,24 @@ impl Emitter {
         if self.ubound[k as u64] { return; }
         self.umap[k as u64] = shape(v);
         self.ubound[k as u64] = true;
+    }
+
+    // Is every one of `names` that type expression `tid` mentions bound?
+    fn type_bound_in(&self, tid: u32, names: Vec<String>, bound: Vec<bool>) -> bool {
+        let ty = self.tree.types[tid as u64];
+        if ty.is_array { return self.type_bound_in(ty.elem, names, bound); }
+        let mut k: u64 = 0;
+        while k < names.len() {
+            if ty.args.len() == 0 && names[k] == ty.name && !bound[k] { return false; }
+            k += 1;
+        }
+        let mut j: u64 = 0;
+        while j < ty.args.len() {
+            if !self.type_bound_in(ty.args[j], names, bound) { return false; }
+            j += 1;
+        }
+        if ty.name == String.from("fn") && ty.elem != ast.none_id() { return self.type_bound_in(ty.elem, names, bound); }
+        true
     }
 
     // Match a declared type expression against a value's shape, binding the
@@ -3693,7 +3747,9 @@ impl Emitter {
                 let mut j: u64 = 0;
                 while j < im.methods.len() {
                     let name = self.tree.fns[im.methods[j] as u64].name;
-                    self.emeths.push(EMeth { key: key, name: name, node: im.methods[j], gnames: gnames, ity: im.ty });
+                    let mut all = gnames;
+                    for own in self.tree.fns[im.methods[j] as u64].generics.slice(0, self.tree.fns[im.methods[j] as u64].generics.len()) { all.push(ast.bare_name(own)); }
+                    self.emeths.push(EMeth { key: key, name: name, node: im.methods[j], gnames: all, ity: im.ty, nimpl: gnames.len() });
                     j += 1;
                 }
                 // Default methods the impl does not override are copied in.
@@ -3708,7 +3764,7 @@ impl Emitter {
                         while k < td.methods.len() {
                             let dn = self.tree.fns[td.methods[k] as u64].name;
                             if td.defaults[k] && self.emeth_index(key, dn) == ast.none_id() {
-                                self.emeths.push(EMeth { key: key, name: dn, node: td.methods[k], gnames: gnames, ity: im.ty });
+                                self.emeths.push(EMeth { key: key, name: dn, node: td.methods[k], gnames: gnames, ity: im.ty, nimpl: gnames.len() });
                             }
                             k += 1;
                         }

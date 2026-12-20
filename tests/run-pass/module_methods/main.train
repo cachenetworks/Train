@@ -1,0 +1,15 @@
+// `pub` methods, associated functions and generic methods of another carriage.
+board depot;
+
+depart {
+    let mut e = depot.Engine.make(10);
+    say(e.fuel());
+    e.burn(3);
+    say(e.both());
+    say(e.honk());
+    let c = e.load('x');
+    let d = c.swap(e.name);
+    say(c.open());
+    say(d.open());
+    say(depot.spare().fuel());
+}

@@ -43,6 +43,9 @@ struct Parser {
     workers: Vec<String>,
     // Inside an `async fn` body, where `cancelled()` is the runtime query.
     in_async: bool,
+    // Set when a function had no body block: like trainc, the enclosing
+    // item is abandoned (the tokens up to the next item were skipped).
+    bail: bool,
     // Local-expansion closures in scope (`let f = |x| body;`), lowered as
     // train-parser lowers them: each closure's name, its parameters' hidden
     // names and type ids (`none_id()` when not annotated) and its renamed
@@ -222,10 +225,36 @@ impl Parser {
         let is_async = !is_unsafe && self.eat(122);
         if self.at(100) {
             let fi = self.parse_fn_decl(public, is_unsafe, false, foreign, is_async);
+            self.bail = false;
             self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
             return;
         }
-        self.err(String.from("T0012"), String.from("expected an item (`fn`, `struct`, `enum`, `depart`, `board`, `carriage`)"));
+        self.err(String.from("T0010"), String.from("expected an item (`fn`, `struct`, `enum`, `depart`, `board`, `carriage`)"));
+        self.recover_item();
+    }
+
+    // After an error at the item level, skip to the next token that can start
+    // an item, passing over whole `{{ ... }}` groups (trainc's `recover_item`).
+    fn recover_item(&mut self) {
+        loop {
+            let t = self.peek_tag();
+            if t == 0 || t == 100 || t == 124 || t == 119 || t == 125 || t == 126 || t == 114 || t == 115 || t == 116 || t == 117 { return; }
+            if t == 12 {
+                let mut depth: u64 = 0;
+                loop {
+                    let b = self.peek_tag();
+                    if b == 0 { break; }
+                    self.bump();
+                    if b == 12 { depth += 1; }
+                    if b == 13 {
+                        depth -= 1;
+                        if depth == 0 { break; }
+                    }
+                }
+            } else {
+                self.bump();
+            }
+        }
     }
 
     fn generics(&mut self) -> Vec<String> {
@@ -400,8 +429,13 @@ impl Parser {
         } else {
             let saved_async = self.in_async;
             self.in_async = is_async;
+            let missing = !self.at(12);
             body = self.block();
             self.in_async = saved_async;
+            if missing {
+                self.recover_item();
+                self.bail = true;
+            }
         }
         let f = ast.FnNode {
             public: public,
@@ -430,16 +464,16 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
-            let before = self.pos;
             let mpub = self.eat(119);
-            let munsafe = self.eat(121);
             if !self.at(100) {
-                self.err(String.from("T0012"), String.from("expected a method signature in the trait"));
-                if self.pos == before {
-                    self.bump();
-                }
+                // As in trainc, only plain `fn` is a trait method (no `unsafe`,
+                // `async` or imports); the rest of the trait is abandoned.
+                self.err(String.from("T0010"), String.from("expected `fn` inside a trait"));
+                self.recover_item();
+                return;
             } else {
-                let fid = self.parse_fn_decl(mpub, munsafe, true, false, false);
+                let fid = self.parse_fn_decl(mpub, false, true, false, false);
+                if self.bail { self.bail = false; return; }
                 let f = self.ast.fns[fid as u64];
                 methods.push(fid);
                 defaults.push(f.body != ast.none_id());
@@ -476,16 +510,16 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
-            let before = self.pos;
             let mpub = self.eat(119);
-            let munsafe = self.eat(121);
             if !self.at(100) {
-                self.err(String.from("T0012"), String.from("expected a method in the impl block"));
-                if self.pos == before {
-                    self.bump();
-                }
+                // As in trainc, only plain `fn` is a method (no `unsafe`,
+                // `async` or imports); the rest of the impl is abandoned.
+                self.err(String.from("T0010"), String.from("expected `fn` inside an `impl` block"));
+                self.recover_item();
+                return;
             } else {
-                let fid = self.parse_fn_decl(mpub, munsafe, false, false, false);
+                let fid = self.parse_fn_decl(mpub, false, false, false, false);
+                if self.bail { self.bail = false; return; }
                 methods.push(fid);
             }
         }
@@ -2026,6 +2060,7 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         tasks: Vec.new(),
         workers: Vec.new(),
         in_async: false,
+        bail: false,
         clos_names: Vec.new(),
         clos_params: Vec.new(),
         clos_tys: Vec.new(),

@@ -2495,6 +2495,8 @@ impl Emitter {
                 let mut j: u64 = 0;
                 while j < im.methods.len() {
                     let name = self.tree.fns[im.methods[j] as u64].name;
+                    // Methods with their own type parameters are LLVM-backend only.
+                    if self.tree.fns[im.methods[j] as u64].generics.len() > 0 { self.reject(self.tree.fns[im.methods[j] as u64].span); }
                     self.emeths.push(EMeth { key: key, name: name, node: im.methods[j], gnames: gnames, ity: im.ty });
                     j += 1;
                 }
