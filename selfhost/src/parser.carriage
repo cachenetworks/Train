@@ -5,11 +5,11 @@ carriage parser;
 // the lexer, it never stops at the first error: an unexpected token becomes a
 // diagnostic plus a best-effort node so parsing can continue.
 //
-// The parser records binding modes for later semantic analysis. String
-// interpolation and escape decoding are still pending.
+// Interpolation holes use the same expression parser and AST arena.
 
 board token;
 board ast;
+board lexer;
 
 fn max_depth() -> u32 {
     256
@@ -130,7 +130,11 @@ impl Parser {
         if self.at(125) {
             // board name;
             self.bump();
-            let name = self.expect_ident(String.from("expected a module name after `board`"));
+            let mut name = self.expect_ident(String.from("expected a module name after board"));
+            while self.eat(20) {
+                name.push_str(".");
+                name.push_str(self.expect_ident(String.from("expected module component")));
+            }
             self.expect(17, String.from("expected `;` after `board`"));
             self.ast.add_item(ast.IKind.BoardItem(name), self.span_to(start));
             return;
@@ -166,9 +170,32 @@ impl Parser {
             self.impl_block(start);
             return;
         }
+        if !public && self.at(1) && self.ident_at(self.pos) == String.from("signal") {
+            self.bump();
+            let name = self.expect_ident(String.from("expected signal name"));
+            self.expect(18, String.from("expected colon after signal name"));
+            let ty = self.type_expr();
+            self.expect(17, String.from("expected semicolon after signal"));
+            self.ast.add_item(ast.IKind.Signal(name, ty), self.span_to(start));
+            return;
+        }
         let is_unsafe = self.eat(121);
+        let foreign = is_unsafe && self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        if foreign {
+            self.bump();
+            let abi = match self.toks[self.pos].kind {
+                token.TokKind.Str(s, bytes) => s,
+                _ => String.new(),
+            };
+            if abi != String.from("C") || public {
+                self.err(String.from("T0085"), String.from("expected a private C import"));
+            }
+            self.eat(6);
+        }
+        let is_async = !is_unsafe && self.eat(122);
         if self.at(100) {
-            self.fn_item(public, is_unsafe, start);
+            let fi = self.parse_fn_decl(public, is_unsafe, false, foreign, is_async);
+            self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
             return;
         }
         self.err(String.from("T0012"), String.from("expected an item (`fn`, `struct`, `enum`, `depart`, `board`, `carriage`)"));
@@ -182,7 +209,15 @@ impl Parser {
                 if self.at(35) || self.peek_tag() == 0 {
                     break;
                 }
-                let name = self.expect_ident(String.from("expected a type parameter"));
+                let mut name = self.expect_ident(String.from("expected a type parameter"));
+                if self.eat(18) {
+                    name.push_str(": ");
+                    name.push_str(self.expect_ident(String.from("expected a trait bound")));
+                    while self.eat(25) {
+                        name.push_str(" + ");
+                        name.push_str(self.expect_ident(String.from("expected a trait bound")));
+                    }
+                }
                 g.push(name);
                 if !self.eat(16) {
                     break;
@@ -283,14 +318,9 @@ impl Parser {
         token.Span { start: start.start, end: s.start }
     }
 
-    fn fn_item(&mut self, public: bool, is_unsafe: bool, start: token.Span) {
-        let fi = self.parse_fn_decl(public, is_unsafe, false);
-        self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
-    }
-
     // Parse from the `fn` keyword through the body (or `;` when `allow_sig`
     // and the function is a bodyless trait signature). Returns the fn id.
-    fn parse_fn_decl(&mut self, public: bool, is_unsafe: bool, allow_sig: bool) -> u32 {
+    fn parse_fn_decl(&mut self, public: bool, is_unsafe: bool, allow_sig: bool, foreign: bool, is_async: bool) -> u32 {
         let start = self.cur_span();
         self.bump();
         let name = self.expect_ident(String.from("expected a function name"));
@@ -331,7 +361,9 @@ impl Parser {
             has_ret = true;
         }
         let mut body: u32 = ast.none_id();
-        if allow_sig && self.at(17) {
+        if foreign {
+            self.expect(17, String.from("expected semicolon after C import"));
+        } else if allow_sig && self.at(17) {
             self.bump();
         } else {
             body = self.block();
@@ -339,6 +371,8 @@ impl Parser {
         let f = ast.FnNode {
             public: public,
             is_unsafe: is_unsafe,
+            is_foreign: foreign,
+            is_async: is_async,
             name: name,
             generics: generics,
             receiver: receiver,
@@ -370,7 +404,7 @@ impl Parser {
                     self.bump();
                 }
             } else {
-                let fid = self.parse_fn_decl(mpub, munsafe, true);
+                let fid = self.parse_fn_decl(mpub, munsafe, true, false, false);
                 let f = self.ast.fns[fid as u64];
                 methods.push(fid);
                 defaults.push(f.body != ast.none_id());
@@ -416,7 +450,7 @@ impl Parser {
                     self.bump();
                 }
             } else {
-                let fid = self.parse_fn_decl(mpub, munsafe, false);
+                let fid = self.parse_fn_decl(mpub, munsafe, false, false, false);
                 methods.push(fid);
             }
         }
@@ -484,6 +518,21 @@ impl Parser {
 
     fn type_expr(&mut self) -> u32 {
         let start = self.cur_span();
+        if self.eat(100) {
+            self.expect(10, String.from("expected function type parameters"));
+            let mut params: Vec<u32> = Vec.new();
+            while !self.at(11) && !self.at(0) {
+                params.push(self.type_expr());
+                if !self.eat(16) { break; }
+            }
+            self.expect(11, String.from("expected end of parameter list"));
+            let mut result = ast.none_id();
+            if self.eat(23) { result = self.type_expr(); }
+            return self.ast.add_type(ast.TypeNode {
+                module: String.new(), name: String.from("fn"), args: params,
+                is_array: false, elem: result, arr_len: 0, span: self.span_to(start),
+            });
+        }
         if self.at(14) {
             // [ elem ; len ]
             self.bump();
@@ -553,10 +602,15 @@ impl Parser {
     // --- blocks and statements ---
 
     fn block(&mut self) -> u32 {
+        self.block_with_reason(String.new())
+    }
+
+    fn block_with_reason(&mut self, reason: String) -> u32 {
         let start = self.cur_span();
         if !self.expect(12, String.from("expected `{{` to open a block")) {
             // No block: return an empty one for recovery.
             return self.ast.add_block(ast.BlockNode {
+            unsafe_reason: reason,
                 stmts: Vec.new(),
                 has_tail: false,
                 tail: ast.none_id(),
@@ -598,6 +652,7 @@ impl Parser {
         }
         self.expect(13, String.from("expected `}}` to close a block"));
         self.ast.add_block(ast.BlockNode {
+            unsafe_reason: reason,
             stmts: stmts,
             has_tail: has_tail,
             tail: tail,
@@ -614,6 +669,7 @@ impl Parser {
             ast.EKind.If(c, t, el) => true,
             ast.EKind.While(c, b) => true,
             ast.EKind.Loop(b) => true,
+            ast.EKind.Track(b) => true,
             ast.EKind.Block(b) => true,
             ast.EKind.Match(s, arms) => true,
             ast.EKind.For(f) => true,
@@ -664,7 +720,16 @@ impl Parser {
     // --- expressions ---
 
     fn expr(&mut self) -> u32 {
-        self.assignment()
+        if self.depth >= max_depth() {
+            let span = self.cur_span();
+            self.err(String.from("T0007"), String.from("expression is nested too deeply"));
+            self.bump();
+            return self.ast.add_expr(ast.EKind.Bad, span);
+        }
+        self.depth += 1;
+        let result = self.assignment();
+        self.depth -= 1;
+        result
     }
 
     // Parse an expression with struct literals suppressed (for an `if`/`while`/
@@ -800,6 +865,10 @@ impl Parser {
                 } else {
                     e = self.ast.add_expr(ast.EKind.Field(e, name), start);
                 }
+            } else if t == 47 {
+                let start = self.cur_span();
+                self.bump();
+                e = self.ast.add_expr(ast.EKind.Try(e), start);
             } else if t == 14 {
                 let start = self.cur_span();
                 self.bump();
@@ -829,6 +898,118 @@ impl Parser {
         args
     }
 
+    fn string_error(&mut self, code: String, msg: String, offset: u64, end: u64) {
+        self.diags.push(token.Diag { code: code, msg: msg, start: offset, end: end });
+    }
+
+    // Append a delimited token stream to avoid copying the surrounding file
+    // for every hole. Its EOF prevents reads into the next expression.
+    fn hole(&mut self, src: Vec<i64>, base: u64) -> u32 {
+        let mut blank = true;
+        for c in src.slice(0, src.len()) {
+            if c == 34 {
+                self.string_error(String.from("T0011"), String.from("string literals are not allowed inside interpolations"), base, base + src.len());
+                return ast.none_id();
+            }
+            if c != 32 && c != 9 && c != 10 && c != 13 { blank = false; }
+        }
+        if blank {
+            self.string_error(String.from("T0011"), String.from("empty interpolation"), base, base + src.len());
+            return ast.none_id();
+        }
+        let sub = lexer.lex(src);
+        for d in sub.diags.slice(0, sub.diags.len()) {
+            self.string_error(d.code, d.msg, base + d.start, base + d.end);
+        }
+        let saved = self.pos;
+        let limit = self.n;
+        self.pos = self.toks.len();
+        for t in sub.tokens.slice(0, sub.tokens.len()) {
+            let span = token.Span { start: base + t.span.start, end: base + t.span.end };
+            self.toks.push(token.Token { kind: t.kind, span: span });
+        }
+        self.n = self.toks.len();
+        let id = self.expr_fresh();
+        if !self.at(0) {
+            self.err(String.from("T0010"), String.from("expected end of interpolation"));
+        }
+        self.pos = saved;
+        self.n = limit;
+        id
+    }
+
+    fn string_expr(&mut self, bytes: Vec<i64>, span: token.Span) -> u32 {
+        let base = span.start + 1;
+        let n = bytes.len();
+        let mut parts: Vec<ast.StrPart> = Vec.new();
+        let mut lit = String.new();
+        let mut i: u64 = 0;
+        while i < n {
+            let start = i;
+            let c = bytes[i];
+            i += 1;
+            if c == 92 {
+                let mut e: i64 = -1;
+                if i < n {
+                    e = bytes[i];
+                    i += 1;
+                }
+                if e == 110 { lit.push('\n'); }
+                else if e == 114 { lit.push('\r'); }
+                else if e == 116 { lit.push('\t'); }
+                else if e == 48 { lit.push('\0'); }
+                else if e == 92 || e == 34 || e == 123 || e == 125 { lit.push(e as u8 as char); }
+                else {
+                    while i < n && bytes[i] >= 128 && bytes[i] < 192 { i += 1; }
+                    self.string_error(String.from("T0005"), String.from("unknown escape sequence"), base + start, base + i);
+                }
+            } else if (c == 123 || c == 125) && i < n && bytes[i] == c {
+                lit.push(c as u8 as char);
+                i += 1;
+            } else if c == 125 {
+                self.string_error(String.from("T0011"), String.from("unmatched closing brace"), base + start, base + i);
+            } else if c == 123 {
+                let mut depth: u64 = 1;
+                let mut src: Vec<i64> = Vec.new();
+                while i < n {
+                    let b = bytes[i];
+                    i += 1;
+                    if b == 123 { depth += 1; }
+                    if b == 125 { depth -= 1; }
+                    if depth == 0 { break; }
+                    src.push(b);
+                }
+                if depth != 0 {
+                    self.string_error(String.from("T0011"), String.from("unclosed interpolation"), base + start, base + start + 1);
+                    break;
+                }
+                if lit.len() > 0 {
+                    parts.push(ast.StrPart.Lit(lit));
+                    lit = String.new();
+                }
+                let id = self.hole(src, base + start + 1);
+                if id != ast.none_id() { parts.push(ast.StrPart.Hole(id)); }
+            } else if c >= 0 && c < 128 {
+                lit.push(c as u8 as char);
+            } else {
+                let mut b: i64 = -1;
+                let mut d: i64 = -1;
+                let mut e: i64 = -1;
+                if i < n { b = bytes[i]; }
+                if i + 1 < n { d = bytes[i + 1]; }
+                if i + 2 < n { e = bytes[i + 2]; }
+                let v = lexer.decode_utf8(c, b, d, e);
+                if v < 0 { lit.push(65533 as u32 as char); }
+                else {
+                    lit.push(v as u32 as char);
+                    i = start + lexer.utf8_width(c);
+                }
+            }
+        }
+        if lit.len() > 0 || parts.len() == 0 { parts.push(ast.StrPart.Lit(lit)); }
+        self.ast.add_expr(ast.EKind.Str(parts), span)
+    }
+
     fn primary(&mut self) -> u32 {
         let start = self.cur_span();
         let t = self.peek_tag();
@@ -849,9 +1030,11 @@ impl Parser {
             return self.ast.add_expr(ast.EKind.Char(v), start);
         }
         if t == 6 {
-            let s = match k { token.TokKind.Str(x) => x, _ => String.new() };
             self.bump();
-            return self.ast.add_expr(ast.EKind.Str(s), start);
+            return match k {
+                token.TokKind.Str(text, bytes) => self.string_expr(bytes, start),
+                _ => self.ast.add_expr(ast.EKind.Bad, start),
+            };
         }
         if t == 112 {
             self.bump();
@@ -860,6 +1043,51 @@ impl Parser {
         if t == 113 {
             self.bump();
             return self.ast.add_expr(ast.EKind.Bool(false), start);
+        }
+        if t == 127 {
+            self.bump();
+            let body = self.block();
+            return self.ast.add_expr(ast.EKind.Track(body), self.span_to(start));
+        }
+        if t == 123 || (t == 1 && self.peek_tag_at(1) == 1) {
+            let mut op = self.ident_at(self.pos);
+            if t == 123 { op = String.from("await"); }
+            if t == 123 || op == String.from("spawn") || op == String.from("cancel") || op == String.from("listen") || op == String.from("emit") {
+                self.bump();
+                let target = self.expect_ident(String.from("expected task or signal name"));
+                let mut args: Vec<u32> = Vec.new();
+                if self.at(10) && op != String.from("cancel") {
+                    args = self.call_args();
+                    if t == 123 { op = String.from("await-call"); }
+                } else if t != 123 && op != String.from("cancel") {
+                    self.err(String.from("T0010"), String.from("expected argument list"));
+                }
+                return self.ast.add_expr(ast.EKind.Task(op, target, args), self.span_to(start));
+            }
+        }
+        if t == 121 {
+            self.bump();
+            self.expect(10, String.from("expected safety reason in parentheses"));
+            let mut reason = String.new();
+            let mut nonblank = false;
+            let mut braces = false;
+            match self.toks[self.pos].kind {
+                token.TokKind.Str(text, bytes) => {
+                    reason = text;
+                    for c in bytes.slice(0, bytes.len()) {
+                        if c != 32 && c != 9 && c != 10 && c != 13 { nonblank = true; }
+                        if c == 123 || c == 125 { braces = true; }
+                    }
+                }
+                _ => {}
+            }
+            if !nonblank || braces {
+                self.err(String.from("T0010"), String.from("expected a nonempty literal safety reason"));
+            }
+            self.eat(6);
+            self.expect(11, String.from("expected closing parenthesis after safety reason"));
+            let body = self.block_with_reason(reason);
+            return self.ast.add_expr(ast.EKind.Block(body), self.span_to(start));
         }
         if t == 46 {
             return self.closure_expr(false);
@@ -924,7 +1152,17 @@ impl Parser {
                 return self.ast.add_expr(ast.EKind.Call(name, args), start);
             }
             if !self.no_struct && self.struct_lit_ahead() {
-                return self.struct_lit(name, start);
+                return self.struct_lit(String.new(), name, start);
+            }
+            if !self.no_struct && self.at(20) && self.peek_tag_at(1) == 1 && self.peek_tag_at(2) == 12 {
+                let saved = self.pos;
+                self.bump();
+                let ty = self.ident_at(self.pos);
+                self.bump();
+                if self.struct_lit_ahead() {
+                    return self.struct_lit(name, ty, start);
+                }
+                self.pos = saved;
             }
             return self.ast.add_expr(ast.EKind.Ident(name), start);
         }
@@ -961,7 +1199,7 @@ impl Parser {
         one == 1 && self.peek_tag_at(2) == 18
     }
 
-    fn struct_lit(&mut self, name: String, start: token.Span) -> u32 {
+    fn struct_lit(&mut self, module: String, name: String, start: token.Span) -> u32 {
         self.bump();
         let mut fields: Vec<u32> = Vec.new();
         loop {
@@ -979,7 +1217,7 @@ impl Parser {
             }
         }
         self.expect(13, String.from("expected `}}` to close a struct literal"));
-        self.ast.add_expr(ast.EKind.StructLit(String.new(), name, fields), start)
+        self.ast.add_expr(ast.EKind.StructLit(module, name, fields), start)
     }
 
     fn array_expr(&mut self) -> u32 {

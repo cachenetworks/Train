@@ -6,13 +6,26 @@ board lexer;
 // exits with status 102 if stdin reports an I/O error.
 unsafe extern "C" fn loco_input_next() -> i32;
 
-pub fn read_source() -> Vec<i64> {
-    let mut source: Vec<i64> = Vec.new();
-    loop {
-        let byte = unsafe("loco_input_next only reads one byte from stdin") { loco_input_next() };
-        if byte < 0 { break; }
-        source.push(byte as i64);
-        if source.len() > lexer.max_source_bytes() { break; }
+// Return from a frame regularly so superseded immutable Vec snapshots
+// can be reclaimed while streaming a large file.
+struct Reader { source: Vec<i64> }
+
+impl Reader {
+    fn batch(&mut self) -> bool {
+        let mut i = 0;
+        while i < 128 {
+            let byte = unsafe("loco_input_next reads one byte from stdin") { loco_input_next() };
+            if byte < 0 { return false; }
+            self.source.push(byte as i64);
+            if self.source.len() > lexer.max_source_bytes() { return false; }
+            i += 1;
+        }
+        true
     }
-    source
+}
+
+pub fn read_source() -> Vec<i64> {
+    let mut reader = Reader { source: Vec.new() };
+    while reader.batch() {}
+    reader.source
 }

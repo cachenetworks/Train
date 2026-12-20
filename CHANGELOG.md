@@ -27,9 +27,25 @@ minor versions may contain breaking changes.
 - Self-hosted port (`selfhost/`) Stage 2b: `struct` and `enum` declarations,
   struct and array literals (`[a, b]`, `[v; n]`), `match` with patterns, and
   `for` loops over ranges and iterables, with a `no_struct` flag resolving the
-  `Name {`/block ambiguity. Eleven parser tests; sixteen self-hosted ticket
-  tests pass. `trait`/`impl` declarations, closures and interpolation decoding
-  remain.
+  `Name {`/block ambiguity. The parser also covers `trait`/`impl`
+  declarations, closures, move/borrow initializers and string-interpolation
+  decoding.
+- Self-hosted port (`selfhost/`) Stage 3: a scalar type checker
+  (`check.carriage`) with literal inference and move/borrow checking
+  (T0080/T0081/T0082), a scalar C backend (`emit.carriage`) over the
+  `checked.h` runtime, and stdin drivers (`validate.train` checks, `compile.train`
+  emits C). Covers `i8`–`i64`/`u8`–`u64`/`bool`/`char` (with UTF-8 `say`),
+  non-generic `struct`s (literals, field access/assignment, nesting, struct
+  parameters and returns), non-generic `enum`s with scalar payloads
+  (unit and payload variants) and `match` with exhaustiveness checking
+  (T0060), variant/literal/binding/wildcard patterns and payload bindings,
+  functions and recursion, `if`/`else`, `while`, `loop`/`break`/`continue`,
+  blocks, `let`, assignment, `say`/`assert` and checked arithmetic.
+  `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
+  checker and codegen against `trainc` (diagnostics, exit status and program
+  output); 38 self-hosted ticket tests pass. Constructs outside the
+  scalar subset are rejected with a diagnostic (T0099); self-compile is not yet
+  reached.
 - Self-hosted subset: owned `String` and `Vec<T>` (scalar `T`) with
   `String.new`, `String.from`, `Vec.new`, `Vec.from`, `len`, `push_str`,
   `push`, `pop`, indexing, element assignment, `==` on strings, `say` and

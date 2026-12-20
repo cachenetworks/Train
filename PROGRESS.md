@@ -6,11 +6,20 @@
 
 ### Self-hosted port (`selfhost/`, in progress)
 
-The active Freight project parses source from stdin into an arena AST and
-prints S-expressions. The Train lexer decodes UTF-8 and tracks byte offsets.
-The parser includes structs, enums, match, loops, traits, impls, closures and
-explicit move and borrow bindings. Interpolation decoding, semantic passes,
-code generation and self-compilation remain open. See [build instructions](selfhost/README.md).
+The active Freight project reads source from stdin, lexes (UTF-8 with byte
+offsets), parses into an arena AST, type-checks and emits C. The parser covers
+structs, enums, match, loops, traits, impls, closures, interpolation and
+explicit move and borrow bindings. A scalar type checker (`check.carriage`:
+`i8`–`i64`/`u8`–`u64`/`bool`/`char`, non-generic `struct`s, non-generic `enum`s
+and `match` with exhaustiveness checking, functions, `if`/`else`, `while`,
+`loop`/`break`/`continue`, `let`, assignment, `say`/`assert`) performs literal
+inference and move/borrow checking
+(T0080/T0081/T0082), and a scalar C backend (`emit.carriage`) over
+`runtime/checked.h` emits runnable programs. `crates/locomotive/tests/selfhost.rs`
+differentially tests the checker (diagnostics, exit status) and codegen (program
+output) against `trainc`. Constructs outside the scalar subset are rejected with
+T0099. Aggregates, strings, generics, the full semantic pass over them, and
+self-compilation remain open. See [build instructions](selfhost/README.md).
 
 ### Bootstrap subset (`bootstrap/self`)
 

@@ -1,0 +1,39 @@
+name: Clean bootstrap
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  stage0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release -p locomotive --bin trainc
+      - run: python3 -B bootstrap/self/build.py --seed target/release/trainc -o target/stage0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-stage0
+          path: target/stage0
+
+  clean:
+    needs: stage0
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 gcc libc6-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootstrap-stage0
+          path: target
+      - run: chmod +x target/stage0
+      - name: Verify two clean generations and output
+        run: |
+          printf '48\n14\n' > target/expected
+          python3 -B bootstrap/self/clean_verify.py target/stage0 --fixture tests/bootstrap/self/main.train --module tests/bootstrap/self/arithmetic.carriage --expected target/expected

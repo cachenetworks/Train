@@ -1,0 +1,1129 @@
+carriage check;
+
+// The scalar checker consumes a parsed arena. The caller must stop on lexer
+// or parser errors before calling check.
+board ast;
+board token;
+
+// `Struct(i)` names the i-th registered struct declaration. Its scalar payload
+// keeps `Ty` comparable with `==`, so the existing equality checks still work.
+enum Ty { Infer, Error, Never, Unit, Bool, Char, I8, I16, I32, I64, U8, U16, U32, U64, Struct(u32), Enum(u32) }
+
+fn name(ty: Ty) -> String {
+    match ty {
+        Ty.Infer => String.from("inferred type"),
+        Ty.Error => String.from("invalid type"),
+        Ty.Never => String.from("never"),
+        Ty.Unit => String.from("()"),
+        Ty.Bool => String.from("bool"),
+        Ty.Char => String.from("char"),
+        Ty.I8 => String.from("i8"),
+        Ty.I16 => String.from("i16"),
+        Ty.I32 => String.from("i32"),
+        Ty.I64 => String.from("i64"),
+        Ty.U8 => String.from("u8"),
+        Ty.U16 => String.from("u16"),
+        Ty.U32 => String.from("u32"),
+        Ty.U64 => String.from("u64"),
+        Ty.Struct(_) => String.from("a struct value"),
+        Ty.Enum(_) => String.from("an enum value"),
+    }
+}
+
+fn int_type(ty: Ty) -> bool {
+    int_max(ty) > 0
+}
+
+fn signed(ty: Ty) -> bool {
+    ty == Ty.I8 || ty == Ty.I16 || ty == Ty.I32 || ty == Ty.I64
+}
+
+fn int_max(ty: Ty) -> u64 {
+    match ty {
+        Ty.I8 => 127,
+        Ty.I16 => 32767,
+        Ty.I32 => 2147483647,
+        Ty.I64 => 9223372036854775807,
+        Ty.U8 => 255,
+        Ty.U16 => 65535,
+        Ty.U32 => 4294967295,
+        Ty.U64 => 18446744073709551615,
+        _ => 0,
+    }
+}
+
+fn fits(actual: Ty, expected: Ty) -> bool {
+    actual == expected || actual == Ty.Error || actual == Ty.Never || expected == Ty.Error || expected == Ty.Infer
+}
+
+struct Local {
+    owner: u32,
+    moved: bool,
+    name: String,
+    ty: Ty,
+    mutable: bool,
+}
+
+fn displayable(ty: Ty) -> bool {
+    int_type(ty) || ty == Ty.Bool || ty == Ty.Char
+}
+
+struct Signature {
+    name: String,
+    node: u32,
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
+// A registered struct declaration: field names paired with their resolved
+// types, in declaration order.
+struct StructInfo {
+    name: String,
+    node: u32,
+    field_names: Vec<String>,
+    field_types: Vec<Ty>,
+}
+
+// A registered enum: each variant's name paired with its payload field types
+// (empty for a unit variant), in declaration order.
+struct VariantInfo {
+    name: String,
+    payload: Vec<Ty>,
+}
+
+struct EnumInfo {
+    name: String,
+    node: u32,
+    variants: Vec<VariantInfo>,
+}
+
+// What a pattern contributes to exhaustiveness. `wild` marks an irrefutable
+// pattern (`_` or a binding); `variant` is the covered enum variant index
+// (`none_id()` otherwise); `truth` is 1 for `true`, 2 for `false`, else 0.
+struct Cover {
+    wild: bool,
+    variant: u32,
+    truth: i64,
+}
+
+struct Checker {
+    tree: ast.Ast,
+    diags: Vec<token.Diag>,
+    functions: Vec<Signature>,
+    structs: Vec<StructInfo>,
+    enums: Vec<EnumInfo>,
+    locals: Vec<Local>,
+    ret: Ty,
+    depth: u32,
+    loops: u64,
+    broke: bool,
+}
+
+impl Checker {
+    fn diag(&mut self, code: String, msg: String, span: token.Span) {
+        self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+    }
+
+    fn unsupported(&mut self, what: String, span: token.Span) -> Ty {
+        self.diag(String.from("T0099"), "self-hosted type checking does not support {what} yet", span);
+        Ty.Error
+    }
+
+    fn expect(&mut self, actual: Ty, expected: Ty, span: token.Span) {
+        if !fits(actual, expected) {
+            self.diag(String.from("T0021"), "type mismatch: expected `{name(expected)}`, found `{name(actual)}`", span);
+        }
+    }
+
+    fn resolve(&mut self, id: u32) -> Ty {
+        let n = self.tree.types[id as u64];
+        if n.is_array || n.module.len() != 0 || n.args.len() != 0 {
+            return self.unsupported(String.from("array, qualified or generic types"), n.span);
+        }
+        let text = n.name;
+        if text == String.from("bool") { return Ty.Bool; }
+        if text == String.from("char") { return Ty.Char; }
+        if text == String.from("i8") { return Ty.I8; }
+        if text == String.from("i16") { return Ty.I16; }
+        if text == String.from("i32") { return Ty.I32; }
+        if text == String.from("i64") { return Ty.I64; }
+        if text == String.from("u8") { return Ty.U8; }
+        if text == String.from("u16") { return Ty.U16; }
+        if text == String.from("u32") { return Ty.U32; }
+        if text == String.from("u64") { return Ty.U64; }
+        if text == String.from("str") || text == String.from("String")
+            || text == String.from("f32") || text == String.from("f64") {
+            return self.unsupported("type `{text}`", n.span);
+        }
+        let si = self.struct_index(text);
+        if si != ast.none_id() { return Ty.Struct(si); }
+        let ei = self.enum_index(text);
+        if ei != ast.none_id() { return Ty.Enum(ei); }
+        self.diag(String.from("T0024"), "unknown type `{text}`", n.span);
+        Ty.Error
+    }
+
+    fn struct_index(&self, id: String) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.structs.len() {
+            if self.structs[i].name == id { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn enum_index(&self, id: String) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.enums.len() {
+            if self.enums[i].name == id { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn variant_index(&self, eidx: u32, name: String) -> u32 {
+        let info = self.enums[eidx as u64];
+        let mut i: u64 = 0;
+        while i < info.variants.len() {
+            if info.variants[i].name == name { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn field_index(&self, sidx: u32, name: String) -> u32 {
+        let info = self.structs[sidx as u64];
+        let mut i: u64 = 0;
+        while i < info.field_names.len() {
+            if info.field_names[i] == name { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn local(&self, id: String) -> u32 {
+        let mut i = self.locals.len();
+        while i > 0 {
+            i -= 1;
+            if self.locals[i].name == id { return i as u32; }
+        }
+        ast.none_id()
+    }
+
+    fn function(&self, id: String) -> u32 {
+        let mut i: u64 = 0;
+        while i < self.functions.len() {
+            if self.functions[i].name == id { return i as u32; }
+            i += 1;
+        }
+        ast.none_id()
+    }
+
+    fn signature(&mut self, id: u32) {
+        let f = self.tree.fns[id as u64];
+        if f.is_unsafe || f.is_foreign || f.is_async || f.receiver != 0 || f.generics.len() > 0 || f.body == ast.none_id() {
+            self.unsupported(String.from("unsafe, native, async, generic or receiver functions and declarations without bodies"), f.span);
+            return;
+        }
+        if f.name == String.from("say") || f.name == String.from("assert") || self.function(f.name) != ast.none_id() {
+            self.diag(String.from("T0025"), "duplicate definition of `{f.name}`", f.span);
+            return;
+        }
+        let mut params: Vec<Ty> = Vec.new();
+        let mut i: u64 = 0;
+        while i < f.params.len() {
+            params.push(self.resolve(self.tree.params[f.params[i] as u64].ty));
+            i += 1;
+        }
+        let mut ret = Ty.Unit;
+        if f.has_ret { ret = self.resolve(f.ret); }
+        self.functions.push(Signature { name: f.name, node: id, params: params, ret: ret });
+    }
+
+    fn body(&mut self, id: u32, ret: Ty) {
+        self.ret = ret;
+        let actual = self.block(id, ret);
+        self.expect(actual, ret, self.tree.blocks[id as u64].span);
+    }
+
+    fn check_fn(&mut self, index: u64) {
+        let sig = self.functions[index];
+        let f = self.tree.fns[sig.node as u64];
+        let mut i: u64 = 0;
+        while i < f.params.len() {
+            let p = self.tree.params[f.params[i] as u64];
+            self.locals.push(Local { owner: ast.none_id(), moved: false, name: p.name, ty: sig.params[i], mutable: p.mutable });
+            i += 1;
+        }
+        self.body(f.body, sig.ret);
+        self.locals = Vec.new();
+    }
+
+    fn block(&mut self, id: u32, hint: Ty) -> Ty {
+        let b = self.tree.blocks[id as u64];
+        if b.unsafe_reason.len() > 0 {
+            return self.unsupported(String.from("unsafe blocks"), b.span);
+        }
+        let base = self.locals.len();
+        let mut diverges = false;
+        let mut i: u64 = 0;
+        while i < b.stmts.len() {
+            let stmt = self.tree.stmts[b.stmts[i] as u64];
+            let ty = match stmt.kind {
+                ast.SKind.Let(l) => self.let_stmt(l),
+                ast.SKind.ExprStmt(e) => self.expr(e, Ty.Infer),
+            };
+            if ty == Ty.Never { diverges = true; }
+            i += 1;
+        }
+        let mut result = Ty.Unit;
+        if b.has_tail { result = self.expr(b.tail, hint); }
+        while self.locals.len() > base { self.locals.pop(); }
+        if diverges { return Ty.Never; }
+        result
+    }
+
+    fn let_stmt(&mut self, id: u32) -> Ty {
+        let l = self.tree.lets[id as u64];
+        if l.binding != ast.Binding.Value {
+            return self.transfer(l);
+        }
+        let mut wanted = Ty.Infer;
+        if l.has_ty { wanted = self.resolve(l.ty); }
+        let actual = self.expr(l.init, wanted);
+        if actual == Ty.Unit {
+            self.diag(String.from("T0021"), "cannot bind `{l.name}` to a value of type `()`", l.span);
+        } else {
+            self.expect(actual, wanted, self.tree.exprs[l.init as u64].span);
+        }
+        let mut ty = actual;
+        if l.has_ty { ty = wanted; }
+        if ty == Ty.Unit { ty = Ty.Error; }
+        self.locals.push(Local { owner: ast.none_id(), moved: false, name: l.name, ty: ty, mutable: l.mutable });
+        actual
+    }
+
+    // A loan lives exactly as long as its alias slot, even when the alias
+    // is shadowed. Indices remain stable until the enclosing block exits.
+    fn loaned(&self, owner: u32, writing: bool) -> bool {
+        let mut i = owner as u64 + 1;
+        while i < self.locals.len() {
+            let alias = self.locals[i];
+            if alias.owner == owner && (writing || alias.mutable) { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    fn read(&mut self, index: u32, span: token.Span) -> Ty {
+        let local = self.locals[index as u64];
+        if local.moved {
+            self.diag(String.from("T0080"), "use of possibly moved value {local.name}", span);
+        }
+        if self.loaned(index, false) {
+            self.diag(String.from("T0081"), "exclusive loan prevents reading {local.name}", span);
+        }
+        local.ty
+    }
+
+    fn transfer(&mut self, l: ast.LetNode) -> Ty {
+        let e = self.tree.exprs[l.init as u64];
+        let source = match e.kind {
+            ast.EKind.Ident(n) => n,
+            _ => String.new(),
+        };
+        let index = self.local(source);
+        if index == ast.none_id() {
+            self.diag(String.from("T0020"), "unknown binding {source}", e.span);
+            return Ty.Error;
+        }
+        let mut owner = self.locals[index as u64];
+        let moving = l.binding == ast.Binding.Move;
+        let exclusive = l.binding == ast.Binding.Exclusive;
+        if owner.owner != ast.none_id() || (moving && source == String.from("self")) {
+            self.diag(String.from("T0082"), String.from("cannot move self or transfer a borrowed alias"), e.span);
+            return Ty.Error;
+        }
+        if owner.moved {
+            self.diag(String.from("T0080"), "use of possibly moved value {source}", e.span);
+            return Ty.Error;
+        }
+        if self.loaned(index, moving || exclusive) || (exclusive && !owner.mutable) {
+            self.diag(String.from("T0081"), "conflicting transfer of {source}", e.span);
+            return Ty.Error;
+        }
+        let mut slot = index;
+        let mut writable = exclusive;
+        if moving {
+            if l.has_ty {
+                let declared = self.resolve(l.ty);
+                self.expect(owner.ty, declared, e.span);
+            }
+            owner.moved = true;
+            self.locals[index as u64] = owner;
+            slot = ast.none_id();
+            writable = l.mutable;
+        } else if l.mutable || l.has_ty {
+            self.diag(String.from("T0082"), String.from("aliases cannot have mut or type annotations"), l.span);
+        }
+        self.locals.push(Local { name: l.name, ty: owner.ty, mutable: writable, owner: slot, moved: false });
+        owner.ty
+    }
+
+    // A read following a branch must be valid along every reachable path.
+    fn join(&mut self, other: Vec<Local>) {
+        let mut i: u64 = 0;
+        while i < self.locals.len() {
+            if other[i].moved {
+                let mut local = self.locals[i];
+                local.moved = true;
+                self.locals[i] = local;
+            }
+            i += 1;
+        }
+    }
+
+    fn literal(&mut self, value: u64, negative: bool, hint: Ty, span: token.Span) -> Ty {
+        let mut ty = Ty.I64;
+        if int_type(hint) { ty = hint; }
+        let mut limit = int_max(ty);
+        if negative {
+            if !signed(ty) {
+                self.diag(String.from("T0028"), "cannot negate an unsigned `{name(ty)}`", span);
+                return ty;
+            }
+            limit += 1;
+        }
+        if value > limit {
+            self.diag(String.from("T0027"), "integer literal is out of range for `{name(ty)}`", span);
+        }
+        ty
+    }
+
+    fn is_int_literal(&self, id: u32) -> bool {
+        let mut current = id;
+        loop {
+            match self.tree.exprs[current as u64].kind {
+                ast.EKind.Int(_) => { return true; },
+                ast.EKind.Unary(ast.UnOp.Neg, inner) => { current = inner; },
+                _ => { return false; },
+            }
+        }
+    }
+
+    fn expr(&mut self, id: u32, hint: Ty) -> Ty {
+        let e = self.tree.exprs[id as u64];
+        // Pratt parsing can build a deep left-associated tree without deep
+        // recursion in the parser. Bound checker recursion independently.
+        if self.depth >= 256 {
+            self.diag(String.from("T0007"), String.from("expression nesting is too deep for the self-hosted checker"), e.span);
+            return Ty.Error;
+        }
+        self.depth += 1;
+        let result = self.expr_inner(e.kind, e.span, hint);
+        self.depth -= 1;
+        result
+    }
+
+    fn expr_inner(&mut self, kind: ast.EKind, span: token.Span, hint: Ty) -> Ty {
+        match kind {
+            ast.EKind.Int(n) => self.literal(n, false, hint, span),
+            ast.EKind.Bool(_) => Ty.Bool,
+            ast.EKind.Char(_) => Ty.Char,
+            ast.EKind.Ident(id) => {
+                let index = self.local(id);
+                if index == ast.none_id() {
+                    if self.function(id) != ast.none_id() {
+                        return self.unsupported(String.from("function values"), span);
+                    }
+                    self.diag(String.from("T0020"), "cannot find `{id}` in this scope", span);
+                    Ty.Error
+                } else {
+                    self.read(index, span)
+                }
+            },
+            ast.EKind.Unary(op, inner) => self.unary(op, inner, span, hint),
+            ast.EKind.Binary(op, left, right) => self.binary(op, left, right, span, hint),
+            ast.EKind.Assign(target, value) => self.assign(target, value, false, span),
+            ast.EKind.AssignOp(_, target, value) => self.assign(target, value, true, span),
+            ast.EKind.Call(id, args) => self.call(id, args, span),
+            ast.EKind.StructLit(module, sname, inits) => self.struct_lit(module, sname, inits, span),
+            ast.EKind.Field(base, fname) => self.field_access(base, fname, span),
+            ast.EKind.MethodCall(recv, mname, margs) => self.method_or_variant(recv, mname, margs, span),
+            ast.EKind.Match(scrut, arms) => self.match_expr(scrut, arms, span, hint),
+            ast.EKind.If(cond, yes, no) => self.conditional(cond, yes, no, hint),
+            ast.EKind.While(cond, body) => self.loop_while(cond, body),
+            ast.EKind.Loop(body) => self.loop_forever(body),
+            ast.EKind.Break => {
+                if self.loops == 0 { self.diag(String.from("T0029"), String.from("`break` outside of a loop"), span); }
+                else { self.broke = true; }
+                Ty.Never
+            },
+            ast.EKind.Continue => {
+                if self.loops == 0 { self.diag(String.from("T0029"), String.from("`continue` outside of a loop"), span); }
+                Ty.Never
+            },
+            ast.EKind.Block(block) => self.block(block, hint),
+            ast.EKind.Return(value) => {
+                if value == ast.none_id() {
+                    self.expect(Ty.Unit, self.ret, span);
+                } else {
+                    self.check_expr(value, self.ret);
+                }
+                Ty.Never
+            },
+            ast.EKind.Cast(_, _) => self.unsupported(String.from("casts"), span),
+            ast.EKind.Float(_) => self.unsupported(String.from("float literals"), span),
+            ast.EKind.Str(_) => self.unsupported(String.from("string literals"), span),
+            ast.EKind.Bad => self.unsupported(String.from("parser recovery nodes"), span),
+            _ => self.unsupported(String.from("this expression"), span),
+        }
+    }
+
+    fn check_expr(&mut self, id: u32, want: Ty) -> Ty {
+        let ty = self.expr(id, want);
+        self.expect(ty, want, self.tree.exprs[id as u64].span);
+        ty
+    }
+
+    fn unary(&mut self, op: ast.UnOp, inner: u32, span: token.Span, hint: Ty) -> Ty {
+        match op {
+            ast.UnOp.Not => {
+                self.check_expr(inner, Ty.Bool);
+                return Ty.Bool;
+            },
+            ast.UnOp.Neg => {},
+        }
+        match self.tree.exprs[inner as u64].kind {
+            ast.EKind.Int(n) => { return self.literal(n, true, hint, span); },
+            _ => {},
+        }
+        let ty = self.expr(inner, hint);
+        if ty == Ty.Error || ty == Ty.Never || signed(ty) { return ty; }
+        self.diag(String.from("T0028"), "cannot negate a value of type `{name(ty)}`", span);
+        Ty.Error
+    }
+
+    fn binary(&mut self, op: ast.BinOp, left: u32, right: u32, span: token.Span, hint: Ty) -> Ty {
+        if op == ast.BinOp.And || op == ast.BinOp.Or {
+            self.check_expr(left, Ty.Bool);
+            let skipped = self.locals;
+            self.check_expr(right, Ty.Bool);
+            self.join(skipped);
+            return Ty.Bool;
+        }
+        let comparison = ast.is_comparison(op);
+        let mut numeric_hint = Ty.Infer;
+        if !comparison && int_type(hint) { numeric_hint = hint; }
+        let mut lt = Ty.Error;
+        let mut rt = Ty.Error;
+        if self.is_int_literal(left) && !self.is_int_literal(right) {
+            rt = self.expr(right, numeric_hint);
+            if int_type(rt) { numeric_hint = rt; }
+            lt = self.expr(left, numeric_hint);
+        } else {
+            lt = self.expr(left, numeric_hint);
+            if int_type(lt) { numeric_hint = lt; }
+            rt = self.expr(right, numeric_hint);
+        }
+        if lt == Ty.Error || rt == Ty.Error { return Ty.Error; }
+        let mut operand = lt;
+        if lt == Ty.Never { operand = rt; }
+        if operand == Ty.Never { return Ty.Never; }
+        let equality = op == ast.BinOp.Eq || op == ast.BinOp.Ne;
+        let allowed = int_type(operand) || (comparison && operand == Ty.Char) || (equality && operand == Ty.Bool);
+        if !allowed || !fits(rt, operand) {
+            self.diag(String.from("T0028"), "cannot apply `{ast.binop_sym(op)}` to `{name(lt)}` and `{name(rt)}`", span);
+            return Ty.Error;
+        }
+        if comparison { return Ty.Bool; }
+        operand
+    }
+
+    fn assign(&mut self, target: u32, value: u32, compound: bool, span: token.Span) -> Ty {
+        let t = self.tree.exprs[target as u64];
+        let mut ty = Ty.Error;
+        let mut slot = ast.none_id();
+        match t.kind {
+            ast.EKind.Ident(id) => {
+                let index = self.local(id);
+                slot = index;
+                if index == ast.none_id() {
+                    self.diag(String.from("T0020"), "unknown assignment target {id}", span);
+                } else {
+                    let local = self.locals[index as u64];
+                    ty = local.ty;
+                    if !local.mutable {
+                        self.diag(String.from("T0022"), "cannot assign to immutable variable {id}", span);
+                    }
+                    if self.loaned(index, true) {
+                        self.diag(String.from("T0081"), "cannot assign while {id} is borrowed", span);
+                    }
+                    if compound && local.moved {
+                        self.diag(String.from("T0080"), "use of possibly moved value {id}", span);
+                    }
+                }
+            },
+            ast.EKind.Field(base, fname) => {
+                let b = self.tree.exprs[base as u64];
+                match b.kind {
+                    ast.EKind.Ident(bn) => {
+                        let bindex = self.local(bn);
+                        if bindex == ast.none_id() {
+                            self.diag(String.from("T0020"), "cannot find `{bn}` in this scope", b.span);
+                        } else {
+                            let local = self.locals[bindex as u64];
+                            if !local.mutable {
+                                self.diag(String.from("T0022"), "cannot assign to a field of immutable `{bn}`", span);
+                            }
+                            if self.loaned(bindex, true) {
+                                self.diag(String.from("T0081"), "cannot assign to a field while `{bn}` is borrowed", span);
+                            }
+                            match local.ty {
+                                Ty.Struct(si) => {
+                                    let fidx = self.field_index(si, fname);
+                                    if fidx == ast.none_id() {
+                                        self.diag(String.from("T0039"), "struct has no field `{fname}`", span);
+                                    } else {
+                                        ty = self.structs[si as u64].field_types[fidx as u64];
+                                    }
+                                },
+                                _ => { self.diag(String.from("T0039"), "`{name(local.ty)}` has no fields", span); },
+                            }
+                        }
+                    },
+                    _ => { self.diag(String.from("T0030"), String.from("cannot assign to this field path"), b.span); },
+                }
+            },
+            _ => {
+                self.diag(String.from("T0030"), String.from("cannot assign to this expression"), t.span);
+            },
+        }
+        self.check_expr(value, ty);
+        if slot != ast.none_id() {
+            let mut local = self.locals[slot as u64];
+            if compound && local.moved {
+                self.diag(String.from("T0080"), String.from("compound assignment requires an initialized target"), span);
+            }
+            local.moved = false;
+            self.locals[slot as u64] = local;
+        }
+        if compound && ty != Ty.Error && !int_type(ty) {
+            self.diag(String.from("T0028"), "cannot apply compound assignment to `{name(ty)}`", span);
+        }
+        Ty.Unit
+    }
+
+    fn conditional(&mut self, cond: u32, yes: u32, no: u32, hint: Ty) -> Ty {
+        self.check_expr(cond, Ty.Bool);
+        let before = self.locals;
+        if no == ast.none_id() {
+            let actual = self.block(yes, Ty.Unit);
+            if actual == Ty.Never { self.locals = before; }
+            else { self.join(before); }
+            self.expect(actual, Ty.Unit, self.tree.blocks[yes as u64].span);
+            return Ty.Unit;
+        }
+        let yes_type = self.block(yes, hint);
+        let after_yes = self.locals;
+        self.locals = before;
+        if yes_type == Ty.Never { return self.expr(no, hint); }
+        let after_no = self.check_expr(no, yes_type);
+        if after_no == Ty.Never { self.locals = after_yes; }
+        else { self.join(after_yes); }
+        yes_type
+    }
+
+    fn struct_lit(&mut self, module: String, sname: String, inits: Vec<u32>, span: token.Span) -> Ty {
+        if module.len() > 0 { return self.unsupported(String.from("qualified struct literals"), span); }
+        let idx = self.struct_index(sname);
+        if idx == ast.none_id() {
+            self.diag(String.from("T0024"), "unknown type `{sname}`", span);
+            let mut i: u64 = 0;
+            while i < inits.len() {
+                self.check_expr(self.tree.field_inits[inits[i] as u64].value, Ty.Infer);
+                i += 1;
+            }
+            return Ty.Error;
+        }
+        let info = self.structs[idx as u64];
+        let mut seen: Vec<bool> = Vec.new();
+        let mut s: u64 = 0;
+        while s < info.field_names.len() { seen.push(false); s += 1; }
+        let mut i: u64 = 0;
+        while i < inits.len() {
+            let fi = self.tree.field_inits[inits[i] as u64];
+            let fidx = self.field_index(idx, fi.name);
+            if fidx == ast.none_id() {
+                self.diag(String.from("T0038"), "struct `{sname}` has no field `{fi.name}`", fi.span);
+                self.check_expr(fi.value, Ty.Infer);
+            } else {
+                if seen[fidx as u64] { self.diag(String.from("T0038"), "field `{fi.name}` is given more than once", fi.span); }
+                seen[fidx as u64] = true;
+                self.check_expr(fi.value, info.field_types[fidx as u64]);
+            }
+            i += 1;
+        }
+        let mut k: u64 = 0;
+        while k < seen.len() {
+            if !seen[k] { self.diag(String.from("T0038"), "missing field `{info.field_names[k]}` for struct `{sname}`", span); }
+            k += 1;
+        }
+        Ty.Struct(idx)
+    }
+
+    fn field_access(&mut self, base: u32, fname: String, span: token.Span) -> Ty {
+        // `E.Variant` on an enum type name is a unit-variant value, not a field.
+        let be = self.tree.exprs[base as u64];
+        match be.kind {
+            ast.EKind.Ident(n) => {
+                if self.local(n) == ast.none_id() {
+                    let eidx = self.enum_index(n);
+                    if eidx != ast.none_id() { return self.enum_unit(eidx, n, fname, span); }
+                }
+            },
+            _ => {},
+        }
+        let bt = self.expr(base, Ty.Infer);
+        if bt == Ty.Error || bt == Ty.Never { return bt; }
+        match bt {
+            Ty.Struct(si) => {
+                let fidx = self.field_index(si, fname);
+                if fidx == ast.none_id() {
+                    self.diag(String.from("T0039"), "struct has no field `{fname}`", span);
+                    Ty.Error
+                } else {
+                    let info = self.structs[si as u64];
+                    info.field_types[fidx as u64]
+                }
+            },
+            _ => {
+                self.diag(String.from("T0039"), "`{name(bt)}` has no fields", span);
+                Ty.Error
+            },
+        }
+    }
+
+    fn enum_unit(&mut self, eidx: u32, ename: String, vname: String, span: token.Span) -> Ty {
+        let vidx = self.variant_index(eidx, vname);
+        if vidx == ast.none_id() {
+            self.diag(String.from("T0039"), "enum `{ename}` has no variant `{vname}`", span);
+            return Ty.Error;
+        }
+        let info = self.enums[eidx as u64];
+        if info.variants[vidx as u64].payload.len() != 0 {
+            self.diag(String.from("T0023"), "variant `{vname}` takes arguments", span);
+        }
+        Ty.Enum(eidx)
+    }
+
+    fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        let re = self.tree.exprs[recv as u64];
+        match re.kind {
+            ast.EKind.Ident(n) => {
+                if self.local(n) == ast.none_id() {
+                    let eidx = self.enum_index(n);
+                    if eidx != ast.none_id() { return self.enum_payload(eidx, n, mname, margs, span); }
+                }
+            },
+            _ => {},
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.unsupported(String.from("method calls"), span)
+    }
+
+    fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        let vidx = self.variant_index(eidx, vname);
+        if vidx == ast.none_id() {
+            self.diag(String.from("T0039"), "enum `{ename}` has no variant `{vname}`", span);
+            let mut i: u64 = 0;
+            while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+            return Ty.Error;
+        }
+        let info = self.enums[eidx as u64];
+        let payload = info.variants[vidx as u64].payload;
+        if margs.len() != payload.len() {
+            self.diag(String.from("T0023"), "variant `{vname}` takes {payload.len()} argument(s) but {margs.len()} were supplied", span);
+        }
+        let mut i: u64 = 0;
+        while i < margs.len() {
+            let mut want = Ty.Infer;
+            if i < payload.len() { want = payload[i]; }
+            self.check_expr(margs[i], want);
+            i += 1;
+        }
+        Ty.Enum(eidx)
+    }
+
+    fn match_expr(&mut self, scrut: u32, arms: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
+        let st = self.expr(scrut, Ty.Infer);
+        let before = self.locals;
+        let mut eidx = ast.none_id();
+        let mut covered: Vec<bool> = Vec.new();
+        match st {
+            Ty.Enum(e) => {
+                eidx = e;
+                let info = self.enums[e as u64];
+                let mut z: u64 = 0;
+                while z < info.variants.len() { covered.push(false); z += 1; }
+            },
+            _ => {},
+        }
+        let mut has_wild = false;
+        let mut true_seen = false;
+        let mut false_seen = false;
+        let mut result = Ty.Error;
+        let mut have = false;
+        let mut i: u64 = 0;
+        while i < arms.len() {
+            let arm = self.tree.arms[arms[i] as u64];
+            let base = self.locals.len();
+            let cover = self.check_pattern(arm.pat, st, eidx);
+            if cover.wild { has_wild = true; }
+            if cover.variant != ast.none_id() { covered[cover.variant as u64] = true; }
+            if cover.truth == 1 { true_seen = true; }
+            if cover.truth == 2 { false_seen = true; }
+            let bty = self.expr(arm.body, hint);
+            while self.locals.len() > base { self.locals.pop(); }
+            if !have {
+                result = bty;
+                have = true;
+            } else {
+                if bty != Ty.Never && result != Ty.Never {
+                    self.expect(bty, result, self.tree.exprs[arm.body as u64].span);
+                }
+                if result == Ty.Never { result = bty; }
+            }
+            i += 1;
+        }
+        self.locals = before;
+        let mut exhaustive = has_wild;
+        if eidx != ast.none_id() {
+            let mut all = covered.len() > 0;
+            let mut z: u64 = 0;
+            while z < covered.len() { if !covered[z] { all = false; } z += 1; }
+            if all { exhaustive = true; }
+        } else {
+            if st == Ty.Bool && true_seen && false_seen { exhaustive = true; }
+        }
+        if arms.len() == 0 { exhaustive = false; }
+        if !exhaustive {
+            self.diag(String.from("T0060"), String.from("`match` does not cover every possible case"), span);
+        }
+        if !have { return Ty.Unit; }
+        result
+    }
+
+    fn check_pattern(&mut self, pid: u32, st: Ty, eidx: u32) -> Cover {
+        let p = self.tree.pats[pid as u64];
+        match p.kind {
+            ast.PatKind.Wild => Cover { wild: true, variant: ast.none_id(), truth: 0 },
+            ast.PatKind.Ident(nm) => {
+                if eidx != ast.none_id() {
+                    let vidx = self.variant_index(eidx, nm);
+                    if vidx != ast.none_id() {
+                        let info = self.enums[eidx as u64];
+                        if info.variants[vidx as u64].payload.len() != 0 {
+                            self.diag(String.from("T0023"), "variant `{nm}` takes arguments", p.span);
+                        }
+                        return Cover { wild: false, variant: vidx, truth: 0 };
+                    }
+                }
+                self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: st, mutable: false });
+                Cover { wild: true, variant: ast.none_id(), truth: 0 }
+            },
+            ast.PatKind.Int(_, _) => {
+                if st != Ty.Error && !int_type(st) {
+                    self.diag(String.from("T0021"), "integer pattern cannot match `{name(st)}`", p.span);
+                }
+                Cover { wild: false, variant: ast.none_id(), truth: 0 }
+            },
+            ast.PatKind.Bool(b) => {
+                if st != Ty.Error && st != Ty.Bool {
+                    self.diag(String.from("T0021"), "boolean pattern cannot match `{name(st)}`", p.span);
+                }
+                let mut t: i64 = 2;
+                if b { t = 1; }
+                Cover { wild: false, variant: ast.none_id(), truth: t }
+            },
+            ast.PatKind.Char(_) => {
+                if st != Ty.Error && st != Ty.Char {
+                    self.diag(String.from("T0021"), "char pattern cannot match `{name(st)}`", p.span);
+                }
+                Cover { wild: false, variant: ast.none_id(), truth: 0 }
+            },
+            ast.PatKind.Variant(path, has_args, args) => {
+                if eidx == ast.none_id() {
+                    self.diag(String.from("T0039"), String.from("variant pattern on a non-enum value"), p.span);
+                    return Cover { wild: false, variant: ast.none_id(), truth: 0 };
+                }
+                let vname = path[path.len() - 1];
+                let vidx = self.variant_index(eidx, vname);
+                if vidx == ast.none_id() {
+                    self.diag(String.from("T0039"), "enum has no variant `{vname}`", p.span);
+                    return Cover { wild: false, variant: ast.none_id(), truth: 0 };
+                }
+                let info = self.enums[eidx as u64];
+                let payload = info.variants[vidx as u64].payload;
+                let mut argc: u64 = 0;
+                if has_args { argc = args.len(); }
+                if argc != payload.len() {
+                    self.diag(String.from("T0023"), "variant `{vname}` takes {payload.len()} argument(s)", p.span);
+                }
+                if has_args {
+                    let mut j: u64 = 0;
+                    while j < args.len() {
+                        let mut want = Ty.Error;
+                        if j < payload.len() { want = payload[j]; }
+                        self.bind_subpattern(args[j], want);
+                        j += 1;
+                    }
+                }
+                Cover { wild: false, variant: vidx, truth: 0 }
+            },
+        }
+    }
+
+    fn bind_subpattern(&mut self, pid: u32, ty: Ty) {
+        let p = self.tree.pats[pid as u64];
+        match p.kind {
+            ast.PatKind.Wild => {},
+            ast.PatKind.Ident(nm) => {
+                let mut sube = ast.none_id();
+                match ty {
+                    Ty.Enum(e) => { sube = e; },
+                    _ => {},
+                }
+                if sube != ast.none_id() && self.variant_index(sube, nm) != ast.none_id() {
+                } else {
+                    self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: ty, mutable: false });
+                }
+            },
+            _ => {
+                let mut sube = ast.none_id();
+                match ty {
+                    Ty.Enum(e) => { sube = e; },
+                    _ => {},
+                }
+                self.check_pattern(pid, ty, sube);
+            },
+        }
+    }
+
+    // A `while` body may run zero or more times. Check it twice: the first
+    // pass performs any moves, `join` carries them forward as "maybe moved",
+    // and the second pass catches a use-after-move that only surfaces on a
+    // later iteration. Moves are monotone, so two passes reach a fixpoint.
+    fn loop_while(&mut self, cond: u32, body: u32) -> Ty {
+        self.check_expr(cond, Ty.Bool);
+        let before = self.locals;
+        let actual = self.block(body, Ty.Unit);
+        self.expect(actual, Ty.Unit, self.tree.blocks[body as u64].span);
+        self.join(before);
+        self.check_expr(cond, Ty.Bool);
+        self.block(body, Ty.Unit);
+        self.join(before);
+        Ty.Unit
+    }
+
+    // A `loop` runs until a `break`. Like `while`, check the body twice so a
+    // cross-iteration use-after-move is caught. The loop terminates normally
+    // only if a `break` is reachable, so it is `()` when one is seen in the
+    // body and `Never` (diverges) otherwise.
+    fn loop_forever(&mut self, body: u32) -> Ty {
+        let outer = self.broke;
+        self.broke = false;
+        self.loops += 1;
+        let before = self.locals;
+        self.block(body, Ty.Unit);
+        self.join(before);
+        self.block(body, Ty.Unit);
+        self.join(before);
+        self.loops -= 1;
+        let terminates = self.broke;
+        self.broke = outer;
+        if terminates { Ty.Unit } else { Ty.Never }
+    }
+
+    fn call(&mut self, id: String, args: Vec<u32>, span: token.Span) -> Ty {
+        let say = id == String.from("say");
+        let assert_call = id == String.from("assert");
+        let mut parameters: Vec<Ty> = Vec.new();
+        let mut ret = Ty.Unit;
+        if say {
+            parameters.push(Ty.Infer);
+        } else if assert_call {
+            parameters.push(Ty.Bool);
+        } else {
+            let index = self.function(id);
+            if index == ast.none_id() {
+                self.diag(String.from("T0020"), "cannot find function `{id}` in this scope", span);
+                return Ty.Error;
+            }
+            let f = self.functions[index as u64];
+            parameters = f.params;
+            ret = f.ret;
+        }
+        let count = parameters.len();
+        if args.len() != count {
+            self.diag(String.from("T0023"), "`{id}` takes {count} argument(s) but {args.len()} were supplied", span);
+        }
+        let mut i: u64 = 0;
+        while i < args.len() {
+            let mut want = Ty.Infer;
+            if i < count { want = parameters[i]; }
+            let actual = self.check_expr(args[i], want);
+            if say && actual != Ty.Error && actual != Ty.Never && !displayable(actual) {
+                self.diag(String.from("T0021"), "cannot display a value of type `{name(actual)}`", self.tree.exprs[args[i] as u64].span);
+            }
+            i += 1;
+        }
+        ret
+    }
+
+    // Register a struct's name so field and parameter types can refer to it.
+    // Field types are resolved in a later pass, once every name is known.
+    fn register_struct_name(&mut self, id: u32, span: token.Span) {
+        let decl = self.tree.structs[id as u64];
+        if decl.generics.len() > 0 {
+            self.unsupported(String.from("generic structs"), decl.span);
+            return;
+        }
+        if self.type_name_taken(decl.name) {
+            self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
+            return;
+        }
+        self.structs.push(StructInfo { name: decl.name, node: id, field_names: Vec.new(), field_types: Vec.new() });
+    }
+
+    fn resolve_struct_fields(&mut self, i: u64) {
+        let decl = self.tree.structs[self.structs[i].node as u64];
+        let mut names: Vec<String> = Vec.new();
+        let mut types: Vec<Ty> = Vec.new();
+        let mut k: u64 = 0;
+        while k < decl.fields.len() {
+            let fd = self.tree.field_decls[decl.fields[k] as u64];
+            let mut j: u64 = 0;
+            let mut dup = false;
+            while j < names.len() {
+                if names[j] == fd.name { dup = true; }
+                j += 1;
+            }
+            if dup { self.diag(String.from("T0038"), "field `{fd.name}` is declared more than once", fd.span); }
+            let ty = self.resolve(fd.ty);
+            names.push(fd.name);
+            types.push(ty);
+            k += 1;
+        }
+        let mut info = self.structs[i];
+        info.field_names = names;
+        info.field_types = types;
+        self.structs[i] = info;
+    }
+
+    fn type_name_taken(&self, name: String) -> bool {
+        self.struct_index(name) != ast.none_id() || self.enum_index(name) != ast.none_id()
+    }
+
+    fn register_enum_name(&mut self, id: u32) {
+        let decl = self.tree.enums[id as u64];
+        if decl.generics.len() > 0 {
+            self.unsupported(String.from("generic enums"), decl.span);
+            return;
+        }
+        if self.type_name_taken(decl.name) {
+            self.diag(String.from("T0025"), "duplicate definition of `{decl.name}`", decl.span);
+            return;
+        }
+        self.enums.push(EnumInfo { name: decl.name, node: id, variants: Vec.new() });
+    }
+
+    fn resolve_enum_variants(&mut self, i: u64) {
+        let decl = self.tree.enums[self.enums[i].node as u64];
+        let mut variants: Vec<VariantInfo> = Vec.new();
+        let mut k: u64 = 0;
+        while k < decl.variants.len() {
+            let vd = self.tree.variants[decl.variants[k] as u64];
+            let mut payload: Vec<Ty> = Vec.new();
+            let mut j: u64 = 0;
+            while j < vd.fields.len() {
+                payload.push(self.resolve(vd.fields[j]));
+                j += 1;
+            }
+            variants.push(VariantInfo { name: vd.name, payload: payload });
+            k += 1;
+        }
+        let mut info = self.enums[i];
+        info.variants = variants;
+        self.enums[i] = info;
+    }
+
+    fn run(&mut self) {
+        let mut i: u64 = 0;
+        while i < self.tree.items.len() {
+            let item = self.tree.items[i];
+            match item.kind {
+                ast.IKind.StructItem(id) => { self.register_struct_name(id, item.span); },
+                ast.IKind.EnumItem(id) => { self.register_enum_name(id); },
+                _ => {},
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.structs.len() {
+            self.resolve_struct_fields(i);
+            i += 1;
+        }
+        i = 0;
+        while i < self.enums.len() {
+            self.resolve_enum_variants(i);
+            i += 1;
+        }
+        let mut entry = ast.none_id();
+        i = 0;
+        while i < self.tree.items.len() {
+            let item = self.tree.items[i];
+            match item.kind {
+                ast.IKind.FnItem(id) => { self.signature(id); },
+                ast.IKind.StructItem(_) => {},
+                ast.IKind.EnumItem(_) => {},
+                ast.IKind.DepartItem(id) => {
+                    if entry == ast.none_id() {
+                        entry = id;
+                    } else {
+                        self.diag(String.from("T0012"), String.from("duplicate depart entry point"), item.span);
+                    }
+                },
+                _ => { self.unsupported(String.from("this item"), item.span); },
+            }
+            i += 1;
+        }
+        if entry == ast.none_id() {
+            self.diag(String.from("T0012"), String.from("missing depart entry point"), token.Span { start: 0, end: 0 });
+        }
+        i = 0;
+        while i < self.functions.len() {
+            self.check_fn(i);
+            i += 1;
+        }
+        if entry != ast.none_id() { self.body(entry, Ty.Unit); }
+    }
+}
+
+pub fn check(tree: ast.Ast) -> Vec<token.Diag> {
+    let mut checker = Checker {
+        tree: tree,
+        diags: Vec.new(),
+        functions: Vec.new(),
+        structs: Vec.new(),
+        enums: Vec.new(),
+        locals: Vec.new(),
+        ret: Ty.Unit,
+        depth: 0,
+        loops: 0,
+        broke: false,
+    };
+    checker.run();
+    checker.diags
+}

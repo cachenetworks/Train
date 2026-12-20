@@ -167,12 +167,27 @@ growing the `bootstrap/self` subset below; that subset is kept as a reference.
   `carriage`), types, blocks, `let`/expression statements, and the full
   expression grammar with precedence. Stage 2b: `struct` and `enum`
   declarations, struct and array literals, `match` with patterns, and `for`
-  loops (ranges and iterables). Also parses traits, impls, closures and move/borrow initializers.
-  Remaining work includes string-interpolation decoding and FFI syntax.
-- [ ] Type checker and literal inference
-- [ ] Ownership and borrow checking
-- [ ] Lowering and a C emitter
+  loops (ranges and iterables). Also parses traits, impls, closures,
+  move/borrow initializers and string-interpolation decoding. Remaining work
+  includes FFI syntax.
+- [~] Type checker and literal inference
+  ([selfhost/src/check.carriage](selfhost/src/check.carriage)): scalar subset
+  (`i8`–`i64`/`u8`–`u64`/`bool`/`char`, non-generic `struct`s, non-generic
+  `enum`s and `match` with exhaustiveness checking, functions, `if`/`else`,
+  `while`, `loop`/`break`/`continue`, blocks, `let`, assignment, `say`/`assert`)
+  with literal inference. Strings, floats, generics, traits and non-scalar enum
+  payloads (in codegen) are rejected with a diagnostic (T0099).
+- [~] Ownership and borrow checking: moves and shared/exclusive borrows in the
+  scalar subset (T0080/T0081/T0082), including cross-iteration move detection
+  in `while` bodies.
+- [~] Lowering and a C emitter
+  ([selfhost/src/emit.carriage](selfhost/src/emit.carriage)): a scalar C
+  backend over [selfhost/runtime/checked.h](selfhost/runtime/checked.h).
+  `crates/locomotive/tests/selfhost.rs` differentially tests the self-hosted
+  checker (diagnostics, exit status) and codegen (program output) against
+  `trainc`.
 - [ ] Self-compile fixed point and full differential test against `trainc`
+  (needs aggregates, strings, generics and the rest of the language first)
 - [x] Read redirected source bytes from stdin and report frontend errors
 - [ ] Named source paths and module file loading
 

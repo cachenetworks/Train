@@ -159,6 +159,19 @@ impl Lexer {
 
     fn run(&mut self) {
         while self.pos < self.len {
+            self.batch();
+        }
+        let end = self.len;
+        self.tokens.push(token.Token {
+            kind: token.TokKind.Eof,
+            span: token.Span { start: end, end: end },
+        });
+    }
+
+    fn batch(&mut self) {
+        let mut steps = 0;
+        while self.pos < self.len && steps < 128 {
+            steps += 1;
             let start = self.pos;
             let c = self.src[self.pos];
             if c == 32 || c == 9 || c == 13 || c == 10 {
@@ -191,11 +204,6 @@ impl Lexer {
                 self.punct();
             }
         }
-        let end = self.len;
-        self.tokens.push(token.Token {
-            kind: token.TokKind.Eof,
-            span: token.Span { start: end, end: end },
-        });
     }
 
     fn block_comment(&mut self) {
@@ -311,7 +319,13 @@ impl Lexer {
 
     fn emit_string(&mut self, start: u64, end: u64) {
         let raw = self.text(start + 1, end);
-        self.emit(token.TokKind.Str(raw), start);
+        let mut bytes: Vec<i64> = Vec.new();
+        let mut i = start + 1;
+        while i < end {
+            bytes.push(self.src[i]);
+            i += 1;
+        }
+        self.emit(token.TokKind.Str(raw, bytes), start);
     }
 
     fn number(&mut self) {

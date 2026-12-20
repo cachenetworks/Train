@@ -46,7 +46,7 @@ pub enum TokKind {
     // Float literal: the cleaned source text (value decoding is pending).
     Float(String),
     // String literal: the UTF-8 text between the quotes, escapes preserved.
-    Str(String),
+    Str(String, Vec<i64>),
     LParen,
     RParen,
     LBrace,
@@ -156,7 +156,7 @@ pub fn tag(k: TokKind) -> u32 {
         TokKind.Int(v) => 3,
         TokKind.Char(v) => 4,
         TokKind.Float(t) => 5,
-        TokKind.Str(s) => 6,
+        TokKind.Str(s, bytes) => 6,
         TokKind.LParen => 10,
         TokKind.RParen => 11,
         TokKind.LBrace => 12,
@@ -241,7 +241,7 @@ pub fn describe(k: TokKind) -> String {
         TokKind.Int(v) => "integer literal `{v}`",
         TokKind.Char(v) => "character literal `{v}`",
         TokKind.Float(t) => "float literal `{t}`",
-        TokKind.Str(s) => "string literal \"{s}\"",
+        TokKind.Str(s, bytes) => "string literal \"{s}\"",
         TokKind.LParen => String.from("`(`"),
         TokKind.RParen => String.from("`)`"),
         TokKind.LBrace => String.from("`{{`"),

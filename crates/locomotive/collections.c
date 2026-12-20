@@ -24,7 +24,7 @@ static void fail(const char *msg) {
 typedef struct Allocation {
     Buffer *buffer;
     U cells;
-    struct Allocation *prev, *pending;
+    struct Allocation *prev, *pending, *bucket_next;
     int live;
 } Allocation;
 #ifdef _MSC_VER
@@ -36,11 +36,18 @@ static _Thread_local Allocation *head;
 // Only addresses found in the current frame's allocation list are followed.
 // An integer collision may retain a buffer but can never cause a dereference
 // of an arbitrary address. The worklist avoids recursive native stack use.
-static void mark(Allocation *base, Allocation **pending, const unsigned char *data, U cells) {
+// Frame-local address index. Only trusted allocation records enter the
+// chains. Candidate words (including arbitrary integers) are never pointers.
+static size_t bucket(U bits, size_t mask) {
+    return (size_t)((bits >> 4) * UINT64_C(11400714819323198485) >> 24) & mask;
+}
+
+static void mark(Allocation **table, size_t mask, Allocation **pending,
+                 const unsigned char *data, U cells) {
     for (U i=0; i<cells; ++i) {
         U bits;
         memcpy(&bits,data+8*i,8);
-        for (Allocation *node=head; node!=base; node=node->prev) {
+        for (Allocation *node=table[bucket(bits,mask)]; node; node=node->bucket_next) {
             if ((U)node->buffer!=bits) continue;
             if (!node->live) {
                 node->live=1;
@@ -53,13 +60,27 @@ static void mark(Allocation *base, Allocation **pending, const unsigned char *da
 }
 
 static void leave_frame(Allocation *base, const unsigned char *roots, U count) {
+    if (head==base) return;
+    size_t n=0;
+    for (Allocation *node=head; node!=base; node=node->prev) ++n;
+    Allocation *small[16]={0};
+    size_t capacity=16;
+    while (capacity<n) capacity*=2;
+    Allocation **table=capacity==16 ? small : calloc(capacity,sizeof *table);
+    if (!table) fail("allocation failed");
+    for (Allocation *node=head; node!=base; node=node->prev) {
+        size_t slot=bucket((U)node->buffer,capacity-1);
+        node->bucket_next=table[slot];
+        table[slot]=node;
+    }
     Allocation *pending=NULL;
-    mark(base,&pending,roots,count);
+    mark(table,capacity-1,&pending,roots,count);
     while (pending) {
         Allocation *node=pending;
         pending=node->pending;
-        mark(base,&pending,node->buffer->data,node->cells);
+        mark(table,capacity-1,&pending,node->buffer->data,node->cells);
     }
+    if (table!=small) free(table);
     Allocation **link=&head;
     while (*link!=base) {
         Allocation *node=*link;

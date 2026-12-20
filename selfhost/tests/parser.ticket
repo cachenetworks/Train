@@ -243,6 +243,13 @@ fn test_closures() {
     assert(diag_count(src_closure()) == 0);
 }
 
+fn test_interpolated_string() {
+    let source: Vec<i64> = Vec.from([100, 101, 112, 97, 114, 116, 32, 123, 32, 115, 97, 121, 40, 34, 123, 123, 120, 125, 125, 32, 123, 49, 43, 50, 125, 32, 123, 102, 40, 52, 41, 125, 92, 110, 34, 41, 59, 32, 125]);
+    assert(diag_count(source) == 0);
+    let expected = String.from("(depart {{ (call say \"{{x}} {{(+ 1 2)}} {{(call f 4)}}\n\"); }})");
+    assert(item(source, 0) == expected);
+}
+
 // Present so the ticket compiles; `train test` replaces it with each test.
 depart {
     say("parser ticket");

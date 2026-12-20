@@ -1,0 +1,254 @@
+// Run ASCII source fixtures through lexing, parsing and scalar checking.
+board token;
+board lexer;
+board ast;
+board parser;
+board check;
+
+fn b(c: char) -> i64 {
+    c as u32 as i64
+}
+
+fn diagnose(source: Vec<i64>) -> Vec<token.Diag> {
+    let lexed = lexer.lex(source);
+    assert(lexed.diags.len() == 0);
+    let parsed = parser.parse(lexed.tokens);
+    assert(parsed.diags.len() == 0);
+    check.check(parsed.ast)
+}
+
+fn test_missing_entry_point() {
+    let diags = check.check(ast.new_ast());
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0012"));
+}
+
+// fn g() -> i8 { 1 + f(-128) } fn f(n: i8) -> i8 { if n < 0 { return n; } 127 } depart { let mut x = g(); x += 2; assert(x < 0); }
+fn test_inference_and_forward_calls() {
+    let diags = diagnose(Vec.from([
+        b('f'), b('n'), b(' '), b('g'), b('('), b(')'), b(' '), b('-'), b('>'), b(' '), b('i'), b('8'),
+        b(' '), b('{'), b(' '), b('1'), b(' '), b('+'), b(' '), b('f'), b('('), b('-'), b('1'), b('2'),
+        b('8'), b(')'), b(' '), b('}'), b(' '), b('f'), b('n'), b(' '), b('f'), b('('), b('n'), b(':'),
+        b(' '), b('i'), b('8'), b(')'), b(' '), b('-'), b('>'), b(' '), b('i'), b('8'), b(' '), b('{'),
+        b(' '), b('i'), b('f'), b(' '), b('n'), b(' '), b('<'), b(' '), b('0'), b(' '), b('{'), b(' '),
+        b('r'), b('e'), b('t'), b('u'), b('r'), b('n'), b(' '), b('n'), b(';'), b(' '), b('}'), b(' '),
+        b('1'), b('2'), b('7'), b(' '), b('}'), b(' '), b('d'), b('e'), b('p'), b('a'), b('r'), b('t'),
+        b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('m'), b('u'), b('t'), b(' '), b('x'),
+        b(' '), b('='), b(' '), b('g'), b('('), b(')'), b(';'), b(' '), b('x'), b(' '), b('+'), b('='),
+        b(' '), b('2'), b(';'), b(' '), b('a'), b('s'), b('s'), b('e'), b('r'), b('t'), b('('), b('x'),
+        b(' '), b('<'), b(' '), b('0'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { let a: i8 = -129; let b: u8 = 256; let c: u32 = -1; let d = 9223372036854775808; }
+fn test_signed_and_unsigned_ranges() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('a'), b(':'), b(' '), b('i'), b('8'), b(' '), b('='), b(' '), b('-'), b('1'), b('2'),
+        b('9'), b(';'), b(' '), b('l'), b('e'), b('t'), b(' '), b('b'), b(':'), b(' '), b('u'), b('8'),
+        b(' '), b('='), b(' '), b('2'), b('5'), b('6'), b(';'), b(' '), b('l'), b('e'), b('t'), b(' '),
+        b('c'), b(':'), b(' '), b('u'), b('3'), b('2'), b(' '), b('='), b(' '), b('-'), b('1'), b(';'),
+        b(' '), b('l'), b('e'), b('t'), b(' '), b('d'), b(' '), b('='), b(' '), b('9'), b('2'), b('2'),
+        b('3'), b('3'), b('7'), b('2'), b('0'), b('3'), b('6'), b('8'), b('5'), b('4'), b('7'), b('7'),
+        b('5'), b('8'), b('0'), b('8'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 4);
+    assert(diags[0].code == String.from("T0027"));
+    assert(diags[1].code == String.from("T0027"));
+    assert(diags[2].code == String.from("T0028"));
+    assert(diags[3].code == String.from("T0027"));
+}
+
+// depart { let x = 1; { let x = x == 1; assert(x); let z = 0; } x = 2; say(z); }
+fn test_scope_and_assignment() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('x'), b(' '), b('='), b(' '), b('1'), b(';'), b(' '), b('{'), b(' '), b('l'), b('e'),
+        b('t'), b(' '), b('x'), b(' '), b('='), b(' '), b('x'), b(' '), b('='), b('='), b(' '), b('1'),
+        b(';'), b(' '), b('a'), b('s'), b('s'), b('e'), b('r'), b('t'), b('('), b('x'), b(')'), b(';'),
+        b(' '), b('l'), b('e'), b('t'), b(' '), b('z'), b(' '), b('='), b(' '), b('0'), b(';'), b(' '),
+        b('}'), b(' '), b('x'), b(' '), b('='), b(' '), b('2'), b(';'), b(' '), b('s'), b('a'), b('y'),
+        b('('), b('z'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 2);
+    assert(diags[0].code == String.from("T0022"));
+    assert(diags[1].code == String.from("T0020"));
+}
+
+// fn f(x: i8) -> bool { return x; } depart { f(); let n = 1; f(n); }
+fn test_call_and_return_mismatches() {
+    let diags = diagnose(Vec.from([
+        b('f'), b('n'), b(' '), b('f'), b('('), b('x'), b(':'), b(' '), b('i'), b('8'), b(')'), b(' '),
+        b('-'), b('>'), b(' '), b('b'), b('o'), b('o'), b('l'), b(' '), b('{'), b(' '), b('r'), b('e'),
+        b('t'), b('u'), b('r'), b('n'), b(' '), b('x'), b(';'), b(' '), b('}'), b(' '), b('d'), b('e'),
+        b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('f'), b('('), b(')'), b(';'), b(' '),
+        b('l'), b('e'), b('t'), b(' '), b('n'), b(' '), b('='), b(' '), b('1'), b(';'), b(' '), b('f'),
+        b('('), b('n'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 3);
+    assert(diags[0].code == String.from("T0021"));
+    assert(diags[1].code == String.from("T0023"));
+    assert(diags[2].code == String.from("T0021"));
+}
+
+// depart { let a = [1]; let b = 1.5; }
+fn test_unsupported_expressions() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('a'), b(' '), b('='), b(' '), b('['), b('1'), b(']'), b(';'), b(' '), b('l'), b('e'),
+        b('t'), b(' '), b('b'), b(' '), b('='), b(' '), b('1'), b('.'), b('5'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 2);
+    assert(diags[0].code == String.from("T0099"));
+    assert(diags[1].code == String.from("T0099"));
+}
+
+// depart { let n: i8 = 1; let a = n + true; let b = if 1 { 2 } else { false }; }
+fn test_conditional_and_operator_errors() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('n'), b(':'), b(' '), b('i'), b('8'), b(' '), b('='), b(' '), b('1'), b(';'), b(' '),
+        b('l'), b('e'), b('t'), b(' '), b('a'), b(' '), b('='), b(' '), b('n'), b(' '), b('+'), b(' '),
+        b('t'), b('r'), b('u'), b('e'), b(';'), b(' '), b('l'), b('e'), b('t'), b(' '), b('b'), b(' '),
+        b('='), b(' '), b('i'), b('f'), b(' '), b('1'), b(' '), b('{'), b(' '), b('2'), b(' '), b('}'),
+        b(' '), b('e'), b('l'), b('s'), b('e'), b(' '), b('{'), b(' '), b('f'), b('a'), b('l'), b('s'),
+        b('e'), b(' '), b('}'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 3);
+    assert(diags[0].code == String.from("T0028"));
+    assert(diags[1].code == String.from("T0021"));
+    assert(diags[2].code == String.from("T0021"));
+}
+
+// depart { let mut x=1; if true { let a=move x; } say(x); }
+fn test_conditional_move() {
+    let source: Vec<i64> = Vec.from([100, 101, 112, 97, 114, 116, 32, 123, 32, 108, 101, 116, 32, 109, 117, 116, 32, 120, 61, 49, 59, 32, 105, 102, 32, 116, 114, 117, 101, 32, 123, 32, 108, 101, 116, 32, 97, 61, 109, 111, 118, 101, 32, 120, 59, 32, 125, 32, 115, 97, 121, 40, 120, 41, 59, 32, 125]);
+    let errors = diagnose(source);
+    assert(errors.len() == 1);
+    assert(errors[0].code == String.from("T0080"));
+}
+
+// depart { let mut i = 0; while i < 3 { i += 1; } say(i); }
+fn test_while_loop_accepts() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('m'), b('u'), b('t'), b(' '), b('i'), b(' '), b('='), b(' '), b('0'), b(';'), b(' '),
+        b('w'), b('h'), b('i'), b('l'), b('e'), b(' '), b('i'), b(' '), b('<'), b(' '), b('3'), b(' '),
+        b('{'), b(' '), b('i'), b(' '), b('+'), b('='), b(' '), b('1'), b(';'), b(' '), b('}'), b(' '),
+        b('s'), b('a'), b('y'), b('('), b('i'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { let mut x = 1; let mut n = 0; while n < 2 { let y = move x; n += 1; } }
+fn test_while_loop_rejects_cross_iteration_move() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('m'), b('u'), b('t'), b(' '), b('x'), b(' '), b('='), b(' '), b('1'), b(';'), b(' '),
+        b('l'), b('e'), b('t'), b(' '), b('m'), b('u'), b('t'), b(' '), b('n'), b(' '), b('='), b(' '),
+        b('0'), b(';'), b(' '), b('w'), b('h'), b('i'), b('l'), b('e'), b(' '), b('n'), b(' '), b('<'),
+        b(' '), b('2'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('y'), b(' '), b('='),
+        b(' '), b('m'), b('o'), b('v'), b('e'), b(' '), b('x'), b(';'), b(' '), b('n'), b(' '), b('+'),
+        b('='), b(' '), b('1'), b(';'), b(' '), b('}'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0080"));
+}
+
+// depart { let mut i = 0; loop { i += 1; if i >= 4 { break; } } say(i); }
+fn test_loop_with_break_accepts() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('m'), b('u'), b('t'), b(' '), b('i'), b(' '), b('='), b(' '), b('0'), b(';'), b(' '),
+        b('l'), b('o'), b('o'), b('p'), b(' '), b('{'), b(' '), b('i'), b(' '), b('+'), b('='), b(' '),
+        b('1'), b(';'), b(' '), b('i'), b('f'), b(' '), b('i'), b(' '), b('>'), b('='), b(' '), b('4'),
+        b(' '), b('{'), b(' '), b('b'), b('r'), b('e'), b('a'), b('k'), b(';'), b(' '), b('}'), b(' '),
+        b('}'), b(' '), b('s'), b('a'), b('y'), b('('), b('i'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// depart { break; }
+fn test_break_outside_loop_rejects() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('b'), b('r'), b('e'),
+        b('a'), b('k'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0029"));
+}
+
+// depart { let c: char = 'A'; say(c); say(c == 'z'); }
+fn test_char_type_and_comparison() {
+    let diags = diagnose(Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'),
+        b(' '), b('c'), b(':'), b(' '), b('c'), b('h'), b('a'), b('r'), b(' '), b('='), b(' '), b('\''),
+        b('A'), b('\''), b(';'), b(' '), b('s'), b('a'), b('y'), b('('), b('c'), b(')'), b(';'), b(' '),
+        b('s'), b('a'), b('y'), b('('), b('c'), b(' '), b('='), b('='), b(' '), b('\''), b('z'), b('\''),
+        b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// struct P { x: i64, y: i64 } depart { let p = P { x: 1, y: 2 }; say(p.x); }
+fn test_struct_literal_and_field_access() {
+    let diags = diagnose(Vec.from([
+        b('s'), b('t'), b('r'), b('u'), b('c'), b('t'), b(' '), b('P'), b(' '), b('{'), b(' '), b('x'),
+        b(':'), b(' '), b('i'), b('6'), b('4'), b(','), b(' '), b('y'), b(':'), b(' '), b('i'), b('6'),
+        b('4'), b(' '), b('}'), b(' '), b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'),
+        b(' '), b('l'), b('e'), b('t'), b(' '), b('p'), b(' '), b('='), b(' '), b('P'), b(' '), b('{'),
+        b(' '), b('x'), b(':'), b(' '), b('1'), b(','), b(' '), b('y'), b(':'), b(' '), b('2'), b(' '),
+        b('}'), b(';'), b(' '), b('s'), b('a'), b('y'), b('('), b('p'), b('.'), b('x'), b(')'), b(';'),
+        b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// struct P { x: i64 } depart { let p = P { x: 1 }; }  (missing field y? no -> complete; use missing)
+fn test_struct_missing_field_rejects() {
+    let diags = diagnose(Vec.from([
+        b('s'), b('t'), b('r'), b('u'), b('c'), b('t'), b(' '), b('P'), b(' '), b('{'), b(' '), b('x'),
+        b(':'), b(' '), b('i'), b('6'), b('4'), b(','), b(' '), b('y'), b(':'), b(' '), b('i'), b('6'),
+        b('4'), b(' '), b('}'), b(' '), b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'),
+        b(' '), b('l'), b('e'), b('t'), b(' '), b('p'), b(' '), b('='), b(' '), b('P'), b(' '), b('{'),
+        b(' '), b('x'), b(':'), b(' '), b('1'), b(' '), b('}'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0038"));
+}
+
+// enum E { N, S(i64) } depart { let e = E.S(7); let n = match e { E.N => 0, E.S(v) => v }; say(n); }
+fn test_enum_payload_match_accepts() {
+    let diags = diagnose(Vec.from([
+        b('e'), b('n'), b('u'), b('m'), b(' '), b('E'), b(' '), b('{'), b(' '), b('N'), b(','), b(' '),
+        b('S'), b('('), b('i'), b('6'), b('4'), b(')'), b(' '), b('}'), b(' '), b('d'), b('e'), b('p'),
+        b('a'), b('r'), b('t'), b(' '), b('{'), b(' '), b('l'), b('e'), b('t'), b(' '), b('e'), b(' '),
+        b('='), b(' '), b('E'), b('.'), b('S'), b('('), b('7'), b(')'), b(';'), b(' '), b('l'), b('e'),
+        b('t'), b(' '), b('n'), b(' '), b('='), b(' '), b('m'), b('a'), b('t'), b('c'), b('h'), b(' '),
+        b('e'), b(' '), b('{'), b(' '), b('E'), b('.'), b('N'), b(' '), b('='), b('>'), b(' '), b('0'),
+        b(','), b(' '), b('E'), b('.'), b('S'), b('('), b('v'), b(')'), b(' '), b('='), b('>'), b(' '),
+        b('v'), b(' '), b('}'), b(';'), b(' '), b('s'), b('a'), b('y'), b('('), b('n'), b(')'), b(';'),
+        b(' '), b('}'),
+    ]));
+    assert(diags.len() == 0);
+}
+
+// enum E { A, B } depart { let e = E.A; let n = match e { E.A => 1 }; say(n); }
+fn test_match_non_exhaustive_rejects() {
+    let diags = diagnose(Vec.from([
+        b('e'), b('n'), b('u'), b('m'), b(' '), b('E'), b(' '), b('{'), b(' '), b('A'), b(','), b(' '),
+        b('B'), b(' '), b('}'), b(' '), b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b(' '), b('{'),
+        b(' '), b('l'), b('e'), b('t'), b(' '), b('e'), b(' '), b('='), b(' '), b('E'), b('.'), b('A'),
+        b(';'), b(' '), b('l'), b('e'), b('t'), b(' '), b('n'), b(' '), b('='), b(' '), b('m'), b('a'),
+        b('t'), b('c'), b('h'), b(' '), b('e'), b(' '), b('{'), b(' '), b('E'), b('.'), b('A'), b(' '),
+        b('='), b('>'), b(' '), b('1'), b(' '), b('}'), b(';'), b(' '), b('s'), b('a'), b('y'), b('('),
+        b('n'), b(')'), b(';'), b(' '), b('}'),
+    ]));
+    assert(diags.len() == 1);
+    assert(diags[0].code == String.from("T0060"));
+}
+
+depart {
+    say("checker ticket");
+}

@@ -78,13 +78,17 @@ pub fn is_comparison(op: BinOp) -> bool {
     }
 }
 
+pub enum StrPart {
+    Lit(String),
+    Hole(u32),
+}
+
 pub enum EKind {
     Int(u64),
     Float(String),
     Char(u32),
     Bool(bool),
-    // Raw string text between the quotes; interpolation decoding is pending.
-    Str(String),
+    Str(Vec<StrPart>),
     Ident(String),
     Unary(UnOp, u32),
     Binary(BinOp, u32, u32),
@@ -124,6 +128,9 @@ pub enum EKind {
     // closure-param ids, body expr
     Closure(Vec<u32>, u32),
     // Parser error recovery placeholder.
+    Try(u32),
+    Track(u32),
+    Task(String, String, Vec<u32>),
     Bad,
 }
 
@@ -254,6 +261,7 @@ pub struct LetNode {
 }
 
 pub struct BlockNode {
+    pub unsafe_reason: String,
     pub stmts: Vec<u32>,
     pub has_tail: bool,
     pub tail: u32,
@@ -282,6 +290,8 @@ pub struct ParamNode {
 pub struct FnNode {
     pub public: bool,
     pub is_unsafe: bool,
+    pub is_foreign: bool,
+    pub is_async: bool,
     pub name: String,
     pub generics: Vec<String>,
     // 0 none, 1 self, 2 &self, 3 &mut self
@@ -294,6 +304,7 @@ pub struct FnNode {
 }
 
 pub enum IKind {
+    Signal(String, u32),
     FnItem(u32),
     DepartItem(u32),
     BoardItem(String),
@@ -472,6 +483,22 @@ impl Ast {
 
     // --- pretty printer: a deterministic S-expression form, for tests ---
 
+    fn show_string(&self, parts: Vec<StrPart>) -> String {
+        let mut out = String.from("\"");
+        for part in parts.slice(0, parts.len()) {
+            match part {
+                StrPart.Lit(text) => out.push_str(text),
+                StrPart.Hole(id) => {
+                    out.push_str("{{");
+                    out.push_str(self.show_expr(id));
+                    out.push_str("}}");
+                }
+            }
+        }
+        out.push_str("\"");
+        out
+    }
+
     pub fn show_expr(&self, id: u32) -> String {
         if id == none_id() {
             return String.from("none");
@@ -482,7 +509,7 @@ impl Ast {
             EKind.Float(t) => "{t}",
             EKind.Char(v) => "char:{v}",
             EKind.Bool(b) => "{b}",
-            EKind.Str(s) => "\"{s}\"",
+            EKind.Str(parts) => self.show_string(parts),
             EKind.Ident(n) => n,
             EKind.Unary(op, x) => "({unop_sym(op)} {self.show_expr(x)})",
             EKind.Binary(op, l, r) => "({binop_sym(op)} {self.show_expr(l)} {self.show_expr(r)})",
@@ -506,6 +533,9 @@ impl Ast {
             EKind.Match(scrut, arms) => self.show_match(scrut, arms),
             EKind.For(fi) => self.show_for(fi),
             EKind.Closure(ps, body) => self.show_closure(ps, body),
+            EKind.Try(x) => "(? {self.show_expr(x)})",
+            EKind.Track(b) => "(track {self.show_block(b)})",
+            EKind.Task(op, target, args) => "({op} {target}{self.show_ids(args)})",
             EKind.Bad => String.from("<error>"),
         }
     }
@@ -644,6 +674,19 @@ impl Ast {
             return String.from("none");
         }
         let t = self.types[id as u64];
+        if t.name == String.from("fn") {
+            let mut sig = String.from("fn(");
+            for a in t.args.slice(0, t.args.len()) {
+                if sig.len() > 3 { sig.push_str(", "); }
+                sig.push_str(self.show_type(a));
+            }
+            sig.push_str(")");
+            if t.elem != none_id() {
+                sig.push_str(" -> ");
+                sig.push_str(self.show_type(t.elem));
+            }
+            return sig;
+        }
         if t.is_array {
             return "[{self.show_type(t.elem)}; {t.arr_len}]";
         }
@@ -673,7 +716,12 @@ impl Ast {
             return String.from("{{}}");
         }
         let b = self.blocks[id as u64];
-        let mut out = String.from("{{ ");
+        let mut out = String.new();
+        if b.unsafe_reason.len() > 0 {
+            let prefix: String = "unsafe(\"{b.unsafe_reason}\") ";
+            out.push_str(prefix);
+        }
+        out.push_str("{{ ");
         for s in b.stmts.slice(0, b.stmts.len()) {
             out.push_str(self.show_stmt(s));
             out.push_str("; ");
@@ -722,6 +770,7 @@ impl Ast {
     pub fn show_item(&self, id: u32) -> String {
         let it = self.items[id as u64];
         match it.kind {
+            IKind.Signal(n, ty) => "(signal {n}: {self.show_type(ty)})",
             IKind.FnItem(fi) => self.show_fn(fi),
             IKind.DepartItem(b) => "(depart {self.show_block(b)})",
             IKind.BoardItem(name) => "(board {name})",
@@ -843,6 +892,8 @@ impl Ast {
         if f.is_unsafe {
             out.push_str("unsafe ");
         }
+        if f.is_foreign { out.push_str("extern \"C\" "); }
+        if f.is_async { out.push_str("async "); }
         out.push_str(f.name);
         if f.generics.len() > 0 {
             out.push_str("<");
@@ -874,7 +925,7 @@ impl Ast {
             out.push_str(self.show_type(f.ret));
         }
         out.push_str(" ");
-        out.push_str(self.show_block(f.body));
+        if f.is_foreign { out.push_str(";"); } else { out.push_str(self.show_block(f.body)); }
         out.push_str(")");
         out
     }
