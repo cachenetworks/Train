@@ -208,7 +208,7 @@ by differential tests in `crates/locomotive/tests/`.
 - [x] `--no-railway` minimal mode (the core prelude is still loaded)
 - [x] The self-hosted compiler loads Railway from disk (second input line or `TRAIN_RAILWAY`); `selfhost/src/railway.carriage` is gone
 - [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
-- [ ] The self-hosted compiler reads the core prelude from `core/` (it still builds `Option`/`Result` from `selfhost/src/prelude.carriage`) and checks library manifests
+- [x] The self-hosted compiler (`trainself`) reads the core prelude from `core/`, checks `core.toml`/`railway.toml`, finds both libraries like trainc (`--core`, `--railway`, `--no-railway`, `TRAIN_CORE`, `TRAIN_RAILWAY`, beside the executable, `../lib/train/*`) and prints file and line:column on every diagnostic (D-076); the frozen C drivers keep the embedded prelude
 - [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066), used by the LLVM backend (D-067)
 - [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library
 - [ ] A mode that skips the core prelude

@@ -10,8 +10,8 @@ build/train/trainself program.train -o program
 
 The bootstrap links the IR seeds in `seed/` (`trainself.ll`, the compiler, and
 `rt.ll`, its runtime) with the IR files in `rt/`, checks that the result
-reproduces both seeds, and installs `trainself` with `rt/` and `railway/`
-beside it. No Rust and no C compiler is involved. `trainself` is
+reproduces both seeds, and installs `trainself` with `rt/`, `railway/` and `core/`
+beside it (`--core`/`--railway` override). No Rust and no C compiler is involved. `trainself` is
 `src/trainself.train`: it emits IR and runs clang (`--clang`, `TRAIN_CLANG`,
 the default Windows install, or `clang` on PATH). `--check` only reports
 diagnostics; `--package NAME=DIR` makes a dependency package in `DIR/src`
