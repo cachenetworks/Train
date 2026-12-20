@@ -180,3 +180,11 @@ define i64 @tr_wait() {
   %w = zext i1 %ok to i64
   ret i64 %w
 }
+
+; The working directory (NUL-terminated), or null.
+declare ptr @getcwd(ptr, i64)
+@tr_cwd_buf = internal global [4097 x i8] zeroinitializer
+define ptr @tr_cwd() {
+  %p = call ptr @getcwd(ptr @tr_cwd_buf, i64 4096)
+  ret ptr %p
+}

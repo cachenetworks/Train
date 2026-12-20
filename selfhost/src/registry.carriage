@@ -63,7 +63,7 @@ pub fn registry_url(explicit: Vec<i64>, has: bool) -> Text {
     url = trim(url);
     while url.len() > 0 && url[url.len() - 1] == 47 { url = sys.sub(url, 0, url.len() - 1); }
     let shown = sys.t(url);
-    let bad = "registry `{shown}` must be an https:// URL (plain http is allowed only for localhost)";
+    let bad: String = "registry `{shown}` must be an https:// URL (plain http is allowed only for localhost)";
     // Only printable ASCII without spaces.
     let mut k: u64 = 0;
     while k < url.len() {
