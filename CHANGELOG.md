@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted port: `Vec.slice` and `String.slice`, `Slice<T>` values and
+  annotations, `for x in v` over a `Vec` or `Slice`, and `Vec` elements of
+  `String`, struct and enum types in the self-hosted checker and C backend,
+  with differential tests against `trainc`. The ticket that expected `T0099`
+  for collection `for` now tests the working feature.
+
 - Added checked `u32 as char` and UTF-8 decoding in the Train lexer.
 - The experimental parser reads stdin and preserves explicit binding modes.
 

@@ -143,6 +143,7 @@ impl Emitter {
         if ty.name == String.from("String") { return 3; }
         if ty.name == String.from("i64") { return 0; }
         if ty.name == String.from("Vec") { return 4; }
+        if ty.name == String.from("Slice") { return 4; }
         if self.estruct_index(ty.name) != ast.none_id() { return 0; }
         if self.eenum_index(ty.name) != ast.none_id() { return 0; }
         self.reject(ty.span);
@@ -153,9 +154,54 @@ impl Emitter {
     // type is not a `Vec`.
     fn type_ecode(&mut self, id: u32) -> u32 {
         let ty = self.tree.types[id as u64];
-        if ty.name != String.from("Vec") { return ast.none_id(); }
+        if ty.name != String.from("Vec") && ty.name != String.from("Slice") { return ast.none_id(); }
         if ty.args.len() == 0 { return ast.none_id(); }
+        let es = self.type_sidx(ty.args[0]);
+        if es != ast.none_id() { return 1000 + es; }
+        let ee = self.type_eidx(ty.args[0]);
+        if ee != ast.none_id() {
+            if !self.eenums[ee as u64].scalar_ok { self.reject(ty.span); }
+            return 2000 + ee;
+        }
+        let inner = self.tree.types[ty.args[0] as u64];
+        if inner.name == String.from("Vec") || inner.name == String.from("Slice") { self.reject(inner.span); }
         self.kind_of(ty.args[0]) as u32
+    }
+
+    // A `Vec` element code names a struct (1000 + index), an enum (2000 + index)
+    // or a scalar display kind. Aggregates are boxed on the heap in the Vec.
+    fn ecode_sidx(&self, ecode: u32) -> u32 {
+        if ecode != ast.none_id() && ecode >= 1000 && ecode < 2000 { return ecode - 1000; }
+        ast.none_id()
+    }
+
+    fn ecode_eidx(&self, ecode: u32) -> u32 {
+        if ecode != ast.none_id() && ecode >= 2000 { return ecode - 2000; }
+        ast.none_id()
+    }
+
+    // The element code a value contributes to the Vec that holds it.
+    fn value_ecode(&self, v: Value) -> u32 {
+        if v.sidx != ast.none_id() { return 1000 + v.sidx; }
+        if v.eidx != ast.none_id() { return 2000 + v.eidx; }
+        v.kind as u32
+    }
+
+    // The `I` word stored in a Vec for `v`: the value itself, or a heap box.
+    fn store_word(&self, v: Value) -> String {
+        if v.sidx != ast.none_id() || v.eidx != ast.none_id() { return "box_mem(&{v.code},sizeof {v.code})"; }
+        v.code
+    }
+
+    // Read the element at C expression `raw` (an `I` word) into a temporary.
+    fn elem_value(&mut self, raw: String, ecode: u32) -> Value {
+        let es = self.ecode_sidx(ecode);
+        if es != ast.none_id() { return self.emit_temp("*(St{es}*)(intptr_t){raw}", 0, es, ast.none_id()); }
+        let ee = self.ecode_eidx(ecode);
+        if ee != ast.none_id() { return self.emit_temp("*(En{ee}*)(intptr_t){raw}", 0, ast.none_id(), ee); }
+        let mut k: i64 = 0;
+        if ecode != ast.none_id() { k = ecode as i64; }
+        self.temp(raw, k)
     }
 
     fn operation(&mut self, op: ast.BinOp, l: Value, r: Value) -> Value {
@@ -289,8 +335,10 @@ impl Emitter {
                     let mut j: u64 = 0;
                     while j < items.len() {
                         let v = self.expr(items[j]);
-                        if j == 0 { h.ecode = v.kind as u32; }
-                        self.line("vec_push({h.code},{v.code});");
+                        if v.kind == 4 { self.reject(span); }
+                        if j == 0 { h.ecode = self.value_ecode(v); }
+                        let w = self.store_word(v);
+                        self.line("vec_push({h.code},{w});");
                         j += 1;
                     }
                     return h;
@@ -305,13 +353,20 @@ impl Emitter {
         if mname == String.from("len") { return self.temp("vec_len({rv.code})", 0); }
         if mname == String.from("push") && margs.len() == 1 {
             let a = self.expr(margs[0]);
-            self.line("vec_push({rv.code},{a.code});");
+            if a.kind == 4 { return self.reject(span); }
+            let w = self.store_word(a);
+            self.line("vec_push({rv.code},{w});");
             return zero();
         }
         if mname == String.from("pop") && margs.len() == 0 {
-            let mut k: i64 = 0;
-            if rv.ecode != ast.none_id() { k = rv.ecode as i64; }
-            return self.temp("vec_pop({rv.code})", k);
+            return self.elem_value("vec_pop({rv.code})", rv.ecode);
+        }
+        if mname == String.from("slice") && margs.len() == 2 {
+            let a = self.expr(margs[0]);
+            let b = self.expr(margs[1]);
+            let mut r = self.temp("vec_slice({rv.code},{a.code},{b.code})", 4);
+            r.ecode = rv.ecode;
+            return r;
         }
         self.reject(span)
     }
@@ -321,7 +376,7 @@ impl Emitter {
     // emitted (the checker rejects everything else).
     fn for_emit(&mut self, fi: u32, span: token.Span) -> Value {
         let f = self.tree.fors[fi as u64];
-        if !f.is_range { return self.reject(span); }
+        if !f.is_range { return self.for_collection(f, span); }
         let s = self.expr(f.start);
         let en = self.expr(f.end);
         self.serial += 1;
@@ -338,13 +393,29 @@ impl Emitter {
         zero()
     }
 
+    // `for x in v`: iterate a snapshot of the Vec or Slice, so the loop observes
+    // the initial sequence even if the body changes the source.
+    fn for_collection(&mut self, f: ast.ForNode, span: token.Span) -> Value {
+        let it = self.expr(f.iterable);
+        if it.kind != 4 { return self.reject(span); }
+        let snap = self.temp("vec_slice({it.code},0,vec_len({it.code}))", 4);
+        self.serial += 1;
+        let iv: String = "t{self.serial}";
+        self.line("for (I {iv} = 0; {iv} < vec_len({snap.code}); {iv} += 1) {{");
+        let base = self.locals.len();
+        let elem = self.elem_value("vec_get({snap.code},{iv})", it.ecode);
+        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem }); }
+        self.block(f.body);
+        while self.locals.len() > base { self.locals.pop(); }
+        self.line(String.from("}}"));
+        zero()
+    }
+
     fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
         let b = self.expr(base);
         let iv = self.expr(idx);
         if b.kind != 4 { return self.reject(span); }
-        let mut k: i64 = 0;
-        if b.ecode != ast.none_id() { k = b.ecode as i64; }
-        self.temp("vec_get({b.code},{iv.code})", k)
+        self.elem_value("vec_get({b.code},{iv.code})", b.ecode)
     }
 
     fn string_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
@@ -356,6 +427,11 @@ impl Emitter {
 
     fn string_method(&mut self, rv: Value, mname: String, margs: Vec<u32>, span: token.Span) -> Value {
         if mname == String.from("len") { return self.temp("str_len({rv.code})", 0); }
+        if mname == String.from("slice") && margs.len() == 2 {
+            let a = self.expr(margs[0]);
+            let b = self.expr(margs[1]);
+            return self.temp("str_slice({rv.code},{a.code},{b.code})", 3);
+        }
         if mname == String.from("push") && margs.len() == 1 {
             let a = self.expr(margs[0]);
             self.line("str_push_char({rv.code},{a.code});");
@@ -479,14 +555,18 @@ impl Emitter {
         let mut result: i64 = 0;
         let mut sidx = ast.none_id();
         let mut eidx = ast.none_id();
+        let mut ecode = ast.none_id();
         for f in self.tree.fns.slice(0, self.tree.fns.len()) {
             if f.name == name && f.has_ret {
                 result = self.kind_of(f.ret);
                 sidx = self.type_sidx(f.ret);
                 eidx = self.type_eidx(f.ret);
+                ecode = self.type_ecode(f.ret);
             }
         }
-        self.emit_temp("fn_{name}({list})", result, sidx, eidx)
+        let mut r = self.emit_temp("fn_{name}({list})", result, sidx, eidx);
+        r.ecode = ecode;
+        r
     }
 
     fn conditional(&mut self, cond: u32, yes: u32, no: u32) -> Value {
@@ -542,12 +622,11 @@ impl Emitter {
                 let iv = self.expr(idx);
                 let mut v = self.expr(rhs);
                 if compound {
-                    let mut ek: i64 = 0;
-                    if b.ecode != ast.none_id() { ek = b.ecode as i64; }
-                    let cur = self.temp("vec_get({b.code},{iv.code})", ek);
+                    let cur = self.elem_value("vec_get({b.code},{iv.code})", b.ecode);
                     v = self.operation(op, cur, v);
                 }
-                self.line("vec_set({b.code},{iv.code},{v.code});");
+                let w = self.store_word(v);
+                self.line("vec_set({b.code},{iv.code},{w});");
                 zero()
             }
             _ => self.reject(t.span),
