@@ -1,0 +1,11 @@
+// error: T0031 T0031 T0031 T0031 T0020 T0031
+fn g<T>(x: T) -> T { x }
+depart {
+    let a = 1;
+    let mut s = String.new();
+    s.push_str("{a}");
+    say(g("{a}"));
+    say("{a}".len());
+    let o = Option.Some("{a}");
+    nowhere("{a}");
+}

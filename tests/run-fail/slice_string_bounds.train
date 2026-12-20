@@ -1,0 +1,2 @@
+// panic: slice out of bounds
+depart { let v = String.from("hello"); let s = v.slice(2, 9); say(s.len()); }

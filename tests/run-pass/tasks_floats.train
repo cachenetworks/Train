@@ -1,0 +1,31 @@
+// Workers and signals over `f32` and `f64`.
+async fn half(x: f64) -> f64 { x / 2.0 }
+async fn twice(x: f32) -> f32 { x * 2.0 }
+async fn mix(a: f32, b: f64, n: i64) -> f64 { a as f64 + b + n as f64 }
+signal level: f64;
+signal ratio: f32;
+
+async fn feed() -> i64 { emit level(0.125); emit ratio(1.5); 0 }
+
+depart {
+    say(await half(5.0));
+    let h = spawn twice(1.25);
+    say(await h);
+    track {
+        let a = half(1.0);
+        let b = half(3.0);
+        let c = mix(0.5, 0.25, 2);
+    }
+    say(a + b);
+    say(c);
+    emit level(1.5);
+    emit ratio(2.5);
+    say(listen level());
+    say(listen ratio());
+    say(await feed());
+    say(listen level());
+    say(listen ratio());
+    let z = 0.0;
+    say(await half(z / z));
+    say(await half(-0.0));
+}

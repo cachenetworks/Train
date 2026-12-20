@@ -1,0 +1,7 @@
+// error: T0013 T0013 T0013 T0013 T0013 T0013 T0013
+await x;
+track { }
+async depart { }
+unsafe { }
+fn ok() -> i64 { 1 }
+depart { let y = track; let z = unsafe { 1 }; say(async); }

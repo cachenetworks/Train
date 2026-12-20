@@ -1,0 +1,38 @@
+// `==` and `!=` on arrays of structs, enums, floats and nested arrays, alone
+// and inside structs and enum payloads. Floats compare as numbers (NaN is not
+// equal to itself, 0.0 equals -0.0), except under an enum, where trainc
+// compares the payload cells bit for bit.
+struct P { x: i64, y: i64 }
+struct S { a: [P; 2], n: i64 }
+struct F { v: [f64; 2] }
+enum E { A, B(i64), C([f64; 1]), D(P) }
+enum G { X([P; 2]), Y }
+depart {
+    let z = 0.0;
+    let nan = z / z;
+    let a = [0.0, 1.0]; let b = [-0.0, 1.0];
+    say(a == b); say(a != b);
+    let c = [nan]; let d = [nan];
+    say(c == d); say(c != d);
+    let s1 = S { a: [P { x: 1, y: 2 }, P { x: 3, y: 4 }], n: 1 };
+    let s2 = S { a: [P { x: 1, y: 2 }, P { x: 3, y: 4 }], n: 1 };
+    let s3 = S { a: [P { x: 1, y: 2 }, P { x: 3, y: 5 }], n: 1 };
+    say(s1 == s2); say(s1 == s3); say(s1 != s3);
+    let f1 = F { v: [0.0, nan] }; let f2 = F { v: [-0.0, 1.0] }; let f3 = F { v: [0.0, 1.0] };
+    say(f1 == f1); say(f2 == f3);
+    let e1 = E.C([nan]); let e2 = E.C([nan]); let e3 = E.C([0.0]); let e4 = E.C([-0.0]);
+    say(e1 == e2); say(e3 == e4);
+    let g1 = G.X([P { x: 1, y: 2 }, P { x: 3, y: 4 }]); let g2 = G.X([P { x: 1, y: 2 }, P { x: 3, y: 4 }]);
+    say(g1 == g2); say(g1 != G.Y);
+    let ae = [E.A, E.B(2), E.D(P { x: 1, y: 1 })]; let be = [E.A, E.B(2), E.D(P { x: 1, y: 1 })]; let ce = [E.A, E.B(2), E.D(P { x: 1, y: 2 })];
+    say(ae == be); say(ae == ce); say(ae != ce);
+    let n1 = [[P { x: 1, y: 2 }], [P { x: 3, y: 4 }]]; let n2 = [[P { x: 1, y: 2 }], [P { x: 3, y: 4 }]]; let n3 = [[P { x: 1, y: 2 }], [P { x: 3, y: 9 }]];
+    say(n1 == n2); say(n1 == n3);
+    let af = [F { v: [0.0, 1.0] }]; let bf = [F { v: [-0.0, 1.0] }];
+    say(af == bf);
+    let ef = [E.C([0.0])]; let eg = [E.C([-0.0])];
+    say(ef == eg);
+    let u = [1 as u8, 2 as u8]; let w = [1 as u8, 2 as u8];
+    say(u == w);
+    let bb = [true, false]; say(bb == [true, false]); say(['a', 'b'] != ['a', 'c']);
+}

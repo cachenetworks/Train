@@ -1,0 +1,9 @@
+// error: T0010 T0084 T0084 T0010
+fn f( -> i64 { 1 }
+depart {
+    let mut g: fn(i64, i64) -> i64 = |a, b| a;
+    g = |x: i64, x: i64| x;
+    let h = || 1;
+    let k = h;
+    say(1 2);
+}

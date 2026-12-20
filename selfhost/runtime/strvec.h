@@ -318,7 +318,7 @@ static I vec_pop(I h) {
 // 0 <= a <= b <= len and neither offset splits a UTF-8 character.
 static I str_slice(I h, I a, I b) {
     I n = sv_obj(h)->len;
-    if (a < 0 || b < a || b > n) { panic_train("slice out of range"); }
+    if (a < 0 || b < a || b > n) { panic_train("slice out of bounds"); }
     const unsigned char *bytes = sv_obj(h)->bytes;
     if ((a < n && (bytes[a] & 0xC0) == 0x80) || (b < n && (bytes[b] & 0xC0) == 0x80)) {
         panic_train("invalid UTF-8 boundary");
@@ -338,7 +338,7 @@ static I str_slice(I h, I a, I b) {
 // elements a..b.
 static I vec_slice(I h, I a, I b) {
     I n = vec_obj(h)->len;
-    if (a < 0 || b < a || b > n) { panic_train("slice out of range"); }
+    if (a < 0 || b < a || b > n) { panic_train("slice out of bounds"); }
     I ek = vv_table[h].ek;
     I r = vec_new();
     vv_table[r].ek = ek;

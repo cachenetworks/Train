@@ -58,15 +58,6 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
     true
 }
 
-fn has_float(tys: Vec<Ty>) -> bool {
-    let mut i: u64 = 0;
-    while i < tys.len() {
-        if float_type(tys[i]) { return true; }
-        i += 1;
-    }
-    false
-}
-
 fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
         || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
@@ -76,10 +67,10 @@ fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
     let mut i: u64 = 0;
     while i < params.len() {
-        if !int_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
+        if !int_type(params[i]) && !float_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
         i += 1;
     }
-    int_type(ret) || ret == Ty.Bool || ret == Ty.Unit
+    int_type(ret) || float_type(ret) || ret == Ty.Bool || ret == Ty.Unit
 }
 
 fn ty_code(ty: Ty) -> u32 {
@@ -448,6 +439,9 @@ struct Checker {
     captured: Vec<Vec<u32>>,
     clos_bad: Vec<bool>,
     clos_ret: Vec<bool>,
+    // The argument of the `say` being checked, which may interpolate without
+    // an expected `String` type (T0031 elsewhere).
+    say_arg: u32,
     // Per-module expression id offsets and struct owners (see `check_program_in`).
     file_marks: Vec<u64>,
     owners: Vec<u64>,
@@ -844,10 +838,6 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
-            if has_float(params) || float_type(ret) {
-                self.unsupported(String.from("floats in C imports"), f.span);
-                return;
-            }
             if !native_import_ok(f.name, params, ret) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
                 return;
@@ -1087,6 +1077,21 @@ impl Checker {
             return Ty.Error;
         }
         self.depth += 1;
+        if hint != Ty.Str && id != self.say_arg {
+            match e.kind {
+                ast.EKind.Str(parts) => {
+                    let mut holes = false;
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Hole(_) => { holes = true; },
+                            _ => {},
+                        }
+                    }
+                    if holes { self.diag(String.from("T0031"), String.from("stored interpolation needs an explicit String type"), e.span); }
+                },
+                _ => {},
+            }
+        }
         let result = self.expr_inner(e.kind, e.span, hint);
         self.depth -= 1;
         self.types[id as u64] = ty_code(result);
@@ -3220,6 +3225,7 @@ impl Checker {
         let mut parameters: Vec<Ty> = Vec.new();
         let mut ret = Ty.Unit;
         if say {
+            if args.len() == 1 { self.say_arg = args[0]; }
             parameters.push(Ty.Infer);
         } else if assert_call {
             parameters.push(Ty.Bool);
@@ -3227,6 +3233,7 @@ impl Checker {
             let ts = self.task_sig(id);
             if !ts.ok {
                 self.diag(String.from("T0086"), String.from("unknown async worker or signal in this module"), span);
+                for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
                 return Ty.Error;
             }
             parameters = ts.params;
@@ -3235,6 +3242,8 @@ impl Checker {
             let index = self.function(id);
             if index == ast.none_id() {
                 self.diag(String.from("T0020"), "cannot find function `{id}` in this scope", span);
+                // The arguments are still checked, as in trainc.
+                for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
                 return Ty.Error;
             }
             let gi = self.generic_of(index as u64);
@@ -4543,6 +4552,7 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>) 
         captured: Vec.new(),
         clos_bad: Vec.new(),
         clos_ret: Vec.new(),
+        say_arg: ast.none_id(),
         sig_names: Vec.new(),
         sig_tys: Vec.new(),
         uses_tasks: false,
@@ -4621,9 +4631,13 @@ struct Flow {
     bad: bool,
     why: String,
     opaque: bool,
-    // A handle used inside a closure: valid in trainc, not analysed here.
-    captured: bool,
     ops: bool,
+    // A closure value is a body of its own in trainc: `cbad` is set when the
+    // one being walked misuses a handle, `extra` counts such closures.
+    cbad: bool,
+    extra: u64,
+    // The next handle number for a handle moved to another local.
+    fresh: u32,
     lp_entry: Vec<Vec<u32>>,
     lp_exit: Vec<Vec<u32>>,
     lp_loop: Vec<bool>,
@@ -4642,9 +4656,20 @@ fn same_set(a: Vec<u32>, b: Vec<u32>) -> bool {
 
 impl Flow {
     fn fail(&mut self, why: String) {
-        if !self.bad {
+        if self.closure > 0 {
+            self.cbad = true;
+        } else if !self.bad {
             self.bad = true;
             self.why = why;
+        }
+    }
+
+    // A handle of the enclosing body named inside a closure value: the
+    // enclosing body passes it as an ordinary capture.
+    fn fail_outer(&mut self) {
+        if !self.bad {
+            self.bad = true;
+            self.why = String.from("task handle used as an ordinary value");
         }
     }
 
@@ -4669,6 +4694,16 @@ impl Flow {
             self.hid.pop();
             self.cdepth.pop();
         }
+    }
+
+    fn unlive(&mut self, h: u32) {
+        let mut rest: Vec<u32> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.live.len() {
+            if self.live[i] != h { rest.push(self.live[i]); }
+            i += 1;
+        }
+        self.live = rest;
     }
 
     fn bind_pattern(&mut self, pid: u32) {
@@ -4710,6 +4745,32 @@ impl Flow {
 
     fn let_stmt(&mut self, id: u32) {
         let n = self.tree.lets[id as u64];
+        // `let g = h;` moves a handle to `g` (trainc's transfer). The parser
+        // writes this for a local closure that names a handle: the closure's
+        // hidden capture binding takes the handle, and each call of the
+        // closure, lowered to a block around a copy of its body, joins it.
+        if n.binding == ast.Binding.Value && !self.dead {
+            match self.tree.exprs[n.init as u64].kind {
+                ast.EKind.Ident(src) => {
+                    let k = self.find(src);
+                    if k != ast.none_id() && self.hid[k as u64] != ast.none_id() && self.cdepth[k as u64] == self.closure {
+                        let h = self.hid[k as u64];
+                        let mut took = ast.none_id();
+                        if has_id(self.live, h) {
+                            self.unlive(h);
+                            took = self.fresh;
+                            self.fresh += 1;
+                            self.live.push(took);
+                        } else {
+                            self.fail(String.from("duplicated, missing or overwritten live task handle"));
+                        }
+                        self.bind(n.name, took);
+                        return;
+                    }
+                },
+                _ => {},
+            }
+        }
         self.expr(n.init);
         let mut handle = ast.none_id();
         match self.tree.exprs[n.init as u64].kind {
@@ -4729,7 +4790,9 @@ impl Flow {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
                 if k != ast.none_id() && self.hid[k as u64] != ast.none_id() && self.cdepth[k as u64] != self.closure {
-                    self.captured = true;
+                    // The closure joins a capture, which is not a handle there.
+                    self.fail_outer();
+                    self.cbad = true;
                     return;
                 }
                 if k == ast.none_id() || self.hid[k as u64] == ast.none_id() {
@@ -4741,13 +4804,7 @@ impl Flow {
                     self.fail(String.from("duplicated, missing or overwritten live task handle"));
                     return;
                 }
-                let mut rest: Vec<u32> = Vec.new();
-                let mut i: u64 = 0;
-                while i < self.live.len() {
-                    if self.live[i] != h { rest.push(self.live[i]); }
-                    i += 1;
-                }
-                self.live = rest;
+                self.unlive(h);
             },
             ast.EKind.Call(inner, inner_args) => {
                 if ast.has_prefix(inner, String.from("@start_")) { self.expr(args[0]); }
@@ -4817,7 +4874,7 @@ impl Flow {
             ast.EKind.Ident(n) => {
                 let k = self.find(n);
                 if k != ast.none_id() && self.hid[k as u64] != ast.none_id() {
-                    if self.closure > 0 { self.captured = true; }
+                    if self.cdepth[k as u64] != self.closure { self.fail_outer(); }
                     else { self.fail(String.from("task handle used as an ordinary value")); }
                 }
             },
@@ -4976,13 +5033,35 @@ impl Flow {
                 if have { self.live = acc; self.dead = false; } else { self.live = s0; self.dead = arms.len() > 0; }
             },
             ast.EKind.Closure(ps, body) => {
+                // A closure value is checked as a body of its own, as in TIR.
+                let saved_live = self.live;
+                let saved_entry = self.lp_entry;
+                let saved_exit = self.lp_exit;
+                let saved_loop = self.lp_loop;
+                let saved_have = self.lp_have;
+                let saved_bad = self.cbad;
+                self.live = Vec.new();
+                self.lp_entry = Vec.new();
+                self.lp_exit = Vec.new();
+                self.lp_loop = Vec.new();
+                self.lp_have = Vec.new();
+                self.cbad = false;
                 self.closure += 1;
                 let base = self.names.len();
                 let mut i: u64 = 0;
                 while i < ps.len() { self.bind(self.tree.closure_params[ps[i] as u64].name, ast.none_id()); i += 1; }
                 self.expr(body);
+                if !self.dead && self.live.len() > 0 { self.cbad = true; }
                 self.unbind_to(base);
                 self.closure -= 1;
+                if self.cbad { self.extra += 1; }
+                self.cbad = saved_bad;
+                self.live = saved_live;
+                self.dead = false;
+                self.lp_entry = saved_entry;
+                self.lp_exit = saved_exit;
+                self.lp_loop = saved_loop;
+                self.lp_have = saved_have;
             },
             _ => { self.opaque = true; },
         }
@@ -5003,18 +5082,26 @@ impl Flow {
         self.closure = 0;
         self.bad = false;
         self.opaque = false;
-        self.captured = false;
         self.ops = false;
+        self.cbad = false;
+        self.extra = 0;
+        self.fresh = self.tree.lets.len() as u32;
         let mut i: u64 = 0;
         while i < params.len() { self.bind(params[i], ast.none_id()); i += 1; }
         self.block(block);
-        if self.captured && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support a handle used in a closure in {what} yet", start: span.start, end: span.end });
-        } else if self.bad {
+        if self.opaque && self.ops {
+            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+            return out;
+        }
+        if self.bad {
             let why = self.why;
             out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in {what}: {why}", start: span.start, end: span.end });
-        } else if self.opaque && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+        }
+        // One report for each closure value that misuses a handle.
+        let mut e: u64 = 0;
+        while e < self.extra {
+            out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in a closure in {what}", start: span.start, end: span.end });
+            e += 1;
         }
         out
     }
@@ -5024,7 +5111,8 @@ fn task_flow(tree: ast.Ast) -> Vec<token.Diag> {
     let mut flow = Flow {
         tree: tree,
         names: Vec.new(), hid: Vec.new(), cdepth: Vec.new(), live: Vec.new(),
-        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, captured: false, ops: false,
+        dead: false, closure: 0, bad: false, why: String.new(), opaque: false, ops: false,
+        cbad: false, extra: 0, fresh: 0,
         lp_entry: Vec.new(), lp_exit: Vec.new(), lp_loop: Vec.new(), lp_have: Vec.new(),
     };
     let mut diags: Vec<token.Diag> = Vec.new();

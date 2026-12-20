@@ -1,0 +1,4 @@
+// error: T0010 T0010 T0084
+struct P { x: i64 }
+impl P { async fn sq(self) -> i64 { self.x * self.x } }
+depart { let p = P { x: 3 }; say(await p.sq()); }

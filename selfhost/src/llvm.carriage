@@ -162,6 +162,9 @@ struct Emitter {
     // expression, a block's tail and `return` values.
     efns: Vec<EFn>,
     lifted: String,
+    // Array equality helpers requested so far: `2 * element code`, plus one
+    // for the bitwise variant an enum payload uses.
+    eqar: Vec<u32>,
     free: Vec<String>,
     want: u32,
     tail_want: u32,
@@ -1316,6 +1319,8 @@ impl Emitter {
         if n == String.from("u64") { return String.from("i64"); }
         if n == String.from("bool") { return String.from("i1 zeroext"); }
         if n == String.from("str") { return String.from("i64"); }
+        if n == String.from("f32") { return String.from("float"); }
+        if n == String.from("f64") { return String.from("double"); }
         self.reject(self.tree.types[id as u64].span);
         String.from("i64")
     }
@@ -1327,6 +1332,8 @@ impl Emitter {
         if n == String.from("i16") || n == String.from("u16") { return String.from("i16"); }
         if n == String.from("i32") || n == String.from("u32") { return String.from("i32"); }
         if n == String.from("bool") { return String.from("i1"); }
+        if n == String.from("f32") { return String.from("float"); }
+        if n == String.from("f64") { return String.from("double"); }
         String.from("i64")
     }
 
@@ -1959,8 +1966,10 @@ impl Emitter {
             }
         }
         if l.kind == 4 && (op == ast.BinOp.Eq || op == ast.BinOp.Ne) {
-            if l.ecode != ast.none_id() && self.ecode_boxed(l.ecode) { return self.reject(token.Span { start: 0, end: 0 }); }
-            let x = self.rt(String.from("vec_equal"), "i64 {a}, i64 {b}");
+            let callee = self.array_eq(l.ecode, false);
+            self.serial += 1;
+            let x: String = "%r{self.serial}";
+            self.line("  {x} = call i64 @{callee}(i64 {a}, i64 {b})");
             if op == ast.BinOp.Eq { return self.temp(x, 1); }
             self.serial += 1;
             let n: String = "%r{self.serial}";
@@ -3033,7 +3042,11 @@ impl Emitter {
                 // NUL-terminates the string's bytes and gives their address.
                 if self.tree.types[pty as u64].name == String.from("str") { x = self.rt(String.from("str_cstr"), "i64 {x}"); }
                 let mut cx = x;
-                if bare != String.from("i64") {
+                // A float travels as its bit pattern in the word; C takes it
+                // as a `float` or `double` (D-068).
+                if bare == String.from("float") || bare == String.from("double") {
+                    cx = self.fl_to(x, bare == String.from("float"));
+                } else if bare != String.from("i64") {
                     self.serial += 1;
                     cx = "%r{self.serial}";
                     self.line("  {cx} = trunc i64 {x} to {bare}");
@@ -3055,6 +3068,10 @@ impl Emitter {
             self.serial += 1;
             let nr: String = "%r{self.serial}";
             self.line("  {nr} = call {rtext} @{name}({nlist})");
+            if rbare == String.from("float") || rbare == String.from("double") {
+                let fw = self.fl_from(nr, rbare == String.from("float"));
+                return self.temp(fw, nkind);
+            }
             if rbare != String.from("i64") {
                 let wd = self.native_widen(f.ret);
                 self.serial += 1;
@@ -3859,7 +3876,8 @@ impl Emitter {
                         self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
                     } else if info.vpkinds[v][k] == 4 {
-                        self.line("  %cc{z} = call i64 @rt_vec_equal(i64 %xa{z}, i64 %xb{z})");
+                        let callee = self.array_eq(pe, true);
+                        self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
                     } else {
                         // trainc compares enum payload cells as integers, so a
@@ -3889,16 +3907,111 @@ impl Emitter {
             if self.st_has_float(i) { self.struct_equality(i, true); }
             i += 1;
         }
+        // A helper may ask for the helper of the arrays nested in it.
+        let mut ai: u64 = 0;
+        while ai < self.eqar.len() {
+            let code = self.eqar[ai];
+            self.array_equality(code / 2, code % 2 == 1);
+            ai += 1;
+        }
+    }
+
+    // The function that compares two arrays of element code `ecode`:
+    // `rt_vec_equal` compares plain words (and arrays of them), `eq_Ar<code>`
+    // compares boxed structs and enums member by member and floats as numbers,
+    // and `eqb_Ar<code>` is the variant under an enum, where trainc compares
+    // floats by their bits (D-068).
+    fn array_eq(&mut self, ecode: u32, bitwise: bool) -> String {
+        let mut c = ecode;
+        while c != ast.none_id() && c >= vbase() { c = c - vbase(); }
+        if c == ast.none_id() || (c < 1000 && (bitwise || !is_float_kind(c as i64))) { return String.from("rt_vec_equal"); }
+        let mut key = ecode * 2;
+        if bitwise { key += 1; }
+        let mut found = false;
+        let mut i: u64 = 0;
+        while i < self.eqar.len() {
+            if self.eqar[i] == key { found = true; }
+            i += 1;
+        }
+        if !found { self.eqar.push(key); }
+        if bitwise { return "eqb_Ar{ecode}"; }
+        "eq_Ar{ecode}"
+    }
+
+    fn array_equality(&mut self, ecode: u32, bitwise: bool) {
+        let mut name: String = "eq_Ar{ecode}";
+        if bitwise { name = "eqb_Ar{ecode}"; }
+        self.serial += 1;
+        let z = self.serial;
+        self.line("define i64 @{name}(i64 %a, i64 %b) {{");
+        self.line(String.from("entry:"));
+        self.line("  %na{z} = call i64 @rt_vec_len(i64 %a)");
+        self.line("  %nb{z} = call i64 @rt_vec_len(i64 %b)");
+        self.line("  %ne{z} = icmp eq i64 %na{z}, %nb{z}");
+        self.line("  br i1 %ne{z}, label %head{z}, label %no{z}");
+        self.line("head{z}:");
+        self.line("  %i{z} = phi i64 [ 0, %entry ], [ %j{z}, %next{z} ]");
+        self.line("  %more{z} = icmp slt i64 %i{z}, %na{z}");
+        self.line("  br i1 %more{z}, label %body{z}, label %yes{z}");
+        self.line("body{z}:");
+        self.line("  %xa{z} = call i64 @rt_vec_get(i64 %a, i64 %i{z})");
+        self.line("  %xb{z} = call i64 @rt_vec_get(i64 %b, i64 %i{z})");
+        let bs = self.ecode_sidx(ecode);
+        let be = self.ecode_eidx(ecode);
+        if ecode >= vbase() {
+            let callee = self.array_eq(ecode - vbase(), bitwise);
+            self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
+            self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+        } else if bs != ast.none_id() || be != ast.none_id() {
+            let mut ty: String = "%St{bs}";
+            let mut helper: String = "eq_St{bs}";
+            if bs != ast.none_id() && bitwise && self.st_has_float(bs as u64) { helper = "eqb_St{bs}"; }
+            if be != ast.none_id() { ty = "%En{be}"; helper = "eq_En{be}"; }
+            self.line("  %pa{z} = inttoptr i64 %xa{z} to ptr");
+            self.line("  %pb{z} = inttoptr i64 %xb{z} to ptr");
+            self.line("  %la{z} = load {ty}, ptr %pa{z}");
+            self.line("  %lb{z} = load {ty}, ptr %pb{z}");
+            self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
+            self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+        } else if is_float_kind(ecode as i64) && !bitwise {
+            self.float_eq_line(z, ecode as i64);
+        } else {
+            self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
+        }
+        self.line("  br i1 %cd{z}, label %next{z}, label %no{z}");
+        self.line("next{z}:");
+        self.line("  %j{z} = add i64 %i{z}, 1");
+        self.line("  br label %head{z}");
+        self.line("yes{z}:");
+        self.line(String.from("  ret i64 1"));
+        self.line("no{z}:");
+        self.line(String.from("  ret i64 0"));
+        self.line(String.from("}}"));
     }
 
     // Does a struct hold a float, directly or through struct fields? (Enum
     // fields compare their payload cells as integers either way.)
     fn st_has_float(&self, i: u64) -> bool {
+        self.st_float_in(i, Vec.new())
+    }
+
+    // `seen` stops at a struct that contains itself through a `Vec`.
+    fn st_float_in(&self, i: u64, seen: Vec<u64>) -> bool {
+        for s in seen.slice(0, seen.len()) { if s == i { return false; } }
+        let mut inner = seen;
+        inner.push(i);
         let info = self.estructs[i];
         let mut k: u64 = 0;
         while k < info.fnames.len() {
             if is_float_kind(info.fkinds[k]) { return true; }
-            if info.fsidx[k] != ast.none_id() && self.st_has_float(info.fsidx[k] as u64) { return true; }
+            if info.fsidx[k] != ast.none_id() && self.st_float_in(info.fsidx[k] as u64, inner) { return true; }
+            if info.fkinds[k] == 4 {
+                // An array of floats, or of structs that hold one.
+                let mut c = info.fecode[k];
+                while c != ast.none_id() && c >= vbase() { c = c - vbase(); }
+                if c != ast.none_id() && c < 1000 && is_float_kind(c as i64) { return true; }
+                if c != ast.none_id() && c >= 1000 && c < 2000 && self.st_float_in((c - 1000) as u64, inner) { return true; }
+            }
             k += 1;
         }
         false
@@ -3932,7 +4045,8 @@ impl Emitter {
                 self.line("  %cc{z} = call i64 @eq_En{fe}({ty} %xa{z}, {ty} %xb{z})");
                 self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
             } else if info.fkinds[k] == 4 {
-                self.line("  %cc{z} = call i64 @rt_vec_equal(i64 %xa{z}, i64 %xb{z})");
+                let callee = self.array_eq(info.fecode[k], bitwise);
+                self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
                 self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
             } else if is_float_kind(info.fkinds[k]) && !bitwise {
                 self.float_eq_line(z, info.fkinds[k]);
@@ -4559,6 +4673,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
+        eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
     };
     emitter.run();
@@ -4575,6 +4690,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
+        eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(),
     };
     emitter.run();

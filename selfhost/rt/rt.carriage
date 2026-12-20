@@ -96,8 +96,8 @@ fn m_oob() { err(105); err(110); err(100); err(101); err(120); err(32); err(111)
 fn m_vec_index() { err(118); err(101); err(99); err(32); err(105); err(110); err(100); err(101); err(120); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
 // "pop from empty vector"
 fn m_pop() { err(112); err(111); err(112); err(32); err(102); err(114); err(111); err(109); err(32); err(101); err(109); err(112); err(116); err(121); err(32); err(118); err(101); err(99); err(116); err(111); err(114); }
-// "slice out of range"
-fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
+// "slice out of bounds"
+fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(98); err(111); err(117); err(110); err(100); err(115); }
 // "attempt to negate with overflow"
 // "invalid UTF-8 boundary"
 fn m_utf8() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(85); err(84); err(70); err(45); err(56); err(32); err(98); err(111); err(117); err(110); err(100); err(97); err(114); err(121); }
