@@ -13,7 +13,9 @@ The bootstrap links the IR seeds in `seed/` (`trainself.ll`, the compiler, and
 reproduces both seeds, and installs `trainself` with `rt/` and `railway/`
 beside it. No Rust and no C compiler is involved. `trainself` is
 `src/trainself.train`: it emits IR and runs clang (`--clang`, `TRAIN_CLANG`,
-the default Windows install, or `clang` on PATH). After changing `src/` or
+the default Windows install, or `clang` on PATH). `--check` only reports
+diagnostics; `--package NAME=DIR` makes a dependency package in `DIR/src`
+boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
 [rt/README.md](rt/README.md) for what the runtime is made of.
 

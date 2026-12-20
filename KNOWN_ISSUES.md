@@ -84,7 +84,8 @@
   String escapes and interpolation are still raw. Identifiers are ASCII.
   Chained comparisons are diagnosed but retained in the recovery tree.
   Input is a byte stream on stdin. `load.train` loads named files and boarded
-  carriages (`railway.*` modules come from the external Railway directory; no Freight packages; board names are
+  carriages (`railway.*` modules come from the external Railway directory; dependency packages are named with `trainself --package NAME=DIR`, and
+  `manifest.freight` is not read; board names are
   read from source text and a comment inside a `board` path is mishandled).
   The checker and emitter do not yet resolve `module.name` across carriages, so
   a program with `board` is still rejected by `compile.train`/`validate.train`.

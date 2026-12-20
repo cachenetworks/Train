@@ -143,6 +143,59 @@ fn trainself_bootstraps_from_ir_seeds_and_compiles_programs() {
         assert_eq!(String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&want.stdout), "{name}");
     }
 
+    // Dependency packages: `--package NAME=DIR` makes `DIR/src` boardable, as
+    // Freight does for trainc (`board geo.shapes;`, `board units;`); a dash in
+    // the package name is an underscore in the module name.
+    let geo = home.join("deps/geo");
+    let units = home.join("deps/unit-kit");
+    std::fs::create_dir_all(geo.join("src")).unwrap();
+    std::fs::create_dir_all(units.join("src/more")).unwrap();
+    std::fs::write(
+        geo.join("src/shapes.carriage"),
+        "carriage geo.shapes;\n\npub fn square(x: i64) -> i64 {\n    x * x\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        units.join("src/lib.carriage"),
+        "carriage unit_kit;\nboard unit_kit.more.twice;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    twice.of(x) * k\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        units.join("src/more/twice.carriage"),
+        "carriage unit_kit.more.twice;\n\npub fn of(x: i64) -> i64 {\n    x + x\n}\n",
+    )
+    .unwrap();
+    let app = home.join("app.train");
+    std::fs::write(
+        &app,
+        "board geo.shapes;\nboard unit_kit;\n\ndepart {\n    say(unit_kit.scale(shapes.square(3), 2));\n}\n",
+    )
+    .unwrap();
+    let mut geo_arg = os("geo=");
+    geo_arg.push(&geo);
+    let mut units_arg = os("unit-kit=");
+    units_arg.push(&units);
+    let exe = home.join(locomotive::exe_name("app"));
+    let out =
+        run(&[app.as_os_str(), &os("--package"), &geo_arg, &os("--package"), &units_arg, &os("-o"), exe.as_os_str()]);
+    assert!(out.status.success(), "packages: {}", String::from_utf8_lossy(&out.stdout));
+    let got = Command::new(&exe).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&got.stdout).replace("\r\n", "\n"), "36\n");
+    // A carriage the package does not have, with trainc's message.
+    std::fs::write(&app, "board geo.nothing;\n\ndepart {}\n").unwrap();
+    let out = run(&[&os("--check"), app.as_os_str(), &os("--package"), &geo_arg]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("T0032") && text.contains("package `geo` has no carriage `geo.nothing`"), "{text}");
+    // Without the flag the name is an ordinary carriage, which is not there.
+    std::fs::write(&app, "board geo.shapes;\n\ndepart {}\n").unwrap();
+    let out = run(&[&os("--check"), app.as_os_str()]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("T0032") && text.contains("cannot find carriage `geo.shapes`"), "{text}");
+    let out = run(&[&os("--check"), app.as_os_str(), &os("--package"), &os("geo")]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("`--package` takes NAME=DIR"));
+
     // Failures: a missing file, a type error and a bad option all exit with 1
     // and write no executable.
     let out = run(&[&os("missing.train")]);

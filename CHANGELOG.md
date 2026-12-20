@@ -5,6 +5,13 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Self-hosted loader: dependency packages (D-070). `trainself --package
+  NAME=DIR` makes `board NAME;` read `DIR/src/lib.carriage` and `board
+  NAME.a.b;` read `DIR/src/a/b.carriage`, with trainc's T0032 message for a
+  missing carriage. `trainself` does not read `manifest.freight` yet.
+- `trainself --check` reports diagnostics without writing anything. The
+  parity scoreboard (`tests/parity.rs`) now runs through `trainself` built
+  from the IR seeds: 83 match, 3 mismatch, 49 unsupported of 135.
 - No C in the LLVM path (D-067). The LLVM backend links the Train-written
   runtime (`selfhost/rt/rt.carriage`, compiled by a new library mode) and
   LLVM IR files for checked arithmetic, raw memory, standard input, files and

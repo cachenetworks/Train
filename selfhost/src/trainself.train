@@ -12,7 +12,7 @@ board loader;
 // The Train compiler's command line, written in Train:
 //
 //     trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR]
-//                          [--clang PATH] [--link ARG]...
+//                          [--package NAME=DIR]... [--clang PATH] [--link ARG]...
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
@@ -28,7 +28,9 @@ board loader;
 // Defaults: the runtime is `--rt`, else TRAIN_RT, else `rt/` beside this
 // executable. Railway is `--railway`, else TRAIN_RAILWAY, else `railway/`
 // beside this executable. clang is `--clang`, else TRAIN_CLANG, else the
-// default LLVM install on Windows, else `clang` on PATH.
+// default LLVM install on Windows, else `clang` on PATH. `--package NAME=DIR`
+// makes a dependency package boardable: `board NAME;` reads
+// `DIR/src/lib.carriage` and `board NAME.a.b;` reads `DIR/src/a/b.carriage`.
 
 unsafe extern "C" fn loco_input_reject();
 unsafe extern "C" fn loco_arg_count() -> i32;
@@ -269,7 +271,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--rt DIR] [--clang PATH] [--link ARG]...");
+    say("usage: trainself main.train [-o out] [--emit-ir] [--railway DIR] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]...");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -282,6 +284,8 @@ depart {
     let mut rt: Vec<i64> = Vec.new();
     let mut clang: Vec<i64> = Vec.new();
     let mut extra: Vec<i64> = Vec.new();
+    // Dependency packages, one `\nNAME=DIR` line each, as the loader reads them.
+    let mut packages: Vec<i64> = Vec.new();
     let mut emit_ir = false;
     let mut lib = false;
     let mut check_only = false;
@@ -298,7 +302,7 @@ depart {
         } else if is(a, String.from("--lib")) {
             lib = true;
             emit_ir = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) {
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -308,6 +312,21 @@ depart {
                 else if is(a, String.from("--railway")) { railway = v; }
                 else if is(a, String.from("--rt")) { rt = v; }
                 else if is(a, String.from("--clang")) { clang = v; }
+                else if is(a, String.from("--package")) {
+                    let mut named = false;
+                    let mut k: u64 = 0;
+                    while k < v.len() {
+                        if v[k] == 61 && k > 0 && k + 1 < v.len() { named = true; }
+                        k += 1;
+                    }
+                    if named {
+                        packages.push(10);
+                        packages = join(packages, v);
+                    } else {
+                        say("trainself: `--package` takes NAME=DIR, the package name and its directory");
+                        bad = true;
+                    }
+                }
                 else { extra = quoted(extra, v); }
                 n += 1;
             }
@@ -334,9 +353,10 @@ depart {
         if loader.exists(join(beside, k_railway_manifest())) { railway = beside; }
     }
     let mut request = entry;
-    if railway.len() > 0 {
+    if railway.len() > 0 || packages.len() > 0 {
         request.push(10);
         request = join(request, railway);
+        request = join(request, packages);
     }
     if !emit_ir {
         if rt.len() == 0 { rt = variable(0); }

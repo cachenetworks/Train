@@ -929,3 +929,22 @@ Consequences: LLVM (clang) and a C compiler for the runtime are required to
 produce an executable; the self-compile fixed point is checked by an ignored
 test (`selfhost_llvm_fixed_point`). Unsupported constructs still report T0099
 and emit no IR (none of the corpus is rejected today).
+
+## D-070: Dependency packages in the self-hosted loader
+
+Status: accepted, implemented.
+
+The self-hosted loader's request is now lines: the entry path, the Railway
+directory (may be empty), then one `name=directory` line per dependency
+package. `board name;` reads `directory/src/lib.carriage` and `board
+name.a.b;` reads `directory/src/a/b.carriage`, checked before Railway and
+before the ordinary lookup, as `locomotive::check_program_with` does. A dash
+in a package name becomes an underscore in the module name. `trainself`
+passes the lines from repeated `--package NAME=DIR` options.
+
+Resolution stays outside the loader, as in trainc, where the `train` tool
+reads `manifest.freight`, resolves versions against the Depot and writes
+`freight.lock`, then hands the compiler a list of (name, source directory).
+Porting that tool to Train is separate work (TODO: Freight in Train); until
+then a build script or the Rust `train` tool supplies the directories.
+Tested in `selfhost_trainself`.

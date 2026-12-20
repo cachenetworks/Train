@@ -143,6 +143,27 @@ fn railway_prefix() -> Vec<i64> {
     Vec.from([114, 97, 105, 108, 119, 97, 121, 46])
 }
 
+// "src/"
+fn src_dir() -> Vec<i64> {
+    Vec.from([115, 114, 99, 47])
+}
+
+// "lib"
+fn lib_name() -> Vec<i64> {
+    Vec.from([108, 105, 98])
+}
+
+// The first dotted segment: the package a qualified name starts with.
+fn first_segment(name: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < name.len() && name[i] != 46 {
+        out.push(name[i]);
+        i += 1;
+    }
+    out
+}
+
 fn main_name() -> Vec<i64> {
     Vec.from([109, 97, 105, 110])
 }
@@ -272,6 +293,10 @@ struct Loader {
     // Directory of the Railway standard library, ending in `/`; empty when
     // none was given.
     railway: Vec<i64>,
+    // Dependency packages: module prefix and source directory (ending in
+    // `/`), index for index.
+    pkg_names: Table,
+    pkg_dirs: Table,
     // Arena sizes at the start of each module (stride 8: exprs, types, pats,
     // items, lets, params, fors, closure params), plus one closing record.
     marks: Vec<u64>,
@@ -427,6 +452,37 @@ impl Loader {
         }
         if self.names.find(target) >= 0 { return; }
         let wanted = text(target);
+        // A dependency package: `board name;` is `<src>/lib.carriage` and
+        // `board name.a.b;` is `<src>/a/b.carriage`.
+        let head = first_segment(target);
+        let package = self.pkg_names.find(head);
+        if package >= 0 {
+            let mut real = self.pkg_dirs.get(package as u64);
+            if head.len() == target.len() {
+                real = concat(real, lib_name());
+            } else {
+                let inner = slashed(target);
+                let mut k: u64 = head.len() + 1;
+                while k < inner.len() {
+                    real.push(inner[k]);
+                    k += 1;
+                }
+            }
+            real = concat(real, ext());
+            let found = read_file(real);
+            if !found.found {
+                self.diag(String.from("T0032"), "package `{text(head)}` has no carriage `{wanted}`", m, start, end);
+                return;
+            }
+            if self.names.size() >= max_modules() {
+                self.diag(String.from("T0006"), String.from("too many modules"), m, start, end);
+                return;
+            }
+            self.names.add(target);
+            self.paths.add(real);
+            self.srcs.add(found.bytes);
+            return;
+        }
         if starts_with(target, railway_prefix()) {
             if self.railway.len() == 0 {
                 self.diag(String.from("T0089"), "cannot board `{wanted}`: no Railway directory was given (second input line or TRAIN_RAILWAY)", m, start, end);
@@ -504,29 +560,64 @@ fn env_railway() -> Vec<i64> {
     out
 }
 
-// Load the entry file and every carriage it reaches. `request` is the entry
-// path, optionally followed by a newline and the Railway directory; without
-// that second line the TRAIN_RAILWAY environment variable is used. Railway is
-// never embedded in the compiler.
+// One line of the request: the bytes from `from` up to the next newline.
+fn line_at(request: Vec<i64>, from: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = from;
+    while i < request.len() && request[i] != 10 {
+        out.push(request[i]);
+        i += 1;
+    }
+    out
+}
+
+// A directory path with a trailing separator.
+fn with_slash(dir: Vec<i64>) -> Vec<i64> {
+    let mut out = dir;
+    if out.len() > 0 {
+        let last = out[out.len() - 1];
+        if last != 47 && last != 92 { out.push(47); }
+    }
+    out
+}
+
+// Load the entry file and every carriage it reaches. `request` is lines: the
+// entry path; the Railway directory (when empty or missing, the TRAIN_RAILWAY
+// environment variable is used); then one `name=directory` line for each
+// dependency package, whose carriages are read from `directory/src`. Railway
+// is never embedded in the compiler.
 pub fn load(request: Vec<i64>) -> LoadOut {
-    let mut first: Vec<i64> = Vec.new();
-    let mut second: Vec<i64> = Vec.new();
-    let mut seen = false;
-    let mut at: u64 = 0;
+    let first = line_at(request, 0);
+    let mut at = first.len() + 1;
+    let second = line_at(request, at);
+    at += second.len() + 1;
+    let mut pkg_names = new_table();
+    let mut pkg_dirs = new_table();
     while at < request.len() {
-        let c = request[at];
-        if !seen && c == 10 { seen = true; }
-        else if seen { second.push(c); }
-        else { first.push(c); }
-        at += 1;
+        let line = trim(line_at(request, at));
+        at += line_at(request, at).len() + 1;
+        let mut name: Vec<i64> = Vec.new();
+        let mut dir: Vec<i64> = Vec.new();
+        let mut split = false;
+        let mut k: u64 = 0;
+        while k < line.len() {
+            let c = line[k];
+            if !split && c == 61 { split = true; }
+            else if split { dir.push(c); }
+            // A package `a-b` is boarded as `a_b`.
+            else if c == 45 { name.push(95); }
+            else { name.push(c); }
+            k += 1;
+        }
+        if split && name.len() > 0 && dir.len() > 0 {
+            pkg_names.add(name);
+            pkg_dirs.add(concat(with_slash(dir), src_dir()));
+        }
     }
     let entry = trim(first);
     let mut lib = trim(second);
     if lib.len() == 0 { lib = env_railway(); }
-    if lib.len() > 0 {
-        let last = lib[lib.len() - 1];
-        if last != 47 && last != 92 { lib.push(47); }
-    }
+    lib = with_slash(lib);
     let mut l = Loader {
         names: new_table(),
         paths: new_table(),
@@ -534,6 +625,8 @@ pub fn load(request: Vec<i64>) -> LoadOut {
         diags: Vec.new(),
         root: dir_of(entry),
         railway: lib,
+        pkg_names: pkg_names,
+        pkg_dirs: pkg_dirs,
         marks: Vec.new(),
     };
     let mut shared = ast.new_ast();
