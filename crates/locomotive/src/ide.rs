@@ -145,7 +145,9 @@ impl Checked {
                     while let Some(b) = stack.pop() {
                         for s in &b.stmts {
                             if let Stmt::Let { init, name_span, .. } = s {
-                                if info.let_locals.get(&init.id) == Some(local) {
+                                // A scoped alias (`let a = &x;`) records `x`'s local too: the
+                                // first `let` is the declaration.
+                                if found.is_none() && info.let_locals.get(&init.id) == Some(local) {
                                     found = Some(*name_span);
                                 }
                             }
@@ -171,6 +173,9 @@ impl Checked {
                     Resolved::Fn(k) | Resolved::Method(k, _) => k,
                     _ => return None,
                 };
+                // A call of a generic function resolves to its instance, `key<args>`:
+                // the declaration is the generic one.
+                let key = &key.split('<').next().unwrap_or(key).to_string();
                 self.fn_spans().into_iter().find(|(k, _)| k == key).map(|(_, s)| s)
             }
             _ => None,
@@ -253,6 +258,27 @@ mod tests {
         assert_eq!(def.start as usize, src.find("twice").unwrap());
         let def = c.definition_at(file, src.rfind("total").unwrap() as u32).unwrap();
         assert_eq!(def.start as usize, src.find("total").unwrap());
+    }
+
+    #[test]
+    fn definitions_of_generic_calls() {
+        let src = "fn id<T>(a: T) -> T { a }\nstruct W<T> { v: T }\nimpl<T> W<T> { fn get(self) -> T { self.v } }\ndepart { let x = id(3); let w = W { v: 2 }; say(x + w.get()); }";
+        let c = check(src);
+        let file = train_diagnostics::FileId(0);
+        let def = c.definition_at(file, src.find("id(3)").unwrap() as u32).unwrap();
+        assert_eq!(&src[def.start as usize..def.end as usize], "id");
+        assert_eq!(def.start as usize, src.find("id").unwrap());
+        let def = c.definition_at(file, src.find("get()").unwrap() as u32).unwrap();
+        assert_eq!(&src[def.start as usize..def.end as usize], "get");
+    }
+
+    #[test]
+    fn definition_of_an_aliased_local_is_its_declaration() {
+        let src = "depart { let mut n = 1; { let a = &n; let b = &n; assert(a == b); } n = 2; }";
+        let c = check(src);
+        let file = train_diagnostics::FileId(0);
+        let def = c.definition_at(file, src.find("&n").unwrap() as u32 + 1).unwrap();
+        assert_eq!(def.start as usize, src.find("n =").unwrap());
     }
 
     #[test]
