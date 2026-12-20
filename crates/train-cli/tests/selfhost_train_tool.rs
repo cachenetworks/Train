@@ -1422,3 +1422,88 @@ fn doc_writes_the_same_pages_as_the_rust_tool() {
     assert!(!b.join("build/doc").exists());
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Speedometer output with every time (`<digits>.<3 digits>`) replaced by `T`
+/// and runs of spaces collapsed, so the two tools' reports compare by shape.
+fn timings_shape(text: &str) -> String {
+    let mut out = String::new();
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if b.len() >= j + 4 && b[j] == b'.' && b[j + 1..j + 4].iter().all(u8::is_ascii_digit) {
+                out.push('T');
+                i = j + 4;
+                continue;
+            }
+            out.push_str(&text[i..j]);
+            i = j;
+            continue;
+        }
+        if b[i] == b' ' && out.ends_with(' ') {
+            i += 1;
+            continue;
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn speedtest_reports_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"speedy\", version: \"0.1.0\" }");
+        write(
+            &dir.join("src/main.train"),
+            "depart {\n    let mut t: i64 = 0;\n    for i in 0..1000 {\n        t += i;\n    }\n    say(t);\n}\n",
+        );
+    };
+    let base = scratch("speedtest");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    for args in [&["speedtest", "--runs", "3"][..], &["speedtest", "--runs", "4", "--message-format", "json"]] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!((ra.code, rb.code), (0, 0), "{args:?}\nrust: {}\ntrain: {}", ra.err, rb.err);
+        assert_eq!(ra.err, rb.err, "{args:?}");
+        assert_eq!(timings_shape(&ra.out), timings_shape(&rb.out), "{args:?}\nrust: {}\ntrain: {}", ra.out, rb.out);
+        assert!(b.join("build/speedtest").join(locomotive::exe_name("speedy")).is_file());
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["speedtest", "--runs", "3"]);
+    assert_eq!(timings_shape(&rb.out), "Speedometer: speedy [release]\n check (parse, types, ownership) T ms\n build (codegen, link) T ms\n run x3 min T ms, median T ms, mean T ms, max T ms\nWall-clock times on this machine, including process start-up.\n");
+    let _ = std::fs::remove_dir_all(&base);
+
+    // Option errors, a program that fails, one that does not check, no project.
+    let failing = |dir: &Path| {
+        project(dir);
+        write(&dir.join("src/main.train"), "depart {\n    assert(false);\n}\n");
+    };
+    for args in [&["speedtest", "--runs", "0"][..], &["speedtest", "--runs"], &["speedtest", "--runs", "2"]] {
+        let runs = same_steps(tool, "speedtest-fail", &failing, &[args]);
+        assert_ne!(runs[0].code, 0);
+    }
+    let runs = same_steps(tool, "speedtest-fail", &failing, &[&["speedtest", "--runs", "2"]]);
+    assert!(runs[0].err.contains("run 1 of the program exited with 101"), "{}", runs[0].err);
+    let nothing = |dir: &Path| std::fs::create_dir_all(dir).unwrap();
+    let runs = same_steps(tool, "speedtest-none", &nothing, &[&["speedtest"]]);
+    assert_eq!(runs[0].code, 2);
+    let base = scratch("speedtest-broken");
+    let (a, b) = (base.join("rust"), base.join("train"));
+    for dir in [&a, &b] {
+        project(dir);
+        write(&dir.join("src/main.train"), "depart { let x: i64 = \"s\"; }\n");
+    }
+    let (ra, rb) =
+        (run_in(Which::Rust, tool, &a, None, &["speedtest"]), run_in(Which::Train, tool, &b, None, &["speedtest"]));
+    assert_eq!((ra.code, rb.code), (1, 1));
+    assert!(ra.err.contains("T0021") && rb.err.contains("T0021"), "{}\n{}", ra.err, rb.err);
+    assert!(ra.out.is_empty() && rb.out.is_empty());
+    let _ = std::fs::remove_dir_all(base);
+}

@@ -25,12 +25,12 @@ board manual;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, doc, clean, publish --local, version, help. Sources are
+// fmt, lint, repair, doc, speedtest, clean, publish --local, version, help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
 // are the Inspector (lint.carriage); `doc` is Manual (manual.carriage). The core library and Railway are found
 // and checked as `trainself` finds them (libs.carriage).
-// Left to the Rust tool: repl, speedtest, debug and the network registry
+// Left to the Rust tool: repl, debug and the network registry
 // (publish, login, fetching into the Depot). See DECISIONS.md D-072.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
@@ -1577,6 +1577,116 @@ fn cmd_doc(o: Opts) {
     }
 }
 
+// ---- speedtest (Speedometer) ----
+
+// Nanoseconds as milliseconds with three decimals.
+fn ms(ns: u64) -> String {
+    let us = (ns + 500) / 1000;
+    let whole = us / 1000;
+    let frac = us % 1000;
+    let mut pad = String.new();
+    if frac < 100 { pad = String.from("0"); }
+    if frac < 10 { pad = String.from("00"); }
+    "{whole}.{pad}{frac}"
+}
+
+fn pad_left(s: String, width: u64) -> String {
+    let mut out = String.new();
+    let mut n = s.len();
+    while n < width {
+        out = "{out} ";
+        n += 1;
+    }
+    "{out}{s}"
+}
+
+fn pad_right(s: String, width: u64) -> String {
+    let mut out = s;
+    let mut n = out.len();
+    while n < width {
+        out = "{out} ";
+        n += 1;
+    }
+    out
+}
+
+fn cmd_speedtest(o: Opts) {
+    let p = project(o);
+    let mut quiet = o;
+    quiet.quiet = true;
+    // The Train-written compiler checks and generates code in one call, so
+    // the build stage below runs the front end again before code generation.
+    let t0 = sys.clock();
+    check_entry(quiet, p, src_entry(p), false);
+    let frontend = sys.clock() - t0;
+    let out_dir = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), sys.b(String.from("speedtest")));
+    let exe = sys.join_native(out_dir, exe_name(p.m.name));
+    let mut release = quiet;
+    release.release = true;
+    let t1 = sys.clock();
+    let ir = compile_entry(release, p, src_entry(p), true);
+    let failure = link_program(release, p, ir, out_dir, exe);
+    if failure.len() > 0 { tool_error(failure); }
+    let backend = sys.clock() - t1;
+    let mut null = sys.b(String.from("/dev/null"));
+    if windows() { null = sys.b(String.from("NUL")); }
+    let mut runs: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < o.runs {
+        i += 1;
+        let t = sys.clock();
+        let status = sys.spawn(exe, null, 0);
+        let took = sys.clock() - t;
+        if status == 0 {
+            // Sorted as they come.
+            runs.push(took);
+            let mut j = runs.len() - 1;
+            while j > 0 && runs[j - 1] > runs[j] {
+                let hold = runs[j - 1];
+                runs[j - 1] = runs[j];
+                runs[j] = hold;
+                j -= 1;
+            }
+        } else if status == -1 {
+            let shown = sys.t(exe);
+            tool_error("could not start `{shown}`");
+        } else if status == -3 {
+            tool_error("run {i} of the program exited with a signal");
+        } else {
+            tool_error("run {i} of the program exited with {status}");
+        }
+    }
+    let n = runs.len();
+    let mut median = runs[n / 2];
+    if n % 2 == 0 { median = (runs[n / 2 - 1] + runs[n / 2]) / 2; }
+    let mut sum: u64 = 0;
+    let mut k: u64 = 0;
+    while k < n {
+        sum += runs[k];
+        k += 1;
+    }
+    let min = ms(runs[0]);
+    let max = ms(runs[n - 1]);
+    let med = ms(median);
+    let mean = ms(sum / n);
+    let count = o.runs;
+    let front = ms(frontend);
+    let back = ms(backend);
+    if o.json {
+        say("{{\"frontend_ms\":{front},\"build_ms\":{back},\"runs\":{count},\"min_ms\":{min},\"median_ms\":{med},\"mean_ms\":{mean},\"max_ms\":{max}}}");
+    } else {
+        let name = sys.t(p.m.name);
+        say("Speedometer: {name} [release]");
+        let a = pad_left(front, 10);
+        let b = pad_left(back, 10);
+        let c = pad_right("{count}", 4);
+        say("  check (parse, types, ownership)  {a} ms");
+        say("  build (codegen, link)            {b} ms");
+        say("  run x{c}  min {min} ms, median {med} ms, mean {mean} ms, max {max} ms");
+        say("Wall-clock times on this machine, including process start-up.");
+    }
+}
+
 fn help() {
     say("train - the Train project tool, written in Train");
     say("");
@@ -1595,6 +1705,7 @@ fn help() {
     say("    repair               Apply the linter's safe fixes (--dry-run to preview)");
     say("    publish --local      Publish this package into the local Depot ($TRAIN_DEPOT)");
     say("    doc                  Manual: write HTML documentation to build/doc/");
+    say("    speedtest            Speedometer: time compile stages and release runs");
     say("    clean                Remove build output");
     say("    version              Print version information");
     say("    help                 Print this message");
@@ -1616,8 +1727,9 @@ fn help() {
     say("    --locked                   Fail if freight.lock would change");
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
     say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT)");
+    say("    --runs <n>                 Program runs for `speedtest` (default 10)");
     say("");
-    say("Not available in this tool (use the Rust `train`): repl, speedtest, debug,");
+    say("Not available in this tool (use the Rust `train`): repl, debug,");
     say("login, publishing to the network registry.");
 }
 
@@ -1646,6 +1758,7 @@ depart {
     else if is(cmd, String.from("clean")) { cmd_clean(o); }
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
     else if is(cmd, String.from("doc")) { cmd_doc(o); }
+    else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {
         say("train {version()}");
         say("Locomotive compiler {version()}");
