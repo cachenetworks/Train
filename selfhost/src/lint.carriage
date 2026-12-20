@@ -9,14 +9,15 @@ carriage lint;
 //   L0003 non-snake_case name    L0004 non-UpperCamelCase type or variant
 //   L0005 comparison with a boolean literal
 //
-// The Train parser keeps `?`, `track` and tasks as nodes of their own where
-// trainc's parser lowers them to ordinary expressions (D-074). Of those,
-// only `?` has a lowering that cannot change a lint; for the others, and for
-// any name or text this port cannot reproduce byte for byte, `Linted.why`
-// says why and the caller reports the file as unsupported instead of
-// printing lints that might differ. A closure statement `let f = |x| ...;`
-// is lowered by the Train parser exactly as trainc lowers it (hidden
-// `@closureN.name` bindings and a block per call), so it lints the same.
+// Like trainc's parser, the Train parser lowers tasks, `track`, `cancel`,
+// signals and closure statements `let f = |x| ...;` to internal calls and
+// generated `@`-named bindings (D-071, D-079), which are tracked but never
+// linted, so those constructs lint the same. `?` is kept as a node; its
+// lowering cannot change a lint. The tokens of a string interpolation are
+// lexed again from the hole's text, at its place in the file. For any name
+// or text this port cannot reproduce byte for byte, `Linted.why` says why
+// and the caller reports the file as unsupported instead of printing lints
+// that might differ; no known input does.
 //
 // Name spans are not stored in the arena, so they are recovered from the
 // token stream: the identifier after `let [mut]`, `fn`, `struct`, `enum`,
@@ -24,6 +25,7 @@ carriage lint;
 board token;
 board ast;
 board loader;
+board lexer;
 
 pub struct Lint {
     // 1..5 for L0001..L0005
@@ -72,7 +74,7 @@ struct Linter {
     svars: Vec<u64>,
     marks: Vec<u64>,
     why: String,
-    // Open string interpolations: their tokens are not in `toks`.
+    // Open string interpolations (`toks` then holds the hole's tokens).
     holes: u64,
 }
 
@@ -529,6 +531,36 @@ impl Linter {
         token.Span { start: s, end: e }
     }
 
+    // The text of every interpolation hole of the string literal whose token
+    // starts at `at`, in order, as the parser splits it.
+    fn hole_texts(&self, at: u64) -> Vec<token.Span> {
+        let mut out: Vec<token.Span> = Vec.new();
+        let i = self.tok_ix(at);
+        if i >= self.toks.len() || self.toks[i].span.start != at { return out; }
+        let end = self.toks[i].span.end;
+        let mut j = at + 1;
+        while j < end && j < self.src.len() {
+            let c = self.src[j];
+            j += 1;
+            if c == 92 { j += 1; }
+            else if (c == 123 || c == 125) && j < end && self.src[j] == c { j += 1; }
+            else if c == 123 {
+                let from = j;
+                let mut depth: u64 = 1;
+                while j < end {
+                    let b = self.src[j];
+                    j += 1;
+                    if b == 123 { depth += 1; }
+                    if b == 125 { depth -= 1; }
+                    if depth == 0 { break; }
+                }
+                if depth != 0 { return out; }
+                out.push(token.Span { start: from, end: j - 1 });
+            }
+        }
+        out
+    }
+
     // ---- items ----
 
     fn item(&mut self, id: u64) {
@@ -771,7 +803,8 @@ impl Linter {
         // A hidden binding of a lowered closure statement has no name in the
         // source: it is tracked but never linted, as in trainc.
         let mut f = Found { ok: false, start: l.span.start, end: l.span.start };
-        if !ast.has_prefix(l.name, String.from("@closure")) { f = self.locate(l.span.start, 4, l.name); }
+        // So does every binding a lowering generates (`@handle`, `@input`).
+        if !ast.has_prefix(l.name, String.from("@")) { f = self.locate(l.span.start, 4, l.name); }
         self.vars.push(Var {
             name: l.name,
             name_start: f.start,
@@ -846,13 +879,33 @@ impl Linter {
             ast.EKind.Continue => {}
             ast.EKind.Bad => {}
             ast.EKind.Str(parts) => {
+                let holes = self.hole_texts(e.span.start);
+                let mut nth: u64 = 0;
                 let mut k: u64 = 0;
                 while k < parts.len() {
                     match parts[k] {
                         ast.StrPart.Hole(h) => {
+                            // A hole's tokens are not in the file's token
+                            // stream: lex its text, at its place in the file,
+                            // for the extents that lints need.
+                            let saved = self.toks;
+                            if nth < holes.len() {
+                                let at = holes[nth];
+                                let sub = lexer.lex(self.bytes(at.start, at.end));
+                                let mut moved: Vec<token.Token> = Vec.new();
+                                for t in sub.tokens.slice(0, sub.tokens.len()) {
+                                    let span = token.Span { start: at.start + t.span.start, end: at.start + t.span.end };
+                                    moved.push(token.Token { kind: t.kind, span: span });
+                                }
+                                self.toks = moved;
+                            } else {
+                                self.unsupported(String.from("cannot locate a string interpolation"));
+                            }
+                            nth += 1;
                             self.holes += 1;
                             self.expr(h);
                             self.holes -= 1;
+                            self.toks = saved;
                         }
                         ast.StrPart.Lit(t, u) => {}
                     }
@@ -1003,10 +1056,6 @@ impl Linter {
             }
         }
         if !found { return; }
-        if self.holes > 0 {
-            self.unsupported(String.from("a comparison inside a string interpolation"));
-            return;
-        }
         let whole = self.ext(whole_id);
         let oe = self.a.exprs[other as u64];
         let osp = self.ext(other);

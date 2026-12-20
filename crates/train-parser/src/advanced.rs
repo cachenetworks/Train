@@ -283,7 +283,13 @@ impl Parser<'_> {
             starts.push(binding(handle.clone(), None, launch, false, span));
             let task = self.local(&handle, span);
             let join = self.internal_call(format!("@join_{name}"), vec![task], span);
-            joins.push(binding(result, None, join, false, span));
+            // The result keeps its own name span (as a `spawn` handle does),
+            // so a lint on it points at the name and its fix renames only it.
+            let mut bound = binding(result, None, join, false, span);
+            if let Stmt::Let { name_span, .. } = &mut bound {
+                *name_span = at;
+            }
+            joins.push(bound);
         }
         self.bump();
         if starts.is_empty() {

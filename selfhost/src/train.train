@@ -1103,6 +1103,8 @@ fn cmd_lint(o: Opts) {
         if done.why.len() > 0 {
             // The linter does not model a construct of this file the way
             // trainc's does, so its findings could differ: none are given.
+            // Kept for safety; no known input reaches it (selfhost_lint
+            // requires the linter to support every file it compares).
             let rel = sys.t(below_root(p, path));
             let why = done.why;
             sys.err("train lint: cannot inspect `{rel}`: {why}");
@@ -1207,6 +1209,7 @@ fn cmd_repair(o: Opts) {
         k += 1;
         let done = lint_source(src);
         if done.why.len() > 0 {
+            // Kept for safety; no known input reaches it (see `cmd_lint`).
             let rel = sys.t(below_root(p, path));
             let why = done.why;
             tool_error("train repair: cannot inspect `{rel}`: {why}; nothing was changed. Use the Rust `train repair` for this project.");
