@@ -5,9 +5,12 @@ carriage freight;
 // or a version requirement resolved against a Depot directory registry
 // holding immutable published packages at `<depot>/<name>/<version>/`. The
 // dependency graph must be acyclic and each package name must resolve to one
-// directory. Fetching from the network registry is not part of this port.
+// directory. A Depot package that is not cached is fetched from the
+// registry (registry.carriage) and verified before it is used.
 board sys;
 board manifest;
+board tar;
+board registry;
 
 pub struct Resolved {
     pub name: Vec<i64>,
@@ -327,7 +330,7 @@ pub fn package_paths(pkg: Vec<i64>) -> Vec<Vec<i64>> {
 }
 
 // The package directory plus a `/` path relative to it.
-fn at(pkg: Vec<i64>, rel: Vec<i64>) -> Vec<i64> {
+pub fn at(pkg: Vec<i64>, rel: Vec<i64>) -> Vec<i64> {
     let mut path = pkg;
     let mut start: u64 = 0;
     let mut i: u64 = 0;
@@ -435,33 +438,164 @@ fn picked_fail(msg: String) -> Picked {
     Picked { ok: false, err: msg, dir: Vec.new() }
 }
 
+// Write the files of a downloaded package into `dir`, check its manifest
+// and record its checksum, so the cached copy behaves like a locally
+// published one. An empty string on success, else the error.
+fn write_package(dir: Vec<i64>, name: Vec<i64>, version: Vec<i64>, files: Vec<tar.File>) -> String {
+    let mut i: u64 = 0;
+    while i < files.len() {
+        let f = files[i];
+        i += 1;
+        let to = at(dir, f.path);
+        let mut cut: u64 = 0;
+        let mut k: u64 = 0;
+        while k < to.len() { if to[k] == 47 || to[k] == 92 { cut = k; } k += 1; }
+        let parent = sys.sub(to, 0, cut);
+        if !sys.mkdir_all(parent) {
+            let shown = sys.t(parent);
+            return "cannot create {shown}";
+        }
+        if !sys.write(to, f.data) {
+            let shown = sys.t(to);
+            return "cannot write {shown}";
+        }
+    }
+    let n = sys.t(name);
+    let v = sys.t(version);
+    let read = sys.read(at(dir, manifest_name()));
+    if !read.found || !tar.valid_utf8(read.bytes) { return "`{n}` {v} has no manifest.freight"; }
+    let parsed = manifest.parse(read.bytes);
+    if !parsed.ok {
+        let e = parsed.err;
+        return "`{n}` {v}: {e}";
+    }
+    let m = parsed.m;
+    if !sys.eq(m.name, name) || !sys.eq(m.version, version) {
+        let mn = sys.t(m.name);
+        let mv = sys.t(m.version);
+        return "registry package `{n}` {v} declares `{mn}` {mv}";
+    }
+    let ok = check_publishable(m);
+    if !ok.ok {
+        let e = ok.err;
+        return "`{n}` {v}: {e}";
+    }
+    let sum = checksum(dir);
+    if !sum.ok { return sum.err; }
+    if !sys.write(at(dir, sys.b(String.from(".checksum"))), sum.value) { return String.from("cannot write checksum"); }
+    String.new()
+}
+
+// Fetch `remote` into the Depot at `<depot>/<name>/<version>`: download,
+// verify against the index checksum, unpack with the archive safety rules,
+// check the manifest, then move into place. Empty on success.
+fn install(base: Vec<i64>, name: Vec<i64>, remote: registry.Remote, depot_dir: Vec<i64>) -> String {
+    let files = registry.download(base, name, remote.version, remote.sha256);
+    if !files.ok { return files.err; }
+    let dir = sys.join_native(depot_dir, name);
+    let target = sys.join_native(dir, remote.version);
+    if sys.kind(target) != 0 { return String.new(); }
+    if !sys.mkdir_all(dir) {
+        let shown = sys.t(dir);
+        return "cannot create {shown}";
+    }
+    let staging = sys.join_native(dir, sys.cat(sys.cat(sys.b(String.from(".")), remote.version), sys.b(String.from(".partial"))));
+    remove_tree(staging);
+    let failed = write_package(staging, name, remote.version, files.files);
+    if failed.len() > 0 {
+        remove_tree(staging);
+        return failed;
+    }
+    if !sys.rename(staging, target) {
+        let shown = sys.t(target);
+        return "cannot cache {shown}";
+    }
+    String.new()
+}
+
+// Make sure the Depot holds a version of `name` that satisfies `req`,
+// fetching it from the registry when it does not. A version pinned in
+// `freight.lock` is fetched exactly; otherwise the newest matching version
+// is fetched. Nothing is fetched when a matching local copy exists. Empty
+// on success.
+fn ensure_cached(depot_dir: Vec<i64>, name: Vec<i64>, req: Vec<i64>, locked: Vec<Locked>) -> String {
+    let local = local_versions(depot_dir, name, req);
+    let mut list: Vec<Version> = Vec.new();
+    if local.ok { list = local.list; }
+    let li = locked_find(locked, name);
+    let mut pinned = false;
+    let mut pin: Vec<i64> = Vec.new();
+    if li >= 0 {
+        let s = satisfies(locked[li as u64].version, req);
+        if s.ok && s.yes {
+            pinned = true;
+            pin = locked[li as u64].version;
+        }
+    }
+    if pinned && contains_version(list, pin) { return String.new(); }
+    if !pinned && list.len() > 0 { return String.new(); }
+    // `pick` reports the missing package.
+    if !registry.valid_name(name) { return String.new(); }
+    let dir = sys.join_native(depot_dir, name);
+    let base = registry.registry_url(Vec.new(), false);
+    if !base.ok { return base.err; }
+    let shown = sys.t(name);
+    let b = sys.t(base.text);
+    let remote = registry.index(base.text, name);
+    if !remote.ok {
+        let at_dir = sys.t(dir);
+        let e = remote.err;
+        return "package `{shown}` is not in the Depot at {at_dir} and the registry {b} could not be used: {e}";
+    }
+    let mut found = false;
+    let mut wanted = registry.Remote { version: Vec.new(), sha256: Vec.new() };
+    if pinned {
+        let mut i: u64 = 0;
+        while i < remote.list.len() {
+            if sys.eq(remote.list[i].version, pin) && !found {
+                wanted = remote.list[i];
+                found = true;
+            }
+            i += 1;
+        }
+        if !found {
+            let v = sys.t(pin);
+            return "`{shown}` {v}, pinned in freight.lock, is not published at {b}";
+        }
+    } else {
+        // The newest matching version (the last of equal ones, as `max_by_key`).
+        let mut best = bad_ver();
+        let mut i: u64 = 0;
+        while i < remote.list.len() {
+            let r = remote.list[i];
+            i += 1;
+            let s = satisfies(r.version, req);
+            let p = parse_version(r.version);
+            if s.ok && s.yes && p.ok && (!found || !ver_greater(best, p)) {
+                best = p;
+                wanted = r;
+                found = true;
+            }
+        }
+        // `pick` reports the unmatched requirement.
+        if !found { return String.new(); }
+    }
+    install(base.text, name, wanted, depot_dir)
+}
+
 // The published version of `name` to use for requirement `req`.
 fn pick(name: Vec<i64>, req: Vec<i64>, locked: Vec<Locked>) -> Picked {
     let shown = sys.t(name);
     let d = depot();
     if !d.ok { return picked_fail(d.err); }
+    let fetched = ensure_cached(d.dir, name, req, locked);
+    if fetched.len() > 0 { return picked_fail(fetched); }
     let dir = sys.join_native(d.dir, name);
     let li = locked_find(locked, name);
-    // Fetching from the registry is not part of this port: a copy matching
-    // the requirement (and the locked version, if any) must be in the Depot.
     let local = local_versions(d.dir, name, req);
-    let mut pinned = false;
-    if li >= 0 {
-        let s = satisfies(locked[li as u64].version, req);
-        pinned = s.ok && s.yes;
-    }
-    let mut cached = false;
-    if local.ok {
-        if pinned { cached = contains_version(local.list, locked[li as u64].version); }
-        else { cached = local.list.len() > 0; }
-    }
     if !sys.is_dir(dir) {
         let at_dir = sys.t(dir);
         return picked_fail("package `{shown}` is not in the Depot at {at_dir}");
-    }
-    if !cached && manifest.valid_name(name) {
-        let at_dir = sys.t(dir);
-        return picked_fail("package `{shown}` is not in the Depot at {at_dir} (no copy there fits the requirement) and the registry client is not part of the Train-written tool yet; publish it with `train publish --local`");
     }
     if !local.ok { return picked_fail(local.err); }
     let versions = local.list;

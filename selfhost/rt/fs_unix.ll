@@ -138,6 +138,35 @@ define void @tr_fs_binary(i32 %fd) {
   ret void
 }
 
+declare i32 @chmod(ptr, i32)
+
+; A directory (mode 0700) or an empty file (mode 0600) only this user can
+; use; see `loco_fs_private`. 1 on success, else 0.
+define i32 @tr_fs_private(ptr %path, i32 %dir) {
+entry:
+  %isdir = icmp ne i32 %dir, 0
+  br i1 %isdir, label %mk, label %file
+mk:
+  %m = call i32 @mkdir(ptr %path, i32 448)
+  %mok = icmp eq i32 %m, 0
+  %mv = zext i1 %mok to i32
+  ret i32 %mv
+file:
+  ; O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW (Linux), mode 0600.
+  %fd = call i32 @open(ptr %path, i32 131649, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %c = call i32 @close(i32 %fd)
+  ; An existing file keeps its mode through open: restrict it.
+  %ch = call i32 @chmod(ptr %path, i32 384)
+  %chok = icmp eq i32 %ch, 0
+  %cv = zext i1 %chok to i32
+  ret i32 %cv
+no:
+  ret i32 0
+}
+
 ; ---------------------------------------------------------------- processes
 
 declare i32 @posix_spawn(ptr, ptr, ptr, ptr, ptr, ptr)

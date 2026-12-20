@@ -17,6 +17,8 @@ board fmt;
 board lint;
 board render;
 board manual;
+board tar;
+board registry;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -25,13 +27,14 @@ board manual;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, doc, speedtest, clean, publish --local, version, help. Sources are
+// fmt, lint, repair, doc, speedtest, clean, publish, login, version, help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
 // are the Inspector (lint.carriage); `doc` is Manual (manual.carriage). The core library and Railway are found
 // and checked as `trainself` finds them (libs.carriage).
-// Left to the Rust tool: repl, debug and the network registry
-// (publish, login, fetching into the Depot). See DECISIONS.md D-072.
+// The network registry (publish, login, fetching into the Depot) runs the
+// system `curl` (registry.carriage). Left to the Rust tool: repl, debug. See
+// DECISIONS.md D-072.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
@@ -91,6 +94,7 @@ struct Opts {
     target: Vec<i64>,
     has_target: bool,
     registry: Vec<i64>,
+    has_registry: bool,
     json: bool,
     positional: Vec<Vec<i64>>,
 }
@@ -121,6 +125,7 @@ fn new_opts() -> Opts {
         target: Vec.new(),
         has_target: false,
         registry: Vec.new(),
+        has_registry: false,
         json: false,
         positional: Vec.new(),
     }
@@ -195,6 +200,7 @@ fn parse_opts(count: i32) -> OptsOut {
         } else if is(a, String.from("--registry")) {
             if !more { return opts_fail(String.from("--registry needs a URL")); }
             o.registry = argument(n);
+            o.has_registry = true;
             n += 1;
         } else if is(a, String.from("--local")) { o.local = true; }
         else if is(a, String.from("--message-format")) {
@@ -1510,7 +1516,7 @@ fn cmd_publish(o: Opts) {
         }
     }
     if o.local {
-        if o.registry.len() > 0 { tool_error(String.from("train publish: --local and --registry cannot be combined")); }
+        if o.has_registry { tool_error(String.from("train publish: --local and --registry cannot be combined")); }
         let done = freight.publish(p.root, p.m);
         if !done.ok {
             let e = done.err;
@@ -1522,7 +1528,75 @@ fn cmd_publish(o: Opts) {
         sys.err("Published {n} {v} to {d}");
         return;
     }
-    tool_error(String.from("train publish: publishing to the network registry is not part of the Train-written tool yet; use --local or the Rust `train`"));
+    let base = registry.registry_url(o.registry, o.has_registry);
+    if !base.ok {
+        let e = base.err;
+        tool_error("train publish: {e}");
+    }
+    let sha = publish_package(base.text, p);
+    if !sha.ok {
+        let e = sha.err;
+        tool_error("train publish: {e}");
+    }
+    let n = sys.t(p.m.name);
+    let v = sys.t(p.m.version);
+    let b = sys.t(base.text);
+    let h = sys.t(sha.text);
+    sys.err("Published {n} {v} to {b} (sha256 {h})");
+}
+
+// Upload the package to the registry at `base` with the token stored for it
+// by `train login`; the archive's sha256 as the registry reports it.
+fn publish_package(base: Vec<i64>, p: Proj) -> registry.Text {
+    let m = p.m;
+    if !registry.valid_name(m.name) {
+        let n = sys.t(m.name);
+        return registry.Text { ok: false, err: "package name `{n}` is not valid for the registry: use 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit", text: Vec.new() };
+    }
+    if !registry.valid_version(m.version) {
+        let v = sys.t(m.version);
+        return registry.Text { ok: false, err: "version `{v}` must be exactly major.minor.patch", text: Vec.new() };
+    }
+    let ok = freight.check_publishable(m);
+    if !ok.ok { return registry.Text { ok: false, err: ok.err, text: Vec.new() }; }
+    let paths = freight.package_paths(p.root);
+    let mut files: Vec<tar.File> = Vec.new();
+    let mut i: u64 = 0;
+    while i < paths.len() {
+        let path = freight.at(p.root, paths[i]);
+        let read = sys.read(path);
+        if !read.found {
+            let shown = sys.t(path);
+            let why = sys.open_error(path);
+            return registry.Text { ok: false, err: "reading {shown}: {why}", text: Vec.new() };
+        }
+        files.push(tar.File { path: paths[i], data: read.bytes });
+        i += 1;
+    }
+    let archive = tar.write(files);
+    if !archive.ok { return registry.Text { ok: false, err: archive.err, text: Vec.new() }; }
+    if archive.bytes.len() > tar.max_archive_bytes() {
+        return registry.Text { ok: false, err: String.from("the package archive is larger than 10 MiB"), text: Vec.new() };
+    }
+    registry.upload(base, m.name, m.version, archive.bytes)
+}
+
+// `train login <token> [--registry <url>]`: store the token for a registry.
+fn cmd_login(o: Opts) {
+    if o.positional.len() != 1 { usage_error(String.from("usage: train login <token> [--registry <url>]")); }
+    let base = registry.registry_url(o.registry, o.has_registry);
+    if !base.ok {
+        let e = base.err;
+        tool_error("train login: {e}");
+    }
+    let saved = registry.login(base.text, o.positional[0]);
+    if !saved.ok {
+        let e = saved.err;
+        tool_error("train login: {e}");
+    }
+    let b = sys.t(base.text);
+    let path = sys.t(saved.text);
+    sys.err("Token saved for {b} in {path}");
 }
 
 // ---- doc (Manual) ----
@@ -1703,7 +1777,8 @@ fn help() {
     say("    fmt                  Format sources with Rail (--check to only report)");
     say("    lint                 Run the Inspector linter over the project");
     say("    repair               Apply the linter's safe fixes (--dry-run to preview)");
-    say("    publish --local      Publish this package into the local Depot ($TRAIN_DEPOT)");
+    say("    publish              Depot: publish this package to the registry (--registry, $TRAIN_REGISTRY)");
+    say("    login <token>        Depot: store a registry token in ~/.train/credentials");
     say("    doc                  Manual: write HTML documentation to build/doc/");
     say("    speedtest            Speedometer: time compile stages and release runs");
     say("    clean                Remove build output");
@@ -1726,11 +1801,12 @@ fn help() {
     say("    --check                    Report unformatted files without changing them (fmt)");
     say("    --locked                   Fail if freight.lock would change");
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
-    say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT)");
+    say("    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
+    say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry");
     say("    --runs <n>                 Program runs for `speedtest` (default 10)");
     say("");
-    say("Not available in this tool (use the Rust `train`): repl, debug,");
-    say("login, publishing to the network registry.");
+    say("Not available in this tool (use the Rust `train`): repl, debug.");
+    say("Registry requests run the system `curl`.");
 }
 
 depart {
@@ -1759,6 +1835,7 @@ depart {
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
     else if is(cmd, String.from("doc")) { cmd_doc(o); }
     else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
+    else if is(cmd, String.from("login")) { cmd_login(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {
         say("train {version()}");
         say("Locomotive compiler {version()}");

@@ -125,7 +125,7 @@ fn build_tool() -> Option<Tool> {
     Some(Tool { home, train, clang })
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Which {
     Rust,
     Train,
@@ -523,12 +523,16 @@ fn depot_publish_resolve_and_lock_like_the_rust_tool() {
             &ws.join("app/manifest.freight"),
             "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^7.0\" } }",
         );
-        // The Rust tool then asks the (unreachable) registry and says so; the
-        // Train tool has no registry client and says that instead. Both name
-        // the package and the Depot directory.
+        // Both tools then ask the (unreachable) registry and say so; only the
+        // network library's wording of the failure differs.
         let none = run_in(which, tool, &ws.join("app"), Some(&depot), &["inspect", "-q"]);
         assert_eq!(none.code, 2);
         assert!(none.err.contains("package `units` is not in the Depot at"), "{}", none.err);
+        assert!(
+            none.err.contains("and the registry http://127.0.0.1:1 could not be used: cannot reach the registry at http://127.0.0.1:1/depot/api/v1/units/index: "),
+            "{}",
+            none.err
+        );
         write(
             &ws.join("app/manifest.freight"),
             "freight { name: \"app\", version: \"0.1.0\", dependencies { ghost: \"1.0\" } }",
@@ -1505,5 +1509,372 @@ fn speedtest_reports_like_the_rust_tool() {
     assert_eq!((ra.code, rb.code), (1, 1));
     assert!(ra.err.contains("T0021") && rb.err.contains("T0021"), "{}\n{}", ra.err, rb.err);
     assert!(ra.out.is_empty() && rb.out.is_empty());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `scripts/depot_server.py` on a random localhost port, stopped when dropped.
+struct DepotServer {
+    child: std::process::Child,
+    url: String,
+    data: PathBuf,
+}
+
+impl Drop for DepotServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn depot_server(tag: &str) -> Option<DepotServer> {
+    use std::io::BufRead;
+    let python = ["python3", "python"].into_iter().find(|p| {
+        Command::new(p).arg("--version").output().is_ok_and(|o| {
+            o.status.success()
+                && format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+                    .starts_with("Python 3")
+        })
+    })?;
+    let data = scratch(&format!("{tag}-server")).join("data");
+    let mut child = Command::new(python)
+        .arg(repo().join("scripts/depot_server.py"))
+        .args(["--host", "127.0.0.1", "--port", "0", "--data-dir"])
+        .arg(&data)
+        .env("DEPOT_RATE_TOKENS_PER_MINUTE", "1000")
+        .env("DEPOT_RATE_PUBLISH_PER_MINUTE", "1000")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let url = line.trim().strip_prefix("Depot listening on ")?.to_string();
+    Some(DepotServer { child, url, data })
+}
+
+/// A token from `POST /depot/api/v1/tokens`, through `curl`.
+fn issue_token(base: &str, label: &str) -> String {
+    let out = Command::new("curl")
+        .args(["-s", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary"])
+        .arg(format!("{{\"name\": \"{label}\"}}"))
+        .arg(format!("{base}/depot/api/v1/tokens"))
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    value["token"].as_str().unwrap().to_string()
+}
+
+/// Runs a tool with its own Depot, credentials home and registry.
+fn run_registry(which: Which, tool: &Tool, dir: &Path, home: &Path, registry: &str, args: &[&str]) -> Run {
+    let exe = match which {
+        Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
+        Which::Train => tool.train.clone(),
+    };
+    let out = Command::new(exe)
+        .current_dir(dir)
+        .args(args)
+        .env("TRAIN_RAILWAY", repo().join("railway"))
+        .env("TRAIN_CLANG", &tool.clang)
+        .env("TRAIN_REGISTRY", registry)
+        .env("TRAIN_HOME", home)
+        .env("TRAIN_DEPOT", home.join("depot"))
+        .env_remove("TRAIN_CORE")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn curl_available() -> bool {
+    Command::new("curl").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn registry_publish_login_and_install_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() {
+        println!("skipped: curl not found");
+        return;
+    }
+    let base = scratch("registry");
+    let mut transcripts = Vec::new();
+    for which in [Which::Rust, Which::Train] {
+        let Some(srv) = depot_server(if which == Which::Rust { "registry-rust" } else { "registry-train" }) else {
+            println!("skipped: no Python 3");
+            return;
+        };
+        let ws = base.join(if which == Which::Rust { "rust" } else { "train" });
+        let (home_a, home_b, home_c) = (ws.join("home-a"), ws.join("home-b"), ws.join("home-c"));
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.1\" }");
+        write(
+            &ws.join("units/src/lib.carriage"),
+            "carriage units;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    x * k\n}\n",
+        );
+        write(&ws.join("units/src/deep/more.carriage"), "carriage units.more;\npub fn one() -> i64 { 1 }\n");
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+        let log = std::cell::RefCell::new(String::new());
+        let step = |dir: &str, home: &Path, registry: &str, args: &[&str]| {
+            let r = run_registry(which, tool, &ws.join(dir), home, registry, args);
+            let entry = format!("{dir} {args:?} [{}]\n{}{}", r.code, norm(&r.err, &[&ws]), r.out);
+            log.borrow_mut().push_str(&entry.replace(&srv.url, "URL"));
+            r
+        };
+        let url = srv.url.as_str();
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains("no token for"), "{}", r.err);
+        step("units", &home_a, url, &["login", "trn_not-a-real-token-at-all-but-long-enough"]);
+        let r = step("units", &home_a, url, &["login", "not a token"]);
+        assert!(r.err.contains("starts with `trn_`"), "{}", r.err);
+        step("units", &home_a, url, &["login"]);
+        step("units", &home_a, url, &["login", "a", "b"]);
+        step("units", &home_a, "http://example.com", &["login", "trn_not-a-real-token-at-all-but-long-enough"]);
+        let token_a = issue_token(url, "publisher-a");
+        // Logging in again replaces the token; another registry gets its own section.
+        let r = run_registry(which, tool, &ws.join("units"), &home_a, url, &["login", &token_a]);
+        assert_eq!(r.code, 0, "{}", r.err);
+        step("units", &home_a, "https://depot.example.org/", &["login", "trn_another-registry-token-0123"]);
+        let creds = std::fs::read_to_string(home_a.join("credentials")).unwrap();
+        assert!(creds.contains(&token_a) && !creds.contains("trn_not-a-real"), "{creds}");
+        log.borrow_mut().push_str(&creds.replace(&token_a, "TOKEN-A").replace(url, "URL"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(home_a.join("credentials")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{which:?}: credentials must be private");
+        }
+        // Publish (the archive checksum is part of the message), duplicate (409).
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains(&format!("Published units 0.3.1 to {url} (sha256 ")), "{}", r.err);
+        let r = step("units", &home_a, url, &["publish"]);
+        assert!(r.err.contains("already published"), "{}", r.err);
+        step("units", &home_a, url, &["publish", "--local", "--registry", url]);
+        step("units", &home_a, url, &["publish", "--registry", "http://example.com"]);
+        // Another publisher (403), then the owner.
+        let token_b = issue_token(url, "publisher-b");
+        assert_eq!(run_registry(which, tool, &ws.join("units"), &home_b, url, &["login", &token_b]).code, 0);
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.2\" }");
+        let r = step("units", &home_b, url, &["publish"]);
+        assert!(r.err.contains("belongs to another publisher"), "{}", r.err);
+        step("units", &home_a, url, &["publish"]);
+        // A forged token (401).
+        write(&home_b.join("credentials"), &format!("[{url}]\ntoken = \"trn_forged-token-value-0123\"\n"));
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"0.3.3\" }");
+        let r = step("units", &home_b, url, &["publish"]);
+        assert!(r.err.contains("run `train login <token>`"), "{}", r.err);
+        // Names and versions the registry would refuse.
+        write(&ws.join("units/manifest.freight"), "freight { name: \"units\", version: \"1.02.0\" }");
+        step("units", &home_a, url, &["publish"]);
+        // Installing through a dependent project into an empty Depot.
+        let r = step("app", &home_c, url, &["depart", "-q"]);
+        assert_eq!(r.out, "15\n", "{}", r.err);
+        log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("app/freight.lock")).unwrap());
+        assert!(home_c.join("depot/units/0.3.2/.checksum").is_file());
+        assert!(home_c.join("depot/units/0.3.2/src/deep/more.carriage").is_file());
+        step("app", &home_c, url, &["inspect", "--locked", "-q"]);
+        // A pinned version is fetched exactly, into another empty Depot.
+        write(
+            &ws.join("app/freight.lock"),
+            &std::fs::read_to_string(ws.join("app/freight.lock")).unwrap().replace("0.3.2", "0.3.1"),
+        );
+        let home_d = ws.join("home-d");
+        step("app", &home_d, url, &["inspect", "-q"]);
+        assert!(home_d.join("depot/units/0.3.1").is_dir() && !home_d.join("depot/units/0.3.2").exists());
+        write(
+            &ws.join("app/freight.lock"),
+            &std::fs::read_to_string(ws.join("app/freight.lock")).unwrap().replace("0.3.1", "0.3.9"),
+        );
+        step("app", &ws.join("home-e"), url, &["inspect", "-q"]);
+        std::fs::remove_file(ws.join("app/freight.lock")).unwrap();
+        // Unknown packages and requirements nothing satisfies.
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { nothere: \"1.0.0\" } }",
+        );
+        step("app", &home_c, url, &["inspect"]);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^5.0\" } }",
+        );
+        step("app", &ws.join("home-f"), url, &["inspect"]);
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.3.0\" } }",
+        );
+        // A corrupted archive: refused, nothing cached.
+        let archive = srv.data.join("packages/units/0.3.2.tar");
+        let mut bytes = std::fs::read(&archive).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(&archive, bytes).unwrap();
+        let home_g = ws.join("home-g");
+        let r = step("app", &home_g, url, &["inspect"]);
+        assert!(r.err.contains("checksum mismatch"), "{}", r.err);
+        assert!(!home_g.join("depot/units").exists(), "nothing may be cached from a bad archive");
+        // A registry URL that is not allowed.
+        step("app", &home_g, "http://example.com", &["inspect"]);
+        transcripts.push(log.into_inner());
+    }
+    // The sha256 of the archive is the same: both tools write the same bytes.
+    assert_eq!(transcripts[0], transcripts[1]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A registry that answers every index and download request with `archive`
+/// (and its true sha256), on a random localhost port.
+fn hostile_registry(archive: Vec<u8>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sha = {
+        let out =
+            Command::new("sha256sum").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn();
+        let mut child = out.unwrap();
+        child.stdin.take().unwrap().write_all(&archive).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8_lossy(&out.stdout)[..64].to_string()
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body: Vec<u8> = if head.contains("/index ") {
+                format!("{{\"name\":\"units\",\"versions\":[{{\"version\":\"0.4.0\",\"sha256\":\"{sha}\"}}]}}")
+                    .into_bytes()
+            } else {
+                archive.clone()
+            };
+            let _ = stream.write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes(),
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// A ustar archive with arbitrary names and type flags.
+fn raw_tar(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, kind, data) in entries {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..108].copy_from_slice(b"0000644\0");
+        h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+        h[148..156].copy_from_slice(b"        ");
+        h[156] = *kind;
+        h[257..263].copy_from_slice(b"ustar\0");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(data);
+        out.resize(out.len() + (512 - data.len() % 512) % 512, 0);
+    }
+    out.extend_from_slice(&[0u8; 1024]);
+    out
+}
+
+#[test]
+fn hostile_registry_archives_are_refused_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() || Command::new("sha256sum").arg("--version").output().is_err() {
+        println!("skipped: curl or sha256sum not found");
+        return;
+    }
+    let manifest: &[u8] = b"freight { name: \"units\", version: \"0.4.0\" }";
+    let lib: &[u8] = b"carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k }\n";
+    let mut bad_sum = raw_tar(&[("manifest.freight", b'0', manifest)]);
+    bad_sum[148] = b'7';
+    let mut huge = raw_tar(&[("manifest.freight", b'0', manifest)]);
+    huge[124..136].copy_from_slice(b"77777777777\0");
+    let mut fixed = huge[..512].to_vec();
+    fixed[148..156].copy_from_slice(b"        ");
+    let sum: u32 = fixed.iter().map(|&b| u32::from(b)).sum();
+    huge[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("parent traversal", raw_tar(&[("manifest.freight", b'0', manifest), ("../evil.train", b'0', b"x")])),
+        ("absolute path", raw_tar(&[("manifest.freight", b'0', manifest), ("/tmp/evil.train", b'0', b"x")])),
+        ("backslash", raw_tar(&[("manifest.freight", b'0', manifest), ("src\\evil.train", b'0', b"x")])),
+        ("symlink", raw_tar(&[("manifest.freight", b'0', manifest), ("src/link.train", b'2', b"/etc/passwd")])),
+        ("directory", raw_tar(&[("manifest.freight", b'0', manifest), ("src/", b'5', b"")])),
+        ("outside src", raw_tar(&[("manifest.freight", b'0', manifest), ("README.md", b'0', b"x")])),
+        ("twice", raw_tar(&[("manifest.freight", b'0', manifest), ("manifest.freight", b'0', manifest)])),
+        ("other name", raw_tar(&[("manifest.freight", b'0', b"freight { name: \"other\", version: \"0.4.0\" }")])),
+        ("no manifest", raw_tar(&[("src/lib.carriage", b'0', lib)])),
+        (
+            "path dependency",
+            raw_tar(&[(
+                "manifest.freight",
+                b'0',
+                b"freight { name: \"units\", version: \"0.4.0\", dependencies { x: { path: \"../x\" } } }",
+            )]),
+        ),
+        ("not a tar", b"hello world".to_vec()),
+        ("header checksum", bad_sum),
+        ("too large", huge),
+        (
+            "truncated",
+            raw_tar(&[("manifest.freight", b'0', manifest), ("src/lib.carriage", b'0', lib)])[..1100].to_vec(),
+        ),
+        ("good", raw_tar(&[("manifest.freight", b'0', manifest), ("src/lib.carriage", b'0', lib)])),
+    ];
+    let base = scratch("hostile");
+    for (what, archive) in cases {
+        let url = hostile_registry(archive);
+        let mut results = Vec::new();
+        for which in [Which::Rust, Which::Train] {
+            let ws = base.join(format!("{what}-{}", if which == Which::Rust { "rust" } else { "train" }));
+            write(
+                &ws.join("app/manifest.freight"),
+                "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.4.0\" } }",
+            );
+            write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+            let home = ws.join("home");
+            let r = run_registry(which, tool, &ws.join("app"), &home, &url, &["inspect", "-q"]);
+            let cached = home.join("depot/units/0.4.0").exists();
+            let leftovers: Vec<_> =
+                std::fs::read_dir(home.join("depot/units")).map(|d| d.flatten().count()).into_iter().collect();
+            results.push((r.code, norm(&r.err, &[&ws]).replace(&url, "URL"), cached, leftovers));
+        }
+        assert_eq!(results[0], results[1], "{what}");
+        if what == "good" {
+            assert_eq!(results[1].0, 0, "{}", results[1].1);
+            assert!(results[1].2);
+        } else {
+            assert_eq!(results[1].0, 2, "{what}: {}", results[1].1);
+            assert!(!results[1].2, "{what}: nothing may be cached");
+        }
+    }
+    // Without curl the Train tool says so (the Rust tool has its own client).
+    if cfg!(unix) {
+        let ws = base.join("no-curl");
+        write(
+            &ws.join("manifest.freight"),
+            "freight { name: \"app\", version: \"0.1.0\", dependencies { units: \"^0.4.0\" } }",
+        );
+        write(&ws.join("src/main.train"), "depart {}\n");
+        let out = Command::new(&tool.train)
+            .current_dir(&ws)
+            .arg("inspect")
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .env("TRAIN_DEPOT", ws.join("depot"))
+            .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
+            .env("TRAIN_RAILWAY", repo().join("railway"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(err.contains("could not be used: the registry client runs `curl`, which was not found"), "{err}");
+    }
     let _ = std::fs::remove_dir_all(base);
 }

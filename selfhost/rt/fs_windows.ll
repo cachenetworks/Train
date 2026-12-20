@@ -318,6 +318,30 @@ fail:
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
+; A directory or an empty file; see `loco_fs_private`. Windows keeps a
+; user's profile private already, as the Rust tool assumes. 1 on success.
+; Untested: written without a Windows machine.
+define i32 @tr_fs_private(ptr %path, i32 %dir) {
+entry:
+  %isdir = icmp ne i32 %dir, 0
+  br i1 %isdir, label %mk, label %file
+mk:
+  %m = call i32 @_mkdir(ptr %path)
+  %mok = icmp eq i32 %m, 0
+  %mv = zext i1 %mok to i32
+  ret i32 %mv
+file:
+  ; _O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY, _S_IREAD|_S_IWRITE.
+  %fd = call i32 @_open(ptr %path, i32 33537, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %c = call i32 @_close(i32 %fd)
+  ret i32 1
+no:
+  ret i32 0
+}
+
 ; ---------------------------------------------------------------- clock
 
 declare i32 @QueryPerformanceCounter(ptr)

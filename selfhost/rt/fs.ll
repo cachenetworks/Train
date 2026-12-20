@@ -26,6 +26,7 @@ declare i32 @tr_fs_list_next(ptr, i64)
 declare void @tr_fs_list_close()
 declare i32 @tr_fs_spawn(ptr, ptr, i32)
 declare i64 @tr_fs_clock()
+declare i32 @tr_fs_private(ptr, i32)
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
 declare i32 @tr_fs_open_out(ptr)
@@ -251,6 +252,22 @@ go:
   %z = icmp eq i32 %r, 0
   %v = zext i1 %z to i32
   ret i32 %v
+no:
+  ret i32 0
+}
+
+; Create the directory (`dir` 1) or the empty file (`dir` 0) named by path
+; buffer 0, readable and writable by this user only (mode 0700 or 0600 on
+; Unix; an ordinary directory or file on Windows, which keeps the user's
+; profile private). A file that exists is emptied and restricted. 1 on
+; success, else 0.
+define i32 @loco_fs_private(i32 %dir) {
+entry:
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %go, label %no
+go:
+  %r = call i32 @tr_fs_private(ptr @fs.p0, i32 %dir)
+  ret i32 %r
 no:
   ret i32 0
 }

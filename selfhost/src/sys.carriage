@@ -35,6 +35,7 @@ unsafe extern "C" fn loco_fs_exit(status: i32);
 unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
 unsafe extern "C" fn loco_fs_flush();
 unsafe extern "C" fn loco_fs_clock() -> i64;
+unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
 unsafe extern "C" fn loco_sha_init();
 unsafe extern "C" fn loco_sha_byte(byte: i32);
 unsafe extern "C" fn loco_sha_finish();
@@ -305,6 +306,22 @@ pub fn mkdir(path: Vec<i64>) -> bool {
     set_path(0, path);
     let r = unsafe("creates a directory") { loco_fs_mkdir() };
     r == 1
+}
+
+// Create a directory only this user can use (mode 0700 on Unix).
+pub fn mkdir_private(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("creates a private directory") { loco_fs_private(1) };
+    r == 1
+}
+
+// Write `bytes` to a file only this user can read (mode 0600 on Unix): the
+// file is created (or emptied) and restricted before anything is written.
+pub fn write_private(path: Vec<i64>, bytes: Vec<i64>) -> bool {
+    set_path(0, path);
+    let r = unsafe("creates a private file") { loco_fs_private(0) };
+    if r != 1 { return false; }
+    write(path, bytes)
 }
 
 pub fn rmdir(path: Vec<i64>) -> bool {
