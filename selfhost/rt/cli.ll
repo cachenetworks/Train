@@ -20,6 +20,7 @@ declare ptr @tr_argv()
 declare ptr @tr_self_path()
 declare ptr @tr_stdout()
 declare i32 @tr_is_windows()
+declare ptr @tr_cwd()
 declare i32 @tr_is_dir(ptr)
 
 @cli.text = internal global [16385 x i8] zeroinitializer
@@ -109,6 +110,13 @@ railway:
   ret i32 %rw
 none:
   ret i32 -1
+}
+
+; Byte `index` of the working directory, or -1.
+define i32 @loco_cwd_byte(i32 %index) {
+  %text = call ptr @tr_cwd()
+  %r = call i32 @cli.byte(ptr %text, i32 %index)
+  ret i32 %r
 }
 
 define i32 @loco_is_windows() {

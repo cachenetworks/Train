@@ -227,6 +227,15 @@ pub fn compile(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs
 // `compile`, with texts standing in for files on disk: `ov_keys` holds
 // `loader.path_key`s and `ov_srcs` the text of each (see loader.load_with).
 pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool) -> Built {
+    compile_full(request, check_only, shown, found, ov_keys, ov_srcs, fold, false)
+}
+
+// `compile` with debug information in the IR (`trainself -g`).
+pub fn compile_debug(request: Vec<i64>, shown: Vec<i64>, found: Libs) -> Built {
+    compile_full(request, false, shown, found, loader.new_table(), loader.new_table(), false, true)
+}
+
+fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, debug: bool) -> Built {
     let mut acc = Acc { lines: Vec.new(), list: Vec.new(), paths: loader.new_table(), srcs: loader.new_table(), modules: 1, ranks: Vec.from([0, 1]) };
     if !found.core_ok {
         // A library problem belongs to the start of the entry file, a
@@ -322,6 +331,13 @@ pub fn compile_with(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found:
         m += 1;
     }
     loc.add(core_first, found.core_path, found.core);
+    if debug {
+        loc.debug = true;
+        loc.codeview = sys.sep() == 92;
+        let here = sys.cwd();
+        loc.dir = Vec.from([46]);
+        if here.ok { loc.dir = here.text; }
+    }
     let generated = llvm.generate_at(program, checked.types, loc);
     // What the backend cannot generate, located in its module like every
     // other diagnostic.
