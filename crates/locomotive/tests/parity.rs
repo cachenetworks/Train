@@ -3,10 +3,13 @@
 //!
 //! The reference side is `trainc` itself (`check_file` diagnostics, and the
 //! expected `.out` / `// panic:` / `// error:` data that `suite.rs` already
-//! verifies against trainc). The self-hosted side runs the drivers
-//! `selfhost/src/validate.train` (stdin: source; stdout: diagnostics, one
-//! `Txxxx` code per line) and `selfhost/src/compile.train` (stdin: source;
-//! stdout: C), via `train run`. Each case is classified:
+//! verifies against trainc). The self-hosted side builds the path drivers
+//! `selfhost/src/check_paths.train` and `compile_paths.train` once with
+//! `trainc`, linked with `runtime/input.c` and `runtime/files.c`. Each reads
+//! an entry path on stdin (so directory cases load their boarded carriages)
+//! and prints diagnostics (`Txxxx` codes) or C. The C is compiled with the
+//! host toolchain from the `cc` crate (MSVC on Windows) against
+//! `selfhost/runtime`. Each case is classified:
 //!
 //! - MATCH: same diagnostic codes (compile-fail) or same output and exit
 //!   status (run-pass / run-fail, through emit C, the C compiler, run).
@@ -18,9 +21,10 @@
 //! --nocapture`. It writes `target/parity-report.json` and a summary table,
 //! and fails if a case listed in `tests/parity-baseline.txt` stops matching or
 //! any MISMATCH appears. `TRAIN_PARITY_UPDATE=1` rewrites the baseline from
-//! the current MATCH set. `TRAIN_BIN` / `CC` override tool discovery.
+//! the current MATCH set.
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -97,31 +101,70 @@ impl Class {
     }
 }
 
-fn train_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("TRAIN_BIN") {
-        return p.into();
-    }
-    let exe = if cfg!(windows) { "train.exe" } else { "train" };
-    repo().join("target/release").join(exe)
+/// The self-hosted drivers, built once per run by `trainc` and linked with the
+/// runtime shims, plus the host C toolchain that compiles the emitted C.
+struct Tools {
+    checker: PathBuf,
+    compiler: PathBuf,
+    cc: cc::Tool,
+    runtime: PathBuf,
 }
 
-fn c_compiler() -> Option<String> {
-    let mut cands = Vec::new();
-    if let Ok(c) = std::env::var("CC") {
-        cands.push(c);
+/// Build `check_paths` and `compile_paths` (they read an entry path on stdin
+/// and load every boarded carriage, so single-file and directory cases are
+/// handled alike). `None` when the drivers are not in the tree.
+fn tools(work: &Path) -> Option<Tools> {
+    let src = repo().join("selfhost/src");
+    if !src.join("check_paths.train").is_file() || !src.join("compile_paths.train").is_file() {
+        return None;
     }
-    cands.extend(["cc", "gcc", "clang"].map(String::from));
-    cands.into_iter().find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
+    let runtime = repo().join("selfhost/runtime");
+    let objects = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .static_crt(true)
+        .cargo_metadata(false)
+        .out_dir(work)
+        .file(runtime.join("input.c"))
+        .file(runtime.join("files.c"))
+        .compile_intermediates();
+    let build = |driver: &str, name: &str| {
+        let exe = work.join(locomotive::exe_name(name));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
+        command.arg(src.join(driver));
+        for object in &objects {
+            command.arg("--link").arg(object);
+        }
+        let status = command.arg("-o").arg(&exe).status().unwrap();
+        assert!(status.success(), "trainc could not build {driver}");
+        exe
+    };
+    let checker = build("check_paths.train", "parity_check");
+    let compiler = build("compile_paths.train", "parity_compile");
+    let cc = cc::Build::new()
+        .host(env!("TRAIN_HOST"))
+        .target(env!("TRAIN_HOST"))
+        .opt_level(1)
+        .debug(false)
+        .cargo_metadata(false)
+        .out_dir(work)
+        .get_compiler();
+    Some(Tools { checker, compiler, cc, runtime })
 }
 
+/// Run a path driver on `source`, passing its path on stdin.
 fn run_driver(driver: &Path, source: &Path) -> Result<std::process::Output, String> {
-    let input = std::fs::File::open(source).map_err(|e| e.to_string())?;
-    Command::new(train_bin())
-        .arg("run")
-        .arg(driver)
-        .stdin(Stdio::from(input))
-        .output()
-        .map_err(|e| format!("cannot run train: {e}"))
+    let mut child = Command::new(driver)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", driver.display()))?;
+    let path = source.to_string_lossy().replace('\\', "/");
+    child.stdin.take().unwrap().write_all(path.as_bytes()).map_err(|e| e.to_string())?;
+    child.wait_with_output().map_err(|e| e.to_string())
 }
 
 fn codes(text: &str) -> Vec<String> {
@@ -144,16 +187,14 @@ fn header(path: &Path, key: &str) -> String {
     text.lines().next().and_then(|l| l.strip_prefix(&format!("// {key}:"))).unwrap_or_default().trim().to_string()
 }
 
-fn classify(id: &str, file: &Path, work: &Path, cc: Option<&str>) -> Class {
-    let validate = repo().join("selfhost/src/validate.train");
-    let compile = repo().join("selfhost/src/compile.train");
-    if !validate.is_file() {
-        return Class::Unsupported("no self-hosted validate.train driver yet".into());
-    }
+fn classify(id: &str, file: &Path, work: &Path, tools: Option<&Tools>) -> Class {
+    let Some(tools) = tools else {
+        return Class::Unsupported("no self-hosted check_paths/compile_paths drivers yet".into());
+    };
     // Front end: trainc's diagnostic codes versus the self-host's.
     let reference = locomotive::check_file(file).unwrap();
     let want: Vec<String> = reference.diagnostics.iter().map(|d| d.code.to_string()).collect();
-    let got = match run_driver(&validate, file) {
+    let got = match run_driver(&tools.checker, file) {
         Ok(o) => {
             let text = norm(&o.stdout);
             if text.contains("T0099") {
@@ -169,11 +210,7 @@ fn classify(id: &str, file: &Path, work: &Path, cc: Option<&str>) -> Class {
     if id.starts_with("compile-fail/") {
         return Class::Match;
     }
-    if !compile.is_file() {
-        return Class::Unsupported("no self-hosted compile.train driver yet".into());
-    }
-    let Some(cc) = cc else { return Class::Unsupported("no C compiler found".into()) };
-    let out = match run_driver(&compile, file) {
+    let out = match run_driver(&tools.compiler, file) {
         Ok(o) => o,
         Err(e) => return Class::Unsupported(e),
     };
@@ -185,7 +222,14 @@ fn classify(id: &str, file: &Path, work: &Path, cc: Option<&str>) -> Class {
     let c_path = work.join(format!("{stem}.c"));
     let exe = work.join(locomotive::exe_name(&stem));
     std::fs::write(&c_path, c).unwrap();
-    let built = Command::new(cc).arg(&c_path).arg("-o").arg(&exe).output().unwrap();
+    let mut command = tools.cc.to_command();
+    command.current_dir(work).arg(&c_path);
+    if tools.cc.is_like_msvc() {
+        command.arg("/I").arg(&tools.runtime).arg(format!("/Fe{}", exe.display()));
+    } else {
+        command.arg("-I").arg(&tools.runtime).arg("-o").arg(&exe);
+    }
+    let built = command.output().unwrap();
     if !built.status.success() {
         return Class::Mismatch(format!(
             "emitted C does not compile: {}",
@@ -226,10 +270,10 @@ fn json_str(s: &str) -> String {
 #[ignore = "full parity run; see module docs"]
 fn parity_full() {
     let work = locomotive::private_temp_dir("train-parity").unwrap();
-    let cc = c_compiler();
+    let tools = tools(&work);
     let mut results = Vec::new();
     for (id, file) in cases() {
-        let class = classify(&id, &file, &work, cc.as_deref());
+        let class = classify(&id, &file, &work, tools.as_ref());
         results.push((id, class));
     }
     let count = |n: &str| results.iter().filter(|(_, c)| c.name() == n).count();

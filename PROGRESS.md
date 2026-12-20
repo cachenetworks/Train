@@ -7,15 +7,12 @@
 ### Differential parity scoreboard
 
 `crates/locomotive/tests/parity.rs` (D-051) runs every case in `tests/` through
-`trainc` and the self-hosted compiler. On this branch the self-host has only a
-lexer and parser: there is no `validate.train` or `compile.train` driver, no
-checker, no C emitter and no source input, so the harness has nothing to run.
-Measured result over 131 cases: 0 MATCH, 0 MISMATCH, 131 UNSUPPORTED
-(run-pass 33, run-fail 14, compile-fail 84; all "no self-hosted driver yet").
-The driver path of the harness (diagnostic-code comparison, emit C, compile,
-run) is written but has not been exercised against a real driver on this
-branch. `tests/parity-baseline.txt` is empty and will list MATCH cases as they
-appear.
+`trainc` and the self-hosted path drivers (`check_paths`/`compile_paths`, built
+once by `trainc`; emitted C compiled with the host toolchain). Measured on main
+at 87a6bc1 (2026-12-20), before the generics and integer-width merges, over
+134 cases: 47 MATCH, 9 MISMATCH, 78 UNSUPPORTED (run-pass 5/2/27, run-fail
+2/3/11, compile-fail 40/4/40). The MISMATCHes are listed in KNOWN_ISSUES.
+`tests/parity-baseline.txt` is not yet populated.
 
 ### Self-hosted port (`selfhost/`, in progress)
 
