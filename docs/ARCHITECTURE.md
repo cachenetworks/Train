@@ -19,6 +19,33 @@ source ──► train-lexer ──► train-parser ──► train-types ──
 | `locomotive` | Driver library plus the `trainc` binary: module loading, check, emit, link |
 | `train-cli` | The `train` binary: projects, manifests, build profiles, tests |
 
+## Component boundaries
+
+| Component | Where | Written in | Role |
+|---|---|---|---|
+| Compiler (Locomotive) | `crates/*`, binary `trainc` | Rust | Lexing, parsing, checking, ownership, code generation, linking. Contains no library source text |
+| Core library | `core/` (`core.toml`, `prelude.carriage`) | Train | Types every program sees without `board`: `Option<T>`, `Result<T, E>` |
+| Railway | `railway/` (`railway.toml`, `*.carriage`) | Train | The standard library, boarded as `railway.<name>` |
+| Runtime | `crates/locomotive/collections.c`, `tasks.c` | C | Heap buffers for `String`/`Vec`, sweeping, worker threads. Compiled into `trainc` at build time and linked into every program |
+| Platform layer | `train-codegen` (calls to `write`/`exit`, task and C runtime entry points), `locomotive::link*` (system linker selection) | Rust | Everything that depends on the OS or C library, behind the object-file and linker interface |
+| External packages | Freight (`manifest.freight`, `train-cli`) | Train | `board name;` modules from path dependencies; they never override `railway.*` |
+
+The compiler and the two libraries are separate artifacts. The libraries are
+found at compile time (`--core`/`--railway`, `TRAIN_CORE`/`TRAIN_RAILWAY`,
+directories next to the executable, then a development fallback; the exact rules are in
+[RAILWAY.md](RAILWAY.md)) and each has a manifest that the compiler checks
+against its own version (`T0089` on mismatch). Changing a `.carriage` file in
+either library needs no compiler rebuild. `--no-railway` disables Railway but
+not the core library. The list of things the compiler still implements itself,
+and why, is [INTRINSICS.md](INTRINSICS.md).
+
+The check pipeline loads the entry file and follows `board`, resolving
+`railway.*` to the Railway directory and other names to project files or
+packages; the type checker then receives the parsed core prelude as an explicit
+argument (`train_types::check_modules(modules, expr_count, prelude)`). The
+self-hosted compiler in `selfhost/` still embeds its own copy of Railway and the
+prelude; that is a known issue.
+
 ## Modules
 
 The driver loads the entry file, then follows `board` declarations to find

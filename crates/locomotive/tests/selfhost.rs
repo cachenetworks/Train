@@ -997,7 +997,7 @@ fn multi_carriage_resolution() {
         assert_eq!(actual.status.code(), expected.status.code(), "{name}");
         assert_eq!(actual.stdout, expected.stdout, "{name}");
     }
-    // Railway modules load from the embedded sources. `railway.math` has `f64`
+    // Railway modules load from the external `railway/` directory. `railway.math` has `f64`
     // helpers the self-hosted checker lacks, a clean T0099 rejection (trainc
     // accepts it), never a crash or generated C. `railway.vec` returns
     // `Option<u64>`, which the integer-width backend now compiles.
@@ -1025,7 +1025,7 @@ fn railway_embed_is_current() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let embed = std::fs::read_to_string(manifest.join("../../selfhost/src/railway.carriage")).unwrap();
     for name in ["math", "text", "vec"] {
-        let source = std::fs::read(manifest.join(format!("railway/{name}.carriage"))).unwrap();
+        let source = std::fs::read(manifest.join(format!("../../railway/{name}.carriage"))).unwrap();
         let list: Vec<String> = source.iter().map(u8::to_string).collect();
         let want = format!("pub fn {name}_source() -> Vec<i64> {{\n    Vec.from([{}])\n}}", list.join(", "));
         assert!(embed.contains(&want), "selfhost/src/railway.carriage is stale for {name}; regenerate it");

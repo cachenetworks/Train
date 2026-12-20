@@ -40,6 +40,14 @@ On Linux, `cc` must be on `PATH`. macOS is not supported yet
 register the result with Junction; `python scripts/package.py` makes a release
 archive with a SHA-256 file.
 
+Railway (the standard library, `railway/`) and the core library (`core/`, the
+prelude) are not compiled into `trainc`: they are Train sources found at
+compile time. Installers and release archives place them beside the
+executables (`lib/train/railway`, `lib/train/core`); from a source checkout
+`cargo run -p locomotive` finds the repository copies. Use `--railway <dir>` /
+`--core <dir>` (or `TRAIN_RAILWAY` / `TRAIN_CORE`) to pick another copy and
+`--no-railway` to compile without Railway; see [docs/RAILWAY.md](docs/RAILWAY.md).
+
 ```bash
 git clone https://github.com/cachenetworks/Train
 cd Train
@@ -174,7 +182,7 @@ First-class references, escaping closures and general futures remain *Proposed*.
 ## Documentation
 
 - [Language specification](docs/SPECIFICATION.md) · [Grammar](docs/GRAMMAR.md) · [Diagnostic codes](docs/diagnostics/CODES.md)
-- [Architecture](docs/ARCHITECTURE.md) · [Decisions](DECISIONS.md) · [File types](docs/FILE_TYPES.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Compiler intrinsics](docs/INTRINSICS.md) · [Railway](docs/RAILWAY.md) · [Decisions](DECISIONS.md) · [File types](docs/FILE_TYPES.md)
 - [Roadmap](ROADMAP.md) · [TODO](TODO.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [AI agents](AGENTS.md)
 

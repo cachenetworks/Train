@@ -1,0 +1,14 @@
+carriage core.prelude;
+
+// Declarations visible in every module without `board`.
+// The compiler's built-in methods (for example `Vec.pop`) return these types.
+
+pub enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+pub enum Option<T> {
+    Some(T),
+    None,
+}

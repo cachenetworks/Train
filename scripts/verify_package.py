@@ -21,6 +21,9 @@ def verify(archive):
         for command in ("train", "trainc", "junction", "signal"):
             if not (tools / (command + suffix)).is_file():
                 raise ValueError(f"missing {command}")
+        for lib in ("railway", "core"):
+            if not (package / "lib" / "train" / lib / (lib + ".toml")).is_file():
+                raise ValueError(f"missing {lib} library")
         version = subprocess.check_output([tools / ("train" + suffix), "version"], text=True)
         if package.name.split("-")[1] not in version:
             raise ValueError(version)

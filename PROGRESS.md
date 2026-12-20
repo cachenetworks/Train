@@ -2,6 +2,17 @@
 
 **Current version:** 1.0.0 "All Aboard" (2026-12-19)
 
+## Library separation (D-064)
+
+Railway (`railway/`) and the core prelude (`core/`) are external directories
+with manifests; `trainc` locates them via `--railway`/`--core`,
+`TRAIN_RAILWAY`/`TRAIN_CORE`, directories beside the executable, then the
+repository copy. `--no-railway` disables Railway. Covered by
+`crates/locomotive/tests/libraries.rs` (flag, environment, modified copy picked
+up without rebuilding, new and nested modules, no-railway, missing directory,
+incompatible versions, custom core). The self-hosted compiler still embeds its
+own Railway copy (KNOWN_ISSUES). What stays built in: docs/INTRINSICS.md.
+
 ## Self-hosting work
 
 ### Differential parity scoreboard

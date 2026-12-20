@@ -110,6 +110,9 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `manifest.freight` reader
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
 - [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
+- [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
+- [ ] Self-hosted compiler reads the external `railway/` and `core/` instead of its embedded copy
+- [ ] Move `String`/`Vec` runtime operations out of the compiler (needs raw storage primitives; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`

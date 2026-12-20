@@ -13,6 +13,11 @@ pub use train_lint::{Fix, Lint};
 pub use train_types::ENTRY_MODULE;
 
 pub mod ide;
+mod libs;
+pub use libs::{
+    check_manifest, library_options, list_modules, locate, parse_manifest, set_library_options, version_matches,
+    Library, LibraryError, LibraryOptions, Manifest, SearchPlaces,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -159,22 +164,6 @@ pub fn check_source(path: &Path, text: String) -> Checked {
     check_program(path, text, &[], &mut |p| std::fs::read_to_string(p).ok())
 }
 
-/// The Railway standard library: modules embedded in the compiler and
-/// boarded as `railway.<name>`. Project files cannot shadow them.
-pub const RAILWAY: &[(&str, &str)] = &[
-    ("railway.math", include_str!("../railway/math.carriage")),
-    ("railway.text", include_str!("../railway/text.carriage")),
-    ("railway.vec", include_str!("../railway/vec.carriage")),
-];
-
-/// Virtual path prefix for Railway sources in diagnostics.
-const RAILWAY_PREFIX: &str = "<railway>/";
-
-fn railway_source(path: &Path) -> Option<&'static str> {
-    let module = path.to_str()?.strip_prefix(RAILWAY_PREFIX)?.strip_suffix(".carriage")?.replace('/', ".");
-    RAILWAY.iter().find(|(name, _)| *name == module).map(|(_, text)| *text)
-}
-
 /// A new, empty, private directory under the system temp directory.
 ///
 /// The name is unpredictable and the directory is created atomically (it
@@ -230,6 +219,19 @@ pub fn check_program_with(
     packages: &[Package],
     read: &mut dyn FnMut(&Path) -> Option<String>,
 ) -> Checked {
+    check_program_in(entry, text, extra_dirs, packages, &library_options(), read)
+}
+
+/// [`check_program_with`] with explicit library locations instead of the
+/// process-wide [`library_options`].
+pub fn check_program_in(
+    entry: &Path,
+    text: String,
+    extra_dirs: &[PathBuf],
+    packages: &[Package],
+    libs: &LibraryOptions,
+    read: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Checked {
     use train_ast::{Item, Module};
     use train_diagnostics::Span;
 
@@ -242,11 +244,13 @@ pub fn check_program_with(
         vec![(train_types::ENTRY_MODULE.to_string(), entry.to_path_buf(), None)];
     let mut entry_text = Some(text);
     let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Railway's directory, resolved the first time a program boards it.
+    let mut railway: Option<Option<PathBuf>> = None;
 
     while let Some((name, path, boarded_at)) = pending.pop() {
         let text = match entry_text.take() {
             Some(t) => t,
-            None => match railway_source(&path).map(str::to_string).or_else(|| read(&path)) {
+            None => match read(&path) {
                 Some(t) => t,
                 None => {
                     // Callers only queue paths they found, so this is a read error.
@@ -367,14 +371,38 @@ pub fn check_program_with(
                 continue;
             }
             if target.starts_with("railway.") {
-                if RAILWAY.iter().any(|(n, _)| n == target) {
-                    pending.push((target.clone(), PathBuf::from(format!("{RAILWAY_PREFIX}{file_name}")), Some(*span)));
+                if libs.no_railway {
+                    diagnostics.push(
+                        Diagnostic::error("T0089", format!("cannot board `{target}`: Railway is disabled"), *span)
+                            .label("Railway is not available in this build")
+                            .help("Remove `--no-railway`, or remove the `board railway.*` lines."),
+                    );
+                    continue;
+                }
+                let dir = railway.get_or_insert_with(|| {
+                    let places = SearchPlaces::for_process(Library::Railway, libs.railway.as_deref());
+                    match locate(Library::Railway, &places)
+                        .and_then(|d| check_manifest(Library::Railway, &d, VERSION).map(|_| d))
+                    {
+                        Ok(d) => Some(d),
+                        Err(e) => {
+                            diagnostics.push(Diagnostic::error("T0089", e.message, *span).help(e.help));
+                            None
+                        }
+                    }
+                });
+                let Some(dir) = dir.clone() else { continue };
+                let rel = file_name.strip_prefix("railway/").unwrap_or(&file_name);
+                let file = dir.join(rel);
+                if file.is_file() {
+                    pending.push((target.clone(), file, Some(*span)));
                 } else {
-                    let names: Vec<&str> = RAILWAY.iter().map(|(n, _)| *n).collect();
+                    let names = list_modules(&dir);
                     diagnostics.push(
                         Diagnostic::error("T0032", format!("no Railway module `{target}`"), *span)
                             .label("not in the standard library")
-                            .note(format!("available: {}", names.join(", "))),
+                            .note(format!("available: {}", names.join(", ")))
+                            .note(format!("Railway directory: `{}`", dir.display())),
                     );
                 }
                 continue;
@@ -428,7 +456,15 @@ pub fn check_program_with(
     let mut program = None;
     // Type checking assumes well-formed trees, so it only runs after clean parses.
     if diagnostics.is_empty() {
-        let (info, type_diags) = train_types::check_modules(&modules, next_id);
+        let prelude = match load_prelude(libs, &mut sources, &mut next_id, read) {
+            Ok(m) => m,
+            Err(d) => {
+                diagnostics.push(*d);
+                diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
+                return Checked { sources, diagnostics, program };
+            }
+        };
+        let (info, type_diags) = train_types::check_modules(&modules, next_id, &prelude);
         diagnostics.extend(type_diags);
         if diagnostics.is_empty() {
             let tasks = info.native.values().any(|n| matches!(n, train_types::Native::Start(_)));
@@ -448,6 +484,35 @@ pub fn check_program_with(
     }
     diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
     Checked { sources, diagnostics, program }
+}
+
+/// Load the core library's prelude (`prelude.carriage`) from its directory.
+fn load_prelude(
+    libs: &LibraryOptions,
+    sources: &mut SourceMap,
+    next_id: &mut u32,
+    read: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Result<train_ast::Module, Box<Diagnostic>> {
+    use train_diagnostics::Span;
+    let at = Span::new(train_diagnostics::FileId(0), 0, 0);
+    let fatal = |e: LibraryError| Box::new(Diagnostic::error("T0089", e.message, at).help(e.help));
+    let places = SearchPlaces::for_process(Library::Core, libs.core.as_deref());
+    let dir = locate(Library::Core, &places).map_err(fatal)?;
+    check_manifest(Library::Core, &dir, VERSION).map_err(fatal)?;
+    let path = dir.join("prelude.carriage");
+    let text = read(&path).ok_or_else(|| {
+        Box::new(
+            Diagnostic::error("T0089", format!("cannot read the core prelude `{}`", path.display()), at)
+                .help("A core library directory must contain `core.toml` and `prelude.carriage`."),
+        )
+    })?;
+    let file = sources.add(&path, text);
+    let parsed = train_parser::parse_source_from(file, &sources.get(file).text, *next_id);
+    *next_id = parsed.expr_count;
+    if let Some(d) = parsed.diagnostics.into_iter().next() {
+        return Err(Box::new(d));
+    }
+    Ok(train_ast::Module { name: "core.prelude".into(), file, items: parsed.program.items })
 }
 
 /// Build and validate TIR for a successfully checked program.

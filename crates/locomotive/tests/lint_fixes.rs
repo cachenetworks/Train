@@ -42,7 +42,9 @@ fn lint_fixes_preserve_run_pass_programs() {
 /// The Railway standard library compiles and has no Inspector lints.
 #[test]
 fn railway_is_lint_clean() {
-    let names: Vec<String> = locomotive::RAILWAY.iter().map(|(n, _)| format!("board {n};\n")).collect();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../railway");
+    let names: Vec<String> = locomotive::list_modules(&dir).iter().map(|n| format!("board {n};\n")).collect();
+    assert!(names.len() >= 3, "{names:?}");
     let src = format!("{}depart {{}}\n", names.concat());
     let checked = locomotive::check_source(Path::new("railway_probe.train"), src);
     assert_eq!(checked.error_count(), 0);
