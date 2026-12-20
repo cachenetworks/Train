@@ -1,0 +1,16 @@
+carriage yard;
+
+signal tick: i64;
+async fn square(n: i64) -> i64 { n * n }
+async fn feed(n: i64) -> i64 { emit tick(n * 10); n }
+async fn take() -> i64 { listen tick() }
+
+pub fn run(n: i64) -> i64 {
+    track {
+        let a = square(n);
+        let f = feed(n);
+        let t = take();
+    }
+    let h = spawn square(a);
+    a + f + t + await h
+}
