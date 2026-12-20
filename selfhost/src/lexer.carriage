@@ -143,7 +143,7 @@ impl Lexer {
     }
 
     fn diag(&mut self, code: String, msg: String, start: u64) {
-        self.diags.push(token.Diag { code: code, msg: msg, start: start, end: self.pos });
+        self.diags.push(token.diag(code, msg, start, self.pos));
     }
 
     fn eat_digits(&mut self) {
@@ -485,7 +485,7 @@ pub fn lex(src: Vec<i64>) -> token.LexOut {
             span: token.Span { start: 0, end: 0 },
         });
         let mut ds: Vec<token.Diag> = Vec.new();
-        ds.push(token.Diag { code: String.from("T0006"), msg: String.from("source file is too large"), start: 0, end: 0 });
+        ds.push(token.diag(String.from("T0006"), String.from("source file is too large"), 0, 0));
         return token.LexOut { tokens: toks, diags: ds };
     }
     let mut lx = Lexer { src: src, len: n, pos: 0, tokens: Vec.new(), diags: Vec.new() };

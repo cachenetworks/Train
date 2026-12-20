@@ -503,8 +503,41 @@ impl Checker {
     }
 
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
-        self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+        self.diags.push(token.diag(code, msg, span.start, span.end));
         self.diag_mods.push(self.cur_mod);
+    }
+
+    // What trainc shows with the diagnostic just reported: the text under
+    // the carets, a `= note:` line, the `= help:` line.
+    fn label(&mut self, text: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.label = text;
+        self.diags[n] = d;
+    }
+
+    fn note(&mut self, text: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.notes.push(text);
+        self.diags[n] = d;
+    }
+
+    fn help(&mut self, text: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.help = text;
+        self.diags[n] = d;
+    }
+
+    // The whole extent of expression `id`, as trainc's spans have it.
+    fn wide(&self, id: u32) -> token.Span {
+        self.tree.wide[id as u64]
+    }
+
+    // The name inside expression `id`: a method, a field, a callee.
+    fn named(&self, id: u32) -> token.Span {
+        self.tree.named[id as u64]
     }
 
     // Module of the item at index `i` of the shared arena: the last module
@@ -4892,12 +4925,12 @@ impl Flow {
         while i < params.len() { self.bind(params[i], ast.none_id()); i += 1; }
         self.block(block);
         if self.captured && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support a handle used in a closure in {what} yet", start: span.start, end: span.end });
+            out.push(token.diag(String.from("T0099"), "self-hosted task handle analysis does not support a handle used in a closure in {what} yet", span.start, span.end));
         } else if self.bad {
             let why = self.why;
-            out.push(token.Diag { code: String.from("T0087"), msg: "task handle misuse in {what}: {why}", start: span.start, end: span.end });
+            out.push(token.diag(String.from("T0087"), "task handle misuse in {what}: {why}", span.start, span.end));
         } else if self.opaque && self.ops {
-            out.push(token.Diag { code: String.from("T0099"), msg: "self-hosted task handle analysis does not support an expression in {what} yet", start: span.start, end: span.end });
+            out.push(token.diag(String.from("T0099"), "self-hosted task handle analysis does not support an expression in {what} yet", span.start, span.end));
         }
         out
     }

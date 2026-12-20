@@ -283,6 +283,9 @@ pub struct LDiag {
     pub end: u64,
     // Advice shown after the message; empty when there is none.
     pub help: String,
+    // The text under the carets and the notes, as in `token.Diag`.
+    pub label: String,
+    pub notes: Vec<String>,
 }
 
 struct Loader {
@@ -347,11 +350,33 @@ fn kind_code(k: ast.IKind) -> i64 {
 
 impl Loader {
     fn diag(&mut self, code: String, msg: String, file: u64, start: u64, end: u64) {
-        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: String.new() });
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: String.new(), label: String.new(), notes: Vec.new() });
+    }
+
+    // Add what trainc shows with the diagnostic just reported: the label
+    // under the carets and the help (either may be empty).
+    fn dress(&mut self, label: String, help: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.label = label;
+        d.help = help;
+        self.diags[n] = d;
+    }
+
+    fn note(&mut self, note: String) {
+        let n = self.diags.len() - 1;
+        let mut d = self.diags[n];
+        d.notes.push(note);
+        self.diags[n] = d;
+    }
+
+    // Report a lexer or parser diagnostic of module `m`.
+    fn pass(&mut self, d: token.Diag, m: u64) {
+        self.diags.push(LDiag { code: d.code, msg: d.msg, file: m, start: d.start, end: d.end, help: d.help, label: d.label, notes: d.notes });
     }
 
     fn diag_help(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64) {
-        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: help });
+        self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: help, label: String.new(), notes: Vec.new() });
     }
 
     // The dotted name after the leading keyword of the item spanning
@@ -377,7 +402,7 @@ impl Loader {
         let mut k: u64 = 0;
         while k < lexed.diags.len() {
             let d = lexed.diags[k];
-            self.diag(d.code, d.msg, m, d.start, d.end);
+            self.pass(d, m);
             k += 1;
         }
         self.marks.push(shared.exprs.len());
@@ -393,7 +418,7 @@ impl Loader {
         k = 0;
         while k < out.diags.len() {
             let d = out.diags[k];
-            self.diag(d.code, d.msg, m, d.start, d.end);
+            self.pass(d, m);
             k += 1;
         }
         let a = out.ast;

@@ -47,7 +47,7 @@ pub struct Resolved {
 
 impl Res {
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
-        self.diags.push(token.Diag { code: code, msg: msg, start: span.start, end: span.end });
+        self.diags.push(token.diag(code, msg, span.start, span.end));
         self.files.push(self.cur);
     }
 

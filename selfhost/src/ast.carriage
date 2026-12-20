@@ -396,6 +396,18 @@ pub struct Ast {
     pub impls: Vec<ImplBlock>,
     // Start offsets of declarations whose type parameters carry trait bounds.
     pub bounded_starts: Vec<u64>,
+    // Spans kept for diagnostics only, as trainc's tree has them (the `span`
+    // of a node is left as the rest of this compiler expects it). Per
+    // expression: `wide` is the whole expression, `named` the name in it (a
+    // call's callee, a method or field name, a struct literal's type). Per
+    // function, struct, enum, trait and `let`: the declared name.
+    pub wide: Vec<token.Span>,
+    pub named: Vec<token.Span>,
+    pub fn_names: Vec<token.Span>,
+    pub struct_names: Vec<token.Span>,
+    pub enum_names: Vec<token.Span>,
+    pub trait_names: Vec<token.Span>,
+    pub let_names: Vec<token.Span>,
 }
 
 pub fn new_ast() -> Ast {
@@ -420,6 +432,13 @@ pub fn new_ast() -> Ast {
         traits: Vec.new(),
         impls: Vec.new(),
         bounded_starts: Vec.new(),
+        wide: Vec.new(),
+        named: Vec.new(),
+        fn_names: Vec.new(),
+        struct_names: Vec.new(),
+        enum_names: Vec.new(),
+        trait_names: Vec.new(),
+        let_names: Vec.new(),
     }
 }
 
@@ -436,11 +455,14 @@ impl Ast {
     pub fn add_expr(&mut self, kind: EKind, span: token.Span) -> u32 {
         let id = self.exprs.len() as u32;
         self.exprs.push(Expr { kind: kind, span: span });
+        self.wide.push(span);
+        self.named.push(span);
         id
     }
 
     pub fn add_let(&mut self, n: LetNode) -> u32 {
         let id = self.lets.len() as u32;
+        self.let_names.push(n.span);
         self.lets.push(n);
         id
     }
@@ -471,6 +493,7 @@ impl Ast {
 
     pub fn add_fn(&mut self, n: FnNode) -> u32 {
         let id = self.fns.len() as u32;
+        self.fn_names.push(n.span);
         self.fns.push(n);
         id
     }
@@ -513,6 +536,7 @@ impl Ast {
 
     pub fn add_struct(&mut self, n: StructDecl) -> u32 {
         let id = self.structs.len() as u32;
+        self.struct_names.push(n.span);
         self.structs.push(n);
         id
     }
@@ -525,6 +549,7 @@ impl Ast {
 
     pub fn add_enum(&mut self, n: EnumDecl) -> u32 {
         let id = self.enums.len() as u32;
+        self.enum_names.push(n.span);
         self.enums.push(n);
         id
     }
@@ -537,6 +562,7 @@ impl Ast {
 
     pub fn add_trait(&mut self, n: TraitDecl) -> u32 {
         let id = self.traits.len() as u32;
+        self.trait_names.push(n.span);
         self.traits.push(n);
         id
     }

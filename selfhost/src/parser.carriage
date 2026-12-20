@@ -84,7 +84,7 @@ impl Parser {
 
     fn err(&mut self, code: String, msg: String) {
         let s = self.cur_span();
-        self.diags.push(token.Diag { code: code, msg: msg, start: s.start, end: s.end });
+        self.diags.push(token.diag(code, msg, s.start, s.end));
     }
 
     fn expect(&mut self, t: u32, msg: String) -> bool {
@@ -246,6 +246,7 @@ impl Parser {
 
     fn struct_decl(&mut self, public: bool, start: token.Span) {
         self.bump();
+        let name_at = self.cur_span();
         let name = self.expect_ident(String.from("expected a struct name"));
         let generics = self.generics();
         if self.had_bound { self.ast.bounded_starts.push(start.start); }
@@ -279,11 +280,13 @@ impl Parser {
             fields: fields,
             span: self.span_to(start),
         });
+        self.ast.struct_names[si as u64] = name_at;
         self.ast.add_item(ast.IKind.StructItem(si), self.span_to(start));
     }
 
     fn enum_decl(&mut self, public: bool, start: token.Span) {
         self.bump();
+        let name_at = self.cur_span();
         let name = self.expect_ident(String.from("expected an enum name"));
         let generics = self.generics();
         if self.had_bound { self.ast.bounded_starts.push(start.start); }
@@ -328,12 +331,29 @@ impl Parser {
             variants: variants,
             span: self.span_to(start),
         });
+        self.ast.enum_names[ei as u64] = name_at;
         self.ast.add_item(ast.IKind.EnumItem(ei), self.span_to(start));
     }
 
+    // From `start` to the end of the last token consumed.
     fn span_to(&self, start: token.Span) -> token.Span {
-        let s = self.cur_span();
-        token.Span { start: start.start, end: s.start }
+        let end = self.prev_end();
+        if end <= start.start { return start; }
+        token.Span { start: start.start, end: end }
+    }
+
+    // Where the last token consumed ends.
+    fn prev_end(&self) -> u64 {
+        if self.pos == 0 { return 0; }
+        self.toks[self.pos - 1].span.end
+    }
+
+    // Record the whole extent of expression `id` for diagnostics: from byte
+    // `start` to the end of the last token consumed (see `ast.Ast.wide`).
+    fn widen(&mut self, id: u32, start: u64) -> u32 {
+        let end = self.prev_end();
+        if end > start { self.ast.wide[id as u64] = token.Span { start: start, end: end }; }
+        id
     }
 
     // Parse from the `fn` keyword through the body (or `;` when `allow_sig`
@@ -341,6 +361,7 @@ impl Parser {
     fn parse_fn_decl(&mut self, public: bool, is_unsafe: bool, allow_sig: bool, foreign: bool, is_async: bool) -> u32 {
         let start = self.cur_span();
         self.bump();
+        let name_at = self.cur_span();
         let name = self.expect_ident(String.from("expected a function name"));
         let generics = self.generics();
         if self.had_bound { self.ast.bounded_starts.push(start.start); }
@@ -404,11 +425,14 @@ impl Parser {
             body: body,
             span: self.span_to(start),
         };
-        self.ast.add_fn(f)
+        let id = self.ast.add_fn(f);
+        self.ast.fn_names[id as u64] = name_at;
+        id
     }
 
     fn trait_decl(&mut self, public: bool, start: token.Span) {
         self.bump();
+        let name_at = self.cur_span();
         let name = self.expect_ident(String.from("expected a trait name"));
         self.expect(12, String.from("expected `{{` to open a trait body"));
         let mut methods: Vec<u32> = Vec.new();
@@ -440,6 +464,7 @@ impl Parser {
             defaults: defaults,
             span: self.span_to(start),
         });
+        self.ast.trait_names[ti as u64] = name_at;
         self.ast.add_item(ast.IKind.TraitItem(ti), self.span_to(start));
     }
 
@@ -708,6 +733,7 @@ impl Parser {
         let start = self.cur_span();
         self.bump();
         let mutable = self.eat(102);
+        let name_at = self.cur_span();
         let name = self.expect_ident(String.from("expected a variable name"));
         let mut has_ty = false;
         let mut ty: u32 = ast.none_id();
@@ -746,6 +772,7 @@ impl Parser {
             slot: 0,
             span: self.span_to(start),
         });
+        self.ast.let_names[l as u64] = name_at;
         self.ast.add_stmt(ast.SKind.Let(l), self.span_to(start))
     }
 
@@ -753,7 +780,7 @@ impl Parser {
     // `@listen_s` and `@cancelled` calls, as trainc's parser does ---
 
     fn task_err(&mut self, msg: String, span: token.Span) {
-        self.diags.push(token.Diag { code: String.from("T0084"), msg: msg, start: span.start, end: span.end });
+        self.diags.push(token.diag(String.from("T0084"), msg, span.start, span.end));
     }
 
     fn call_node(&mut self, name: String, args: Vec<u32>, span: token.Span) -> u32 {
@@ -931,13 +958,15 @@ impl Parser {
     }
 
     fn assignment(&mut self) -> u32 {
+        let whole = self.cur_span().start;
         let lhs = self.binary(0);
         let t = self.peek_tag();
         let start = self.cur_span();
         if t == 30 {
             self.bump();
             let v = self.expr();
-            return self.ast.add_expr(ast.EKind.Assign(lhs, v), start);
+            let assigned = self.ast.add_expr(ast.EKind.Assign(lhs, v), start);
+            return self.widen(assigned, whole);
         }
         let mut op = ast.BinOp.Add;
         let mut is_compound = true;
@@ -950,7 +979,8 @@ impl Parser {
         if is_compound {
             self.bump();
             let v = self.expr();
-            return self.ast.add_expr(ast.EKind.AssignOp(op, lhs, v), start);
+            let assigned = self.ast.add_expr(ast.EKind.AssignOp(op, lhs, v), start);
+            return self.widen(assigned, whole);
         }
         lhs
     }
@@ -973,6 +1003,7 @@ impl Parser {
     }
 
     fn binary(&mut self, min_prec: u32) -> u32 {
+        let whole = self.cur_span().start;
         let mut lhs = self.cast();
         loop {
             let info = self.binop_info(self.peek_tag());
@@ -989,10 +1020,12 @@ impl Parser {
                 }
             }
             lhs = self.ast.add_expr(ast.EKind.Binary(info.op, lhs, rhs), start);
+            self.widen(lhs, whole);
         }
     }
 
     fn cast(&mut self) -> u32 {
+        let whole = self.cur_span().start;
         let mut e = self.unary();
         loop {
             if !self.at(120) {
@@ -1002,6 +1035,7 @@ impl Parser {
             self.bump();
             let ty = self.type_expr();
             e = self.ast.add_expr(ast.EKind.Cast(e, ty), start);
+            self.widen(e, whole);
         }
     }
 
@@ -1025,17 +1059,21 @@ impl Parser {
         }
         let inner = self.unary();
         self.depth -= 1;
-        self.ast.add_expr(ast.EKind.Unary(op, inner), start)
+        let negated = self.ast.add_expr(ast.EKind.Unary(op, inner), start);
+        self.widen(negated, start.start)
     }
 
     fn postfix(&mut self) -> u32 {
+        let whole = self.cur_span().start;
         let mut e = self.primary();
+        self.widen(e, whole);
         loop {
             let t = self.peek_tag();
             if t == 20 {
                 // .name  or  .name(args)
                 let start = self.cur_span();
                 self.bump();
+                let name_at = self.cur_span();
                 let name = self.expect_ident(String.from("expected a field or method name after `.`"));
                 if self.at(10) {
                     let args = self.call_args();
@@ -1043,6 +1081,8 @@ impl Parser {
                 } else {
                     e = self.ast.add_expr(ast.EKind.Field(e, name), start);
                 }
+                self.ast.named[e as u64] = name_at;
+                self.widen(e, whole);
             } else if t == 47 {
                 // `x?` lowers to a `match` that returns the `Err` (train-parser).
                 let es = self.ast.exprs[e as u64].span;
@@ -1055,6 +1095,7 @@ impl Parser {
                 let ix = self.expr_fresh();
                 self.expect(15, String.from("expected `]` after an index"));
                 e = self.ast.add_expr(ast.EKind.Index(e, ix), start);
+                self.widen(e, whole);
             } else {
                 return e;
             }
@@ -1079,7 +1120,7 @@ impl Parser {
     }
 
     fn string_error(&mut self, code: String, msg: String, offset: u64, end: u64) {
-        self.diags.push(token.Diag { code: code, msg: msg, start: offset, end: end });
+        self.diags.push(token.diag(code, msg, offset, end));
     }
 
     // Append a delimited token stream to avoid copying the surrounding file
@@ -1355,9 +1396,12 @@ impl Parser {
                 let saved = self.pos;
                 self.bump();
                 let ty = self.ident_at(self.pos);
+                let ty_at = self.cur_span();
                 self.bump();
                 if self.struct_lit_ahead() {
-                    return self.struct_lit(name, ty, start);
+                    let lit = self.struct_lit(name, ty, start);
+                    self.ast.named[lit as u64] = ty_at;
+                    return lit;
                 }
                 self.pos = saved;
             }
@@ -1380,6 +1424,7 @@ impl Parser {
             } else {
                 let b = self.block();
                 els = self.ast.add_expr(ast.EKind.Block(b), self.cur_span());
+                self.ast.wide[els as u64] = self.ast.blocks[b as u64].span;
             }
         }
         self.ast.add_expr(ast.EKind.If(cond, then, els), start)
