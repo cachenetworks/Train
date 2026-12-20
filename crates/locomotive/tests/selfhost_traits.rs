@@ -249,10 +249,9 @@ impl Name for char { fn name(&self) -> u8 { 65 } }
 depart { let a: u8 = 4; let b: i32 = 7; say(a.twice()); say(b.twice()); say(b.name()); say('x'.name()); let c = 'q'; say(c.twice()); }"#,
     include_str!("../../../tests/run-pass/traits.train"),
     include_str!("../../../tests/run-pass/trait_defaults.train"),
+    // A generic method of a generic impl (the retired C backend rejected it with T0099).
+    "struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { let p = P { a: 1 }; say(p.m(true)); say(p.m(7)); say(p.a); }",
 ];
-
-/// Constructs the self-hosted front end rejects with T0099.
-const UNSUPPORTED: &[&str] = &["struct P<T> { a: T } impl<T> P<T> { fn m<U>(&self, u: U) -> U { u } } depart { }"];
 
 /// `unsafe` methods are not part of the language: trainc's parser rejects them
 /// with T0010, and so does the self-hosted one (it used to report T0099).
@@ -294,13 +293,6 @@ fn traits_codegen_matches_trainc() {
                 actual.status.code(),
                 String::from_utf8_lossy(&actual.stdout)
             ));
-        }
-    }
-    // Unsupported by the front end: reported as T0099 without partial IR.
-    for source in UNSUPPORTED {
-        let (status, error) = tools.compile(source.as_bytes());
-        if status != Some(1) || !error.contains("T0099") || error.contains("define ") {
-            failures.push(format!("{source}\n    expected T0099, got {status:?}: {error}"));
         }
     }
     for source in NOT_METHODS {
