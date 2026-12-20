@@ -80,7 +80,9 @@ compile-fail/task_loop_ok
 compile-fail/task_no_ret
 compile-fail/task_return_live
 compile-fail/task_shadow
+compile-fail/task_spawn_mut
 compile-fail/task_track_mismatch
+compile-fail/task_track_unknown
 compile-fail/trait_errors
 compile-fail/trait_self_errors
 compile-fail/unimplemented_unsafe
