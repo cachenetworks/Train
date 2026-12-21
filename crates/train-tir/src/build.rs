@@ -505,7 +505,6 @@ impl<'a> Builder<'a> {
                     self.call(key, ops, None, span)
                 }
                 Some(Resolved::Method(key, recv)) => {
-                    let rt = self.ty(receiver);
                     if recv == Receiver::RefMut {
                         // Locate the receiver once; it is read before the
                         // arguments and written back after the call.
@@ -513,8 +512,13 @@ impl<'a> Builder<'a> {
                         if self.info.explicit_moves {
                             self.push(StmtKind::Read(p.local), span);
                         }
-                        let first = self.eval_temp(rt, Rvalue::Use(Operand::Copy(p.clone())), span);
-                        let mut ops = vec![first];
+                        // The receiver is passed straight from its place, not
+                        // through a temporary: a copy would mark its buffers
+                        // shared and the callee would clone them on every
+                        // call (D-061). The arguments cannot write the
+                        // receiver (`T0081`), so reading it after them
+                        // yields the same value.
+                        let mut ops = vec![Operand::Copy(p.clone())];
                         ops.extend(args.iter().map(|a| self.expr(a)));
                         if self.info.explicit_moves {
                             self.push(StmtKind::Read(p.local), span);
