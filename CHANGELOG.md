@@ -43,6 +43,12 @@ minor versions may contain breaking changes.
 
 ### Changed
 
+- `trainself`: integer literals up to 2^128 - 1 lex as in trainc and are
+  rejected by the checker (T0027/T0067/T0065). T0087 names generic instances
+  (`main.f<T>`) and trait default copies (`main.S.d`) as trainc does, with
+  trainc's closure ids, nested carriage names (`rail.yard`) and spans starting
+  at `pub`. `module.Type { .. }` now uses up an expression id as in trainc.
+
 - Self-hosted: `trainself -g` names functions like trainc (type-qualified
   methods, generic instance arguments, Railway modules) and scopes each to its
   own source file; `train assemble`/`depart` of the Train-written tool now

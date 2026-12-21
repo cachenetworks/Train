@@ -301,10 +301,9 @@
   `selfhost_diagnostics` holds every compile-fail case byte-identical to
   trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
   (not checked in) found no further difference in its last rounds. Known
-  differences: an integer literal between 2^64 and 2^128 gives T0027 in
-  trainc and T0004 in the self-hosted lexer; T0087 names for closures inside
-  generic instances and in non-entry carriage modules are best effort and not
-  proven by tests; `tests/bootstrap/self/vectors.train` is rejected with
+  differences: self-hosted T0087 for trait default copies in generic impls
+  and default methods on built-in types is not covered by tests;
+  `tests/bootstrap/self/vectors.train` is rejected with
   T0099 (`Vec.from` of a non-array).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from

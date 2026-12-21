@@ -184,8 +184,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Tasks: `track`, `spawn`/`await`/`cancel`, async functions, futures (T0084-T0087) and signals, on OS threads with a task runtime written in Train and LLVM IR, no C (D-071; LLVM backend only; run on Windows and Linux x86-64)
   - [x] Floats in `unsafe extern "C"` signatures; `==` on arrays of structs, enums, floats and nested arrays; T0031; slice panic wording; parser recovery as in trainc (D-083)
   - [x] Differences a mutation fuzzer found (diagnostic order and presence, T0039 for unknown `String`/`Vec` methods, generic enum array literals, block-scoped carriage shadowing) are fixed and covered by new cases (D-088)
-  - [ ] Self-hosted lexer: integer literals between 2^64 and 2^128 should give T0027 like trainc (T0004 today)
-  - [ ] Prove T0087 naming for generic instances and for closures in non-entry carriages
+  - [x] Self-hosted lexer: integer literals between 2^64 and 2^128 give T0027 like trainc (`compile-fail/int_literal_u128`, `int_literal_too_large`)
+  - [x] T0087 naming for generic instances, trait default copies and closures in non-entry carriages matches trainc (six new `compile-fail/tasks_*` cases; D-088 addendum)
   - [x] Generic methods, with bounds and inference; `pub` methods across carriages (`run-pass/generic_methods`; D-080). `unsafe`, `async` and native methods are not part of the language: trainc rejects them at parse time (T0010) and the self-hosted parser matches
   - [x] Function values in collections, struct fields and enum payloads; unannotated `let f = |x| ...` closures (`run-pass/closures_first_class`, `run-pass/closures_generic`; D-079)
   - [x] A `spawn` handle used inside a local closure (D-083); async functions as values and async methods are rejected by trainc too, with the same codes

@@ -1582,6 +1582,15 @@ only. The bootstrap script and all test link lines changed together.
 `llvm.reject` records the module of the function being generated
 (`Output.mods`), so T0099 is rendered with file and snippet.
 
+## Addendum to D-088: instance order, closure ids and u128 literals (2026-12-21)
+
+Instance bodies follow trainc: the checker records which body requested each
+instance, and trainc's order is rebuilt (item order per module, then a
+last-in-first-out stack of pending instances). Closures in instances and in
+default-method copies get trainc's fresh pre-order ids (`renumber_expr`),
+counted from the parser's last id, with default copies first. The self-hosted
+integer token carries the low and high 64 bits of trainc's u128.
+
 ## Addendum to D-077: `trainlsp` uses the file tables and the core from disk (2026-12-21)
 
 Differences 4 to 6 of D-077 are closed: file names, the core from disk, and
