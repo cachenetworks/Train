@@ -54,6 +54,13 @@ minor versions may contain breaking changes.
 
 ### Changed
 
+- `scripts/install.sh` installs the Train-written toolchain by default, with
+  no Rust (Linux x86-64; D-096). `--rust` gives the previous install;
+  `--from-trainself EXE` installs without clang. `trainself_bootstrap.py`
+  gains `--from-trainself`. The Train-written `train` has `--backend
+  clang|native` and `TRAIN_BACKEND`, and builds natively when clang is missing
+  on Linux x86-64. New test `selfhost_install`.
+
 - `trainself --backend native` allocates registers (D-094): a rehearsal walk
   records where values are read and written, scalar `alloca`s that are only
   loaded and stored become values, a linear scan gives values registers

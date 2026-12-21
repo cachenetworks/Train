@@ -375,6 +375,13 @@
   shapes: `str` prints as `String` and a function type as `fn`. gdb looks
   C-language functions up by their linkage (IR) names, so `break NAME` and
   frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
+- **The Rust-free install (D-096) has been run only on Linux x86-64.**
+  `install.ps1` still installs the Rust tools. The install has no `trainc`
+  and no `junction` (no Train port). It takes about 15 minutes. Programs built
+  natively have no debug information, `train debug` needs clang, and manifest
+  native inputs need clang. `train help` does not mention `--backend`. The
+  launchers raise the stack limit to unlimited, and programs started by
+  `train depart` inherit that limit.
 - **The Train-written `train` tool** (D-072, D-078, D-081):
   `speedtest`'s build time includes a second front-end pass.
   Registry requests (`login`, `publish`, fetching on resolve) need the system

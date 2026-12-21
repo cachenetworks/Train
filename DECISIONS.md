@@ -1736,3 +1736,25 @@ representation to keep in step with the text), interval splitting, floats in
 registers, and splitting checked-arithmetic pairs into registers; these are
 what is left of the remaining 3.4 to 4.5 times against clang -O1
 (docs/PLATFORMS.md).
+
+## D-096: Retiring `trainc` as the shipped toolchain and stage 0 (2026-12-21)
+
+1. For v2.0.0, "retiring trainc" means a user can install and use the complete
+   Train toolchain with no Rust toolchain. The installed `train`, compiler
+   (`trainself`), formatter, linter and language server are the Train-written
+   ones; `signal` is a launcher for `trainlsp`. `trainc` and the Rust crates
+   stay in the repository as the differential test oracle and are still built
+   and tested by `cargo test`. They are installed only with `install.sh
+   --rust` or by the Windows installer. Nothing is deleted. `junction` has no
+   Train port and is not part of the Rust-free install.
+2. Stage 0 without Rust is one of two things: (a) clang plus the textual IR
+   seeds, which is auditable and remains the trust root; or (b) an existing
+   `trainself`, which rebuilds the compiler, runtime and tools with
+   `--backend native`, runs with `PATH` emptied, and must reach a
+   byte-identical fixed point before anything is installed. No binary seed is
+   committed to git: a binary cannot be reviewed.
+3. The Train-written `train` links programs with clang when clang is found.
+   Otherwise, on Linux x86-64, it uses the native back end and says so once
+   per command, because native code is measured at 3.4 to 4.5 times slower.
+   `--backend` or `TRAIN_BACKEND` forces either one. Native builds carry no
+   debug information, so `train debug` requires clang.

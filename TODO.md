@@ -226,8 +226,11 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Native back end: register allocation (D-094): values in registers by a linear scan, scalar allocas promoted, small functions with branches generated in place, aggregates read in place. Measured 2026-12-21 in CPU cycles: 4.5 times clang -O1 on a Vec loop (was 61), 3.4 times on the compiler's self-build (was 29)
   - [ ] Native back end: checked-arithmetic results in registers with `jo`, constant folding, floats in registers, interval splitting; make the back end itself faster (it is about 1.5 times slower than before D-094)
   - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
-  - [ ] A bootstrap that needs no clang (binary or native-readable seed)
-  - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)
+  - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)
+  - [x] Retire the Rust compiler `trainc` as the shipped toolchain and stage 0, on Linux x86-64: the default `scripts/install.sh` installs the Train-written toolchain with no Rust; `trainc` stays in the repository as the test reference (D-096; `selfhost_install`)
+  - [ ] Windows Rust-free installer (`install.ps1` still installs the Rust tools); macOS
+  - [ ] `train help` listing `--backend` (the text is compared byte for byte with the Rust tool's)
+  - [ ] A Train port of `junction`, or a decision that it is not needed
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
 - [x] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)

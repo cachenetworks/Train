@@ -16,12 +16,13 @@ retired (D-089).
 Not done, so v2.0.0 is not released: macOS has only been compiled to objects,
 Linux arm64 has been run under qemu-user only and Windows under Wine with the
 GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
-unoptimised, and bootstrapping from the seeds still needs clang; `String`,
+lightly optimised (D-094); bootstrapping without clang needs an existing
+`trainself` (D-096); `String`,
 `Vec` and `Slice` are still compiler built-ins: the raw storage primitives and
 `--no-core` now exist in both compilers (D-093, RFC 0004), but the core
 library cannot hold compiled code yet and the two runtimes own collection
-buffers differently (docs/INTRINSICS.md); the Rust compiler `trainc` is still
-the reference and stage 0 and has not been retired; small gaps are listed in
+buffers differently (docs/INTRINSICS.md); the Rust compiler `trainc` is still the test reference, though no longer
+needed to install or use the toolchain on Linux x86-64 (D-096); small gaps are listed in
 [TODO](TODO.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md). Depot package signing
 (*Proposed*) waits for the project owner, and so does confirming the registry
 deployment (the registry is recorded as live below and in docs/FREIGHT.md, but
@@ -61,6 +62,18 @@ finds, version-checks and reads both libraries the same way (D-076,
 diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
+
+## Rust-free install (D-096)
+
+On Linux x86-64, `scripts/install.sh` installs the Train-written toolchain
+with no Rust, from the IR seeds with clang, or with no clang from an existing
+`trainself` (a native fixed point). `selfhost_install` (ignored by default)
+runs a project's new/depart/test/fmt/lint with cargo, rustc and trainc absent
+from PATH, both with and without clang. `trainc` remains the test reference.
+
+Last full gate on `main`, 2026-12-21, before this merge: 253 tests passed, 0
+failed, 6 ignored; parity 349 of 349; Linux arm64 under qemu-user 152 of 152
+checks; Windows GNU under Wine 151 of 151; macOS objects only.
 
 ## Native back end (D-091, D-094)
 
