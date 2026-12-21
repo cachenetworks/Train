@@ -885,6 +885,15 @@ fn word(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
 }
 
 // Whether `program` can be started: a path to a file, or a name on `PATH`.
+fn has_separator(program: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < program.len() {
+        if program[i] == 47 || program[i] == 92 { return true; }
+        i += 1;
+    }
+    false
+}
+
 fn startable(program: Vec<i64>) -> bool {
     let mut i: u64 = 0;
     while i < program.len() {
@@ -962,9 +971,10 @@ fn cmd_debug(o: Opts) {
     if !startable(program) {
         let shown = sys.t(program);
         // The Rust tool's wording: on Windows its process launcher says this
-        // for any program it cannot find.
+        // for a bare name it cannot find on PATH; a path is handed to the
+        // system, which says whether the file or its directory is missing.
         let mut why = sys.open_error(program);
-        if windows() { why = String.from("program not found"); }
+        if windows() && !has_separator(program) { why = String.from("program not found"); }
         tool_error("could not start `{shown}`: {why}");
     }
     let mut command: Vec<i64> = Vec.new();

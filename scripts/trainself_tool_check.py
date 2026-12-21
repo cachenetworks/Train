@@ -496,7 +496,11 @@ def check_debug(c):
         code, out, err = c.run("train", ["debug", "-q", "--debugger", "echo DBG", "arg1", "arg two"], app)
         c.ok("train debug --debugger", code == 0 and out.startswith("DBG ") and out.endswith(exe + " arg1 arg two\n"), (code, out, err))
     code, out, err = c.run("train", ["debug", "--debugger", "train-no-such-debugger-xyz"], app)
-    c.ok("train debug: a debugger that does not exist", code == 2 and "train-no-such-debugger-xyz" in err, (code, err))
+    why = "program not found" if c.win else "No such file or directory (os error 2)"
+    c.ok("train debug: a debugger that does not exist", code == 2 and "could not start `train-no-such-debugger-xyz`: " + why in err, (code, err))
+    code, out, err = c.run("train", ["debug", "--debugger", "./missing/dbg"], app)
+    why = "The system cannot find the path specified. (os error 3)" if c.win else "No such file or directory (os error 2)"
+    c.ok("train debug: a debugger path that does not exist", code == 2 and "could not start `./missing/dbg`: " + why in err, (code, err))
     built = os.path.join(app, "build", "debug", "app" + c.exe)
     c.ok("train debug: the program is built", os.path.isfile(built))
 
