@@ -1,0 +1,145 @@
+// Many values alive at once, across calls, loops and copies of large
+// aggregates: what a register allocator has to get right (D-094).
+
+struct Wide {
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    e: i64,
+    f: i64,
+    g: i64,
+    h: i64,
+    i: i64,
+    j: i64,
+}
+
+struct Pair {
+    low: i64,
+    high: i64,
+}
+
+fn wide(seed: i64) -> Wide {
+    Wide {
+        a: seed, b: seed + 1, c: seed + 2, d: seed + 3, e: seed + 4,
+        f: seed + 5, g: seed + 6, h: seed + 7, i: seed + 8, j: seed + 9,
+    }
+}
+
+fn total(w: Wide) -> i64 {
+    w.a + w.b + w.c + w.d + w.e + w.f + w.g + w.h + w.i + w.j
+}
+
+// A large aggregate by value, then scalars that stay alive past its copy.
+fn mix(w: Wide, x: i64, y: i64, z: i64) -> i64 {
+    let kept = w;
+    let first = total(kept);
+    let other = wide(x);
+    let second = total(other);
+    first * 1000 + second + x * 100 + y * 10 + z
+}
+
+fn step(n: i64) -> i64 {
+    n * 3 + 1
+}
+
+// Twelve values alive across calls: more than the registers a call keeps.
+fn many(n: i64) -> i64 {
+    let a = step(n);
+    let b = step(a);
+    let c = step(b);
+    let d = step(c);
+    let e = step(d);
+    let f = step(e);
+    let g = step(f);
+    let h = step(g);
+    let i = step(h);
+    let j = step(i);
+    let k = step(j);
+    let l = step(k);
+    a - b + c - d + e - f + g - h + i - j + k - l + step(a + l)
+}
+
+fn spread(n: i64) -> Pair {
+    let mut low = n;
+    let mut high = n;
+    let mut i: i64 = 0;
+    while i < 10 {
+        if i % 2 == 0 {
+            low -= i;
+        } else {
+            high += i * 2;
+        }
+        i += 1;
+    }
+    Pair { low: low, high: high }
+}
+
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fn collatz(start: i64) -> i64 {
+    let mut n = start;
+    let mut steps: i64 = 0;
+    let mut peak = n;
+    while n != 1 {
+        if n % 2 == 0 {
+            n = n / 2;
+        } else {
+            n = step(n);
+        }
+        if n > peak {
+            peak = n;
+        }
+        steps += 1;
+    }
+    steps * 100000 + peak
+}
+
+fn widths(a: u8, b: i16, c: u32, d: i64, e: f64) -> f64 {
+    let small = a as i64 + b as i64;
+    let large = c as i64 + d;
+    let scaled = e * 2.5;
+    let whole = fib(10);
+    scaled + (small + large + whole) as f64
+}
+
+fn swap_chain(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 {
+    if a == 0 {
+        return b * 10000 + c * 1000 + d * 100 + e * 10 + f;
+    }
+    swap_chain(a - 1, c, b, f, d, e)
+}
+
+depart {
+    let w = wide(1);
+    say("{total(w)}");
+    say("{mix(w, 7, 8, 9)}");
+    say("{mix(wide(100), 1, 2, 3)}");
+    say("{many(1)}");
+    say("{many(-4)}");
+    let p = spread(50);
+    say("{p.low} {p.high}");
+    say("{fib(20)}");
+    say("{collatz(27)}");
+    say("{widths(200, -300, 4000000000, 5, 1.5)}");
+    say("{swap_chain(3, 1, 2, 3, 4, 5)}");
+    say("{swap_chain(0, 1, 2, 3, 4, 5)}");
+    let mut v: Vec<i64> = Vec.new();
+    let mut i: i64 = 0;
+    let mut sum: i64 = 0;
+    while i < 1000 {
+        v.push(i * 7 % 13);
+        i += 1;
+    }
+    i = 0;
+    while i < 1000 {
+        sum += v[i] * (i % 3);
+        i += 1;
+    }
+    say("{sum} {v.len()}");
+}

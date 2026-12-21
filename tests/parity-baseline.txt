@@ -327,6 +327,7 @@ run-pass/nested_patterns
 run-pass/output_buffer
 run-pass/ownership
 run-pass/railway
+run-pass/register_pressure
 run-pass/scalar_cast
 run-pass/shadowing_and_blocks
 run-pass/signals_fifo
