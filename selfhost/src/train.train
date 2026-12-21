@@ -1154,7 +1154,9 @@ fn run_case(o: Opts, p: Proj, c: Case, work: Vec<i64>) -> String {
     let errfile = sys.cat(exe, sys.b(String.from(".stderr")));
     sys.flush();
     let mut status: i32 = 0;
-    if windows() {
+    // macOS has no `timeout` command: the time limit is kept by `sys.spawn`
+    // there, as on Windows.
+    if windows() || sys.macos() {
         status = sys.spawn(exe, errfile, o.timeout as i32);
     } else {
         let mut command = sys.b(String.from("timeout -s KILL "));

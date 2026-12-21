@@ -13,11 +13,14 @@
 #    run-pass/run-fail case of tests/parity-baseline.txt and
 #    selfhost/rt/check.train.
 # 3. A fresh project through the installed launchers: `train new`, `build`,
-#    `depart`, `test`, `fmt --check`, `lint`, and `fmt` on a badly formatted
-#    file; `trainfmt`, `trainlint` and `trainlsp` on their own.
+#    `depart`, `test` (also with a failing ticket and one stopped by the
+#    time limit), `fmt --check`, `lint`, `fmt` on a badly formatted file,
+#    `inspect`, `doc`, `repl`, `speedtest` and `clean`; `trainfmt`,
+#    `trainlint` and `trainlsp` on their own.
 # 4. macOS: the executables are Mach-O for this machine, `--backend native`
 #    is refused with a diagnostic by `trainself` and `train`, `--target`
-#    accepts this host only, and fs_macos.ll does not follow a symlink
+#    accepts this host only, a debug build has a dSYM line table and lldb
+#    stops at a source line, and fs_macos.ll does not follow a symlink
 #    (scripts/cross/nofollow_check.ll).
 # Prints a pass/fail summary; exit status is 1 when anything failed.
 set -u
@@ -94,6 +97,17 @@ if train depart --release >"$WORK/depart.out" 2>"$WORK/depart.err" && printf 'He
 if train test >"$WORK/test.out" 2>"$WORK/test.err" && grep -q 'ticket tests/basics.ticket ... punched' "$WORK/test.err" && grep -q 'result: 1 passed, 0 failed' "$WORK/test.err"; then ok; else bad "train test" "$WORK/test.out" "$WORK/test.err"; fi
 if train fmt --check >"$WORK/fmt.out" 2>"$WORK/fmt.err" && grep -q '2 file(s) checked, 0 need formatting.' "$WORK/fmt.err"; then ok; else bad "train fmt --check" "$WORK/fmt.out" "$WORK/fmt.err"; fi
 if train lint >"$WORK/lint.out" 2>"$WORK/lint.err" && grep -q 'Inspector found nothing to report.' "$WORK/lint.err"; then ok; else bad "train lint" "$WORK/lint.out" "$WORK/lint.err"; fi
+# A ticket that fails and one that never ends are reported; the time limit
+# is kept by fs_macos.ll's `tr_fs_spawn` on macOS (there is no `timeout`).
+printf 'depart {\n    assert(1 + 1 == 3);\n}\n' >tests/wrong.ticket
+printf 'depart {\n    let mut n: i64 = 0;\n    loop {\n        n = n %% 7 + 1;\n    }\n}\n' >tests/endless.ticket
+if train test --timeout 2 >"$WORK/test.out" 2>"$WORK/test.err"; then
+    bad "train test passed a failing and an endless ticket" "$WORK/test.err"
+elif grep -q 'ticket tests/endless.ticket ... REJECTED: timed out after 2s' "$WORK/test.err" \
+    && grep -q 'ticket tests/wrong.ticket ... REJECTED: exited with 101' "$WORK/test.err" \
+    && grep -q 'ticket tests/basics.ticket ... punched' "$WORK/test.err" \
+    && grep -q 'result: 1 passed, 2 failed' "$WORK/test.err"; then ok; else bad "train test with a failing and an endless ticket" "$WORK/test.out" "$WORK/test.err"; fi
+rm -f tests/wrong.ticket tests/endless.ticket
 # `train fmt` rewrites a badly formatted file and `--check` then passes again.
 cp src/main.train "$WORK/main.formatted"
 sed 's/^    //' "$WORK/main.formatted" >src/main.train
@@ -107,6 +121,28 @@ if trainself "$WORK/panic.train" -o "$WORK/panic" >"$WORK/panic.log" 2>&1; then
 else
     bad "trainself on a small program" "$WORK/panic.log"
 fi
+# A task recurses 30000 calls deep, which needs more stack than the 512 KB
+# macOS gives a thread by default (platform_macos.ll asks for 8 MB).
+cat >"$WORK/deep.train" <<'EOF'
+fn depth(n: i64, x: i64) -> i64 {
+    if n == 0 { return x; }
+    let a = depth(n - 1, x + 1);
+    if a < 0 { return depth(n - 1, a); }
+    a
+}
+async fn deep(n: i64) -> i64 { depth(n, 0) }
+depart {
+    let t = spawn deep(30000);
+    say("{await t}");
+}
+EOF
+if trainself "$WORK/deep.train" -o "$WORK/deep" >"$WORK/tool.log" 2>&1 && [ "$("$WORK/deep" 2>>"$WORK/tool.log")" = 30000 ]; then ok; else bad "deep recursion in a task" "$WORK/tool.log"; fi
+# The other commands that need no network: inspect, doc, repl (a private
+# work directory under $TMPDIR, a program built and run per input), speedtest.
+if train inspect >"$WORK/tool.log" 2>&1; then ok; else bad "train inspect" "$WORK/tool.log"; fi
+if train doc >"$WORK/tool.log" 2>&1 && [ -f build/doc/index.html ] && [ -f build/doc/main.html ]; then ok; else bad "train doc" "$WORK/tool.log"; fi
+if [ "$(printf 'let x: i64 = 40;\nsay("{x + 2}");\n' | train repl 2>"$WORK/tool.log")" = 42 ]; then ok; else bad "train repl" "$WORK/tool.log"; fi
+if train speedtest >"$WORK/tool.log" 2>&1 && grep -q 'run x10' "$WORK/tool.log"; then ok; else bad "train speedtest" "$WORK/tool.log"; fi
 # The stand-alone tools.
 if trainfmt --check src/main.train >"$WORK/tool.log" 2>&1; then ok; else bad "trainfmt --check" "$WORK/tool.log"; fi
 if trainlint src/main.train >"$WORK/tool.log" 2>&1; then ok; else bad "trainlint" "$WORK/tool.log"; fi
@@ -155,11 +191,28 @@ if [ "$OS" = Darwin ]; then
             bad "train build --target $t was accepted" "$WORK/tool.log"
         elif grep -q "the only available target is \`$host\`" "$WORK/tool.log"; then ok; else bad "train build --target $t: wrong diagnostic" "$WORK/tool.log"; fi
     done
+    # Debug information: `train build` (a debug build) leaves a dSYM bundle
+    # whose line table names the source file, and lldb stops at a line of it.
+    train build >"$WORK/tool.log" 2>&1
+    if [ -d build/debug/demo.dSYM ] && dwarfdump --debug-line build/debug/demo.dSYM 2>"$WORK/tool.log" | grep -q 'main\.train'; then ok; else bad "no dSYM line table naming main.train" "$WORK/tool.log"; ls -la build/debug; fi
+    python3 - >"$WORK/lldb.log" 2>&1 <<'EOF'
+import subprocess, sys
+try:
+    done = subprocess.run(["lldb", "--batch", "-o", "breakpoint set --file main.train --line 7", "-o", "run", "-o", "frame info", "build/debug/demo"],
+                          capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+    print(done.stdout + done.stderr)
+except Exception as error:
+    print("lldb did not finish: %s" % error)
+EOF
+    if grep -q 'stop reason = breakpoint' "$WORK/lldb.log" && grep -q 'main\.train:7' "$WORK/lldb.log"; then ok; else bad "lldb does not stop at main.train:7" "$WORK/lldb.log"; fi
     # fs_macos.ll must not follow a symlink when it opens a private file.
     rm -rf "$WORK/nofollow" && mkdir "$WORK/nofollow" && echo keep >"$WORK/nofollow/target" && ln -s target "$WORK/nofollow/link"
     if "$CLANG" -Wno-override-module "$ROOT/scripts/cross/nofollow_check.ll" "$ROOT/selfhost/rt/fs_macos.ll" -o "$WORK/nofollow/check" >"$WORK/tool.log" 2>&1 \
         && (cd "$WORK/nofollow" && ./check) && [ "$(cat "$WORK/nofollow/target")" = keep ]; then ok; else bad "fs_macos.ll followed a symlink (O_NOFOLLOW)" "$WORK/tool.log"; fi
 fi
+
+# `train clean` removes the build directory (directory listing and removal).
+if train clean >"$WORK/tool.log" 2>&1 && [ ! -e build ] && [ -f src/main.train ]; then ok; else bad "train clean" "$WORK/tool.log"; fi
 
 echo "macos check: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
