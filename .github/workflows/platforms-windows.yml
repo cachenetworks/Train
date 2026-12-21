@@ -7,7 +7,7 @@ name: Windows
 
 on:
   push:
-    branches: [main, ci/windows]
+    branches: [main, ci/windows, ci/release]
   pull_request:
 
 permissions:
