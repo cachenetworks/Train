@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Linux check of the no-C LLVM path (D-075). Needs only clang, python3 and sh.
+# Unix check of the no-C LLVM path (D-075), for Linux and macOS (the name is
+# from when Linux was the only Unix it ran on). Needs only clang, python3 and
+# bash.
 #
 #   scripts/trainself_linux_check.sh [WORKDIR]
+#
+# With TRAIN_CHECK_INST=DIR step 1 is skipped and DIR/trainself, which is to be
+# an installed compiler, is used. With TRAIN_CHECK_VERBOSE=1 a failing case
+# prints the compiler's and the program's output.
 #
 # 1. scripts/trainself_bootstrap.py --install: seeds link with clang alone,
 #    reach the fixed point and equal the checked-in seeds.
@@ -19,13 +25,26 @@ mkdir -p "$WORK"
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
+bad() {
+    FAIL=$((FAIL + 1)); echo "FAIL: $*"
+    if [ "${TRAIN_CHECK_VERBOSE:-}" = 1 ]; then
+        for f in build.log out.txt err.txt; do
+            [ -s "$WORK/$f" ] && { echo "--- $f (last lines)"; tail -n 15 "$WORK/$f"; }
+        done
+        echo "---"
+    fi
+}
 ulimit -s unlimited 2>/dev/null
 
 echo "clang: $(${TRAIN_CLANG:-clang} --version | head -1)"
-python3 "$ROOT/scripts/trainself_bootstrap.py" --install "$WORK/inst" || { echo "FAIL: bootstrap"; exit 1; }
-ok
-TS="$WORK/inst/trainself"
+if [ -n "${TRAIN_CHECK_INST:-}" ]; then
+    TS="$TRAIN_CHECK_INST/trainself"
+    [ -x "$TS" ] || { echo "FAIL: no trainself in $TRAIN_CHECK_INST"; exit 1; }
+else
+    python3 "$ROOT/scripts/trainself_bootstrap.py" --install "$WORK/inst" || { echo "FAIL: bootstrap"; exit 1; }
+    ok
+    TS="$WORK/inst/trainself"
+fi
 export TRAIN_CLANG="${TRAIN_CLANG:-clang}"
 unset TRAIN_RAILWAY TRAIN_RT
 
@@ -34,6 +53,7 @@ while read -r id; do
     name="${id#*/}"
     if [ -d "$ROOT/tests/$id" ]; then src="$ROOT/tests/$id/main.train"; base="$ROOT/tests/$id/main"; else src="$ROOT/tests/$id.train"; base="$ROOT/tests/$id"; fi
     exe="$WORK/case_$name"
+    : >"$WORK/out.txt"; : >"$WORK/err.txt"
     if ! "$TS" "$src" -o "$exe" >"$WORK/build.log" 2>&1; then bad "$id: trainself could not build it"; continue; fi
     "$exe" >"$WORK/out.txt" 2>"$WORK/err.txt"; code=$?
     case "$id" in
@@ -54,5 +74,6 @@ strip() { sed 's/ high strings=[0-9]* vecs=[0-9]*//' "$1" | tr -d '\r'; }
 diff -q <(strip "$ROOT/selfhost/rt/check.err") <(strip "$WORK/err.txt") >/dev/null && ok || bad "check.train stderr differs"
 TRAIN_STATS=1 "$WORK/rt_check" 2>&1 >/dev/null | grep -q 'live strings=0 vecs=0 boxes=0' && ok || bad "TRAIN_STATS reports leaks"
 
-echo "linux check: $PASS passed, $FAIL failed"
+case "$(uname -s)" in Linux) os=linux ;; Darwin) os=macos ;; *) os="$(uname -s)" ;; esac
+echo "$os check: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

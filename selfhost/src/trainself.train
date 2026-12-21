@@ -64,6 +64,7 @@ unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 unsafe extern "C" fn loco_env_byte(which: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_is_macos() -> i32;
 unsafe extern "C" fn loco_cwd_byte(index: i32) -> i32;
 unsafe extern "C" fn loco_text_clear();
 unsafe extern "C" fn loco_text_push(byte: i32);
@@ -122,6 +123,9 @@ fn k_plat_win() -> Vec<i64> { Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 9
 // "platform_unix.ll"
 fn k_plat_unix() -> Vec<i64> { Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 95, 117, 110, 105, 120, 46, 108, 108]) }
 
+// "platform_macos.ll"
+fn k_plat_macos() -> Vec<i64> { Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 95, 109, 97, 99, 111, 115, 46, 108, 108]) }
+
 // "clang"
 fn k_clang() -> Vec<i64> { Vec.from([99, 108, 97, 110, 103]) }
 
@@ -141,6 +145,11 @@ fn stop() {
 fn windows() -> bool {
     let w = unsafe("asks which platform this is") { loco_is_windows() };
     w == 1
+}
+
+fn macos() -> bool {
+    let m = unsafe("asks which platform this is") { loco_is_macos() };
+    m == 1
 }
 
 fn argument(n: i32) -> Vec<i64> {
@@ -843,6 +852,7 @@ depart {
 
     let mut platform = k_plat_unix();
     if windows() { platform = k_plat_win(); }
+    if macos() { platform = k_plat_macos(); }
     // The program and its runtime IR are merged into one module so clang
     // inlines the runtime's small functions (checked arithmetic, casts,
     // memory access); when the merge is refused they are compiled apart.

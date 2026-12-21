@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Train from this source tree (Linux).
+# Install Train from this source tree (Linux and macOS).
 #
 #   scripts/install.sh [--modify-path]                      # default: no Rust
 #   scripts/install.sh --from-trainself EXE [--modify-path] # no Rust, no clang
@@ -7,7 +7,9 @@
 #
 # Default (D-096): the Train-written toolchain, built from the LLVM IR seeds in
 # selfhost/seed with clang and python3 only (scripts/trainself_bootstrap.py
-# checks the fixed point first). No Rust toolchain is needed or used. It goes
+# checks the fixed point first). No Rust toolchain is needed or used. On macOS
+# (arm64 and x86-64) clang is Apple clang from the Xcode command line tools,
+# and this is the only mode that is supported there. It goes
 # to $TRAIN_HOME/toolchains/selfhost (default TRAIN_HOME ~/.train): bin/ holds
 # train, trainself, trainfmt, trainlint, trainlsp and the runtime IR (bin/rt);
 # lib/train/ holds Railway and the core library. Launchers for those tools,
@@ -98,7 +100,8 @@ else
 
     mkdir -p "$BIN"
     # The compilers recurse deeply on large programs, so the launchers raise
-    # the stack limit as far as they may.
+    # the stack limit as far as they may. (macOS refuses `unlimited`; there
+    # the tools are linked with a 256 MB stack instead.)
     for tool in train trainself trainfmt trainlint trainlsp signal; do
         target=$tool
         [ "$tool" = signal ] && target=trainlsp

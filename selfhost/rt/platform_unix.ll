@@ -67,6 +67,10 @@ define i32 @tr_is_windows() {
   ret i32 0
 }
 
+define i32 @tr_is_macos() {
+  ret i32 0
+}
+
 ; "%.*g" of the double with bits `bits` and precision `prec`, into `buf` (at
 ; most `cap` bytes, NUL-terminated); returns the length.
 declare i32 @snprintf(ptr, i64, ptr, ...)

@@ -33,6 +33,8 @@ DIR/trainfmt (formatter), DIR/trainlint (linter), DIR/train (project tool)
 and DIR/trainlsp (language server).
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
+On macOS (arm64 and x86-64) the platform files are platform_macos.ll and
+fs_macos.ll, and the compiler and tools are linked with a 256 MB stack.
 """
 import argparse
 import os
@@ -54,13 +56,15 @@ TOOL = os.path.join(SELF, "src", "train.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
 CORE = os.path.join(ROOT, "core")
 WINDOWS = os.name == "nt"
-PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
+MACOS = sys.platform == "darwin"
+PLATFORM = "platform_windows.ll" if WINDOWS else "platform_macos.ll" if MACOS else "platform_unix.ll"
 # trainself lists the Railway directory for an unknown `board railway.*`.
-FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
+FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_macos.ll" if MACOS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
 SH = "/bin/sh"
+MACOS_STACK = "-Wl,-stack_size,0x10000000"
 # The runtime's hand-written IR, installed beside the compiler in rt/.
-RT_FILES = ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "platform_windows.ll", "platform_unix.ll")
+RT_FILES = ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "fs_macos.ll", "platform_windows.ll", "platform_unix.ll", "platform_macos.ll")
 
 
 def find_clang():
@@ -172,6 +176,10 @@ def link(clang, compiler_ir, runtime_ir, exe):
     if WINDOWS:
         # The compiler recurses deeply on its own source.
         command.append("-Wl,/STACK:268435456")
+    elif MACOS:
+        # The same, for ld64: macOS caps `ulimit -s` at about 64 MB, so the
+        # size of the first thread's stack is recorded in the executable.
+        command.append(MACOS_STACK)
     done = subprocess.run(command, capture_output=True, text=True)
     if merged is not None:
         os.remove(whole)
@@ -247,8 +255,8 @@ def install_tools(final, target, clang):
     env = tool_env(clang)
     rt = os.path.join(target, "rt")
     backend = ["--backend", "native"] if clang is None else ["--clang", clang]
-    stack = ["--link", "-Wl,/STACK:268435456"] if WINDOWS else []
-    fs_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
+    stack = ["--link", "-Wl,/STACK:268435456"] if WINDOWS else ["--link", MACOS_STACK] if MACOS else []
+    fs_platform = FS_PLATFORM
     tools = (
         # The formatter and the project tool need the file system, io and cli shims.
         ("trainfmt", FMT_ENTRY, ("fs.ll", fs_platform, "io.ll", "cli.ll")),
@@ -275,7 +283,7 @@ def from_trainself(exe, install):
     exe = os.path.abspath(exe)
     if not os.path.isfile(exe):
         sys.exit("trainself_bootstrap: no trainself at %s" % exe)
-    if WINDOWS:
+    if WINDOWS or MACOS:
         sys.exit("trainself_bootstrap: --from-trainself needs the native back end, which targets Linux x86-64 only")
     env = tool_env(None)
     work = tempfile.mkdtemp(prefix="trainself-native-", dir=os.environ.get("TRAIN_BOOTSTRAP_TMP"))
