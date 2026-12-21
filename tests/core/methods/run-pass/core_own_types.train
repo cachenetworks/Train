@@ -1,0 +1,26 @@
+// Methods the core library declares for its own types, generic and not.
+fn half(n: i64) -> Option<i64> {
+    if n % 2 == 0 { Option.Some(n / 2) } else { Option.None }
+}
+
+fn parse(ok: bool) -> Result<u64, String> {
+    if ok { Result.Ok(1) } else { Result.Err(String.from("bad")) }
+}
+
+depart {
+    say(half(8).is_some());
+    say(half(7).is_some());
+    say(half(8).or(0));
+    say(half(7).or(0 - 1));
+    let name: Option<String> = Option.Some(String.from("Ada"));
+    say(name.is_some());
+    say(name.or(String.from("nobody")));
+    let none: Option<String> = Option.None;
+    say(none.or(String.from("nobody")));
+    say(parse(true).is_ok());
+    say(parse(false).is_ok());
+    let span = Span.of(String.from("twelve bytes"));
+    say(span.len());
+    let other = Span { from: 3, to: 10 };
+    say(other.len());
+}

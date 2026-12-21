@@ -1,0 +1,36 @@
+carriage modules;
+
+// Cross-carriage name resolution for a loaded program: the loader's module
+// table names the modules, and `scopes` rewrites the shared arena (D-055) so
+// the single-file checker and the backend see one flat program.
+board token;
+board ast;
+board loader;
+board scopes;
+
+pub struct Resolved {
+    pub ast: ast.Ast,
+    pub diags: Vec<token.Diag>,
+    // Module index owning each struct declaration (by struct node index).
+    pub owners: Vec<u64>,
+    pub marks: Vec<u64>,
+    // The module each diagnostic belongs to (index into the loader's tables).
+    pub files: Vec<u64>,
+}
+
+// Resolve every module of the shared arena. `names` is the loader's module
+// table and `marks` its per-module arena offsets.
+pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolved {
+    let mut full: Vec<String> = Vec.new();
+    let mut alias: Vec<String> = Vec.new();
+    let mut prefix: Vec<String> = Vec.new();
+    let mut j: u64 = 0;
+    while j < names.size() {
+        full.push(loader.text(names.get(j)));
+        alias.push(loader.text(loader.last_segment(names.get(j))));
+        prefix.push(loader.prefix_of(names.get(j)));
+        j += 1;
+    }
+    let r = scopes.resolve_named(shared, marks, full, alias, prefix);
+    Resolved { ast: r.ast, diags: r.diags, owners: r.owners, marks: r.marks, files: r.files }
+}

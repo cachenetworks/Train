@@ -1,0 +1,9 @@
+// error: T0091 T0091
+// Without the core library `String` has only what the compiler builds in:
+// anything else would have come from the core library.
+depart {
+    let s = String.from("abc");
+    say(s.len());
+    say(s.shout());
+    say(String.stars(3));
+}

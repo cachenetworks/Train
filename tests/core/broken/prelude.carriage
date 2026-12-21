@@ -1,0 +1,65 @@
+carriage core.prelude;
+
+// A core library with everything a core library cannot hold, for
+// `crates/locomotive/tests/core_library.rs`.
+
+pub enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+pub enum Option<T> {
+    Some(T),
+    None,
+}
+
+board railway.math;
+
+trait Show {
+    fn show(&self) -> u64;
+}
+
+struct Point {
+    x: u64,
+}
+
+impl Show for Point {
+    fn show(&self) -> u64 { self.x }
+}
+
+unsafe extern "C" fn abs(n: i32) -> i32;
+
+impl String {
+    pub fn len(&self) -> u64 { 0 }
+    pub fn new() -> String { String.from("") }
+    pub fn push(&mut self, c: char) { }
+    pub fn push_str(&mut self, s: String) { }
+    pub fn slice(&self, a: u64, b: u64) -> String { String.new() }
+    pub fn from(s: String) -> String { s }
+    pub fn wrong(&self) -> u64 { self.missing() + nope }
+    pub fn mismatch(&self) -> u64 { String.from("text") }
+    pub fn raw_outside_unsafe(&self) -> u64 { Raw.alloc(8) }
+    pub fn fine(&self) -> u64 { helper(self.len()) }
+}
+
+fn helper(n: u64) -> u64 { n + undefined_name }
+
+impl<T> Vec<T> {
+    pub fn first(&self) -> T { self[0] }
+}
+
+impl<T> Slice<T> {
+    pub fn first(&self) -> T { self[0] }
+}
+
+impl Vec<u8> {
+    pub fn zero(&self) -> u8 { 0 }
+}
+
+impl u64 {
+    pub fn bump(&self) -> u64 { 1 }
+}
+
+depart {
+    say(1);
+}

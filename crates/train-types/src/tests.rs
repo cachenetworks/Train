@@ -347,3 +347,77 @@ fn no_core_reports_the_prelude_names() {
     // With the core library the names resolve as before.
     ok("fn f() -> Option<i64> { Option.None }\ndepart {}");
 }
+
+/// The diagnostics of `src` checked against the core library `core`.
+fn codes_in_core(core: &str, src: &str, options: CheckOptions) -> Vec<&'static str> {
+    let c = train_parser::parse_source(FileId(1), core);
+    assert!(c.diagnostics.is_empty(), "core parse errors: {:#?}", c.diagnostics);
+    let p = train_parser::parse_source_from(FileId(0), src, c.expr_count);
+    assert!(p.diagnostics.is_empty(), "parse errors: {:#?}", p.diagnostics);
+    let prelude = Module { name: "core.prelude".into(), file: FileId(1), items: c.program.items };
+    let module = Module { name: ENTRY_MODULE.into(), file: FileId(0), items: p.program.items.clone() };
+    let (_, diags) = check_modules_with(std::slice::from_ref(&module), p.expr_count, Some(&prelude), options);
+    diags.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn core_library_code_is_checked_and_scoped() {
+    let plain = CheckOptions::default();
+    let core = "pub enum Option<T> { Some(T), None }\n\
+                pub struct Span { pub lo: u64, pub hi: u64 }\n\
+                struct Hidden { n: u64 }\n\
+                fn helper(n: u64) -> u64 { n + 1 }\n\
+                impl Span { pub fn size(&self) -> u64 { helper(self.hi - self.lo) } fn inner(&self) -> u64 { 0 } }\n\
+                impl String {\n\
+                    pub fn twice_len(&self) -> u64 { helper(self.len()) * 2 }\n\
+                    pub fn made(n: u64) -> String { let mut s = String.new(); if n > 0 { s.push('x'); } s }\n\
+                    pub fn addr_free(&self) -> u64 { let p = unsafe(\"fresh\") { Raw.alloc(8) }; unsafe(\"live\") { Raw.free(p); }; p }\n\
+                    fn secret(&self) -> u64 { 0 }\n\
+                }\n";
+    let run = |src: &str| codes_in_core(core, src, plain);
+    // Public types, their public methods and the methods on `String`.
+    assert_eq!(run("depart { let s = Span { lo: 1, hi: 4 }; say(s.size()); }"), Vec::<&str>::new());
+    assert_eq!(
+        run("depart { let s = String.from(\"ab\"); say(s.twice_len()); say(String.made(1)); }"),
+        Vec::<&str>::new()
+    );
+    // `Raw` inside the core library needs no switch; outside it still does.
+    assert_eq!(run("depart { say(String.from(\"a\").addr_free()); }"), Vec::<&str>::new());
+    assert_eq!(run("depart { let p = unsafe(\"x\") { Raw.alloc(8) }; }"), vec!["T0090"]);
+    // Private methods, free functions and private types stay inside.
+    assert_eq!(run("depart { let s = String.new(); say(s.secret()); }"), vec!["T0033"]);
+    assert_eq!(run("depart { let s = Span { lo: 1, hi: 4 }; say(s.inner()); }"), vec!["T0033"]);
+    assert_eq!(run("depart { say(helper(1)); }"), vec!["T0020"]);
+    assert_eq!(run("depart { let h = Hidden { n: 1 }; }"), vec!["T0024"]);
+    // The program's own names are its own.
+    assert_eq!(
+        run("fn helper(n: u64) -> u64 { n }\nstruct Hidden { n: u64 }\ndepart { say(helper(Hidden { n: 1 }.n)); }"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(run("depart { let s = String.new(); say(s.nope()); }"), vec!["T0039"]);
+    // An `impl String` outside the core library is still refused.
+    assert_eq!(run("impl String { fn mine(&self) -> u64 { 1 } }\ndepart {}"), vec!["T0062"]);
+}
+
+#[test]
+fn core_library_cannot_redefine_a_built_in_or_hold_other_items() {
+    let plain = CheckOptions::default();
+    let redefine = "impl String { pub fn len(&self) -> u64 { 0 } pub fn push(&mut self, c: char) {} pub fn new() -> String { String.from(\"\") } }\n";
+    assert_eq!(codes_in_core(redefine, "depart {}", plain), vec!["T0092", "T0092", "T0092"]);
+    for name in ["new", "from", "len", "push", "push_str", "slice"] {
+        assert!(builtin_member(Ty::String, name), "String.{name}");
+    }
+    assert!(!builtin_member(Ty::String, "twice_len"));
+    for item in [
+        "trait Show { fn show(&self) -> String; }",
+        "pub struct P { n: u64 }\ntrait Show { fn show(&self) -> u64; }\nimpl Show for P { fn show(&self) -> u64 { self.n } }",
+        "depart { say(1); }",
+    ] {
+        let got = codes_in_core(item, "depart {}", plain);
+        assert!(!got.is_empty() && got.iter().all(|c| *c == "T0093"), "{item}: {got:?}");
+    }
+    // Under `--no-core` a member the compiler does not build in is reported as missing core.
+    let no_core = CheckOptions { unstable_raw: false, no_core: true };
+    assert_eq!(codes_with("depart { let s = String.new(); say(s.twice_len()); }", no_core), vec!["T0091"]);
+    assert_eq!(codes_with("depart { let s = String.new(); say(s.len()); }", no_core), Vec::<&str>::new());
+}

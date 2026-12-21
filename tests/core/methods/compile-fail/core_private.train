@@ -1,0 +1,11 @@
+// error: T0033 T0020 T0020 T0024 T0020
+// What the core library keeps to itself: private methods, its functions and
+// its private types.
+depart {
+    let s = String.from("abc");
+    say(s.hidden());
+    say(never_called(1));
+    say(apply(1));
+    let c = Counter { seen: 0 };
+    let f = twice;
+}

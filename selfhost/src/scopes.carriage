@@ -1,4 +1,4 @@
-carriage modules;
+carriage scopes;
 
 // Cross-carriage name resolution. The loader parses every module into one
 // shared arena (D-055); this pass then rewrites each module's nodes in place so
@@ -9,9 +9,11 @@ carriage modules;
 //     mangled name of the target module's item;
 //   * visibility (`pub`) and boarding are enforced here with trainc's codes.
 // The entry module keeps its names unchanged.
+//
+// This carriage reads no files: `modules.resolve` hands it the loader's module
+// names, and the stdin drivers reach `resolve_core` through `prelude`.
 board token;
 board ast;
-board loader;
 
 struct Res {
     a: ast.Ast,
@@ -44,6 +46,9 @@ struct Res {
     lo: u64,
     hi: u64,
     cur: u64,
+    // Names that keep their spelling in a non-entry module: the core
+    // library's public types (see `resolve_core`).
+    keep: Vec<String>,
 }
 
 pub struct Resolved {
@@ -67,6 +72,13 @@ impl Res {
         // A foreign function keeps its C symbol name in every carriage.
         let i = self.find_sym(m, name);
         if i >= 0 && self.s_kind[i as u64] == 1 && self.a.fns[self.s_node[i as u64] as u64].is_foreign { return name; }
+        if i >= 0 && self.s_kind[i as u64] != 1 {
+            let mut k: u64 = 0;
+            while k < self.keep.len() {
+                if self.keep[k] == name { return name; }
+                k += 1;
+            }
+        }
         let mut s = self.prefix[m];
         s.push_str(name);
         s
@@ -362,6 +374,9 @@ impl Res {
                         // A struct named as a value is the receiver of an
                         // associated function call (`Engine.make()`).
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
+                    } else if m != 0 && self.own_kind(x) == 1 && !self.is_local(x) {
+                        // A function named as a value (`apply(twice, 3)`).
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
                     }
                 },
                 ast.EKind.StructLit(module, sname, inits) => {
@@ -517,19 +532,20 @@ impl Res {
     }
 }
 
-// Resolve every module of the shared arena. `names` is the loader's module
-// table and `marks` its per-module arena offsets.
-pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolved {
-    let count = names.size();
+// Resolve every module of the shared arena. `marks` holds the loader's
+// per-module arena offsets; `full`, `alias` and `prefix` give each module's
+// name, the last segment of it and the prefix of its mangled names.
+pub fn resolve_named(shared: ast.Ast, marks: Vec<u64>, full: Vec<String>, alias: Vec<String>, prefix: Vec<String>) -> Resolved {
+    let count = full.len();
     let mut r = Res {
         a: shared,
         diags: Vec.new(),
         files: Vec.new(),
         marks: marks,
         count: count,
-        full: Vec.new(),
-        alias: Vec.new(),
-        prefix: Vec.new(),
+        full: full,
+        alias: alias,
+        prefix: prefix,
         s_mod: Vec.new(),
         s_name: Vec.new(),
         s_kind: Vec.new(),
@@ -545,15 +561,8 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         lo: 0,
         hi: 0,
         cur: 0,
+        keep: Vec.new(),
     };
-    let mut j: u64 = 0;
-    while j < count {
-        let bytes = names.get(j);
-        r.full.push(loader.text(bytes));
-        r.alias.push(loader.text(loader.last_segment(names.get(j))));
-        r.prefix.push(loader.prefix_of(names.get(j)));
-        j += 1;
-    }
     r.collect();
     let mut m: u64 = 0;
     while m < count {
@@ -577,4 +586,72 @@ pub fn resolve(shared: ast.Ast, marks: Vec<u64>, names: loader.Table) -> Resolve
         k += 1;
     }
     Resolved { ast: r.a, diags: r.diags, owners: owners, marks: r.marks, files: r.files }
+}
+
+// Give the core library's own declarations names no program can clash with.
+// The core library was parsed into `shared` after the program: `from` are the
+// arena lengths before it (the eight of `loader`'s marks). Its functions and
+// types are renamed `0core__<name>` (`ast.core_prefix`), and every use of
+// them inside the core library with them, exactly as a boarded carriage's are
+// by `resolve`. The names in `keep` stay as written: the public types the
+// program sees unqualified.
+pub fn resolve_core(shared: ast.Ast, from: Vec<u64>, keep: Vec<String>) -> Resolved {
+    let mut marks: Vec<u64> = Vec.new();
+    // Module 0 is empty, so the core library is a non-entry module.
+    let mut pass: u64 = 0;
+    while pass < 2 {
+        let mut k: u64 = 0;
+        while k < 8 { marks.push(from[k]); k += 1; }
+        pass += 1;
+    }
+    marks.push(shared.exprs.len());
+    marks.push(shared.types.len());
+    marks.push(shared.pats.len());
+    marks.push(shared.items.len());
+    marks.push(shared.lets.len());
+    marks.push(shared.params.len());
+    marks.push(shared.fors.len());
+    marks.push(shared.closure_params.len());
+    let mut r = Res {
+        a: shared,
+        diags: Vec.new(),
+        files: Vec.new(),
+        marks: marks,
+        count: 2,
+        full: Vec.new(),
+        alias: Vec.new(),
+        prefix: Vec.new(),
+        s_mod: Vec.new(),
+        s_name: Vec.new(),
+        s_kind: Vec.new(),
+        s_pub: Vec.new(),
+        s_node: Vec.new(),
+        v_owner: Vec.new(),
+        v_alias: Vec.new(),
+        v_target: Vec.new(),
+        locals: Vec.new(),
+        local_at: Vec.new(),
+        local_end: Vec.new(),
+        pos: 18446744073709551615,
+        lo: 0,
+        hi: 0,
+        cur: 1,
+        keep: keep,
+    };
+    let mut j: u64 = 0;
+    while j < 2 {
+        r.full.push(String.new());
+        r.alias.push(String.new());
+        r.prefix.push(ast.core_prefix());
+        j += 1;
+    }
+    r.collect();
+    r.collect_locals(1);
+    r.rewrite_exprs(1);
+    r.lo = 0;
+    r.hi = 18446744073709551615;
+    r.rewrite_types(1);
+    r.rewrite_pats(1);
+    r.rewrite_decls(1);
+    Resolved { ast: r.a, diags: r.diags, owners: Vec.new(), marks: r.marks, files: r.files }
 }

@@ -1,0 +1,6 @@
+// error: T0093 T0093 T0093 T0093 T0092 T0092 T0092 T0092 T0092 T0092 T0039 T0020 T0021 T0083 T0020 T0013 T0013 T0013 T0062 T0093
+// Every problem is in the core library; the program itself is fine.
+depart {
+    let s = String.from("abc");
+    say(s.len());
+}

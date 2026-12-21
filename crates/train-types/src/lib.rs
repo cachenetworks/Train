@@ -596,6 +596,28 @@ fn builtin_name(ty: Ty) -> &'static str {
     }
 }
 
+/// `String`, `Vec` or `Slice` for the built-in heap types.
+fn collection_name(ty: Ty) -> Option<&'static str> {
+    match ty {
+        Ty::String => Some("String"),
+        Ty::Vec(_) => Some("Vec"),
+        Ty::Slice(_) => Some("Slice"),
+        _ => None,
+    }
+}
+
+/// Is `Type.name` or `value.name` an operation the compiler implements
+/// itself? The core library declares the other methods of these types and
+/// cannot redefine one of these (`T0092`). docs/INTRINSICS.md lists them.
+pub fn builtin_member(ty: Ty, name: &str) -> bool {
+    match ty {
+        Ty::String => matches!(name, "new" | "from" | "len" | "push" | "push_str" | "slice"),
+        Ty::Vec(_) => matches!(name, "new" | "from" | "len" | "push" | "pop" | "slice"),
+        Ty::Slice(_) => name == "len",
+        _ => false,
+    }
+}
+
 /// The qualified name `module.function` used as a key in [`TypeInfo`].
 pub fn qualified(module: &str, name: &str) -> String {
     format!("{module}.{name}")
@@ -747,6 +769,21 @@ fn written_root(e: &Expr) -> Option<&Expr> {
 
 struct Checker {
     options: CheckOptions,
+    /// The function whose body is being checked (`None` in `depart`).
+    current: Option<String>,
+    /// Keys compiled only when something reaches them: every function of
+    /// the core library and every instance of a generic function.
+    lazy: HashSet<String>,
+    /// What each lazy function calls or names, by its key.
+    lazy_uses: HashMap<String, Vec<String>>,
+    /// What everything else calls or names: always compiled.
+    used: HashSet<String>,
+    /// The core library's functions that are not generic, in source order.
+    core_fns: Vec<(String, FnDecl)>,
+    /// The first and last expression of the core function being checked,
+    /// and of each one checked so far.
+    core_range: Option<(u32, u32)>,
+    core_ranges: HashMap<String, (u32, u32)>,
     /// `(span start, name)` of the `T0091` errors reported so far.
     core_missing: HashSet<(u32, u32, String)>,
     loans: Vec<Loan>,
@@ -821,6 +858,13 @@ pub fn check_modules_with(
 ) -> (TypeInfo, Vec<Diagnostic>) {
     let mut c = Checker {
         options,
+        current: None,
+        lazy: HashSet::new(),
+        lazy_uses: HashMap::new(),
+        used: HashSet::new(),
+        core_fns: Vec::new(),
+        core_range: None,
+        core_ranges: HashMap::new(),
         core_missing: HashSet::new(),
         info: TypeInfo { expr_types: vec![None; expr_count as usize], ..Default::default() },
         diags: Vec::new(),
@@ -857,10 +901,18 @@ pub fn check_modules_with(
     for m in modules {
         c.declare_types(m);
     }
-    if let Some(prelude) = prelude.filter(|_| !modules.is_empty()) {
-        let mut prelude = prelude.clone();
-        prelude.name = PRELUDE_MODULE.into();
-        let prelude = &prelude;
+    // The core library is one more module, named `@prelude`. Its public
+    // types are visible in every module; its functions and `impl` blocks are
+    // checked like any module's and compiled when something reaches them.
+    let prelude = prelude.filter(|_| !modules.is_empty()).map(|p| {
+        let mut p = p.clone();
+        p.name = PRELUDE_MODULE.into();
+        c.enter(&p);
+        p.items.retain(|item| c.core_item(item));
+        p
+    });
+    let prelude = prelude.as_ref();
+    if let Some(prelude) = prelude {
         c.declare_types(prelude);
         c.enter(prelude);
         c.define_types(prelude);
@@ -890,7 +942,7 @@ pub fn check_modules_with(
         i += 1;
     }
     c.check_recursive_types(modules);
-    for m in modules {
+    for m in modules.iter().chain(prelude) {
         c.enter(m);
         c.signatures(m);
     }
@@ -917,7 +969,7 @@ pub fn check_modules_with(
             }
         }
     }
-    for m in modules {
+    for m in modules.iter().chain(prelude) {
         c.enter(m);
         c.bodies(m);
     }
@@ -929,7 +981,7 @@ pub fn check_modules_with(
             continue;
         }
         let g = c.generics[&p.generic].clone();
-        let Some(m) = modules.iter().find(|m| m.name == g.module) else { continue };
+        let Some(m) = modules.iter().chain(prelude).find(|m| m.name == g.module) else { continue };
         c.enter(m);
         c.type_params = g.names.iter().cloned().zip(p.args.iter().copied()).collect();
         let map: Vec<Option<Ty>> = p.args.iter().map(|&a| Some(a)).collect();
@@ -940,6 +992,7 @@ pub fn check_modules_with(
         c.self_ty = None;
         c.info.instances.push(Instance { key: p.key, symbol: p.symbol, decl });
     }
+    c.keep_reached();
     // An instantiation re-checks the generic body; drop repeated reports.
     let mut seen = HashSet::new();
     c.diags.retain(|d| seen.insert(format!("{} {:?} {}", d.code, d.span, d.message)));
@@ -954,6 +1007,78 @@ pub fn check_modules_with(
 impl Checker {
     fn err(&mut self, d: Diagnostic) {
         self.diags.push(d);
+    }
+
+    /// May the core library contain `item`? It holds types, functions and
+    /// inherent `impl` blocks; anything else is `T0093` and is left out.
+    fn core_item(&mut self, item: &Item) -> bool {
+        let (what, span) = match item {
+            Item::Struct(_) | Item::Enum(_) | Item::Carriage { .. } => return true,
+            Item::Fn(f) if f.kind == FunctionKind::Train => return true,
+            Item::Impl(b) if b.trait_.is_none() => return true,
+            Item::Fn(f) => ("native, async or signal declarations", f.name_span),
+            Item::Impl(b) => ("trait implementations", b.ty.span),
+            Item::Trait(t) => ("traits", t.name_span),
+            Item::Board { span, .. } => ("`board` declarations", *span),
+            Item::Depart { span, .. } => ("a `depart` block", Span { end: span.start + 6, ..*span }),
+        };
+        self.err(
+            Diagnostic::error("T0093", format!("the core library cannot contain {what}"), span)
+                .label("not supported in the core library")
+                .help("The core library holds `struct`, `enum`, `fn` and inherent `impl` items."),
+        );
+        false
+    }
+
+    /// The function being checked calls or names the function `key`.
+    fn uses(&mut self, key: &str) {
+        match &self.current {
+            Some(c) if self.lazy.contains(c) => self.lazy_uses.entry(c.clone()).or_default().push(key.to_string()),
+            _ => {
+                self.used.insert(key.to_string());
+            }
+        }
+    }
+
+    /// Compile only the lazy functions that are reached: drop the instances
+    /// nothing uses, and turn the core functions something uses into
+    /// instances (the core library is not among the modules that code
+    /// generation walks).
+    fn keep_reached(&mut self) {
+        let mut reached: HashSet<String> = HashSet::new();
+        let mut work: Vec<String> = self.used.iter().filter(|k| self.lazy.contains(*k)).cloned().collect();
+        while let Some(k) = work.pop() {
+            if !reached.insert(k.clone()) {
+                continue;
+            }
+            for next in self.lazy_uses.get(&k).into_iter().flatten() {
+                if self.lazy.contains(next) && !reached.contains(next) {
+                    work.push(next.clone());
+                }
+            }
+        }
+        let lazy = &self.lazy;
+        self.info.instances.retain(|i| !lazy.contains(&i.key) || reached.contains(&i.key));
+        for (key, decl) in std::mem::take(&mut self.core_fns) {
+            if reached.contains(&key) {
+                self.instance_count += 1;
+                let symbol = format!("train_$core__{}__c{}", decl.name, self.instance_count);
+                self.info.instances.push(Instance { key, symbol, decl });
+            } else if let Some(&(first, last)) = self.core_ranges.get(&key) {
+                // Nothing compiles this function: what the checker recorded
+                // about its body must not look like part of the program
+                // (code generation picks its path from these tables).
+                for id in first..=last.max(first) {
+                    if let Some(slot) = self.info.expr_types.get_mut(id as usize) {
+                        *slot = None;
+                    }
+                    let id = ExprId(id);
+                    self.info.resolved.remove(&id);
+                    self.info.closures.remove(&id);
+                    self.info.fn_values.remove(&id);
+                }
+            }
+        }
     }
 
     /// Under `--no-core`, a name the prelude would have declared and this
@@ -1502,6 +1627,9 @@ impl Checker {
                 None
             }
             _ if b.trait_.is_some() && !builtin_name(ty).is_empty() => Some(ty),
+            // The core library declares the methods of `String` that are not
+            // built into the compiler.
+            Ty::String if self.module == PRELUDE_MODULE && b.trait_.is_none() => Some(ty),
             _ => {
                 self.err(
                     Diagnostic::error("T0062", format!("cannot add methods to built-in type `{ty}`"), b.ty.span)
@@ -1513,6 +1641,10 @@ impl Checker {
     }
 
     fn method_key(&self, ty: Ty, name: &str) -> String {
+        if let Some(collection) = collection_name(ty) {
+            // Methods of the built-in heap types belong to the core library.
+            return qualified(PRELUDE_MODULE, &format!("{collection}.{name}"));
+        }
         qualified(self.type_module(ty), &format!("{}.{name}", self.type_name(ty)))
     }
 
@@ -1683,6 +1815,18 @@ impl Checker {
                                 continue;
                             }
                         }
+                        if builtin_member(ty, &f.name) {
+                            self.err(
+                                Diagnostic::error(
+                                    "T0092",
+                                    format!("`{ty}.{}` is built into the compiler and cannot be redefined", f.name),
+                                    f.name_span,
+                                )
+                                .label("conflicts with the built-in")
+                                .help("Choose a different name."),
+                            );
+                            continue;
+                        }
                         let mut names = impl_names.clone();
                         let mut params = tparams.clone();
                         for (n, span) in &f.generics {
@@ -1748,6 +1892,7 @@ impl Checker {
                             f.generics.iter().map(|(n, _)| n.clone()).zip(params.iter().copied()).collect();
                     }
                     let before = self.diags.len();
+                    self.core_fn(&key, f, generic.is_some());
                     self.fn_body(key.clone(), f);
                     self.type_params.clear();
                     if generic.is_some() && self.diags.len() > before {
@@ -1769,6 +1914,7 @@ impl Checker {
                             self.type_params = names.iter().cloned().zip(params.iter().copied()).collect();
                         }
                         let before = self.diags.len();
+                        self.core_fn(&key, f, generic.is_some());
                         self.fn_body(key.clone(), f);
                         self.type_params.clear();
                         if generic.is_some() && self.diags.len() > before {
@@ -1807,7 +1953,31 @@ impl Checker {
         }
     }
 
+    /// A function of the core library is compiled only when reached.
+    fn core_fn(&mut self, key: &str, f: &FnDecl, generic: bool) {
+        if self.module != PRELUDE_MODULE || !self.info.fns.contains_key(key) || self.lazy.contains(key) {
+            return;
+        }
+        self.lazy.insert(key.to_string());
+        if !generic {
+            self.core_fns.push((key.to_string(), f.clone()));
+        }
+    }
+
     fn fn_body(&mut self, key: String, f: &FnDecl) {
+        let outer = self.current.replace(key.clone());
+        let core = self.module == PRELUDE_MODULE;
+        if core {
+            self.core_range = Some((u32::MAX, 0));
+        }
+        self.fn_body_inner(key.clone(), f);
+        if let Some(range) = self.core_range.take().filter(|_| core) {
+            self.core_ranges.insert(key, range);
+        }
+        self.current = outer;
+    }
+
+    fn fn_body_inner(&mut self, key: String, f: &FnDecl) {
         let Some(sig) = self.info.fns.get(&key).cloned() else { return };
         if self.info.param_locals.contains_key(&key) {
             return; // duplicate already reported
@@ -1992,6 +2162,7 @@ impl Checker {
             params,
             ret: sig.ret,
         });
+        self.uses(&key);
         self.info.fn_values.insert(e.id, key);
         Some(self.fn_type(sig.params, sig.ret))
     }
@@ -2135,6 +2306,10 @@ impl Checker {
     }
 
     fn set_ty(&mut self, id: ExprId, ty: Ty) {
+        if let Some((first, last)) = &mut self.core_range {
+            *first = (*first).min(id.0);
+            *last = (*last).max(id.0);
+        }
         let i = id.0 as usize;
         if i >= self.info.expr_types.len() {
             self.info.expr_types.resize(i + 1, None);
@@ -2944,7 +3119,7 @@ impl Checker {
                 self.skip_args(args);
                 return Ty::Error;
             }
-            if ty == Ty::String || ty == Ty::Vec(VEC_TEMPLATE) {
+            if (ty == Ty::String || ty == Ty::Vec(VEC_TEMPLATE)) && !self.core_declares(ty, method) {
                 return self.builtin_assoc(e, ty, method, method_span, args, expected);
             }
             if let Ty::Enum(id) = ty {
@@ -3016,6 +3191,7 @@ impl Checker {
                 return self.generic_call(e, &key, method, &g, &sig, args, expected, e.span, init);
             }
             self.check_args(args, &sig.params, &format!("`{ty}.{method}`"), e.span);
+            self.uses(&key);
             self.info.resolved.insert(e.id, Resolved::Fn(key));
             return sig.ret;
         }
@@ -3048,7 +3224,7 @@ impl Checker {
             self.skip_args(args);
             return Ty::Error;
         }
-        if matches!(rt, Ty::String | Ty::Vec(_) | Ty::Slice(_)) {
+        if matches!(rt, Ty::String | Ty::Vec(_) | Ty::Slice(_)) && !self.core_declares(rt, method) {
             return self.builtin_method(e, receiver, rt, method, method_span, args);
         }
         if let Some((_, len)) = self.info.array(rt) {
@@ -3135,6 +3311,7 @@ impl Checker {
             return self.generic_call(e, &key, method, &g, &sig, args, expected, e.span, init);
         }
         self.check_args(args, &sig.params, &format!("method `{method}`"), e.span);
+        self.uses(&key);
         self.info.resolved.insert(e.id, Resolved::Method(key, recv));
         sig.ret
     }
@@ -3333,6 +3510,31 @@ impl Checker {
         result
     }
 
+    /// Does the core library declare `name` for the built-in heap type `ty`?
+    /// The compiler's own operations come first; core cannot redefine them.
+    fn core_declares(&self, ty: Ty, name: &str) -> bool {
+        !builtin_member(ty, name) && self.info.fns.contains_key(&self.method_key(ty, name))
+    }
+
+    /// `ty` has no member `method` (`what` is "function" or "method"). Under
+    /// `--no-core` that is `T0091` for `String`, the one built-in type the
+    /// core library may add members to.
+    fn no_member(&mut self, shown: &str, what: &str, method: &str, method_span: Span) {
+        if self.options.no_core && shown == "String" {
+            self.err(
+                Diagnostic::error("T0091", format!("`{shown}` has no built-in {what} `{method}`"), method_span)
+                    .label("needs the core library")
+                    .help(format!(
+                        "The core library, which `--no-core` leaves out, declares what `{shown}` has beyond the compiler's built-ins."
+                    )),
+            );
+            return;
+        }
+        self.err(
+            Diagnostic::error("T0039", format!("`{shown}` has no {what} `{method}`"), method_span).label("not found"),
+        );
+    }
+
     fn builtin_assoc(
         &mut self,
         e: &Expr,
@@ -3389,10 +3591,7 @@ impl Checker {
             }
             _ => {
                 let shown = if ty == Ty::String { "String" } else { "Vec" };
-                self.err(
-                    Diagnostic::error("T0039", format!("`{shown}` has no function `{method}`"), method_span)
-                        .label("not found"),
-                );
+                self.no_member(shown, "function", method, method_span);
                 self.skip_args(args);
                 return Ty::Error;
             }
@@ -3441,10 +3640,7 @@ impl Checker {
             }
             (Ty::Slice(_), "len") => (BuiltinOp::SliceLen, vec![], Ty::U64),
             _ => {
-                self.err(
-                    Diagnostic::error("T0039", format!("`{rt}` has no method `{method}`"), method_span)
-                        .label("not found"),
-                );
+                self.no_member(&rt.to_string(), "method", method, method_span);
                 self.skip_args(args);
                 return Ty::Error;
             }
@@ -3495,12 +3691,17 @@ impl Checker {
     }
 
     fn check_visible(&mut self, sig: &FnSig, ty: Ty, method: &str, span: Span) {
-        let module = self.type_module(ty).to_string();
+        let module = match collection_name(ty) {
+            Some(_) => PRELUDE_MODULE.to_string(),
+            None => self.type_module(ty).to_string(),
+        };
         if module != self.module && !sig.public {
+            let place =
+                if module == PRELUDE_MODULE { "the core library".to_string() } else { format!("`{module}.carriage`") };
             self.err(
                 Diagnostic::error("T0033", format!("`{ty}.{method}` is private"), span)
                     .label("not visible outside its carriage")
-                    .help(format!("Mark it public in `{module}.carriage`: `pub fn {method}(...)`.")),
+                    .help(format!("Mark it public in {place}: `pub fn {method}(...)`.")),
             );
         }
     }
@@ -3628,6 +3829,7 @@ impl Checker {
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
         }
         self.check_args(args, &sig.params, &format!("`{callee}`"), span);
+        self.uses(&target);
         self.info.resolved.insert(call.id, Resolved::Fn(target));
         sig.ret
     }
@@ -4121,7 +4323,9 @@ impl Checker {
             self.instance_count += 1;
             let symbol = format!("train_{}__{}__g{}", g.module, g.decl.name, self.instance_count);
             self.pending.push(Pending { generic: target.to_string(), key: key.clone(), symbol, args: tys });
+            self.lazy.insert(key.clone());
         }
+        self.uses(&key);
         let resolved = match sig.receiver {
             Some((r, _)) => Resolved::Method(key, r),
             None => Resolved::Fn(key),

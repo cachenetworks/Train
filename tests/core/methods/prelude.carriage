@@ -1,0 +1,129 @@
+carriage core.prelude;
+
+// A core library with code, for `crates/locomotive/tests/core_library.rs`:
+// methods on its own types and on `String`, helper functions and a private
+// type that no program can name, and the raw primitives without the switch.
+
+pub enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+pub enum Option<T> {
+    Some(T),
+    None,
+}
+
+pub struct Span {
+    pub from: u64,
+    pub to: u64,
+}
+
+struct Counter {
+    seen: u64,
+}
+
+fn twice(n: u64) -> u64 { n * 2 }
+
+fn apply(f: fn(u64) -> u64, n: u64) -> u64 { f(n) }
+
+// Nothing calls this: it must not reach any compiled program.
+fn never_called(n: u64) -> u64 { twice(n) + 1 }
+
+fn pick<T>(first: bool, a: T, b: T) -> T {
+    if first { a } else { b }
+}
+
+impl<T> Option<T> {
+    pub fn is_some(&self) -> bool {
+        match self {
+            Option.Some(_) => true,
+            Option.None => false,
+        }
+    }
+
+    pub fn or(self, other: T) -> T {
+        match self {
+            Option.Some(x) => x,
+            Option.None => other,
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    pub fn is_ok(&self) -> bool {
+        match self {
+            Result.Ok(_) => true,
+            Result.Err(_) => false,
+        }
+    }
+}
+
+impl Span {
+    pub fn len(&self) -> u64 { self.to - self.from }
+
+    pub fn of(s: String) -> Span { Span { from: 0, to: s.len() } }
+}
+
+impl Counter {
+    fn bump(&mut self) { self.seen += 1; }
+}
+
+impl String {
+    pub fn double_len(&self) -> u64 { apply(twice, self.len()) / 2 * 2 }
+
+    pub fn shout(&mut self) { self.push('!'); }
+
+    pub fn reset(&mut self, to: String) { self = to; }
+
+    pub fn stars(n: u64) -> String {
+        let mut s = String.new();
+        let mut c = Counter { seen: 0 };
+        while c.seen < n {
+            s.push('*');
+            c.bump();
+        }
+        s
+    }
+
+    pub fn joined(self, other: String) -> String {
+        let mut out = self;
+        out.push_str(other);
+        out
+    }
+
+    pub fn first(&self) -> Option<String> {
+        if self.len() == 0 { return Option.None; }
+        Option.Some(self.slice(0, 1))
+    }
+
+    pub fn first_or(&self, other: String) -> String { self.first().or(other) }
+
+    pub fn longer(&self, other: String) -> String {
+        pick(self.len() >= other.len(), self.slice(0, self.len()), other)
+    }
+
+    fn hidden(&self) -> u64 { 7 }
+
+    pub fn shown(&self) -> u64 { self.hidden() }
+
+    // The raw primitives need no switch in the core library.
+    pub fn byte_sum(&self, bytes: u64) -> u64 {
+        let block = unsafe("a fresh block of `bytes` bytes") { Raw.alloc(bytes) };
+        let mut i: u64 = 0;
+        while i < bytes {
+            unsafe("i < bytes") { Raw.write8(block + i, (i % 200) as u8); };
+            i += 1;
+        }
+        let mut total: u64 = 0;
+        i = 0;
+        while i < bytes {
+            total += unsafe("i < bytes") { Raw.read8(block + i) } as u64;
+            i += 1;
+        }
+        unsafe("the block is not used again") { Raw.free(block); };
+        total + self.len()
+    }
+
+    pub fn nth(&self, v: Vec<u64>, i: u64) -> u64 { v[i] }
+}

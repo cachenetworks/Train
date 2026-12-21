@@ -1,0 +1,16 @@
+carriage other;
+
+// This carriage has its own `twice` and `Counter`; the core library's methods
+// on `String` reach it all the same.
+struct Counter {
+    seen: u64,
+}
+
+fn twice(n: u64) -> u64 { n + 100 }
+
+pub fn measure(s: String) -> u64 { twice(s.double_len()) }
+
+pub fn count(s: String) -> u64 {
+    let c = Counter { seen: 2 };
+    c.seen + s.len()
+}

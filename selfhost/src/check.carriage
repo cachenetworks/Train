@@ -193,6 +193,8 @@ fn plain_name(name: String) -> String {
 
 // A function name as written at the call: `util__double` is `util.double`.
 fn written_name(name: String) -> String {
+    // The core library's own functions are called by their bare names.
+    if ast.has_prefix(name, ast.core_prefix()) { return ast.after(name, ast.core_prefix().len()); }
     let mut at: u64 = 0;
     let mut found = false;
     let mut i: u64 = 0;
@@ -521,6 +523,8 @@ struct Checker {
     cur_body: u64,
     req_from: Vec<u64>,
     req_to: Vec<u64>,
+    // The item whose declaration is being registered (see `in_core_item`).
+    item_at: u64,
 }
 
 fn entry_body() -> u64 { 1099511627776 }
@@ -539,7 +543,108 @@ fn lookup_mod(table: Vec<u64>, id: u32) -> u64 {
     if (id as u64) < table.len() { table[id as u64] } else { 0 }
 }
 
+// Is `name` an operation of `String` the compiler implements itself? The
+// core library declares the type's other methods and cannot redefine one of
+// these (T0092), as trainc's `builtin_member`. docs/INTRINSICS.md lists them.
+fn string_builtin(name: String) -> bool {
+    name == String.from("new") || name == String.from("from") || name == String.from("len")
+        || name == String.from("push") || name == String.from("push_str") || name == String.from("slice")
+}
+
+// The same for `Vec` and for `Slice`.
+fn vec_builtin(name: String) -> bool {
+    name == String.from("new") || name == String.from("from") || name == String.from("len")
+        || name == String.from("push") || name == String.from("pop") || name == String.from("slice")
+}
+
+fn slice_builtin(name: String) -> bool { name == String.from("len") }
+
 impl Checker {
+    // Is the expression being checked part of the core library?
+    fn in_core(&self) -> bool {
+        self.at != ast.none_id() && self.at as u64 >= self.tree.core_expr
+    }
+
+    // Is the item being registered part of the core library?
+    fn in_core_item(&self) -> bool {
+        self.item_at >= self.tree.core_item
+    }
+
+    // The core library holds types, functions and inherent `impl` blocks;
+    // any other item of it is T0093 and takes no further part, as in trainc.
+    fn core_refuses(&mut self, i: u64) -> bool {
+        if i < self.tree.core_item { return false; }
+        let item = self.tree.items[i];
+        let mut what = String.new();
+        let mut span = item.span;
+        match item.kind {
+            ast.IKind.FnItem(id) => {
+                let f = self.tree.fns[id as u64];
+                if f.is_foreign || f.is_async {
+                    what = String.from("native, async or signal declarations");
+                    span = self.tree.fn_names[id as u64];
+                }
+            },
+            ast.IKind.ImplItem(id) => {
+                let im = self.tree.impls[id as u64];
+                if im.has_trait {
+                    what = String.from("trait implementations");
+                    span = self.tree.types[im.ty as u64].span;
+                }
+            },
+            ast.IKind.TraitItem(id) => {
+                what = String.from("traits");
+                span = self.tree.trait_names[id as u64];
+            },
+            ast.IKind.Signal(_, _) => { what = String.from("native, async or signal declarations"); },
+            ast.IKind.BoardItem(_) => { what = String.from("`board` declarations"); },
+            ast.IKind.DepartItem(_) => {
+                what = String.from("a `depart` block");
+                span = token.Span { start: item.span.start, end: item.span.start + 6 };
+            },
+            _ => {},
+        }
+        if what.len() == 0 { return false; }
+        self.cur_mod = self.item_module(i);
+        self.diag(String.from("T0093"), "the core library cannot contain {what}", span);
+        self.label(String.from("not supported in the core library"));
+        self.help(String.from("The core library holds `struct`, `enum`, `fn` and inherent `impl` items."));
+        true
+    }
+
+    // `shown` has no member `mname` (`what` is "function" or "method"). Under
+    // `--no-core` that is T0091 for `String`, the one built-in type the core
+    // library may add members to.
+    fn no_member(&mut self, shown: String, what: String, mname: String) -> Ty {
+        if self.no_core && shown == String.from("String") {
+            self.diag(String.from("T0091"), "`{shown}` has no built-in {what} `{mname}`", self.tree.named[self.at as u64]);
+            self.label(String.from("needs the core library"));
+            self.help("The core library, which `--no-core` leaves out, declares what `{shown}` has beyond the compiler's built-ins.");
+            return Ty.Error;
+        }
+        self.diag(String.from("T0039"), "`{shown}` has no {what} `{mname}`", self.tree.named[self.at as u64]);
+        self.label(String.from("not found"));
+        Ty.Error
+    }
+
+    // `Type.m(...)` where `m` takes `self`, as trainc reports it (the call is
+    // then checked as written).
+    fn not_associated(&mut self, shown: String, mname: String) {
+        self.diag(String.from("T0039"), "`{shown}.{mname}` is a method, not an associated function", self.tree.named[self.at as u64]);
+        self.help("Call it on a value: `value.{mname}(...)`.");
+    }
+
+    // `value.f(...)` where `f` takes no `self`.
+    fn not_a_method(&mut self, rt: Ty, mname: String, margs: Vec<u32>) -> Ty {
+        let at = self.at;
+        let mut i: u64 = 0;
+        while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
+        self.at = at;
+        self.diag(String.from("T0039"), "`{self.tname(rt)}.{mname}` is an associated function, not a method", self.tree.named[at as u64]);
+        self.help("Call it on the type: `{self.tname(rt)}.{mname}(...)`.");
+        Ty.Error
+    }
+
     // Module whose source holds expression `id` (0 = entry when unknown).
     fn module_of_expr(&self, id: u32) -> u64 {
         let mut m: u64 = 0;
@@ -2236,14 +2341,18 @@ impl Checker {
             self.leave_generics();
             return;
         }
-        let owner = self.owner_of(ty);
+        let mut owner = self.owner_of(ty);
         let mut is_adt = false;
         match ty {
             Ty.Struct(_) => { is_adt = true; },
             Ty.Enum(_) => { is_adt = true; },
             _ => {},
         }
-        if !is_adt && (owner == ast.none_id() || !im.has_trait) {
+        // The core library declares the methods of `String` that are not
+        // built into the compiler; they are filed under the type's code.
+        let core_string = ty == Ty.Str && !im.has_trait && self.in_core_item();
+        if core_string { owner = ty_code(Ty.Str); }
+        if !is_adt && !core_string && (owner == ast.none_id() || !im.has_trait) {
             self.diag(String.from("T0062"), "cannot add methods to built-in type `{self.tname(ty)}`", tnode.span);
             self.help(String.from("Built-in scalar types can implement traits: `impl Trait for i32 {{ ... }}`."));
             self.leave_generics();
@@ -2338,6 +2447,12 @@ impl Checker {
         // The parser gives none of these (T0010, as in trainc); kept as a guard.
         if f.is_unsafe || f.is_foreign || f.is_async || f.body == ast.none_id() {
             self.unsupported(String.from("unsafe, native, async or bodiless methods"), f.span);
+            return;
+        }
+        if selfty == Ty.Str && string_builtin(f.name) {
+            self.diag(String.from("T0092"), "`String.{f.name}` is built into the compiler and cannot be redefined", self.tree.fn_names[node as u64]);
+            self.label(String.from("conflicts with the built-in"));
+            self.help(String.from("Choose a different name."));
             return;
         }
         if self.method_index(owner, f.name) != ast.none_id() {
@@ -2630,11 +2745,13 @@ impl Checker {
     fn method_call(&mut self, mi: u32, recv: u32, margs: Vec<u32>, span: token.Span, hint: Ty, rt: Ty) -> Ty {
         let m = self.methods[mi as u64];
         if m.receiver == 3 && recv != ast.none_id() { self.require_mut_place(recv, span, m.name, true); }
-        if !m.public && lookup_mod(self.fn_mod, m.node) != self.cur_mod {
+        let core_method = m.node as u64 >= self.tree.core_fn;
+        if !m.public && (lookup_mod(self.fn_mod, m.node) != self.cur_mod || (core_method && !self.in_core())) {
             self.diag(String.from("T0033"), "`{self.tname(ty_from_code(m.owner))}.{m.name}` is private", self.tree.named[self.at as u64]);
             self.label(String.from("not visible outside its carriage"));
             let home = lookup_mod(self.fn_mod, m.node);
-            if home < self.mod_names.len() { self.help("Mark it public in `{self.mod_names[home]}.carriage`: `pub fn {m.name}(...)`."); }
+            if core_method { self.help("Mark it public in the core library: `pub fn {m.name}(...)`."); }
+            else if home < self.mod_names.len() { self.help("Mark it public in `{self.mod_names[home]}.carriage`: `pub fn {m.name}(...)`."); }
         }
         if margs.len() != m.params.len() {
             let mut what: String = "method `{m.name}`";
@@ -2727,13 +2844,21 @@ impl Checker {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.local(n) == ast.none_id() {
-                    if n == String.from("String") { return self.string_ctor(mname, margs, span); }
+                    if n == String.from("String") {
+                        let smi = self.method_index(ty_code(Ty.Str), mname);
+                        if smi != ast.none_id() {
+                            if self.methods[smi as u64].receiver != 0 { self.not_associated(String.from("String"), mname); }
+                            return self.method_call(smi, ast.none_id(), margs, span, hint, Ty.Infer);
+                        }
+                        return self.string_ctor(mname, margs, span);
+                    }
                     if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, hint); }
                     let vidx = self.enum_index(n);
                     if vidx != ast.none_id() {
                         if self.variant_index(vidx, mname) == ast.none_id() {
                             let emi = self.method_index(2000 + vidx, mname);
-                            if emi != ast.none_id() && self.methods[emi as u64].receiver == 0 {
+                            if emi != ast.none_id() {
+                                if self.methods[emi as u64].receiver != 0 { self.not_associated(self.tname(Ty.Enum(vidx)), mname); }
                                 return self.method_call(emi, ast.none_id(), margs, span, hint, Ty.Infer);
                             }
                         }
@@ -2742,7 +2867,8 @@ impl Checker {
                     let sidx_a = self.struct_index(n);
                     if sidx_a != ast.none_id() {
                         let mi = self.method_index(1000 + sidx_a, mname);
-                        if mi != ast.none_id() && self.methods[mi as u64].receiver == 0 {
+                        if mi != ast.none_id() {
+                            if self.methods[mi as u64].receiver != 0 { self.not_associated(self.tname(Ty.Struct(sidx_a)), mname); }
                             return self.method_call(mi, ast.none_id(), margs, span, hint, Ty.Infer);
                         }
                         self.diag(String.from("T0039"), "`{self.tname(Ty.Struct(sidx_a))}` has no function `{mname}`", self.tree.named[self.at as u64]);
@@ -2766,7 +2892,14 @@ impl Checker {
             _ => {},
         }
         let rt = self.expr(recv, Ty.Infer);
-        if rt == Ty.Str { return self.string_method(recv, mname, margs, span); }
+        if rt == Ty.Str {
+            let smi = self.method_index(ty_code(Ty.Str), mname);
+            if smi != ast.none_id() {
+                if self.methods[smi as u64].receiver != 0 { return self.method_call(smi, recv, margs, span, hint, rt); }
+                return self.not_a_method(rt, mname, margs);
+            }
+            return self.string_method(recv, mname, margs, span);
+        }
         match rt {
             Ty.Array(ai) => {
                 if mname == String.from("len") {
@@ -2800,6 +2933,7 @@ impl Checker {
             if mi != ast.none_id() && self.methods[mi as u64].receiver != 0 {
                 return self.method_call(mi, recv, margs, span, hint, rt);
             }
+            if mi != ast.none_id() { return self.not_a_method(rt, mname, margs); }
             let mut i: u64 = 0;
             while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
             self.diag(String.from("T0039"), "`{self.tname(rt)}` has no method `{mname}`", self.tree.named[self.at as u64]);
@@ -2826,7 +2960,7 @@ impl Checker {
         else if mname == String.from("write64") { ps.push(Ty.U64); ps.push(Ty.U64); }
         else if mname == String.from("copy") { ps.push(Ty.U64); ps.push(Ty.U64); ps.push(Ty.U64); }
         else { known = false; }
-        if !self.raw_ok {
+        if !self.raw_ok && !self.in_core() {
             self.diag(String.from("T0090"), "raw storage primitive `Raw.{mname}` is reserved for the core library", self.tree.wide[recv as u64]);
             self.label(String.from("not available in this carriage"));
             self.help(String.from("Use `String` or `Vec`. The compiler switch `--unstable-raw` enables the raw primitives."));
@@ -2891,9 +3025,7 @@ impl Checker {
             }
         }
         for a in margs.slice(0, margs.len()) { self.expr(a, Ty.Infer); }
-        self.diag(String.from("T0039"), "`Vec` has no function `{mname}`", self.tree.named[self.at as u64]);
-        self.label(String.from("not found"));
-        Ty.Error
+        self.no_member(String.from("Vec"), String.from("function"), mname)
     }
 
     fn vec_from_array(&mut self, elems: Vec<u32>, hint: Ty, span: token.Span) -> Ty {
@@ -2952,9 +3084,7 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.expr(margs[i], Ty.Infer); i += 1; }
-        self.diag(String.from("T0039"), "`{self.tname(Ty.Vec(code))}` has no method `{mname}`", self.tree.named[self.at as u64]);
-        self.label(String.from("not found"));
-        Ty.Error
+        self.no_member(self.tname(Ty.Vec(code)), String.from("method"), mname)
     }
 
     // `slice(start, end)` takes two `u64` bounds (`Vec` and `String`).
@@ -2973,9 +3103,7 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.diag(String.from("T0039"), "`{self.tname(Ty.Slice(code))}` has no method `{mname}`", self.tree.named[self.at as u64]);
-        self.label(String.from("not found"));
-        Ty.Error
+        self.no_member(self.tname(Ty.Slice(code)), String.from("method"), mname)
     }
 
     // Any integer type indexes; out-of-range values panic at run time.
@@ -3108,9 +3236,7 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.diag(String.from("T0039"), "`String` has no function `{mname}`", self.tree.named[self.at as u64]);
-        self.label(String.from("not found"));
-        Ty.Error
+        self.no_member(String.from("String"), String.from("function"), mname)
     }
 
     // A `&mut self` method needs a place rooted in a mutable local; a field
@@ -3189,9 +3315,7 @@ impl Checker {
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
-        self.diag(String.from("T0039"), "`String` has no method `{mname}`", self.tree.named[self.at as u64]);
-        self.label(String.from("not found"));
-        Ty.Error
+        self.no_member(String.from("String"), String.from("method"), mname)
     }
 
     fn enum_payload(&mut self, eidx: u32, ename: String, vname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
@@ -5093,6 +5217,19 @@ impl Checker {
 
     fn run(&mut self) {
         self.index_modules();
+        // What name resolution found in the core library (`prelude.add_from`).
+        let mut cd: u64 = 0;
+        while cd < self.tree.core_diags.len() {
+            self.diags.push(self.tree.core_diags[cd]);
+            self.diag_mods.push(self.item_module(self.tree.core_item));
+            cd += 1;
+        }
+        let mut refused: Vec<bool> = Vec.new();
+        let mut ri: u64 = 0;
+        while ri < self.tree.items.len() {
+            refused.push(self.core_refuses(ri));
+            ri += 1;
+        }
         let mut i: u64 = 0;
         while i < self.tree.items.len() {
             let item = self.tree.items[i];
@@ -5159,7 +5296,7 @@ impl Checker {
         while i < self.tree.items.len() {
             let item = self.tree.items[i];
             match item.kind {
-                ast.IKind.TraitItem(id) => { self.register_trait(id); },
+                ast.IKind.TraitItem(id) => { if !refused[i] { self.register_trait(id); } },
                 _ => {},
             }
             i += 1;
@@ -5167,6 +5304,8 @@ impl Checker {
         i = 0;
         while i < self.tree.items.len() {
             let item = self.tree.items[i];
+            self.item_at = i;
+            if refused[i] { i += 1; continue; }
             match item.kind {
                 ast.IKind.TraitItem(_) => {},
                 ast.IKind.FnItem(id) => { self.signature(id); },
@@ -5356,6 +5495,7 @@ fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         cur_body: 0,
         req_from: Vec.new(),
         req_to: Vec.new(),
+        item_at: 0,
     };
     checker.run();
     // Without the core library the errors that follow from a missing prelude
