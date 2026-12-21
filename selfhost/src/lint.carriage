@@ -871,7 +871,7 @@ impl Linter {
         if id == ast.none_id() { return; }
         let e = self.a.exprs[id as u64];
         match e.kind {
-            ast.EKind.Int(v) => {}
+            ast.EKind.Int(v, hi) => {}
             ast.EKind.Float(s) => {}
             ast.EKind.Char(c) => {}
             ast.EKind.Bool(b) => {}

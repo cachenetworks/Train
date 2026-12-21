@@ -16,7 +16,7 @@ pub struct Formatted {
 fn kc(k: token.TokKind) -> i64 {
     match k {
         token.TokKind.Ident(_) => 1,
-        token.TokKind.Int(_) => 2,
+        token.TokKind.Int(_, _) => 2,
         token.TokKind.Char(_) => 3,
         token.TokKind.Float(_) => 4,
         token.TokKind.Str(_, _) => 5,

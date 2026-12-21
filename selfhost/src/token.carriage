@@ -38,9 +38,10 @@ pub enum Kw {
 pub enum TokKind {
     Ident(String),
     Keyword(Kw),
-    // Integer literal, underscores removed. `trainc` keeps a `u128`; here the
-    // value is a `u64` and an out-of-range literal is reported at lex time.
-    Int(u64),
+    // Integer literal, underscores removed: the low and the high 64 bits of
+    // a `u128` as in `trainc` (the high half is non-zero only for literals
+    // from 2^64 to 2^128 - 1, which fit no type and are T0027).
+    Int(u64, u64),
     // Character literal: a Unicode scalar value, escapes decoded.
     Char(u32),
     // Float literal: the cleaned source text (value decoding is pending).
@@ -163,7 +164,7 @@ pub fn tag(k: TokKind) -> u32 {
     match k {
         TokKind.Eof => 0,
         TokKind.Ident(n) => 1,
-        TokKind.Int(v) => 3,
+        TokKind.Int(v, hi) => 3,
         TokKind.Char(v) => 4,
         TokKind.Float(t) => 5,
         TokKind.Str(s, bytes) => 6,
@@ -248,7 +249,7 @@ pub fn describe(k: TokKind) -> String {
     match k {
         TokKind.Ident(n) => "identifier `{n}`",
         TokKind.Keyword(kw) => "keyword `{kw_str(kw)}`",
-        TokKind.Int(v) => "integer literal `{v}`",
+        TokKind.Int(v, hi) => "integer literal `{int_text(v, hi)}`",
         TokKind.Char(v) => "character literal `{v}`",
         TokKind.Float(t) => "float literal `{t}`",
         TokKind.Str(s, bytes) => "string literal \"{s}\"",
@@ -467,4 +468,33 @@ pub fn dec_f32_overflow() -> Dec {
 // rounds to zero.
 pub fn dec_f64_underflow() -> Dec {
     Dec { digits: String.from("24703282292062327208"), exp: -323 }
+}
+
+// The decimal text of the `u128` whose low and high 64 bits are `lo` and `hi`.
+pub fn int_text(lo: u64, hi: u64) -> String {
+    if hi == 0 { return "{lo}"; }
+    let base: u64 = 4294967296;
+    let mut limbs: Vec<u64> = Vec.from([lo % base, lo / base, hi % base, hi / base]);
+    let mut digits: Vec<u8> = Vec.new();
+    let mut nonzero = true;
+    while nonzero {
+        let mut rem: u64 = 0;
+        let mut k: u64 = 4;
+        nonzero = false;
+        while k > 0 {
+            k -= 1;
+            let t = rem * base + limbs[k];
+            limbs[k] = t / 10;
+            rem = t % 10;
+            if limbs[k] != 0 { nonzero = true; }
+        }
+        digits.push((rem + 48) as u8);
+    }
+    let mut out = String.new();
+    let mut j = digits.len();
+    while j > 0 {
+        j -= 1;
+        out.push(digits[j] as char);
+    }
+    out
 }

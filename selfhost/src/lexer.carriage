@@ -416,22 +416,28 @@ impl Lexer {
             self.emit(token.TokKind.Float(t), start);
             return;
         }
-        let mut val: u64 = 0;
+        // The value as four 32-bit limbs (least significant first), like
+        // trainc's `u128`: literals up to 2^128 - 1 lex, and the checker
+        // reports those that fit no type (T0027).
+        let base: u64 = 4294967296;
+        let mut limbs: Vec<u64> = Vec.from([0, 0, 0, 0]);
         let mut overflow = false;
         let mut nondigit = false;
-        let max: u64 = 18446744073709551615;
         let mut i = start;
         while i < self.pos {
             let b = self.src[i];
             if b == 95 {
                 i += 1;
             } else if b >= 48 && b <= 57 {
-                let dd = (b - 48) as u64;
-                if val > (max - dd) / 10 {
-                    overflow = true;
-                } else {
-                    val = val * 10 + dd;
+                let mut carry = (b - 48) as u64;
+                let mut k: u64 = 0;
+                while k < 4 {
+                    let t = limbs[k] * 10 + carry;
+                    limbs[k] = t % base;
+                    carry = t / base;
+                    k += 1;
                 }
+                if carry != 0 { overflow = true; }
                 i += 1;
             } else {
                 nondigit = true;
@@ -441,13 +447,13 @@ impl Lexer {
         if nondigit {
             self.diag(String.from("T0004"), String.from("invalid integer literal"), start);
             self.dress(String.new(), String.from("only decimal integer literals are supported in this version"), String.new());
-            self.emit(token.TokKind.Int(0), start);
+            self.emit(token.TokKind.Int(0, 0), start);
         } else if overflow {
             self.diag(String.from("T0004"), String.from("integer literal is too large"), start);
             self.dress(String.new(), String.from("only decimal integer literals are supported in this version"), String.new());
-            self.emit(token.TokKind.Int(0), start);
+            self.emit(token.TokKind.Int(0, 0), start);
         } else {
-            self.emit(token.TokKind.Int(val), start);
+            self.emit(token.TokKind.Int(limbs[1] * base + limbs[0], limbs[3] * base + limbs[2]), start);
         }
     }
 

@@ -1582,6 +1582,15 @@ only. The bootstrap script and all test link lines changed together.
 `llvm.reject` records the module of the function being generated
 (`Output.mods`), so T0099 is rendered with file and snippet.
 
+## Addendum to D-088: instance order, closure ids and u128 literals (2026-12-21)
+
+Instance bodies follow trainc: the checker records which body requested each
+instance, and trainc's order is rebuilt (item order per module, then a
+last-in-first-out stack of pending instances). Closures in instances and in
+default-method copies get trainc's fresh pre-order ids (`renumber_expr`),
+counted from the parser's last id, with default copies first. The self-hosted
+integer token carries the low and high 64 bits of trainc's u128.
+
 ## Addendum to D-077: `trainlsp` uses the file tables and the core from disk (2026-12-21)
 
 Differences 4 to 6 of D-077 are closed: file names, the core from disk, and
@@ -1666,3 +1675,14 @@ about 40 to 50 times slower than clang -O1). clang stays the default back end;
 `-g`, non-`.ll` `--link` inputs, unknown IR and every platform other than
 Linux x86-64 are refused with a diagnostic. The seeds stay LLVM IR, so
 bootstrapping still needs clang.
+
+## D-092: Cross targets go through `TRAIN_CLANG` (2026-12-21)
+
+`trainself`'s IR has no triple or datalayout, so one seed set serves every
+target. Cross builds set `$TRAIN_CLANG` to a wrapper that adds `--target` and
+`--sysroot`, instead of new compiler flags. Windows-GNU (`x86_64-w64-mingw32`,
+UCRT) is accepted as a second Windows target because the runtime IR uses only
+UCRT and Win32 functions. Constants that differ between Unix architectures
+(`O_NOFOLLOW`) are chosen at run time from `uname()` rather than splitting
+`fs_unix.ll`. Emulated runs (qemu-user, Wine) are recorded as such; they do
+not stand in for hardware or for the MSVC target.

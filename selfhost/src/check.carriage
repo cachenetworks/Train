@@ -366,6 +366,8 @@ struct TraitInfo {
     methods: Vec<TMethod>,
 }
 
+struct Pending { seen: Vec<bool>, stack: Vec<u64> }
+
 struct InstFn {
     gen: u64,
     args: Vec<Ty>,
@@ -505,7 +507,17 @@ struct Checker {
     // Set when a task is started, joined or cancelled: the handle analysis
     // (T0087) runs only then.
     uses_tasks: bool,
+    // The body being checked (a function node, `entry_body()`, or
+    // `inst_body()` plus an instance index) and every instance requested,
+    // with the body that asked: trainc's instance order is rebuilt from them.
+    cur_body: u64,
+    req_from: Vec<u64>,
+    req_to: Vec<u64>,
 }
+
+fn entry_body() -> u64 { 1099511627776 }
+
+fn inst_body() -> u64 { 2199023255552 }
 
 // `table` with slot `id` set to `m` (growing it with zeros as needed).
 fn table_slot(table: Vec<u64>, id: u32, m: u64) -> Vec<u64> {
@@ -1000,6 +1012,7 @@ impl Checker {
         let sig = self.functions[index];
         if sig.foreign { return; }
         self.cur_mod = lookup_mod(self.fn_mod, sig.node);
+        self.cur_body = sig.node as u64;
         let gi = self.generic_of(index);
         let before = self.diags.len();
         if gi != ast.none_id() {
@@ -1193,7 +1206,8 @@ impl Checker {
         }
     }
 
-    fn literal(&mut self, value: u64, negative: bool, hint: Ty, span: token.Span) -> Ty {
+    // `high` is the upper half of a `u128` literal; non-zero exceeds every type.
+    fn literal(&mut self, value: u64, high: u64, negative: bool, hint: Ty, span: token.Span) -> Ty {
         let mut ty = Ty.I64;
         if int_type(hint) { ty = hint; }
         let mut limit = int_max(ty);
@@ -1204,7 +1218,7 @@ impl Checker {
             }
             limit += 1;
         }
-        if value > limit {
+        if high != 0 || value > limit {
             self.diag(String.from("T0027"), "integer literal is out of range for `{self.tname(ty)}`", span);
             if negative { self.label("the minimum `{self.tname(ty)}` is -{limit}"); }
             else { self.label("the maximum `{self.tname(ty)}` is {limit}"); }
@@ -1216,7 +1230,7 @@ impl Checker {
         let mut current = id;
         loop {
             match self.tree.exprs[current as u64].kind {
-                ast.EKind.Int(_) => { return true; },
+                ast.EKind.Int(_, _) => { return true; },
                 ast.EKind.Unary(ast.UnOp.Neg, inner) => { current = inner; },
                 _ => { return false; },
             }
@@ -1276,7 +1290,7 @@ impl Checker {
 
     fn expr_inner(&mut self, kind: ast.EKind, span: token.Span, hint: Ty) -> Ty {
         match kind {
-            ast.EKind.Int(n) => self.literal(n, false, hint, span),
+            ast.EKind.Int(n, hi) => self.literal(n, hi, false, hint, span),
             ast.EKind.Bool(_) => Ty.Bool,
             ast.EKind.Char(_) => Ty.Char,
             ast.EKind.Ident(id) => {
@@ -1388,9 +1402,9 @@ impl Checker {
             return Ty.Error;
         }
         match self.tree.exprs[inner as u64].kind {
-            ast.EKind.Int(v) => {
-                if int_type(target) && v > int_max(target) {
-                    self.diag(String.from("T0027"), "`{v}` does not fit in `{self.tname(target)}`", span);
+            ast.EKind.Int(v, hi) => {
+                if int_type(target) && (hi != 0 || v > int_max(target)) {
+                    self.diag(String.from("T0027"), "`{token.int_text(v, hi)}` does not fit in `{self.tname(target)}`", span);
                     self.label("the maximum `{self.tname(target)}` is {int_max(target)}");
                 }
             },
@@ -1414,7 +1428,7 @@ impl Checker {
             ast.UnOp.Neg => {},
         }
         match self.tree.exprs[inner as u64].kind {
-            ast.EKind.Int(n) => { return self.literal(n, true, hint, span); },
+            ast.EKind.Int(n, hi) => { return self.literal(n, hi, true, hint, span); },
             _ => {},
         }
         let ty = self.expr(inner, hint);
@@ -2389,6 +2403,7 @@ impl Checker {
     fn check_method(&mut self, index: u64) {
         let m = self.methods[index];
         self.cur_mod = lookup_mod(self.fn_mod, m.node);
+        self.cur_body = m.node as u64;
         if m.origin.len() > 0 && self.is_failed_default(m.origin) { return; }
         let f = self.tree.fns[m.node as u64];
         let before = self.diags.len();
@@ -2425,6 +2440,7 @@ impl Checker {
         if m.failed { return; }
         if m.origin.len() > 0 && self.is_failed_default(m.origin) { return; }
         self.cur_mod = lookup_mod(self.fn_mod, m.node);
+        self.cur_body = inst_body() + p;
         let f = self.tree.fns[m.node as u64];
         let gp = self.method_params(m);
         let first = self.diags.len();
@@ -2501,6 +2517,7 @@ impl Checker {
                 k += 1;
                 if !tm.has_default { continue; }
                 self.cur_mod = lookup_mod(self.fn_mod, tm.node);
+                self.cur_body = tm.node as u64;
                 let f = self.tree.fns[tm.node as u64];
                 let before = self.diags.len();
                 let mut names: Vec<String> = Vec.new();
@@ -2658,13 +2675,17 @@ impl Checker {
         let key: String = "{self.tname(ty_from_code(m.owner))}.{m.name}<{self.args_label(map)}>";
         k = 0;
         while k < self.insts.len() {
-            if self.insts[k].meth == mi && self.insts[k].key == key { return ret; }
+            if self.insts[k].meth == mi && self.insts[k].key == key {
+                self.request(k);
+                return ret;
+            }
             k += 1;
         }
         if self.insts.len() >= 1000 {
             self.diag(String.from("T0071"), "too many instantiations of generic functions at `{m.name}`", span);
             return Ty.Error;
         }
+        self.request(self.insts.len());
         self.insts.push(InstFn { gen: 0, args: map, key: key, meth: mi });
         ret
     }
@@ -2949,9 +2970,9 @@ impl Checker {
             Ty.Slice(code) => ty_from_code(code),
             Ty.Array(ai) => {
                 match self.tree.exprs[idx as u64].kind {
-                    ast.EKind.Int(i) => {
-                        if i >= self.arrays[ai as u64].len {
-                            self.diag(String.from("T0067"), "index {i} is out of bounds for `{self.tname(bt)}`", self.tree.wide[idx as u64]);
+                    ast.EKind.Int(i, hi) => {
+                        if hi != 0 || i >= self.arrays[ai as u64].len {
+                            self.diag(String.from("T0067"), "index {token.int_text(i, hi)} is out of bounds for `{self.tname(bt)}`", self.tree.wide[idx as u64]);
                             self.label("the length is {self.arrays[ai as u64].len}");
                         }
                     },
@@ -3401,7 +3422,7 @@ impl Checker {
                 self.locals.push(Local { owner: ast.none_id(), moved: false, name: nm, ty: ty, mutable: false });
                 self.cover_all()
             },
-            ast.PatKind.Int(neg, value) => {
+            ast.PatKind.Int(neg, value, high) => {
                 if ty == Ty.Error { return self.cover_partial(); }
                 if !int_type(ty) {
                     self.diag(String.from("T0061"), "an integer pattern cannot match `{self.tname(ty)}`", p.span);
@@ -3410,7 +3431,7 @@ impl Checker {
                 } else {
                     let mut limit = int_max(ty);
                     if neg { limit += 1; }
-                    if value > limit {
+                    if high != 0 || value > limit {
                         self.diag(String.from("T0027"), "integer pattern is out of range for `{self.tname(ty)}`", p.span);
                     }
                 }
@@ -4556,11 +4577,87 @@ impl Checker {
         ret
     }
 
+    fn request(&mut self, inst: u64) {
+        self.req_from.push(self.cur_body);
+        self.req_to.push(inst);
+    }
+
+    // Push the instances `body` requests that are new onto `stack` (trainc
+    // keeps its pending instances on a stack).
+    fn push_requests(&self, body: u64, seen: Vec<bool>, stack: Vec<u64>) -> Pending {
+        let mut sn = seen;
+        let mut st = stack;
+        let mut k: u64 = 0;
+        while k < self.req_from.len() {
+            if self.req_from[k] == body && !sn[self.req_to[k]] {
+                sn[self.req_to[k]] = true;
+                st.push(self.req_to[k]);
+            }
+            k += 1;
+        }
+        Pending { seen: sn, stack: st }
+    }
+
+    // The instances in the order trainc checks them, which is also the order
+    // of their bodies in TIR: bodies are checked module by module in item
+    // order (trait default bodies where the trait is), and the pending
+    // instances are then taken from the top of the stack.
+    fn inst_order(&self) -> Vec<u64> {
+        let mut pend = Pending { seen: Vec.new(), stack: Vec.new() };
+        let mut k: u64 = 0;
+        while k < self.insts.len() { pend.seen.push(false); k += 1; }
+        let mut i: u64 = 0;
+        while i < self.tree.items.len() {
+            match self.tree.items[i].kind {
+                ast.IKind.FnItem(f) => { pend = self.push_requests(f as u64, pend.seen, pend.stack); },
+                ast.IKind.ImplItem(b) => {
+                    for f in self.tree.impls[b as u64].methods.slice(0, self.tree.impls[b as u64].methods.len()) {
+                        pend = self.push_requests(f as u64, pend.seen, pend.stack);
+                    }
+                },
+                ast.IKind.TraitItem(t) => {
+                    for f in self.tree.traits[t as u64].methods.slice(0, self.tree.traits[t as u64].methods.len()) {
+                        pend = self.push_requests(f as u64, pend.seen, pend.stack);
+                    }
+                },
+                ast.IKind.DepartItem(_) => { pend = self.push_requests(entry_body(), pend.seen, pend.stack); },
+                _ => {},
+            }
+            i += 1;
+        }
+        let mut order: Vec<u64> = Vec.new();
+        while pend.stack.len() > 0 {
+            let p = pend.stack[pend.stack.len() - 1];
+            let mut rest: Vec<u64> = Vec.new();
+            k = 0;
+            while k + 1 < pend.stack.len() { rest.push(pend.stack[k]); k += 1; }
+            order.push(p);
+            pend = self.push_requests(inst_body() + p, pend.seen, rest);
+        }
+        order
+    }
+
+    // The function node an instance's body comes from.
+    // trainc's name of module `m`: `main` for the entry file.
+    fn mod_label(&self, m: u64) -> String {
+        if m == 0 || m >= self.mod_names.len() { return String.from("main"); }
+        self.mod_names[m]
+    }
+
+    fn inst_node(&self, p: u64) -> u32 {
+        let inst = self.insts[p];
+        if inst.meth != ast.none_id() { return self.methods[inst.meth as u64].node; }
+        self.functions[self.gens[inst.gen].fidx].node
+    }
+
     fn add_instance(&mut self, gi: u64, id: String, tys: Vec<Ty>, span: token.Span) -> bool {
         let key: String = "{id}<{self.args_label(tys)}>";
         let mut k: u64 = 0;
         while k < self.insts.len() {
-            if self.insts[k].key == key { return true; }
+            if self.insts[k].key == key {
+                self.request(k);
+                return true;
+            }
             k += 1;
         }
         if self.insts.len() >= 1000 {
@@ -4568,6 +4665,7 @@ impl Checker {
             self.note(String.from("the limit is 1000; a generic function that calls itself with ever larger types never stops"));
             return false;
         }
+        self.request(self.insts.len());
         self.insts.push(InstFn { gen: gi, args: tys, key: key, meth: ast.none_id() });
         true
     }
@@ -4580,6 +4678,7 @@ impl Checker {
         if g.failed { return; }
         let sig = self.functions[g.fidx];
         self.cur_mod = lookup_mod(self.fn_mod, sig.node);
+        self.cur_body = inst_body() + p;
         let span = self.tree.fns[sig.node as u64].span;
         let first = self.diags.len();
         self.scope_names = g.names;
@@ -5026,6 +5125,7 @@ impl Checker {
             i += 1;
         }
         self.cur_mod = 0;
+        self.cur_body = entry_body();
         if entry != ast.none_id() { self.body(entry, Ty.Unit, String.new()); }
         // Instances are discovered while checking bodies (including other
         // instances' bodies), so this loop grows as it runs.
@@ -5155,6 +5255,9 @@ fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         sig_names: Vec.new(),
         sig_tys: Vec.new(),
         uses_tasks: false,
+        cur_body: 0,
+        req_from: Vec.new(),
+        req_to: Vec.new(),
     };
     checker.run();
     // trainc finds moved values (T0080) on the lowered program, which it builds
@@ -5179,7 +5282,50 @@ fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
     }
     // Like trainc, task handles are analysed only in a program that type checks.
     if checker.uses_tasks && !others {
-        let flow = task_flow(checker.tree, checker.types, checker.fn_mod);
+        // trainc's module name of every function node.
+        let mut labels: Vec<String> = Vec.new();
+        let mut f: u64 = 0;
+        while f < checker.tree.fns.len() {
+            if checker.mod_names.len() == 0 {
+                labels.push(module_part(dotted(checker.tree.fns[f].name)));
+            } else {
+                labels.push(checker.mod_label(lookup_mod(checker.fn_mod, f as u32)));
+            }
+            f += 1;
+        }
+        let order = checker.inst_order();
+        let mut inst_nodes: Vec<u32> = Vec.new();
+        let mut inst_keys: Vec<String> = Vec.new();
+        for p in order.slice(0, order.len()) {
+            let node = checker.inst_node(p);
+            inst_nodes.push(node);
+            inst_keys.push("{task_key(checker.tree, node, labels[node as u64])}<{checker.args_label(checker.insts[p].args)}>");
+        }
+        // Trait default methods copied into impls: trainc renumbers every
+        // copy, and builds a body for each one that is not generic, named
+        // after the type, whose closures are named after the trait's module.
+        let mut copies = Copies { nodes: Vec.new(), built: Vec.new(), keys: Vec.new(), mods: Vec.new() };
+        for m in checker.methods.slice(0, checker.methods.len()) {
+            if m.origin.len() == 0 { continue; }
+            copies.nodes.push(m.node);
+            copies.built.push(m.gparams.len() == 0);
+            let shown = checker.tname(ty_from_code(m.owner));
+            let mut owner: String = ".{shown}";
+            match ty_from_code(m.owner) {
+                Ty.Struct(i) => {
+                    let st = checker.structs[i as u64];
+                    owner = "{checker.mod_label(lookup_mod(checker.st_mod, st.node))}.{plain_name(st.name)}";
+                },
+                Ty.Enum(i) => {
+                    let en = checker.enums[i as u64];
+                    owner = "{checker.mod_label(lookup_mod(checker.en_mod, en.node))}.{plain_name(en.name)}";
+                },
+                _ => {},
+            }
+            copies.keys.push("{owner}.{m.name}");
+            copies.mods.push(labels[m.node as u64]);
+        }
+        let flow = task_flow(checker.tree, checker.types, checker.fn_mod, labels, inst_nodes, inst_keys, copies);
         let mut k: u64 = 0;
         while k < flow.diags.len() {
             checker.diags.push(flow.diags[k]);
@@ -5277,6 +5423,10 @@ struct TB {
     // Closure values met in this body, with the names they capture.
     pend: Vec<u32>,
     pend_caps: Vec<Vec<String>>,
+    // In an instance of a generic function, trainc's fresh ids of the
+    // closures (`ren_new[k]` for expression `ren_ids[k]`); empty otherwise.
+    ren_ids: Vec<u32>,
+    ren_new: Vec<u32>,
 }
 
 fn new_tb(tree: ast.Ast, types: Vec<u32>, explicit: bool) -> TB {
@@ -5284,7 +5434,7 @@ fn new_tb(tree: ast.Ast, types: Vec<u32>, explicit: bool) -> TB {
         tree: tree, types: types, explicit: explicit, is_main: false,
         stmts: Vec.new(), first: Vec.new(), count: Vec.new(), terms: Vec.new(), cur: 0, nloc: 0, args: 0,
         names: Vec.new(), locs: Vec.new(), lp_head: Vec.new(), lp_exit: Vec.new(),
-        pend: Vec.new(), pend_caps: Vec.new(),
+        pend: Vec.new(), pend_caps: Vec.new(), ren_ids: Vec.new(), ren_new: Vec.new(),
     }
 }
 
@@ -5563,7 +5713,7 @@ impl TB {
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
-                        ast.EKind.Int(_) => { return top_const(); },
+                        ast.EKind.Int(_, _) => { return top_const(); },
                         _ => {},
                     }
                 }
@@ -6375,7 +6525,7 @@ fn task_bodies(tb: TB, what: String, span: token.Span, module: String, m: u64, o
         }
         let cwhy = b.validate();
         if cwhy.len() > 0 {
-            res.diags.push(task_diag("`{module}.@closure{b.tree.eids[id as u64]}`", cwhy, b.tree.wide[id as u64]));
+            res.diags.push(task_diag("`{module}.@closure{b.closure_id(id)}`", cwhy, b.tree.wide[id as u64]));
             res.mods.push(m);
         }
         for x in b.pend.slice(0, b.pend.len()) { queue.push(x); }
@@ -6384,7 +6534,14 @@ fn task_bodies(tb: TB, what: String, span: token.Span, module: String, m: u64, o
     res
 }
 
-fn task_flow(tree: ast.Ast, types: Vec<u32>, fn_mod: Vec<u64>) -> TaskOut {
+// The handle analysis of every body trainc builds: the functions and
+// methods that are not generic, each instance of a generic one (`inst_nodes`
+// with their keys, in trainc's order), then `depart`. `copies` are the trait
+// default methods copied into impls, which trainc renumbers before any
+// instance.
+struct Copies { nodes: Vec<u32>, built: Vec<bool>, keys: Vec<String>, mods: Vec<String> }
+
+fn task_flow(tree: ast.Ast, types: Vec<u32>, fn_mod: Vec<u64>, labels: Vec<String>, inst_nodes: Vec<u32>, inst_keys: Vec<String>, copies: Copies) -> TaskOut {
     let mut explicit = false;
     for l in tree.lets.slice(0, tree.lets.len()) {
         if l.binding == ast.Binding.Move { explicit = true; }
@@ -6394,27 +6551,44 @@ fn task_flow(tree: ast.Ast, types: Vec<u32>, fn_mod: Vec<u64>) -> TaskOut {
     let mut i: u64 = 0;
     while i < tree.fns.len() {
         let f = tree.fns[i];
-        if !f.is_foreign && f.body != ast.none_id() {
-            tb.reset();
-            tb.is_main = false;
-            tb.nloc = 1;
-            if f.receiver != 0 {
-                let l = tb.local();
-                tb.bind(String.from("self"), l);
-            }
-            for k in f.params.slice(0, f.params.len()) {
-                let l = tb.local();
-                tb.bind(tree.params[k as u64].name, l);
-            }
-            tb.args = tb.nloc - 1;
-            let v = tb.block(f.body);
-            if f.has_ret { tb.assign1(top_local(0), true, v); }
-            tb.term(ttm(4));
-            let key = task_key(tree, i as u32);
-            out = task_bodies(tb, "`{key}`", f.span, module_part(key), lookup_mod(fn_mod, i as u32), out);
+        if !f.is_foreign && f.body != ast.none_id() && f.generics.len() == 0 && !in_generic_impl(tree, i as u32) && !in_trait(tree, i as u32) {
+            tb.ren_ids = Vec.new();
+            tb.ren_new = Vec.new();
+            let key = task_key(tree, i as u32, labels[i]);
+            out = fn_flow(tb, i as u32, key, labels[i], lookup_mod(fn_mod, i as u32), out);
         }
         i += 1;
     }
+    // trainc gives each copy of a body fresh expression ids, counting on
+    // from the parser's last one.
+    let mut next = tree.next_eid;
+    let mut starts: Vec<u32> = Vec.new();
+    for c in copies.nodes.slice(0, copies.nodes.len()) {
+        starts.push(next);
+        next = tb.rn_block(tree.fns[c as u64].body, next);
+    }
+    i = 0;
+    while i < copies.nodes.len() {
+        if copies.built[i] {
+            let node = copies.nodes[i];
+            tb.ren_ids = Vec.new();
+            tb.ren_new = Vec.new();
+            tb.rn_block(tree.fns[node as u64].body, starts[i]);
+            out = fn_flow(tb, node, copies.keys[i], copies.mods[i], lookup_mod(fn_mod, node), out);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < inst_nodes.len() {
+        let node = inst_nodes[i];
+        tb.ren_ids = Vec.new();
+        tb.ren_new = Vec.new();
+        next = tb.rn_block(tree.fns[node as u64].body, next);
+        out = fn_flow(tb, node, inst_keys[i], labels[node as u64], lookup_mod(fn_mod, node), out);
+        i += 1;
+    }
+    tb.ren_ids = Vec.new();
+    tb.ren_new = Vec.new();
     i = 0;
     while i < tree.items.len() {
         let item = tree.items[i];
@@ -6432,6 +6606,161 @@ fn task_flow(tree: ast.Ast, types: Vec<u32>, fn_mod: Vec<u64>) -> TaskOut {
         i += 1;
     }
     out
+}
+
+// The body of function node `node`, reported as `key`.
+fn fn_flow(tb: TB, node: u32, key: String, module: String, m: u64, out: TaskOut) -> TaskOut {
+    let mut b = tb;
+    let f = b.tree.fns[node as u64];
+    b.reset();
+    b.is_main = false;
+    b.nloc = 1;
+    if f.receiver != 0 {
+        let l = b.local();
+        b.bind(String.from("self"), l);
+    }
+    for k in f.params.slice(0, f.params.len()) {
+        let l = b.local();
+        b.bind(b.tree.params[k as u64].name, l);
+    }
+    b.args = b.nloc - 1;
+    let v = b.block(f.body);
+    if f.has_ret { b.assign1(top_local(0), true, v); }
+    b.term(ttm(4));
+    task_bodies(b, "`{key}`", b.tree.fn_decls[node as u64], module, m, out)
+}
+
+// A trait's method: only its copies in impls are bodies.
+fn in_trait(tree: ast.Ast, node: u32) -> bool {
+    for t in tree.traits.slice(0, tree.traits.len()) {
+        if has_id(t.methods, node) { return true; }
+    }
+    false
+}
+
+// A method of an `impl<T>` block: only its instances are bodies.
+fn in_generic_impl(tree: ast.Ast, node: u32) -> bool {
+    for im in tree.impls.slice(0, tree.impls.len()) {
+        if im.generics.len() > 0 && has_id(im.methods, node) { return true; }
+    }
+    false
+}
+
+impl TB {
+    // The name trainc gives closure `id`: its fresh id in an instance, else
+    // its parser id.
+    fn closure_id(&self, id: u32) -> u32 {
+        let mut k: u64 = 0;
+        while k < self.ren_ids.len() {
+            if self.ren_ids[k] == id { return self.ren_new[k]; }
+            k += 1;
+        }
+        self.tree.eids[id as u64]
+    }
+
+    // trainc's `renumber_block`: fresh ids in pre-order, from `n`, for the
+    // expressions and match patterns of a block. Records closures' ids and
+    // returns the next free id.
+    fn rn_block(&mut self, id: u32, n: u32) -> u32 {
+        let blk = self.tree.blocks[id as u64];
+        let mut next = n;
+        for s in blk.stmts.slice(0, blk.stmts.len()) {
+            match self.tree.stmts[s as u64].kind {
+                ast.SKind.Let(l) => { next = self.rn_expr(self.tree.lets[l as u64].init, next); },
+                ast.SKind.ExprStmt(e) => { next = self.rn_expr(e, next); },
+            }
+        }
+        if blk.has_tail { next = self.rn_expr(blk.tail, next); }
+        next
+    }
+
+    fn rn_pat(&mut self, id: u32, n: u32) -> u32 {
+        let mut next = n + 1;
+        match self.tree.pats[id as u64].kind {
+            ast.PatKind.Variant(_, _, args) => {
+                for a in args.slice(0, args.len()) { next = self.rn_pat(a, next); }
+            },
+            _ => {},
+        }
+        next
+    }
+
+    fn rn_list(&mut self, ids: Vec<u32>, n: u32) -> u32 {
+        let mut next = n;
+        for x in ids.slice(0, ids.len()) { next = self.rn_expr(x, next); }
+        next
+    }
+
+    fn rn_expr(&mut self, id: u32, n: u32) -> u32 {
+        if id == ast.none_id() { return n; }
+        let next = n + 1;
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Closure(_, body) => {
+                self.ren_ids.push(id);
+                self.ren_new.push(n);
+                self.rn_expr(body, next)
+            },
+            ast.EKind.Str(parts) => {
+                let mut at = next;
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(x) => { at = self.rn_expr(x, at); },
+                        _ => {},
+                    }
+                }
+                at
+            },
+            ast.EKind.Unary(_, x) => self.rn_expr(x, next),
+            ast.EKind.Cast(x, _) => self.rn_expr(x, next),
+            ast.EKind.Field(x, _) => self.rn_expr(x, next),
+            ast.EKind.ArrayRepeat(x, _) => self.rn_expr(x, next),
+            ast.EKind.Try(x) => self.rn_expr(x, next),
+            ast.EKind.Return(x) => self.rn_expr(x, next),
+            ast.EKind.Binary(_, l, r) => { let at = self.rn_expr(l, next); self.rn_expr(r, at) },
+            ast.EKind.Assign(l, r) => { let at = self.rn_expr(l, next); self.rn_expr(r, at) },
+            ast.EKind.AssignOp(_, l, r) => { let at = self.rn_expr(l, next); self.rn_expr(r, at) },
+            ast.EKind.Index(l, r) => { let at = self.rn_expr(l, next); self.rn_expr(r, at) },
+            ast.EKind.Call(_, args) => self.rn_list(args, next),
+            ast.EKind.ArrayLit(args) => self.rn_list(args, next),
+            ast.EKind.Task(_, _, args) => self.rn_list(args, next),
+            ast.EKind.MethodCall(r, _, args) => { let at = self.rn_expr(r, next); self.rn_list(args, at) },
+            ast.EKind.StructLit(_, _, fields) => {
+                let mut at = next;
+                for f in fields.slice(0, fields.len()) { at = self.rn_expr(self.tree.field_inits[f as u64].value, at); }
+                at
+            },
+            ast.EKind.Match(x, arms) => {
+                let mut at = self.rn_expr(x, next);
+                for a in arms.slice(0, arms.len()) {
+                    let arm = self.tree.arms[a as u64];
+                    at = self.rn_pat(arm.pat, at);
+                    at = self.rn_expr(arm.body, at);
+                }
+                at
+            },
+            ast.EKind.If(c, then, other) => {
+                let at = self.rn_expr(c, next);
+                let at2 = self.rn_block(then, at);
+                self.rn_expr(other, at2)
+            },
+            ast.EKind.While(c, body) => { let at = self.rn_expr(c, next); self.rn_block(body, at) },
+            ast.EKind.Loop(body) => self.rn_block(body, next),
+            ast.EKind.Block(body) => self.rn_block(body, next),
+            ast.EKind.Track(body) => self.rn_block(body, next),
+            ast.EKind.For(fid) => {
+                let fr = self.tree.fors[fid as u64];
+                let mut at = next;
+                if fr.is_range {
+                    at = self.rn_expr(fr.start, at);
+                    at = self.rn_expr(fr.end, at);
+                } else {
+                    at = self.rn_expr(fr.iterable, at);
+                }
+                self.rn_block(fr.body, at)
+            },
+            _ => next,
+        }
+    }
 }
 
 // trainc's name for a function body: `module.name` or `module.Type.name`,
@@ -6454,18 +6783,19 @@ fn dotted(name: String) -> String {
     "main.{name}"
 }
 
-fn task_key(tree: ast.Ast, node: u32) -> String {
-    let name = tree.fns[node as u64].name;
+// `module` is the function's module as trainc names it.
+fn task_key(tree: ast.Ast, node: u32, module: String) -> String {
+    let name = plain_name(tree.fns[node as u64].name);
     let mut i: u64 = 0;
     while i < tree.impls.len() {
         let im = tree.impls[i];
         let mut j: u64 = 0;
         while j < im.methods.len() {
-            if im.methods[j] == node { return "{dotted(tree.types[im.ty as u64].name)}.{name}"; }
+            if im.methods[j] == node { return "{module}.{plain_name(tree.types[im.ty as u64].name)}.{name}"; }
             j += 1;
         }
         i += 1;
     }
-    dotted(name)
+    "{module}.{name}"
 }
 

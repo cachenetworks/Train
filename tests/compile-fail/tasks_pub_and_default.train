@@ -1,0 +1,9 @@
+// error: T0087 T0087 T0087
+// A `pub` function or method is reported from `pub`; a trait default method under the implementing type.
+async fn sq(n: i64) -> i64 { n * n }
+pub fn top() -> i64 { let h = spawn sq(1); 0 }
+struct S { x: i64 }
+impl S { pub fn go(&self) -> i64 { let h = spawn sq(self.x); 0 } }
+trait T { fn d(&self) -> i64 { let h = spawn sq(2); 1 } }
+impl T for S {}
+depart { let s = S { x: 1 }; say(s.go()); say(top()); say(s.d()); }

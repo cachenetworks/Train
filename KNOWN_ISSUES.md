@@ -301,10 +301,9 @@
   `selfhost_diagnostics` holds every compile-fail case byte-identical to
   trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
   (not checked in) found no further difference in its last rounds. Known
-  differences: an integer literal between 2^64 and 2^128 gives T0027 in
-  trainc and T0004 in the self-hosted lexer; T0087 names for closures inside
-  generic instances and in non-entry carriage modules are best effort and not
-  proven by tests; `tests/bootstrap/self/vectors.train` is rejected with
+  differences: self-hosted T0087 for trait default copies in generic impls
+  and default methods on built-in types is not covered by tests;
+  `tests/bootstrap/self/vectors.train` is rejected with
   T0099 (`Vec.from` of a non-array).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
@@ -328,6 +327,13 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
+- **`trainself` on other platforms (D-092).** macOS: the Unix platform files
+  use glibc/Linux names and constants (`stdout`, open flags, the
+  `dirent.d_name` offset, `utsname`); only compiling to objects has been
+  checked, nothing was linked or run. Native Windows with MSVC has not been
+  re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
+  `train build`/`train depart` were not run (there is no Windows clang).
+  Linux arm64 was run under qemu-user, not on hardware.
 - **`trainself --backend native` (D-091) does not optimise.** Executables are
   about 4 times larger and 40 to 50 times slower than clang's (measured
   2026-12-21: self-build 874 s against 21.6 s). It writes no debug

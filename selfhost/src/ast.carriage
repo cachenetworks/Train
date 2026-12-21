@@ -161,7 +161,8 @@ pub enum StrPart {
 }
 
 pub enum EKind {
-    Int(u64),
+    // low and high 64 bits, as `token.TokKind.Int`
+    Int(u64, u64),
     Float(String),
     Char(u32),
     Bool(bool),
@@ -261,7 +262,8 @@ pub enum PatKind {
     Wild,
     // a bare name: a unit variant or a binding (decided later)
     Ident(String),
-    Int(bool, u64),
+    // negative, then the low and high 64 bits
+    Int(bool, u64, u64),
     Bool(bool),
     Char(u32),
     // dotted path segments; `has_args` with `args` for `V(..)`
@@ -432,6 +434,9 @@ pub struct Ast {
     pub wide: Vec<token.Span>,
     pub named: Vec<token.Span>,
     pub fn_names: Vec<token.Span>,
+    // Per function: trainc's declaration span, which starts at `pub` for a
+    // public function or method.
+    pub fn_decls: Vec<token.Span>,
     pub struct_names: Vec<token.Span>,
     pub enum_names: Vec<token.Span>,
     pub trait_names: Vec<token.Span>,
@@ -477,6 +482,7 @@ pub fn new_ast() -> Ast {
         wide: Vec.new(),
         named: Vec.new(),
         fn_names: Vec.new(),
+        fn_decls: Vec.new(),
         struct_names: Vec.new(),
         enum_names: Vec.new(),
         trait_names: Vec.new(),
@@ -546,6 +552,7 @@ impl Ast {
     pub fn add_fn(&mut self, n: FnNode) -> u32 {
         let id = self.fns.len() as u32;
         self.fn_names.push(n.span);
+        self.fn_decls.push(n.span);
         self.fns.push(n);
         id
     }
@@ -652,7 +659,7 @@ impl Ast {
         }
         let e = self.exprs[id as u64];
         match e.kind {
-            EKind.Int(v) => "{v}",
+            EKind.Int(v, hi) => token.int_text(v, hi),
             EKind.Float(t) => "{t}",
             EKind.Char(v) => "char:{v}",
             EKind.Bool(b) => "{b}",
@@ -746,11 +753,11 @@ impl Ast {
         match p.kind {
             PatKind.Wild => String.from("_"),
             PatKind.Ident(n) => n,
-            PatKind.Int(neg, v) => {
+            PatKind.Int(neg, v, hi) => {
                 if neg {
-                    return "-{v}";
+                    return "-{token.int_text(v, hi)}";
                 }
-                "{v}"
+                token.int_text(v, hi)
             }
             PatKind.Bool(b) => "{b}",
             PatKind.Char(v) => "char:{v}",
