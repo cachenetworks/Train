@@ -23,6 +23,12 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Core library code: `pub fn`s and `impl String` blocks in `core/` are
+  compiled into every program by `trainc` and `trainself` (D-095,
+  specification 9.7). Core-only primitives `Raw.panic`, `Raw.string_addr`
+  and `Raw.string_from`. Diagnostics `T0091`, `T0092`, `T0093`.
+  `scripts/embed_core.py` generates the copy of the core library embedded in
+  `trainself`.
 - Raw storage primitives `Raw.alloc`, `Raw.free`, `Raw.read8`, `Raw.write8`,
   `Raw.read64`, `Raw.write64`, `Raw.copy` over `u64` addresses, in `trainc`
   and `trainself`. Reserved for the core library (`T0090`); `--unstable-raw`
@@ -48,12 +54,21 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- `trainc` passed a `&mut self` receiver as a copy; it now passes the place.
+- The C runtime's allocation pacing let a caller's loop never collect when a
+  callee's sweep reset the counter; pacing is now per frame.
+- `trainself` reported T0020 for a function named as a value in a boarded
+  carriage.
 - `selfhost/rt/fs_unix.ll` used the x86-64 value of `O_NOFOLLOW` (0x20000,
   which is `O_LARGEFILE` on arm64), so private file opens followed symbolic
   links on Linux arm64. The flag is now chosen at run time.
 
 ### Changed
 
+- `String.slice` is core library code (D-095). A custom `--core` library must
+  supply it, and `--no-core` programs have no `String.slice`.
+  `selfhost/src/modules.carriage` is split into `scopes.carriage` (the
+  resolver) and a thin `modules.carriage`.
 - `scripts/install.sh` installs the Train-written toolchain by default, with
   no Rust (Linux x86-64; D-096). `--rust` gives the previous install;
   `--from-trainself EXE` installs without clang. `trainself_bootstrap.py`

@@ -375,6 +375,15 @@
   shapes: `str` prints as `String` and a function type as `fn`. gdb looks
   C-language functions up by their linkage (IR) names, so `break NAME` and
   frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
+- **Core library code (D-095) covers `String` only.** `impl` for `Vec` or
+  `Slice` in core is rejected (T0013), and core free functions are private to
+  core. Core `String.slice` is about 1.6 to 1.8 times slower than the old
+  built-in on the Cranelift path (slice-only microbenchmark, debug-profile
+  runtime); there is no measurable difference on the clang path.
+- **`trainself`: entry-module types leak into boarded carriages.** Another
+  carriage's `Option` can resolve to the entry module's.
+- **`tests/runtime_tasks.c` does not compile against `collections.c`**, so
+  `scripts/check_ownership.py` covers `runtime_ownership` only.
 - **The Rust-free install (D-096) has been run only on Linux x86-64.**
   `install.ps1` still installs the Rust tools. The install has no `trainc`
   and no `junction` (no Train port). It takes about 15 minutes. Programs built

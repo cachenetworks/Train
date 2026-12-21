@@ -111,7 +111,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
 - [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
 - [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
-- [ ] Move `String`/`Vec` runtime operations out of the compiler (raw storage primitives exist, D-093; still needs core-library code that is compiled into programs, and "raw parts" intrinsics for the compiler-owned buffers; see docs/INTRINSICS.md)
+- [ ] Move `String`/`Vec` runtime operations out of the compiler (partly done: raw storage primitives exist, D-093; core library code compiles in both compilers and `String.slice` is Train code in core, D-095. Remaining: a grow-in-place intrinsic for `push`/`push_str`; `impl` for `Vec`/`Slice` in core; `pub` core free functions; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`
@@ -250,7 +250,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 - [x] The self-hosted compiler (`trainself`) reads the core prelude from `core/`, checks `core.toml`/`railway.toml`, finds both libraries like trainc (`--core`, `--railway`, `--no-railway`, `TRAIN_CORE`, `TRAIN_RAILWAY`, beside the executable, `../lib/train/*`) and prints file and line:column on every diagnostic (D-076); the stdin front-end test drivers still use the embedded `selfhost/src/prelude.carriage`
 - [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066), used by the LLVM backend (D-067)
 - [x] Raw storage and allocation primitives in the language (`Raw.alloc`/`free`/`read8`/`write8`/`read64`/`write64`/`copy`, core-only or `--unstable-raw`, `unsafe` only; D-093, RFC 0004). Integer access only; `String`, `Vec` and `Slice` have not moved
-- [ ] Core library code: compile functions and `impl` blocks of `core/` into every program and find `impl String`/`Vec` methods there, in both compilers (prerequisite for moving collection operations)
+- [x] Core library code: compile functions and `impl` blocks of `core/` into every program and find `impl String` methods there, in both compilers (D-095; `core_library`)
+- [ ] `impl` for `Vec`/`Slice` in core (rejected with T0013 today)
 - [ ] One ownership model for heap values in both compilers and user-defined copy/drop hooks (*Proposed*), before collection storage can move to core
 - [ ] `--no-core` and `--unstable-raw` in the project tools; sanitizer and memcheck runs with `--unstable-raw`; a native-back-end test for the raw cases
 - [x] A mode that skips the core prelude: `--no-core` in trainc and trainself, T0091 for the names it leaves out (D-093)

@@ -1737,6 +1737,42 @@ registers, and splitting checked-arithmetic pairs into registers; these are
 what is left of the remaining 3.4 to 4.5 times against clang -O1
 (docs/PLATFORMS.md).
 
+## D-095: Core library code; `String.slice` in Train (2026-12-21)
+
+**Decision.** The core library is one more module compiled into every
+program. Both compilers check and compile its `pub fn`s and `impl` blocks,
+and code a program does not reach is not compiled. Core's `pub` types are
+visible unqualified; its functions and private types are its own. Only core
+may write `impl String` (T0062 elsewhere). Built-ins come first: a core
+method named like a built-in is T0092, and a core item of a kind that is not
+allowed is T0093. `impl` for `Vec` or `Slice` in core stays T0013. Under
+`--no-core` an unknown `String` member is T0091.
+
+Core may use `Raw` without the switch, plus three core-only primitives:
+`Raw.panic("literal")` (safe, type never), and `Raw.string_addr` and
+`Raw.string_from` (both unsafe).
+
+`String.slice` is now Train code in `core/prelude.carriage` with the same
+panic messages. Its built-in is removed from both compilers and both
+runtimes. A custom `--core` library must supply `slice` itself, and
+`--no-core` programs have none.
+
+**What stays built in.** `String.push` and `push_str` (they need a
+grow-in-place intrinsic and are the hottest path); `String.new`, `from` and
+`len` (they are the buffer); every `Vec` and `Slice` operation. Unifying the
+two ownership models and user copy/drop hooks are out of scope (RFC 0004,
+"After D-095").
+
+**Cost (measured).** No measurable difference on the clang path. On the
+Cranelift path with a debug-profile runtime, a slice-only microbenchmark is
+about 1.6 to 1.8 times slower than the old built-in.
+
+**Also changed.** The C runtime's allocation pacing is per frame: a callee's
+threshold sweep used to reset the global counter, so a caller looping over
+it never collected. `trainc` passed a `&mut self` receiver as a copy; it now
+passes the place. Seed commit `684251b` is a transitional bootstrap
+generation between the old seeds and the new ones.
+
 ## D-096: Retiring `trainc` as the shipped toolchain and stage 0 (2026-12-21)
 
 1. For v2.0.0, "retiring trainc" means a user can install and use the complete

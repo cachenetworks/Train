@@ -18,10 +18,12 @@ Linux arm64 has been run under qemu-user only and Windows under Wine with the
 GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
 lightly optimised (D-094); bootstrapping without clang needs an existing
 `trainself` (D-096); `String`,
-`Vec` and `Slice` are still compiler built-ins: the raw storage primitives and
-`--no-core` now exist in both compilers (D-093, RFC 0004), but the core
-library cannot hold compiled code yet and the two runtimes own collection
-buffers differently (docs/INTRINSICS.md); the Rust compiler `trainc` is still the test reference, though no longer
+`Vec` and `Slice` are still mostly compiler built-ins: the raw storage
+primitives and `--no-core` exist in both compilers (D-093, RFC 0004), core
+library functions and `impl String` blocks are compiled into programs, and
+`String.slice` is Train code in core (D-095), but every other collection
+operation is built in and the two runtimes own collection buffers
+differently (docs/INTRINSICS.md); the Rust compiler `trainc` is still the test reference, though no longer
 needed to install or use the toolchain on Linux x86-64 (D-096); small gaps are listed in
 [TODO](TODO.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md). Depot package signing
 (*Proposed*) waits for the project owner, and so does confirming the registry
@@ -62,6 +64,14 @@ finds, version-checks and reads both libraries the same way (D-076,
 diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
+
+## Core library code (D-095)
+
+`trainc` and `trainself` compile the functions and `impl String` blocks of
+`core/` into every program, pruning what a program does not reach.
+`String.slice` is implemented in Train in `core/prelude.carriage`; its
+built-in is gone from both compilers and runtimes. Parity is 352 of 352 and
+the seeds are updated. Tests: `core_library` (7), `tests/core/`.
 
 ## Rust-free install (D-096)
 
