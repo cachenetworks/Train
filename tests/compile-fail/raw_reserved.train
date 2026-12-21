@@ -1,0 +1,12 @@
+// error: T0090 T0090 T0090 T0090
+// The raw storage primitives belong to the core library (RFC 0004). An unsafe
+// block does not unlock them.
+fn peek(addr: u64) -> u8 {
+    unsafe("not enough") { Raw.read8(addr) }
+}
+
+depart {
+    let p = unsafe("not enough") { Raw.alloc(8) };
+    Raw.write8(p, 255);
+    unsafe("not enough") { Raw.grow(p); };
+}

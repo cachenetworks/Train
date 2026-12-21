@@ -11,7 +11,7 @@ use std::fmt::{self, Write as _};
 
 use train_ast::BinOp;
 use train_diagnostics::Span;
-use train_types::{BuiltinOp, Ty, TypeInfo};
+use train_types::{BuiltinOp, RawOp, Ty, TypeInfo};
 
 mod build;
 mod lifetime;
@@ -193,6 +193,8 @@ pub enum Rvalue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intrinsic {
     Op(BuiltinOp),
+    /// A raw storage primitive (RFC 0004); the operands are its arguments.
+    Raw(RawOp),
     /// Append the display form of the argument to a `String`.
     PushDisplay,
 }

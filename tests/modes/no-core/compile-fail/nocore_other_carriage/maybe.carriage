@@ -1,0 +1,17 @@
+carriage maybe;
+
+pub enum Option<T> {
+    Some(T),
+    None,
+}
+
+pub fn some(x: i64) -> Option<i64> {
+    Option.Some(x)
+}
+
+pub fn value(o: Option<i64>) -> i64 {
+    match o {
+        Option.Some(v) => v,
+        Option.None => 0,
+    }
+}

@@ -36,7 +36,10 @@ directories next to the executable, then a development fallback; the exact rules
 [RAILWAY.md](RAILWAY.md)) and each has a manifest that the compiler checks
 against its own version (`T0089` on mismatch). Changing a `.carriage` file in
 either library needs no compiler rebuild. `--no-railway` disables Railway but
-not the core library. The list of things the compiler still implements itself,
+not the core library; `--no-core` skips the core library (its prelude is not
+located or read, and uses of `Option`/`Result` that a carriage does not declare
+are `T0091`). `--unstable-raw` lets every carriage use the raw storage
+primitives, which are otherwise reserved for the core library (RFC 0004). The list of things the compiler still implements itself,
 and why, is [INTRINSICS.md](INTRINSICS.md).
 
 The check pipeline loads the entry file and follows `board`, resolving
@@ -46,7 +49,8 @@ argument (`train_types::check_modules(modules, expr_count, prelude)`). The
 self-hosted compiler's command line, `trainself`, does the same through
 `selfhost/src/libs.carriage`: the same discovery order and manifest checks
 (without the repository fallback), `--core`, `--railway` and `--no-railway`
-flags, and a prelude read from `core/prelude.carriage` (D-076). Only the
+flags, `--no-core` and `--unstable-raw`, and a prelude read from
+`core/prelude.carriage` (D-076). Only the
 stdin test drivers (`validate`, `check_paths` and the `*_llvm.train` drivers)
 still use the embedded prelude of `selfhost/src/prelude.carriage`.
 

@@ -1,0 +1,13 @@
+// error: T0083 T0083 T0083 T0020
+// The switch does not replace the unsafe block.
+unsafe fn peek(addr: u64) -> u8 {
+    Raw.read8(addr)
+}
+
+depart {
+    let p = Raw.alloc(8);
+    Raw.write8(p, 1);
+    unsafe("allocated above") { Raw.free(p); };
+    // A closure body cannot hold an unsafe block, so `Raw` is not a name there.
+    let f = || Raw.read64(p);
+}

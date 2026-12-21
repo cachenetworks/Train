@@ -46,7 +46,8 @@ compile time. Installers and release archives place them beside the
 executables (`lib/train/railway`, `lib/train/core`); from a source checkout
 `cargo run -p locomotive` finds the repository copies. Use `--railway <dir>` /
 `--core <dir>` (or `TRAIN_RAILWAY` / `TRAIN_CORE`) to pick another copy and
-`--no-railway` to compile without Railway; see [docs/RAILWAY.md](docs/RAILWAY.md).
+`--no-railway` to compile without Railway and `--no-core` to compile without
+the core prelude; see [docs/RAILWAY.md](docs/RAILWAY.md).
 
 ```bash
 git clone https://github.com/cachenetworks/Train

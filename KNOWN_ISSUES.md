@@ -61,9 +61,26 @@
   language server only supports `TRAIN_RAILWAY`/`TRAIN_CORE` and the default
   places, not flags. A custom core library can add or change public types in
   the prelude but the checker still requires `Option` and `Result` for `?` and
-  built-in features; there is no compilation mode without the core prelude.
+  built-in features; `--no-core` compiles without the prelude (`T0091` for the
+  names it leaves out); the project tools and the language server do not
+  offer it.
 - `String`, `Vec`, `Slice`, `say`, `assert` and interpolation remain compiler
   built-ins backed by the C runtime; see [docs/INTRINSICS.md](docs/INTRINSICS.md).
+  The raw storage primitives exist (D-093) but nothing in `core/` uses them:
+  core cannot hold compiled code.
+- Raw primitives (D-093) read and write `u8` and `u64` only; there is no typed
+  access, `size_of` or `align_of`. Blocks are not owned or freed
+  automatically. `TRAIN_STATS` counts live blocks as boxes, per thread; trainc
+  has no such counter. A closure body cannot contain an `unsafe` block, so
+  `Raw.x(...)` in a closure is `T0020` ("cannot find `Raw`") in both compilers
+  rather than a clearer message. `--unstable-raw` paths are not covered by the
+  sanitizer, memcheck or race scripts, and no automated test covers them with
+  `--backend native`.
+- Two differences between the compilers found on 2026-12-21 and not fixed:
+  `T0080` on a field of a moved struct passed as an argument (`f(c.addr)`)
+  underlines `c.addr` in trainc but only `c` in trainself; and with an empty
+  custom prelude trainc reports an extra `cannot find @err` for `?` that
+  trainself does not.
 
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
   It supports one explicit carriage, fixed scalar arrays, functions over

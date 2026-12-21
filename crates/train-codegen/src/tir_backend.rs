@@ -10,7 +10,7 @@ use cranelift_module::{Linkage, Module};
 use train_ast::{BinOp, Receiver};
 use train_tir::Intrinsic;
 use train_tir::{AggKind, Body, Const, Operand, Place as TPlace, Proj, Rvalue, StmtKind, Terminator};
-use train_types::{BuiltinOp as Op, LocalId, Ty};
+use train_types::{BuiltinOp as Op, LocalId, RawOp, Ty};
 
 use crate::{field_range, scalar_ty, FnGen, Gen, Place, Vals, R};
 
@@ -644,6 +644,33 @@ impl FnGen<'_, '_> {
         let undef = |o: &Operand| matches!(o, Operand::Const(Const::Undef));
         Ok(match rv {
             Rvalue::Intrinsic(Intrinsic::PushDisplay, _) => return Err("display requires a receiver".into()),
+            Rvalue::Intrinsic(Intrinsic::Raw(op), args) => {
+                let mut vals = Vec::new();
+                for o in args {
+                    let at = body.operand_ty(self.info(), o);
+                    vals.push(*self.tir_operand(b, body, o, at)?.first().ok_or("missing raw operand")?);
+                }
+                let z = b.ins().iconst(types::I64, 0);
+                // Raw addresses are unchecked: the caller's `unsafe` block vouches for them.
+                let flags = cranelift_codegen::ir::MemFlagsData::new();
+                match op {
+                    RawOp::Alloc => vec![self.collection(b, 20, [vals[0], z, z], 0)?],
+                    RawOp::Free => {
+                        self.collection(b, 21, [vals[0], z, z], 0)?;
+                        Vec::new()
+                    }
+                    RawOp::Copy => {
+                        self.collection(b, 22, [vals[0], vals[1], vals[2]], 0)?;
+                        Vec::new()
+                    }
+                    RawOp::Read8 => vec![b.ins().load(types::I8, flags, vals[0], 0)],
+                    RawOp::Read64 => vec![b.ins().load(types::I64, flags, vals[0], 0)],
+                    RawOp::Write8 | RawOp::Write64 => {
+                        b.ins().store(flags, vals[1], vals[0], 0);
+                        Vec::new()
+                    }
+                }
+            }
             Rvalue::Intrinsic(Intrinsic::Op(op), args) => {
                 let z = b.ins().iconst(types::I64, 0);
                 let mut params = [z; 3];

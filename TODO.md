@@ -111,7 +111,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
 - [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
 - [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
-- [ ] Move `String`/`Vec` runtime operations out of the compiler (needs raw storage primitives; see docs/INTRINSICS.md)
+- [ ] Move `String`/`Vec` runtime operations out of the compiler (raw storage primitives exist, D-093; still needs core-library code that is compiled into programs, and "raw parts" intrinsics for the compiler-owned buffers; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
 - [x] `train repair`
@@ -176,7 +176,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 
 ### Self-hosted port: open
 - [x] Self-compile fixed point: the compiler compiled itself to identical C twice (`selfhost_fixed_point` test; D-063; that C path and test were retired, D-089; the fixed point now holds for the LLVM IR seeds, below)
-- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 337 of 337 match, 0 mismatch, 0 unsupported (2026-12-21, Linux x86-64). Open sub-items below are differences the `tests/` cases did not cover.
+- [x] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 345 of 345 match, 0 mismatch, 0 unsupported (2026-12-21, Linux x86-64). Differences outside the `tests/` cases are listed in KNOWN_ISSUES.
   - [x] `f32`/`f64`, float literals, float printing and `as` casts to and from floats; `railway.math` compiles (D-068)
   - [x] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`; D-068)
   - [x] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`; D-069)
@@ -245,8 +245,11 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 - [x] Document which built-ins remain compiler intrinsics and why ([docs/INTRINSICS.md](docs/INTRINSICS.md))
 - [x] The self-hosted compiler (`trainself`) reads the core prelude from `core/`, checks `core.toml`/`railway.toml`, finds both libraries like trainc (`--core`, `--railway`, `--no-railway`, `TRAIN_CORE`, `TRAIN_RAILWAY`, beside the executable, `../lib/train/*`) and prints file and line:column on every diagnostic (D-076); the stdin front-end test drivers still use the embedded `selfhost/src/prelude.carriage`
 - [x] String, vector and box runtime written in Train over LLVM IR memory primitives (`selfhost/rt/`, D-066), used by the LLVM backend (D-067)
-- [ ] Raw storage and allocation primitives in the language, so `String`, `Vec` and `Slice` can move into the core library (no design exists; needs an owner decision)
-- [ ] A mode that skips the core prelude (no design exists; it changes the language's safety model, so it needs an owner decision)
+- [x] Raw storage and allocation primitives in the language (`Raw.alloc`/`free`/`read8`/`write8`/`read64`/`write64`/`copy`, core-only or `--unstable-raw`, `unsafe` only; D-093, RFC 0004). Integer access only; `String`, `Vec` and `Slice` have not moved
+- [ ] Core library code: compile functions and `impl` blocks of `core/` into every program and find `impl String`/`Vec` methods there, in both compilers (prerequisite for moving collection operations)
+- [ ] One ownership model for heap values in both compilers and user-defined copy/drop hooks (*Proposed*), before collection storage can move to core
+- [ ] `--no-core` and `--unstable-raw` in the project tools; sanitizer and memcheck runs with `--unstable-raw`; a native-back-end test for the raw cases
+- [x] A mode that skips the core prelude: `--no-core` in trainc and trainself, T0091 for the names it leaves out (D-093)
 - [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test; since retired, D-089, replaced by the IR seeds and `scripts/trainself_bootstrap.py`)
 
 ## Needs the project owner

@@ -1,0 +1,11 @@
+// panic: attempt to add with overflow
+// An address is a u64, so address arithmetic is checked like any other.
+fn past(addr: u64, offset: u64) -> u64 {
+    addr + offset
+}
+
+depart {
+    let p = unsafe("a fresh block") { Raw.alloc(8) };
+    let q = past(p, 18446744073709551615);
+    say(unsafe("never reached") { Raw.read8(q) });
+}

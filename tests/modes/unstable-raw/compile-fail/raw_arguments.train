@@ -1,0 +1,11 @@
+// error: T0023 T0023 T0021 T0021 T0021 T0021 T0027
+depart {
+    let p = unsafe("a fresh block") { Raw.alloc() };
+    unsafe("too many") { Raw.free(p, 1); };
+    let n: i64 = 8;
+    let q = unsafe("an address is a u64") { Raw.alloc(n) };
+    unsafe("a byte is a u8") { Raw.write8(p, n); };
+    unsafe("an address is a u64") { Raw.copy(p, "text", 1); };
+    let s: String = unsafe("the result is a u8") { Raw.read8(p) };
+    unsafe("a byte is at most 255") { Raw.write8(p, 256); };
+}

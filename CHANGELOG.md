@@ -23,6 +23,17 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- Raw storage primitives `Raw.alloc`, `Raw.free`, `Raw.read8`, `Raw.write8`,
+  `Raw.read64`, `Raw.write64`, `Raw.copy` over `u64` addresses, in `trainc`
+  and `trainself`. Reserved for the core library (`T0090`); `--unstable-raw`
+  enables them elsewhere; always inside `unsafe` (D-093, RFC 0004,
+  specification 9.5).
+- `--no-core` in `trainc` and `trainself`: compile without the core prelude.
+  Uses of `Option`/`Result` that a carriage does not declare are `T0091`
+  (specification 9.6).
+- `tests/modes/<switch>/` and `crates/locomotive/tests/modes.rs` for cases
+  that need a compiler switch.
+
 - `scripts/trainself_cross_check.sh` and the ignored `selfhost_cross` tests:
   `trainself` on Linux arm64 under qemu-user, on Windows GNU
   (`x86_64-w64-mingw32`) under Wine, and compiled to macOS objects (D-092).

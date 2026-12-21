@@ -1,0 +1,52 @@
+// A program may bring its own `Option` and `Result`; `?` and `iter(...)` then
+// use them, exactly as they shadow the prelude's types in an ordinary build.
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+enum Option<T> {
+    Some(T),
+    None,
+}
+
+struct Countdown {
+    left: i64,
+}
+
+impl Countdown {
+    fn next(&mut self) -> Option<i64> {
+        if self.left == 0 {
+            return Option.None;
+        }
+        self.left -= 1;
+        Option.Some(self.left)
+    }
+}
+
+fn halve(x: i64) -> Result<i64, String> {
+    if x % 2 == 0 { Result.Ok(x / 2) } else { Result.Err(String.from("odd")) }
+}
+
+fn quarter(x: i64) -> Result<i64, String> {
+    let h = halve(x)?;
+    let q = halve(h)?;
+    Result.Ok(q)
+}
+
+fn show(r: Result<i64, String>) {
+    match r {
+        Result.Ok(v) => say(v),
+        Result.Err(why) => say(why),
+    }
+}
+
+depart {
+    show(quarter(40));
+    show(quarter(6));
+    let mut total = 0;
+    for n in iter(Countdown { left: 4 }) {
+        total += n;
+    }
+    say(total);
+}

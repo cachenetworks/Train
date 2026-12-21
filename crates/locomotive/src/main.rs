@@ -2,7 +2,7 @@
 //!
 //! Usage: trainc <file.train> [-o <output>] [--release] [--check]
 //!               [--message-format human|json] [--style themed|professional]
-//!               [--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway]
+//!               [--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway] [--no-core] [--unstable-raw]
 #![forbid(unsafe_code)]
 
 use std::io::IsTerminal;
@@ -14,7 +14,7 @@ use train_diagnostics::Style;
 
 const USAGE: &str = "usage: trainc <file.train> [-o <output>] [--release] [--check] \
 [--target <triple>] [--emit exe|obj|tir] [-g] [--link <object-or-library>]... [--link-lib <name>]... [--backend ast|tir] [--message-format human|json] [--style themed|professional] \
-[--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway]";
+[--color auto|always|never] [--railway <dir>] [--core <dir>] [--no-railway] [--no-core] [--unstable-raw]";
 
 fn main() -> ExitCode {
     locomotive::with_compiler_stack(run)
@@ -47,6 +47,8 @@ fn run() -> ExitCode {
                 _ => return usage(),
             },
             "--no-railway" => libs.no_railway = true,
+            "--no-core" => libs.no_core = true,
+            "--unstable-raw" => libs.unstable_raw = true,
             "-o" => output = args.next().map(PathBuf::from),
             "--release" => opt = OptLevel::Release,
             "--check" => check_only = true,

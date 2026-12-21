@@ -1686,3 +1686,25 @@ UCRT and Win32 functions. Constants that differ between Unix architectures
 (`O_NOFOLLOW`) are chosen at run time from `uname()` rather than splitting
 `fs_unix.ll`. Emulated runs (qemu-user, Wine) are recorded as such; they do
 not stand in for hardware or for the MSVC target.
+
+## D-093: Raw storage primitives and a no-core mode (RFC 0004) (2026-12-21)
+
+The owner asked for v2.0.0 to be ready and delegated the open design
+decisions, which unblocked raw storage and a mode without the core prelude.
+The language gets seven primitives over `u64` addresses (`Raw.alloc`, `free`,
+`read8`, `write8`, `read64`, `write64`, `copy`), spelled as calls on the
+built-in namespace `Raw` so there is no new syntax. They are reserved for the
+core library (`T0090`) unless the compiler runs with `--unstable-raw`, and
+always need an `unsafe` block (`T0083`). The switch belongs to whoever runs
+the compiler; source text cannot enable it. Addresses are integers, not a
+pointer type, as in D-066. Typed access and `size_of`/`align_of` are left
+out: the two compilers lay values out differently, and trainc's tracing sweep
+cannot see a collection stored in a raw block, so only integers are sound in
+both. `--no-core` skips the core library; uses of `Option`/`Result` that a
+carriage does not declare are `T0091`, and when any exist only they are
+reported. Both are implemented in trainc and trainself with identical
+diagnostics. `String`, `Vec` and `Slice` did not move: core cannot hold code
+yet (both compilers take only its public types), and their buffers are owned
+by two different runtime models; see docs/INTRINSICS.md. Alternatives
+considered: a `RawPtr` type, generic `read<T>`, an in-source opt-in, an
+implicit no-core via an empty prelude (RFC 0004).
