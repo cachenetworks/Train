@@ -13,17 +13,27 @@ included; `trainfmt`, `trainlint` and `trainlsp` are compared with the Rust
 tools on the repository corpus. The self-hosted C backend and its seed were
 retired (D-089).
 
-Not done, so v2.0.0 is not released: macOS and Linux arm64 have not been run;
-Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21;
-objects and executables are not emitted without clang; `String`, `Vec` and
-`Slice` are still compiler built-ins (no raw storage primitives, and no mode
-that skips the core prelude, which needs an owner decision because it changes
-the language's safety model); the Rust compiler `trainc` is still the
-reference and stage 0 and has not been retired; small gaps are listed in
+Not done, so v2.0.0 is not released: macOS has only been compiled to objects,
+Linux arm64 has been run under qemu-user only and Windows under Wine with the
+GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
+unoptimised, and bootstrapping from the seeds still needs clang; `String`,
+`Vec` and `Slice` are still compiler built-ins: the raw storage primitives and
+`--no-core` now exist in both compilers (D-093, RFC 0004), but the core
+library cannot hold compiled code yet and the two runtimes own collection
+buffers differently (docs/INTRINSICS.md); the Rust compiler `trainc` is still
+the reference and stage 0 and has not been retired; small gaps are listed in
 [TODO](TODO.md) and [KNOWN_ISSUES](KNOWN_ISSUES.md). Depot package signing
 (*Proposed*) waits for the project owner, and so does confirming the registry
 deployment (the registry is recorded as live below and in docs/FREIGHT.md, but
 the TODO item is still open).
+
+## Raw storage and no-core mode (D-093)
+
+`Raw.alloc`, `free`, `read8`, `write8`, `read64`, `write64` and `copy` work in
+trainc and trainself, reserved for the core library (`T0090`) or enabled with
+`--unstable-raw`, inside `unsafe` only. `--no-core` compiles without the
+prelude (`T0091`). `crates/locomotive/tests/modes.rs` runs `tests/modes/` on
+both compilers. Nothing has moved into `core/`.
 
 ## Formatter in Train (D-073)
 
