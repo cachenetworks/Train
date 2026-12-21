@@ -11,6 +11,7 @@ board loader;
 
 unsafe extern "C" fn tr_err(byte: i64);
 unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_is_macos() -> i32;
 unsafe extern "C" fn loco_fs_pick(which: i32);
 unsafe extern "C" fn loco_fs_clear();
 unsafe extern "C" fn loco_fs_push(byte: i32);
@@ -503,6 +504,12 @@ pub fn sep() -> i64 {
     let w = unsafe("asks which platform this is") { loco_is_windows() };
     if w == 1 { return 92; }
     47
+}
+
+// Whether this is macOS (the program is linked with `platform_macos.ll`).
+pub fn macos() -> bool {
+    let m = unsafe("asks which platform this is") { loco_is_macos() };
+    m == 1
 }
 
 // Like Rust's `Path::join` for a relative `name`.

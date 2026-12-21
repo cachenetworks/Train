@@ -103,6 +103,17 @@ fn native_target() -> bool {
         && head[18] == 62 && head[19] == 0
 }
 
+// The host's target name on macOS, from the Mach-O header of this tool's own
+// file (64-bit little-endian; CPU type 0x0100000c is arm64).
+fn macos_host() -> String {
+    let head = loader.read_head(own_path(), 8);
+    if head.len() == 8 && head[0] == 207 && head[1] == 250 && head[2] == 237 && head[3] == 254
+        && head[4] == 12 && head[5] == 0 && head[6] == 0 && head[7] == 1 {
+        return String.from("macos-arm64");
+    }
+    String.from("macos-x86_64")
+}
+
 // Whether clang can be found: TRAIN_CLANG, `clang` on PATH, or the default
 // Windows install.
 fn clang_available() -> bool {
@@ -474,6 +485,7 @@ fn check_target(o: Opts) {
     if o.has_target {
         let mut host = String.from("linux-x86_64");
         if windows() { host = String.from("windows-x86_64"); }
+        if sys.macos() { host = macos_host(); }
         if !sys.eq(o.target, sys.b(host)) {
             sys.err("train: cross-compilation is not supported yet; the only available target is `{host}`");
             sys.exit(2);
@@ -635,6 +647,7 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     let clang = find_clang();
     let mut platform = sys.b(String.from("platform_unix.ll"));
     if windows() { platform = sys.b(String.from("platform_windows.ll")); }
+    if sys.macos() { platform = sys.b(String.from("platform_macos.ll")); }
     // One module with the runtime, so clang inlines its small functions
     // (selfhost/src/irlink.carriage); compiled apart if the merge is refused.
     let mut parts = loader.new_table();
@@ -1141,7 +1154,9 @@ fn run_case(o: Opts, p: Proj, c: Case, work: Vec<i64>) -> String {
     let errfile = sys.cat(exe, sys.b(String.from(".stderr")));
     sys.flush();
     let mut status: i32 = 0;
-    if windows() {
+    // macOS has no `timeout` command: the time limit is kept by `sys.spawn`
+    // there, as on Windows.
+    if windows() || sys.macos() {
         status = sys.spawn(exe, errfile, o.timeout as i32);
     } else {
         let mut command = sys.b(String.from("timeout -s KILL "));
