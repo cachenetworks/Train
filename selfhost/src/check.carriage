@@ -2844,6 +2844,9 @@ impl Checker {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.local(n) == ast.none_id() {
+                    // Inside the core library `Raw` is always the namespace:
+                    // a type the program calls `Raw` is not in scope there.
+                    if n == String.from("Raw") && self.in_core() { return self.raw_call(recv, mname, margs, span); }
                     if n == String.from("String") {
                         let smi = self.method_index(ty_code(Ty.Str), mname);
                         if smi != ast.none_id() {

@@ -2668,6 +2668,9 @@ impl Emitter {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.find_local(n) == ast.none_id() {
+                    // In the core library `Raw` is the namespace whatever the
+                    // program declares (see the checker).
+                    if n == String.from("Raw") && (id as u64) >= self.tree.core_expr { return self.raw_emit(mname, margs); }
                     if n == String.from("String") {
                         let smi = self.emeth_index(3, mname);
                         if smi != ast.none_id() { return self.method_emit(smi, ast.none_id(), margs, span, no_hint(), id); }

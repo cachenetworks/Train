@@ -1,0 +1,6 @@
+// panic: invalid UTF-8 boundary
+depart {
+    let s = String.from("été");
+    say(s.slice(0, 2));
+    say(s.slice(1, 2));
+}

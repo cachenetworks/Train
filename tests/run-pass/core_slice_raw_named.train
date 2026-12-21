@@ -1,0 +1,22 @@
+// The core library's own code uses the `Raw` namespace. A program that gives
+// the name `Raw` to a type of its own still gets `String.slice`: its type is
+// not in scope inside the core library.
+struct Raw {
+    text: String,
+}
+
+impl Raw {
+    fn panic(message: String) -> Raw { Raw { text: message } }
+    fn string_addr(&self) -> u64 { self.text.len() }
+    fn head(&self) -> String { self.text.slice(0, 3) }
+}
+
+depart {
+    let r = Raw.panic(String.from("carriage"));
+    say(r.string_addr());
+    say(r.head());
+    say(r.text.slice(3, 8));
+    let s = String.from("héllo");
+    say(s.slice(0, 3));
+    say(s.slice(3, 6).len());
+}
