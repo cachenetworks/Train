@@ -190,7 +190,7 @@ impl Parser {
         match k {
             token.TokKind.Ident(n) => "identifier `{n}`",
             token.TokKind.Keyword(kw) => "keyword `{token.kw_str(kw)}`",
-            token.TokKind.Int(_) => String.from("integer literal"),
+            token.TokKind.Int(_, _) => String.from("integer literal"),
             token.TokKind.Char(_) => String.from("character literal"),
             token.TokKind.Float(_) => String.from("float literal"),
             token.TokKind.Str(_, _) => String.from("string literal"),
@@ -436,6 +436,7 @@ impl Parser {
         }
         if self.at(100) {
             let fi = self.parse_fn_decl(public, is_unsafe, false, foreign, is_async);
+            if public { self.ast.fn_decls[fi as u64] = token.Span { start: start.start, end: self.ast.fns[fi as u64].span.end }; }
             self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
             return;
         }
@@ -730,11 +731,13 @@ impl Parser {
                 break;
             }
             // As in trainc, a method takes `pub` but no `unsafe` or `async`.
+            let fstart = self.cur_span();
             let mpub = self.eat(119);
             if !self.at(100) {
                 self.expected(String.from("`fn`"), String.from("inside an `impl` block"));
             } else {
                 let fid = self.parse_fn_decl(mpub, false, false, false, false);
+                self.ast.fn_decls[fid as u64] = token.Span { start: fstart.start, end: self.ast.fns[fid as u64].span.end };
                 methods.push(fid);
             }
         }
@@ -885,10 +888,20 @@ impl Parser {
     // The value of the current integer token (0 otherwise), consuming it.
     fn int_value(&mut self) -> u64 { self.int_value_for(String.from("for the array length")) }
 
+    // The high 64 bits of the current integer token (0 otherwise).
+    fn int_high(&self) -> u64 {
+        match self.toks[self.pos].kind {
+            token.TokKind.Int(_, hi) => hi,
+            _ => 0,
+        }
+    }
+
     fn int_value_for(&mut self, context: String) -> u64 {
         let k = self.toks[self.pos].kind;
+        // A literal of 2^64 or more saturates: as a length it is too large.
+        let saturated: u64 = 18446744073709551615;
         let v = match k {
-            token.TokKind.Int(n) => n,
+            token.TokKind.Int(n, hi) => if hi != 0 { saturated } else { n },
             _ => 0,
         };
         if self.at(3) {
@@ -1175,7 +1188,7 @@ impl Parser {
                 }
                 true
             },
-            ast.EKind.Int(_) => true,
+            ast.EKind.Int(_, _) => true,
             ast.EKind.Char(_) => true,
             ast.EKind.Float(_) => true,
             ast.EKind.Bool(_) => true,
@@ -1779,9 +1792,10 @@ impl Parser {
         let t = self.peek_tag();
         let k = self.toks[self.pos].kind;
         if t == 3 {
-            let v = match k { token.TokKind.Int(n) => n, _ => 0 };
+            let v = match k { token.TokKind.Int(n, _) => n, _ => 0 };
+            let hi = self.int_high();
             self.bump();
-            return self.ast.add_expr(ast.EKind.Int(v), start);
+            return self.ast.add_expr(ast.EKind.Int(v, hi), start);
         }
         if t == 5 {
             let s = match k { token.TokKind.Float(x) => x, _ => String.new() };
@@ -1943,6 +1957,9 @@ impl Parser {
                 let ty_at = self.cur_span();
                 self.bump();
                 if self.struct_lit_ahead() {
+                    // trainc parses the module as an expression first, and
+                    // that expression's id is used up.
+                    self.ast.next_eid += 1;
                     let lit = self.struct_lit(name, ty, start);
                     self.ast.named[lit as u64] = ty_at;
                     return lit;
@@ -2215,12 +2232,14 @@ impl Parser {
         let t = self.peek_tag();
         if t == 26 && self.peek_tag_at(1) == 3 {
             self.bump();
+            let hi = self.int_high();
             let v = self.int_value();
-            return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Int(true, v), span: self.span_to(start) });
+            return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Int(true, v, hi), span: self.span_to(start) });
         }
         if t == 3 {
+            let hi = self.int_high();
             let v = self.int_value();
-            return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Int(false, v), span: self.span_to(start) });
+            return self.ast.add_pat(ast.Pat { kind: ast.PatKind.Int(false, v, hi), span: self.span_to(start) });
         }
         if t == 112 {
             self.bump();

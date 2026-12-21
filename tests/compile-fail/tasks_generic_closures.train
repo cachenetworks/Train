@@ -1,0 +1,13 @@
+// error: T0087 T0087 T0087 T0087 T0087 T0087 T0087 T0087
+// Closures in generic instances and trait default copies are named by the fresh ids trainc gives each copy.
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+enum E { A(i64), B }
+fn inner<T>(x: T) -> T { let h = spawn sq(1); x }
+fn outer<T, U>(x: T, y: U) -> T { let e = E.A(1); let n = match e { E.A(v) => v, E.B => 0 }; let s: String = "a{n}b"; inner(y); ap(|| { let q = spawn sq(n); ap(|| { let r = spawn sq(2); 1 }) }); x }
+trait Tr { fn d(&self) -> i64 { ap(|| { let z = spawn sq(3); 2 }) } }
+struct S { v: i64 }
+impl Tr for S {}
+struct W<T> { v: T }
+impl<T> W<T> { fn m<U>(&self, u: U) -> U { let k = spawn sq(1); u } }
+depart { say(outer(1, true)); say(outer(false, 2)); let s = S { v: 1 }; say(s.d()); let w = W { v: 1 }; say(w.m("x")); say(inner(3)); }

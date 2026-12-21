@@ -1,0 +1,4 @@
+// error: T0087 T0087 T0087 T0087 T0087
+// `yard.Depot { .. }` uses up an expression id in trainc; closure names after it must agree.
+board yard;
+depart { say(yard.run(1)); let d = yard.Depot { n: 2 }; say(yard.pick(d).n); say(d.d()); say(yard.tail()); }
