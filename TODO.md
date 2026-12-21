@@ -220,7 +220,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Run the Unix platform files on Linux arm64 (qemu-user emulation, 2026-12-21: 150 of 150 checks, fixed point byte-identical; `scripts/trainself_cross_check.sh`, D-092)
   - [x] macOS: `platform_macos.ll`/`fs_macos.ll`; installed and run on macOS arm64 and x86-64 GitHub runners (D-097, `scripts/trainself_macos_check.sh`)
   - [x] Run the Windows path again after the changes of 2026-12-20/21: done under Wine with the `x86_64-w64-mingw32` target (2026-12-21: 149 of 149 checks, fixed point identical, CodeView checked structurally)
-  - [ ] Re-run natively on Windows with the MSVC target (not possible on the development machine)
+  - [x] Re-run natively on Windows with the MSVC target (`windows-latest` runner, D-098)
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
   - [x] Native back end: register allocation (D-094): values in registers by a linear scan, scalar allocas promoted, small functions with branches generated in place, aggregates read in place. Measured 2026-12-21 in CPU cycles: 4.5 times clang -O1 on a Vec loop (was 61), 3.4 times on the compiler's self-build (was 29)
@@ -228,7 +228,10 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)
   - [x] Retire the Rust compiler `trainc` as the shipped toolchain and stage 0, on Linux x86-64: the default `scripts/install.sh` installs the Train-written toolchain with no Rust; `trainc` stays in the repository as the test reference (D-096; `selfhost_install`)
-  - [ ] Windows Rust-free installer (`install.ps1` still installs the Rust tools)
+  - [x] Windows Rust-free installer (`install.ps1`, D-098; verified on `windows-latest` with MSVC-target clang and llvm-mingw)
+  - [ ] Windows: run `train debug` with a real debugger; emit a PDB with llvm-mingw (`-Wl,--pdb=`)
+  - [ ] Windows arm64, MSYS2 clang: untested
+  - [ ] Run `scripts/trainself_tool_check.py` in Linux and macOS CI
   - [ ] `train help` listing `--backend` (the text is compared byte for byte with the Rust tool's)
   - [ ] A Train port of `junction`, or a decision that it is not needed
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers

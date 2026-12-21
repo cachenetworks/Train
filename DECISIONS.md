@@ -1820,3 +1820,24 @@ remain unsupported on macOS.
 **Verified.** GitHub runners `macos-latest` (arm64) and `macos-15-intel`
 (x86-64): `scripts/trainself_macos_check.sh` passes 36 checks plus the 149
 compiler cases on both (workflow `platforms-macos.yml`).
+
+## D-098: Rust-free Train-written toolchain on Windows x86-64 (2026-12-22)
+
+**Decision.** `scripts\install.ps1` builds the toolchain from the LLVM IR
+seeds with clang and Python 3, checks the fixed point, installs to
+`%TRAIN_HOME%\toolchains\selfhost` and writes `.cmd` launchers in
+`%TRAIN_HOME%\bin`. `-Rust` keeps the Rust install.
+
+Clang lookup order is `TRAIN_CLANG`/`--clang`, `clang` on `PATH`, then
+`C:\Program Files\LLVM\bin\clang.exe`. PATH comes before the default so a
+chosen llvm-mingw wins. A missing clang is a `clang not found` diagnostic.
+The stack-size link option is chosen from `clang -dumpmachine` (MSVC
+`/STACK` or mingw `--stack`). Verbatim (`\\?\`) paths are accepted by
+converting `/` to `\`. The native back end and `--from-trainself` are not
+ported and are refused with a diagnostic.
+
+**Verified.** Both clang flavours on the `windows-latest` runner
+(`.github/workflows/platforms-windows.yml`, `scripts/trainself_tool_check.py`):
+MSVC-target clang 20.1.8, 255 checks; llvm-mingw clang 23.1.8, 260 checks;
+installer and new-project flow included. The same script runs under Wine
+(`--wine`): 262 checks with llvm-mingw.

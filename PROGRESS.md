@@ -16,8 +16,8 @@ retired (D-089).
 
 Known limits of v2.0.0: on macOS only the Train-written toolchain is
 supported (arm64 and x86-64 GitHub runners, D-097),
-Linux arm64 has been run under qemu-user only and Windows under Wine with the
-GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
+Linux arm64 has been run under qemu-user only (D-092); Windows x86-64 is
+verified on a runner with both clang flavours (D-098); the native back end (D-091) is Linux x86-64 only and
 lightly optimised (D-094); bootstrapping without clang needs an existing
 `trainself` (D-096); `String`,
 `Vec` and `Slice` are still mostly compiler built-ins: the raw storage
@@ -66,6 +66,15 @@ finds, version-checks and reads both libraries the same way (D-076,
 diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
+
+## Windows and macOS (D-097, D-098)
+
+Windows x86-64: the Train-written toolchain installs without Rust
+(`install.ps1`). Verified on `windows-latest` with MSVC-target clang 20.1.8
+(255 checks) and llvm-mingw clang 23.1.8 (260 checks), installer and
+new-project flow included; under Wine with llvm-mingw (262 checks). The Rust
+workspace `cargo test` passed on Windows (263 tests). macOS arm64 and x86-64:
+see D-097.
 
 ## Core library code (D-095)
 

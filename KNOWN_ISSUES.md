@@ -352,9 +352,8 @@
   signal is reported as `exited with -3`; programs get the default 8 MB main
   stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested.
   `train test` on Linux needs the `timeout` command (coreutils); macOS and
-  Windows keep the limit in the tool. Native Windows with MSVC has not been
-  re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
-  `train build`/`train depart` were not run (there is no Windows clang).
+  Windows keep the limit in the tool. Windows: run natively on a `windows-latest` runner with
+  both clang flavours and under Wine with a Windows clang (D-098).
   Linux arm64 was run under qemu-user, not on hardware.
 - **`trainself --backend native` (D-091, D-094) optimises little.** Values
   live in registers and small functions are generated in place, but
@@ -389,8 +388,15 @@
   carriage's `Option` can resolve to the entry module's.
 - **`tests/runtime_tasks.c` does not compile against `collections.c`**, so
   `scripts/check_ownership.py` covers `runtime_ownership` only.
-- **The Rust-free install (D-096) has been run only on Linux x86-64.**
-  `install.ps1` still installs the Rust tools. The install has no `trainc`
+- **Windows (D-098).** Train-written tools end their output lines with CRLF
+  where the Rust tools write LF. With llvm-mingw, debug builds carry no PDB,
+  so `train debug` has no debug information for a debugger; no real debugger
+  was run on Windows. The launchers are `.cmd` files: POSIX shells and
+  shell-less spawners must call `train.cmd` or the `.exe` under
+  `toolchains\selfhost\bin`. There is no native back end and no
+  `--from-trainself`. Windows arm64 and MSYS2 clang are untested.
+- **The Rust-free install (D-096) was first run only on Linux x86-64.**
+  It now also runs on macOS (D-097) and Windows (D-098). The install has no `trainc`
   and no `junction` (no Train port). It takes about 15 minutes. Programs built
   natively have no debug information, `train debug` needs clang, and manifest
   native inputs need clang. `train help` does not mention `--backend`. The

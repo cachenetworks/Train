@@ -10,9 +10,10 @@ minor versions may contain breaking changes.
 The self-hosting release. On Linux x86-64 the whole toolchain is written in
 Train and installs and runs with no Rust; on macOS (arm64 and x86-64) the
 Train-written toolchain is verified on CI runners, the Rust tools are not
-supported there. Not verified for this release: native Windows with the MSVC target (the Windows
-installer still installs the Rust tools), Linux arm64 on hardware (qemu-user
-only). See KNOWN_ISSUES.md.
+supported there. On Windows x86-64 the Train-written toolchain is verified on a
+CI runner with MSVC-target clang and with llvm-mingw (D-098). Not verified
+for this release: Linux arm64 on hardware (qemu-user only), Windows arm64,
+and a real debugger on Windows. See KNOWN_ISSUES.md.
 
 ### Breaking
 
@@ -40,6 +41,12 @@ only). See KNOWN_ISSUES.md.
 
 ### Added
 
+- Windows x86-64: the Train-written toolchain installs and runs without Rust
+  (`scripts\install.ps1`; LLVM for Windows or llvm-mingw; `-Rust` keeps the
+  previous install). New `scripts/trainself_tool_check.py`,
+  `trainself_bootstrap.py --wine`, workflow `platforms-windows.yml` (D-098).
+  `train`/`trainself` report `clang not found`, prefer `clang` on `PATH` over
+  the default LLVM path, and accept verbatim paths.
 - macOS (arm64 and x86-64): `scripts/install.sh` installs the Train-written
   toolchain with Apple clang and python3, no Rust (D-097). New
   `selfhost/rt/platform_macos.ll`, `fs_macos.ll`,
