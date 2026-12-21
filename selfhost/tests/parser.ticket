@@ -238,9 +238,24 @@ fn src_closure() -> Vec<i64> {
     ])
 }
 
+// depart { let f = |x: i64| x + 1; say(f(2)); }
+fn src_closure_call() -> Vec<i64> {
+    Vec.from([
+        b('d'), b('e'), b('p'), b('a'), b('r'), b('t'), b('{'),
+        b('l'), b('e'), b('t'), b(' '), b('f'), b('='),
+        b('|'), b('x'), b(':'), b('i'), b('6'), b('4'), b('|'), b('x'), b('+'), b('1'), b(';'),
+        b('s'), b('a'), b('y'), b('('), b('f'), b('('), b('2'), b(')'), b(')'), b(';'), b('}'),
+    ])
+}
+
+// Local-expansion closures are lowered by the parser, as train-parser lowers
+// them: the binding disappears and each call becomes a block that binds the
+// parameters. An unused closure therefore leaves nothing behind.
 fn test_closures() {
-    assert(item(src_closure(), 0) == String.from("(depart {{ (let f = (closure (x:i64) (+ x 1))); (let g = (closure () 0)); }})"));
+    assert(item(src_closure(), 0) == String.from("(depart {{ }})"));
     assert(diag_count(src_closure()) == 0);
+    assert(item(src_closure_call(), 0) == String.from("(depart {{ (call say {{ (let @closure7.x: i64 = 2); tail (+ @closure7.x 1) }}); }})"));
+    assert(diag_count(src_closure_call()) == 0);
 }
 
 fn test_interpolated_string() {
