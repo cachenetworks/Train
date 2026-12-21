@@ -9,7 +9,8 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v1.0.0 "All Aboard"** is the first stable toolchain for a
+> **Status: v2.0.0 "Autonomous Locomotive"** is the self-hosting release: on Linux x86-64 the
+> toolchain is written in Train and installs with no Rust (other platforms: [PLATFORMS](docs/PLATFORMS.md)). It is a stable toolchain for a
 > growing language subset (integers, floats, booleans, characters, functions, control flow, modules,
 > structs, enums, methods, `match`, arrays, `for` loops, generics and traits). It compiles
 > to **native standalone executables** through Cranelift. See the [compatibility policy](docs/COMPATIBILITY.md) for the stable scope. See

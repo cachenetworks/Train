@@ -1438,10 +1438,10 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
         // Library directories that cannot be used.
         write(&dir.join("oldcore/core.toml"), "name = \"core\"\nversion = \"9.0.0\"\ncompiler = \"9\"\n");
         std::fs::copy(core.join("prelude.carriage"), dir.join("oldcore/prelude.carriage")).unwrap();
-        write(&dir.join("named/core.toml"), "name = \"kernel\"\nversion = \"1.0.0\"\ncompiler = \"1\"\n");
+        write(&dir.join("named/core.toml"), "name = \"kernel\"\nversion = \"2.0.0\"\ncompiler = \"2\"\n");
         write(
             &dir.join("keyed/core.toml"),
-            "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \"1\"\ncolour = \"red\"\n",
+            "name = \"core\"\nversion = \"2.0.0\"\ncompiler = \"2\"\ncolour = \"red\"\n",
         );
         write(&dir.join("unlisted/core.toml"), "name = \"core\"\nversion = \"1.0.0\"\ncompiler = \" , \"\n");
         std::fs::create_dir_all(dir.join("empty")).unwrap();
@@ -1515,7 +1515,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 1.0.0",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.0.0",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1533,7 +1533,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 1.0.0",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.0.0",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {

@@ -1,11 +1,11 @@
 # Compatibility
 
-Train 1.x preserves documented source behaviour for supported programs on
+Train 2.x preserves documented source behaviour for supported programs on
 Windows and Linux x86-64. Incompatible language changes require a major
 version. Corrections to unsound behaviour can reject previously accepted
 programs. Proposed syntax, compiler internals, native object layout and
 diagnostic wording are outside this guarantee. Rebuild native objects
-when upgrading. See the 1.0 changelog for migration from 0.x.
+when upgrading. See the 2.0 changelog for migration from 1.x and the 1.0 changelog for migration from 0.x.
 
 ## The suite
 

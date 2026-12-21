@@ -48,14 +48,14 @@ does exactly this.
 
 ```text
 name = "railway"
-version = "1.0.0"
-compiler = "1"
+version = "2.0.0"
+compiler = "2"
 ```
 
 `compiler` lists comma-separated version prefixes: `1` matches every `1.x.y`,
 `1.2` matches `1.2.x`. The compiler rejects a library whose list does not match
 its own version, with `T0089` naming both versions (for example "Railway 7.1.0
-supports trainc 6 or 7, but this is trainc 1.0.0"). A missing, unreadable or
+supports trainc 6 or 7, but this is trainc 2.0.0"). A missing, unreadable or
 malformed manifest, or a `name` that is not `railway` / `core`, is also `T0089`.
 No other compatibility checks are made: a library that passes the manifest
 check but uses features the compiler lacks fails with ordinary diagnostics that

@@ -5,6 +5,22 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.0.0] "Autonomous Locomotive" - 2026-12-21
+
+The self-hosting release. On Linux x86-64 the whole toolchain is written in
+Train and installs and runs with no Rust. Not verified for this release:
+macOS (objects only), native Windows with the MSVC target (the Windows
+installer still installs the Rust tools), Linux arm64 on hardware (qemu-user
+only). See KNOWN_ISSUES.md.
+
+### Breaking
+
+- The compiler version is 2.0.0. The core library and Railway are 2.0.0 and
+  declare `compiler = "2"`; a custom `--core` or Railway copy that declares
+  `compiler = "1"` is refused until its manifest is updated.
+- `String.slice` is core library code (D-095): a custom `--core` library must
+  supply it.
+
 ### Removed
 
 - The self-hosted C backend and its seed (D-089). Removed

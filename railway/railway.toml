@@ -2,5 +2,5 @@
 # `compiler` lists the trainc versions (prefix match: "1" or "1.2" or "1.2.3")
 # this copy of Railway supports, separated by commas.
 name = "railway"
-version = "1.0.0"
-compiler = "1"
+version = "2.0.0"
+compiler = "2"

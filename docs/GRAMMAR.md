@@ -1,4 +1,4 @@
-# Train Grammar (v1.0.0)
+# Train Grammar (v2.0.0)
 
 EBNF for the syntax accepted by the v0.1 parser
 ([crates/train-parser](../crates/train-parser/src/lib.rs)). Terminals are

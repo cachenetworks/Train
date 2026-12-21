@@ -299,7 +299,7 @@ fn trainself_finds_checks_and_names_libraries() {
     let out = bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
     assert!(text(&out).contains("invalid Railway manifest"), "{}", text(&out));
     // Every accepted prefix form matches this compiler's version.
-    for ok in ["1", version, "0, 1", version.rsplit_once('.').unwrap().0] {
+    for ok in ["2", version, "0, 2", version.rsplit_once('.').unwrap().0] {
         std::fs::write(
             rw.join("railway.toml"),
             format!("# c\nname = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{ok}\"\n"),
@@ -309,7 +309,7 @@ fn trainself_finds_checks_and_names_libraries() {
             bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
         assert!(out.status.success(), "{ok}: {}", text(&out));
     }
-    for bad in ["10", "1.1", "2", ""] {
+    for bad in ["20", "2.1", "1", ""] {
         std::fs::write(
             rw.join("railway.toml"),
             format!("name = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{bad}\"\n"),

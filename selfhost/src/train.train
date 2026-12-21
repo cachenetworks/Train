@@ -52,7 +52,7 @@ unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 
-fn version() -> String { String.from("1.0.0") }
+fn version() -> String { String.from("2.0.0") }
 
 // ---- command line ----
 

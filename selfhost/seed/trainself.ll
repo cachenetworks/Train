@@ -65536,7 +65536,7 @@ entry:
   %t38769 = alloca i64
   %r38751 = call i64 @rt_vec_new()
   store i64 %r38751, ptr %t38752
-  store i64 49, ptr %t38753
+  store i64 50, ptr %t38753
   %r38754 = load i64, ptr %t38753
   %r38755 = load i64, ptr %t38752
   %r38756 = call i64 @rt_vec_pushk(i64 %r38755, i64 %r38754, i64 0)

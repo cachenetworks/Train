@@ -1,6 +1,7 @@
 # Progress
 
-**Current version:** 1.0.0 "All Aboard" (2026-12-19)
+**Current version:** 2.0.0 "Autonomous Locomotive" (2026-12-21), released for
+Linux x86-64; not tagged or published (owner step).
 
 ## Self-hosting status (2026-12-21)
 
@@ -13,7 +14,7 @@ included; `trainfmt`, `trainlint` and `trainlsp` are compared with the Rust
 tools on the repository corpus. The self-hosted C backend and its seed were
 retired (D-089).
 
-Not done, so v2.0.0 is not released: macOS has only been compiled to objects,
+Known limits of v2.0.0: macOS has only been compiled to objects,
 Linux arm64 has been run under qemu-user only and Windows under Wine with the
 GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
 lightly optimised (D-094); bootstrapping without clang needs an existing
@@ -81,9 +82,12 @@ with no Rust, from the IR seeds with clang, or with no clang from an existing
 runs a project's new/depart/test/fmt/lint with cargo, rustc and trainc absent
 from PATH, both with and without clang. `trainc` remains the test reference.
 
-Last full gate on `main`, 2026-12-21, before this merge: 253 tests passed, 0
-failed, 6 ignored; parity 349 of 349; Linux arm64 under qemu-user 152 of 152
-checks; Windows GNU under Wine 151 of 151; macOS objects only.
+Release gate on `main`, 2026-12-21, at version 2.0.0: 265 tests passed, 0
+failed, 8 ignored (one failure in the first run, `selfhost_libraries`, was a
+test fixture that still named compiler major version 1; fixed and re-run);
+parity 352 of 352; Linux arm64 under qemu-user 155 of 155 checks; Windows GNU
+under Wine 154 of 154; macOS objects only; `selfhost_install` 3 of 3 (Rust-free
+and clang-free installs).
 
 ## Native back end (D-091, D-094)
 

@@ -1,6 +1,6 @@
 # Train Language Specification
 
-**Status:** compiler v1.0.0. This document describes what is
+**Status:** compiler v2.0.0. This document describes what is
 **implemented**. Material marked *Proposed* is design intent only. The compiler
 rejects proposed features with diagnostic `T0013`.
 
