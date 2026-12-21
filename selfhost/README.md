@@ -33,7 +33,7 @@ it writes no debug information (`-g` is refused) and links only `.ll` files
 refused with a message. It is checked by `cargo test -p locomotive --test
 selfhost_native`.
 
-Windows x86-64 (D-09X). The same script builds the same toolchain there
+Windows x86-64 (D-098). The same script builds the same toolchain there
 (`python scripts\trainself_bootstrap.py --install DIR`) with either kind of
 clang: LLVM for Windows, which targets MSVC and links with the Visual Studio
 libraries, or llvm-mingw, which targets MinGW with the UCRT. The script asks

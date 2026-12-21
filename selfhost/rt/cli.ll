@@ -4,7 +4,7 @@
 ; this layer is not written in Train. It shares the path buffer convention of
 ; io.ll but keeps its own buffer, so a file can be read while a command or an
 ; output path is being assembled. The platform file supplies `tr_argc`,
-; `tr_argv`, `tr_self_path`, `tr_stdout` and `tr_is_windows`.
+; `tr_argv`, `tr_self_path`, `tr_stdout`, `tr_is_windows` and `tr_is_macos`.
 
 declare ptr @getenv(ptr)
 declare i64 @strlen(ptr)
@@ -20,6 +20,7 @@ declare ptr @tr_argv()
 declare ptr @tr_self_path()
 declare ptr @tr_stdout()
 declare i32 @tr_is_windows()
+declare i32 @tr_is_macos()
 declare ptr @tr_cwd()
 declare i32 @tr_is_dir(ptr)
 
@@ -126,6 +127,12 @@ define i32 @loco_cwd_byte(i32 %index) {
 
 define i32 @loco_is_windows() {
   %r = call i32 @tr_is_windows()
+  ret i32 %r
+}
+
+; 1 on macOS (the program is linked with platform_macos.ll), else 0.
+define i32 @loco_is_macos() {
+  %r = call i32 @tr_is_macos()
   ret i32 %r
 }
 

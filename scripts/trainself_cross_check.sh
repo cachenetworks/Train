@@ -16,8 +16,9 @@
 #   ld.lld, the mingw-w64 CRT and headers (/usr/x86_64-w64-mingw32),
 #   x86_64-w64-mingw32-gcc and llvm-pdbutil, and follows the steps below.
 # macos: needs clang only. Compiles the merged compiler IR with the macOS
-#   platform files to Mach-O objects for arm64 and x86_64; nothing is linked
-#   or run.
+#   platform files (platform_macos.ll, fs_macos.ll) to Mach-O objects for
+#   arm64 and x86_64; nothing is linked or run here. macOS itself is checked
+#   on real machines by scripts/trainself_macos_check.sh.
 #
 # Steps for the two runnable targets:
 # 1. Link the IR seeds with the runtime IR files for the target (host clang).
@@ -116,7 +117,7 @@ windows-gnu)
     need "$CLANG"; need ld.lld; need x86_64-w64-mingw32-gcc; need llvm-pdbutil
     ;;
 macos)
-    PLAT=unix
+    PLAT=macos
     ;;
 *)
     echo "usage: $0 aarch64-linux|windows-gnu|macos [WORKDIR]"; exit 2 ;;
@@ -156,7 +157,7 @@ mkdir -p "$INST/rt"
 TS="$INST/trainself$EXE"
 "$CLANG" "${TFLAGS[@]}" -O1 -Wno-override-module "$MERGED" "${LFLAGS[@]}" -o "$TS" || { echo "FAIL: link"; exit 1; }
 cp "$ROOT/selfhost/seed/rt.ll" "$INST/rt/rt.ll"
-for f in arith mem exit io cli fs fs_unix fs_windows platform_unix platform_windows; do cp "$ROOT/selfhost/rt/$f.ll" "$INST/rt/"; done
+for f in arith mem exit io cli fs fs_unix fs_windows fs_macos platform_unix platform_windows platform_macos; do cp "$ROOT/selfhost/rt/$f.ll" "$INST/rt/"; done
 rm -rf "$INST/core" "$INST/railway"
 cp -r "$ROOT/core" "$ROOT/railway" "$INST/"
 ok

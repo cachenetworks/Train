@@ -7,9 +7,9 @@ Valgrind race, memcheck and fuzz scripts on Linux.
 | Platform | Toolchain | Status |
 |----------|-----------|--------|
 | Windows 11 x86_64 (MSVC) | Rust 1.97, MSVC Build Tools linker | **Supported** (the Rust tools). CI (`windows-latest`); see "The Rust workspace on Windows" below for the last run |
-| Windows x86-64, the Train-written toolchain | clang (LLVM for Windows with the Visual Studio libraries, or llvm-mingw) and Python 3; no Rust | **Supported** (D-09X). Installed by `scripts\install.ps1`; checked on `windows-latest` with both kinds of clang by `.github/workflows/platforms-windows.yml` (below) |
+| Windows x86-64, the Train-written toolchain | clang (LLVM for Windows with the Visual Studio libraries, or llvm-mingw) and Python 3; no Rust | **Supported** (D-098). Installed by `scripts\install.ps1`; checked on `windows-latest` with both kinds of clang by `.github/workflows/platforms-windows.yml` (below) |
 | Linux x86_64 (glibc 2.41, Debian 13) | Rust 1.100, GCC 14 | **Supported.** Full suite, Helgrind/DRD race check, memcheck of every run-pass/run-fail program, fuzzing; CI (`ubuntu-latest`) |
-| macOS (x86_64, arm64) | — | **Not supported yet.** Float output needs `strfromd`, which macOS lacks; Mach-O debug information has object-level tests only. Not tested on hardware |
+| macOS (arm64, x86_64) | Apple clang, python3; no Rust | **Train-written toolchain supported** (`trainself`, `train`, `trainfmt`, `trainlint`, `trainlsp`, installed by `scripts/install.sh`); CI (`macos-latest`, `macos-15-intel`), see "macOS" below. **The Rust tools (`trainc`, `--rust`) are not supported there:** trainc's C runtime needs `strfromd`, which macOS lacks, and its Mach-O debug information has object-level tests only; the Rust workspace was not built or tested on macOS |
 | Linux arm64, Windows arm64 | — | **Untested** with trainc. Windows ARM64 COFF relocations are unsupported by the current Cranelift backend. The self-hosted `trainself` passed its checks on Linux arm64 under qemu-user (2026-12-21, below) |
 
 ## The no-C LLVM path (`trainself`) on Linux
@@ -73,7 +73,7 @@ executable without clang, an assembler or a linker. It has one target:
 |----------|--------------------|
 | Linux x86-64, glibc | **Supported.** ELF64 `ET_EXEC`, dynamically linked against `libc.so.6` and `libm.so.6` through `/lib64/ld-linux-x86-64.so.2` |
 | Linux x86-64 with another C library (musl) | **Not supported, not detected.** The executable names glibc's loader and library names and will not start |
-| Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal has been run on Windows x86-64 (`trainself` and `train`, natively and under Wine; `scripts/trainself_tool_check.py`); macOS and Linux arm64 were not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
+| Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal has been run on macOS arm64 and x86-64 (by `trainself` and by `train build --backend native`; "macOS" below); and on Windows x86-64 (`trainself` and `train`, natively and under Wine; `scripts/trainself_tool_check.py`); Linux arm64 was not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
 
 Limits: no debug information (`-g` is refused), `--link` accepts only `.ll`
 files (anything that needs a linker is refused), the code is optimised only
@@ -89,10 +89,10 @@ itself natively without it (below).
 |----------|------------------------------|-----------------------------------|----------|
 | Linux x86-64 (glibc) | **Run.** Train-written tools from the IR seeds with clang and python3, no Rust | **Run.** Native rebuild to a fixed point, `PATH` without clang | As before |
 | Linux arm64 and other Unix | Not run. `train` does not fall back to the native back end there | Refused (native back end) | As before |
-| Windows x86-64 | **Run** (`scripts\install.ps1`, D-09X). Train-written tools from the IR seeds with clang and Python 3, no Rust; see the next section | Refused (the native back end writes Linux executables only) | `scripts\install.ps1 -Rust`, as before |
-| macOS | Not supported | Refused | Not supported |
+| Windows x86-64 | **Run** (`scripts\install.ps1`, D-098). Train-written tools from the IR seeds with clang and Python 3, no Rust; see the next section | Refused (the native back end writes Linux executables only) | `scripts\install.ps1 -Rust`, as before |
+| macOS arm64 and x86-64 | **Run** ("macOS" below). Train-written tools from the IR seeds with Apple clang and python3, no Rust. `train` never falls back to the native back end there: without clang a build fails | Refused (native back end) | Not supported |
 
-## The Train-written toolchain on Windows x86-64 (D-09X)
+## The Train-written toolchain on Windows x86-64 (D-098)
 
 `scripts\install.ps1` (Windows PowerShell 5.1 or PowerShell 7) builds the
 Train-written toolchain from the LLVM IR seeds with clang and Python 3 and
@@ -249,6 +249,93 @@ moved by a few per cent between runs.
   life (no splitting), and there is no common-subexpression elimination,
   no loop optimisation and no peephole pass.
 
+## macOS (arm64 and x86-64)
+
+Run on 2026-12-21 on GitHub Actions runners by
+`scripts/trainself_macos_check.sh` (workflow
+`.github/workflows/platforms-macos.yml`), with nothing but what the runner
+images carry: Apple clang, python3 and bash. No Rust tool is built or used.
+
+| Runner | System | clang |
+|--------|--------|-------|
+| `macos-latest` (arm64) | macOS 26.7.3 (25G342), Darwin 25.6.0 | Apple clang 21.0.0 (clang-2100.1.1.101) |
+| `macos-15-intel` (x86_64) | macOS 15.8.3 (24H241), Darwin 24.6.0 | Apple clang 17.0.0 (clang-1700.0.13.5) |
+
+Apple clang reads the IR seeds as they are; no Homebrew LLVM is needed. On
+both runners, 36 checks of the script and the 149 of
+`scripts/trainself_linux_check.sh` inside it pass, 0 fail:
+
+- `scripts/install.sh` (default mode): the seeds link, the compiler reaches
+  the fixed point (18182670 bytes of compiler IR, 354154 of runtime IR, the
+  same bytes as on Linux) and its output equals the checked-in seeds; the
+  tools are built and the toolchain is laid out in `$TRAIN_HOME` with its
+  launchers; `--modify-path` adds them to `PATH` in `~/.zprofile` (zsh, the
+  default login shell on macOS, does not read `~/.profile`).
+- With the installed `trainself`: the 145 run-pass/run-fail cases of
+  `tests/parity-baseline.txt` (60 and 85; tasks, signals and task panics
+  included) give the expected output and exit status or panic message and
+  status 101; `selfhost/rt/check.train` matches `check.out`/`check.err`
+  (the `high` water marks aside, as on Linux) and `TRAIN_STATS` reports
+  nothing live.
+- A fresh project through the launchers: `train new`, `build`, `depart`,
+  `depart --release`, `test` (also with a failing ticket and an endless one
+  stopped by `--timeout 2`), `fmt --check`, `fmt` on an unformatted file,
+  `lint`, `inspect`, `doc`, `repl`, `speedtest`, `clean`; `trainfmt --check`
+  and `trainlint` on a file; `trainlsp` and the `signal` launcher answer
+  `initialize`, `shutdown` and `exit`.
+- A program that panics exits with 101 and the panic message; a task that
+  recurses 30000 calls deep runs (it needs more than the 512 KB a thread gets
+  by default on macOS).
+- The compiler, the tools and the built program are Mach-O 64-bit
+  executables for the machine's architecture.
+- `trainself --backend native` and `train build --backend native` are refused
+  with the diagnostic in the table above; with an unusable `TRAIN_CLANG`,
+  `train build` fails and does not fall back to the native back end.
+- `train build --target` accepts `macos-arm64` on arm64 and `macos-x86_64` on
+  x86-64 and refuses the other and `linux-x86_64`.
+- A debug build (`train build`) leaves a `.dSYM` bundle whose line table
+  names `main.train` (`dwarfdump --debug-line`), and
+  `lldb --batch` with a breakpoint at `main.train:7` stops there.
+- `fs_macos.ll` does not follow a symlink when it opens a private file
+  (`scripts/cross/nofollow_check.ll`).
+
+What macOS needed (D-097):
+
+- `selfhost/rt/platform_macos.ll` and `fs_macos.ll` stand for
+  `platform_unix.ll` and `fs_unix.ll`. The seeds are unchanged in kind: one
+  target-neutral pair for every platform. `trainself` and `train` choose the
+  platform file through `loco_is_macos` (`tr_is_macos`, which every platform
+  file defines), the bootstrap script through `sys.platform`.
+- Darwin's values and names: `__stdoutp` for `stdout`; `_NSGetArgc`,
+  `_NSGetArgv`, `_NSGetExecutablePath` (then `realpath`) and `_NSGetEnviron`;
+  `open` flags (`O_CREAT` 0x200, `O_TRUNC` 0x400, `O_NOFOLLOW` 0x100);
+  `CLOCK_MONOTONIC` 6; `dirent.d_name` at byte 21.
+- `open` is called as a variadic function. On arm64 Darwin a variadic
+  argument goes on the stack, so the fixed-arity declaration `fs_unix.ll`
+  uses would pass the file mode where `open` does not look.
+- On x86-64 the 64-bit-inode `dirent` belongs to `opendir$INODE64` and
+  `readdir$INODE64`; arm64 has only the plain names. The IR carries no
+  target, so `fs_macos.ll` looks the pair up with `dlsym` and falls back to
+  the plain names.
+- Stack: macOS refuses `ulimit -s unlimited` (the hard limit is about
+  64 MB), and the compiler recurses deeply on its own source. The bootstrap
+  script links `trainself` and the tools with `-Wl,-stack_size,0x10000000`
+  (256 MB for the first thread), as it does with `/STACK` on Windows.
+  Programs that `trainself` or `train` build get the system's default 8 MB.
+  A task's thread is created with an 8 MB stack.
+- `train test` runs each ticket through `tr_fs_spawn` (posix_spawn, with the
+  time limit kept by the tool), as on Windows, because macOS has no `timeout`
+  command. By the code, a ticket ended by a signal is then reported as
+  `exited with -3` rather than as 128 plus the signal number; that case was
+  not run.
+
+Not run on macOS: the Rust workspace (`cargo test`, `trainc`,
+`scripts/install.sh --rust`); the registry commands (`train publish`,
+`login`, registry dependencies, which run `curl`); `train debug`
+interactively (only the lldb batch session above); `train repair`; editors
+with `trainlsp` beyond the three requests above; macOS versions older than
+15 and clang versions other than the two in the table.
+
 ## `trainself` on Linux arm64, Windows (GNU) and macOS, from an x86-64 host
 
 Run on 2026-12-21 on Arch Linux x86-64 with clang/lld 23.1.4, qemu-aarch64
@@ -324,13 +411,11 @@ gaps are closed since: see "The Train-written toolchain on Windows x86-64"
 above for the native Windows runs with both targets and for the Wine run with
 a Windows clang.
 
-**macOS: compiled to objects only.** The merged compiler IR with
-`platform_unix.ll` and `fs_unix.ll` compiles with `clang -c` for
-`arm64-apple-macos11` and `x86_64-apple-macos11` to Mach-O objects. Nothing
-was linked or run. Their undefined symbols include `_stdout` (macOS calls it
-`___stdoutp`), and `fs_unix.ll` uses Linux values (`open` flags,
-`dirent.d_name` at byte 19, `utsname` layout) that differ on macOS, so a
-macOS build is known not to work as it stands.
+**macOS from Linux: compiled to objects only.** `trainself_cross_check.sh
+macos` compiles the merged compiler IR with `platform_macos.ll` and
+`fs_macos.ll` with `clang -c` for `arm64-apple-macos11` and
+`x86_64-apple-macos11` to Mach-O objects; nothing is linked or run on the
+Linux host. macOS itself is checked on macOS runners (above).
 
 ## Requirements
 

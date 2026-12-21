@@ -8,8 +8,9 @@ minor versions may contain breaking changes.
 ## [2.0.0] "Autonomous Locomotive" - 2026-12-21
 
 The self-hosting release. On Linux x86-64 the whole toolchain is written in
-Train and installs and runs with no Rust. Not verified for this release:
-macOS (objects only), native Windows with the MSVC target (the Windows
+Train and installs and runs with no Rust; on macOS (arm64 and x86-64) the
+Train-written toolchain is verified on CI runners, the Rust tools are not
+supported there. Not verified for this release: native Windows with the MSVC target (the Windows
 installer still installs the Rust tools), Linux arm64 on hardware (qemu-user
 only). See KNOWN_ISSUES.md.
 
@@ -39,6 +40,13 @@ only). See KNOWN_ISSUES.md.
 
 ### Added
 
+- macOS (arm64 and x86-64): `scripts/install.sh` installs the Train-written
+  toolchain with Apple clang and python3, no Rust (D-097). New
+  `selfhost/rt/platform_macos.ll`, `fs_macos.ll`,
+  `scripts/trainself_macos_check.sh` and the macOS workflow (`macos-latest`,
+  `macos-15-intel`): 36 + 149 checks pass on both. `--backend native` is
+  refused there. `install.sh --modify-path` writes `~/.zprofile` on macOS
+  with zsh.
 - Core library code: `pub fn`s and `impl String` blocks in `core/` are
   compiled into every program by `trainc` and `trainself` (D-095,
   specification 9.7). Core-only primitives `Raw.panic`, `Raw.string_addr`

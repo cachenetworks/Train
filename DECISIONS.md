@@ -1794,3 +1794,29 @@ generation between the old seeds and the new ones.
    per command, because native code is measured at 3.4 to 4.5 times slower.
    `--backend` or `TRAIN_BACKEND` forces either one. Native builds carry no
    debug information, so `train debug` requires clang.
+
+## D-097: macOS platform files for the Train-written toolchain (2026-12-22)
+
+**Decision.** macOS gets its own `selfhost/rt/platform_macos.ll` and
+`fs_macos.ll` rather than run-time selection inside the Unix files, because
+the differences include link-time symbol names (`__stdoutp`,
+`_NSGetEnviron`) that cannot be chosen at run time without linker flags. The
+seeds stay target-neutral: a program asks `loco_is_macos` (`tr_is_macos`,
+defined by every platform file), as it already asks `loco_is_windows`.
+
+One pair of files serves arm64 and x86-64. The one architecture difference
+(`opendir$INODE64`/`readdir$INODE64` on x86-64) is resolved with `dlsym`.
+`open` is called as variadic, because arm64 Darwin passes variadic arguments
+on the stack.
+
+The compiler and tools are linked with a 256 MB first-thread stack
+(`-Wl,-stack_size`), because macOS caps `ulimit -s` near 64 MB; task threads
+get 8 MB. `train test` uses `tr_fs_spawn` on macOS, which has no `timeout`
+command. The native back end is not ported: it is refused on macOS and
+`train` never falls back to it. Apple clang (17 and 21 tested) is the
+supported clang. `--from-trainself` is refused on macOS. The Rust tools
+remain unsupported on macOS.
+
+**Verified.** GitHub runners `macos-latest` (arm64) and `macos-15-intel`
+(x86-64): `scripts/trainself_macos_check.sh` passes 36 checks plus the 149
+compiler cases on both (workflow `platforms-macos.yml`).

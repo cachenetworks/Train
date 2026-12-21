@@ -1,0 +1,35 @@
+name: macOS
+
+# The Train-written toolchain (trainself, train, trainfmt, trainlint, trainlsp)
+# on macOS arm64 and x86-64: installed from the LLVM IR seeds with Apple clang
+# and python3, no Rust. See scripts/trainself_macos_check.sh for the steps.
+
+on:
+  push:
+    branches: [main, ci/macos]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  toolchain:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arm64
+            os: macos-latest
+          - name: x86_64
+            os: macos-15-intel
+    name: Train-written toolchain (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from the seeds and check (no Rust)
+        run: bash scripts/trainself_macos_check.sh "$RUNNER_TEMP/train-check"

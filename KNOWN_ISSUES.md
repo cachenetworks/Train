@@ -4,7 +4,8 @@
   are supported by its only backend, LLVM.
   The pthread half of the task runtime (`platform_unix.ll`) has been run on
   Linux x86-64 only (`selfhost_llvm` task groups and `llvm_tasks_stress_runs`,
-  2026-12-20); macOS and Linux arm64 have not been run. Workers and signals
+  2026-12-20), on macOS arm64/x86-64 runners (2026-12-21) and on Linux arm64
+  under qemu-user. Workers and signals
   over `f32`/`f64` work (D-068; `run-pass/tasks` and `tasks_wide` match). Async
   methods and async functions used as values are rejected by trainc too (T0010,
   T0020) and the self-hosted compiler reports the same codes. A `spawn` handle
@@ -23,16 +24,16 @@
   run on Linux x86-64 (WSL 2 Debian 13, clang 19.1.7) and pass the same tests
   as on Windows (D-075, docs/PLATFORMS.md), and again natively on Linux x86-64
   (Arch Linux, clang 23, 2026-12-20) with floats, tasks and the `train` tool;
-  macOS and Linux arm64 have not been run.
+  Run on macOS arm64/x86-64 runners (2026-12-21) and on Linux arm64 under
+  qemu-user.
   The runtime IR is merged into each program's module and its small functions
   are inlined (D-087). Runtime functions longer than 40 lines stay out of
   line, and the textual merge adds about 0.1 s to building a small program.
   If the merge is refused (metadata, named types or attributes in a runtime
   module, quoted names, a symbol defined twice), the files are compiled
   separately and nothing is inlined, silently; no current test reaches that
-  path. The merged link has been run only on Linux x86-64; on Windows and
-  macOS the merged IR was only compiled (`clang -c --target=...`), not linked
-  or run. `selfhost_llvm.rs` still links its test programs against separately
+  path. The merged link has been run on Linux x86-64, on macOS arm64/x86-64
+  runners and for the Windows GNU target under Wine. `selfhost_llvm.rs` still links its test programs against separately
   compiled runtime objects, so it does not exercise the merge;
   `selfhost_trainself`, parity and the train tool tests do. Statistics come from
   the `TRAIN_STATS` environment variable now, not a compile-time flag. It
@@ -227,7 +228,8 @@
 - **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).
 - **Windows requires the MSVC linker** (Visual Studio Build Tools with the
   "Desktop development with C++" workload). Set `TRAIN_LINKER` to override it.
-- **macOS is not tested.** Linux x86_64 is checked with `scripts/cross_check_linux.py` under WSL, not yet in CI.
+- **macOS: only the Train-written toolchain is supported and tested (CI);
+  the Rust tools (`trainc`) are not.** Linux x86_64 is checked with `scripts/cross_check_linux.py` under WSL, not yet in CI.
 - **Output is unbuffered.** Each piece of a `say` call is a separate `write` call.
 - **Windows text-mode output** converts `\n` to `\r\n`.
 - **Float output uses C `%g` notation** (`1e+21`), not Rust's positional form, and needs `strfromd` (glibc 2.25+) on Unix; macOS lacks `strfromd`.
@@ -344,10 +346,13 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
-- **`trainself` on other platforms (D-092).** macOS: the Unix platform files
-  use glibc/Linux names and constants (`stdout`, open flags, the
-  `dirent.d_name` offset, `utsname`); only compiling to objects has been
-  checked, nothing was linked or run. Native Windows with MSVC has not been
+- **`trainself` on other platforms (D-092).** macOS: supported through
+  `platform_macos.ll`/`fs_macos.ll` (D-097). Not run there: registry
+  commands, `train repair`, interactive `train debug`; a ticket ended by a
+  signal is reported as `exited with -3`; programs get the default 8 MB main
+  stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested.
+  `train test` on Linux needs the `timeout` command (coreutils); macOS and
+  Windows keep the limit in the tool. Native Windows with MSVC has not been
   re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
   `train build`/`train depart` were not run (there is no Windows clang).
   Linux arm64 was run under qemu-user, not on hardware.

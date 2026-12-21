@@ -14,7 +14,8 @@ included; `trainfmt`, `trainlint` and `trainlsp` are compared with the Rust
 tools on the repository corpus. The self-hosted C backend and its seed were
 retired (D-089).
 
-Known limits of v2.0.0: macOS has only been compiled to objects,
+Known limits of v2.0.0: on macOS only the Train-written toolchain is
+supported (arm64 and x86-64 GitHub runners, D-097),
 Linux arm64 has been run under qemu-user only and Windows under Wine with the
 GNU target only (D-092); the native back end (D-091) is Linux x86-64 only and
 lightly optimised (D-094); bootstrapping without clang needs an existing
@@ -106,7 +107,9 @@ code is 3.4 to 4.5 times slower than clang -O1 (29 to 61 times before), and
 2026-12-21, from x86-64 Linux (`scripts/trainself_cross_check.sh`): Linux
 arm64 under qemu-user, 150 of 150 checks, fixed point byte-identical. Windows
 `x86_64-w64-mingw32` under Wine, 149 of 149, fixed point identical, CodeView
-checked structurally. macOS: Mach-O objects only, nothing linked or run.
+checked structurally. macOS arm64 and x86-64 (2026-12-21, GitHub runners):
+the Train-written toolchain installs from the seeds with Apple clang and
+passes 36 + 149 checks (D-097).
 
 ## Language server in Train (D-077)
 
