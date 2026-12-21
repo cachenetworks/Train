@@ -375,8 +375,11 @@ fn show(d: token.Diag, path: Vec<i64>, src: Vec<i64>) {
 fn fs_path(path: Vec<i64>) {
     unsafe("selects a path buffer") { loco_fs_pick(0); };
     unsafe("empties the path buffer") { loco_fs_clear(); };
+    // In a Windows verbatim path (`\\?\...`) only `\` separates (see loader.open_path).
+    let verbatim = path.len() > 4 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92;
     for c in path.slice(0, path.len()) {
-        let byte = c as i32;
+        let mut byte = c as i32;
+        if verbatim && byte == 47 { byte = 92; }
         unsafe("appends one byte to the path buffer") { loco_fs_push(byte); };
     }
 }
@@ -482,7 +485,7 @@ fn load_core(entry: Vec<i64>, flag: Vec<i64>, here: Vec<i64>) -> Core {
         fail_at_entry(
             entry,
             String.from("T0089"),
-            "cannot read the core prelude `{loader.text(path)}`",
+            "cannot read the core prelude `{loader.text(libs.shown_file(found.dir, libs.k_prelude(), here))}`",
             String.from("A core library directory must contain `core.toml` and `prelude.carriage`.")
         );
     }
@@ -778,7 +781,7 @@ depart {
         library(entry, out_path, core);
         return;
     }
-    let out = loader.load(request);
+    let out = loader.load_with(request, loader.new_table(), loader.new_table(), windows());
     let mut lfiles: Vec<u64> = Vec.new();
     let mut lstarts: Vec<u64> = Vec.new();
     for d in out.diags.slice(0, out.diags.len()) {

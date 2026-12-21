@@ -961,7 +961,10 @@ fn cmd_debug(o: Opts) {
     }
     if !startable(program) {
         let shown = sys.t(program);
-        let why = sys.open_error(program);
+        // The Rust tool's wording: on Windows its process launcher says this
+        // for any program it cannot find.
+        let mut why = sys.open_error(program);
+        if windows() { why = String.from("program not found"); }
         tool_error("could not start `{shown}`: {why}");
     }
     let mut command: Vec<i64> = Vec.new();

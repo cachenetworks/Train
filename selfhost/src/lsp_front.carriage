@@ -79,7 +79,7 @@ pub fn find_libs(core_flag: Vec<i64>, railway_flag: Vec<i64>, no_railway: bool, 
         if !read.found {
             out = no_core(
                 String.from("T0089"),
-                "cannot read the core prelude `{loader.text(path)}`",
+                "cannot read the core prelude `{loader.text(libs.shown_file(found.dir, libs.k_prelude(), here))}`",
                 String.from("A core library directory must contain `core.toml` and `prelude.carriage`.")
             );
         } else {

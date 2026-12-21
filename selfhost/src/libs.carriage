@@ -94,7 +94,7 @@ fn path_in(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
 // separator, as trainc's `Path::join` does. The platform is read off `here`,
 // the directory of the running executable, which Windows gives with a drive
 // (`C:\...`) or as a UNC path (`\\...`).
-fn shown_in(dir: Vec<i64>, name: Vec<i64>, here: Vec<i64>) -> Vec<i64> {
+pub fn shown_in(dir: Vec<i64>, name: Vec<i64>, here: Vec<i64>) -> Vec<i64> {
     let windows = (here.len() > 1 && here[1] == 58) || (here.len() > 1 && here[0] == 92 && here[1] == 92);
     let mut out = dir;
     if out.len() > 0 {
@@ -295,6 +295,20 @@ pub fn version_matches(want: Vec<i64>, have: Vec<i64>) -> bool {
         i += 1;
     }
     true
+}
+
+// `name` in a library directory that `resolve` returned (it ends in `/`), as
+// it is shown in messages.
+pub fn shown_file(dir: Vec<i64>, name: Vec<i64>, here: Vec<i64>) -> Vec<i64> {
+    let mut bare: Vec<i64> = Vec.new();
+    let mut keep = dir.len();
+    if keep > 0 && dir[keep - 1] == 47 { keep -= 1; }
+    let mut i: u64 = 0;
+    while i < keep {
+        bare.push(dir[i]);
+        i += 1;
+    }
+    shown_in(bare, name, here)
 }
 
 // Read and validate `<dir>/<manifest>` against this compiler's version.
