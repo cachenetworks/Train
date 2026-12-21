@@ -186,3 +186,17 @@ jobs:
         shell: bash
         working-directory: selfhost
         run: ../target/debug/train test
+
+  # Temporary: only the test binaries that failed on Windows.
+  rust-quick:
+    if: github.ref == 'refs/heads/ci/windows' && contains(github.event.head_commit.message, '[rust-quick]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --no-fail-fast -p locomotive --test core_library --test modes --test selfhost_debuginfo --test selfhost_diagnostics --test selfhost_lint --test selfhost_lsp --test selfhost_llvm
+        timeout-minutes: 40
+      - run: cargo test --locked --no-fail-fast -p train-cli --test selfhost_train_tool
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20

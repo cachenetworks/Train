@@ -228,11 +228,16 @@ pub struct Read {
     pub bytes: Vec<i64>,
 }
 
+// A Windows verbatim path (`\\?\C:\...`, what Rust's `canonicalize` returns)
+// is not normalised by the system, so a `/` appended to one names nothing:
+// every `/` in such a path is opened as `\`.
 fn open_path(path: Vec<i64>) -> bool {
     unsafe("loco_path_clear resets the shim's path buffer") { loco_path_clear(); };
+    let verbatim = path.len() > 4 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92;
     let mut i: u64 = 0;
     while i < path.len() {
-        let byte = path[i] as i32;
+        let mut byte = path[i] as i32;
+        if verbatim && byte == 47 { byte = 92; }
         unsafe("loco_path_push appends one byte to the shim's path buffer") { loco_path_push(byte); };
         i += 1;
     }

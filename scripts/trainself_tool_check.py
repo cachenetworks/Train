@@ -488,12 +488,10 @@ def check_debug(c):
     app = os.path.join(work, "app")
     exe = c.native("build/debug/app" + c.exe)
     if c.win:
-        # Every word of the launch line is quoted, which cmd.exe's `echo`
-        # does not accept; a program built here stands for the debugger.
-        write(work + "/dbg.train", 'depart {\n    say("DBG");\n}\n')
-        c.run("trainself", ["dbg.train", "-o", "dbg.exe"], work)
-        code, out, err = c.run("train", ["debug", "-q", "--debugger", os.path.join("..", "dbg.exe"), "arg1", "arg two"], app)
-        c.same("train debug --debugger", (code, out, err), (0, "DBG\n", ""))
+        # cmd.exe's `echo` shows the command line as the tool wrote it: plain
+        # words as they are, the others quoted.
+        code, out, err = c.run("train", ["debug", "-q", "--debugger", "cmd /c echo DBG", "arg1", "arg two"], app)
+        c.ok("train debug --debugger", code == 0 and out.startswith("DBG ") and out.endswith(exe + ' arg1 "arg two"\n'), (code, out, err))
     else:
         code, out, err = c.run("train", ["debug", "-q", "--debugger", "echo DBG", "arg1", "arg two"], app)
         c.ok("train debug --debugger", code == 0 and out.startswith("DBG ") and out.endswith(exe + " arg1 arg two\n"), (code, out, err))

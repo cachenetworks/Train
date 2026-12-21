@@ -85,9 +85,25 @@ pub fn with_slash(dir: Vec<i64>) -> Vec<i64> {
     out
 }
 
-// `<dir>/<name>` as it is shown in messages.
+// `<dir>/<name>`.
 fn path_in(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
     join(with_slash(dir), name)
+}
+
+// `<dir>/<name>` as it is shown in messages: joined with the platform's
+// separator, as trainc's `Path::join` does. The platform is read off `here`,
+// the directory of the running executable, which Windows gives with a drive
+// (`C:\...`) or as a UNC path (`\\...`).
+fn shown_in(dir: Vec<i64>, name: Vec<i64>, here: Vec<i64>) -> Vec<i64> {
+    let windows = (here.len() > 1 && here[1] == 58) || (here.len() > 1 && here[0] == 92 && here[1] == 92);
+    let mut out = dir;
+    if out.len() > 0 {
+        let last = out[out.len() - 1];
+        if last != 47 && last != 92 {
+            if windows { out.push(92); } else { out.push(47); }
+        }
+    }
+    join(out, name)
 }
 
 pub fn is_dir(path: Vec<i64>) -> bool {
@@ -282,9 +298,9 @@ pub fn version_matches(want: Vec<i64>, have: Vec<i64>) -> bool {
 }
 
 // Read and validate `<dir>/<manifest>` against this compiler's version.
-pub fn check_manifest(kind: u64, dir: Vec<i64>) -> Found {
+pub fn check_manifest(kind: u64, dir: Vec<i64>, here: Vec<i64>) -> Found {
     let path = path_in(dir, manifest_bytes(kind));
-    let shown = loader.text(path);
+    let shown = loader.text(shown_in(dir, manifest_bytes(kind), here));
     let read = loader.read_file(path);
     if !read.found {
         return failure(
@@ -326,5 +342,5 @@ pub fn check_manifest(kind: u64, dir: Vec<i64>) -> Found {
 pub fn resolve(kind: u64, flag: Vec<i64>, env: Vec<i64>, here: Vec<i64>) -> Found {
     let found = locate(kind, flag, env, here);
     if !found.ok { return found; }
-    check_manifest(kind, found.dir)
+    check_manifest(kind, found.dir, here)
 }

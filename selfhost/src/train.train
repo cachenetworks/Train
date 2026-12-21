@@ -862,6 +862,28 @@ fn on_path(name: Vec<i64>) -> Vec<i64> {
     Vec.new()
 }
 
+// One word of a debugger's command line. On Windows a word of plain
+// characters is passed as it is and only the others are quoted, which is the
+// command line the Rust tool builds: a program that reads its raw command
+// line (`cmd /c echo`) sees the same text from both. Elsewhere every word is
+// quoted for the shell.
+fn word(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
+    if !windows() { return quoted(command, bytes); }
+    let mut plain = bytes.len() > 0;
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        let safe = (c >= 48 && c <= 58) || (c >= 64 && c <= 90) || (c >= 97 && c <= 122)
+            || c == 95 || c == 45 || c == 46 || c == 47 || c == 92 || c == 61 || c == 43 || c == 44 || c == 126;
+        if !safe { plain = false; }
+        i += 1;
+    }
+    if !plain { return quoted(command, bytes); }
+    let mut out = command;
+    out.push(32);
+    sys.cat(out, bytes)
+}
+
 // Whether `program` can be started: a path to a file, or a name on `PATH`.
 fn startable(program: Vec<i64>) -> bool {
     let mut i: u64 = 0;
@@ -944,10 +966,10 @@ fn cmd_debug(o: Opts) {
     }
     let mut command: Vec<i64> = Vec.new();
     if windows() { command.push(34); }
-    command = quoted(command, program);
+    command = word(command, program);
     k = 0;
     while k < args.len() {
-        command = quoted(command, args[k]);
+        command = word(command, args[k]);
         k += 1;
     }
     if windows() { command.push(34); }
@@ -1730,10 +1752,22 @@ fn cmd_login(o: Opts) {
 
 // ---- doc (Manual) ----
 
-// The Unix wording for a path that could not be created or written (on
-// Windows, the wording for a missing path).
+// The operating system's wording for a path that could not be created or
+// written, as the Rust tool reports it. Windows: a directory where a file is
+// to be written refuses access, a file where a directory is to be created
+// already exists, and anything else is a missing path.
 fn write_error(path: Vec<i64>) -> String {
-    if windows() { return sys.open_error(path); }
+    if windows() {
+        if sys.is_dir(path) { return String.from("Access is denied. (os error 5)"); }
+        let mut above = project.parent_dir(path);
+        while above.ok {
+            let k = sys.kind(above.dir);
+            if k == 2 { break; }
+            if k != 0 { return String.from("Cannot create a file when that file already exists. (os error 183)"); }
+            above = project.parent_dir(above.dir);
+        }
+        return sys.open_error(path);
+    }
     if sys.is_dir(path) { return String.from("Is a directory (os error 21)"); }
     let mut up = project.parent_dir(path);
     while up.ok {

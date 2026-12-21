@@ -167,10 +167,13 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         command.env("TRAIN_DEPOT", depot);
     }
     let out: Output = command.output().unwrap();
+    // Line endings are compared as LF: on Windows the Train-written tool and
+    // the programs both tools build write through C text streams (CRLF),
+    // while the Rust tool writes LF.
     Run {
         code: out.status.code().unwrap_or(-1),
-        out: String::from_utf8_lossy(&out.stdout).into_owned(),
-        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        err: String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
     }
 }
 
@@ -180,7 +183,9 @@ fn norm(text: &str, roots: &[&Path]) -> String {
     let mut t = text.replace('\r', "");
     for root in roots {
         let r = root.to_string_lossy().into_owned();
-        for variant in [format!("\\\\?\\{r}"), r.clone(), r.replace('\\', "/")] {
+        // Also the verbatim form with `/`, as the tools show canonical paths.
+        for variant in [format!("\\\\?\\{r}"), format!("//?/{}", r.replace('\\', "/")), r.clone(), r.replace('\\', "/")]
+        {
             t = t.replace(&variant, "WS");
         }
     }

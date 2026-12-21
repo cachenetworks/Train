@@ -155,14 +155,26 @@ machine's `PATH` first and the job fails if either can still be found.
 5. The tool checks of step 2 (without the cases) against the installed
    toolchain.
 
-Results of the run of RESULT_DATE: RESULT_TEXT
+Results of the run of 2026-12-21
+(<https://github.com/cachenetworks/Train/actions/runs/50813717580>), both
+jobs green:
+
+| | MSVC target (clang 20.1.8) | llvm-mingw (clang 23.1.8) |
+|-|----------------------------|---------------------------|
+| 1. Fixed point, seeds equal | yes | yes |
+| 2. Cases and tool checks | 254 passed, 0 failed (150 + 104; the missing-clang group skipped) | 259 passed, 0 failed (150 + 109) |
+| 3. `install.ps1` | installed, layout complete | installed, layout complete |
+| 4. New project from `cmd.exe` and PowerShell | passed; a debug build leaves a PDB | passed; no PDB |
+| 5. Tool checks on the installed toolchain | 104 passed, 0 failed | 109 passed, 0 failed |
 
 From Linux, the same two scripts run the Windows executables under Wine with
 a Windows clang (`--wine`; an unpacked llvm-mingw in a `WINEPATH` directory),
 and `scripts/trainself_cross_check.sh windows-gnu` uses them when
 `TRAIN_WINDOWS_CLANG_DIR` names that clang's `bin` directory. Run on
-RESULT_DATE on Arch Linux x86-64 with Wine 11.21 and llvm-mingw 20261215:
-WINE_TEXT Without a Windows clang the script
+2026-12-21 on Arch Linux x86-64 with Wine 11.21 and llvm-mingw 20261215: 261
+checks pass, 0 fail (the bootstrap with its fixed point, 150 cases, 109 tool
+checks, and a PDB that names the source file for `trainself -g` with
+`-Wl,--pdb=`). Without a Windows clang the script
 falls back to replaying `trainself.exe`'s clang command lines with the host
 clang, as described further down (154 checks pass, 0 fail on the same day).
 PowerShell is not run under Wine, so `install.ps1` is checked on Windows only.

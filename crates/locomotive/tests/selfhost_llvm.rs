@@ -933,9 +933,11 @@ fn llvm_backend_matches_trainc() {
     assert!(passed >= MIN_PASSING_PROGRAMS, "only {passed} programs passed through LLVM");
 }
 
-/// A C import from a system library: `sqrt`, `pow` and `fabsf` from libm,
+/// A C import from a system library: `sqrt`, `pow` and `sqrtf` from libm,
 /// linked with `-lm` here and `--link-lib m` for trainc. (On Windows they are
-/// in the C runtime that is linked anyway.)
+/// in the C runtime that is linked anyway; `sqrtf` stands for the `f32`
+/// imports because the UCRT exports it, while `fabsf` is only an inline
+/// function in its headers.)
 #[test]
 fn llvm_foreign_floats_from_libm() {
     let Some(clang) = find_clang() else {
@@ -945,15 +947,15 @@ fn llvm_foreign_floats_from_libm() {
     let tools = build_tools(clang);
     let source = r#"unsafe extern "C" fn sqrt(x: f64) -> f64;
 unsafe extern "C" fn pow(x: f64, y: f64) -> f64;
-unsafe extern "C" fn fabsf(x: f32) -> f32;
+unsafe extern "C" fn sqrtf(x: f32) -> f32;
 fn root(x: f64) -> f64 { unsafe("sqrt is total") { sqrt(x) } }
 depart {
     say(root(2.0));
     say(root(-1.0));
     let e = 10.0;
     say(unsafe("pow is total") { pow(2.0, e) });
-    let a: f32 = -1.5;
-    say(unsafe("fabsf is total") { fabsf(a) });
+    let a: f32 = 2.25;
+    say(unsafe("sqrtf is total") { sqrtf(a) });
     say(root(unsafe("pow is total") { pow(3.0, 2.0) }) as i64);
 }"#;
     let (status, ir) = run_driver(&tools.compile, source.as_bytes(), &tools.root);
@@ -983,7 +985,7 @@ depart {
     assert_eq!(expected.status.code(), Some(0));
     assert_eq!(actual.status.code(), Some(0), "{}", String::from_utf8_lossy(&actual.stderr));
     assert_eq!(String::from_utf8_lossy(&actual.stdout), String::from_utf8_lossy(&expected.stdout));
-    assert!(String::from_utf8_lossy(&expected.stdout).starts_with("1.4142135623730951\n"));
+    assert!(String::from_utf8_lossy(&expected.stdout).replace("\r\n", "\n").starts_with("1.4142135623730951\n"));
     let _ = std::fs::remove_dir_all(&tools.dir);
 }
 

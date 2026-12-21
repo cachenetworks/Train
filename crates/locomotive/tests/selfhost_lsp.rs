@@ -116,8 +116,15 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
 
 /// The `signal` binary next to the test executables, building it if needed.
 fn signal() -> PathBuf {
+    // The profile directory (`target/debug`): the nearest directory of that
+    // name above this test executable, wherever Cargo keeps test executables
+    // below it (`deps/`, or `build/<package>/<hash>/` in newer layouts).
     let exe = std::env::current_exe().unwrap();
-    let debug = exe.parent().unwrap().parent().unwrap().to_path_buf();
+    let debug = exe
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "debug" || name == "release"))
+        .expect("the test runs from a Cargo profile directory")
+        .to_path_buf();
     let path = debug.join(locomotive::exe_name("signal"));
     // Always build: a `signal` left from an older checkout answers differently
     // (cargo does nothing when it is current).

@@ -286,11 +286,11 @@ fn trainself_g_emits_debug_information() {
     ts.build(&entry, &exe, &["-g"]);
     let out = run_in(&exe, &work);
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), EXPECTED);
     let exe0 = work.join(locomotive::exe_name("prog0"));
     ts.build(&entry, &exe0, &["-g", "--link", "-O0"]);
     let out = run_in(&exe0, &work);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), EXPECTED);
 
     if !tool_works("llvm-dwarfdump", "--version") {
         println!("skipped the DWARF checks: llvm-dwarfdump not found");
@@ -536,7 +536,7 @@ fn trainself_g_names_functions_like_trainc_and_maps_every_file() {
     let exe = work.join(locomotive::exe_name("names"));
     ts.build(&entry, &exe, &["-g", "--link", "-O0"]);
     let out = run_in(&exe, &work);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), NAMES_EXPECTED);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), NAMES_EXPECTED);
 
     if !tool_works("llvm-dwarfdump", "--version") {
         println!("skipped the DWARF checks: llvm-dwarfdump not found");
