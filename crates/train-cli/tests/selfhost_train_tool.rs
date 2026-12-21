@@ -1813,15 +1813,24 @@ fn depot_server(tag: &str) -> Option<DepotServer> {
     Some(DepotServer { child, url, data })
 }
 
-/// A token from `POST /depot/api/v1/tokens`, through `curl`.
+/// The account `label` and a token for it, from `POST /depot/api/v1/accounts`
+/// and `POST /depot/api/v1/tokens`, through `curl`.
 fn issue_token(base: &str, label: &str) -> String {
-    let out = Command::new("curl")
-        .args(["-s", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary"])
-        .arg(format!("{{\"name\": \"{label}\"}}"))
-        .arg(format!("{base}/depot/api/v1/tokens"))
-        .output()
-        .unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let post = |path: &str, body: String| {
+        Command::new("curl")
+            .args(["-s", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary"])
+            .arg(body)
+            .arg(format!("{base}/depot/api/v1/{path}"))
+            .output()
+            .unwrap()
+            .stdout
+    };
+    post("accounts", format!("{{\"name\": \"{label}\", \"password\": \"a long test password\"}}"));
+    let out = post(
+        "tokens",
+        format!("{{\"account\": \"{label}\", \"password\": \"a long test password\", \"name\": \"{label}\"}}"),
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out).unwrap();
     value["token"].as_str().unwrap().to_string()
 }
 

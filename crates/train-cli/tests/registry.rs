@@ -120,16 +120,23 @@ fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(ureq::Agent::config_builder().http_status_as_error(false).build())
 }
 
-/// Issue a token through `POST /depot/api/v1/tokens`.
+/// Create the account `label` and issue a token for it through
+/// `POST /depot/api/v1/accounts` and `POST /depot/api/v1/tokens`.
 fn issue_token(base: &str, label: &str) -> String {
-    let body = format!("{{\"name\": \"{label}\"}}");
-    let mut resp = agent()
-        .post(&format!("{base}/depot/api/v1/tokens"))
-        .header("Content-Type", "application/json")
-        .send(body.as_bytes())
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 201);
-    let text = resp.body_mut().read_to_string().unwrap();
+    let post = |path: &str, body: String| {
+        let mut resp = agent()
+            .post(&format!("{base}/depot/api/v1/{path}"))
+            .header("Content-Type", "application/json")
+            .send(body.as_bytes())
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 201, "{path}");
+        resp.body_mut().read_to_string().unwrap()
+    };
+    post("accounts", format!("{{\"name\": \"{label}\", \"password\": \"a long test password\"}}"));
+    let text = post(
+        "tokens",
+        format!("{{\"account\": \"{label}\", \"password\": \"a long test password\", \"name\": \"{label}\"}}"),
+    );
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     value["token"].as_str().unwrap().to_string()
 }
@@ -355,20 +362,26 @@ fn https_registry_reaches_the_tls_layer_without_panicking() {
 #[test]
 fn token_requests_are_validated_and_rate_limited() {
     let Some(srv) = Server::start("ratelimit", &[("DEPOT_RATE_TOKENS_PER_MINUTE", "4")]) else { return };
-    let post = |body: &str| {
+    let send = |path: &str, body: &str| {
         let mut resp = agent()
-            .post(&format!("{}/depot/api/v1/tokens", srv.url))
+            .post(&format!("{}/depot/api/v1/{path}", srv.url))
             .header("Content-Type", "application/json")
             .send(body.as_bytes())
             .unwrap();
         (resp.status().as_u16(), resp.body_mut().read_to_string().unwrap_or_default())
     };
-    assert_eq!(post("{\"name\": \"\"}").0, 400);
+    let post = |body: &str| send("tokens", body);
+    assert_eq!(send("accounts", "{\"name\": \"one\", \"password\": \"a long test password\"}").0, 201);
+    assert_eq!(send("accounts", "{\"name\": \"one\", \"password\": \"a long test password\"}").0, 409);
+    assert_eq!(send("accounts", "{\"name\": \"two\", \"password\": \"short\"}").0, 400);
+    // A token belongs to an account, so a bare label is refused.
+    assert_eq!(post("{\"name\": \"one\"}").0, 400);
     assert_eq!(post("not json").0, 400);
-    assert_eq!(post("{\"name\": \"one\"}").0, 201);
+    assert_eq!(post("{\"account\": \"one\", \"password\": \"the wrong password\", \"name\": \"one\"}").0, 401);
+    let good = "{\"account\": \"one\", \"password\": \"a long test password\", \"name\": \"one\"}";
+    assert_eq!(post(good).0, 201);
     // Rejected requests still count: the fifth request in the minute is refused.
-    assert_eq!(post("{\"name\": \"two\"}").0, 201);
-    let (status, body) = post("{\"name\": \"three\"}");
+    let (status, body) = post(good);
     assert_eq!(status, 429, "{body}");
     // Only the issued tokens are stored, hashed.
     let stored = fs::read_to_string(srv.data.join("tokens.json")).unwrap();
