@@ -134,7 +134,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Memory-safety review (internal, [audit](docs/MEMORY_SAFETY_AUDIT.md#phase-7))
 - [x] Compatibility test suite ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); documentation examples are now tested)
 - [x] Compile-time and runtime performance work (host ISA reuse and redirected output batching)
-- [x] Platform validation ([docs/PLATFORMS.md](docs/PLATFORMS.md): Windows and Linux; macOS not yet supported)
+- [x] Platform validation ([docs/PLATFORMS.md](docs/PLATFORMS.md): Windows and Linux; macOS: Train-written toolchain supported, Rust tools not)
 - [x] Installers (`scripts/install.sh`, `scripts/install.ps1`, `scripts/package.py` release archives)
 - [x] Published documentation and tutorials (https://trainlang.xyz/learn.html and /docs/, rendered from this repository)
 - [x] Stable release ([v1.0.0](https://github.com/cachenetworks/Train/releases/tag/v1.0.0): Windows and Linux x86-64 archives)
@@ -218,7 +218,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
   - [x] Run the Unix platform files on Linux arm64 (qemu-user emulation, 2026-12-21: 150 of 150 checks, fixed point byte-identical; `scripts/trainself_cross_check.sh`, D-092)
-  - [ ] macOS: `platform_unix.ll`/`fs_unix.ll` need macOS values (`__stdoutp`, open flags, `dirent`/`utsname` layout); link and run on hardware (only compiling to Mach-O objects was checked)
+  - [x] macOS: `platform_macos.ll`/`fs_macos.ll`; installed and run on macOS arm64 and x86-64 GitHub runners (D-097, `scripts/trainself_macos_check.sh`)
   - [x] Run the Windows path again after the changes of 2026-12-20/21: done under Wine with the `x86_64-w64-mingw32` target (2026-12-21: 149 of 149 checks, fixed point identical, CodeView checked structurally)
   - [ ] Re-run natively on Windows with the MSVC target (not possible on the development machine)
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
@@ -228,7 +228,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)
   - [x] Retire the Rust compiler `trainc` as the shipped toolchain and stage 0, on Linux x86-64: the default `scripts/install.sh` installs the Train-written toolchain with no Rust; `trainc` stays in the repository as the test reference (D-096; `selfhost_install`)
-  - [ ] Windows Rust-free installer (`install.ps1` still installs the Rust tools); macOS
+  - [ ] Windows Rust-free installer (`install.ps1` still installs the Rust tools)
   - [ ] `train help` listing `--backend` (the text is compared byte for byte with the Rust tool's)
   - [ ] A Train port of `junction`, or a decision that it is not needed
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers

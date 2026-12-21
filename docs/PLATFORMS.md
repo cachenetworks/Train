@@ -199,7 +199,7 @@ both runners, 36 checks of the script and the 149 of
 - `fs_macos.ll` does not follow a symlink when it opens a private file
   (`scripts/cross/nofollow_check.ll`).
 
-What macOS needed (D-09X):
+What macOS needed (D-097):
 
 - `selfhost/rt/platform_macos.ll` and `fs_macos.ll` stand for
   `platform_unix.ll` and `fs_unix.ll`. The seeds are unchanged in kind: one
