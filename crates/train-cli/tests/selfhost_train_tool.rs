@@ -2484,6 +2484,8 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
             if let Some(found) = which_on_path(name) {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(&found, bin.join(name)).unwrap();
+                #[cfg(not(unix))]
+                let _ = found;
             }
         }
         let base = scratch("debug-nodebugger");

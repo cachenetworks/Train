@@ -17,6 +17,9 @@
 //! Each case works in a directory under Cargo's target directory that is
 //! removed afterwards, also when the case fails. The slow cases run only on
 //! Linux x86-64 (the native back end's one target) with clang and python3.
+//! The file is Unix only (`install.sh`, symlinked commands); the Windows
+//! installer is checked by `.github/workflows/platforms-windows.yml`.
+#![cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
