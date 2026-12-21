@@ -9,23 +9,34 @@ carriage native;
 // anything else is refused with a message (`ok` false, `why` says why and
 // on which line) and nothing is written.
 //
-// Code generation is one function at a time, in two passes over its text:
+// Code generation is one function at a time, in three walks over its text
+// (D-094):
 //
-//   scan   gives every value a place in the stack frame. An `alloca`, and a
-//          `getelementptr` with constant indices from one, is a known frame
-//          address and needs no code. Labels and their `phi` lines are noted.
-//   emit   translates one instruction after another: operands are loaded
-//          into rax, rcx and rdx (xmm0 and xmm1 for floats), the result is
-//          stored into the value's slot. No value lives in a register
-//          between two instructions.
+//   scan       notes every value, label and `phi`. An `alloca`, and a
+//              `getelementptr` with constant indices from one, is a known
+//              frame address and needs no code.
+//   rehearsal  runs the emitter with its output thrown away (`dry`) and
+//              records where each value is read and written, the blocks and
+//              the jumps between them, and where calls are. An `alloca` of a
+//              scalar that is only loaded and stored becomes a value itself.
+//   emit       after `allocate` has given the values registers or frame
+//              slots (liveness over the blocks, then a linear scan),
+//              translates one instruction after another. rax, rcx, rdx and
+//              r11 (xmm0 and xmm1 for floats) are scratch; a value that
+//              got no register is loaded and stored around its use. Floats
+//              and aggregates always live in the frame.
 //
-// Integers narrower than 64 bits are kept zero-extended in their slots.
+// Both walks of the emitter must take the same decisions; where the
+// rehearsal cannot know one yet (an aggregate that is read in place), the
+// function is checked afterwards and generated again without it (`redo`).
+//
+// Integers narrower than 64 bits are kept zero-extended.
 // Scalars are passed as the System V ABI passes them, so calls into the C
 // library and calls back from it (thread entry, exit handlers) work. An
 // aggregate is passed as the address of the caller's copy, which the callee
-// copies into its own frame; an aggregate result is written through an
-// address the caller passes first (as `sret` does). Only Train code passes
-// aggregates, so the convention need match nothing else.
+// reads in place and does not write; an aggregate result is written through
+// an address the caller passes first (as `sret` does). Only Train code
+// passes aggregates, so the convention need match nothing else.
 //
 // The executable is an ELF64 `ET_EXEC` at a fixed address, dynamically
 // linked: `PT_INTERP`, `DT_NEEDED` for libc.so.6 and libm.so.6, one
