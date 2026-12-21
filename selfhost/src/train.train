@@ -22,6 +22,7 @@ board manual;
 board tar;
 board registry;
 board irlink;
+board native;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -40,6 +41,12 @@ board irlink;
 // system `curl` (registry.carriage); `repl` is Platform; `debug` is
 // Conductor, built with the compiler's debug information (`-g`). See
 // DECISIONS.md D-072.
+//
+// Programs are linked with clang by default. `--backend native` (or
+// TRAIN_BACKEND=native) writes Linux x86-64 executables with the native back
+// end instead (native.carriage, D-091), with no clang, assembler or linker;
+// that is also chosen, with a notice, when clang is not found on Linux x86-64
+// (D-096). Native builds carry no debug information.
 
 unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
@@ -63,6 +70,18 @@ fn argument(n: i32) -> Vec<i64> {
 
 // The directory holding this executable, ending in a separator.
 fn own_dir() -> Vec<i64> {
+    let path = own_path();
+    let mut cut: u64 = 0;
+    let mut k: u64 = 0;
+    while k < path.len() {
+        if path[k] == 47 || path[k] == 92 { cut = k + 1; }
+        k += 1;
+    }
+    sys.sub(path, 0, cut)
+}
+
+// The path of this executable.
+fn own_path() -> Vec<i64> {
     let mut path: Vec<i64> = Vec.new();
     let mut i: i32 = 0;
     loop {
@@ -71,13 +90,26 @@ fn own_dir() -> Vec<i64> {
         path.push(byte as i64);
         i += 1;
     }
-    let mut cut: u64 = 0;
-    let mut k: u64 = 0;
-    while k < path.len() {
-        if path[k] == 47 || path[k] == 92 { cut = k + 1; }
-        k += 1;
-    }
-    sys.sub(path, 0, cut)
+    path
+}
+
+// Whether executables written by the native back end run here: this tool is
+// itself an ELF64 little-endian x86-64 executable for System V or Linux.
+fn native_target() -> bool {
+    if windows() { return false; }
+    let head = loader.read_head(own_path(), 20);
+    head.len() == 20 && head[0] == 127 && head[1] == 69 && head[2] == 76 && head[3] == 70
+        && head[4] == 2 && head[5] == 1 && (head[7] == 0 || head[7] == 3)
+        && head[18] == 62 && head[19] == 0
+}
+
+// Whether clang can be found: TRAIN_CLANG, `clang` on PATH, or the default
+// Windows install.
+fn clang_available() -> bool {
+    let named = sys.env(sys.b(String.from("TRAIN_CLANG")));
+    if named.ok && named.text.len() > 0 { return true; }
+    if windows() && sys.is_file(sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe"))) { return true; }
+    on_path(sys.b(String.from("clang"))).len() > 0
 }
 
 struct Opts {
@@ -106,6 +138,10 @@ struct Opts {
     debugger: Vec<i64>,
     has_debugger: bool,
     debug_info: bool,
+    // Programs are built by the native back end rather than clang; `auto_native`
+    // when that was chosen because clang is missing.
+    native: bool,
+    auto_native: bool,
 }
 
 struct OptsOut {
@@ -140,6 +176,8 @@ fn new_opts() -> Opts {
         debugger: Vec.new(),
         has_debugger: false,
         debug_info: false,
+        native: false,
+        auto_native: false,
     }
 }
 
@@ -166,6 +204,7 @@ fn is(a: Vec<i64>, flag: String) -> bool {
 
 fn parse_opts(count: i32) -> OptsOut {
     let mut o = new_opts();
+    let mut backend: Vec<i64> = Vec.new();
     let mut n: i32 = 2;
     while n < count {
         let a = argument(n);
@@ -216,6 +255,13 @@ fn parse_opts(count: i32) -> OptsOut {
             o.registry = argument(n);
             o.has_registry = true;
             n += 1;
+        } else if is(a, String.from("--backend")) {
+            let v = argument(n);
+            if !more || (!is(v, String.from("clang")) && !is(v, String.from("native"))) {
+                return opts_fail(String.from("--backend must be `clang` or `native`"));
+            }
+            n += 1;
+            backend = v;
         } else if is(a, String.from("--local")) { o.local = true; }
         else if is(a, String.from("--message-format")) {
             let v = argument(n);
@@ -239,6 +285,20 @@ fn parse_opts(count: i32) -> OptsOut {
         }
     }
     if o.json { o.quiet = true; }
+    if backend.len() == 0 {
+        let named = sys.env(sys.b(String.from("TRAIN_BACKEND")));
+        if named.ok && named.text.len() > 0 {
+            if !is(named.text, String.from("clang")) && !is(named.text, String.from("native")) {
+                return opts_fail(String.from("TRAIN_BACKEND must be `clang` or `native`"));
+            }
+            backend = named.text;
+        }
+    }
+    if backend.len() > 0 { o.native = is(backend, String.from("native")); }
+    else if native_target() && !clang_available() {
+        o.native = true;
+        o.auto_native = true;
+    }
     OptsOut { ok: true, err: String.new(), o: o }
 }
 
@@ -433,7 +493,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         tool_error("cannot read `{shown}`: {why}");
     }
     // One front-end pass: with debug information when the IR is wanted.
-    let mut built = if want_ir && o.debug_info { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
+    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
     show_diags(o, p, built, true);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -571,6 +631,7 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     }
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
+    if o.native { return link_native(o, p, ir_path, rt, exe); }
     let clang = find_clang();
     let mut platform = sys.b(String.from("platform_unix.ll"));
     if windows() { platform = sys.b(String.from("platform_windows.ll")); }
@@ -618,6 +679,48 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     String.new()
 }
 
+// `link_program` with the native back end: the program and runtime IR are
+// merged into one module and written as an executable here, with no clang.
+fn link_native(o: Opts, p: Proj, ir_path: Vec<i64>, rt: Vec<i64>, exe: Vec<i64>) -> String {
+    if !native_target() {
+        sys.remove(ir_path);
+        return String.from("`--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang`");
+    }
+    if p.m.native.len() > 0 {
+        sys.remove(ir_path);
+        return String.from("the manifest's native inputs need a linker, which `--backend native` does not use; use `--backend clang`");
+    }
+    let mut parts = loader.new_table();
+    parts.add(ir_path);
+    parts.add(sys.join_native(rt, sys.b(String.from("rt.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("arith.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("mem.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("exit.ll"))));
+    parts.add(sys.join_native(rt, sys.b(String.from("platform_unix.ll"))));
+    let whole = irlink.merge_bytes(parts);
+    sys.remove(ir_path);
+    if !whole.ok { return "`--backend native` needs the IR modules merged into one, which failed: {whole.why}"; }
+    let built = native.build(whole.bytes);
+    if !built.ok { return "the native back end cannot translate this program ({built.why}); use `--backend clang`"; }
+    // A new file, so that an executable that is running is not written into.
+    sys.remove(exe);
+    let wrote = sys.write(exe, built.image);
+    let marked = sys.make_executable(exe);
+    if !wrote || !marked {
+        let shown = sys.t(exe);
+        return "cannot write `{shown}`";
+    }
+    stage(o, String.from("Coupling carriages (linking)"), String.from("Linked"));
+    String.new()
+}
+
+// Said once by the commands that build programs when clang was not found.
+fn backend_notice(o: Opts) {
+    if o.auto_native && !o.json {
+        sys.err(String.from("note: clang not found; building with the native back end (`--backend native`): no clang is needed, but the code is slower"));
+    }
+}
+
 // Generate code for `entry` and link it into `exe`.
 fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>) {
     let ir = compile_entry(o, p, entry, true);
@@ -634,7 +737,8 @@ fn src_entry(p: Proj) -> Vec<i64> {
 // `--release` does not.
 fn assemble(given: Opts) -> Vec<i64> {
     let mut o = given;
-    if !o.release { o.debug_info = true; }
+    if !o.release && !o.native { o.debug_info = true; }
+    backend_notice(o);
     check_target(o);
     let p = project(o);
     header(o);
@@ -742,6 +846,9 @@ fn startable(program: Vec<i64>) -> bool {
 // first of lldb and gdb on `PATH` (cdb, windbgx, lldb, gdb, devenv on
 // Windows), or `--debugger <command>`.
 fn cmd_debug(o: Opts) {
+    if o.native {
+        tool_error(String.from("`train debug` needs clang: the native back end writes no debug information (install clang or set TRAIN_CLANG)"));
+    }
     let mut quiet = o;
     quiet.release = false;
     quiet.debug_info = true;
@@ -1066,6 +1173,7 @@ fn cmd_test(o: Opts) {
         return;
     }
     let work = sys.join_native(sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), profile(o)), sys.b(String.from("tickets")));
+    backend_notice(o);
     let mut quiet = o;
     quiet.quiet = true;
     let mut passed: u64 = 0;

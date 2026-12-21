@@ -47,6 +47,7 @@ unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
 unsafe extern "C" fn loco_text_clear();
 unsafe extern "C" fn loco_text_push(byte: i32);
 unsafe extern "C" fn loco_run() -> i32;
+unsafe extern "C" fn loco_text_exec() -> i32;
 
 fn alphabet() -> String {
     String.from(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{{|}}~")
@@ -395,6 +396,19 @@ pub fn write(path: Vec<i64>, bytes: Vec<i64>) -> bool {
     }
     let closed = unsafe("finishes the file") { loco_fs_w_close() };
     closed == 1
+}
+
+// Mark the file at `path` executable (Unix permission bits; see cli.ll).
+pub fn make_executable(path: Vec<i64>) -> bool {
+    unsafe("names the file") { loco_text_clear(); };
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let c = path[i] as i32;
+        unsafe("names the file") { loco_text_push(c); };
+        i += 1;
+    }
+    let r = unsafe("makes the file executable") { loco_text_exec() };
+    r == 1
 }
 
 // Send standard output to `path` (replacing it) until `finish_output`.

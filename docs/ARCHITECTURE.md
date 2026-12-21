@@ -100,4 +100,7 @@ clang either: `selfhost/src/native.carriage` reads the same merged IR text,
 generates x86-64 code (values in registers by a linear scan, small functions
 in place; D-094) and writes a dynamically linked ELF
 executable, so only the C library remains at run time. Building `trainself`
-itself from the seeds still needs clang.
+from the seeds needs clang; an existing `trainself` rebuilds itself and the
+tools natively without it (`trainself_bootstrap.py --from-trainself`, D-096).
+`scripts/install.sh` installs this Train-written toolchain on Linux x86-64 by
+default; `trainc` and the Rust crates stay as the differential test oracle.
