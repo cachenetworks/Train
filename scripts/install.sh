@@ -23,7 +23,8 @@
 # installs them as a Junction toolchain and puts `train`, `trainc`, `signal`
 # and `junction` launchers in $TRAIN_HOME/bin.
 #
-# With --modify-path, $TRAIN_HOME/bin is appended to PATH in ~/.profile;
+# With --modify-path, $TRAIN_HOME/bin is appended to PATH in ~/.profile (on
+# macOS with zsh as the login shell, ~/.zprofile, which is what zsh reads);
 # otherwise the command to do so is printed.
 set -eu
 cd "$(dirname "$0")/.."
@@ -120,8 +121,10 @@ case ":$PATH:" in
 *":$BIN:"*) ;;
 *)
     if [ "$modify" = yes ]; then
-        printf '\nexport PATH="%s:$PATH"\n' "$BIN" >>"$HOME/.profile"
-        echo "Added $BIN to PATH in ~/.profile (open a new shell)."
+        profile=.profile
+        case "$(uname -s):${SHELL:-}" in Darwin:*/zsh) profile=.zprofile ;; esac
+        printf '\nexport PATH="%s:$PATH"\n' "$BIN" >>"$HOME/$profile"
+        echo "Added $BIN to PATH in ~/$profile (open a new shell)."
     else
         echo "Add it to PATH:  export PATH=\"$BIN:\$PATH\""
     fi

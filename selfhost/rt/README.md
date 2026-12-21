@@ -25,9 +25,9 @@ language cannot express:
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics, checked `as` (integer and float to integer, with trainc's per-type panic messages) and checked negation |
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims), binary standard output and flush (`trainlsp`) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`), testing for a directory (library lookup, D-076), and writing further files, exit with a chosen status and pointing standard output at standard error (`trainfmt`, D-073); for the native back end (D-091): a decimal float constant to its bits through `strtod` (`loco_num_*`) and marking the written file executable (`loco_text_exec`) |
-| `fs.ll` | for the project tool: file and directory services, environment, SHA-256, writing files, redirecting standard output, a process with a time limit, exit with a chosen status (`fs_windows.ll` / `fs_unix.ll` hold the system-dependent part) |
+| `fs.ll` | for the project tool: file and directory services, environment, SHA-256, writing files, redirecting standard output, a process with a time limit, exit with a chosen status (`fs_windows.ll` / `fs_unix.ll` / `fs_macos.ll` hold the system-dependent part) |
 | `exit.ll` | printing object counts at exit when `TRAIN_STATS` is set |
-| `platform_windows.ll`, `platform_unix.ll` | standard error, binary standard input and output, arguments, own path, `tr_fmt_g` (`%.*g` through the C library's `snprintf`, used to print floats), `tr_make_exec` (`chmod` to 0755 on Unix; on Windows it does nothing), and the thread, lock and condition-variable primitives of the task runtime (Win32 `_beginthreadex` and SRW locks; pthreads). The Unix file has been run on Linux x86-64 (D-075; floats, tasks and `fs_unix.ll` on 2026-12-20) and on Linux arm64 under qemu-user (2026-12-21); the Windows file under Wine with the `x86_64-w64-mingw32` target (2026-12-21). macOS has only been compiled to objects (docs/PLATFORMS.md). |
+| `platform_windows.ll`, `platform_unix.ll`, `platform_macos.ll` | `tr_is_windows` and `tr_is_macos` (which platform this is), standard error, binary standard input and output, arguments, own path, `tr_fmt_g` (`%.*g` through the C library's `snprintf`, used to print floats), `tr_make_exec` (`chmod` to 0755 on Unix; on Windows it does nothing), and the thread, lock and condition-variable primitives of the task runtime (Win32 `_beginthreadex` and SRW locks; pthreads). The Unix file has been run on Linux x86-64 (D-075; floats, tasks and `fs_unix.ll` on 2026-12-20) and on Linux arm64 under qemu-user (2026-12-21); the Windows file under Wine with the `x86_64-w64-mingw32` target (2026-12-21); the macOS files on macOS arm64 and x86-64 (GitHub Actions runners, 2026-12-21; docs/PLATFORMS.md). |
 
 The C library supplies `malloc`, `realloc`, `free`, `memcpy`, `memcmp`,
 `putchar` and `exit`, declared as `unsafe extern "C"` in `rt.carriage`.
@@ -39,9 +39,25 @@ library (`snprintf` through `tr_fmt_g`, and `strtod`) from the IR files.
 
 Checked arithmetic needs wrapping and unsigned operations that Train does not
 have, which is why it is IR. A program needs `rt.ll`, `arith.ll`, `mem.ll`,
-`exit.ll` and one platform file; only the compiler and the tools built with
+`exit.ll` and one platform file (`platform_unix.ll` on Linux,
+`platform_macos.ll` on macOS, `platform_windows.ll` on Windows; `trainself`
+and `train` pick it by asking `loco_is_windows` and `loco_is_macos`); only the compiler and the tools built with
 it (`trainfmt`, `trainlint`, `trainlsp`, `train`) need `io.ll` and `cli.ll`,
 and only `train` needs the `fs` files.
+
+## macOS
+
+`platform_macos.ll` and `fs_macos.ll` are the Darwin counterparts of the Unix
+files, for arm64 and x86-64 alike (the IR has no target triple). They differ
+where Darwin does: the `stdout` stream is `__stdoutp`; arguments, the
+executable's path and the environment come from `_NSGetArgc`, `_NSGetArgv`,
+`_NSGetExecutablePath` and `_NSGetEnviron`; `open` takes Darwin's flag
+values and is called as the variadic function it is (on arm64 the mode would
+otherwise be passed in a register, where `open` does not read it);
+`dirent.d_name` is at byte 21, through `opendir$INODE64`/`readdir$INODE64`
+where `dlsym` finds them (x86-64) and the plain functions otherwise (arm64);
+`CLOCK_MONOTONIC` is 6; and a task's thread is created with an 8 MB stack
+instead of Darwin's 512 KB default.
 
 ## Tasks and signals (D-071)
 

@@ -1,6 +1,6 @@
 # Train
 
-The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64, and the [Train-written compiler `trainself`](selfhost/README.md) bootstraps from LLVM IR seeds with clang alone. On Linux x86-64, `scripts/install.sh` installs the Train-written toolchain (`train`, `trainself`, `trainfmt`, `trainlint`, `trainlsp`) with no Rust toolchain (D-096); the Rust compiler `trainc` remains in the repository as the reference the Train-written one is tested against, and Windows and macOS still install the Rust tools.
+The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64, and the [Train-written compiler `trainself`](selfhost/README.md) bootstraps from LLVM IR seeds with clang alone. On Linux x86-64 and on macOS (arm64 and x86-64), `scripts/install.sh` installs the Train-written toolchain (`train`, `trainself`, `trainfmt`, `trainlint`, `trainlsp`) with no Rust toolchain (D-096); the Rust compiler `trainc` remains in the repository as the reference the Train-written one is tested against, and Windows still installs the Rust tools.
 
 **Write safe code. Stay on track. Never derail.**
 *Serious performance. Ridiculous branding.*
@@ -34,8 +34,9 @@ depart {
 
 ## Quick start
 
-Linux x86-64 (the default, D-096): `scripts/install.sh` needs python3 and
-clang, and no Rust. It builds the compiler written in Train from the LLVM IR
+Linux x86-64 and macOS (the default, D-096): `scripts/install.sh` needs
+python3 and clang (on macOS, Apple clang from the Xcode command line tools),
+and no Rust. It builds the compiler written in Train from the LLVM IR
 seeds in `selfhost/seed` (checking that it rebuilds itself to the same IR),
 then the Train-written `train`, `trainfmt`, `trainlint` and `trainlsp` with it,
 into `~/.train/toolchains/selfhost` (Railway and the core library in its
@@ -55,8 +56,11 @@ toolchain manager).
 `scripts/install.sh --rust` and the Windows installer install the Rust tools
 as before: a Rust toolchain (1.97 or newer; required by Cranelift), plus a
 system linker. On Windows that is Visual Studio Build Tools with "Desktop
-development with C++"; on Linux, `cc` must be on `PATH`. macOS is not
-supported yet ([docs/PLATFORMS.md](docs/PLATFORMS.md)). They register the
+development with C++"; on Linux, `cc` must be on `PATH`. The Rust tools are
+not supported on macOS, where the default install above is the one to use:
+it works on arm64 and x86-64, always links with clang (the native back end
+writes Linux executables only) and has no `--from-trainself` mode
+([docs/PLATFORMS.md](docs/PLATFORMS.md)). They register the
 result with Junction; `python scripts/package.py` makes a release archive (of
 the Rust tools) with a SHA-256 file.
 
@@ -72,7 +76,7 @@ the core prelude; see [docs/RAILWAY.md](docs/RAILWAY.md).
 ```bash
 git clone https://github.com/cachenetworks/Train
 cd Train
-scripts/install.sh --modify-path           # Linux x86-64: the Train-written tools in ~/.train/bin (no Rust)
+scripts/install.sh --modify-path           # Linux x86-64, macOS: the Train-written tools in ~/.train/bin (no Rust)
 # scripts/install.sh --rust --modify-path  # Linux: the Rust train, trainc, signal, junction
 # Windows (PowerShell): powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -ModifyPath
 

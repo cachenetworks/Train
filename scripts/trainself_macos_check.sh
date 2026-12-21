@@ -6,9 +6,10 @@
 #
 #   scripts/trainself_macos_check.sh [WORKDIR]
 #
-# 1. scripts/install.sh into WORKDIR/home: the seeds link with clang, reach
-#    the fixed point and equal the checked-in seeds; the tools are built and
-#    the launchers written.
+# 1. scripts/install.sh --modify-path into WORKDIR/home: the seeds link with
+#    clang, reach the fixed point and equal the checked-in seeds; the tools
+#    are built, the launchers written and PATH extended in the profile of a
+#    scratch home directory.
 # 2. scripts/trainself_linux_check.sh with the installed compiler: every
 #    run-pass/run-fail case of tests/parity-baseline.txt and
 #    selfhost/rt/check.train.
@@ -40,6 +41,8 @@ bad() {
 }
 OS="$(uname -s)"
 ARCH="$(uname -m)"
+# The summary line: "macos toolchain check" on macOS.
+case "$OS" in Darwin) LABEL="macos toolchain check" ;; *) LABEL="toolchain check (not macOS: $OS)" ;; esac
 CLANG="${TRAIN_CLANG:-clang}"
 unset TRAIN_RAILWAY TRAIN_RT TRAIN_CORE TRAIN_BACKEND
 
@@ -52,14 +55,16 @@ echo "python3: $(python3 --version 2>&1)"
 export TRAIN_HOME="$WORK/home"
 rm -rf "$TRAIN_HOME"
 mkdir -p "$WORK/tmp"
-if TRAIN_BOOTSTRAP_TMP="$WORK/tmp" sh "$ROOT/scripts/install.sh" >"$WORK/install.log" 2>&1; then
+# --modify-path writes the login shell's profile: of a scratch home, for zsh.
+rm -rf "$WORK/userhome" && mkdir -p "$WORK/userhome"
+if HOME="$WORK/userhome" SHELL=/bin/zsh TRAIN_BOOTSTRAP_TMP="$WORK/tmp" sh "$ROOT/scripts/install.sh" --modify-path >"$WORK/install.log" 2>&1; then
     cat "$WORK/install.log"
     if grep -q 'fixed point:' "$WORK/install.log" && grep -q 'seeds are current' "$WORK/install.log"; then ok; else bad "install.sh did not report the fixed point with current seeds"; fi
 else
     bad "scripts/install.sh" "$WORK/install.log"
     # What clang made of the seeds, if the bootstrap got that far.
     ls -l "$WORK/tmp"/* 2>/dev/null | tail -n 20
-    echo "macos check: $PASS passed, $FAIL failed"
+    echo "$LABEL: $PASS passed, $FAIL failed"
     exit 1
 fi
 TC="$TRAIN_HOME/toolchains/selfhost"
@@ -71,6 +76,9 @@ for l in train trainself trainfmt trainlint trainlsp signal; do
     [ -x "$TRAIN_HOME/bin/$l" ] || missing="$missing launcher:$l"
 done
 [ -z "$missing" ] && ok || bad "install layout: missing$missing"
+profile=.profile
+[ "$OS" = Darwin ] && profile=.zprofile
+if grep -qxF "export PATH=\"$TRAIN_HOME/bin:\$PATH\"" "$WORK/userhome/$profile" 2>/dev/null; then ok; else bad "--modify-path did not add the launchers to ~/$profile"; ls -la "$WORK/userhome"; fi
 export PATH="$TRAIN_HOME/bin:$PATH"
 
 # 2. The compiler's cases.
@@ -85,7 +93,7 @@ cat "$WORK/cases.log"
 cd "$WORK"
 rm -rf demo
 if train new demo >"$WORK/new.log" 2>&1 && grep -q 'Laid new track: `demo`' "$WORK/new.log" && [ -f demo/src/main.train ]; then ok; else bad "train new" "$WORK/new.log"; fi
-cd "$WORK/demo" || { echo "macos check: $PASS passed, $((FAIL + 1)) failed"; exit 1; }
+cd "$WORK/demo" || { echo "$LABEL: $PASS passed, $((FAIL + 1)) failed"; exit 1; }
 if train build >"$WORK/build.out" 2>"$WORK/build.err" && [ -x build/debug/demo ]; then
     ok
     if [ "$(build/debug/demo 2>"$WORK/run.err")" = "$(printf 'Hello from Train!\nThe answer is 42')" ]; then ok; else bad "the built program's output" "$WORK/run.err"; fi
@@ -214,5 +222,5 @@ fi
 # `train clean` removes the build directory (directory listing and removal).
 if train clean >"$WORK/tool.log" 2>&1 && [ ! -e build ] && [ -f src/main.train ]; then ok; else bad "train clean" "$WORK/tool.log"; fi
 
-echo "macos check: $PASS passed, $FAIL failed"
+echo "$LABEL: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
