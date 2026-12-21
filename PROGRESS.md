@@ -62,6 +62,13 @@ the same bytes (ignored test); the natively built `train` tool passes its
 tests (`TRAIN_TOOL_BACKEND=native`). The code is unoptimised, about 40 to 50
 times slower than clang's; clang stays the default.
 
+## Other platforms, cross-checked (D-092)
+
+2026-12-21, from x86-64 Linux (`scripts/trainself_cross_check.sh`): Linux
+arm64 under qemu-user, 150 of 150 checks, fixed point byte-identical. Windows
+`x86_64-w64-mingw32` under Wine, 149 of 149, fixed point identical, CodeView
+checked structurally. macOS: Mach-O objects only, nothing linked or run.
+
 ## Language server in Train (D-077)
 
 `selfhost/src/trainlsp.train` (`lsp_text`, `lsp_json`, `lsp_front`, `lsp_fmt`)

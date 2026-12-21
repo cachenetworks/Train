@@ -23,6 +23,10 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- `scripts/trainself_cross_check.sh` and the ignored `selfhost_cross` tests:
+  `trainself` on Linux arm64 under qemu-user, on Windows GNU
+  (`x86_64-w64-mingw32`) under Wine, and compiled to macOS objects (D-092).
+
 - `trainself --backend native` (Linux x86-64, glibc; D-091): a back end
   written in Train (`selfhost/src/native.carriage`) that turns the merged IR
   into a dynamically linked ELF executable without clang, an assembler or a
@@ -30,6 +34,12 @@ minor versions may contain breaking changes.
   runtime shims `loco_num_*`, `loco_text_exec` (`cli.ll`) and `tr_make_exec`
   (platform files). New tests `selfhost_native`; `selfhost_train_tool` accepts
   `TRAIN_TOOL_BACKEND=native`.
+
+### Fixed
+
+- `selfhost/rt/fs_unix.ll` used the x86-64 value of `O_NOFOLLOW` (0x20000,
+  which is `O_LARGEFILE` on arm64), so private file opens followed symbolic
+  links on Linux arm64. The flag is now chosen at run time.
 
 ### Changed
 

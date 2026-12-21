@@ -328,6 +328,13 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
+- **`trainself` on other platforms (D-092).** macOS: the Unix platform files
+  use glibc/Linux names and constants (`stdout`, open flags, the
+  `dirent.d_name` offset, `utsname`); only compiling to objects has been
+  checked, nothing was linked or run. Native Windows with MSVC has not been
+  re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
+  `train build`/`train depart` were not run (there is no Windows clang).
+  Linux arm64 was run under qemu-user, not on hardware.
 - **`trainself --backend native` (D-091) does not optimise.** Executables are
   about 4 times larger and 40 to 50 times slower than clang's (measured
   2026-12-21: self-build 874 s against 21.6 s). It writes no debug

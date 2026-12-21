@@ -1666,3 +1666,14 @@ about 40 to 50 times slower than clang -O1). clang stays the default back end;
 `-g`, non-`.ll` `--link` inputs, unknown IR and every platform other than
 Linux x86-64 are refused with a diagnostic. The seeds stay LLVM IR, so
 bootstrapping still needs clang.
+
+## D-092: Cross targets go through `TRAIN_CLANG` (2026-12-21)
+
+`trainself`'s IR has no triple or datalayout, so one seed set serves every
+target. Cross builds set `$TRAIN_CLANG` to a wrapper that adds `--target` and
+`--sysroot`, instead of new compiler flags. Windows-GNU (`x86_64-w64-mingw32`,
+UCRT) is accepted as a second Windows target because the runtime IR uses only
+UCRT and Win32 functions. Constants that differ between Unix architectures
+(`O_NOFOLLOW`) are chosen at run time from `uname()` rather than splitting
+`fs_unix.ll`. Emulated runs (qemu-user, Wine) are recorded as such; they do
+not stand in for hardware or for the MSVC target.

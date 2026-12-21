@@ -217,8 +217,10 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Clang-only bootstrap from LLVM IR seeds, no Rust and no C (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test)
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
-  - [ ] Run the Unix platform files on macOS and Linux arm64
-  - [ ] Run the Windows path again: Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21 (CodeView debug information, merged-IR link, fs link in `trainself`, Unix and Windows platform shims); earlier Windows results are dated records
+  - [x] Run the Unix platform files on Linux arm64 (qemu-user emulation, 2026-12-21: 150 of 150 checks, fixed point byte-identical; `scripts/trainself_cross_check.sh`, D-092)
+  - [ ] macOS: `platform_unix.ll`/`fs_unix.ll` need macOS values (`__stdoutp`, open flags, `dirent`/`utsname` layout); link and run on hardware (only compiling to Mach-O objects was checked)
+  - [x] Run the Windows path again after the changes of 2026-12-20/21: done under Wine with the `x86_64-w64-mingw32` target (2026-12-21: 149 of 149 checks, fixed point identical, CodeView checked structurally)
+  - [ ] Re-run natively on Windows with the MSVC target (not possible on the development machine)
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
   - [ ] Native back end: store/load forwarding and register allocation (native code measured about 40 to 50 times slower than clang -O1)
