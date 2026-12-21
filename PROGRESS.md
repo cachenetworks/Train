@@ -68,6 +68,14 @@ diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
 
+## Published (2026-12-22)
+
+`v2.0.0` is tagged and released on GitHub with archives for Linux x86-64,
+Windows x86-64 and macOS arm64/x86-64, built by `release.yml` on runners of
+each kind; every workflow was green on the tagged commit. trainlang.xyz
+serves the 2.0.0 documentation, and its playground compiles with `trainc`
+2.0.0.
+
 ## Windows and macOS (D-097, D-098)
 
 Windows x86-64: the Train-written toolchain installs without Rust
