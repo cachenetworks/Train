@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.0.0] "Autonomous Locomotive" - 2026-12-21
+## [2.0.0] "Autonomous Locomotive" - 2026-12-22
 
 The self-hosting release. On Linux x86-64 the whole toolchain is written in
 Train and installs and runs with no Rust; on macOS (arm64 and x86-64) the
@@ -41,6 +41,10 @@ and a real debugger on Windows. See KNOWN_ISSUES.md.
 
 ### Added
 
+- Release archives of the Train-written toolchain for Linux x86-64, Windows
+  x86-64 and macOS arm64/x86-64 (`scripts/package_selfhost.py`, workflow
+  `release.yml`): each holds the tools, the runtime IR, Railway, the core
+  library and an `install.sh`/`install.cmd`.
 - Windows x86-64: the Train-written toolchain installs and runs without Rust
   (`scripts\install.ps1`; LLVM for Windows or llvm-mingw; `-Rust` keeps the
   previous install). New `scripts/trainself_tool_check.py`,

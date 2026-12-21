@@ -1,7 +1,8 @@
 # Progress
 
-**Current version:** 2.0.0 "Autonomous Locomotive" (2026-12-21), released for
-Linux x86-64; not tagged or published (owner step).
+**Current version:** 2.0.0 "Autonomous Locomotive" (2026-12-22), released for
+Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
+by `scripts/package_selfhost.py` (workflow `release.yml`).
 
 ## Self-hosting status (2026-12-21)
 
