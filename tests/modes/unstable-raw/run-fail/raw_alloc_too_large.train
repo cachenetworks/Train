@@ -1,0 +1,5 @@
+// panic: allocation failed
+depart {
+    let p = unsafe("asks for more than the address space") { Raw.alloc(18446744073709551615) };
+    say(p);
+}

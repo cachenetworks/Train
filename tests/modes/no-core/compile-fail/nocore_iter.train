@@ -1,0 +1,18 @@
+// error: T0091 T0091
+// `for x in iter(v)` matches on `Option`, and so does the `next` it calls.
+struct Countdown {
+    left: i64,
+}
+
+impl Countdown {
+    fn next(&mut self) -> Option<i64> {
+        self.left -= 1;
+        self.left
+    }
+}
+
+depart {
+    for n in iter(Countdown { left: 3 }) {
+        say(n);
+    }
+}

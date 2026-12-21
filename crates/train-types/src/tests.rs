@@ -275,3 +275,75 @@ fn native_declarations_and_signals() {
 fn advanced_value_lowering() {
     ok("fn f(n: i64) -> Result<i64, i64> { let r: Result<i64, i64> = Result.Ok(n); Result.Ok(r?) } depart { let x = 2; let f = |n: i64| n + x; assert(f(3) == 5); }");
 }
+
+fn codes_with(src: &str, options: CheckOptions) -> Vec<&'static str> {
+    let p = train_parser::parse_source(FileId(0), src);
+    assert!(p.diagnostics.is_empty(), "parse errors: {:#?}", p.diagnostics);
+    let module = Module { name: ENTRY_MODULE.into(), file: FileId(0), items: p.program.items.clone() };
+    let prelude = core_prelude();
+    let prelude = (!options.no_core).then_some(&prelude);
+    let (_, diags) = check_modules_with(std::slice::from_ref(&module), p.expr_count, prelude, options);
+    diags.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn raw_primitives_are_reserved_and_unsafe() {
+    let raw = CheckOptions { unstable_raw: true, no_core: false };
+    let alloc = r#"depart { let p = unsafe("fresh") { Raw.alloc(8) }; unsafe("live") { Raw.free(p); }; }"#;
+    // Reserved for the core library, with or without `unsafe`.
+    assert_eq!(codes(alloc), vec!["T0090", "T0090"]);
+    assert_eq!(codes("depart { let p = Raw.alloc(8); }"), vec!["T0090"]);
+    assert_eq!(codes_with(alloc, raw), Vec::<&str>::new());
+    // The switch does not replace the unsafe block.
+    assert_eq!(codes_with("depart { let p = Raw.alloc(8); }", raw), vec!["T0083"]);
+    assert_eq!(codes_with(r#"depart { unsafe("x") { Raw.grow(1); }; }"#, raw), vec!["T0039"]);
+    assert_eq!(codes_with(r#"depart { let p: u8 = unsafe("x") { Raw.read64(0) }; }"#, raw), vec!["T0021"]);
+    assert_eq!(codes_with(r#"depart { unsafe("x") { Raw.copy(0, 0); }; }"#, raw), vec!["T0023"]);
+    assert_eq!(codes_with(r#"depart { unsafe("x") { Raw.write8(0, 256); }; }"#, raw), vec!["T0027"]);
+    // A type or a local named `Raw` shadows the namespace.
+    ok("struct Raw { n: u64 } impl Raw { fn alloc(n: u64) -> Raw { Raw { n: n } } }\ndepart { say(Raw.alloc(3).n); }");
+    let every = [
+        ("alloc", RawOp::Alloc),
+        ("free", RawOp::Free),
+        ("read8", RawOp::Read8),
+        ("write8", RawOp::Write8),
+        ("read64", RawOp::Read64),
+        ("write64", RawOp::Write64),
+        ("copy", RawOp::Copy),
+    ];
+    for (name, op) in every {
+        assert_eq!(RawOp::from_name(name), Some(op));
+        assert_eq!(op.signature().0[0], Ty::U64, "{name} takes an address or a size first");
+    }
+    assert_eq!(RawOp::from_name("read16"), None);
+}
+
+#[test]
+fn raw_calls_resolve_to_their_primitive() {
+    let src = r#"depart { let p = unsafe("fresh") { Raw.alloc(8) }; say(p); }"#;
+    let p = train_parser::parse_source(FileId(0), src);
+    let module = Module { name: ENTRY_MODULE.into(), file: FileId(0), items: p.program.items.clone() };
+    let options = CheckOptions { unstable_raw: true, no_core: false };
+    let (info, diags) = check_modules_with(std::slice::from_ref(&module), p.expr_count, Some(&core_prelude()), options);
+    assert!(diags.is_empty(), "{diags:#?}");
+    assert_eq!(info.resolved.values().filter(|r| **r == Resolved::Raw(RawOp::Alloc)).count(), 1);
+}
+
+#[test]
+fn no_core_reports_the_prelude_names() {
+    let no_core = CheckOptions { unstable_raw: false, no_core: true };
+    assert_eq!(codes_with("depart { say(1); }", no_core), Vec::<&str>::new());
+    assert_eq!(codes_with("fn f() -> Option<i64> { Option.None }\ndepart {}", no_core), vec!["T0091", "T0091"]);
+    // `?` matches on `Result`: one error at the expression, nothing else.
+    assert_eq!(codes_with("fn g() -> i64 { 1 }\nfn f() -> i64 { let v = g()?; v }\ndepart {}", no_core), vec!["T0091"]);
+    // Other errors wait until the missing names are dealt with.
+    assert_eq!(codes_with("fn f(x: Result<i64, i64>) {}\ndepart { let y = nope; }", no_core), vec!["T0091"]);
+    assert_eq!(codes_with("depart { let y = nope; }", no_core), vec!["T0020"]);
+    // The program's own types are used, as in an ordinary build.
+    let own = "enum Result<T, E> { Ok(T), Err(E) }\nfn g() -> Result<i64, i64> { Result.Ok(1) }\n\
+               fn f() -> Result<i64, i64> { let v = g()?; Result.Ok(v) }\ndepart {}";
+    assert_eq!(codes_with(own, no_core), Vec::<&str>::new());
+    ok(own);
+    // With the core library the names resolve as before.
+    ok("fn f() -> Option<i64> { Option.None }\ndepart {}");
+}

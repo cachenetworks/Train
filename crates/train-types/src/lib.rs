@@ -260,6 +260,66 @@ pub enum Resolved {
     ArrayLen(u64),
     /// An operation of a built-in heap type.
     Builtin(BuiltinOp),
+    /// A raw storage primitive, `Raw.name(...)` (RFC 0004).
+    Raw(RawOp),
+}
+
+/// The raw storage primitives of RFC 0004. Addresses are `u64` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawOp {
+    /// `Raw.alloc(bytes)`: a new zeroed block.
+    Alloc,
+    /// `Raw.free(addr)`
+    Free,
+    /// `Raw.read8(addr)`
+    Read8,
+    /// `Raw.write8(addr, value)`
+    Write8,
+    /// `Raw.read64(addr)`
+    Read64,
+    /// `Raw.write64(addr, value)`
+    Write64,
+    /// `Raw.copy(to, from, bytes)`; the ranges may overlap.
+    Copy,
+}
+
+impl RawOp {
+    pub fn from_name(name: &str) -> Option<RawOp> {
+        Some(match name {
+            "alloc" => RawOp::Alloc,
+            "free" => RawOp::Free,
+            "read8" => RawOp::Read8,
+            "write8" => RawOp::Write8,
+            "read64" => RawOp::Read64,
+            "write64" => RawOp::Write64,
+            "copy" => RawOp::Copy,
+            _ => return None,
+        })
+    }
+
+    /// Parameter types and result type.
+    pub fn signature(self) -> (&'static [Ty], Ty) {
+        match self {
+            RawOp::Alloc => (&[Ty::U64], Ty::U64),
+            RawOp::Free => (&[Ty::U64], Ty::Unit),
+            RawOp::Read8 => (&[Ty::U64], Ty::U8),
+            RawOp::Write8 => (&[Ty::U64, Ty::U8], Ty::Unit),
+            RawOp::Read64 => (&[Ty::U64], Ty::U64),
+            RawOp::Write64 => (&[Ty::U64, Ty::U64], Ty::Unit),
+            RawOp::Copy => (&[Ty::U64, Ty::U64, Ty::U64], Ty::Unit),
+        }
+    }
+}
+
+/// Switches of the checker that come from the command line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CheckOptions {
+    /// `--unstable-raw`: every module may use the raw storage primitives
+    /// (inside `unsafe`). Without it only the core library may.
+    pub unstable_raw: bool,
+    /// `--no-core`: no prelude was loaded; uses of the names it would have
+    /// declared are reported as `T0091`.
+    pub no_core: bool,
 }
 
 /// Operations of `String`, `Vec<T>` and `Slice<T>`.
@@ -543,6 +603,10 @@ pub fn qualified(module: &str, name: &str) -> String {
 
 /// Name of the entry module (the `.train` file containing `depart`).
 pub const ENTRY_MODULE: &str = "main";
+/// The names the core prelude declares; `--no-core` reports their uses.
+pub const CORE_NAMES: [&str; 2] = ["Option", "Result"];
+/// The checker's name for the core prelude module.
+pub const PRELUDE_MODULE: &str = "@prelude";
 
 struct Loan {
     owner: LocalId,
@@ -682,6 +746,9 @@ fn written_root(e: &Expr) -> Option<&Expr> {
 }
 
 struct Checker {
+    options: CheckOptions,
+    /// `(span start, name)` of the `T0091` errors reported so far.
+    core_missing: HashSet<(u32, u32, String)>,
     loans: Vec<Loan>,
     reservations: Vec<LocalId>,
     unsafe_depth: usize,
@@ -741,7 +808,20 @@ pub fn check(program: &Program, expr_count: u32, prelude: &Module) -> (TypeInfo,
 /// shares one `ExprId` space of size `expr_count`. `prelude` is the core
 /// library module whose public types are visible in every module unqualified.
 pub fn check_modules(modules: &[Module], expr_count: u32, prelude: &Module) -> (TypeInfo, Vec<Diagnostic>) {
+    check_modules_with(modules, expr_count, Some(prelude), CheckOptions::default())
+}
+
+/// [`check_modules`] with command-line switches. `prelude` is `None` only in
+/// the mode without the core library (`options.no_core`).
+pub fn check_modules_with(
+    modules: &[Module],
+    expr_count: u32,
+    prelude: Option<&Module>,
+    options: CheckOptions,
+) -> (TypeInfo, Vec<Diagnostic>) {
     let mut c = Checker {
+        options,
+        core_missing: HashSet::new(),
         info: TypeInfo { expr_types: vec![None; expr_count as usize], ..Default::default() },
         diags: Vec::new(),
         scopes: Vec::new(),
@@ -777,9 +857,9 @@ pub fn check_modules(modules: &[Module], expr_count: u32, prelude: &Module) -> (
     for m in modules {
         c.declare_types(m);
     }
-    if !modules.is_empty() {
+    if let Some(prelude) = prelude.filter(|_| !modules.is_empty()) {
         let mut prelude = prelude.clone();
-        prelude.name = "@prelude".into();
+        prelude.name = PRELUDE_MODULE.into();
         let prelude = &prelude;
         c.declare_types(prelude);
         c.enter(prelude);
@@ -863,12 +943,37 @@ pub fn check_modules(modules: &[Module], expr_count: u32, prelude: &Module) -> (
     // An instantiation re-checks the generic body; drop repeated reports.
     let mut seen = HashSet::new();
     c.diags.retain(|d| seen.insert(format!("{} {:?} {}", d.code, d.span, d.message)));
+    // Without the core library the errors that follow from a missing prelude
+    // type are noise: only the uses of the missing names are reported.
+    if c.diags.iter().any(|d| d.code == "T0091") {
+        c.diags.retain(|d| d.code == "T0091");
+    }
     (c.info, c.diags)
 }
 
 impl Checker {
     fn err(&mut self, d: Diagnostic) {
         self.diags.push(d);
+    }
+
+    /// Under `--no-core`, a name the prelude would have declared and this
+    /// carriage does not: report `T0091` (once per place) and say so.
+    fn core_name_missing(&mut self, name: &str, span: Span) -> bool {
+        if !self.options.no_core || !CORE_NAMES.contains(&name) {
+            return false;
+        }
+        if self.core_missing.insert((span.file.0, span.start, name.to_string())) {
+            self.err(
+                Diagnostic::error(
+                    "T0091",
+                    format!("`{name}` is declared by the core library, which `--no-core` leaves out"),
+                    span,
+                )
+                .label("needs the core library")
+                .help(format!("Declare `{name}` in this carriage, or compile without `--no-core`.")),
+            );
+        }
+        true
     }
 
     fn enter(&mut self, m: &Module) {
@@ -1311,6 +1416,9 @@ impl Checker {
                 return Ty::Error;
             }
             return self.instantiate(ty, args, t.span);
+        }
+        if self.core_name_missing(&t.name, t.span) {
+            return Ty::Error;
         }
         let mut d = Diagnostic::error("T0024", format!("unknown type `{}`", t.name), t.span).label("not a known type");
         let hint = match t.name.as_str() {
@@ -2219,6 +2327,7 @@ impl Checker {
                     let (params, ret) = (sig.params.clone(), sig.ret);
                     self.fn_type(params, ret)
                 }
+                None if self.core_name_missing(name, e.span) => Ty::Error,
                 None => {
                     let mut d = Diagnostic::error("T0020", format!("cannot find `{name}` in this scope"), e.span)
                         .label("not found");
@@ -2917,6 +3026,13 @@ impl Checker {
                     let m = (full, receiver.span);
                     return self.call(e, Some(&m), method, method_span, args, e.span, None);
                 }
+                if m == "Raw" {
+                    return self.raw_call(e, receiver.span, method, method_span, args);
+                }
+                if self.core_name_missing(m, receiver.span) {
+                    self.skip_args(args);
+                    return Ty::Error;
+                }
                 self.err(
                     Diagnostic::error("T0020", format!("cannot find `{m}` in this scope"), receiver.span)
                         .label("not a variable, type or boarded module")
@@ -3173,6 +3289,48 @@ impl Checker {
                 self.info.instances.push(Instance { key: x.key, symbol, decl: x.decl });
             }
         }
+    }
+
+    /// `Raw.name(...)`: a raw storage primitive (RFC 0004). Only the core
+    /// library, or any module under `--unstable-raw`, may call one, and only
+    /// inside an `unsafe` block.
+    fn raw_call(&mut self, e: &Expr, raw_span: Span, method: &str, method_span: Span, args: &[Expr]) -> Ty {
+        if !self.options.unstable_raw && self.module != PRELUDE_MODULE {
+            self.err(
+                Diagnostic::error(
+                    "T0090",
+                    format!("raw storage primitive `Raw.{method}` is reserved for the core library"),
+                    raw_span,
+                )
+                .label("not available in this carriage")
+                .help("Use `String` or `Vec`. The compiler switch `--unstable-raw` enables the raw primitives."),
+            );
+            // Arguments are still typed as the primitive would type them, so a
+            // literal does not add an error of its own.
+            let params = RawOp::from_name(method).map_or(&[][..], |op| op.signature().0);
+            for (i, a) in args.iter().enumerate() {
+                self.expr(a, params.get(i).copied());
+            }
+            return Ty::Error;
+        }
+        let Some(op) = RawOp::from_name(method) else {
+            self.err(
+                Diagnostic::error("T0039", format!("`Raw` has no function `{method}`"), method_span).label("not found"),
+            );
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        if self.unsafe_depth == 0 {
+            self.err(Diagnostic::error(
+                "T0083",
+                format!("call to unsafe function `Raw.{method}` requires an unsafe block with a reason"),
+                method_span,
+            ));
+        }
+        let (params, result) = op.signature();
+        self.check_args(args, params, &format!("`Raw.{method}`"), e.span);
+        self.info.resolved.insert(e.id, Resolved::Raw(op));
+        result
     }
 
     fn builtin_assoc(
@@ -4090,6 +4248,15 @@ impl Checker {
                 Cover::Bool(*b)
             }
             PatKind::Variant { path, args } => {
+                // `Option.Some(x)` without the core library (also the arms
+                // that `?` and `iter(...)` expand to).
+                if let [(tname, tspan), _] = &path[..] {
+                    if !self.types.contains_key(&qualified(&self.module, tname))
+                        && self.core_name_missing(tname, *tspan)
+                    {
+                        return Cover::Partial;
+                    }
+                }
                 if ty == Ty::Error {
                     return Cover::Partial;
                 }

@@ -130,3 +130,50 @@ Internal review, 2026-12-19, Windows x86-64 and Debian WSL x86-64.
   fixtures plus output_buffer after Windows line endings and a conversion
   error in the temporary copy caused output mismatches. Panic exits skip
   leak checking by design. No repository expectations were changed.
+
+## Raw storage primitives and `--no-core` (RFC 0004)
+
+Internal review, 2026-12-21, Linux x86-64. No independent review.
+
+- **What was added.** Seven operations on `u64` addresses (`Raw.alloc`,
+  `free`, `read8`, `write8`, `read64`, `write64`, `copy`). They are the first
+  unchecked memory operations in the language: the compiler checks argument
+  types and nothing about the addresses.
+- **Who can reach them.** Both checkers reject every `Raw.` call outside the
+  core library unless the compiler was started with `--unstable-raw` (`T0090`),
+  and reject it outside an `unsafe("reason")` block in any case (`T0083`). The
+  first check does not depend on the second, so an `unsafe` block alone unlocks
+  nothing. Source text cannot turn the switch on. The core library has no code
+  today, so in an ordinary build no program can contain a raw operation; this
+  is tested (`tests/compile-fail/raw_reserved*`, every `tests/run-pass` program
+  re-checked under the switch in `modes.rs`).
+- **Safe code.** Unchanged. `Raw` is a namespace only where no local, type or
+  carriage has that name (`tests/run-pass/raw_name_shadowed`), and a program
+  without `Raw.` calls lowers exactly as before: the new TIR intrinsic and
+  runtime entry points are reached only from a checked `Raw.` call.
+- **Collections.** The primitives neither take nor return `String`, `Vec` or
+  `Slice`, so they give no way to forge one or to obtain a buffer's address.
+  Ownership and borrow checking of values that sit next to an address is
+  unchanged (`raw_moves`, `raw_moved_owner` under `tests/modes/unstable-raw`).
+- **The collector's assumption.** The Phase 4 text above says that escape
+  through raw pointers would invalidate the frame-sweep invariants. That still
+  holds and is why the primitives are integer-only: a raw block is not a
+  buffer record (`collections.c` ops 20-22 create none), is never scanned, and
+  cannot hold a typed collection value. An integer read from a block that
+  equals a buffer address is treated like any other integer: it can delay a
+  free or cost a clone, never cause a dereference.
+- **Undefined behaviour that remains possible under the switch.** Reading or
+  writing outside a live block, freeing twice, using a freed block, unaligned
+  word access. These are the caller's obligations, as for `extern "C"`.
+  Address arithmetic is checked `u64` arithmetic and panics on overflow.
+- **Leaks.** Blocks are freed only by `Raw.free`. The self-hosted runtime
+  counts live blocks with boxes, so `TRAIN_STATS` reports an unfreed block; the
+  run-pass cases must end with none. `trainc` has no such counter. The count is
+  per thread: a block allocated in one worker and freed in another is not
+  supported.
+- **Sanitizers.** Not run on the new paths. `scripts/check_ownership.py`,
+  `scripts/memcheck.sh` and the race checks do not compile programs with
+  `--unstable-raw`.
+- **`--no-core`.** Removes the two prelude declarations and reports uses of
+  their names (`T0091`). It adds no operation and disables no check; a program
+  accepted under it is also accepted, with the same meaning, without it.

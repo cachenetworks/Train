@@ -63,6 +63,11 @@ pub struct LibraryOptions {
     pub core: Option<PathBuf>,
     /// `--no-railway`: reject every `board railway.*`.
     pub no_railway: bool,
+    /// `--no-core`: do not load the core prelude (RFC 0004).
+    pub no_core: bool,
+    /// `--unstable-raw`: allow the raw storage primitives outside the core
+    /// library (RFC 0004).
+    pub unstable_raw: bool,
 }
 
 static OPTIONS: Mutex<Option<LibraryOptions>> = Mutex::new(None);

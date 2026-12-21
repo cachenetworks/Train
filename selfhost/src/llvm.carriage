@@ -905,6 +905,13 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_box_free(i64)"));
         self.line(String.from("declare i64 @rt_fn_copy(i64)"));
         self.line(String.from("declare i64 @rt_fn_free(i64)"));
+        self.line(String.from("declare i64 @rt_raw_alloc(i64)"));
+        self.line(String.from("declare i64 @rt_raw_free(i64)"));
+        self.line(String.from("declare i64 @rt_raw_read8(i64)"));
+        self.line(String.from("declare i64 @rt_raw_write8(i64, i64)"));
+        self.line(String.from("declare i64 @rt_raw_read64(i64)"));
+        self.line(String.from("declare i64 @rt_raw_write64(i64, i64)"));
+        self.line(String.from("declare i64 @rt_raw_copy(i64, i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @rt_runtime_init()"));
         // The task runtime is declared only by programs that use it.
@@ -2613,6 +2620,9 @@ impl Emitter {
                         let mi = self.emeth_index(1000 + sidx, mname);
                         if mi != ast.none_id() { return self.method_emit(mi, ast.none_id(), margs, span, no_hint(), id); }
                     }
+                    // The checker accepts `Raw.name(...)` only as a raw storage
+                    // primitive (RFC 0004), when nothing else is named `Raw`.
+                    if n == String.from("Raw") && sidx == ast.none_id() { return self.raw_emit(mname, margs); }
                 }
             },
             _ => {},
@@ -2733,6 +2743,30 @@ impl Emitter {
         let hh = self.ld(h);
         self.rt(String.from("vec_repeat"), "i64 {hh}, i64 {w}, i64 {ek}, i64 {count}");
         h
+    }
+
+    // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
+    // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
+    fn raw_emit(&mut self, mname: String, margs: Vec<u32>) -> Value {
+        let mut vals: Vec<Value> = Vec.new();
+        let mut i: u64 = 0;
+        while i < margs.len() {
+            vals.push(self.expr(margs[i]));
+            i += 1;
+        }
+        let mut args = String.new();
+        i = 0;
+        while i < vals.len() {
+            let x = self.ld(vals[i]);
+            if i > 0 { args.push_str(", "); }
+            let part: String = "i64 {x}";
+            args.push_str(part);
+            i += 1;
+        }
+        let x = self.rt("raw_{mname}", args);
+        if mname == String.from("alloc") || mname == String.from("read64") { return self.temp(x, 111); }
+        if mname == String.from("read8") { return self.temp(x, 108); }
+        zero()
     }
 
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, id: u32) -> Value {

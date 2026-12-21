@@ -444,6 +444,14 @@ struct Checker {
     loops: u64,
     // Number of enclosing `unsafe("reason")` blocks in the current function.
     unsafe_depth: u64,
+    // `--unstable-raw`: the raw storage primitives may be used (RFC 0004).
+    raw_ok: bool,
+    // `--no-core`: no prelude was added; uses of the names it would declare
+    // are T0091. `core_at`/`core_names` are the ones reported so far.
+    no_core: bool,
+    core_at: Vec<u64>,
+    core_mods: Vec<u64>,
+    core_names: Vec<String>,
     broke: bool,
     gens: Vec<GenFn>,
     insts: Vec<InstFn>,
@@ -564,6 +572,28 @@ impl Checker {
     fn diag(&mut self, code: String, msg: String, span: token.Span) {
         self.diags.push(token.diag(code, msg, span.start, span.end));
         self.diag_mods.push(self.cur_mod);
+    }
+
+    // Under `--no-core`, a name the prelude would have declared and this
+    // carriage does not: T0091, once per place (trainc's `core_name_missing`).
+    fn core_name_missing(&mut self, name: String, span: token.Span) -> bool {
+        if !self.no_core { return false; }
+        if name != String.from("Option") && name != String.from("Result") { return false; }
+        let mut seen = false;
+        let mut i: u64 = 0;
+        while i < self.core_at.len() {
+            if self.core_at[i] == span.start && self.core_mods[i] == self.cur_mod && self.core_names[i] == name { seen = true; }
+            i += 1;
+        }
+        if !seen {
+            self.core_at.push(span.start);
+            self.core_mods.push(self.cur_mod);
+            self.core_names.push(name);
+            self.diag(String.from("T0091"), "`{name}` is declared by the core library, which `--no-core` leaves out", span);
+            self.label(String.from("needs the core library"));
+            self.help("Declare `{name}` in this carriage, or compile without `--no-core`.");
+        }
+        true
     }
 
     // What trainc shows with the diagnostic just reported: the text under
@@ -729,6 +759,7 @@ impl Checker {
             self.label(String.from("no implementing type here"));
             return Ty.Error;
         }
+        if self.core_name_missing(plain_name(text), n.span) { return Ty.Error; }
         self.diag(String.from("T0024"), "unknown type `{plain_name(text)}`", n.span);
         self.label(String.from("not a known type"));
         if text == String.from("int") || text == String.from("isize") { self.help(String.from("Did you mean `i64`?")); }
@@ -1116,6 +1147,7 @@ impl Checker {
     // T0020 for a name that is not a variable here, with trainc's advice
     // when it is something else.
     fn not_found(&mut self, id: String, span: token.Span) {
+        if self.core_name_missing(plain_name(id), span) { return; }
         self.diag(String.from("T0020"), "cannot find `{plain_name(id)}` in this scope", span);
         self.label(String.from("not found"));
         if self.function(id) != ast.none_id() || id == String.from("say") || id == String.from("assert") {
@@ -2718,6 +2750,12 @@ impl Checker {
                         return Ty.Error;
                     }
                     if self.function(n) == ast.none_id() && self.scope_index(n) == ast.none_id() && n != String.from("Self") && (!is_builtin_type(n) || n != String.from("String")) {
+                        if n == String.from("Raw") { return self.raw_call(recv, mname, margs, span); }
+                        if self.core_name_missing(n, self.tree.wide[recv as u64]) {
+                            let mut k: u64 = 0;
+                            while k < margs.len() { self.expr(margs[k], Ty.Infer); k += 1; }
+                            return Ty.Error;
+                        }
                         self.diag(String.from("T0020"), "cannot find `{n}` in this scope", self.tree.wide[recv as u64]);
                         self.label(String.from("not a variable, type or boarded module"));
                         self.help("If `{n}` is a carriage, import it with `board {n};`");
@@ -2772,6 +2810,45 @@ impl Checker {
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
         if rt == Ty.Error { return Ty.Error; }
         self.unsupported(String.from("method calls"), span)
+    }
+
+    // `Raw.name(...)`: a raw storage primitive (RFC 0004), as trainc's
+    // `raw_call`. Only under `--unstable-raw`, and only inside `unsafe`.
+    fn raw_call(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span) -> Ty {
+        let mut ps: Vec<Ty> = Vec.new();
+        let mut ret = Ty.Unit;
+        let mut known = true;
+        if mname == String.from("alloc") { ps.push(Ty.U64); ret = Ty.U64; }
+        else if mname == String.from("free") { ps.push(Ty.U64); }
+        else if mname == String.from("read8") { ps.push(Ty.U64); ret = Ty.U8; }
+        else if mname == String.from("write8") { ps.push(Ty.U64); ps.push(Ty.U8); }
+        else if mname == String.from("read64") { ps.push(Ty.U64); ret = Ty.U64; }
+        else if mname == String.from("write64") { ps.push(Ty.U64); ps.push(Ty.U64); }
+        else if mname == String.from("copy") { ps.push(Ty.U64); ps.push(Ty.U64); ps.push(Ty.U64); }
+        else { known = false; }
+        if !self.raw_ok {
+            self.diag(String.from("T0090"), "raw storage primitive `Raw.{mname}` is reserved for the core library", self.tree.wide[recv as u64]);
+            self.label(String.from("not available in this carriage"));
+            self.help(String.from("Use `String` or `Vec`. The compiler switch `--unstable-raw` enables the raw primitives."));
+            let mut i: u64 = 0;
+            while i < margs.len() {
+                if i < ps.len() { self.expr(margs[i], ps[i]); } else { self.expr(margs[i], Ty.Infer); }
+                i += 1;
+            }
+            return Ty.Error;
+        }
+        if !known {
+            let mut i: u64 = 0;
+            while i < margs.len() { self.expr(margs[i], Ty.Infer); i += 1; }
+            self.diag(String.from("T0039"), "`Raw` has no function `{mname}`", self.tree.named[self.at as u64]);
+            self.label(String.from("not found"));
+            return Ty.Error;
+        }
+        if self.unsafe_depth == 0 {
+            self.diag(String.from("T0083"), "call to unsafe function `Raw.{mname}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
+        }
+        self.builtin_args("`Raw.{mname}`", margs, ps, span);
+        ret
     }
 
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
@@ -3453,6 +3530,11 @@ impl Checker {
                 self.cover_partial()
             },
             ast.PatKind.Variant(path, has_args, args) => {
+                // `Option.Some(x)` without the core library (also the arms
+                // that `?` and `iter(...)` expand to).
+                if path.len() == 2 && self.no_core && self.named_type(path[0]) == Ty.Error {
+                    if self.core_name_missing(plain_name(path[0]), self.tree.pat_types[pid as u64]) { return self.cover_partial(); }
+                }
                 if ty == Ty.Error { return self.cover_partial(); }
                 let mut eidx = ast.none_id();
                 match ty {
@@ -5182,11 +5264,22 @@ pub fn check_program_shown(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, nam
     check_with_shown(tree, true, marks, owners, names, true)
 }
 
+// As `check_program_named`, with the command-line switches of RFC 0004:
+// `raw_ok` is `--unstable-raw`, `no_core` is `--no-core` (the caller then adds
+// no prelude to `tree`).
+pub fn check_program_flags(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, raw_ok: bool, no_core: bool) -> Typed {
+    check_with_flags(tree, true, marks, owners, names, false, raw_ok, no_core)
+}
+
 fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>) -> Typed {
     check_with_shown(tree, resolved, marks, owners, names, false)
 }
 
 fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool) -> Typed {
+    check_with_flags(tree, resolved, marks, owners, names, want_shown, false, false)
+}
+
+fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool, raw_ok: bool, no_core: bool) -> Typed {
     let mut types: Vec<u32> = Vec.new();
     let mut shown: Vec<String> = Vec.new();
     let mut n: u64 = 0;
@@ -5217,6 +5310,11 @@ fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         depth: 0,
         loops: 0,
         unsafe_depth: 0,
+        raw_ok: raw_ok,
+        no_core: no_core,
+        core_at: Vec.new(),
+        core_mods: Vec.new(),
+        core_names: Vec.new(),
         broke: false,
         gens: Vec.new(),
         insts: Vec.new(),
@@ -5260,6 +5358,26 @@ fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         req_to: Vec.new(),
     };
     checker.run();
+    // Without the core library the errors that follow from a missing prelude
+    // type are noise: only the uses of the missing names are reported.
+    let mut core_missing = false;
+    for d in checker.diags.slice(0, checker.diags.len()) {
+        if d.code == String.from("T0091") { core_missing = true; }
+    }
+    if core_missing {
+        let mut only: Vec<token.Diag> = Vec.new();
+        let mut only_mods: Vec<u64> = Vec.new();
+        let mut k: u64 = 0;
+        while k < checker.diags.len() {
+            if checker.diags[k].code == String.from("T0091") {
+                only.push(checker.diags[k]);
+                only_mods.push(checker.diag_mods[k]);
+            }
+            k += 1;
+        }
+        checker.diags = only;
+        checker.diag_mods = only_mods;
+    }
     // trainc finds moved values (T0080) on the lowered program, which it builds
     // only when type checking found nothing else.
     let mut others = false;

@@ -183,3 +183,28 @@ fn back_edge_keeps_live_buffers_only() {
     }
     assert!(found);
 }
+
+#[test]
+fn raw_primitives_lower_to_intrinsics() {
+    let src = r#"depart {
+    let p = unsafe("fresh") { Raw.alloc(16) };
+    unsafe("live") { Raw.write8(p, 7); Raw.copy(p + 8, p, 8); };
+    say(unsafe("live") { Raw.read8(p + 8) });
+    unsafe("allocated above") { Raw.free(p); };
+}"#;
+    let p = train_parser::parse_source(FileId(0), src);
+    assert!(p.diagnostics.is_empty(), "{:#?}", p.diagnostics);
+    let module =
+        train_ast::Module { name: train_types::ENTRY_MODULE.into(), file: FileId(0), items: p.program.items.clone() };
+    let options = train_types::CheckOptions { unstable_raw: true, no_core: false };
+    let (info, diags) =
+        train_types::check_modules_with(std::slice::from_ref(&module), p.expr_count, Some(&core_prelude()), options);
+    assert!(diags.is_empty(), "{diags:#?}");
+    let locate = |s: Span| ("t.train".to_string(), 1, s.start + 1);
+    let program = build_program(std::slice::from_ref(&module), &info, &locate);
+    validate(&program, &info).unwrap();
+    let text = print(&program);
+    for op in ["Raw(Alloc)", "Raw(Write8)", "Raw(Copy)", "Raw(Read8)", "Raw(Free)"] {
+        assert!(text.contains(op), "{op} missing in:\n{text}");
+    }
+}

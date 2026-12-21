@@ -1,0 +1,32 @@
+// `Raw` is only a namespace when nothing else has the name: a type or a local
+// called `Raw` keeps its meaning, with no switch and no unsafe block.
+struct Raw {
+    bytes: u64,
+}
+
+impl Raw {
+    fn alloc(bytes: u64) -> Raw {
+        Raw { bytes: bytes }
+    }
+
+    fn read8(&self, at: u64) -> u64 {
+        self.bytes + at
+    }
+}
+
+struct Meter {
+    total: u64,
+}
+
+impl Meter {
+    fn copy(&self, a: u64, b: u64, c: u64) -> u64 {
+        self.total + a + b + c
+    }
+}
+
+depart {
+    let block = Raw.alloc(40);
+    say(block.read8(2));
+    let Raw = Meter { total: 100 };
+    say(Raw.copy(1, 2, 3));
+}

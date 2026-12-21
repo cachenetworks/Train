@@ -170,7 +170,7 @@ pub fn compile_object(
         || opts.debug_info
         || opts.backend == Backend::Tir
         || info.expr_types.iter().flatten().any(|&t| matches!(t, Ty::String | Ty::Vec(_) | Ty::Slice(_)))
-        || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_)))
+        || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_) | Resolved::Raw(_)))
         || !info.closures.is_empty()
         || !info.fn_values.is_empty()
     {
@@ -1500,6 +1500,7 @@ impl FnGen<'_, '_> {
             ExprKind::MethodCall { receiver, args, .. } => {
                 match self.info().resolved.get(&e.id).cloned().ok_or("internal error: unresolved method call")? {
                     Resolved::Builtin(_) => return Err("collection operations require TIR".into()),
+                    Resolved::Raw(_) => return Err("raw storage primitives require TIR".into()),
                     Resolved::Variant { enum_id, index } => {
                         let fields = self.info().enums[enum_id as usize].variants[index as usize].1.clone();
                         let payload = self.args(b, args, &fields)?;

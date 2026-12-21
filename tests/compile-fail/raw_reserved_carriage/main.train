@@ -1,0 +1,6 @@
+// error: T0090
+board store;
+
+depart {
+    say(store.first(0));
+}

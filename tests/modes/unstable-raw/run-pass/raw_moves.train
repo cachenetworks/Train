@@ -1,0 +1,30 @@
+// Raw addresses inside values that are moved and borrowed: the address is a
+// plain u64, and the String beside it keeps its checked ownership.
+struct Cell {
+    addr: u64,
+    name: String,
+}
+
+fn make(name: String) -> Cell {
+    Cell { addr: unsafe("a fresh block") { Raw.alloc(16) }, name: name }
+}
+
+fn drop_cell(c: Cell) -> u64 {
+    let v = unsafe("a live word") { Raw.read64(c.addr) };
+    unsafe("allocated by make") { Raw.free(c.addr); };
+    v + c.name.len()
+}
+
+depart {
+    let n = String.from("signal");
+    let c = make(n);
+    unsafe("a live word") { Raw.write64(c.addr, 7); };
+    let d = move c;
+    {
+        let e = &d;
+        say(unsafe("a live word") { Raw.read64(e.addr) });
+        say(e.name);
+    }
+    let last = move d;
+    say(drop_cell(last));
+}

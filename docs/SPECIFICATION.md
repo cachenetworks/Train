@@ -57,6 +57,8 @@ beginning with `railway.` never resolve to project files. A Railway module that
 does not exist in that directory is error T0032; an unavailable, incompatible or
 disabled (`--no-railway`) Railway is error T0089. The
 available modules and functions are listed in [RAILWAY.md](RAILWAY.md).
+`Option` and `Result` come from the core library's prelude, which is loaded
+the same way (`--core`, `TRAIN_CORE`) unless `--no-core` is given (9.6).
 
 ## 2. Lexical structure
 
@@ -555,8 +557,9 @@ A top-level `unsafe fn` declares a caller obligation. Its calls require
 an enclosing `unsafe("reason") { ... }` expression with a nonempty literal
 reason without braces. This applies inside unsafe functions too. A block
 authorizes calls only in that lexical region. Bounds, arithmetic, move and
-borrow checks remain active. Raw pointers and unchecked operations are
-unsupported. The compiler cannot verify the truth of the given reason.
+borrow checks remain active. There is no pointer type; the only unchecked
+operations are C imports (11.6) and the raw storage primitives (9.5). The
+compiler cannot verify the truth of the given reason.
 
 ### 9.4 Storage lifetime
 
@@ -571,6 +574,87 @@ references, partial moves and non-lexical loans are *Proposed*.
 
 See [RFC 0001](rfcs/0001-ownership.md) and the
 [memory-safety audit](MEMORY_SAFETY_AUDIT.md).
+
+### 9.5 Raw storage primitives
+
+Seven built-in operations read, write, allocate and free memory by address
+([RFC 0004](rfcs/0004-raw-storage-and-no-core.md)). An address is a `u64`.
+
+| Call | Result | Meaning |
+|---|---|---|
+| `Raw.alloc(bytes: u64)` | `u64` | Address of a new block of at least `bytes` bytes (one byte when `bytes` is 0), every byte zero, aligned for a 64-bit word. Panics with `allocation failed` when the memory cannot be had |
+| `Raw.free(addr: u64)` | `()` | Releases a block that `Raw.alloc` returned |
+| `Raw.read8(addr: u64)` | `u8` | The byte at `addr` |
+| `Raw.write8(addr: u64, value: u8)` | `()` | Stores a byte |
+| `Raw.read64(addr: u64)` | `u64` | The 64-bit word at `addr`, in the machine's byte order |
+| `Raw.write64(addr: u64, value: u64)` | `()` | Stores a 64-bit word |
+| `Raw.copy(to: u64, from: u64, bytes: u64)` | `()` | Copies `bytes` bytes; the two ranges may overlap |
+
+`Raw` is a built-in namespace, not a type or a value: only the call form
+`Raw.name(arguments)` exists. A local variable, a type or a boarded carriage
+named `Raw` takes precedence, so `Raw.alloc(...)` then means what it meant
+before. Arguments are evaluated left to right and checked against the
+parameter types above (T0021, T0023); an unknown name is T0039.
+
+The primitives are reserved for the core library. In any other carriage a
+call is error T0090, inside or outside `unsafe`:
+
+```train
+// error: T0090
+depart {
+    let p = unsafe("an unsafe block is not enough") { Raw.alloc(8) };
+}
+```
+
+The compiler switch `--unstable-raw` (`trainc` and `trainself`) lifts that
+restriction for every carriage of the program. It is unstable: it exists for
+experiments and for the compiler's own tests, cannot be requested from source
+text or a manifest, and is not passed by the project tool. With or without the
+switch, a call must be inside an `unsafe("reason") { ... }` block (T0083
+otherwise), and a closure body cannot contain one.
+
+```text
+depart {
+    let p = unsafe("a fresh block of two words") { Raw.alloc(16) };
+    unsafe("both offsets are inside the block") {
+        Raw.write64(p, 7);
+        Raw.write8(p + 8, 255);
+    };
+    say(unsafe("written above") { Raw.read64(p) });   // 7
+    unsafe("allocated above, not used again") { Raw.free(p); };
+}
+```
+
+Only argument types are checked. Inside the `unsafe` block the program
+promises that every address read or written lies in a live block from
+`Raw.alloc`, that a word is read or written only at a multiple of 8, and that
+a block is freed once and not used afterwards. Otherwise the behaviour is
+undefined. Address arithmetic is ordinary `u64` arithmetic and panics on
+overflow.
+
+A block is not owned by any value: it is not freed when a variable goes out of
+scope, and copying a struct that holds an address copies the address, not the
+block. `String`, `Vec`, `Slice` and every other value keep their checked
+ownership; the primitives neither accept nor produce them, and there is no
+operation that yields the address of a value or of a collection's buffer.
+Typed access (`read`/`write` of an arbitrary `T`) and `size_of`/`align_of` do
+not exist.
+
+### 9.6 Compiling without the core prelude
+
+`--no-core` (`trainc` and `trainself`) compiles a program without the core
+library: its directory is not looked for and `prelude.carriage` is not read,
+so `Option` and `Result` are not declared. Everything else in this
+specification is unchanged; no check is relaxed.
+
+A carriage may declare its own `Option` or `Result`, as it may in an ordinary
+build, and `?` and `iter(...)` loops then use those. Any other use of either
+name in a carriage that does not declare it is error T0091: in a type, as
+`Option.Some(...)` or `Result.Err(...)`, in a pattern, through `?` (which
+matches on `Result`) and through `for x in iter(v)` (which matches on
+`Option`). When a program has T0091 errors, only they are reported.
+
+The project tool has no such switch; it always builds with the core library.
 
 ## 10. Implementation-defined behaviour
 

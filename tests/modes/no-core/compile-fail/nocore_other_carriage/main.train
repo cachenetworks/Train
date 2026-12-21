@@ -1,0 +1,12 @@
+// error: T0091
+// The carriage `maybe` declares its own `Option`; that does not put the name
+// in scope here.
+board maybe;
+
+fn pick(flag: bool) -> Option<i64> {
+    maybe.some(1)
+}
+
+depart {
+    say(maybe.value(maybe.some(4)));
+}

@@ -1,0 +1,48 @@
+// Raw storage in generic functions, behind function values and in workers.
+struct Cell {
+    addr: u64,
+}
+
+fn store<T>(addr: u64, v: T, pick: fn(T) -> u64) -> T {
+    unsafe("addr is a live word") { Raw.write64(addr, pick(v)); };
+    v
+}
+
+fn get(a: u64) -> u64 {
+    unsafe("a live word") { Raw.read64(a) }
+}
+
+fn make() -> Cell {
+    Cell { addr: unsafe("a fresh block") { Raw.alloc(16) } }
+}
+
+async fn fill(n: i64) -> i64 {
+    let p = unsafe("a fresh block") { Raw.alloc(8) };
+    unsafe("inside") { Raw.write64(p, n as u64); };
+    let v = unsafe("inside") { Raw.read64(p) };
+    unsafe("allocated here") { Raw.free(p); };
+    v as i64 + 1
+}
+
+fn both() -> i64 {
+    track {
+        let a = fill(10);
+        let b = fill(20);
+    }
+    a + b
+}
+
+depart {
+    let c = make();
+    let d = c;
+    let x = store(d.addr, 41, |n: i64| n as u64 + 1);
+    say(x);
+    say(get(d.addr));
+    let name = String.from("tender");
+    let kept = store(d.addr + 8, name, |s: String| s.len());
+    say(kept);
+    say(get(d.addr + 8));
+    say(both());
+    let e = &d;
+    unsafe("allocated by make") { Raw.free(e.addr); };
+}

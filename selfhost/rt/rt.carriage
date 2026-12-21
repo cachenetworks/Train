@@ -39,6 +39,8 @@ unsafe extern "C" fn tr_unlock();
 unsafe extern "C" fn tr_wake();
 unsafe extern "C" fn tr_wait() -> i64;
 unsafe extern "C" fn malloc(size: i64) -> i64;
+unsafe extern "C" fn calloc(count: i64, size: i64) -> i64;
+unsafe extern "C" fn memmove(to: i64, from: i64, size: i64) -> i64;
 unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
 unsafe extern "C" fn free(block: i64);
 unsafe extern "C" fn memcpy(to: i64, from: i64, size: i64) -> i64;
@@ -684,6 +686,35 @@ pub fn box_mem(p: i64, n: i64) -> i64 {
 pub fn box_free(w: i64) -> i64 {
     unsafe("frees a box made by box_mem") { free(w); };
     set_st(10, st(10) - 1);
+    0
+}
+
+// The raw storage primitives of the language (`Raw.alloc` and the rest,
+// RFC 0004). A block is zero-filled and counts as a box in the statistics, so
+// a block that is never freed shows as a live box. The byte count is a `u64`
+// pattern: one too large for the allocator fails like any other allocation.
+pub fn raw_alloc(n: i64) -> i64 {
+    let mut size = n;
+    if size == 0 { size = 1; }
+    let m = unsafe("allocates a zeroed block of raw storage") { calloc(1, size) };
+    if m == 0 { sv_fail(); }
+    set_st(10, st(10) + 1);
+    m
+}
+
+pub fn raw_free(a: i64) -> i64 {
+    unsafe("frees a block made by raw_alloc") { free(a); };
+    set_st(10, st(10) - 1);
+    0
+}
+
+pub fn raw_read8(a: i64) -> i64 { peek8(a) }
+pub fn raw_write8(a: i64, v: i64) -> i64 { poke8(a, v); 0 }
+pub fn raw_read64(a: i64) -> i64 { peek(a) }
+pub fn raw_write64(a: i64, v: i64) -> i64 { poke(a, v); 0 }
+
+pub fn raw_copy(to: i64, from: i64, n: i64) -> i64 {
+    unsafe("copies n bytes between blocks the caller vouches for") { memmove(to, from, n); };
     0
 }
 
