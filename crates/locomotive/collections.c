@@ -297,6 +297,21 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
         share_cells((const unsigned char*)p,a);
         return 0;
     }
+    // Raw storage primitives (RFC 0004). These blocks are not buffers: they
+    // have no record, are never swept and are freed only by op 21.
+    if (op==20) {
+        void *block=calloc(1,(U)p ? (size_t)(U)p : 1);
+        if (!block) fail("allocation failed");
+        return (U)block;
+    }
+    if (op==21) {
+        free((void*)p);
+        return 0;
+    }
+    if (op==22) {
+        memmove((void*)p,(const void*)a,(size_t)b);
+        return 0;
+    }
     Allocation *node;
     if (op==0) {
         node=allocate(b,width,b,scan);

@@ -527,6 +527,10 @@ impl<'a> Builder<'a> {
                     }
                 }
                 Some(Resolved::Builtin(op)) => self.builtin_op(op, receiver, args, ty, span),
+                Some(Resolved::Raw(op)) => {
+                    let ops = args.iter().map(|a| self.expr(a)).collect();
+                    self.eval_temp(ty, Rvalue::Intrinsic(Intrinsic::Raw(op), ops), span)
+                }
                 Some(Resolved::ArrayLen(len)) => {
                     self.expr(receiver);
                     Operand::Const(Const::Int(Ty::U64, len as i128))

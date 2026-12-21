@@ -1,0 +1,46 @@
+// Every raw storage primitive on one block (RFC 0004).
+fn sum(addr: u64, n: u64) -> u64 {
+    let mut total: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        total += unsafe("reads inside the block") { Raw.read8(addr + i) } as u64;
+        i += 1;
+    }
+    total
+}
+
+depart {
+    let p = unsafe("a fresh block") { Raw.alloc(32) };
+    say(unsafe("a fresh block is zeroed") { Raw.read64(p) });
+    say(sum(p, 32));
+    unsafe("inside the block") {
+        Raw.write8(p, 200);
+        Raw.write8(p + 1, 55);
+        Raw.write64(p + 8, 18446744073709551615);
+        Raw.copy(p + 16, p, 16);
+    };
+    say(sum(p, 2));
+    say(unsafe("inside the block") { Raw.read64(p + 24) });
+    let b: u8 = unsafe("inside the block") { Raw.read8(p + 17) };
+    say(b);
+    // A word is stored in the machine's byte order; its bytes add up the same.
+    unsafe("inside the block") { Raw.write64(p, 72623859790382856); };
+    say(sum(p, 8));
+    // Overlapping ranges copy as if through a temporary.
+    let mut i: u64 = 0;
+    while i < 8 {
+        unsafe("inside the block") { Raw.write8(p + i, (i + 1) as u8); };
+        i += 1;
+    }
+    unsafe("overlapping, inside the block") { Raw.copy(p + 2, p, 6); };
+    i = 0;
+    while i < 8 {
+        say(unsafe("inside the block") { Raw.read8(p + i) });
+        i += 1;
+    }
+    unsafe("allocated above") { Raw.free(p); };
+    // An empty block is still a block.
+    let empty = unsafe("a zero-byte block") { Raw.alloc(0) };
+    say(empty != 0);
+    unsafe("allocated above") { Raw.free(empty); };
+}

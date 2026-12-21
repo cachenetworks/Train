@@ -1,0 +1,71 @@
+// A growable byte buffer written over the raw storage primitives, the way a
+// core-library collection would be: the struct owns one block and frees it.
+struct Bytes {
+    addr: u64,
+    len: u64,
+    cap: u64,
+}
+
+impl Bytes {
+    fn new() -> Bytes {
+        Bytes { addr: unsafe("a fresh block") { Raw.alloc(4) }, len: 0, cap: 4 }
+    }
+
+    fn push(&mut self, byte: u8) {
+        if self.len == self.cap {
+            let bigger = unsafe("a fresh block") { Raw.alloc(self.cap * 2) };
+            unsafe("both blocks hold at least len bytes; the old one is not used again") {
+                Raw.copy(bigger, self.addr, self.len);
+                Raw.free(self.addr);
+            };
+            self.addr = bigger;
+            self.cap = self.cap * 2;
+        }
+        unsafe("len < cap") { Raw.write8(self.addr + self.len, byte); };
+        self.len += 1;
+    }
+
+    fn get(&self, i: u64) -> u8 {
+        assert(i < self.len);
+        unsafe("i < len") { Raw.read8(self.addr + i) }
+    }
+
+    fn release(&mut self) {
+        unsafe("the block is not used after this") { Raw.free(self.addr); };
+        self.len = 0;
+        self.cap = 0;
+    }
+}
+
+fn checksum(b: Bytes) -> u64 {
+    let mut total: u64 = 0;
+    for i in 0..b.len {
+        total = (total * 31 + b.get(i) as u64) % 1000003;
+    }
+    total
+}
+
+depart {
+    let mut b = Bytes.new();
+    for i in 0..1000 {
+        b.push((i % 251) as u8);
+    }
+    say(b.len);
+    say(b.cap);
+    say(b.get(0));
+    say(b.get(999));
+    say(checksum(b));
+    // Words next to bytes: a table of squares.
+    let table = unsafe("ten words") { Raw.alloc(80) };
+    for k in 0..10 {
+        let slot: u64 = table + (k as u64) * 8;
+        unsafe("slot is inside the table") { Raw.write64(slot, (k * k) as u64); };
+    }
+    let mut squares: u64 = 0;
+    for k in 0..10 {
+        squares += unsafe("inside the table") { Raw.read64(table + (k as u64) * 8) };
+    }
+    say(squares);
+    unsafe("allocated above") { Raw.free(table); };
+    b.release();
+}

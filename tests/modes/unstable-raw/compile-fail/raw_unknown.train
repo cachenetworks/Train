@@ -1,0 +1,7 @@
+// error: T0039 T0039 T0020
+depart {
+    let p = unsafe("a fresh block") { Raw.alloc(8) };
+    unsafe("no such primitive") { Raw.grow(p, 16); };
+    unsafe("16-bit access is not offered") { Raw.read16(p); };
+    let r = Raw;
+}

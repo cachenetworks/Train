@@ -1,0 +1,17 @@
+// error: T0080
+// Ownership checking is unchanged around raw storage: the moved struct is gone.
+struct Cell {
+    addr: u64,
+    name: String,
+}
+
+fn release(c: Cell) {
+    unsafe("the block is not used again") { Raw.free(c.addr); };
+}
+
+depart {
+    let c = Cell { addr: unsafe("a fresh block") { Raw.alloc(8) }, name: String.from("x") };
+    let d = move c;
+    release(c);
+    say(d.name);
+}

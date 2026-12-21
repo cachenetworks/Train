@@ -131,6 +131,8 @@ compile-fail/private_field
 compile-fail/private_type
 compile-fail/railway_unknown
 compile-fail/range_types
+compile-fail/raw_reserved
+compile-fail/raw_reserved_carriage
 compile-fail/recursive_struct
 compile-fail/result_operand
 compile-fail/result_return
@@ -319,6 +321,7 @@ run-pass/nested_patterns
 run-pass/output_buffer
 run-pass/ownership
 run-pass/railway
+run-pass/raw_name_shadowed
 run-pass/scalar_cast
 run-pass/shadowing_and_blocks
 run-pass/signals_fifo

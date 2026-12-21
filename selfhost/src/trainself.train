@@ -484,7 +484,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--unstable-raw] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -508,6 +508,7 @@ depart {
     let mut lib = false;
     let mut check_only = false;
     let mut no_railway = false;
+    let mut unstable_raw = false;
     let mut keep_ir = false;
     let mut debug = false;
     let mut bad = false;
@@ -525,6 +526,8 @@ depart {
             emit_ir = true;
         } else if is(a, String.from("--no-railway")) {
             no_railway = true;
+        } else if is(a, String.from("--unstable-raw")) {
+            unstable_raw = true;
         } else if is(a, String.from("--keep-ir")) {
             keep_ir = true;
         } else if is(a, String.from("-g")) {
@@ -687,7 +690,7 @@ depart {
         module_names.push(loader.text(out.names.get(mn)));
         mn += 1;
     }
-    let checked = check.check_program_named(program, resolved.marks, resolved.owners, module_names);
+    let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, unstable_raw, false);
     let errors = checked.diags;
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }

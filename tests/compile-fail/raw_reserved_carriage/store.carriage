@@ -1,0 +1,5 @@
+carriage store;
+
+pub fn first(addr: u64) -> u64 {
+    unsafe("a carriage is not the core library") { Raw.read64(addr) }
+}

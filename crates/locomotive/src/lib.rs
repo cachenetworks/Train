@@ -159,6 +159,13 @@ pub fn check_file_with(path: &Path, extra_dirs: &[PathBuf]) -> Result<Checked, C
     Ok(check_program(path, text, extra_dirs, &mut |p| std::fs::read_to_string(p).ok()))
 }
 
+/// [`check_file`] with explicit library options (`--no-core`,
+/// `--unstable-raw`, library directories) instead of the process-wide ones.
+pub fn check_file_in(path: &Path, libs: &LibraryOptions) -> Result<Checked, CompileError> {
+    let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io(path.to_path_buf(), e))?;
+    Ok(check_program_in(path, text, &[], &[], libs, &mut |p| std::fs::read_to_string(p).ok()))
+}
+
 /// Check a single source file. Any `board` must resolve through the filesystem.
 pub fn check_source(path: &Path, text: String) -> Checked {
     check_program(path, text, &[], &mut |p| std::fs::read_to_string(p).ok())
@@ -456,15 +463,21 @@ pub fn check_program_in(
     let mut program = None;
     // Type checking assumes well-formed trees, so it only runs after clean parses.
     if diagnostics.is_empty() {
-        let prelude = match load_prelude(libs, &mut sources, &mut next_id, read) {
-            Ok(m) => m,
-            Err(d) => {
-                diagnostics.push(*d);
-                diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
-                return Checked { sources, diagnostics, program };
+        // `--no-core` skips the core library entirely: it is not even located.
+        let prelude = if libs.no_core {
+            None
+        } else {
+            match load_prelude(libs, &mut sources, &mut next_id, read) {
+                Ok(m) => Some(m),
+                Err(d) => {
+                    diagnostics.push(*d);
+                    diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
+                    return Checked { sources, diagnostics, program };
+                }
             }
         };
-        let (info, type_diags) = train_types::check_modules(&modules, next_id, &prelude);
+        let options = train_types::CheckOptions { unstable_raw: libs.unstable_raw, no_core: libs.no_core };
+        let (info, type_diags) = train_types::check_modules_with(&modules, next_id, prelude.as_ref(), options);
         diagnostics.extend(type_diags);
         if diagnostics.is_empty() {
             let tasks = info.native.values().any(|n| matches!(n, train_types::Native::Start(_)));
