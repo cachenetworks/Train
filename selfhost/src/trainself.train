@@ -46,8 +46,8 @@ board native;
 // `../lib/train/core`. Their manifests are checked against this compiler's
 // version (T0089). `--no-railway` rejects every `board railway.*`. Every
 // diagnostic is printed with its file and line:column, as trainc does.
-// clang is `--clang`, else TRAIN_CLANG, else the
-// default LLVM install on Windows, else `clang` on PATH. `--package NAME=DIR`
+// clang is `--clang`, else TRAIN_CLANG, else `clang` on PATH, else the
+// default LLVM install on Windows. `--package NAME=DIR`
 // makes a dependency package boardable: `board NAME;` reads
 // `DIR/src/lib.carriage` and `board NAME.a.b;` reads `DIR/src/a/b.carriage`.
 //
@@ -179,6 +179,41 @@ fn variable(which: i32) -> Vec<i64> {
         i += 1;
     }
     out
+}
+
+// Whether `clang` (`clang.exe` on Windows) is in a PATH directory: 1 yes,
+// 0 no, -1 when PATH is unset or too long to read here. On Windows the
+// working directory counts too: cmd.exe searches it first.
+fn clang_on_path() -> i64 {
+    let mut path: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    loop {
+        let byte = unsafe("reads one byte of PATH") { loco_env_byte(4, i) };
+        if byte < 0 { break; }
+        if path.len() >= 8192 { return -1; }
+        path.push(byte as i64);
+        i += 1;
+    }
+    if path.len() == 0 { return -1; }
+    let mut file = k_clang();
+    let mut split: i64 = 58;
+    if windows() {
+        file = join(file, k_exe());
+        split = 59;
+        if loader.exists(file) { return 1; }
+    }
+    let mut dir: Vec<i64> = Vec.new();
+    let mut k: u64 = 0;
+    while k <= path.len() {
+        if k == path.len() || path[k] == split {
+            if dir.len() > 0 && loader.exists(join(as_dir(dir), file)) { return 1; }
+            dir = Vec.new();
+        } else {
+            dir.push(path[k]);
+        }
+        k += 1;
+    }
+    0
 }
 
 // This executable's path.
@@ -712,7 +747,13 @@ depart {
         }
         if clang.len() == 0 { clang = variable(1); }
         if clang.len() == 0 {
-            if windows() && loader.exists(k_clang_win()) { clang = k_clang_win(); }
+            let found = clang_on_path();
+            if found == 1 { clang = k_clang(); }
+            else if windows() && loader.exists(k_clang_win()) { clang = k_clang_win(); }
+            else if found == 0 && !native_backend {
+                say("trainself: clang not found: it turns the LLVM IR into an executable. Install LLVM so that `clang` is on PATH, set TRAIN_CLANG or pass --clang PATH (`--emit-ir` needs no clang)");
+                stop();
+            }
             else { clang = k_clang(); }
         }
     }

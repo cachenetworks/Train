@@ -13,7 +13,8 @@ The bootstrap links the IR seeds in `seed/` (`trainself.ll`, the compiler, and
 reproduces both seeds, and installs `trainself` with `rt/`, `railway/` and `core/`
 beside it (`--core`/`--railway` override). No Rust and no C compiler is involved. `trainself` is
 `src/trainself.train`: it emits IR and runs clang (`--clang`, `TRAIN_CLANG`,
-the default Windows install, or `clang` on PATH). Tasks, async functions and
+`clang` on PATH, or the default Windows install; when none is found it says
+so and stops). Tasks, async functions and
 signals (D-071) are supported. `--check` only reports
 diagnostics; `--package NAME=DIR` makes a dependency package in `DIR/src`
 boardable. After changing `src/` or
@@ -31,6 +32,25 @@ it writes no debug information (`-g` is refused) and links only `.ll` files
 (`--link` of anything else is refused). On any other platform the option is
 refused with a message. It is checked by `cargo test -p locomotive --test
 selfhost_native`.
+
+Windows x86-64 (D-09X). The same script builds the same toolchain there
+(`python scripts\trainself_bootstrap.py --install DIR`) with either kind of
+clang: LLVM for Windows, which targets MSVC and links with the Visual Studio
+libraries, or llvm-mingw, which targets MinGW with the UCRT. The script asks
+clang for its target (`clang -dumpmachine`) only to spell the linker option
+that gives the compiler and the tools a 256 MiB stack
+(`-Wl,/STACK:268435456` or `-Wl,--stack,268435456`); nothing else differs.
+`scripts\install.ps1` installs the result (see the top-level README), and
+`python scripts/trainself_tool_check.py DIR [--cases]` runs the end-to-end
+checks of the five tools against expected output on any platform.
+`.github/workflows/platforms-windows.yml` runs all of it on `windows-latest`
+for both kinds of clang with Rust removed from `PATH`. From Linux,
+`scripts/trainself_bootstrap.py --wine` and `scripts/trainself_tool_check.py
+--wine` do the same under Wine with a Windows clang (an unpacked llvm-mingw
+in a `WINEPATH` directory); `scripts/trainself_cross_check.sh windows-gnu`
+uses them when `TRAIN_WINDOWS_CLANG_DIR` names such a clang. What does not
+exist on Windows: the native back end (clang is always needed) and
+`--from-trainself`.
 
 Stage 0 without clang (D-096, Linux x86-64 only): `python
 scripts/trainself_bootstrap.py --from-trainself EXE [--install DIR]` takes an

@@ -529,11 +529,24 @@ fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     out
 }
 
+// The clang to run: TRAIN_CLANG, else `clang` on PATH, else the default
+// Windows install.
 fn find_clang() -> Vec<i64> {
     let named = sys.env(sys.b(String.from("TRAIN_CLANG")));
     if named.ok && named.text.len() > 0 { return named.text; }
+    if on_path(sys.b(String.from("clang"))).len() > 0 { return sys.b(String.from("clang")); }
     if windows() && sys.is_file(sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe"))) { return sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe")); }
     sys.b(String.from("clang"))
+}
+
+// Whether it is known that no clang can be run: none is named, PATH can be
+// read and has none, and (Windows) none is in the working directory, which
+// cmd.exe searches first, or at the default install.
+fn clang_missing() -> bool {
+    if clang_available() { return false; }
+    let path = sys.env(sys.b(String.from("PATH")));
+    if !path.ok { return false; }
+    !(windows() && sys.is_file(sys.b(String.from("clang.exe"))))
 }
 
 fn find_rt() -> Vec<i64> {
@@ -632,6 +645,10 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
     if o.native { return link_native(o, p, ir_path, rt, exe); }
+    if clang_missing() {
+        sys.remove(ir_path);
+        return String.from("clang not found: it turns the compiler's LLVM IR into an executable on this platform. Install LLVM so that `clang` is on PATH, or set TRAIN_CLANG to a clang");
+    }
     let clang = find_clang();
     let mut platform = sys.b(String.from("platform_unix.ll"));
     if windows() { platform = sys.b(String.from("platform_windows.ll")); }

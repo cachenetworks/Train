@@ -31,6 +31,7 @@ declare i32 @tr_is_dir(ptr)
 @cli.env1 = private unnamed_addr constant [12 x i8] c"TRAIN_CLANG\00"
 @cli.env2 = private unnamed_addr constant [11 x i8] c"TRAIN_CORE\00"
 @cli.env3 = private unnamed_addr constant [14 x i8] c"TRAIN_RAILWAY\00"
+@cli.env4 = private unnamed_addr constant [5 x i8] c"PATH\00"
 @cli.dir = internal global [4097 x i8] zeroinitializer
 @cli.dirlen = internal global i64 0
 
@@ -88,10 +89,14 @@ define i32 @loco_self_byte(i32 %index) {
 }
 
 ; Byte `index` of an environment variable: 0 TRAIN_RT, 1 TRAIN_CLANG,
-; 2 TRAIN_CORE, 3 TRAIN_RAILWAY.
+; 2 TRAIN_CORE, 3 TRAIN_RAILWAY, 4 PATH.
 define i32 @loco_env_byte(i32 %which, i32 %index) {
 entry:
-  switch i32 %which, label %none [ i32 0, label %rt  i32 1, label %clang  i32 2, label %core  i32 3, label %railway ]
+  switch i32 %which, label %none [ i32 0, label %rt  i32 1, label %clang  i32 2, label %core  i32 3, label %railway  i32 4, label %path ]
+path:
+  %p = call ptr @getenv(ptr @cli.env4)
+  %rp = call i32 @cli.byte(ptr %p, i32 %index)
+  ret i32 %rp
 rt:
   %a = call ptr @getenv(ptr @cli.env0)
   %ra = call i32 @cli.byte(ptr %a, i32 %index)
