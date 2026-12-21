@@ -669,7 +669,7 @@ def one_case(c, work, case):
         base = os.path.join(base, "main")
     source = base + ".train"
     exe = os.path.join(work, "case_" + name + c.exe)
-    code, out, err = c.run("trainself", [os.path.relpath(source, work), "-o", os.path.basename(exe)], work)
+    code, out, err = c.run("trainself", [source, "-o", os.path.basename(exe)], work)
     if code != 0:
         return "%s: trainself could not build it: %s%s" % (case, out[-300:], err[-300:])
     code, out, err = c.run(exe, [], work)
@@ -696,7 +696,7 @@ def check_cases(c, jobs):
     # The runtime check program and its leak statistics.
     rt = os.path.join(ROOT, "selfhost", "rt")
     exe = os.path.join(work, "rt_check" + c.exe)
-    code, out, err = c.run("trainself", [os.path.relpath(os.path.join(rt, "check.train"), work), "-o", os.path.basename(exe)], work)
+    code, out, err = c.run("trainself", [os.path.join(rt, "check.train"), "-o", os.path.basename(exe)], work)
     if not c.ok("selfhost/rt/check.train builds", code == 0, out + err):
         return
     strip = lambda s: re.sub(r" high strings=[0-9]* vecs=[0-9]*", "", s)

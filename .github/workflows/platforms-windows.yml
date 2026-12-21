@@ -13,10 +13,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: platforms-windows-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   selfhost:
     strategy:
@@ -63,7 +59,7 @@ jobs:
           (Get-Command clang).Source
           clang --version
           $triple = clang -dumpmachine
-          $want = if ('${{ matrix.clang }}' -eq 'msvc') { 'msvc' } else { 'mingw' }
+          $want = if ('${{ matrix.clang }}' -eq 'msvc') { 'windows-msvc' } else { 'windows-gnu|mingw' }
           if ($triple -notmatch $want) { throw "clang targets $triple, expected $want" }
           python --version
 
@@ -143,9 +139,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # The Rust workspace on Windows, as in ci.yml; here only so that the
-  # ci/windows branch can be checked without running the other platforms.
+  # ci/windows branch can be checked without running the other platforms,
+  # and only for a commit whose message asks for it with `[rust-ci]` (the
+  # job takes most of an hour).
   rust:
-    if: github.ref == 'refs/heads/ci/windows'
+    if: github.ref == 'refs/heads/ci/windows' && contains(github.event.head_commit.message, '[rust-ci]')
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
