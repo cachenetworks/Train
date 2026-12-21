@@ -50,6 +50,10 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
           if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw.zip has SHA-256 $hash" }
           Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+          # The runner's own LLVM (MSVC target) is put out of reach, so that
+          # this job has llvm-mingw only: the tools look in
+          # C:\Program Files\LLVM when PATH has no clang.
+          Rename-Item 'C:\Program Files\LLVM' 'LLVM.unused'
           # First on PATH, so it is the `clang` every later step finds.
           Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
@@ -131,6 +135,12 @@ jobs:
           $version = (train version) -join "`n"
           if ($version -notmatch '^train [0-9]+\.[0-9]+\.[0-9]+\nLocomotive compiler ') { throw "train version: $version" }
           if (-not (Select-String -Path main.ll -Pattern '^define ' -Quiet)) { throw 'main.ll is not LLVM IR' }
+          # Debug builds: with the MSVC target clang writes a PDB beside the
+          # executable; with llvm-mingw lld writes none unless asked.
+          train assemble -q
+          if ($LASTEXITCODE -ne 0) { throw 'train assemble' }
+          $pdb = Test-Path 'build\debug\hello-world.pdb'
+          if ($pdb -ne ('${{ matrix.clang }}' -eq 'msvc')) { throw "build\debug\hello-world.pdb exists: $pdb" }
 
       - name: The tool checks on the installed toolchain
         shell: pwsh
