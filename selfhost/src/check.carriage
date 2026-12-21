@@ -548,7 +548,7 @@ fn lookup_mod(table: Vec<u64>, id: u32) -> u64 {
 // these (T0092), as trainc's `builtin_member`. docs/INTRINSICS.md lists them.
 fn string_builtin(name: String) -> bool {
     name == String.from("new") || name == String.from("from") || name == String.from("len")
-        || name == String.from("push") || name == String.from("push_str") || name == String.from("slice")
+        || name == String.from("push") || name == String.from("push_str")
 }
 
 // The same for `Vec` and for `Slice`.
@@ -2959,6 +2959,9 @@ impl Checker {
         else if mname == String.from("read64") { ps.push(Ty.U64); ret = Ty.U64; }
         else if mname == String.from("write64") { ps.push(Ty.U64); ps.push(Ty.U64); }
         else if mname == String.from("copy") { ps.push(Ty.U64); ps.push(Ty.U64); ps.push(Ty.U64); }
+        else if mname == String.from("panic") { ps.push(Ty.Text); ret = Ty.Never; }
+        else if mname == String.from("string_addr") { ps.push(Ty.Str); ret = Ty.U64; }
+        else if mname == String.from("string_from") { ps.push(Ty.U64); ps.push(Ty.U64); ret = Ty.Str; }
         else { known = false; }
         if !self.raw_ok && !self.in_core() {
             self.diag(String.from("T0090"), "raw storage primitive `Raw.{mname}` is reserved for the core library", self.tree.wide[recv as u64]);
@@ -2978,10 +2981,32 @@ impl Checker {
             self.label(String.from("not found"));
             return Ty.Error;
         }
-        if self.unsafe_depth == 0 {
+        // `Raw.panic` is not an unsafe operation.
+        let panic = mname == String.from("panic");
+        if self.unsafe_depth == 0 && !panic {
             self.diag(String.from("T0083"), "call to unsafe function `Raw.{mname}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
         }
         self.builtin_args("`Raw.{mname}`", margs, ps, span);
+        if panic && margs.len() == 1 {
+            // The message is part of the program text, as a built-in check's is.
+            let mut literal = false;
+            match self.tree.exprs[margs[0] as u64].kind {
+                ast.EKind.Str(parts) => {
+                    literal = true;
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Hole(_) => { literal = false; },
+                            _ => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+            if !literal {
+                self.diag(String.from("T0021"), String.from("`Raw.panic` takes a string literal"), self.tree.wide[margs[0] as u64]);
+                self.label(String.from("not a literal"));
+            }
+        }
         ret
     }
 

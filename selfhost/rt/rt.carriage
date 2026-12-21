@@ -718,6 +718,25 @@ pub fn raw_copy(to: i64, from: i64, n: i64) -> i64 {
     0
 }
 
+// The raw parts of a `String`, for the core library's own methods (D-095).
+// `Raw.string_addr(s)`: where the bytes of string `h` are (0 for a string
+// that never held any). `Raw.string_from(a, n)`: a new string holding a copy
+// of the `n` bytes at `a`.
+pub fn raw_string_addr(h: i64) -> i64 { peek(sv_obj(h) + 16) }
+
+pub fn raw_string_from(a: i64, n: i64) -> i64 {
+    // A count past the signed range cannot be allocated.
+    if n < 0 { sv_fail(); }
+    let r = str_new();
+    if n != 0 {
+        let dst = sv_obj(r);
+        s_reserve(dst, n);
+        unsafe("copies n bytes the caller vouches for into reserved space") { memcpy(peek(dst + 16), a, n); };
+        poke(dst, n);
+    }
+    r
+}
+
 // A function value is a box `[code, count, drop function, captures...]`
 // built by compiled code. Copying one shares the box and counts the holder;
 // the last drop calls the drop function (0 when there is nothing to free),

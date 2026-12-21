@@ -918,6 +918,8 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_read64(i64)"));
         self.line(String.from("declare i64 @rt_raw_write64(i64, i64)"));
         self.line(String.from("declare i64 @rt_raw_copy(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
+        self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @rt_runtime_init()"));
         // The task runtime is declared only by programs that use it.
@@ -1090,6 +1092,9 @@ impl Emitter {
         }
         pre.push_str("__");
         if name.len() > pre.len() && name.slice(0, pre.len()) == pre { return name.slice(pre.len(), name.len()); }
+        // The core library's own names carry its prefix instead.
+        let core = ast.core_prefix();
+        if name.len() > core.len() && name.slice(0, core.len()) == core { return name.slice(core.len(), name.len()); }
         name
     }
 
@@ -2844,6 +2849,51 @@ impl Emitter {
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
     // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
     fn raw_emit(&mut self, mname: String, margs: Vec<u32>) -> Value {
+        // `Raw.panic("message")`: the runtime's panic, as a failed `assert`
+        // reaches it, with the literal's bytes as the message.
+        if mname == String.from("panic") && margs.len() == 1 {
+            let mut text = String.new();
+            let mut n: u64 = 0;
+            match self.tree.exprs[margs[0] as u64].kind {
+                ast.EKind.Str(parts) => {
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Lit(_, scalars) => {
+                                for scalar in scalars.slice(0, scalars.len()) {
+                                    let c = scalar as i64;
+                                    if c < 128 {
+                                        text.push_str(hexd(c));
+                                        n += 1;
+                                    } else if c < 2048 {
+                                        text.push_str(hexd(192 + c / 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 2;
+                                    } else if c < 65536 {
+                                        text.push_str(hexd(224 + c / 4096));
+                                        text.push_str(hexd(128 + c / 64 % 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 3;
+                                    } else {
+                                        text.push_str(hexd(240 + c / 262144));
+                                        text.push_str(hexd(128 + c / 4096 % 64));
+                                        text.push_str(hexd(128 + c / 64 % 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 4;
+                                    }
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+            let g = self.cstr(text, n);
+            self.serial += 1;
+            let x: String = "%r{self.serial}";
+            self.line("  {x} = call i64 @rt_demand(i64 0, ptr {g})");
+            return zero();
+        }
         let mut vals: Vec<Value> = Vec.new();
         let mut i: u64 = 0;
         while i < margs.len() {
@@ -2860,8 +2910,12 @@ impl Emitter {
             i += 1;
         }
         let x = self.rt("raw_{mname}", args);
-        if mname == String.from("alloc") || mname == String.from("read64") { return self.temp(x, 111); }
+        if mname == String.from("alloc") || mname == String.from("read64") || mname == String.from("string_addr") { return self.temp(x, 111); }
         if mname == String.from("read8") { return self.temp(x, 108); }
+        if mname == String.from("string_from") {
+            let made = self.temp(x, 3);
+            return self.pend(made);
+        }
         zero()
     }
 
