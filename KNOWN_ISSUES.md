@@ -348,11 +348,8 @@
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
 - **`trainself` on other platforms (D-092).** macOS: supported through
   `platform_macos.ll`/`fs_macos.ll` (D-097). Not run there: registry
-  commands, `train repair`, interactive `train debug`; a ticket ended by a
-  signal is reported as `exited with -3`; programs get the default 8 MB main
-  stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested.
-  `train test` on Linux needs the `timeout` command (coreutils); macOS and
-  Windows keep the limit in the tool. Windows: run natively on a `windows-latest` runner with
+  commands, `train repair`, interactive `train debug`; programs get the default 8 MB main
+  stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested. Windows: run natively on a `windows-latest` runner with
   both clang flavours and under Wine with a Windows clang (D-098).
   Linux arm64 was run under qemu-user, not on hardware.
 - **`trainself --backend native` (D-091, D-094) optimises little.** Values

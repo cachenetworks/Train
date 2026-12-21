@@ -92,12 +92,13 @@ with no Rust, from the IR seeds with clang, or with no clang from an existing
 runs a project's new/depart/test/fmt/lint with cargo, rustc and trainc absent
 from PATH, both with and without clang. `trainc` remains the test reference.
 
-Release gate on `main`, 2026-12-21, at version 2.0.0: 265 tests passed, 0
-failed, 8 ignored (one failure in the first run, `selfhost_libraries`, was a
-test fixture that still named compiler major version 1; fixed and re-run);
-parity 352 of 352; Linux arm64 under qemu-user 155 of 155 checks; Windows GNU
-under Wine 154 of 154; macOS objects only; `selfhost_install` 3 of 3 (Rust-free
-and clang-free installs).
+Release gate on `main`, 2026-12-22, at version 2.0.0 with the macOS and
+Windows ports merged: 265 tests passed, 0 failed, 8 ignored; parity 352 of
+352; Linux arm64 under qemu-user 155 of 155 checks; Windows GNU under Wine
+with a Windows clang 262 of 262; `selfhost_install` 3 of 3 (Rust-free and
+clang-free installs); `scripts/memcheck.sh` clean on 145 programs (Valgrind
+in an Ubuntu 24.04 container). macOS and Windows results come from GitHub
+runners (D-097, D-098).
 
 ## Native back end (D-091, D-094)
 

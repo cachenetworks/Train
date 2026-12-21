@@ -85,6 +85,15 @@ and a real debugger on Windows. See KNOWN_ISSUES.md.
 
 ### Fixed
 
+- The C runtime kept its per-thread buffer index allocated after a thread or
+  the program finished (8 KiB reported by Valgrind as lost or still
+  reachable); it is freed when the outermost frame returns with nothing live.
+- The Train-written `train test` keeps the time limit itself on every
+  platform instead of calling the `timeout` command on Linux, whose exit
+  status for a killed program differs between implementations; a ticket
+  ended by a signal reads `exited with a signal`, as in the Rust tool.
+- Three stale checker tickets in `selfhost/tests/check.ticket` (arrays and
+  floats are accepted since D-068/D-069; `slice` is core library code).
 - `trainc` passed a `&mut self` receiver as a copy; it now passes the place.
 - The C runtime's allocation pacing let a caller's loop never collect when a
   callee's sweep reset the counter; pacing is now per frame.

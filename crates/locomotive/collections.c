@@ -240,6 +240,13 @@ static void sweep(U marker, const unsigned char *roots, U count, int exit) {
             frame_bytes[frame]=0;
             frame_limit[frame]=0;
         }
+        // The outermost frame of a thread has returned and nothing is live:
+        // give the index back, so a finished thread or program holds nothing.
+        if (!depth && !index_count && index_table) {
+            free(index_table);
+            index_table=NULL;
+            index_mask=0;
+        }
     }
 }
 

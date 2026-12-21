@@ -36,7 +36,11 @@ jobs:
           "$TRAIN" inspect
           "$TRAIN" test
           "$TRAIN" assemble --release
+      # Each ticket recompiles the front end with the debug-profile trainc; on
+      # Windows that takes over 20 minutes, and the tickets are not platform
+      # specific, so they run on Linux only.
       - name: Train frontend tickets
+        if: runner.os == 'Linux'
         shell: bash
         working-directory: selfhost
         run: ../target/debug/train test
