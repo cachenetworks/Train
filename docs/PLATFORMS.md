@@ -104,7 +104,7 @@ Rust is used. `-Rust` installs the Rust tools as before.
 | clang | Target | Needs | Status |
 |-------|--------|-------|--------|
 | LLVM for Windows (`C:\Program Files\LLVM`) | `x86_64-pc-windows-msvc` | Visual Studio Build Tools with the C++ workload (its linker inputs and the Windows SDK) | **Run** on `windows-latest` |
-| [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (UCRT, x86_64) | `x86_64-w64-mingw32` | Nothing else: unpack it and put its `bin` on `PATH` | **Run** on `windows-latest` and under Wine |
+| [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (UCRT, x86_64) | `x86_64-w64-windows-gnu` | Nothing else: unpack it and put its `bin` on `PATH` | **Run** on `windows-latest` and under Wine |
 | MSYS2 clang, clang-cl, GCC | | | Not run |
 
 How the tools find clang: `TRAIN_CLANG`, else `clang` on `PATH`, else
@@ -155,24 +155,24 @@ machine's `PATH` first and the job fails if either can still be found.
 5. The tool checks of step 2 (without the cases) against the installed
    toolchain.
 
-Results of the run of 2026-12-21
-(<https://github.com/cachenetworks/Train/actions/runs/50813717580>), both
+Results of the run of 2026-12-22
+(<https://github.com/cachenetworks/Train/actions/runs/50831786610>), both
 jobs green:
 
 | | MSVC target (clang 20.1.8) | llvm-mingw (clang 23.1.8) |
 |-|----------------------------|---------------------------|
 | 1. Fixed point, seeds equal | yes | yes |
-| 2. Cases and tool checks | 254 passed, 0 failed (150 + 104; the missing-clang group skipped) | 259 passed, 0 failed (150 + 109) |
+| 2. Cases and tool checks | 255 passed, 0 failed (150 + 105; the missing-clang group skipped) | 260 passed, 0 failed (150 + 110) |
 | 3. `install.ps1` | installed, layout complete | installed, layout complete |
 | 4. New project from `cmd.exe` and PowerShell | passed; a debug build leaves a PDB | passed; no PDB |
-| 5. Tool checks on the installed toolchain | 104 passed, 0 failed | 109 passed, 0 failed |
+| 5. Tool checks on the installed toolchain | 105 passed, 0 failed | 110 passed, 0 failed |
 
 From Linux, the same two scripts run the Windows executables under Wine with
 a Windows clang (`--wine`; an unpacked llvm-mingw in a `WINEPATH` directory),
 and `scripts/trainself_cross_check.sh windows-gnu` uses them when
 `TRAIN_WINDOWS_CLANG_DIR` names that clang's `bin` directory. Run on
-2026-12-21 on Arch Linux x86-64 with Wine 11.21 and llvm-mingw 20261215: 261
-checks pass, 0 fail (the bootstrap with its fixed point, 150 cases, 109 tool
+2026-12-22 on Arch Linux x86-64 with Wine 11.21 and llvm-mingw 20261215: 262
+checks pass, 0 fail (the bootstrap with its fixed point, 150 cases, 110 tool
 checks, and a PDB that names the source file for `trainself -g` with
 `-Wl,--pdb=`). Without a Windows clang the script
 falls back to replaying `trainself.exe`'s clang command lines with the host
@@ -201,6 +201,37 @@ What was not run on Windows, or does not work there:
   executables without a shell must use `train.cmd` or the `.exe` in
   `toolchains\selfhost\bin` (for an editor: `trainlsp.exe`).
 - `--from-trainself` (the clang-free rebuild) and the native back end.
+
+### The Rust workspace on Windows
+
+The `rust` job of the same workflow repeats the `windows` job of
+`.github/workflows/ci.yml` on `windows-latest` (it runs only on the
+`ci/windows` branch, for a commit whose message contains `[rust-ci]`). In the
+run of 2026-12-22
+(<https://github.com/cachenetworks/Train/actions/runs/50831786610>):
+
+| Step | Result |
+|------|--------|
+| `cargo fmt --all --check` | passed |
+| `cargo clippy --all-targets --locked -- -D warnings` | passed |
+| `cargo test --locked --no-fail-fast` | passed: 263 tests, 0 failed, 6 ignored. This includes the tests that build the Train-written tools with the runner's clang and compare them with the Rust tools (`selfhost_train_tool`, 22 tests, among them the registry commands against a local server) |
+| Acceptance (`train new`, `depart`, `inspect`, `test`, `assemble --release` with the Rust `train`) | passed |
+| Train frontend tickets (the Rust `train test` in `selfhost/`) | **failed**: `tests/check.ticket::test_unsupported_expressions` is rejected (it is rejected on Linux as well) and the step was stopped at its 20 minute limit before the remaining tickets had run |
+
+What the comparison with the Rust tools showed on Windows and is now the
+tools' behaviour there (each covered by a test that ran in that job):
+
+- A path in the `\\?\` form (what Rust's `canonicalize` returns) is accepted
+  for a source file and a core library directory; the tools
+  convert `/` to `\` in such a path before opening it.
+- Paths that the tools build themselves are shown with `\` in diagnostics,
+  as the Rust tools show them.
+- `train debug --debugger NAME` with a name that is not on `PATH` says
+  `program not found`; with a path that does not exist it gives the system's
+  message (`The system cannot find the path specified. (os error 3)`).
+- One difference remains: the Train-written tools write their own messages
+  through C text streams, so lines end with CRLF on Windows where the Rust
+  tools write LF. The tests compare after removing the carriage returns.
 
 Run on Linux x86-64 (Arch Linux, clang 23) by `cargo test -p locomotive
 --test selfhost_install -- --ignored`, with `PATH` holding only links to `sh`,
