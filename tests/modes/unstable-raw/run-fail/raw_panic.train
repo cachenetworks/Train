@@ -1,0 +1,12 @@
+// panic: the signal is at danger
+fn pass(clear: bool) -> u64 {
+    if !clear {
+        Raw.panic("the signal is at danger");
+    }
+    1
+}
+
+depart {
+    say(pass(true));
+    say(pass(false));
+}

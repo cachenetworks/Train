@@ -1,97 +1,159 @@
 carriage prelude;
 
-// trainc's prelude: `Result<T, E> { Ok(T), Err(E) }` and
-// `Option<T> { Some(T), None }`, visible in every module unless the program
-// declares its own type of that name (train-types `prelude`, which inserts
-// them with `or_insert`). The declarations are parsed into the program's arena
-// after its own items, so every later pass sees them as ordinary generic
-// enums. Their spans index this prelude text, not the program; nothing in
-// them can produce a diagnostic.
+// The core library (`core/prelude.carriage`, D-064, D-095): its source is
+// parsed into the program's arena after the program's own items, so every
+// later pass sees its declarations as ordinary ones. Its `pub` enums and
+// structs are visible in every module unless the program declares its own
+// type of that name (as train-types inserts them with `or_insert`); its
+// functions, `impl` blocks and other types are the core library's own, and
+// `scopes.resolve_core` renames them so that no program name can clash. The
+// tree's `core_*` marks say where the core library begins; its spans index
+// the core source.
 board token;
 board ast;
 board lexer;
 board parser;
+board scopes;
 
-// `pub enum Result<T, E> { Ok(T), Err(E) }` as source bytes (there is no
-// per-byte access to a `String` to build this from text).
-fn result_source() -> Vec<i64> {
-    Vec.from([112, 117, 98, 32, 101, 110, 117, 109, 32, 82, 101, 115, 117, 108, 116, 60, 84, 44, 32, 69, 62, 32, 123, 32, 79, 107, 40, 84, 41, 44, 32, 69, 114, 114, 40, 69, 41, 32, 125])
+// The core library as the drivers that read no files know it: the bytes of
+// `core/prelude.carriage` (there is no per-byte access to a `String` to
+// build this from text). `scripts/embed_core.py` rewrites the list, and
+// `crates/locomotive/tests/core_library.rs` checks it is current.
+fn embedded() -> Vec<i64> {
+    Vec.from([
+        99, 97, 114, 114, 105, 97, 103, 101, 32, 99, 111, 114, 101, 46, 112, 114, 101, 108, 117, 100, 101, 59, 10, 10,
+        47, 47, 32, 68, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110, 115, 32, 118, 105, 115, 105, 98, 108, 101, 32,
+        105, 110, 32, 101, 118, 101, 114, 121, 32, 109, 111, 100, 117, 108, 101, 32, 119, 105, 116, 104, 111, 117, 116, 32,
+        96, 98, 111, 97, 114, 100, 96, 46, 10, 47, 47, 32, 84, 104, 101, 32, 99, 111, 109, 112, 105, 108, 101, 114,
+        39, 115, 32, 98, 117, 105, 108, 116, 45, 105, 110, 32, 109, 101, 116, 104, 111, 100, 115, 32, 40, 102, 111, 114,
+        32, 101, 120, 97, 109, 112, 108, 101, 32, 96, 86, 101, 99, 46, 112, 111, 112, 96, 41, 32, 114, 101, 116, 117,
+        114, 110, 32, 116, 104, 101, 115, 101, 32, 116, 121, 112, 101, 115, 46, 10, 10, 112, 117, 98, 32, 101, 110, 117,
+        109, 32, 82, 101, 115, 117, 108, 116, 60, 84, 44, 32, 69, 62, 32, 123, 10, 32, 32, 32, 32, 79, 107, 40,
+        84, 41, 44, 10, 32, 32, 32, 32, 69, 114, 114, 40, 69, 41, 44, 10, 125, 10, 10, 112, 117, 98, 32, 101,
+        110, 117, 109, 32, 79, 112, 116, 105, 111, 110, 60, 84, 62, 32, 123, 10, 32, 32, 32, 32, 83, 111, 109, 101,
+        40, 84, 41, 44, 10, 32, 32, 32, 32, 78, 111, 110, 101, 44, 10, 125, 10, 10, 47, 47, 32, 79, 112, 101,
+        114, 97, 116, 105, 111, 110, 115, 32, 111, 102, 32, 96, 83, 116, 114, 105, 110, 103, 96, 32, 119, 114, 105, 116,
+        116, 101, 110, 32, 105, 110, 32, 84, 114, 97, 105, 110, 32, 40, 68, 45, 48, 57, 53, 41, 46, 32, 84, 104,
+        101, 32, 99, 111, 109, 112, 105, 108, 101, 114, 32, 115, 117, 112, 112, 108, 105, 101, 115, 32, 116, 104, 101, 10,
+        47, 47, 32, 98, 117, 102, 102, 101, 114, 32, 105, 116, 115, 101, 108, 102, 32, 40, 96, 110, 101, 119, 96, 44,
+        32, 96, 102, 114, 111, 109, 96, 44, 32, 96, 108, 101, 110, 96, 44, 32, 96, 112, 117, 115, 104, 96, 44, 32,
+        96, 112, 117, 115, 104, 95, 115, 116, 114, 96, 44, 32, 108, 105, 116, 101, 114, 97, 108, 115, 44, 32, 99, 111,
+        112, 121, 105, 110, 103, 10, 47, 47, 32, 97, 110, 100, 32, 100, 114, 111, 112, 112, 105, 110, 103, 41, 32, 97,
+        110, 100, 32, 116, 104, 101, 32, 114, 97, 119, 32, 112, 97, 114, 116, 115, 32, 117, 115, 101, 100, 32, 104, 101,
+        114, 101, 58, 32, 96, 82, 97, 119, 46, 115, 116, 114, 105, 110, 103, 95, 97, 100, 100, 114, 96, 44, 32, 116,
+        104, 101, 32, 97, 100, 100, 114, 101, 115, 115, 10, 47, 47, 32, 111, 102, 32, 116, 104, 101, 32, 98, 121, 116,
+        101, 115, 44, 32, 97, 110, 100, 32, 96, 82, 97, 119, 46, 115, 116, 114, 105, 110, 103, 95, 102, 114, 111, 109,
+        96, 44, 32, 97, 32, 110, 101, 119, 32, 96, 83, 116, 114, 105, 110, 103, 96, 32, 99, 111, 112, 105, 101, 100,
+        32, 102, 114, 111, 109, 32, 97, 110, 32, 97, 100, 100, 114, 101, 115, 115, 46, 10, 105, 109, 112, 108, 32, 83,
+        116, 114, 105, 110, 103, 32, 123, 10, 32, 32, 32, 32, 47, 47, 32, 65, 32, 110, 101, 119, 32, 96, 83, 116,
+        114, 105, 110, 103, 96, 32, 104, 111, 108, 100, 105, 110, 103, 32, 98, 121, 116, 101, 115, 32, 96, 115, 116, 97,
+        114, 116, 46, 46, 101, 110, 100, 96, 32, 111, 102, 32, 116, 104, 105, 115, 32, 111, 110, 101, 46, 32, 80, 97,
+        110, 105, 99, 115, 32, 119, 104, 101, 110, 32, 116, 104, 101, 10, 32, 32, 32, 32, 47, 47, 32, 114, 97, 110,
+        103, 101, 32, 105, 115, 32, 110, 111, 116, 32, 105, 110, 115, 105, 100, 101, 32, 116, 104, 101, 32, 115, 116, 114,
+        105, 110, 103, 32, 111, 114, 32, 119, 111, 117, 108, 100, 32, 115, 112, 108, 105, 116, 32, 97, 32, 85, 84, 70,
+        45, 56, 32, 99, 104, 97, 114, 97, 99, 116, 101, 114, 46, 10, 32, 32, 32, 32, 112, 117, 98, 32, 102, 110,
+        32, 115, 108, 105, 99, 101, 40, 38, 115, 101, 108, 102, 44, 32, 115, 116, 97, 114, 116, 58, 32, 117, 54, 52,
+        44, 32, 101, 110, 100, 58, 32, 117, 54, 52, 41, 32, 45, 62, 32, 83, 116, 114, 105, 110, 103, 32, 123, 10,
+        32, 32, 32, 32, 32, 32, 32, 32, 108, 101, 116, 32, 110, 32, 61, 32, 115, 101, 108, 102, 46, 108, 101, 110,
+        40, 41, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32, 105, 102, 32, 115, 116, 97, 114, 116, 32, 62, 32, 101,
+        110, 100, 32, 124, 124, 32, 101, 110, 100, 32, 62, 32, 110, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32,
+        32, 32, 32, 32, 82, 97, 119, 46, 112, 97, 110, 105, 99, 40, 34, 115, 108, 105, 99, 101, 32, 111, 117, 116,
+        32, 111, 102, 32, 98, 111, 117, 110, 100, 115, 34, 41, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32, 125, 10,
+        32, 32, 32, 32, 32, 32, 32, 32, 108, 101, 116, 32, 97, 116, 32, 61, 32, 117, 110, 115, 97, 102, 101, 40,
+        34, 96, 115, 101, 108, 102, 96, 32, 105, 115, 32, 98, 111, 114, 114, 111, 119, 101, 100, 44, 32, 115, 111, 32,
+        105, 116, 115, 32, 98, 121, 116, 101, 115, 32, 115, 116, 97, 121, 32, 119, 104, 101, 114, 101, 32, 116, 104, 101,
+        121, 32, 97, 114, 101, 34, 41, 32, 123, 32, 82, 97, 119, 46, 115, 116, 114, 105, 110, 103, 95, 97, 100, 100,
+        114, 40, 115, 101, 108, 102, 41, 32, 125, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32, 105, 102, 32, 115, 116,
+        97, 114, 116, 32, 60, 32, 110, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 108, 101,
+        116, 32, 102, 105, 114, 115, 116, 32, 61, 32, 117, 110, 115, 97, 102, 101, 40, 34, 96, 115, 116, 97, 114, 116,
+        32, 60, 32, 110, 96, 58, 32, 97, 32, 98, 121, 116, 101, 32, 111, 102, 32, 96, 115, 101, 108, 102, 96, 34,
+        41, 32, 123, 32, 82, 97, 119, 46, 114, 101, 97, 100, 56, 40, 97, 116, 32, 43, 32, 115, 116, 97, 114, 116,
+        41, 32, 125, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 105, 102, 32, 102, 105, 114, 115,
+        116, 32, 62, 61, 32, 49, 50, 56, 32, 38, 38, 32, 102, 105, 114, 115, 116, 32, 60, 32, 49, 57, 50, 32,
+        123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 82, 97, 119, 46, 112, 97,
+        110, 105, 99, 40, 34, 105, 110, 118, 97, 108, 105, 100, 32, 85, 84, 70, 45, 56, 32, 98, 111, 117, 110, 100,
+        97, 114, 121, 34, 41, 59, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 125, 10, 32, 32, 32,
+        32, 32, 32, 32, 32, 125, 10, 32, 32, 32, 32, 32, 32, 32, 32, 105, 102, 32, 101, 110, 100, 32, 60, 32,
+        110, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 108, 101, 116, 32, 110, 101, 120, 116,
+        32, 61, 32, 117, 110, 115, 97, 102, 101, 40, 34, 96, 101, 110, 100, 32, 60, 32, 110, 96, 58, 32, 97, 32,
+        98, 121, 116, 101, 32, 111, 102, 32, 96, 115, 101, 108, 102, 96, 34, 41, 32, 123, 32, 82, 97, 119, 46, 114,
+        101, 97, 100, 56, 40, 97, 116, 32, 43, 32, 101, 110, 100, 41, 32, 125, 59, 10, 32, 32, 32, 32, 32, 32,
+        32, 32, 32, 32, 32, 32, 105, 102, 32, 110, 101, 120, 116, 32, 62, 61, 32, 49, 50, 56, 32, 38, 38, 32,
+        110, 101, 120, 116, 32, 60, 32, 49, 57, 50, 32, 123, 10, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32,
+        32, 32, 32, 32, 32, 82, 97, 119, 46, 112, 97, 110, 105, 99, 40, 34, 105, 110, 118, 97, 108, 105, 100, 32,
+        85, 84, 70, 45, 56, 32, 98, 111, 117, 110, 100, 97, 114, 121, 34, 41, 59, 10, 32, 32, 32, 32, 32, 32,
+        32, 32, 32, 32, 32, 32, 125, 10, 32, 32, 32, 32, 32, 32, 32, 32, 125, 10, 32, 32, 32, 32, 32, 32,
+        32, 32, 117, 110, 115, 97, 102, 101, 40, 34, 96, 115, 116, 97, 114, 116, 46, 46, 101, 110, 100, 96, 32, 108,
+        105, 101, 115, 32, 105, 110, 115, 105, 100, 101, 32, 116, 104, 101, 32, 98, 121, 116, 101, 115, 32, 111, 102, 32,
+        96, 115, 101, 108, 102, 96, 34, 41, 32, 123, 32, 82, 97, 119, 46, 115, 116, 114, 105, 110, 103, 95, 102, 114,
+        111, 109, 40, 97, 116, 32, 43, 32, 115, 116, 97, 114, 116, 44, 32, 101, 110, 100, 32, 45, 32, 115, 116, 97,
+        114, 116, 41, 32, 125, 10, 32, 32, 32, 32, 125, 10, 125, 10,
+    ])
 }
 
-// `pub enum Option<T> { Some(T), None }` as source bytes.
-fn option_source() -> Vec<i64> {
-    Vec.from([112, 117, 98, 32, 101, 110, 117, 109, 32, 79, 112, 116, 105, 111, 110, 60, 84, 62, 32, 123, 32, 83, 111, 109, 101, 40, 84, 41, 44, 32, 78, 111, 110, 101, 32, 125])
-}
-
-fn declares(tree: ast.Ast, name: String) -> bool {
-    let mut i: u64 = 0;
-    while i < tree.enums.len() {
-        if tree.enums[i].name == name { return true; }
-        i += 1;
-    }
-    i = 0;
-    while i < tree.structs.len() {
-        if tree.structs[i].name == name { return true; }
-        i += 1;
-    }
-    false
-}
-
-fn append(tree: ast.Ast, source: Vec<i64>) -> ast.Ast {
-    let lexed = lexer.lex(source);
-    let out = parser.parse_into(tree, lexed.tokens);
-    out.ast
-}
-
-// Add the prelude enums the program does not declare itself.
+// Add the embedded core library.
 pub fn add(tree: ast.Ast) -> ast.Ast {
-    let mut t = tree;
-    if !declares(t, String.from("Result")) { t = append(t, result_source()); }
-    if !declares(t, String.from("Option")) { t = append(t, option_source()); }
-    t
+    add_from(tree, embedded())
 }
 
-fn slice_of(source: Vec<i64>, start: u64, end: u64) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec.new();
-    let mut i = start;
-    while i < end && i < source.len() {
-        out.push(source[i]);
-        i += 1;
-    }
-    out
-}
-
-// The prelude of the external core library (`core/prelude.carriage`, D-064):
-// every `pub` enum or struct in `source` that the program does not declare
-// itself, as `add` does for the built-in pair. `source` must already be known
-// to parse (see `problems`); items other than public enums and structs are
-// ignored, as trainc ignores them.
+// Add the core library whose prelude is `source`, which must already be
+// known to parse (see `problems`).
 pub fn add_from(tree: ast.Ast, source: Vec<i64>) -> ast.Ast {
+    let mut from: Vec<u64> = Vec.new();
+    from.push(tree.exprs.len());
+    from.push(tree.types.len());
+    from.push(tree.pats.len());
+    from.push(tree.items.len());
+    from.push(tree.lets.len());
+    from.push(tree.params.len());
+    from.push(tree.fors.len());
+    from.push(tree.closure_params.len());
+    let first_fn = tree.fns.len();
+    let first_struct = tree.structs.len();
+    let first_enum = tree.enums.len();
     let lexed = lexer.lex(source);
-    let parsed = parser.parse(lexed.tokens);
-    let lib = parsed.ast;
-    let mut t = tree;
-    let mut i: u64 = 0;
-    while i < lib.items.len() {
-        let item = lib.items[i];
+    let parsed = parser.parse_into(tree, lexed.tokens);
+    let mut t = parsed.ast;
+    // The public types the program does not declare itself keep their names.
+    let mut keep: Vec<String> = Vec.new();
+    let mut i = from[3];
+    while i < t.items.len() {
+        let item = t.items[i];
         i += 1;
         let mut name = String.new();
         let mut public = false;
+        let mut own: u64 = 0;
         match item.kind {
             ast.IKind.StructItem(id) => {
-                name = lib.structs[id as u64].name;
-                public = lib.structs[id as u64].public;
+                name = t.structs[id as u64].name;
+                public = t.structs[id as u64].public;
             },
             ast.IKind.EnumItem(id) => {
-                name = lib.enums[id as u64].name;
-                public = lib.enums[id as u64].public;
+                name = t.enums[id as u64].name;
+                public = t.enums[id as u64].public;
             },
             _ => {},
         }
-        if public && !declares(t, name) {
-            t = append(t, slice_of(source, item.span.start, item.span.end));
+        if !public { continue; }
+        // The program's own declaration of the name hides the core one.
+        let mut k: u64 = 0;
+        while k < first_enum {
+            if t.enums[k].name == name { own += 1; }
+            k += 1;
         }
+        k = 0;
+        while k < first_struct {
+            if t.structs[k].name == name { own += 1; }
+            k += 1;
+        }
+        if own == 0 { keep.push(name); }
     }
+    let resolved = scopes.resolve_core(t, from, keep);
+    t = resolved.ast;
+    t.core_expr = from[0];
+    t.core_item = from[3];
+    t.core_fn = first_fn;
+    t.core_diags = resolved.diags;
     t
 }
 

@@ -24,7 +24,7 @@ source ──► train-lexer ──► train-parser ──► train-types ──
 | Component | Where | Written in | Role |
 |---|---|---|---|
 | Compiler (Locomotive) | `crates/*`, binary `trainc` | Rust | Lexing, parsing, checking, ownership, code generation, linking. Contains no library source text |
-| Core library | `core/` (`core.toml`, `prelude.carriage`) | Train | Types every program sees without `board`: `Option<T>`, `Result<T, E>` |
+| Core library | `core/` (`core.toml`, `prelude.carriage`) | Train | What every program sees without `board`: `Option<T>`, `Result<T, E>`, and the methods of `String` written in Train (`slice`). Both compilers check all of it and compile what a program reaches (D-095) |
 | Railway | `railway/` (`railway.toml`, `*.carriage`) | Train | The standard library, boarded as `railway.<name>` |
 | Runtime | `crates/locomotive/collections.c`, `tasks.c` | C | Heap buffers for `String`/`Vec`, sweeping, worker threads. Compiled into `trainc` at build time and linked into every program |
 | Platform layer | `train-codegen` (calls to `write`/`exit`, task and C runtime entry points), `locomotive::link*` (system linker selection) | Rust | Everything that depends on the OS or C library, behind the object-file and linker interface |
@@ -37,8 +37,8 @@ directories next to the executable, then a development fallback; the exact rules
 against its own version (`T0089` on mismatch). Changing a `.carriage` file in
 either library needs no compiler rebuild. `--no-railway` disables Railway but
 not the core library; `--no-core` skips the core library (its prelude is not
-located or read, and uses of `Option`/`Result` that a carriage does not declare
-are `T0091`). `--unstable-raw` lets every carriage use the raw storage
+located or read, and uses of `Option`/`Result` that a carriage does not declare,
+or of a `String` method the compiler does not build in, are `T0091`). `--unstable-raw` lets every carriage use the raw storage
 primitives, which are otherwise reserved for the core library (RFC 0004). The list of things the compiler still implements itself,
 and why, is [INTRINSICS.md](INTRINSICS.md).
 
@@ -52,7 +52,21 @@ self-hosted compiler's command line, `trainself`, does the same through
 flags, `--no-core` and `--unstable-raw`, and a prelude read from
 `core/prelude.carriage` (D-076). Only the
 stdin test drivers (`validate`, `check_paths` and the `*_llvm.train` drivers)
-still use the embedded prelude of `selfhost/src/prelude.carriage`.
+still use the embedded prelude of `selfhost/src/prelude.carriage`, which is a
+byte-for-byte copy of `core/prelude.carriage` kept by `scripts/embed_core.py`
+(a test compares the two).
+
+Core code in the two compilers (D-095). `trainc` checks the prelude as one
+more module (`@prelude`) after the program's: its functions are "lazy" like
+generic instances, the checker records which function names which, and
+`keep_reached` turns the reached core functions into `TypeInfo::instances`,
+which both back ends already lower; what was recorded for the unreached ones
+is erased. The self-hosted front end parses the core source into the
+program's arena after the program (`prelude.add_from`), renames the core
+library's own names with a prefix no identifier can have (`scopes.resolve_core`,
+`0core__`), and the emitter emits a core function when a call first needs it.
+`selfhost/src/scopes.carriage` is the name resolver; `modules.carriage` is its
+entry point for a loaded program and the only part that knows the loader.
 
 ## Modules
 

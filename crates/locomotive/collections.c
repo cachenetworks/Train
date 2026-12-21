@@ -48,7 +48,18 @@ static TRAIN_TLS U depth;
 // later sweep frees them. A sweep on function exit always runs; it only
 // looks at what the returning frame still holds, and without it a callee's
 // garbage would pile up in its caller.
-static TRAIN_TLS U allocated, threshold=1<<20;
+//
+// The count and the threshold are kept per frame. A sweep looks at one
+// frame only, so it must not forget what the callers of that frame have
+// allocated: with one count for all frames, a callee that sweeps after each
+// allocation kept a caller looping over it from ever reaching its own
+// threshold. A returning frame hands its count to its caller with its
+// buffers. Frames deeper than `FRAMES` share the last slot.
+#define FRAMES 64
+static TRAIN_TLS U frame_bytes[FRAMES], frame_limit[FRAMES];
+static size_t frame_of(U at) {
+    return at<FRAMES ? (size_t)at : FRAMES-1;
+}
 // The high bit of an op's width says the elements may hold pointers.
 #define TRAIN_SCAN (UINT64_C(1)<<62)
 // Address index of every live buffer, so an arbitrary word can be tested
@@ -179,9 +190,11 @@ static void mark(Allocation **table, size_t mask, Allocation **pending,
 // Free the buffers of frame `marker` that `roots` cannot reach. On exit the
 // survivors become the caller's.
 static void sweep(U marker, const unsigned char *roots, U count, int exit) {
-    size_t n=0;
-    if (exit || allocated>=threshold)
+    size_t n=0, frame=frame_of(marker);
+    int due=frame_bytes[frame]>=(frame_limit[frame] ? frame_limit[frame] : 1<<20);
+    if (exit || due)
         for (Allocation *node=head; node && node->depth>=marker; node=node->prev) ++n;
+    if (due && !exit) frame_bytes[frame]=0;
     if (n) {
         Allocation *small[16]={0};
         size_t capacity=16;
@@ -216,21 +229,24 @@ static void sweep(U marker, const unsigned char *roots, U count, int exit) {
             }
             node=older;
         }
-        if (!exit) {
-            allocated=0;
-            threshold=kept>(1<<19) ? 2*kept : 1<<20;
-        }
+        if (!exit) frame_limit[frame]=kept>(1<<19) ? 2*kept : 1<<20;
     }
     if (exit) {
         for (Allocation *node=head; node && node->depth>=marker; node=node->prev) node->depth=marker-1;
         depth=marker-1;
+        size_t caller=frame_of(depth);
+        if (caller!=frame) {
+            frame_bytes[caller]+=frame_bytes[frame];
+            frame_bytes[frame]=0;
+            frame_limit[frame]=0;
+        }
     }
 }
 
 static Allocation *allocate(U n, U width, U cap, int scan) {
     if (cap<n) cap=n;
     if (width && cap > (SIZE_MAX-8)/width) fail("collection too large");
-    allocated+=8+cap*width;
+    frame_bytes[frame_of(depth)]+=8+cap*width;
     Buffer *p = calloc(1,8+cap*width);
     if (!p) fail("allocation failed");
     Allocation *node=calloc(1,sizeof *node);
@@ -267,7 +283,7 @@ static void reserve(Allocation *node, U need) {
     if (cap<need) cap=need;
     if (cap<4) cap=4;
     if (node->width && cap > (SIZE_MAX-8)/node->width) fail("collection too large");
-    allocated+=(cap-node->cap)*node->width;
+    frame_bytes[frame_of(depth)]+=(cap-node->cap)*node->width;
     Buffer *q=realloc(node->buffer,8+cap*node->width);
     if (!q) fail("allocation failed");
     if (q!=node->buffer) {
@@ -324,8 +340,6 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
     if (op==1) return p->len;
     if (op==2) {
         if (a>b || b>p->len) fail("slice out of bounds");
-        if (width==1 && ((a<p->len && (p->data[a]&192)==128) ||
-                         (b<p->len && (p->data[b]&192)==128))) fail("invalid UTF-8 boundary");
         node=allocate(b-a,width,b-a,scan);
         memcpy(node->buffer->data,p->data+a*width,(b-a)*width);
         share_cells(node->buffer->data,cells(node));

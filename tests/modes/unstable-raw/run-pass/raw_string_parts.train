@@ -1,0 +1,52 @@
+// The raw parts of a `String` that the core library's own methods are
+// written with: the address of its bytes, and a new `String` copied from an
+// address. `Raw.panic` needs no `unsafe`.
+struct Label {
+    text: String,
+}
+
+fn middle(s: String) -> String {
+    let n = s.len();
+    if n < 2 {
+        Raw.panic("too short");
+    }
+    let at = unsafe("`s` is live in this function") { Raw.string_addr(s) };
+    unsafe("bytes 1..n-1 are inside `s`") { Raw.string_from(at + 1, n - 2) }
+}
+
+fn byte_sum(s: String) -> u64 {
+    let at = unsafe("`s` is live in this function") { Raw.string_addr(s) };
+    let mut sum: u64 = 0;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        sum += unsafe("i is below the length") { Raw.read8(at + i) } as u64;
+        i += 1;
+    }
+    sum
+}
+
+depart {
+    let s = String.from("[wagon]");
+    let inner = middle(s);
+    say(inner);
+    say(s);
+    say(byte_sum(inner));
+    let label = Label { text: String.from("héllo") };
+    say(byte_sum(label.text));
+    let empty = unsafe("no bytes are read") { Raw.string_from(0, 0) };
+    say(empty.len());
+    // The copy is the new string's own: changing it leaves the source alone.
+    let mut copy = unsafe("all of `s`") { Raw.string_from(Raw.string_addr(s), s.len()) };
+    copy.push('!');
+    say(copy);
+    say(s);
+    let block = unsafe("three bytes") { Raw.alloc(3) };
+    unsafe("inside the block") {
+        Raw.write8(block, 97);
+        Raw.write8(block + 1, 98);
+        Raw.write8(block + 2, 99);
+    };
+    let made = unsafe("three bytes written above") { Raw.string_from(block, 3) };
+    unsafe("allocated above, not used again") { Raw.free(block); };
+    say(made);
+}

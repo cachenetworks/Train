@@ -241,6 +241,11 @@ struct Emitter {
     // `ident<i64>`) of the function `function_c` emits next (empty: its own).
     dmnames: Vec<String>,
     dshown: String,
+    // The core library's functions that something calls, in the order they
+    // were first needed, and how many of them have been emitted. A function
+    // of the core library that nothing reaches is never emitted.
+    core_need: Vec<u32>,
+    core_done: u64,
 }
 
 // The display kind for a checker type code (see `check.ty_code`), or `none_id()`
@@ -888,13 +893,13 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_str_push_value(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_str_equal(i64, i64)"));
         self.line(String.from("declare i64 @rt_str_say(i64)"));
-        self.line(String.from("declare i64 @rt_str_slice(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_new()"));
         self.line(String.from("declare i64 @rt_vec_free(i64)"));
         self.line(String.from("declare i64 @rt_vec_copy(i64)"));
         self.line(String.from("declare i64 @rt_vec_len(i64)"));
         self.line(String.from("declare i64 @rt_vec_get(i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_pushk(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_vec_set(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_set_own(i64, i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_pop(i64)"));
         self.line(String.from("declare i64 @rt_vec_slice(i64, i64, i64)"));
@@ -912,6 +917,8 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_read64(i64)"));
         self.line(String.from("declare i64 @rt_raw_write64(i64, i64)"));
         self.line(String.from("declare i64 @rt_raw_copy(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
+        self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @rt_runtime_init()"));
         // The task runtime is declared only by programs that use it.
@@ -1084,6 +1091,9 @@ impl Emitter {
         }
         pre.push_str("__");
         if name.len() > pre.len() && name.slice(0, pre.len()) == pre { return name.slice(pre.len(), name.len()); }
+        // The core library's own names carry its prefix instead.
+        let core = ast.core_prefix();
+        if name.len() > core.len() && name.slice(0, core.len()) == core { return name.slice(core.len(), name.len()); }
         name
     }
 
@@ -1321,7 +1331,9 @@ impl Emitter {
             if t != ast.none_id() { return 2000 + t; }
             return 2000 + v.eidx;
         }
-        if v.kind < 0 || v.kind == 3 || v.kind == 4 || v.kind == 5 { return ast.none_id(); }
+        // A `String`'s methods are the core library's, filed under its code.
+        if v.kind == 3 { return 3; }
+        if v.kind < 0 || v.kind == 4 || v.kind == 5 { return ast.none_id(); }
         code_of_kind(v.kind) as u32
     }
 
@@ -1330,6 +1342,7 @@ impl Emitter {
         let n = self.tree.types[tid as u64].name;
         if n == String.from("bool") { return 1; }
         if n == String.from("char") { return 2; }
+        if n == String.from("String") { return 3; }
         if n == String.from("i8") { return 4; }
         if n == String.from("i16") { return 5; }
         if n == String.from("i32") { return 6; }
@@ -1412,6 +1425,53 @@ impl Emitter {
                 return self.reject(e.span);
             },
             _ => { return self.reject(e.span); },
+        }
+    }
+
+    // Function node `node` is called or named: one of the core library's is
+    // queued for `core_bodies` the first time.
+    fn need_core(&mut self, node: u32) {
+        if (node as u64) < self.tree.core_fn { return; }
+        let mut i: u64 = 0;
+        while i < self.core_need.len() {
+            if self.core_need[i] == node { return; }
+            i += 1;
+        }
+        self.core_need.push(node);
+    }
+
+    // Emit the bodies of the core library's functions queued so far. Called
+    // from the top level, like `meth_bodies`; a body may queue more.
+    fn core_bodies(&mut self) {
+        while self.core_done < self.core_need.len() {
+            let node = self.core_need[self.core_done];
+            self.core_done += 1;
+            let f = self.tree.fns[node as u64];
+            self.tnames = Vec.new();
+            self.tvals = Vec.new();
+            self.locals = Vec.new();
+            self.hint_ids = Vec.new();
+            self.hint_vals = Vec.new();
+            self.pending = Vec.new();
+            self.loop_lbase = Vec.new();
+            self.loop_pmark = Vec.new();
+            self.code = String.new();
+            let mut mi = ast.none_id();
+            let mut k: u64 = 0;
+            while k < self.emeths.len() {
+                if self.emeths[k].node == node { mi = k as u32; }
+                k += 1;
+            }
+            if mi == ast.none_id() {
+                self.function_c(f, "{self.fpre}{f.name}", false, no_hint());
+            } else {
+                let m = self.emeths[mi as u64];
+                if self.loc.debug { self.dshown = "{self.dkey_name(m.key)}.{m.name}"; }
+                self.function_c(f, "mt_{m.key}_{m.name}", false, self.self_shape(m.key));
+                self.dshown = String.new();
+            }
+            let body = self.code;
+            self.gdefs.push_str(body);
         }
     }
 
@@ -1548,7 +1608,10 @@ impl Emitter {
             rs = g.ret.sidx;
             re = g.ret.eidx;
             rec = g.ret.ecode;
-        } else if f.has_ret {
+        } else {
+            self.need_core(m.node);
+        }
+        if ng == 0 && f.has_ret {
             let saved = self.cur_self;
             let saved_v = self.cur_selfv;
             let sv = self.self_shape(m.key);
@@ -2605,7 +2668,14 @@ impl Emitter {
         match re.kind {
             ast.EKind.Ident(n) => {
                 if self.find_local(n) == ast.none_id() {
-                    if n == String.from("String") { return self.string_ctor(mname, margs, span); }
+                    // In the core library `Raw` is the namespace whatever the
+                    // program declares (see the checker).
+                    if n == String.from("Raw") && (id as u64) >= self.tree.core_expr { return self.raw_emit(mname, margs); }
+                    if n == String.from("String") {
+                        let smi = self.emeth_index(3, mname);
+                        if smi != ast.none_id() { return self.method_emit(smi, ast.none_id(), margs, span, no_hint(), id); }
+                        return self.string_ctor(mname, margs, span);
+                    }
                     if n == String.from("Vec") { return self.vec_ctor(mname, margs, span, id); }
                     let eidx = self.eenum_index(n);
                     if eidx != ast.none_id() {
@@ -2637,8 +2707,41 @@ impl Emitter {
             let mi = self.emeth_index(self.owner_key(rsh), mname);
             if mi != ast.none_id() { return self.method_emit(mi, recv, margs, span, rsh, id); }
         }
+        // A core-library method of a `String` that is not a variable or a
+        // field of one. An element of a Vec or array is passed to a
+        // `&mut self` method in a temporary and stored back afterwards, so a
+        // callee that replaces `self` reaches the element.
+        let smi = self.emeth_index(3, mname);
+        if smi != ast.none_id() && self.tree.fns[self.emeths[smi as u64].node as u64].receiver == 3 {
+            match re.kind {
+                ast.EKind.Index(base, idx) => {
+                    if self.types[recv as u64] == 3 {
+                        let bv = self.expr(base);
+                        let iv = self.expr(idx);
+                        if bv.kind != 4 { return self.reject(span); }
+                        let bh = self.targ(bv);
+                        let ix = self.targ(iv);
+                        let raw = self.rt(String.from("vec_get"), "{bh}, {ix}");
+                        let t = self.temp(raw, 3);
+                        let out = self.method_finish(smi, "ptr {t.code}", margs, span, shape(t), id);
+                        let nx = self.ld(t);
+                        self.rt(String.from("vec_set"), "{bh}, {ix}, i64 {nx}");
+                        return out;
+                    }
+                },
+                _ => {},
+            }
+        }
         let rv = self.expr(recv);
-        if rv.kind == 3 { return self.string_method(rv, mname, margs, span); }
+        if rv.kind == 3 {
+            if smi != ast.none_id() {
+                let rf = self.tree.fns[self.emeths[smi as u64].node as u64];
+                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(smi, ta, margs, span, rv, id); }
+                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(smi, ta, margs, span, rv, id); }
+                return self.reject(span);
+            }
+            return self.string_method(rv, mname, margs, span);
+        }
         if rv.kind == 4 { return self.vec_method(rv, mname, margs, span); }
         // A struct value that is not a place (`a.merge(b).merge(c)`): only
         // by-value and `&self` methods can take it.
@@ -2748,6 +2851,51 @@ impl Emitter {
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
     // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
     fn raw_emit(&mut self, mname: String, margs: Vec<u32>) -> Value {
+        // `Raw.panic("message")`: the runtime's panic, as a failed `assert`
+        // reaches it, with the literal's bytes as the message.
+        if mname == String.from("panic") && margs.len() == 1 {
+            let mut text = String.new();
+            let mut n: u64 = 0;
+            match self.tree.exprs[margs[0] as u64].kind {
+                ast.EKind.Str(parts) => {
+                    for part in parts.slice(0, parts.len()) {
+                        match part {
+                            ast.StrPart.Lit(_, scalars) => {
+                                for scalar in scalars.slice(0, scalars.len()) {
+                                    let c = scalar as i64;
+                                    if c < 128 {
+                                        text.push_str(hexd(c));
+                                        n += 1;
+                                    } else if c < 2048 {
+                                        text.push_str(hexd(192 + c / 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 2;
+                                    } else if c < 65536 {
+                                        text.push_str(hexd(224 + c / 4096));
+                                        text.push_str(hexd(128 + c / 64 % 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 3;
+                                    } else {
+                                        text.push_str(hexd(240 + c / 262144));
+                                        text.push_str(hexd(128 + c / 4096 % 64));
+                                        text.push_str(hexd(128 + c / 64 % 64));
+                                        text.push_str(hexd(128 + c % 64));
+                                        n += 4;
+                                    }
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+            let g = self.cstr(text, n);
+            self.serial += 1;
+            let x: String = "%r{self.serial}";
+            self.line("  {x} = call i64 @rt_demand(i64 0, ptr {g})");
+            return zero();
+        }
         let mut vals: Vec<Value> = Vec.new();
         let mut i: u64 = 0;
         while i < margs.len() {
@@ -2764,8 +2912,12 @@ impl Emitter {
             i += 1;
         }
         let x = self.rt("raw_{mname}", args);
-        if mname == String.from("alloc") || mname == String.from("read64") { return self.temp(x, 111); }
+        if mname == String.from("alloc") || mname == String.from("read64") || mname == String.from("string_addr") { return self.temp(x, 111); }
         if mname == String.from("read8") { return self.temp(x, 108); }
+        if mname == String.from("string_from") {
+            let made = self.temp(x, 3);
+            return self.pend(made);
+        }
         zero()
     }
 
@@ -3035,16 +3187,6 @@ impl Emitter {
             let h = self.ld(rv);
             let x = self.rt(String.from("str_len"), "i64 {h}");
             return self.temp(x, 0);
-        }
-        if mname == String.from("slice") && margs.len() == 2 {
-            let a = self.expr(margs[0]);
-            let b = self.expr(margs[1]);
-            let h = self.ld(rv);
-            let ax = self.ld(a);
-            let bx = self.ld(b);
-            let x = self.rt(String.from("str_slice"), "i64 {h}, i64 {ax}, i64 {bx}");
-            let sl = self.temp(x, 3);
-            return self.pend(sl);
         }
         if mname == String.from("push") && margs.len() == 1 {
             let a = self.expr(margs[0]);
@@ -3526,6 +3668,7 @@ impl Emitter {
             }
             fi += 1;
         }
+        if callee != ast.none_id() { self.need_core(callee); }
         let ct = self.ctype(sidx, eidx);
         self.serial += 1;
         let rx: String = "%r{self.serial}";
@@ -4650,6 +4793,7 @@ impl Emitter {
             fi += 1;
         }
         if found == ast.none_id() { return self.reject(span); }
+        self.need_core(found);
         let di = self.fn_desc_node(self.tree.fns[found as u64]);
         let d = self.efns[di as u64];
         self.serial += 1;
@@ -5060,7 +5204,7 @@ impl Emitter {
             let mut fi: u64 = 0;
             while fi < self.tree.fns.len() {
                 let f = self.tree.fns[fi];
-                if !self.is_method_node(fi as u32) && f.generics.len() == 0 {
+                if !self.is_method_node(fi as u32) && f.generics.len() == 0 && fi < self.tree.core_fn {
                     self.function_c(f, "{self.fpre}{f.name}", pass == 0, no_hint());
                 }
                 fi += 1;
@@ -5068,7 +5212,7 @@ impl Emitter {
             let mut mi: u64 = 0;
             while mi < self.emeths.len() {
                 let m = self.emeths[mi];
-                if m.gnames.len() == 0 {
+                if m.gnames.len() == 0 && (m.node as u64) < self.tree.core_fn {
                     if self.loc.debug { self.dshown = "{self.dkey_name(m.key)}.{m.name}"; }
                     self.function_c(self.tree.fns[m.node as u64], "mt_{m.key}_{m.name}", pass == 0, self.self_shape(m.key));
                     self.dshown = String.new();
@@ -5114,7 +5258,14 @@ impl Emitter {
         self.dloc = String.new();
         let mbody = self.code;
         let mentry = self.entry;
-        self.meth_bodies();
+        // Method instances and the core library's functions are emitted on
+        // demand, and each body may ask for more of either.
+        loop {
+            let instances = self.minst.len();
+            self.meth_bodies();
+            self.core_bodies();
+            if self.minst.len() == instances && self.core_done == self.core_need.len() { break; }
+        }
         self.code = String.new();
         self.preamble();
         self.emit_typedefs();
@@ -5167,6 +5318,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
+        core_need: Vec.new(), core_done: 0,
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
@@ -5185,6 +5337,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
+        core_need: Vec.new(), core_done: 0,
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }

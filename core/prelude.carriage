@@ -12,3 +12,32 @@ pub enum Option<T> {
     Some(T),
     None,
 }
+
+// Operations of `String` written in Train (D-095). The compiler supplies the
+// buffer itself (`new`, `from`, `len`, `push`, `push_str`, literals, copying
+// and dropping) and the raw parts used here: `Raw.string_addr`, the address
+// of the bytes, and `Raw.string_from`, a new `String` copied from an address.
+impl String {
+    // A new `String` holding bytes `start..end` of this one. Panics when the
+    // range is not inside the string or would split a UTF-8 character.
+    pub fn slice(&self, start: u64, end: u64) -> String {
+        let n = self.len();
+        if start > end || end > n {
+            Raw.panic("slice out of bounds");
+        }
+        let at = unsafe("`self` is borrowed, so its bytes stay where they are") { Raw.string_addr(self) };
+        if start < n {
+            let first = unsafe("`start < n`: a byte of `self`") { Raw.read8(at + start) };
+            if first >= 128 && first < 192 {
+                Raw.panic("invalid UTF-8 boundary");
+            }
+        }
+        if end < n {
+            let next = unsafe("`end < n`: a byte of `self`") { Raw.read8(at + end) };
+            if next >= 128 && next < 192 {
+                Raw.panic("invalid UTF-8 boundary");
+            }
+        }
+        unsafe("`start..end` lies inside the bytes of `self`") { Raw.string_from(at + start, end - start) }
+    }
+}

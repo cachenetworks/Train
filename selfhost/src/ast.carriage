@@ -455,7 +455,24 @@ pub struct Ast {
     // (`main.@closure8`) in task-handle diagnostics.
     pub eids: Vec<u32>,
     pub next_eid: u32,
+    // Where the core library's nodes begin in `exprs`, `fns` and `items`
+    // (`no_core()` when the tree holds none): the core library is parsed
+    // into the arena after the program (`prelude.add_from`), so every node
+    // at or past these marks is core code.
+    pub core_expr: u64,
+    pub core_fn: u64,
+    pub core_item: u64,
+    // What name resolution found wrong inside the core library; the checker
+    // reports these with its own diagnostics.
+    pub core_diags: Vec<token.Diag>,
 }
+
+// The value of the `core_*` marks of a tree without the core library.
+pub fn no_core() -> u64 { 18446744073709551615 }
+
+// The prefix `scopes.resolve_core` gives the core library's own names. It
+// starts with a digit, so no carriage name can produce it.
+pub fn core_prefix() -> String { String.from("0core__") }
 
 pub fn new_ast() -> Ast {
     Ast {
@@ -495,6 +512,10 @@ pub fn new_ast() -> Ast {
         pat_types: Vec.new(),
         eids: Vec.new(),
         next_eid: 0,
+        core_expr: no_core(),
+        core_fn: no_core(),
+        core_item: no_core(),
+        core_diags: Vec.new(),
     }
 }
 

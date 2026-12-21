@@ -21,9 +21,10 @@ depart {
     rt.str_push_handle(t, t);
     show(t);
     say(rt.str_equal(s, t));
-    let u = rt.str_slice(t, 0, 2);
+    // The first two bytes, as the core library's `String.slice` takes them.
+    let u = rt.raw_string_from(rt.raw_string_addr(t), 2);
     show(u);
-    let head = rt.str_slice(s, 0, 2);
+    let head = rt.raw_string_from(rt.raw_string_addr(s), 2);
     say(rt.str_equal(u, head));
     rt.str_free(head);
     let n = rt.str_new();

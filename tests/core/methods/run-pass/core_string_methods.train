@@ -1,0 +1,54 @@
+// Methods the core library declares for `String`: `&self`, `&mut self`,
+// by-value `self` and associated functions, on variables, fields, elements
+// and temporaries.
+struct Label {
+    text: String,
+    marks: Vec<String>,
+}
+
+fn build() -> String { String.from("made") }
+
+depart {
+    let mut s = String.from("abc");
+    say(s.double_len());
+    s.shout();
+    say(s);
+    say(String.stars(3));
+    say(s.shown());
+    say(s.byte_sum(300));
+    say(s.joined(String.from("def")));
+    say(s);
+    say(build().double_len());
+    say(build().joined(String.stars(2)));
+    say(s.first_or(String.from("none")));
+    say(String.new().first_or(String.from("none")));
+    say(s.longer(String.from("a much longer one")));
+    say(s.longer(String.from("ab")));
+
+    let mut label = Label { text: String.from("field"), marks: Vec.new() };
+    label.text.shout();
+    label.marks.push(String.from("one"));
+    label.marks.push(String.from("two"));
+    label.marks[1].shout();
+    label.marks[0].reset(String.from("uno"));
+    say(label.text);
+    say(label.marks[0]);
+    say(label.marks[1]);
+    say(label.marks[1].double_len());
+
+    let mut grid: Vec<Vec<String>> = Vec.new();
+    grid.push(Vec.from([String.from("x"), String.from("y")]));
+    grid[0][1].shout();
+    grid[0][0].reset(String.stars(4));
+    say(grid[0][0]);
+    say(grid[0][1]);
+
+    let mut i: u64 = 0;
+    let mut long = String.new();
+    while i < 1000 {
+        long.shout();
+        i += 1;
+    }
+    say(long.len());
+    say(s.nth(Vec.from([4, 5, 6]), 2));
+}

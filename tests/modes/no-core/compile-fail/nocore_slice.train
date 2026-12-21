@@ -1,0 +1,7 @@
+// error: T0091
+// `String.slice` is written in the core library; `--no-core` leaves it out.
+depart {
+    let s = String.from("carriage");
+    say(s.len());
+    say(s.slice(0, 3));
+}

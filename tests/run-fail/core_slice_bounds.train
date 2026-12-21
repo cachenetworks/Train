@@ -1,0 +1,6 @@
+// panic: slice out of bounds
+depart {
+    let s = String.from("wagon");
+    let end = s.len() + 1;
+    say(s.slice(2, end));
+}

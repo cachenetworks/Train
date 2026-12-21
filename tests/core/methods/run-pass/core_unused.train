@@ -1,0 +1,6 @@
+// Uses nothing the core library compiles: no core function may be emitted.
+depart {
+    let mut s = String.from("plain");
+    s.push('!');
+    say(s);
+}

@@ -1,0 +1,20 @@
+// error: T0062 T0090 T0023 T0021 T0022 T0063 T0039 T0039 T0039
+// Core methods are checked like any method, and a program still cannot add
+// methods to `String` or call the raw primitives.
+impl String {
+    fn mine(&self) -> u64 { 1 }
+}
+
+fn make() -> String { String.from("x") }
+
+depart {
+    let s = String.from("abc");
+    let p = unsafe("not the core library") { Raw.alloc(8) };
+    say(s.double_len(1));
+    say(s.joined(5));
+    s.shout();
+    make().shout();
+    say(s.nothing());
+    say(String.double_len());
+    say(s.stars(2));
+}

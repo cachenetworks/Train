@@ -6,7 +6,7 @@ static U op(U code, void *p, U a, U b, U width) { return train_collection(code,(
 static U enter(void) { return op(14,0,0,0,0); }
 // Sweep frame `marker` now, ignoring the allocation pacing.
 static void sweep_now(U marker, U *roots, U count, int exit) {
-    threshold=0;
+    frame_bytes[frame_of(marker)]=UINT64_MAX;
     op(exit?16:15,(void*)marker,(U)roots,count,0);
 }
 static U push(U vec, U value, U width) { return op(7,(void*)vec,(U)&value,0,width); }
@@ -94,6 +94,27 @@ int main(void) {
     // Integers equal to no buffer are never followed or marked.
     U junk[]={1,2,UINT64_MAX,(U)&junk};
     share_cells((unsigned char*)junk,4);
+
+    // Pacing is per frame. A callee that sweeps itself after each allocation
+    // does not keep the caller that loops over it from collecting what the
+    // callee returned.
+    U looping=enter();
+    frame_bytes[frame_of(looping)]=0;
+    size_t most=0;
+    for (int i=0; i<200000; ++i) {
+        U callee2=enter();
+        Allocation *made=allocate(64,1,64,0);
+        U keep[]={(U)made->buffer};
+        op(15,(void*)callee2,(U)keep,1,0);
+        op(16,(void*)callee2,(U)keep,1,0);
+        assert(depth==looping && made->depth==looping);
+        op(15,(void*)looping,0,0,0);
+        size_t held=0;
+        for (Allocation *node=head; node && node->depth>=looping; node=node->prev) ++held;
+        if (held>most) most=held;
+    }
+    assert(most<40000);
+    sweep_now(looping,NULL,0,1);
 
     // Exiting the outermost frame with no roots frees everything.
     sweep_now(outer,NULL,0,1);

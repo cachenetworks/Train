@@ -1,0 +1,39 @@
+// A program's own names never meet the core library's: its `twice`,
+// `Counter`, `pick` and even its own `Option` are different things from the
+// ones the core library uses inside its methods.
+board other;
+
+enum Option {
+    Nothing,
+    Just(u64),
+}
+
+struct Counter {
+    seen: String,
+}
+
+fn twice(n: u64) -> u64 { n * 3 }
+
+fn pick(a: u64) -> u64 { a + 1 }
+
+fn never_called() -> u64 { 5 }
+
+depart {
+    let s = String.from("abcd");
+    say(twice(2));
+    say(pick(2));
+    say(never_called());
+    say(s.double_len());
+    say(String.stars(2));
+    say(s.first_or(String.from("none")));
+    say(s.longer(String.from("ab")));
+    let c = Counter { seen: String.from("mine") };
+    say(c.seen);
+    let o = Option.Just(4);
+    match o {
+        Option.Just(n) => say(n),
+        Option.Nothing => say(0),
+    }
+    say(other.measure(String.from("xyz")));
+    say(other.count(String.from("xyz")));
+}

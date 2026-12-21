@@ -214,6 +214,8 @@ run-fail/cast_overflow
 run-fail/char_surrogate
 run-fail/char_too_high
 run-fail/concurrent_panic
+run-fail/core_slice_boundary
+run-fail/core_slice_bounds
 run-fail/divide_by_zero
 run-fail/float_cast_range
 run-fail/float_cast_unsigned
@@ -304,6 +306,7 @@ run-pass/closures_stored
 run-pass/collections
 run-pass/control_flow
 run-pass/conversions_equality
+run-pass/core_slice_raw_named
 run-pass/float_formats
 run-pass/floats
 run-pass/foreign
