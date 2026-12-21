@@ -330,6 +330,7 @@ run-pass/output_buffer
 run-pass/ownership
 run-pass/railway
 run-pass/raw_name_shadowed
+run-pass/register_pressure
 run-pass/scalar_cast
 run-pass/shadowing_and_blocks
 run-pass/signals_fifo

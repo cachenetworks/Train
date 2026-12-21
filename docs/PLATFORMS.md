@@ -74,37 +74,62 @@ executable without clang, an assembler or a linker. It has one target:
 | Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal itself has been run on Linux x86-64 only, where it does not trigger; the other platforms were not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
 
 Limits: no debug information (`-g` is refused), `--link` accepts only `.ll`
-files (anything that needs a linker is refused), the code is not optimised,
-and a C symbol that neither glibc nor libm exports is found only when the
-program is started. Building `trainself` itself from the IR seeds still needs
-clang.
+files (anything that needs a linker is refused), the code is optimised only
+as far as D-094 goes (values in registers, small functions generated in
+place; see below for what that leaves), and a C symbol that neither glibc
+nor libm exports is found only when the program is started. Building
+`trainself` itself from the IR seeds still needs clang.
 
-Run on 2026-12-21, Linux x86-64 (Arch Linux, clang 23), 16 threads, with other
-tests running at the same time, so the times are indications only:
+Run on 2026-12-21, Linux x86-64 (Arch Linux, clang 23), 16 threads, after
+D-094. Other agents' builds and tests were running on the machine the whole
+time (load average 5 to 20) and the same command varied by a factor of up to
+three in wall time between runs, so wall times are indications only. Where a
+ratio is given it is of user-mode CPU cycles (`perf stat -e cycles:u`), which
+moved by a few per cent between runs.
 
 - `cargo test -p locomotive --test selfhost_native`: every case in
-  `tests/run-pass` and `tests/run-fail` (140: 57 and 83) is built with clang
+  `tests/run-pass` and `tests/run-fail` (142: 59 and 83) is built with clang
   and with `--backend native` (with an empty `PATH` and no clang to find) and
-  run; standard output, standard error and exit status are identical for 139,
+  run; standard output, standard error and exit status are identical for 141,
   and for `run-fail/concurrent_panic`, where two tasks race to panic in either
   build, the exit status, standard output and panic prefix are. No case is
   skipped. The refusals (`-g`, `--link` of an object file, an unknown back
   end, an IR instruction the back end does not know) pass too.
 - `... -- --ignored` (`native_backend_reaches_a_fixed_point`): `trainself`
-  built natively by the clang-built compiler (82 s under load) builds itself
-  natively again (874 s) to the same 9663472 bytes.
+  built natively by the clang-built compiler builds itself natively again to
+  the same bytes (360 and 433 s for the whole test in two runs; it also
+  builds the compiler with clang first).
 - `TRAIN_TOOL_BACKEND=native cargo test -p train-cli --test
   selfhost_train_tool`: `train` and `trainfmt` built by the native back end
-  pass all 21 tests (311 s; 207 s with the clang-built tools, both under load).
-- Building `trainself` from source with the clang-built `trainself`: 51.1 s
-  and 2318376 bytes with clang, 21.6 s and 9663472 bytes with
-  `--backend native`. A hello program: 1.66 s and 65296 bytes with clang,
-  0.82 s and 308248 bytes natively.
-- Run time is far worse: a loop of three million `Vec` pushes and reads takes
-  0.12 s built with clang and 6.1 s built natively (about 50 times), and the
-  natively built compiler takes 874 s for the build the clang-built one does
-  in 21.6 s (about 40 times). Every value goes through a stack slot and the
-  runtime's small functions are real calls.
+  pass all 22 tests (355 and 490 s in two runs, under load).
+- Sizes: `trainself` is 2525712 bytes built with clang and 3485144 bytes
+  built natively (10157528 bytes before D-094, same source). A hello program
+  is 65296 bytes with clang and 99352 bytes natively (308248 before).
+- Run time, a loop of three million `Vec` pushes and reads (one run, the
+  three executables one after another, repeated three times): 0.20 to 0.23 s
+  built with clang, 0.71 to 0.72 s built natively, 8.8 to 8.9 s built by the
+  back end before D-094. In cycles: natively built code takes 4.5 times
+  clang's (61 times before).
+- Run time, the compiler building itself with `--backend native`: 48 s by
+  the clang-built compiler and 158 s by the natively built one in the same
+  run; in cycles 3.4 times (in other runs: 18 s and 73 s, 54 s and 164 s).
+  The compiler built by the back end before D-094 took 1744 s for the same
+  build, started at the same time (1208 s in an earlier run), and 9.5
+  times the cycles; it was 29 times its clang-built counterpart.
+- Compile time: the back end itself is slower than before D-094, because it
+  walks every function a third time and generates more bodies in place. On
+  the merged IR of `trainself` (17 MB) the back end alone took 12.7 and
+  14.4 s before and 19.2 and 22.4 s after (two runs each, alternating); on a
+  hello program's IR 0.38 and 0.54 s before, 0.97 and 1.08 s after. A whole
+  `trainself --backend native` build of a hello program: 0.59 s before,
+  0.95 s after, 1.18 s with clang. Of `trainself`: 48 s natively, 125 s with
+  clang, in the same run.
+- What is left against clang -O1: the larger runtime functions are still real
+  calls (`rt_vec_obj` is 42% of the time of the `Vec` loop),
+  the two results of a checked addition go through memory, floats and
+  aggregates always live in the frame, a value has one place for its whole
+  life (no splitting), and there is no common-subexpression elimination,
+  no loop optimisation and no peephole pass.
 
 ## `trainself` on Linux arm64, Windows (GNU) and macOS, from an x86-64 host
 

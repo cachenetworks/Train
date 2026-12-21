@@ -97,6 +97,7 @@ files. It is bootstrapped from IR seeds with clang alone, so this path uses
 neither Rust nor a C compiler; LLVM and the C library remain dependencies.
 With `--backend native` (D-091, Linux x86-64 only) `trainself` does not run
 clang either: `selfhost/src/native.carriage` reads the same merged IR text,
-generates unoptimised x86-64 code and writes a dynamically linked ELF
+generates x86-64 code (values in registers by a linear scan, small functions
+in place; D-094) and writes a dynamically linked ELF
 executable, so only the C library remains at run time. Building `trainself`
 itself from the seeds still needs clang.

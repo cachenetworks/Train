@@ -9,23 +9,34 @@ carriage native;
 // anything else is refused with a message (`ok` false, `why` says why and
 // on which line) and nothing is written.
 //
-// Code generation is one function at a time, in two passes over its text:
+// Code generation is one function at a time, in three walks over its text
+// (D-094):
 //
-//   scan   gives every value a place in the stack frame. An `alloca`, and a
-//          `getelementptr` with constant indices from one, is a known frame
-//          address and needs no code. Labels and their `phi` lines are noted.
-//   emit   translates one instruction after another: operands are loaded
-//          into rax, rcx and rdx (xmm0 and xmm1 for floats), the result is
-//          stored into the value's slot. No value lives in a register
-//          between two instructions.
+//   scan       notes every value, label and `phi`. An `alloca`, and a
+//              `getelementptr` with constant indices from one, is a known
+//              frame address and needs no code.
+//   rehearsal  runs the emitter with its output thrown away (`dry`) and
+//              records where each value is read and written, the blocks and
+//              the jumps between them, and where calls are. An `alloca` of a
+//              scalar that is only loaded and stored becomes a value itself.
+//   emit       after `allocate` has given the values registers or frame
+//              slots (liveness over the blocks, then a linear scan),
+//              translates one instruction after another. rax, rcx, rdx and
+//              r11 (xmm0 and xmm1 for floats) are scratch; a value that
+//              got no register is loaded and stored around its use. Floats
+//              and aggregates always live in the frame.
 //
-// Integers narrower than 64 bits are kept zero-extended in their slots.
+// Both walks of the emitter must take the same decisions; where the
+// rehearsal cannot know one yet (an aggregate that is read in place), the
+// function is checked afterwards and generated again without it (`redo`).
+//
+// Integers narrower than 64 bits are kept zero-extended.
 // Scalars are passed as the System V ABI passes them, so calls into the C
 // library and calls back from it (thread entry, exit handlers) work. An
 // aggregate is passed as the address of the caller's copy, which the callee
-// copies into its own frame; an aggregate result is written through an
-// address the caller passes first (as `sret` does). Only Train code passes
-// aggregates, so the convention need match nothing else.
+// reads in place and does not write; an aggregate result is written through
+// an address the caller passes first (as `sret` does). Only Train code
+// passes aggregates, so the convention need match nothing else.
 //
 // The executable is an ELF64 `ET_EXEC` at a fixed address, dynamically
 // linked: `PT_INTERP`, `DT_NEEDED` for libc.so.6 and libm.so.6, one
@@ -85,7 +96,28 @@ fn ident(c: i64) -> bool {
 // The longest body, in lines, that is generated in place of a call to it.
 fn inline_lines() -> i64 { 40 }
 
+// The same for a body with branches (D-094).
+fn branchy_lines() -> i64 { 32 }
+
 fn fits32(v: i64) -> bool { v >= -2147483648 && v <= 2147483647 }
+
+// The registers values may live in (see `allocate`): first those a call
+// may overwrite, then those it preserves.
+fn nth_reg(k: i64) -> i64 {
+    if k == 0 { return 6; }
+    if k == 1 { return 7; }
+    if k == 2 { return 8; }
+    if k == 3 { return 9; }
+    if k == 4 { return 10; }
+    if k == 5 { return 3; }
+    if k == 6 { return 12; }
+    if k == 7 { return 13; }
+    if k == 8 { return 14; }
+    15
+}
+
+// Does a called function preserve register `r`?
+fn preserved(r: i64) -> bool { r == 3 || r >= 12 }
 
 // The integer registers that carry arguments, in order.
 fn arg_reg(i: i64) -> i64 {
@@ -200,6 +232,108 @@ struct Gen {
     lt: Vec<i64>,
     lo: Vec<i64>,
     lx: Vec<i64>,
+    // More about each local (D-094). `lal`: the local a parameter of a body
+    // generated in place stands for (its argument), or -1. `lreg`: the
+    // register a scalar value lives in, or -1 for its frame slot. `lpro`:
+    // 0, or for a scalar `alloca` 1 while every use seen is a load or a
+    // store of one type, 2 once its address is used otherwise (it stays
+    // memory), 3 when it has become a value. `lat`: that type. `lder`: 1 for
+    // a constant offset from another `alloca` (`lx`), settled with the frame.
+    // `lfirst`/`llast`: the points the value is live between (instruction
+    // `i` reads at point 2i and writes at 2i + 1), -1 before any. `lblk`:
+    // the block of its first read or write; `lglob`: 1 when another block
+    // reads or writes it too, or it is read first. `lw`: how often it is
+    // read or written. `lhint`: a local it is copied from, or -1; `lpref`:
+    // a register it arrives in or leaves through, or -1.
+    lal: Vec<i64>,
+    lreg: Vec<i64>,
+    lpro: Vec<i64>,
+    lat: Vec<i64>,
+    lder: Vec<i64>,
+    lfirst: Vec<i64>,
+    llast: Vec<i64>,
+    lblk: Vec<i64>,
+    lglob: Vec<i64>,
+    lw: Vec<i64>,
+    lhint: Vec<i64>,
+    lpref: Vec<i64>,
+    lnr: Vec<i64>,
+    // Aggregates in memory (D-094). For an `alloca` that is not a scalar:
+    // `lat` its type, `lag` its alignment (0 for the scalar ones), and
+    // `lpro` 5 while nothing was stored to it, 6 after one store of a whole
+    // value (`lhint`, in block `lfb`; `lfe` 1 when that is the first block
+    // of its body), 7 when it has become that value, 2 for plain memory.
+    // `lel` 1 for a temporary the scan left out (`field_read`; `lx` is then
+    // where the text of the pointer it was loaded from is). `lind` 1 for
+    // an aggregate that is not in this frame: the slot holds its address
+    // (a parameter, and what is built on one, `lof` bytes into it).
+    // `luc`: how often the rehearsal met the local as an operand.
+    lag: Vec<i64>,
+    lel: Vec<i64>,
+    lind: Vec<i64>,
+    lof: Vec<i64>,
+    luc: Vec<i64>,
+    lfb: Vec<i64>,
+    lfe: Vec<i64>,
+    // The field reads the scan shortened: for each the value, the
+    // temporary and the field's address (three locals). `plain` while a
+    // function is generated without such shortcuts, after `redo` was set
+    // because one did not hold. `eblk`: the block the body being generated
+    // (in place or not) started in. `ab`/`ad`: see `agg`.
+    pats: Vec<i64>,
+    plain: bool,
+    redo: bool,
+    eblk: i64,
+    ab: i64,
+    ad: i64,
+    // The rehearsal (see `function`): `dry` while the code written is thrown
+    // away and only reads and writes of values are noted. `pos` counts
+    // instructions and `cblk` blocks. `evl` lists the reads and writes in
+    // order (local * 2, plus 1 for a write), `bs` and `bev` say at which
+    // instruction and which entry of `evl` each block starts (`evp`: at
+    // which instruction each entry was noted), `ef`/`et` are
+    // the jumps (from a block, to a label) and `bblk` the block of each
+    // label of this function (indexed from `lab0`). `callp` lists the
+    // instructions that overwrite the registers a call may overwrite.
+    dry: bool,
+    pos: i64,
+    cblk: i64,
+    evl: Vec<i64>,
+    evp: Vec<i64>,
+    // Per block: how many scopes were open when it started, and whether it
+    // can be reached from the function's entry (`allocate`). A block that
+    // cannot is not generated: `off` while its lines are passed over.
+    // `term`: the last instruction generated was an unconditional jump or
+    // a return, so the next block is not entered by falling into it.
+    bns: Vec<i64>,
+    brch: Vec<i64>,
+    off: bool,
+    term: bool,
+    // The body being generated in place: where it starts, and the label
+    // after it that its `ret`s jump to (-1 when it has no branches).
+    inl_b: i64,
+    inl_j: i64,
+    // The function being generated.
+    fn_sym: i64,
+    bs: Vec<i64>,
+    bev: Vec<i64>,
+    ef: Vec<i64>,
+    et: Vec<i64>,
+    bblk: Vec<i64>,
+    lab0: i64,
+    callp: Vec<i64>,
+    // Where each register that a called function must preserve is saved in
+    // the frame (0 when this function does not use it), and pending moves
+    // into registers (see `moves`).
+    cso: Vec<i64>,
+    mvd: Vec<i64>,
+    mvk: Vec<i64>,
+    mvv: Vec<i64>,
+    mvs: Vec<i64>,
+    // A comparison whose flags the next line's `br` uses directly: its
+    // result (or -1) and condition code.
+    fz_d: i64,
+    fz_cc: i64,
     // Labels: code position (-1 before), first phi line in `ppos` and how many.
     bpos: Vec<i64>,
     bphi: Vec<i64>,
@@ -900,7 +1034,8 @@ impl Gen {
         // Skip the body: it ends with a line that starts with `}`. A body
         // without a branch (no label after its first line, no `br`, no
         // `switch`) of at most `inline_lines()` lines is generated in place
-        // where it is called (see `inline`).
+        // where it is called (see `inline`), and so is one with branches of
+        // at most `branchy_lines()` lines.
         let mut lines: i64 = 0;
         let mut straight = true;
         loop {
@@ -927,7 +1062,13 @@ impl Gen {
                 lines += 1;
             }
         }
-        if straight && !marked && lines <= inline_lines() { self.sinl[sym] = 1; }
+        if !marked {
+            if straight && lines <= inline_lines() {
+                self.sinl[sym] = 1;
+            } else if !straight && lines <= branchy_lines() {
+                self.sinl[sym] = 2;
+            }
+        }
     }
 
     fn declare_line(&mut self) {
@@ -1387,6 +1528,20 @@ impl Gen {
         }
     }
 
+    // r <- r zero-extended from `bits`, for any register.
+    fn canon_reg(&mut self, r: i64, bits: i64) {
+        if bits == 32 { self.ir(0, 0, 137, r, r); }
+        else if bits == 16 { self.ir(0, 0, 3840 + 183, r, r); }
+        else if bits == 8 {
+            // sil and dil need a REX prefix.
+            if r >= 4 && r < 8 { self.b(64); }
+            self.ir(0, 0, 3840 + 182, r, r);
+        } else if bits == 1 {
+            self.ir(0, 0, 131, 4, r);
+            self.b(1);
+        }
+    }
+
     // reg <- reg sign-extended from `bits` (reg is rax, rcx or rdx).
     fn sext(&mut self, reg: i64, bits: i64) {
         if bits == 32 { self.ir(0, 1, 99, reg, reg); }
@@ -1397,18 +1552,29 @@ impl Gen {
 
     // rax <- the scalar of type `t` at `[base + disp]`.
     fn rd(&mut self, t: i64, base: i64, disp: i64) {
-        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 139, 0, base, disp); }
-        else if t == 4 || t == 7 { self.im(0, 0, 139, 0, base, disp); }
-        else if t == 3 { self.im(0, 0, 3840 + 183, 0, base, disp); }
-        else { self.im(0, 0, 3840 + 182, 0, base, disp); }
+        self.rdr(0, t, base, disp);
+    }
+
+    // reg <- the scalar of type `t` at `[base + disp]`.
+    fn rdr(&mut self, reg: i64, t: i64, base: i64, disp: i64) {
+        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 139, reg, base, disp); }
+        else if t == 4 || t == 7 { self.im(0, 0, 139, reg, base, disp); }
+        else if t == 3 { self.im(0, 0, 3840 + 183, reg, base, disp); }
+        else { self.im(0, 0, 3840 + 182, reg, base, disp); }
     }
 
     // `[base + disp]` <- rax as a scalar of type `t`.
     fn wr(&mut self, t: i64, base: i64, disp: i64) {
-        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 137, 0, base, disp); }
-        else if t == 4 || t == 7 { self.im(0, 0, 137, 0, base, disp); }
-        else if t == 3 { self.im(102, 0, 137, 0, base, disp); }
-        else { self.im(0, 0, 136, 0, base, disp); }
+        self.wrr(0, t, base, disp);
+    }
+
+    // `[base + disp]` <- reg as a scalar of type `t`. For one byte, reg is
+    // not rsp, rbp, rsi or rdi (their low bytes need a prefix).
+    fn wrr(&mut self, reg: i64, t: i64, base: i64, disp: i64) {
+        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 137, reg, base, disp); }
+        else if t == 4 || t == 7 { self.im(0, 0, 137, reg, base, disp); }
+        else if t == 3 { self.im(102, 0, 137, reg, base, disp); }
+        else { self.im(0, 0, 136, reg, base, disp); }
     }
 
     // `[base + disp]` <- the constant `v` (which fits 32 signed bits) as a
@@ -1460,6 +1626,8 @@ impl Gen {
             }
             return;
         }
+        // rsi and rdi may hold values: like a call, this overwrites them.
+        if self.dry { self.callp.push(self.pos); }
         self.im(0, 1, 141, 6, sb, sd);
         self.im(0, 1, 141, 7, db, dd);
         self.mov_imm(1, size / 8);
@@ -1494,6 +1662,7 @@ impl Gen {
             if o < size { self.wr_imm(2, db, dd + o, 0); }
             return;
         }
+        if self.dry { self.callp.push(self.pos); }
         self.im(0, 1, 141, 7, db, dd);
         self.mov_imm(0, 0);
         self.mov_imm(1, size / 8);
@@ -1520,8 +1689,19 @@ impl Gen {
         let c = self.cur();
         if c == 37 {
             if !self.name() { return self.zero_opnd(); }
-            let id = self.lfind(self.ws + 1, self.we);
+            let mut id = self.lfind(self.ws + 1, self.we);
             if id < 0 && known { self.fail(String.from("a value is used that the function does not define")); }
+            if id >= 0 {
+                // A parameter of a body generated in place: its argument.
+                if self.lal[id] >= 0 { id = self.lal[id]; }
+                if self.dry { self.luc[id] += 1; }
+                if self.lk[id] == 4 { return Opnd { k: self.lx[id], v: self.lo[id] }; }
+                if self.lk[id] == 5 {
+                    // A value that was left out is wanted after all.
+                    self.redo = true;
+                    return self.zero_opnd();
+                }
+            }
             return Opnd { k: 1, v: id };
         }
         if c == 64 {
@@ -1578,12 +1758,31 @@ impl Gen {
             self.mov_imm(reg, o.v);
         } else if o.k == 3 {
             self.mov_imm(reg, 0);
+        } else if o.k == 4 {
+            // The register `o.v` itself.
+            if o.v != reg { self.ir(0, 1, 137, o.v, reg); }
         } else if o.k == 1 {
             let kind = self.lk[o.v];
             if kind == 1 {
-                self.im(0, 1, 139, reg, 5, 0 - self.lo[o.v]);
+                self.read(o.v);
+                let r = self.lreg[o.v];
+                if r < 0 {
+                    self.im(0, 1, 139, reg, 5, 0 - self.lo[o.v]);
+                } else if r != reg {
+                    self.ir(0, 1, 137, r, reg);
+                }
             } else if kind == 2 {
-                self.im(0, 1, 141, reg, 5, 0 - self.lo[o.v]);
+                // Its address is wanted: this `alloca` stays memory.
+                if self.dry { self.spoil(o.v); }
+                if self.lind[o.v] == 1 {
+                    self.im(0, 1, 139, reg, 5, 0 - self.lo[o.v]);
+                    if self.lof[o.v] != 0 {
+                        self.ir(0, 1, 129, 0, reg);
+                        self.d32(self.lof[o.v]);
+                    }
+                } else {
+                    self.im(0, 1, 141, reg, 5, 0 - self.lo[o.v]);
+                }
             } else {
                 self.fail(String.from("a label is used as a value"));
             }
@@ -1616,6 +1815,13 @@ impl Gen {
     fn addr(&mut self, o: Opnd, scratch: i64) {
         if !self.ok { return; }
         if o.k == 1 && self.lk[o.v] == 2 {
+            if self.dry { self.spoil(o.v); }
+            if self.lind[o.v] == 1 {
+                self.im(0, 1, 139, scratch, 5, 0 - self.lo[o.v]);
+                self.mb = scratch;
+                self.md = self.lof[o.v];
+                return;
+            }
             self.mb = 5;
             self.md = 0 - self.lo[o.v];
             return;
@@ -1634,21 +1840,342 @@ impl Gen {
     fn fload(&mut self, x: i64, o: Opnd) {
         if !self.ok { return; }
         if o.k == 1 && self.lk[o.v] == 1 {
-            self.im(243, 0, 3840 + 126, x, 5, 0 - self.lo[o.v]);
+            self.read(o.v);
+            let r = self.lreg[o.v];
+            if r < 0 {
+                self.im(243, 0, 3840 + 126, x, 5, 0 - self.lo[o.v]);
+            } else {
+                self.ir(102, 1, 3840 + 110, x, r);
+            }
         } else {
             self.load(0, o);
             self.ir(102, 1, 3840 + 110, x, 0);
         }
     }
 
-    // The slot of local `d` <- rax.
+    // The place of local `d` <- rax.
     fn keep(&mut self, d: i64) {
+        if self.unread(d) { return; }
+        self.write(d);
+        let r = self.lreg[d];
+        if r < 0 {
+            self.im(0, 1, 137, 0, 5, 0 - self.lo[d]);
+        } else {
+            self.ir(0, 1, 137, 0, r);
+        }
+    }
+
+    // The place of local `d` <- xmm0.
+    fn fkeep(&mut self, d: i64) {
+        if self.unread(d) { return; }
+        self.write(d);
+        let r = self.lreg[d];
+        if r < 0 {
+            self.im(102, 0, 3840 + 214, 0, 5, 0 - self.lo[d]);
+        } else {
+            self.ir(102, 1, 3840 + 126, 0, r);
+        }
+    }
+
+    // Like `addr` for a load or store of a scalar: a pointer that lives in
+    // a register is used where it is.
+    fn addr_s(&mut self, o: Opnd, scratch: i64) {
+        if !self.ok { return; }
+        let r = self.oreg(o.k, o.v);
+        if r >= 0 {
+            self.read(o.v);
+            self.mb = r;
+            self.md = 0;
+            return;
+        }
+        self.addr(o, scratch);
+    }
+
+    // The `alloca` that local `id`, an address in the frame, is part of.
+    fn root(&self, id: i64) -> i64 {
+        let mut r = id;
+        while self.lder[r] == 1 { r = self.lx[r]; }
+        r
+    }
+
+    // The address of local `id` (an `alloca` or part of one) is used in a
+    // way that is not followed: its memory is plain memory from now on.
+    // If something was already built on it being more, start the function
+    // again without (`redo`).
+    fn spoil(&mut self, id: i64) {
+        let r = self.root(id);
+        let state = self.lpro[r];
+        if state == 1 || state == 5 || state == 6 { self.lpro[r] = 2; }
+        if self.lel[r] == 1 { self.redo = true; }
+    }
+
+    // Set `ab`/`ad` to where the aggregate value `id` is: its slot in the
+    // frame, or for a parameter the caller's copy, whose address goes to r11.
+    fn agg(&mut self, id: i64) {
+        if self.lind[id] == 1 {
+            self.im(0, 1, 139, 11, 5, 0 - self.lo[id]);
+            self.ab = 11;
+            self.ad = 0;
+        } else {
+            self.ab = 5;
+            self.ad = 0 - self.lo[id];
+        }
+    }
+
+    // Set `mb`/`md` to the memory a load reads through the pointer `o`
+    // (`scalar`: of a scalar, else of an aggregate, for `copy`).
+    //
+    // Reading is what an `alloca` that is a copy of an aggregate value
+    // allows (`lpro` 5 to 7): while rehearsing, the read is checked against
+    // the one store. And when `o` is the field of a temporary that the scan
+    // left out (`field_read`), the memory is that of the pointer the
+    // temporary was loaded from, which is read here from its text.
+    fn through(&mut self, o: Opnd, scratch: i64, scalar: bool) {
+        if !self.ok { return; }
+        if o.k == 1 && self.lk[o.v] == 2 {
+            let r = self.root(o.v);
+            if self.lel[r] == 1 {
+                let mut off: i64 = 0;
+                let mut x = o.v;
+                while x != r {
+                    off += self.lo[x];
+                    x = self.lx[x];
+                }
+                let back = self.p;
+                self.p = self.lx[r];
+                let from = self.opnd(6, true);
+                self.p = back;
+                self.through(from, scratch, scalar);
+                self.md += off;
+                return;
+            }
+            if self.dry {
+                let state = self.lpro[r];
+                if state == 5 {
+                    // Read before anything was stored.
+                    self.lpro[r] = 2;
+                } else if state == 6 && self.lfe[r] == 0 && self.lfb[r] != self.cblk {
+                    self.lpro[r] = 2;
+                }
+                self.mb = 5;
+                self.md = 0;
+                return;
+            }
+            if self.lind[o.v] == 1 {
+                self.im(0, 1, 139, scratch, 5, 0 - self.lo[o.v]);
+                self.mb = scratch;
+                self.md = self.lof[o.v];
+                return;
+            }
+            self.mb = 5;
+            self.md = 0 - self.lo[o.v];
+            return;
+        }
+        if scalar { self.addr_s(o, scratch); } else { self.addr(o, scratch); }
+    }
+
+    // The place of local `d` <- the scalar operand `o`, with the least code.
+    fn mv(&mut self, d: i64, o: Opnd) {
+        if !self.ok { return; }
+        if self.dry {
+            self.load(0, o);
+            self.write(d);
+            return;
+        }
+        if self.unread(d) { return; }
+        self.write(d);
+        let r = self.lreg[d];
+        if r >= 0 {
+            self.load(r, o);
+            return;
+        }
+        if o.k == 3 || (o.k == 0 && fits32(o.v)) {
+            let mut imm: i64 = 0;
+            if o.k == 0 { imm = o.v; }
+            self.wr_imm(5, 5, 0 - self.lo[d], imm);
+            return;
+        }
+        let from = self.oreg(o.k, o.v);
+        if from >= 0 {
+            self.im(0, 1, 137, from, 5, 0 - self.lo[d]);
+            return;
+        }
+        self.load(0, o);
         self.im(0, 1, 137, 0, 5, 0 - self.lo[d]);
     }
 
-    // The slot of local `d` <- xmm0.
-    fn fkeep(&mut self, d: i64) {
-        self.im(102, 0, 3840 + 214, 0, 5, 0 - self.lo[d]);
+    // The register the result of the instruction being generated is
+    // computed in: the one local `d` lives in, or rax (then `done` stores it).
+    fn target(&self, d: i64) -> i64 {
+        if self.dry || self.lreg[d] < 0 { return 0; }
+        self.lreg[d]
+    }
+
+    // The result of local `d` has been computed in register `w`.
+    fn done(&mut self, d: i64, w: i64) {
+        if w == 0 { self.keep(d); } else { self.write(d); }
+    }
+
+    // w <- w `code` o, or for `cmp` only the flags: `code` is 0 add, 1 or,
+    // 4 and, 5 sub, 6 xor, 7 cmp. `w` is not rcx; rcx may be overwritten.
+    fn opr(&mut self, code: i64, w: i64, o: Opnd) {
+        if !self.ok { return; }
+        if o.k == 3 || (o.k == 0 && fits32(o.v)) {
+            let mut imm: i64 = 0;
+            if o.k == 0 { imm = o.v; }
+            if code == 7 && imm == 0 {
+                // test w, w
+                self.ir(0, 1, 133, w, w);
+            } else if imm >= -128 && imm <= 127 {
+                self.ir(0, 1, 131, code, w);
+                if imm < 0 { self.b(imm + 256); } else { self.b(imm); }
+            } else {
+                self.ir(0, 1, 129, code, w);
+                self.d32(imm);
+            }
+            return;
+        }
+        if o.k == 1 && self.lk[o.v] == 1 {
+            self.read(o.v);
+            let r = self.lreg[o.v];
+            if r >= 0 {
+                self.ir(0, 1, code * 8 + 3, w, r);
+            } else {
+                self.im(0, 1, code * 8 + 3, w, 5, 0 - self.lo[o.v]);
+            }
+            return;
+        }
+        self.load(1, o);
+        self.ir(0, 1, code * 8 + 3, w, 1);
+    }
+
+    // ---- reads and writes of values (the rehearsal) --------------------------
+
+    // Note that local `id` is read (`def` 0) or written (1) by the
+    // instruction being generated.
+    fn event(&mut self, id: i64, def: i64) {
+        self.evl.push(id * 2 + def);
+        self.evp.push(self.pos);
+    }
+
+    // The scalar value `id` is about to be read from its place. When code
+    // is generated for good it must have one.
+    fn read(&mut self, id: i64) {
+        if self.dry {
+            if !self.aggregate(self.lt[id]) || self.lpro[id] == 1 { self.event(id, 0); }
+        } else if self.lreg[id] < 0 && self.lo[id] == 0 {
+            self.fail(String.from("a value has no place (an error in the native back end)"));
+        }
+    }
+
+    fn write(&mut self, id: i64) {
+        if self.dry {
+            if !self.aggregate(self.lt[id]) || self.lpro[id] == 1 { self.event(id, 1); }
+        } else if self.lreg[id] < 0 && self.lo[id] == 0 {
+            self.fail(String.from("a value has no place (an error in the native back end)"));
+        }
+    }
+
+    // Is scalar `d` written but never read? Then the write is left out.
+    fn unread(&self, d: i64) -> bool {
+        !self.dry && self.lfirst[d] >= 0 && self.lnr[d] == 0
+    }
+
+    // Is the pointer operand `o` of a load or store of type `t` an `alloca`
+    // that is (so far) only loaded and stored as one type? Such an `alloca`
+    // is not memory but a value that is copied from and to (`lpro`).
+    fn var(&mut self, o: Opnd, t: i64) -> bool {
+        if o.k != 1 { return false; }
+        let id = o.v;
+        if !self.dry { return self.lpro[id] == 3; }
+        if self.lk[id] != 2 || self.lpro[id] != 1 { return false; }
+        // i64, ptr and double are the same eight bytes; the narrower types
+        // each read back only what they wrote.
+        let mut class = t;
+        if t == 6 || t == 8 { class = 5; }
+        if self.aggregate(t) || t == 0 || (self.lat[id] != 0 && self.lat[id] != class) {
+            self.lpro[id] = 2;
+            return false;
+        }
+        self.lat[id] = class;
+        true
+    }
+
+    // The register the operand (`k`, `v`) is read from, or -1.
+    fn oreg(&self, k: i64, v: i64) -> i64 {
+        if k == 4 { return v; }
+        if k == 1 && self.lk[v] == 1 { return self.lreg[v]; }
+        return -1;
+    }
+
+    // Pending move `i`: register `reg` <- the operand (`k`, `v`); `k` 5 is
+    // the address of the aggregate local `v`.
+    fn move_to(&mut self, i: i64, reg: i64, k: i64, v: i64) {
+        if i < self.mvd.len() as i64 {
+            self.mvd[i] = reg;
+            self.mvk[i] = k;
+            self.mvv[i] = v;
+            self.mvs[i] = 0;
+        } else {
+            self.mvd.push(reg);
+            self.mvk.push(k);
+            self.mvv.push(v);
+            self.mvs.push(0);
+        }
+    }
+
+    // Do the first `n` pending moves as if all at once: a register is
+    // written only when no move still waits to read it. When every one
+    // waits on another (a cycle), one register is copied to rax and read
+    // from there. Only one cycle is open at a time, so rax is enough.
+    fn moves(&mut self, n: i64) {
+        let mut left = n;
+        while left > 0 && self.ok {
+            let mut progressed = false;
+            let mut i: i64 = 0;
+            while i < n {
+                if self.mvs[i] == 0 {
+                    let d = self.mvd[i];
+                    let mut blocked = false;
+                    let mut j: i64 = 0;
+                    while j < n {
+                        if j != i && self.mvs[j] == 0 && self.oreg(self.mvk[j], self.mvv[j]) == d { blocked = true; }
+                        j += 1;
+                    }
+                    if !blocked {
+                        if self.mvk[i] == 5 {
+                            let mut opc: i64 = 141;
+                            if self.lind[self.mvv[i]] == 1 { opc = 139; }
+                            self.im(0, 1, opc, d, 5, 0 - self.lo[self.mvv[i]]);
+                        } else {
+                            self.load(d, Opnd { k: self.mvk[i], v: self.mvv[i] });
+                        }
+                        self.mvs[i] = 1;
+                        left -= 1;
+                        progressed = true;
+                    }
+                }
+                i += 1;
+            }
+            if !progressed {
+                let mut first: i64 = 0;
+                while self.mvs[first] != 0 { first += 1; }
+                let d = self.mvd[first];
+                // mov rax, d
+                self.ir(0, 1, 137, d, 0);
+                let mut j: i64 = 0;
+                while j < n {
+                    if self.mvs[j] == 0 && self.oreg(self.mvk[j], self.mvv[j]) == d {
+                        // A local read from rax: the read is noted here, as
+                        // `load` would.
+                        if self.mvk[j] == 1 { self.read(self.mvv[j]); }
+                        self.mvk[j] = 4;
+                        self.mvv[j] = 0;
+                    }
+                    j += 1;
+                }
+            }
+        }
     }
 
     // ---- locals ------------------------------------------------------------
@@ -1695,6 +2222,26 @@ impl Gen {
         self.lt.push(t);
         self.lo.push(off);
         self.lx.push(0);
+        self.lal.push(-1);
+        self.lreg.push(-1);
+        self.lpro.push(0);
+        self.lat.push(0);
+        self.lder.push(0);
+        self.lfirst.push(-1);
+        self.llast.push(-1);
+        self.lblk.push(-1);
+        self.lglob.push(0);
+        self.lw.push(0);
+        self.lhint.push(-1);
+        self.lpref.push(-1);
+        self.lnr.push(0);
+        self.lag.push(0);
+        self.lel.push(0);
+        self.lind.push(0);
+        self.lof.push(0);
+        self.luc.push(0);
+        self.lfb.push(-1);
+        self.lfe.push(0);
         if (id - self.lbase + 1) * 2 > self.lcap {
             let bigger = self.lcap * 2 + 1;
             let mut i = self.lcap;
@@ -1733,7 +2280,10 @@ impl Gen {
             self.fail(String.from("a value of type void"));
             return -1;
         }
-        let off = self.room(self.tsz[t], self.tal[t]);
+        // A scalar gets a register or a slot when the function has been
+        // read (`allocate`); an aggregate has its room in the frame now.
+        let mut off: i64 = 0;
+        if self.aggregate(t) { off = self.room(self.tsz[t], self.tal[t]); }
         self.ladd(s, e, 1, t, off)
     }
 
@@ -1885,6 +2435,110 @@ impl Gen {
         self.new_type(5, 16, 8, first, 2)
     }
 
+    // The scan met `%r = load T, ptr P` of an aggregate, with the cursor
+    // after `T`. When the next three lines are
+    //
+    //     store T %r, ptr %t          (%t an `alloca` of T)
+    //     %g = getelementptr T, ptr %t, constant indexes
+    //     %x = load S, ptr %g
+    //
+    // the four lines read one field of what P points at, through a copy of
+    // all of it in the temporary %t: this is how a field of `self` is read.
+    // Then %r is never made, %t is no memory, and the last line reads the
+    // field from P (`through`). That holds only while nothing else uses %r,
+    // %t or %g, which the rehearsal checks (`function`); if something does,
+    // the function is started again without this. True when the lines were
+    // such; the cursor is then in the third.
+    fn field_read(&mut self, s: i64, e: i64, t: i64) -> bool {
+        let back = self.p;
+        let hit = self.field_lines(s, e, t);
+        if !hit { self.p = back; }
+        hit
+    }
+
+    fn field_lines(&mut self, s: i64, e: i64, t: i64) -> bool {
+        self.skip();
+        if self.cur() != 44 { return false; }
+        self.p += 1;
+        if self.word() != 17 { return false; }
+        self.skip();
+        let from = self.p;
+        if self.cur() != 37 && self.cur() != 64 { return false; }
+        self.p += 1;
+        while ident(self.src[self.p]) { self.p += 1; }
+        self.skip();
+        if self.cur() != 10 { return false; }
+        // store T %r, ptr %t
+        self.p += 1;
+        if self.word() != 32 { return false; }
+        let stored = self.ty();
+        if !self.ok || stored != t { return false; }
+        self.skip();
+        if self.cur() != 37 || !self.name() { return false; }
+        if !self.same(self.ws + 1, self.we, s, e) { return false; }
+        self.skip();
+        if self.cur() != 44 { return false; }
+        self.p += 1;
+        if self.word() != 17 { return false; }
+        self.skip();
+        if self.cur() != 37 || !self.name() { return false; }
+        let temp = self.lfind(self.ws + 1, self.we);
+        if temp < 0 || self.lk[temp] != 2 || self.lder[temp] != 0 || self.lal[temp] >= 0 { return false; }
+        if self.lat[temp] != t || self.lag[temp] == 0 || self.lel[temp] != 0 { return false; }
+        self.skip();
+        if self.cur() != 10 { return false; }
+        // %g = getelementptr T, ptr %t, constant indexes
+        self.p += 1;
+        let third = self.p;
+        self.skip();
+        if self.cur() != 37 || !self.name() { return false; }
+        let gs = self.ws + 1;
+        let ge = self.we;
+        self.skip();
+        if self.cur() != 61 { return false; }
+        self.p += 1;
+        if self.word() != 33 { return false; }
+        self.gep(false);
+        if !self.ok { return false; }
+        if self.g_var || self.g_base.k != 1 || self.g_base.v != temp { return false; }
+        let off = self.g_off;
+        self.skip();
+        if self.cur() != 10 { return false; }
+        // %x = load S, ptr %g
+        self.p += 1;
+        self.skip();
+        if self.cur() != 37 || !self.name() { return false; }
+        self.skip();
+        if self.cur() != 61 { return false; }
+        self.p += 1;
+        if self.word() != 31 { return false; }
+        self.ty();
+        if !self.ok { return false; }
+        self.skip();
+        if self.cur() != 44 { return false; }
+        self.p += 1;
+        if self.word() != 17 { return false; }
+        self.skip();
+        if self.cur() != 37 || !self.name() { return false; }
+        if !self.same(self.ws + 1, self.we, gs, ge) { return false; }
+        self.skip();
+        if self.cur() != 10 { return false; }
+        if self.lfind(gs, ge) >= 0 || self.lfind(s, e) >= 0 { return false; }
+        // %r: never made (kind 5; `lo` is where the third line starts).
+        let r = self.ladd(s, e, 5, t, third);
+        let g = self.ladd(gs, ge, 2, 6, off);
+        if r < 0 || g < 0 { return false; }
+        self.lder[g] = 1;
+        self.lx[g] = temp;
+        self.lel[temp] = 1;
+        self.lx[temp] = from;
+        self.pats.push(r);
+        self.pats.push(temp);
+        self.pats.push(g);
+        self.p = third;
+        true
+    }
+
     // Give the line's result, if any, its place. The cursor is at the line's
     // first character and is left somewhere in the line.
     fn scan_line(&mut self) {
@@ -1892,10 +2546,13 @@ impl Gen {
         let c = self.cur();
         if c == 10 { return; }
         if self.label_line() {
-            // A body generated in place has no branches: its one label is not needed.
-            if self.depth > 0 { return; }
-            if self.seen_any { self.past_entry = true; }
-            self.seen_any = true;
+            // The label of the first block of a body generated in place is
+            // not needed: nothing jumps to a function's first block.
+            if self.depth > 0 && self.ws == self.inl_b { return; }
+            if self.depth == 0 {
+                if self.seen_any { self.past_entry = true; }
+                self.seen_any = true;
+            }
             let id = self.ladd(self.ws, self.we, 3, 0, self.p);
             if id < 0 { return; }
             self.lx[id] = self.bpos.len() as i64;
@@ -1946,14 +2603,34 @@ impl Gen {
                 }
                 if n > align { align = n; }
             }
-            let off = self.room(self.tsz[t], align);
-            self.ladd(s, e, 2, 6, off);
+            if !self.aggregate(t) && align <= 8 {
+                // Perhaps never memory at all (see `var`); if it is, its
+                // slot is given with the others (`allocate`).
+                let id = self.ladd(s, e, 2, 6, 0);
+                if id >= 0 { self.lpro[id] = 1; }
+            } else {
+                // Memory, laid out with the frame (`allocate`), unless it
+                // turns out to be a copy of a value (see `do_store`).
+                let id = self.ladd(s, e, 2, 6, 0);
+                if id >= 0 {
+                    self.lat[id] = t;
+                    self.lag[id] = align;
+                    if !self.plain { self.lpro[id] = 5; }
+                }
+            }
         } else if op == 33 {
             self.gep(false);
             if !self.ok { return; }
             let basis = self.g_base;
             if basis.k == 1 && basis.v >= 0 && !self.g_var && self.lk[basis.v] == 2 {
-                self.ladd(s, e, 2, 6, self.lo[basis.v] - self.g_off);
+                // A fixed distance from an `alloca`, which is memory then.
+                if self.lpro[basis.v] == 1 { self.lpro[basis.v] = 2; }
+                if self.lel[self.root(basis.v)] == 1 { self.redo = true; }
+                let id = self.ladd(s, e, 2, 6, self.g_off);
+                if id >= 0 {
+                    self.lder[id] = 1;
+                    self.lx[id] = basis.v;
+                }
             } else {
                 self.value(s, e, 6);
             }
@@ -1969,6 +2646,8 @@ impl Gen {
                 }
             }
             let t = self.ty();
+            if !self.ok { return; }
+            if op == 31 && self.aggregate(t) && !self.plain && self.field_read(s, e, t) { return; }
             if !self.ok { return; }
             self.value(s, e, t);
         } else if op == 34 {
@@ -2053,7 +2732,12 @@ impl Gen {
 
     // A jump to label `l`: `cc` -1 for `jmp`, else the condition code.
     fn jump(&mut self, cc: i64, l: i64) {
+        if self.dry {
+            self.ef.push(self.cblk);
+            self.et.push(self.lx[l]);
+        }
         if cc < 0 {
+            self.term = true;
             self.b(233);
         } else {
             self.b(15);
@@ -2112,6 +2796,37 @@ impl Gen {
         if self.ok { self.p = back; }
     }
 
+    // A block starts at label `l`. While rehearsing, falling into it from
+    // the instruction before is noted like a jump. Afterwards a block that
+    // cannot be reached is passed over; the scope count is set to what it
+    // was here in the rehearsal, since passing over a block also passes
+    // over the bodies generated in place in it.
+    fn enter(&mut self, l: i64) {
+        if self.dry {
+            if !self.term {
+                self.ef.push(self.cblk);
+                self.et.push(self.lx[l]);
+            }
+        } else {
+            let blk = self.bblk[self.lx[l] - self.lab0];
+            self.nscope = self.bns[blk];
+            self.off = self.brch[blk] == 0;
+            if self.off { return; }
+        }
+        self.term = false;
+        self.place_label(l);
+    }
+
+    // Is the next line the label `l`?
+    fn next_label(&mut self, l: i64) -> bool {
+        let mut q = self.p;
+        while self.src[q] != 10 { q += 1; }
+        q += 1;
+        let from = q;
+        while ident(self.src[q]) { q += 1; }
+        q > from && self.src[q] == 58 && self.lfind(from, q) == l
+    }
+
     fn has_phi(&self, l: i64) -> bool {
         self.bphn[self.lx[l]] > 0
     }
@@ -2131,11 +2846,27 @@ impl Gen {
         }
         self.bpos[self.lx[l]] = self.here();
         self.curb = l;
+        if self.dry {
+            // A block starts with the next instruction.
+            self.cblk += 1;
+            self.bblk[self.lx[l] - self.lab0] = self.cblk;
+            self.bs.push(self.pos + 1);
+            self.bev.push(self.evl.len() as i64);
+            self.bns.push(self.nscope);
+        }
     }
 
+    // Return: give back the registers the caller relies on, then
+    // `leave; ret`.
     fn leave(&mut self) {
+        let mut r: i64 = 3;
+        while r < 16 {
+            if self.cso[r] > 0 { self.im(0, 1, 139, r, 5, 0 - self.cso[r]); }
+            r += 1;
+        }
         self.b(201);
         self.b(195);
+        self.term = true;
     }
 
     // Generate the instruction on the line at the cursor.
@@ -2144,11 +2875,14 @@ impl Gen {
         let c = self.cur();
         if c == 10 { return; }
         if self.label_line() {
-            if self.depth > 0 { return; }
+            if self.depth > 0 && self.ws == self.inl_b { return; }
             let l = self.lfind(self.ws, self.we);
-            self.place_label(l);
+            self.enter(l);
             return;
         }
+        if self.off { return; }
+        self.term = false;
+        self.pos += 1;
         let mut d: i64 = -1;
         if c == 37 {
             if !self.name() { return; }
@@ -2158,6 +2892,11 @@ impl Gen {
                 return;
             }
             if !self.expect(61) { return; }
+        }
+        if d >= 0 && self.lk[d] == 5 {
+            // A value the scan left out, with the two lines after it.
+            self.p = self.lo[d];
+            return;
         }
         let mut op = self.word();
         if op == 29 { op = self.word(); }
@@ -2194,6 +2933,7 @@ impl Gen {
             // ud2
             self.b(15);
             self.b(11);
+            self.term = true;
         } else if op == 39 {
             self.im(0, 1, 139, 0, 5, 0 - self.lx[d]);
             self.keep(d);
@@ -2240,13 +2980,25 @@ impl Gen {
         if !self.expect_word(17) { return; }
         let ptr = self.opnd(6, true);
         if !self.ok || d < 0 { return; }
+        if self.var(ptr, t) {
+            // A copy of the variable.
+            if self.dry {
+                self.event(ptr.v, 0);
+                if self.lhint[d] < 0 { self.lhint[d] = ptr.v; }
+                self.write(d);
+            } else {
+                self.mv(d, ptr);
+            }
+            return;
+        }
         if self.aggregate(t) {
-            self.addr(ptr, 2);
+            self.through(ptr, 2, false);
             self.copy(5, 0 - self.lo[d], self.mb, self.md, self.tsz[t]);
         } else {
-            self.addr(ptr, 1);
-            self.rd(t, self.mb, self.md);
-            self.keep(d);
+            self.through(ptr, 1, true);
+            let w = self.target(d);
+            self.rdr(w, t, self.mb, self.md);
+            self.done(d, w);
         }
     }
 
@@ -2283,6 +3035,10 @@ impl Gen {
         }
         let v = self.opnd(t, true);
         if !self.ok { return; }
+        if v.k == 1 {
+            self.fail(String.from("a local value in an aggregate constant"));
+            return;
+        }
         if self.aggregate(t) {
             if v.k != 3 {
                 self.fail(String.from("an aggregate constant this back end does not know"));
@@ -2334,27 +3090,67 @@ impl Gen {
         if !self.expect_word(17) { return; }
         let ptr = self.opnd(6, true);
         if !self.ok { return; }
+        if self.var(ptr, t) {
+            // The variable becomes a copy of the value.
+            if self.dry {
+                if self.lhint[ptr.v] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[ptr.v] = v.v; }
+            }
+            if self.dry {
+                self.load(0, v);
+                self.event(ptr.v, 1);
+            } else {
+                self.mv(ptr.v, v);
+            }
+            return;
+        }
         if self.aggregate(t) {
+            if ptr.k == 1 && self.lk[ptr.v] == 2 && self.lder[ptr.v] == 0 && v.k == 1 && self.lk[v.v] == 1 {
+                if self.dry && self.lpro[ptr.v] == 5 && self.lat[ptr.v] == t {
+                    // The first store to an `alloca` of an aggregate, of a
+                    // whole value. If it stays the only one, and every read
+                    // comes after it (it is in the first block of its body,
+                    // or the reads are in its block), the `alloca` is that
+                    // value and nothing is copied (`allocate`).
+                    // Should that not hold after all, the real walk copies
+                    // here, and a large copy overwrites rsi and rdi.
+                    if self.tsz[t] > 64 { self.callp.push(self.pos); }
+                    self.lpro[ptr.v] = 6;
+                    self.lhint[ptr.v] = v.v;
+                    self.lfb[ptr.v] = self.cblk;
+                    if self.cblk == self.eblk && self.lsc[ptr.v] == self.scope { self.lfe[ptr.v] = 1; }
+                    return;
+                }
+                if !self.dry && self.lpro[ptr.v] == 7 { return; }
+            }
             self.addr(ptr, 2);
             if v.k == 3 {
                 self.zero(self.mb, self.md, self.tsz[t]);
             } else if v.k == 1 {
-                self.copy(self.mb, self.md, 5, 0 - self.lo[v.v], self.tsz[t]);
+                self.agg(v.v);
+                self.copy(self.mb, self.md, self.ab, self.ad, self.tsz[t]);
             } else {
                 self.fail(String.from("an aggregate constant"));
             }
             return;
         }
         if (v.k == 0 && fits32(v.v)) || v.k == 3 {
-            self.addr(ptr, 1);
+            self.addr_s(ptr, 1);
             let mut imm: i64 = 0;
             if v.k == 0 { imm = v.v; }
             self.wr_imm(t, self.mb, self.md, imm);
             return;
         }
-        self.load(0, v);
-        self.addr(ptr, 1);
-        self.wr(t, self.mb, self.md);
+        // From the register the value is in, when it can be stored from there.
+        let mut from = self.oreg(v.k, v.v);
+        if from >= 0 && t <= 2 && from >= 4 && from < 8 { from = -1; }
+        if from >= 0 {
+            self.read(v.v);
+        } else {
+            self.load(0, v);
+            from = 0;
+        }
+        self.addr_s(ptr, 1);
+        self.wrr(from, t, self.mb, self.md);
     }
 
     fn do_binary(&mut self, op: i64, d: i64) {
@@ -2377,21 +3173,50 @@ impl Gen {
             return;
         }
         let bits = self.bits(t);
-        self.load(0, a);
-        // add, sub, and, or, xor with a small constant.
         let mut code: i64 = -1;
         if op == 50 { code = 0; }
         if op == 51 { code = 5; }
         if op == 60 { code = 4; }
         if op == 61 { code = 1; }
         if op == 62 { code = 6; }
-        if code >= 0 && o.k == 0 && fits32(o.v) {
-            self.ir(0, 1, 129, code, 0);
-            self.d32(o.v);
-            self.canon(bits);
-            self.keep(d);
+        if code >= 0 || op == 52 {
+            // add, sub, and, or, xor, mul: in the result's register, unless
+            // the second operand is there (then the operands are swapped,
+            // or for `sub` rax is used).
+            let mut w = self.target(d);
+            let mut x = a;
+            let mut y = o;
+            if w != 0 && self.oreg(y.k, y.v) == w {
+                if op == 51 {
+                    w = 0;
+                } else {
+                    x = o;
+                    y = a;
+                }
+            }
+            self.load(w, x);
+            if op != 52 {
+                self.opr(code, w, y);
+            } else if y.k == 0 && fits32(y.v) {
+                // imul w, w, constant
+                self.ir(0, 1, 105, w, w);
+                self.d32(y.v);
+            } else if y.k == 1 && self.lk[y.v] == 1 {
+                self.read(y.v);
+                if self.lreg[y.v] >= 0 {
+                    self.ir(0, 1, 3840 + 175, w, self.lreg[y.v]);
+                } else {
+                    self.im(0, 1, 3840 + 175, w, 5, 0 - self.lo[y.v]);
+                }
+            } else {
+                self.load(1, y);
+                self.ir(0, 1, 3840 + 175, w, 1);
+            }
+            self.canon_reg(w, bits);
+            self.done(d, w);
             return;
         }
+        self.load(0, a);
         self.load(1, o);
         if op == 50 { self.ir(0, 1, 1, 1, 0); }
         else if op == 51 { self.ir(0, 1, 41, 1, 0); }
@@ -2466,19 +3291,23 @@ impl Gen {
         }
         let bits = self.bits(t);
         let is_signed = pred >= 92 && pred <= 95;
-        self.load(0, a);
-        if is_signed { self.sext(0, bits); }
-        let mut small = o.k == 3 || (o.k == 0 && fits32(o.v));
-        if is_signed && bits < 64 && o.k == 0 { small = false; }
-        if small {
-            let mut imm: i64 = 0;
-            if o.k == 0 { imm = o.v; }
-            self.ir(0, 1, 129, 7, 0);
-            self.d32(imm);
-        } else {
+        if is_signed && bits < 64 {
+            // Narrow values are kept zero-extended: extend the signs first.
+            self.load(0, a);
+            self.sext(0, bits);
             self.load(1, o);
-            if is_signed { self.sext(1, bits); }
+            self.sext(1, bits);
             self.ir(0, 1, 57, 1, 0);
+        } else {
+            // Compare where the first operand is, if that is a register.
+            let mut w = self.oreg(a.k, a.v);
+            if w >= 0 {
+                self.read(a.v);
+            } else {
+                self.load(0, a);
+                w = 0;
+            }
+            self.opr(7, w, o);
         }
         let mut cc: i64 = 4;
         if pred == 91 { cc = 5; }
@@ -2490,7 +3319,31 @@ impl Gen {
         if pred == 97 { cc = 6; }
         if pred == 98 { cc = 7; }
         if pred == 99 { cc = 3; }
+        if !self.dry && self.lw[d] == 2 && self.next_br(d) {
+            // Its one reader is the branch on the next line: that jumps on
+            // the flags, and the value is never made.
+            self.fz_d = d;
+            self.fz_cc = cc;
+            return;
+        }
         self.keep_flag(cc, d);
+    }
+
+    // Is the next line `br i1 %d, ...` for local `d`?
+    fn next_br(&mut self, d: i64) -> bool {
+        let back = self.p;
+        self.eol();
+        self.p += 1;
+        self.skip();
+        let mut hit = false;
+        let q = self.p;
+        if self.src[q] == 98 && self.src[q + 1] == 114 && self.src[q + 2] == 32 && self.src[q + 3] == 105 && self.src[q + 4] == 49 && self.src[q + 5] == 32 && self.src[q + 6] == 37 {
+            let mut e = q + 7;
+            while ident(self.src[e]) { e += 1; }
+            hit = self.lfind(q + 7, e) == d;
+        }
+        self.p = back;
+        hit
     }
 
     fn do_fcmp(&mut self, d: i64) {
@@ -2588,10 +3441,18 @@ impl Gen {
         if op == 70 || op == 73 || op == 74 || op == 75 || op == 72 {
             // zext, bitcast, inttoptr, ptrtoint, trunc: the same bits, cut
             // to the target's width.
-            self.load(0, v);
-            if to >= 1 && to <= 4 { self.canon(self.bits(to)); }
-            if to == 7 { self.canon(32); }
-            self.keep(d);
+            if self.dry && self.lhint[d] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[d] = v.v; }
+            let w = self.target(d);
+            self.load(w, v);
+            // A wider or equal target changes nothing: the value is
+            // already zero-extended from its own width.
+            let mut cut: i64 = 64;
+            if to >= 1 && to <= 4 { cut = self.bits(to); }
+            if to == 7 { cut = 32; }
+            let mut have: i64 = 64;
+            if from >= 1 && from <= 4 { have = self.bits(from); }
+            if cut < have { self.canon_reg(w, cut); }
+            self.done(d, w);
         } else if op == 71 {
             self.load(0, v);
             self.sext(0, self.bits(from));
@@ -2686,7 +3547,12 @@ impl Gen {
         let et = self.w_ty;
         let off = self.w_off;
         if v.k == 3 {
-            self.zero(5, 0 - self.lo[d], up(self.tsz[et], 8));
+            if self.aggregate(et) {
+                self.zero(5, 0 - self.lo[d], self.tsz[et]);
+            } else {
+                self.mov_imm(0, 0);
+                self.keep(d);
+            }
             return;
         }
         if v.k != 1 || self.lk[v.v] != 1 {
@@ -2694,10 +3560,13 @@ impl Gen {
             return;
         }
         if self.aggregate(et) {
-            self.copy(5, 0 - self.lo[d], 5, off - self.lo[v.v], self.tsz[et]);
+            self.agg(v.v);
+            self.copy(5, 0 - self.lo[d], self.ab, self.ad + off, self.tsz[et]);
         } else {
-            self.rd(et, 5, off - self.lo[v.v]);
-            self.keep(d);
+            self.agg(v.v);
+            let w = self.target(d);
+            self.rdr(w, et, self.ab, self.ad + off);
+            self.done(d, w);
         }
     }
 
@@ -2715,25 +3584,37 @@ impl Gen {
             self.fail(String.from("an `insertvalue` of the wrong type"));
             return;
         }
-        if v.k == 3 {
-            self.zero(5, 0 - self.lo[d], self.tsz[t]);
-        } else if v.k == 1 && self.lk[v.v] == 1 {
-            self.copy(5, 0 - self.lo[d], 5, 0 - self.lo[v.v], self.tsz[t]);
-        } else {
+        if v.k != 3 && (v.k != 1 || self.lk[v.v] != 1) {
             self.fail(String.from("an aggregate constant"));
             return;
         }
-        if self.aggregate(et) {
-            if e.k == 3 {
-                self.zero(5, off - self.lo[d], self.tsz[et]);
-            } else if e.k == 1 && self.lk[e.v] == 1 {
-                self.copy(5, off - self.lo[d], 5, 0 - self.lo[e.v], self.tsz[et]);
+        if !self.aggregate(et) {
+            // The element is read before the copy, which may overwrite the
+            // register it is in; rdx is not touched by `copy` and `zero`.
+            self.load(2, e);
+            if v.k == 3 {
+                self.zero(5, 0 - self.lo[d], self.tsz[t]);
             } else {
-                self.fail(String.from("an aggregate constant"));
+                self.agg(v.v);
+                self.copy(5, 0 - self.lo[d], self.ab, self.ad, self.tsz[t]);
             }
-        } else {
-            self.load(0, e);
+            self.ir(0, 1, 137, 2, 0);
             self.wr(et, 5, off - self.lo[d]);
+            return;
+        }
+        if v.k == 3 {
+            self.zero(5, 0 - self.lo[d], self.tsz[t]);
+        } else {
+            self.agg(v.v);
+            self.copy(5, 0 - self.lo[d], self.ab, self.ad, self.tsz[t]);
+        }
+        if e.k == 3 {
+            self.zero(5, off - self.lo[d], self.tsz[et]);
+        } else if e.k == 1 && self.lk[e.v] == 1 {
+            self.agg(e.v);
+            self.copy(5, off - self.lo[d], self.ab, self.ad, self.tsz[et]);
+        } else {
+            self.fail(String.from("an aggregate constant"));
         }
     }
 
@@ -2768,23 +3649,27 @@ impl Gen {
         let t = self.ty();
         if !self.ok { return; }
         if self.depth > 0 {
-            // The end of a body generated in place: its value is the call's result.
-            if t == 0 || self.inl_d < 0 { return; }
-            let v = self.opnd(t, true);
-            if !self.ok { return; }
-            let d = self.inl_d;
-            if self.aggregate(t) {
-                if v.k == 3 {
-                    self.zero(5, 0 - self.lo[d], self.tsz[t]);
-                } else if v.k == 1 && self.lk[v.v] == 1 {
-                    self.copy(5, 0 - self.lo[d], 5, 0 - self.lo[v.v], self.tsz[t]);
+            // The end of a body generated in place: its value is the
+            // call's result, and it goes on after the body.
+            if t != 0 && self.inl_d >= 0 {
+                let v = self.opnd(t, true);
+                if !self.ok { return; }
+                let d = self.inl_d;
+                if self.aggregate(t) {
+                    if v.k == 3 {
+                        self.zero(5, 0 - self.lo[d], self.tsz[t]);
+                    } else if v.k == 1 && self.lk[v.v] == 1 {
+                        self.agg(v.v);
+                        self.copy(5, 0 - self.lo[d], self.ab, self.ad, self.tsz[t]);
+                    } else {
+                        self.fail(String.from("an aggregate constant"));
+                    }
                 } else {
-                    self.fail(String.from("an aggregate constant"));
+                    if self.dry && self.lhint[d] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[d] = v.v; }
+                    self.mv(d, v);
                 }
-            } else {
-                self.load(0, v);
-                self.keep(d);
             }
+            if self.inl_j >= 0 { self.jump(-1, self.inl_j); }
             return;
         }
         if t == 0 {
@@ -2798,7 +3683,8 @@ impl Gen {
             if v.k == 3 {
                 self.zero(2, 0, self.tsz[t]);
             } else if v.k == 1 && self.lk[v.v] == 1 {
-                self.copy(2, 0, 5, 0 - self.lo[v.v], self.tsz[t]);
+                self.agg(v.v);
+                self.copy(2, 0, self.ab, self.ad, self.tsz[t]);
             } else {
                 self.fail(String.from("an aggregate constant"));
             }
@@ -2836,17 +3722,38 @@ impl Gen {
             self.jump(-1, l);
             return;
         }
-        self.load(0, c);
-        // test eax, eax
-        self.ir(0, 0, 133, 0, 0);
+        // The condition code that means "true": from the comparison on the
+        // line before (`do_icmp`), or after a test of the value.
+        let mut cc: i64 = 5;
+        if c.k == 1 && c.v == self.fz_d && !self.dry {
+            cc = self.fz_cc;
+            self.fz_d = -1;
+        } else {
+            let mut w = self.oreg(c.k, c.v);
+            if w >= 0 {
+                self.read(c.v);
+            } else {
+                self.load(0, c);
+                w = 0;
+            }
+            // test w, w (32 bits)
+            self.ir(0, 0, 133, w, w);
+        }
+        let mut opposite = cc + 1;
+        if cc % 2 == 1 { opposite = cc - 1; }
         if !self.has_phi(yes) && !self.has_phi(no) {
-            self.jump(5, yes);
+            if self.next_label(yes) {
+                // The "true" block follows: jump only when false.
+                self.jump(opposite, no);
+                return;
+            }
+            self.jump(cc, yes);
             self.jump(-1, no);
             return;
         }
-        // jz over the first edge
+        // Jump over the first edge on the opposite condition.
         self.b(15);
-        self.b(132);
+        self.b(128 + opposite);
         let over = self.here();
         self.d32(0);
         self.edge(yes);
@@ -2863,7 +3770,14 @@ impl Gen {
         let other = self.label_ref();
         if !self.expect(91) { return; }
         if !self.ok { return; }
-        self.load(0, v);
+        // A constant (an argument of a body generated in place) picks its
+        // case here and now.
+        let fixed = v.k == 0 || v.k == 3;
+        let mut value: i64 = 0;
+        if v.k == 0 { value = v.v; }
+        let mut chosen = other;
+        let mut found = false;
+        if !fixed { self.load(0, v); }
         loop {
             self.skipnl();
             if self.cur() == 93 { break; }
@@ -2876,14 +3790,21 @@ impl Gen {
                 self.fail(String.from("a `switch` case that is not a constant"));
                 return;
             }
-            if fits32(c.v) {
+            if fixed {
+                if !found && c.v == value {
+                    chosen = l;
+                    found = true;
+                }
+            } else if fits32(c.v) {
                 self.ir(0, 1, 129, 7, 0);
                 self.d32(c.v);
             } else {
                 self.mov_imm(1, c.v);
                 self.ir(0, 1, 57, 1, 0);
             }
-            if self.has_phi(l) {
+            if fixed {
+                // Nothing to compare.
+            } else if self.has_phi(l) {
                 // jne over the edge
                 self.b(15);
                 self.b(133);
@@ -2896,8 +3817,8 @@ impl Gen {
                 self.jump(4, l);
             }
         }
-        self.edge(other);
-        self.jump(-1, other);
+        self.edge(chosen);
+        self.jump(-1, chosen);
     }
 
     // `llvm.{s,u}{add,sub,mul}.with.overflow.i64(a, b)`: the result and the
@@ -2994,7 +3915,9 @@ impl Gen {
     // Is the call just parsed one whose callee's body is generated in place?
     fn inlined(&self) -> bool {
         let c = self.c_callee;
-        c.k == 2 && self.sk[c.v] == 1 && self.sinl[c.v] == 1 && self.depth < 3 && !self.c_var
+        if c.k != 2 || self.sk[c.v] != 1 || self.depth >= 3 || self.c_var { return false; }
+        // A body with branches is not generated inside itself.
+        self.sinl[c.v] == 1 || (self.sinl[c.v] == 2 && c.v != self.fn_sym)
     }
 
     // Generate (or, with `emit` false, scan) the body of function `sym` in
@@ -3009,6 +3932,10 @@ impl Gen {
         let back = self.p;
         let outer = self.scope;
         let outer_d = self.inl_d;
+        let outer_b = self.inl_b;
+        let outer_j = self.inl_j;
+        let outer_block = self.curb;
+        let outer_first = self.eblk;
         let frame = self.frame;
         self.nscope += 1;
         let inner = self.nscope;
@@ -3043,7 +3970,16 @@ impl Gen {
             self.scope = inner;
             if !emit {
                 if a.k == 1 && a.v >= 0 && (self.lk[a.v] == 1 || self.lk[a.v] == 2) {
-                    self.ladd(ps, pe, self.lk[a.v], t, self.lo[a.v]);
+                    // Another name for the argument (`lal`).
+                    let id = self.ladd(ps, pe, 1, t, 0);
+                    if id >= 0 {
+                        self.lal[id] = a.v;
+                        if self.lk[a.v] == 2 { self.spoil(a.v); }
+                    }
+                } else if a.k != 1 && !self.aggregate(t) {
+                    // A constant or a symbol: the parameter is that.
+                    let id = self.ladd(ps, pe, 4, t, a.v);
+                    if id >= 0 { self.lx[id] = a.k; }
                 } else {
                     self.value(ps, pe, t);
                 }
@@ -3053,17 +3989,19 @@ impl Gen {
                     self.fail(String.from("a parameter the scan did not see"));
                     return;
                 }
-                let same = a.k == 1 && self.lk[a.v] == self.lk[id] && self.lo[a.v] == self.lo[id];
-                if !same {
+                if self.lal[id] < 0 && self.lk[id] != 4 && !self.off {
+                    // An instruction of its own, so that this parameter and
+                    // the next argument do not share a register.
+                    self.pos += 1;
                     if self.aggregate(t) {
                         if a.k != 1 || self.lk[a.v] != 1 {
                             self.fail(String.from("an aggregate constant as an argument"));
                             return;
                         }
-                        self.copy(5, 0 - self.lo[id], 5, 0 - self.lo[a.v], self.tsz[t]);
+                        self.agg(a.v);
+                        self.copy(5, 0 - self.lo[id], self.ab, self.ad, self.tsz[t]);
                     } else {
-                        self.load(0, a);
-                        self.keep(id);
+                        self.mv(id, a);
                     }
                 }
             }
@@ -3081,6 +4019,16 @@ impl Gen {
         self.scope = inner;
         self.depth += 1;
         self.inl_d = d;
+        self.inl_b = self.sbody[sym];
+        // A body with branches ends at a label of its own, named by the
+        // empty name in its scope: each `ret` jumps there.
+        let branches = self.sinl[sym] == 2;
+        self.inl_j = -1;
+        if branches && emit { self.inl_j = self.lfind(0, 0); }
+        // In the body's first block a `phi` cannot be, and no label of the
+        // body is current.
+        self.curb = -1;
+        self.eblk = self.cblk;
         self.p = self.sbody[sym];
         while self.ok && self.cur() != 125 {
             if emit { self.emit_line(); } else { self.scan_line(); }
@@ -3088,8 +4036,24 @@ impl Gen {
             self.p += 1;
         }
         if !self.ok { return; }
+        if branches {
+            if emit {
+                self.enter(self.inl_j);
+            } else {
+                let id = self.ladd(0, 0, 3, 0, 0);
+                if id < 0 { return; }
+                self.lx[id] = self.bpos.len() as i64;
+                self.bpos.push(-1);
+                self.bphi.push(self.ppos.len() as i64);
+                self.bphn.push(0);
+            }
+        }
         self.depth -= 1;
         self.inl_d = outer_d;
+        self.inl_b = outer_b;
+        self.inl_j = outer_j;
+        self.eblk = outer_first;
+        self.curb = outer_block;
         self.scope = outer;
         self.frame = frame;
         self.p = back;
@@ -3148,12 +4112,25 @@ impl Gen {
             self.ir(0, 1, 129, 5, 4);
             self.d32(room);
         }
+        if self.dry { self.callp.push(self.pos); }
+        // A function value is fetched before the argument registers are
+        // written: it may be in one of them.
+        let direct = callee.k == 2 && (self.sk[callee.v] == 1 || self.sk[callee.v] == 2);
+        if callee.k == 2 && !direct {
+            self.fail(String.from("a call of something that is not a function"));
+            return;
+        }
+        if !direct { self.load(11, callee); }
         i = 0;
         while i < self.an {
             if self.al[i] >= 200 {
                 let o = Opnd { k: self.ak[i], v: self.av[i] };
                 if self.aggregate(self.at[i]) {
-                    self.im(0, 1, 141, 0, 5, 0 - self.lo[o.v]);
+                    // The address of the copy (lea), or the address this
+                    // function was given (mov).
+                    let mut opc: i64 = 141;
+                    if self.lind[o.v] == 1 { opc = 139; }
+                    self.im(0, 1, opc, 0, 5, 0 - self.lo[o.v]);
                 } else {
                     self.load(0, o);
                 }
@@ -3169,19 +4146,25 @@ impl Gen {
             }
             i += 1;
         }
+        // The integer registers, all at once: an argument may be in a
+        // register that another argument goes to.
+        let mut n: i64 = 0;
         i = 0;
         while i < self.an {
-            let o = Opnd { k: self.ak[i], v: self.av[i] };
             if self.al[i] < 100 {
+                let mut k = self.ak[i];
+                if self.aggregate(self.at[i]) { k = 5; }
                 let reg = arg_reg(self.al[i]);
-                if self.aggregate(self.at[i]) {
-                    self.im(0, 1, 141, reg, 5, 0 - self.lo[o.v]);
-                } else {
-                    self.load(reg, o);
+                if self.dry && k == 1 && reg >= 6 && self.lk[self.av[i]] == 1 && self.lpref[self.av[i]] < 0 {
+                    // If the value ends here, best in the register it leaves through.
+                    self.lpref[self.av[i]] = reg;
                 }
+                self.move_to(n, reg, k, self.av[i]);
+                n += 1;
             }
             i += 1;
         }
+        self.moves(n);
         if self.aggregate(rt) { self.im(0, 1, 141, 7, 5, 0 - self.lo[d]); }
         if !self.ok { return; }
         if callee.k == 2 && self.sk[callee.v] == 1 {
@@ -3195,13 +4178,9 @@ impl Gen {
             self.sused[callee.v] = 1;
             // call [slot]
             self.im(0, 0, 255, 2, -1, self.got_base + 8 * self.sgot[callee.v]);
-        } else if callee.k == 1 {
-            self.load(11, callee);
+        } else {
             if variadic { self.mov_imm(0, nf); }
             self.ir(0, 0, 255, 2, 11);
-        } else {
-            self.fail(String.from("a call of something that is not a function"));
-            return;
         }
         if room > 0 {
             // add rsp, room
@@ -3217,8 +4196,25 @@ impl Gen {
         }
     }
 
-    // Generate function `f` (an index into `fsym`).
+    // Generate function `f` (an index into `fsym`). Some shortcuts are
+    // taken on trust and checked by the rehearsal (`redo`); when one does
+    // not hold, the function is generated again without them.
     fn function(&mut self, f: i64) {
+        self.plain = false;
+        self.attempt(f);
+        if self.ok && self.redo {
+            self.plain = true;
+            self.attempt(f);
+        }
+    }
+
+    fn attempt(&mut self, f: i64) {
+        self.redo = false;
+        self.pats = Vec.new();
+        self.eblk = 0;
+        self.late = Vec.new();
+        self.bet = Vec.new();
+        self.bes = Vec.new();
         let sym = self.fsym[f];
         self.p = self.fpos[f];
         self.gen += 1;
@@ -3233,6 +4229,7 @@ impl Gen {
         self.curb = -1;
         self.seen_any = false;
         self.past_entry = false;
+        self.lab0 = self.bpos.len() as i64;
         // define [linkage] T @name(T %a, ...) [attributes] {
         self.word();
         while !self.type_next() {
@@ -3242,6 +4239,12 @@ impl Gen {
                 return;
             }
         }
+        self.fz_d = -1;
+        self.fn_sym = sym;
+        self.inl_b = -1;
+        self.inl_j = -1;
+        self.off = false;
+        self.term = false;
         self.fret = self.ty();
         if !self.ok { return; }
         if self.aggregate(self.fret) { self.sret = self.room(8, 8); }
@@ -3264,7 +4267,16 @@ impl Gen {
                 }
             }
             if !self.name() { return; }
-            if self.value(self.ws + 1, self.we, t) < 0 { return; }
+            if self.aggregate(t) {
+                // The caller's copy is used where it is: the slot holds
+                // its address (`lind`).
+                let slot = self.room(8, 8);
+                let id = self.ladd(self.ws + 1, self.we, 1, t, slot);
+                if id < 0 { return; }
+                self.lind[id] = 1;
+            } else if self.value(self.ws + 1, self.we, t) < 0 {
+                return;
+            }
             self.skip();
             if self.cur() == 44 { self.p += 1; }
             else if self.cur() != 41 {
@@ -3292,7 +4304,7 @@ impl Gen {
             self.eol();
             self.p += 1;
         }
-        if !self.ok { return; }
+        if !self.ok || self.redo { return; }
         // Every `alloca` is one fixed place in the frame. That is what LLVM
         // means in the entry block; elsewhere it is the same only if the
         // instruction cannot run twice in one call, so one that lies between
@@ -3313,6 +4325,94 @@ impl Gen {
             self.bet.pop();
             self.bes.pop();
         }
+        // The rehearsal: the body is generated once with the code thrown
+        // away, to learn where every value is read and written (`event`),
+        // which `alloca`s are only ever loaded and stored (`var`), the
+        // blocks and the jumps between them. `allocate` then gives each
+        // value a register or a slot, and the body is generated for good.
+        let code0 = self.here();
+        let calls0 = self.cfp.len();
+        let addrs0 = self.afp.len();
+        self.dry = true;
+        self.pos = 0;
+        self.cblk = 0;
+        self.evl = Vec.new();
+        self.evp = Vec.new();
+        self.bns = Vec.new();
+        self.brch = Vec.new();
+        self.bns.push(0);
+        self.bs = Vec.new();
+        self.bev = Vec.new();
+        self.ef = Vec.new();
+        self.et = Vec.new();
+        self.callp = Vec.new();
+        self.bblk = Vec.new();
+        self.bs.push(0);
+        self.bev.push(0);
+        let mut k = self.lab0;
+        while k < self.bpos.len() as i64 {
+            self.bblk.push(0);
+            k += 1;
+        }
+        let mut r: i64 = 0;
+        while r < 16 {
+            self.cso[r] = 0;
+            r += 1;
+        }
+        // The parameters are written by instruction 0, the call.
+        let mut i: i64 = 0;
+        let mut seen: i64 = 0;
+        if self.sret > 0 { seen = 1; }
+        while i < params {
+            let t = self.lt[first + i];
+            if !self.aggregate(t) { self.event(first + i, 1); }
+            if t != 7 && t != 8 {
+                // It arrives in a register: best it stays there.
+                if seen < 6 && !self.aggregate(t) && arg_reg(seen) >= 6 { self.lpref[first + i] = arg_reg(seen); }
+                seen += 1;
+            }
+            i += 1;
+        }
+        self.p = body;
+        self.curb = -1;
+        self.nscope = 0;
+        while self.ok && self.cur() != 125 {
+            self.emit_line();
+            self.eol();
+            self.p += 1;
+        }
+        if !self.ok { return; }
+        while self.here() > code0 { self.code.pop(); }
+        while self.cfp.len() > calls0 {
+            self.cfp.pop();
+            self.cfs.pop();
+        }
+        while self.afp.len() > addrs0 {
+            self.afp.pop();
+            self.afs.pop();
+        }
+        while self.jfp.len() > 0 {
+            self.jfp.pop();
+            self.jfl.pop();
+            self.jfu.pop();
+        }
+        k = self.lab0;
+        while k < self.bpos.len() as i64 {
+            self.bpos[k] = -1;
+            k += 1;
+        }
+        self.dry = false;
+        self.off = false;
+        self.term = false;
+        // Was every shortened field read alone with its three locals?
+        k = 0;
+        while k < self.pats.len() as i64 {
+            if self.luc[self.pats[k]] != 0 || self.luc[self.pats[k + 1]] != 0 || self.luc[self.pats[k + 2]] != 1 { self.redo = true; }
+            k += 3;
+        }
+        if self.redo { return; }
+        self.allocate();
+        if !self.ok { return; }
         // The prologue: push rbp; mov rbp, rsp; sub rsp, frame.
         self.soff[sym] = self.here();
         self.b(85);
@@ -3321,7 +4421,13 @@ impl Gen {
         self.b(229);
         self.ir(0, 1, 129, 5, 4);
         self.d32(up(self.frame_max, 16));
-        // Parameters into their slots.
+        r = 3;
+        while r < 16 {
+            if self.cso[r] > 0 { self.im(0, 1, 137, r, 5, 0 - self.cso[r]); }
+            r += 1;
+        }
+        // Where each parameter arrives: 0..5 an integer register, 100..107
+        // an xmm register, 200 and up a stack word.
         let mut ni: i64 = 0;
         if self.sret > 0 {
             self.im(0, 1, 137, 7, 5, 0 - self.sret);
@@ -3329,33 +4435,88 @@ impl Gen {
         }
         let mut nf: i64 = 0;
         let mut nstack: i64 = 0;
-        let mut i: i64 = 0;
+        let mut from: Vec<i64> = Vec.new();
+        let mut copies = false;
+        i = 0;
         while i < params {
-            let id = first + i;
-            let t = self.lt[id];
+            let t = self.lt[first + i];
             if (t == 7 || t == 8) && nf < 8 {
-                self.im(102, 0, 3840 + 214, nf, 5, 0 - self.lo[id]);
+                from.push(100 + nf);
                 nf += 1;
             } else if t != 7 && t != 8 && ni < 6 {
-                self.im(0, 1, 137, arg_reg(ni), 5, 0 - self.lo[id]);
+                from.push(ni);
                 ni += 1;
             } else {
-                self.im(0, 1, 139, 0, 5, 16 + 8 * nstack);
-                self.keep(id);
+                from.push(200 + nstack);
                 nstack += 1;
+            }
+            if self.aggregate(t) { copies = true; }
+            i += 1;
+        }
+        // An aggregate arrives as the address of the caller's copy, which
+        // is kept (rax is free here).
+        if copies {
+            i = 0;
+            while i < params {
+                let id = first + i;
+                if self.aggregate(self.lt[id]) {
+                    if from[i] < 100 {
+                        self.im(0, 1, 137, arg_reg(from[i]), 5, 0 - self.lo[id]);
+                    } else {
+                        self.im(0, 1, 139, 0, 5, 16 + 8 * (from[i] - 200));
+                        self.im(0, 1, 137, 0, 5, 0 - self.lo[id]);
+                    }
+                }
+                i += 1;
+            }
+        }
+        // Scalars that live in the frame are stored from their registers.
+        i = 0;
+        while i < params {
+            let id = first + i;
+            if !self.aggregate(self.lt[id]) && self.lreg[id] < 0 {
+                if from[i] < 100 {
+                    self.im(0, 1, 137, arg_reg(from[i]), 5, 0 - self.lo[id]);
+                } else if from[i] < 200 {
+                    self.im(102, 0, 3840 + 214, from[i] - 100, 5, 0 - self.lo[id]);
+                }
             }
             i += 1;
         }
+        // Those that live in registers are moved there, all at once.
+        let mut n: i64 = 0;
+        i = 0;
+        while i < params {
+            let id = first + i;
+            if !self.aggregate(self.lt[id]) && self.lreg[id] >= 0 && from[i] < 100 {
+                self.move_to(n, self.lreg[id], 4, arg_reg(from[i]));
+                n += 1;
+            }
+            i += 1;
+        }
+        self.moves(n);
         i = 0;
         while i < params {
             let id = first + i;
             let t = self.lt[id];
-            if self.aggregate(t) {
-                // The slot holds the address of the caller's copy.
-                self.im(0, 1, 139, 2, 5, 0 - self.lo[id]);
-                self.copy(5, 0 - self.lo[id], 2, 0, self.tsz[t]);
-            } else if t >= 1 && t <= 4 {
-                self.im(0, 1, 139, 0, 5, 0 - self.lo[id]);
+            if !self.aggregate(t) {
+                if from[i] >= 200 {
+                    self.im(0, 1, 139, 0, 5, 16 + 8 * (from[i] - 200));
+                    self.keep(id);
+                } else if from[i] >= 100 && self.lreg[id] >= 0 {
+                    // movq reg, xmm
+                    self.ir(102, 1, 3840 + 126, from[i] - 100, self.lreg[id]);
+                }
+            }
+            i += 1;
+        }
+        // Narrow integers are kept zero-extended.
+        i = 0;
+        while i < params {
+            let id = first + i;
+            let t = self.lt[id];
+            if t >= 1 && t <= 4 {
+                self.load(0, Opnd { k: 1, v: id });
                 self.canon(self.bits(t));
                 self.keep(id);
             }
@@ -3381,6 +4542,400 @@ impl Gen {
                 return;
             }
             self.patch32(at, target - at - 4);
+        }
+    }
+
+    // The block that entry `e` of `evl` is in.
+    fn block_of(&self, e: i64) -> i64 {
+        let mut lo: i64 = 0;
+        let mut hi = self.bev.len() as i64 - 1;
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if self.bev[mid] <= e { lo = mid; } else { hi = mid - 1; }
+        }
+        lo
+    }
+
+    // Does local `id` get a register or a slot from `allocate`?
+    fn placed(&self, id: i64) -> bool {
+        self.lk[id] == 1 && self.lfirst[id] >= 0 && self.lal[id] < 0
+    }
+
+    // After the rehearsal: decide where every scalar value of the function
+    // lives (D-094).
+    //
+    // An `alloca` that was only loaded and stored becomes a value. A value
+    // that one block alone reads and writes, writing first, is live from
+    // its first to its last point. For the others liveness is computed over
+    // the blocks (from each read that no write in its block precedes, back
+    // through the predecessors until a block that writes it), and the value
+    // is taken to be live from the first to the last point at which it is
+    // live anywhere: one interval per value, with no holes.
+    //
+    // The intervals are then given registers in order of their start
+    // (linear scan). A value live across a call (or across a block copy
+    // that uses rsi and rdi) can only have a register that calls preserve
+    // (rbx, r12 to r15); the others may also have rsi, rdi, r8, r9 or r10.
+    // rax, rcx, rdx and r11 are left to the code of single instructions.
+    // A value whose interval starts where the value it is copied from ends
+    // takes that value's register, so the copy disappears. When no register
+    // is free, the value read and written least gets a slot instead; slots
+    // are reused in the same way.
+    fn allocate(&mut self) {
+        let lb = self.lbase;
+        let nl = self.ls.len() as i64;
+        let nb = self.bs.len() as i64;
+        let ne = self.evl.len() as i64;
+        let npt = 2 * self.pos + 2;
+        let edges = self.ef.len() as i64;
+        // The blocks that can be reached from the first, along the jumps:
+        // `sl[sc[b]..sc[b + 1]]` are the blocks that block `b` jumps to.
+        let mut sc: Vec<i64> = Vec.new();
+        let mut sl: Vec<i64> = Vec.new();
+        let mut at: Vec<i64> = Vec.new();
+        let mut b: i64 = 0;
+        while b <= nb {
+            sc.push(0);
+            b += 1;
+        }
+        let mut k: i64 = 0;
+        while k < edges {
+            sc[self.ef[k] + 1] += 1;
+            sl.push(0);
+            k += 1;
+        }
+        b = 0;
+        while b < nb {
+            sc[b + 1] += sc[b];
+            at.push(sc[b]);
+            self.brch.push(0);
+            b += 1;
+        }
+        k = 0;
+        while k < edges {
+            let from = self.ef[k];
+            sl[at[from]] = self.bblk[self.et[k] - self.lab0];
+            at[from] += 1;
+            k += 1;
+        }
+        let mut work: Vec<i64> = Vec.new();
+        work.push(0);
+        self.brch[0] = 1;
+        while work.len() > 0 {
+            let blk = work.pop();
+            let mut q = sc[blk];
+            while q < sc[blk + 1] {
+                if self.brch[sl[q]] == 0 {
+                    self.brch[sl[q]] = 1;
+                    work.push(sl[q]);
+                }
+                q += 1;
+            }
+        }
+        // What the rehearsal noted in those blocks, per value: the first
+        // and last point, how often, and whether one block has it all
+        // (writing first).
+        b = 0;
+        while b < nb {
+            if self.brch[b] == 1 {
+                let mut e = self.bev[b];
+                let mut stop = ne;
+                if b + 1 < nb { stop = self.bev[b + 1]; }
+                while e < stop {
+                    let v = self.evl[e] / 2;
+                    let def = self.evl[e] % 2;
+                    let point = 2 * self.evp[e] + def;
+                    if self.lfirst[v] < 0 {
+                        self.lfirst[v] = point;
+                        self.lblk[v] = b;
+                        if def == 0 { self.lglob[v] = 1; }
+                    } else if self.lblk[v] != b {
+                        self.lglob[v] = 1;
+                    }
+                    self.llast[v] = point;
+                    self.lw[v] += 1;
+                    if def == 0 { self.lnr[v] += 1; }
+                    e += 1;
+                }
+            }
+            b += 1;
+        }
+        let mut globals: i64 = 0;
+        let mut id = lb;
+        while id < nl {
+            if self.lk[id] == 2 && self.lpro[id] == 1 {
+                if self.lfirst[id] >= 0 {
+                    self.lk[id] = 1;
+                    self.lpro[id] = 3;
+                } else {
+                    self.lpro[id] = 2;
+                }
+            }
+            if self.placed(id) && self.lglob[id] == 1 { globals += 1; }
+            id += 1;
+        }
+        if globals > 0 {
+            // The predecessors of each block: `pl[pc[b]..pc[b + 1]]`.
+            let mut pc: Vec<i64> = Vec.new();
+            let mut pl: Vec<i64> = Vec.new();
+            b = 0;
+            while b <= nb {
+                pc.push(0);
+                b += 1;
+            }
+            k = 0;
+            while k < edges {
+                if self.brch[self.ef[k]] == 1 {
+                    let to = self.bblk[self.et[k] - self.lab0];
+                    pc[to + 1] += 1;
+                    pl.push(0);
+                }
+                k += 1;
+            }
+            b = 0;
+            while b < nb {
+                pc[b + 1] += pc[b];
+                at[b] = pc[b];
+                b += 1;
+            }
+            k = 0;
+            while k < edges {
+                if self.brch[self.ef[k]] == 1 {
+                    let to = self.bblk[self.et[k] - self.lab0];
+                    pl[at[to]] = self.ef[k];
+                    at[to] += 1;
+                }
+                k += 1;
+            }
+            // The reads and writes of each such value, chained in order.
+            let mut evn: Vec<i64> = Vec.new();
+            let mut lhd: Vec<i64> = Vec.new();
+            k = 0;
+            while k < ne {
+                evn.push(-1);
+                k += 1;
+            }
+            id = lb;
+            while id < nl {
+                lhd.push(-1);
+                id += 1;
+            }
+            b = nb - 1;
+            while b >= 0 {
+                if self.brch[b] == 1 {
+                    k = ne - 1;
+                    if b + 1 < nb { k = self.bev[b + 1] - 1; }
+                    while k >= self.bev[b] {
+                        let v = self.evl[k] / 2;
+                        if self.lglob[v] == 1 && self.placed(v) {
+                            evn[k] = lhd[v - lb];
+                            lhd[v - lb] = k;
+                        }
+                        k -= 1;
+                    }
+                }
+                b -= 1;
+            }
+            // Per block: the value it was last found to write, to be live
+            // at the start of, and at the end of.
+            let mut bdef: Vec<i64> = Vec.new();
+            let mut bin: Vec<i64> = Vec.new();
+            let mut bout: Vec<i64> = Vec.new();
+            b = 0;
+            while b < nb {
+                bdef.push(-1);
+                bin.push(-1);
+                bout.push(-1);
+                b += 1;
+            }
+            id = lb;
+            while id < nl {
+                if self.lglob[id] == 1 && self.placed(id) {
+                    let mut e = lhd[id - lb];
+                    let mut seen: i64 = -1;
+                    while e >= 0 {
+                        let blk = self.block_of(e);
+                        let def = self.evl[e] % 2;
+                        if blk != seen {
+                            if def == 0 { work.push(blk); }
+                            seen = blk;
+                        }
+                        if def == 1 { bdef[blk] = id; }
+                        e = evn[e];
+                    }
+                    while work.len() > 0 {
+                        let blk = work.pop();
+                        if bin[blk] != id {
+                            bin[blk] = id;
+                            if 2 * self.bs[blk] < self.lfirst[id] { self.lfirst[id] = 2 * self.bs[blk]; }
+                            let mut q = pc[blk];
+                            while q < pc[blk + 1] {
+                                let pred = pl[q];
+                                if bout[pred] != id {
+                                    bout[pred] = id;
+                                    // The block's last instruction.
+                                    let mut end = self.pos;
+                                    if pred + 1 < nb { end = self.bs[pred + 1] - 1; }
+                                    if 2 * end + 1 > self.llast[id] { self.llast[id] = 2 * end + 1; }
+                                    if bdef[pred] != id { work.push(pred); }
+                                }
+                                q += 1;
+                            }
+                        }
+                    }
+                }
+                id += 1;
+            }
+        }
+        // The intervals by the point they start at.
+        let mut head: Vec<i64> = Vec.new();
+        let mut next: Vec<i64> = Vec.new();
+        let mut pt: i64 = 0;
+        while pt < npt {
+            head.push(-1);
+            pt += 1;
+        }
+        id = lb;
+        while id < nl {
+            next.push(-1);
+            id += 1;
+        }
+        id = nl - 1;
+        while id >= lb {
+            if self.placed(id) {
+                next[id - lb] = head[self.lfirst[id]];
+                head[self.lfirst[id]] = id;
+            }
+            id -= 1;
+        }
+        // Per register: the end of the interval that has it, and whose it is.
+        let mut rend: Vec<i64> = Vec.new();
+        let mut rown: Vec<i64> = Vec.new();
+        let mut used: Vec<i64> = Vec.new();
+        let mut r: i64 = 0;
+        while r < 16 {
+            rend.push(-1);
+            rown.push(-1);
+            used.push(0);
+            r += 1;
+        }
+        let nc = self.callp.len() as i64;
+        let mut ci: i64 = 0;
+        pt = 0;
+        while pt < npt {
+            id = head[pt];
+            while id >= 0 {
+                let end = self.llast[id];
+                while ci < nc && 2 * self.callp[ci] < pt { ci += 1; }
+                let spans = ci < nc && 2 * self.callp[ci] + 1 <= end;
+                let mut k0: i64 = 0;
+                if spans { k0 = 5; }
+                let mut got: i64 = -1;
+                let hint = self.lhint[id];
+                if hint >= 0 && self.lk[hint] == 1 {
+                    let hr = self.lreg[hint];
+                    if hr >= 0 && rend[hr] < pt && (!spans || preserved(hr)) { got = hr; }
+                }
+                let wish = self.lpref[id];
+                if got < 0 && wish >= 0 && rend[wish] < pt && !spans { got = wish; }
+                let mut k = k0;
+                while got < 0 && k < 10 {
+                    if rend[nth_reg(k)] < pt { got = nth_reg(k); }
+                    k += 1;
+                }
+                if got < 0 {
+                    // None is free: take the register of the value used
+                    // least, if that is used less than this one.
+                    let mut least = self.lw[id];
+                    k = k0;
+                    while k < 10 {
+                        let reg = nth_reg(k);
+                        if self.lw[rown[reg]] < least {
+                            least = self.lw[rown[reg]];
+                            got = reg;
+                        }
+                        k += 1;
+                    }
+                    if got >= 0 { self.lreg[rown[got]] = -1; }
+                }
+                if got >= 0 {
+                    self.lreg[id] = got;
+                    rend[got] = end;
+                    rown[got] = id;
+                    used[got] = 1;
+                }
+                id = next[id - lb];
+            }
+            pt += 1;
+        }
+        // The frame: what the scan laid out, then the `alloca`s that are
+        // memory after all, the saved registers, and the slots of values
+        // without a register.
+        let mut top = self.frame_max;
+        id = lb;
+        while id < nl {
+            if self.lk[id] == 2 && self.lder[id] == 0 && self.lel[id] == 0 {
+                if self.lpro[id] == 6 {
+                    // A copy of a value that is never written again: it is
+                    // the value, in the same memory.
+                    let value = self.lhint[id];
+                    self.lpro[id] = 7;
+                    self.lo[id] = self.lo[value];
+                    self.lind[id] = self.lind[value];
+                } else if self.lag[id] == 0 {
+                    top += 8;
+                    self.lo[id] = top;
+                } else {
+                    let size = self.tsz[self.lat[id]];
+                    let mut bytes = up(size, 8);
+                    if bytes == 0 { bytes = 8; }
+                    let mut align = self.lag[id];
+                    if align < 8 { align = 8; }
+                    top = up(top + bytes, align);
+                    self.lo[id] = top;
+                }
+            }
+            id += 1;
+        }
+        r = 0;
+        while r < 16 {
+            if used[r] == 1 && preserved(r) {
+                top += 8;
+                self.cso[r] = top;
+            }
+            r += 1;
+        }
+        let mut send: Vec<i64> = Vec.new();
+        pt = 0;
+        while pt < npt {
+            id = head[pt];
+            while id >= 0 {
+                if self.lreg[id] < 0 {
+                    let mut slot: i64 = 0;
+                    while slot < send.len() as i64 && send[slot] >= pt { slot += 1; }
+                    if slot == send.len() as i64 { send.push(0); }
+                    send[slot] = self.llast[id];
+                    self.lo[id] = top + 8 * (slot + 1);
+                }
+                id = next[id - lb];
+            }
+            pt += 1;
+        }
+        self.frame_max = top + 8 * send.len() as i64;
+        // The parts of an `alloca`, now that it has its place.
+        id = lb;
+        while id < nl {
+            if self.lder[id] == 1 && self.lel[self.root(id)] == 0 {
+                let of = self.lx[id];
+                if self.lind[of] == 1 {
+                    self.lind[id] = 1;
+                    self.lof[id] = self.lof[of] + self.lo[id];
+                    self.lo[id] = self.lo[of];
+                } else {
+                    self.lo[id] = self.lo[of] - self.lo[id];
+                }
+            }
+            id += 1;
         }
     }
 
@@ -3795,6 +5350,13 @@ pub fn build(ir: Vec<i64>) -> Built {
         cfp: Vec.new(), cfs: Vec.new(), afp: Vec.new(), afs: Vec.new(), dfc: Vec.new(), dfp: Vec.new(), dfs: Vec.new(),
         lcap: 0, lbkt: Vec.new(), lgen: Vec.new(), gen: 1, lbase: 0,
         ls: Vec.new(), le: Vec.new(), lh: Vec.new(), lsc: Vec.new(), lk: Vec.new(), lt: Vec.new(), lo: Vec.new(), lx: Vec.new(),
+        lal: Vec.new(), lreg: Vec.new(), lpro: Vec.new(), lat: Vec.new(), lder: Vec.new(), lfirst: Vec.new(), llast: Vec.new(),
+        lblk: Vec.new(), lglob: Vec.new(), lw: Vec.new(), lhint: Vec.new(), lpref: Vec.new(), lnr: Vec.new(), fz_d: -1, fz_cc: 0,
+        lag: Vec.new(), lel: Vec.new(), lind: Vec.new(), lof: Vec.new(), luc: Vec.new(), lfb: Vec.new(), lfe: Vec.new(),
+        pats: Vec.new(), plain: false, redo: false, eblk: 0, ab: 0, ad: 0,
+        evp: Vec.new(), bns: Vec.new(), brch: Vec.new(), off: false, term: false, inl_b: -1, inl_j: -1, fn_sym: -1,
+        dry: false, pos: 0, cblk: 0, evl: Vec.new(), bs: Vec.new(), bev: Vec.new(), ef: Vec.new(), et: Vec.new(), bblk: Vec.new(), lab0: 0,
+        callp: Vec.new(), cso: Vec.new(), mvd: Vec.new(), mvk: Vec.new(), mvv: Vec.new(), mvs: Vec.new(),
         bpos: Vec.new(), bphi: Vec.new(), bphn: Vec.new(), ppos: Vec.new(),
         jfp: Vec.new(), jfl: Vec.new(), jfu: Vec.new(),
         frame: 0, frame_max: 0, scope: 0, nscope: 0, depth: 0, inl_d: -1,
@@ -3816,6 +5378,11 @@ pub fn build(ir: Vec<i64>) -> Built {
     }
     g.cap = 1021;
     g.lcap = 1021;
+    i = 0;
+    while i < 16 {
+        g.cso.push(0);
+        i += 1;
+    }
     g.setup();
     g.module();
     if g.ok { g.layout(); }
