@@ -88,20 +88,20 @@ ratio is given it is of user-mode CPU cycles (`perf stat -e cycles:u`), which
 moved by a few per cent between runs.
 
 - `cargo test -p locomotive --test selfhost_native`: every case in
-  `tests/run-pass` and `tests/run-fail` (141: 58 and 83) is built with clang
+  `tests/run-pass` and `tests/run-fail` (142: 59 and 83) is built with clang
   and with `--backend native` (with an empty `PATH` and no clang to find) and
-  run; standard output, standard error and exit status are identical for 140,
+  run; standard output, standard error and exit status are identical for 141,
   and for `run-fail/concurrent_panic`, where two tasks race to panic in either
   build, the exit status, standard output and panic prefix are. No case is
   skipped. The refusals (`-g`, `--link` of an object file, an unknown back
   end, an IR instruction the back end does not know) pass too.
 - `... -- --ignored` (`native_backend_reaches_a_fixed_point`): `trainself`
   built natively by the clang-built compiler builds itself natively again to
-  the same bytes (433 s for the whole test, which also builds the compiler
-  with clang first).
+  the same bytes (360 and 433 s for the whole test in two runs; it also
+  builds the compiler with clang first).
 - `TRAIN_TOOL_BACKEND=native cargo test -p train-cli --test
   selfhost_train_tool`: `train` and `trainfmt` built by the native back end
-  pass all 22 tests (490 s under load).
+  pass all 22 tests (355 and 490 s in two runs, under load).
 - Sizes: `trainself` is 2525712 bytes built with clang and 3485144 bytes
   built natively (10157528 bytes before D-094, same source). A hello program
   is 65296 bytes with clang and 99352 bytes natively (308248 before).
