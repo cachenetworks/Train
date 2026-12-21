@@ -1,7 +1,8 @@
 //! Cases that need a compiler switch (RFC 0004): `tests/modes/<switch>/`
 //! holds `run-pass`, `run-fail` and `compile-fail` directories with the same
 //! conventions as `tests/` (see `suite.rs`), and every case in it is compiled
-//! with `--<switch>`: `--unstable-raw` (the raw storage primitives).
+//! with `--<switch>`: `--unstable-raw` (the raw storage primitives) and
+//! `--no-core` (no core prelude).
 //!
 //! They live apart from `tests/run-pass` and friends because the other
 //! harnesses compile those with no switches. Each case is checked three ways:
@@ -23,7 +24,7 @@ use std::process::Command;
 use locomotive::{LibraryOptions, OptLevel};
 use train_codegen::Backend;
 
-const MODES: [&str; 1] = ["unstable-raw"];
+const MODES: [&str; 2] = ["unstable-raw", "no-core"];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -33,6 +34,7 @@ fn options(mode: &str) -> LibraryOptions {
     let mut libs = LibraryOptions { core: Some(repo().join("core")), ..LibraryOptions::default() };
     match mode {
         "unstable-raw" => libs.unstable_raw = true,
+        "no-core" => libs.no_core = true,
         other => panic!("unknown mode `{other}`"),
     }
     libs
@@ -161,6 +163,45 @@ fn unstable_raw_does_not_change_ordinary_programs() {
     assert!(seen > 40, "run-pass corpus not found");
 }
 
+/// `--no-core` does not look for the core library at all: a directory that
+/// does not exist stops an ordinary build (`T0089`) and is ignored with the
+/// switch. Returns the problems found with `compiler`.
+fn no_core_ignores_core(compiler: &Path, missing: &Path, switches: &[&str]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let case = repo().join("tests/modes/no-core/run-pass/nocore_plain.train");
+    let run = |extra: &[&str]| {
+        Command::new(compiler)
+            .args(switches)
+            .args(extra)
+            .arg("--check")
+            .arg(&case)
+            .env("TRAIN_CORE", missing)
+            .env("TRAIN_RAILWAY", repo().join("railway"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(&[]);
+    if plain.status.success() || !norm(&plain.stderr).contains("T0089") {
+        problems.push(format!("a missing core directory was accepted: {}", norm(&plain.stderr)));
+    }
+    let without = run(&["--no-core"]);
+    if !without.status.success() {
+        problems.push(format!("--no-core still needed the core directory: {}", norm(&without.stderr)));
+    }
+    problems
+}
+
+#[test]
+fn trainc_no_core_ignores_the_core_directory() {
+    let missing = std::env::temp_dir().join(format!("train-no-such-core-{}", std::process::id()));
+    let problems = no_core_ignores_core(
+        Path::new(env!("CARGO_BIN_EXE_trainc")),
+        &missing,
+        &["--style", "professional", "--color", "never"],
+    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 fn clang() -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("TRAIN_CLANG") {
         return Some(PathBuf::from(named));
@@ -285,6 +326,8 @@ fn trainself_agrees_with_trainc_on_the_mode_cases() {
             }
         }
     }
+    let missing = home.join("no-such-core");
+    problems.extend(no_core_ignores_core(&trainself, &missing, &[]));
     println!("modes: {rejected} compile-fail cases identical to trainc, {ran} programs built and run by trainself");
     let _ = std::fs::remove_dir_all(&home);
     assert!(problems.is_empty(), "{}", problems.join("\n"));

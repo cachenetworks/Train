@@ -1,0 +1,11 @@
+// A carriage's own `Option` is used through its name, as in any build.
+board maybe;
+
+fn pick(flag: bool) -> maybe.Option<i64> {
+    if flag { maybe.some(9) } else { maybe.Option.None }
+}
+
+depart {
+    say(maybe.value(pick(true)));
+    say(maybe.value(pick(false)));
+}

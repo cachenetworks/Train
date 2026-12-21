@@ -1,6 +1,6 @@
 # RFC 0004: Raw storage primitives and a mode without the core prelude
 
-- Status: Partly implemented (see "Implemented scope" at the end)
+- Status: Implemented, except the move of `String`/`Vec`/`Slice` operations into `core/` (see "Implemented scope")
 - Author(s): Train maintainers
 
 ## Summary
@@ -209,5 +209,25 @@ of the buffers, and `Slice` as a compiler-tracked loan.
 
 ## Implemented scope
 
-Filled in by the change that implements this RFC; see D-09X in DECISIONS.md
-and docs/INTRINSICS.md for what is actually in the tree.
+Implemented in both compilers (`trainc` and the self-hosted `trainself`):
+
+- The seven primitives, their checks (`T0090`, `T0083`, `T0039`, `T0023`,
+  `T0021`) and `--unstable-raw`. Specification section 9.5.
+- `--no-core` and `T0091`. Specification section 9.6.
+- Tests: `tests/compile-fail/raw_reserved*`, `tests/run-pass/raw_name_shadowed`
+  and the cases under `tests/modes/`, run by `crates/locomotive/tests/modes.rs`
+  on both compilers (identical diagnostics, same output and panics, no leaked
+  block).
+
+Not implemented:
+
+- Nothing has moved into `core/`. `String`, `Vec` and `Slice` are compiler
+  built-ins exactly as before, for the reasons in "What can move to the core
+  library". The rule that the core library may use the primitives without the
+  switch is written into `trainc`'s checker (a call inside the prelude module
+  is allowed) but cannot be exercised, because prelude functions are not
+  compiled; the self-hosted checker has no core module to apply it to.
+- Typed access, `size_of` and `align_of`.
+- The project tools (`train`, Rust and Train versions) accept neither switch.
+
+See docs/INTRINSICS.md for what remains a compiler built-in.

@@ -105,6 +105,14 @@ type productions. Constructors and methods use ordinary dotted calls.
 Ranges for slicing are two arguments, as in `v.slice(0, 2)`. Vectors and
 slices use the same indexing and `for` syntax as arrays.
 
+## Raw storage primitives
+
+`Raw.alloc(n)`, `Raw.free(a)`, `Raw.read8(a)`, `Raw.write8(a, v)`,
+`Raw.read64(a)`, `Raw.write64(a, v)` and `Raw.copy(to, from, n)` add no
+syntax: they are `postfix` method-call forms on the identifier `Raw`. `Raw` is
+not a keyword; a local, type or boarded carriage of that name takes precedence.
+See [specification section 9.5](SPECIFICATION.md#95-raw-storage-primitives).
+
 ## Advanced syntax restrictions
 
 See [specification section 11](SPECIFICATION.md#11-advanced-language)

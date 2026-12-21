@@ -15,7 +15,8 @@ board irlink;
 // The Train compiler's command line, written in Train:
 //
 //     trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR]
-//                          [--no-railway] [--rt DIR] [--package NAME=DIR]...
+//                          [--no-railway] [--no-core] [--unstable-raw]
+//                          [--rt DIR] [--package NAME=DIR]...
 //                          [--clang PATH] [--link ARG]... [--keep-ir]
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
@@ -484,7 +485,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--unstable-raw] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -509,6 +510,7 @@ depart {
     let mut check_only = false;
     let mut no_railway = false;
     let mut unstable_raw = false;
+    let mut no_core = false;
     let mut keep_ir = false;
     let mut debug = false;
     let mut bad = false;
@@ -528,6 +530,8 @@ depart {
             no_railway = true;
         } else if is(a, String.from("--unstable-raw")) {
             unstable_raw = true;
+        } else if is(a, String.from("--no-core")) {
+            no_core = true;
         } else if is(a, String.from("--keep-ir")) {
             keep_ir = true;
         } else if is(a, String.from("-g")) {
@@ -581,10 +585,15 @@ depart {
         stop();
     }
     let here = own_dir();
-    // The core library is always needed: it declares `Option` and `Result`.
-    let loaded = load_core(entry, core_flag, here);
-    let core = loaded.bytes;
-    let core_path = loaded.path;
+    // The core library declares `Option` and `Result`. `--no-core` leaves it
+    // out: it is not looked for, and the program gets no prelude (RFC 0004).
+    let mut core: Vec<i64> = Vec.new();
+    let mut core_path: Vec<i64> = Vec.new();
+    if !no_core {
+        let loaded = load_core(entry, core_flag, here);
+        core = loaded.bytes;
+        core_path = loaded.path;
+    }
     // Railway is located only for programs that board it, so a bad directory
     // is reported at the first `board railway.*` and nowhere else: the
     // loader gets the directory, or why there is none.
@@ -690,7 +699,7 @@ depart {
         module_names.push(loader.text(out.names.get(mn)));
         mn += 1;
     }
-    let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, unstable_raw, false);
+    let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, unstable_raw, no_core);
     let errors = checked.diags;
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }

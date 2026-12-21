@@ -1,0 +1,27 @@
+// error: T0091 T0091 T0091 T0091
+// The program's own `Option` is fine; `Result` is missing. The unrelated
+// error on the last line waits until the missing names are dealt with.
+enum Option<T> {
+    Some(T),
+    None,
+}
+
+fn first(v: Vec<i64>) -> Option<i64> {
+    if v.len() == 0 { Option.None } else { Option.Some(v[0]) }
+}
+
+fn parse(x: i64) -> Result<i64, i64> {
+    Result.Ok(x)
+}
+
+depart {
+    match first(Vec.from([3])) {
+        Option.Some(v) => say(v),
+        Option.None => say(0),
+    }
+    match parse(1) {
+        Result.Ok(v) => say(v),
+        Result.Err(e) => say(e),
+    }
+    let x = undefined_name + 1;
+}

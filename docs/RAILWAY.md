@@ -67,7 +67,14 @@ show the real file path.
 disabled"). Railway is then never searched for, so programs that do not board it
 compile and run exactly as before. The core library is still loaded: its prelude
 declares `Option` and `Result`, which the type checker needs for `?` and
-which built-in features rely on. There is no mode without the core prelude.
+which built-in features rely on.
+
+`--no-core` (`trainc` and `trainself`) leaves the core library out as well: it
+is not searched for and its manifest is not checked, so `--core` and
+`TRAIN_CORE` have no effect. `Option` and `Result` are then not declared, and a
+use of either name in a carriage that does not declare its own is `T0091`
+([specification 9.6](SPECIFICATION.md#96-compiling-without-the-core-prelude)).
+The two switches are independent.
 
 ## Replacing Railway
 

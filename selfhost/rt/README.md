@@ -6,6 +6,10 @@ messages. It began as a port of the retired C backend's string, vector and print
 runtime, with the same function names and behaviour.
 It also exports `fn_copy` and `fn_free` for function-value blocks
 `[code, count, drop, captures...]` (D-079).
+The language's raw storage primitives (`Raw.alloc` and the rest, RFC 0004) are
+the `raw_*` functions: `calloc`, `free` and `memmove` from the C library and
+the byte and word accessors of `mem.ll`. A live block counts as a box in the
+`TRAIN_STATS` line.
 
 The LLVM backend links it (D-067): `trainself --lib rt.carriage -o rt.ll`
 compiles it in library mode, where every function is named `rt_<name>`.

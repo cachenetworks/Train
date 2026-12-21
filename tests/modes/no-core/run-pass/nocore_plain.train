@@ -1,0 +1,50 @@
+// Without the core prelude everything that is not `Option` or `Result` works
+// as usual: collections, structs, enums, generics, traits, panics.
+struct Wagon {
+    name: String,
+    load: Vec<i64>,
+}
+
+enum Signal {
+    Clear,
+    Slow(i64),
+}
+
+trait Weigh {
+    fn weight(&self) -> i64;
+}
+
+impl Weigh for Wagon {
+    fn weight(&self) -> i64 {
+        let mut total = 0;
+        for x in self.load {
+            total += x;
+        }
+        total
+    }
+}
+
+fn largest<T: Weigh>(a: T, b: T) -> i64 {
+    if a.weight() > b.weight() { a.weight() } else { b.weight() }
+}
+
+fn limit(s: Signal) -> i64 {
+    match s {
+        Signal.Clear => 120,
+        Signal.Slow(n) => n,
+    }
+}
+
+depart {
+    let mut coal = Wagon { name: String.from("coal"), load: Vec.from([4, 5, 6]) };
+    coal.load.push(7);
+    let mut name = String.from("grain");
+    name.push_str(" (sealed)");
+    let grain = Wagon { name: name, load: Vec.new() };
+    say("{coal.name}: {coal.weight()}");
+    say("{grain.name}: {grain.load.len()}");
+    say(largest(coal, grain));
+    say(limit(Signal.Clear) + limit(Signal.Slow(40)));
+    let last = coal.load.slice(1, 3);
+    say(last[1]);
+}
