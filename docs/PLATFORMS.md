@@ -78,7 +78,25 @@ files (anything that needs a linker is refused), the code is optimised only
 as far as D-094 goes (values in registers, small functions generated in
 place; see below for what that leaves), and a C symbol that neither glibc
 nor libm exports is found only when the program is started. Building
-`trainself` itself from the IR seeds still needs clang.
+`trainself` from the IR seeds needs clang; an existing `trainself` rebuilds
+itself natively without it (below).
+
+## Rust-free install (D-096)
+
+| Platform | `scripts/install.sh` default | `--from-trainself EXE` (no clang) | `--rust` |
+|----------|------------------------------|-----------------------------------|----------|
+| Linux x86-64 (glibc) | **Run.** Train-written tools from the IR seeds with clang and python3, no Rust | **Run.** Native rebuild to a fixed point, `PATH` without clang | As before |
+| Linux arm64 and other Unix | Not run. `train` does not fall back to the native back end there | Refused (native back end) | As before |
+| Windows | `scripts/install.ps1` is unchanged: it installs the Rust tools. `python scripts/trainself_bootstrap.py --install DIR` builds the Train-written tools there by hand | Refused | n/a |
+| macOS | Not supported | Refused | Not supported |
+
+Run on Linux x86-64 (Arch Linux, clang 23) by `cargo test -p locomotive
+--test selfhost_install -- --ignored`, with `PATH` holding only links to `sh`,
+`python3`, a few coreutils and (first case only) clang: no cargo, rustc,
+trainc or junction. A fresh project's `train new`, `depart`, `test`,
+`fmt --check` and `lint` were run with clang on `PATH` and without it (the
+installed `train` then builds with the native back end and says so once per
+command).
 
 Run on 2026-12-21, Linux x86-64 (Arch Linux, clang 23), 16 threads, after
 D-094. Other agents' builds and tests were running on the machine the whole

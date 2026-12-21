@@ -17,6 +17,14 @@ fixed point holds; do that after changing selfhost/src or selfhost/rt.
     python scripts/trainself_bootstrap.py                # verify
     python scripts/trainself_bootstrap.py --update       # refresh the seeds
     python scripts/trainself_bootstrap.py --install DIR  # also install
+    python scripts/trainself_bootstrap.py --from-trainself EXE [--install DIR]
+
+--from-trainself is stage 0 without clang (Linux x86-64 only): an existing
+trainself executable, such as one from a previous install, rebuilds the
+compiler, its runtime and the tools from source with `--backend native` and
+PATH emptied, repeats until the rebuilt compiler rebuilds itself to identical
+bytes, and (with --install) installs the result. No clang, assembler or
+linker is run.
 
 --install lays out DIR/trainself, DIR/rt, DIR/railway and DIR/core, which is
 where the compiler looks for its runtime, standard library and core prelude,
@@ -50,6 +58,9 @@ PLATFORM = "platform_windows.ll" if WINDOWS else "platform_unix.ll"
 # trainself lists the Railway directory for an unknown `board railway.*`.
 FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
+SH = "/bin/sh"
+# The runtime's hand-written IR, installed beside the compiler in rt/.
+RT_FILES = ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "platform_windows.ll", "platform_unix.ll")
 
 
 def find_clang():
@@ -188,16 +199,147 @@ def read(path):
         return handle.read().replace(b"\r\n", b"\n")
 
 
+def run(command, what, env=None):
+    """Run a compiler with a large stack (it recurses deeply on its own
+    source); exit with its output when it fails."""
+    if not WINDOWS:
+        command = [SH, "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
+    done = subprocess.run(command, capture_output=True, text=True, env=env)
+    if done.returncode != 0:
+        sys.exit("trainself_bootstrap: %s failed\n%s%s" % (what, done.stdout[-4000:], done.stderr[-4000:]))
+
+
+def tool_env(clang):
+    """The environment the tools are built in. Without clang (the native
+    path) PATH is emptied, so nothing can run clang, an assembler or a
+    linker."""
+    env = dict(os.environ)
+    for name in ("TRAIN_RT", "TRAIN_RAILWAY", "TRAIN_CORE", "TRAIN_CLANG"):
+        env.pop(name, None)
+    if clang is None:
+        env["PATH"] = ""
+    else:
+        env["TRAIN_CLANG"] = clang
+    return env
+
+
+def install_layout(where, runtime_ir):
+    """Lay out WHERE/rt (runtime IR), WHERE/railway and WHERE/core; return
+    the path the compiler is to be installed at."""
+    target = os.path.abspath(where)
+    os.makedirs(os.path.join(target, "rt"), exist_ok=True)
+    shutil.copy(runtime_ir, os.path.join(target, "rt", "rt.ll"))
+    for name in RT_FILES:
+        shutil.copy(os.path.join(RT, name), os.path.join(target, "rt", name))
+    for name, source in (("railway", os.path.join(ROOT, "railway")), ("core", CORE)):
+        dest = os.path.join(target, name)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        shutil.copytree(source, dest)
+    return os.path.join(target, "trainself" + SUFFIX)
+
+
+def install_tools(final, target, clang):
+    """Build trainfmt, trainlint, train and trainlsp into TARGET with the
+    installed compiler FINAL: with clang, or (clang None) with
+    `--backend native`. Every input they link is runtime IR (`.ll`), and none
+    is built with `-g`, so the native back end can build all of them."""
+    env = tool_env(clang)
+    rt = os.path.join(target, "rt")
+    backend = ["--backend", "native"] if clang is None else ["--clang", clang]
+    stack = ["--link", "-Wl,/STACK:268435456"] if WINDOWS else []
+    fs_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
+    tools = (
+        # The formatter and the project tool need the file system, io and cli shims.
+        ("trainfmt", FMT_ENTRY, ("fs.ll", fs_platform, "io.ll", "cli.ll")),
+        # trainlint reads files itself: the io and command-line shims.
+        ("trainlint", LINT_ENTRY, ("io.ll", "cli.ll")),
+        ("train", TOOL, ("fs.ll", fs_platform, "io.ll", "cli.ll")),
+        ("trainlsp", os.path.join(SELF, "src", "trainlsp.train"), ("io.ll", "cli.ll")),
+    )
+    for name, entry, shims in tools:
+        out = os.path.join(target, name + SUFFIX)
+        command = [final, entry, "-o", out, "--rt", rt] + backend
+        for shim in shims:
+            command += ["--link", os.path.join(rt, shim)]
+        run(command + stack, "building %s" % name, env)
+        print("installed: %s" % out)
+
+
+def from_trainself(exe, install):
+    """Stage 0 without clang (D-096, path b): an existing trainself rebuilds
+    the compiler, its runtime IR and the tools from source with
+    `--backend native` and PATH emptied. Each generation builds the next until
+    two consecutive ones are the same bytes (compiler executable and runtime
+    IR); the last is installed."""
+    exe = os.path.abspath(exe)
+    if not os.path.isfile(exe):
+        sys.exit("trainself_bootstrap: no trainself at %s" % exe)
+    if WINDOWS:
+        sys.exit("trainself_bootstrap: --from-trainself needs the native back end, which targets Linux x86-64 only")
+    env = tool_env(None)
+    work = tempfile.mkdtemp(prefix="trainself-native-", dir=os.environ.get("TRAIN_BOOTSTRAP_TMP"))
+    keep = False
+    try:
+        compiler = exe
+        previous = None
+        for generation in (1, 2, 3, 4):
+            stage = os.path.join(work, "gen%d" % generation)
+            os.makedirs(os.path.join(stage, "rt"))
+            runtime_ir = os.path.join(stage, "rt", "rt.ll")
+            library = ["--core", CORE, "--railway", os.path.join(ROOT, "railway")]
+            run([compiler, "--lib", RUNTIME, "-o", runtime_ir] + library, "generation %d: the runtime" % generation, env)
+            for name in RT_FILES:
+                shutil.copy(os.path.join(RT, name), os.path.join(stage, "rt", name))
+            built = os.path.join(stage, "trainself")
+            command = [compiler, ENTRY, "--backend", "native", "--rt", os.path.join(stage, "rt"), "-o", built] + library
+            for shim in ("fs.ll", "fs_unix.ll", "io.ll", "cli.ll"):
+                command += ["--link", os.path.join(RT, shim)]
+            run(command, "generation %d: the compiler" % generation, env)
+            current = (read(built), read(runtime_ir))
+            print("generation %d: compiler %d bytes, runtime %d bytes of IR" % (generation, len(current[0]), len(current[1])))
+            if previous is not None and current == previous:
+                break
+            previous, compiler = current, built
+        else:
+            keep = True
+            sys.exit("trainself_bootstrap: no fixed point after 4 generations (kept in %s)" % work)
+        print("fixed point: the rebuilt compiler rebuilds itself to identical bytes")
+        # The compiler's IR for itself should be the seed: then path (a), clang
+        # and the seeds, builds the same compiler.
+        ir = os.path.join(work, "self.ll")
+        run([built, ENTRY, "--emit-ir", "-o", ir, "--core", CORE, "--railway", os.path.join(ROOT, "railway")], "emitting IR", env)
+        if (read(ir), read(runtime_ir)) == (read(SEED), read(SEED_RT)):
+            print("seeds are current")
+        else:
+            print("note: the rebuilt compiler's IR differs from selfhost/seed; refresh the seeds with --update (needs clang)")
+        if install:
+            final = install_layout(install, runtime_ir)
+            shutil.copy(built, final)
+            os.chmod(final, 0o755)
+            print("installed: %s" % final)
+            install_tools(final, os.path.abspath(install), None)
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--update", action="store_true", help="rewrite the seeds once the fixed point holds")
     parser.add_argument("--install", metavar="DIR", help="install the compiler, its runtime, Railway and the core library into DIR")
+    parser.add_argument("--from-trainself", metavar="EXE", help="no clang: rebuild everything with this trainself and --backend native (Linux x86-64)")
     args = parser.parse_args()
+    if args.from_trainself:
+        if args.update:
+            parser.error("--update needs clang; it cannot be combined with --from-trainself")
+        from_trainself(args.from_trainself, args.install)
+        return
     for seed in (SEED, SEED_RT):
         if not os.path.isfile(seed):
             sys.exit("trainself_bootstrap: no seed at %s" % seed)
     clang = find_clang()
-    work = tempfile.mkdtemp(prefix="trainself-")
+    work = tempfile.mkdtemp(prefix="trainself-", dir=os.environ.get("TRAIN_BOOTSTRAP_TMP"))
     keep = False
     try:
         compiler_ir, runtime_ir = SEED, SEED_RT
@@ -230,73 +372,10 @@ def main():
         else:
             print("seeds are current")
         if args.install:
-            target = os.path.abspath(args.install)
-            os.makedirs(os.path.join(target, "rt"), exist_ok=True)
-            final = os.path.join(target, "trainself" + SUFFIX)
+            final = install_layout(args.install, runtime_ir)
             link(clang, compiler_ir, runtime_ir, final)
-            shutil.copy(runtime_ir, os.path.join(target, "rt", "rt.ll"))
-            for name in ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "platform_windows.ll", "platform_unix.ll"):
-                shutil.copy(os.path.join(RT, name), os.path.join(target, "rt", name))
-            railway = os.path.join(target, "railway")
-            if os.path.isdir(railway):
-                shutil.rmtree(railway)
-            shutil.copytree(os.path.join(ROOT, "railway"), railway)
-            core = os.path.join(target, "core")
-            if os.path.isdir(core):
-                shutil.rmtree(core)
-            shutil.copytree(CORE, core)
             print("installed: %s" % final)
-            # The formatter, compiled by the compiler just installed. It needs
-            # the file system, io and cli shims linked in as well as the runtime.
-            formatter = os.path.join(target, "trainfmt" + SUFFIX)
-            env = dict(os.environ, TRAIN_CLANG=clang)
-            for name in ("TRAIN_RT", "TRAIN_RAILWAY"):
-                env.pop(name, None)
-            fmt_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
-            command = [final, FMT_ENTRY, "-o", formatter]
-            for name in ("fs.ll", fmt_platform, "io.ll", "cli.ll"):
-                command += ["--link", os.path.join(target, "rt", name)]
-            if WINDOWS:
-                command += ["--link", "-Wl,/STACK:268435456"]
-            if not WINDOWS:
-                command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
-            done = subprocess.run(command, capture_output=True, text=True, env=env)
-            if done.returncode != 0:
-                sys.exit("trainself_bootstrap: building trainfmt failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
-            print("installed: %s" % formatter)
-            # trainlint is a Train program that reads files itself, so it links
-            # the runtime's file and command-line shims (io.ll, cli.ll).
-            lint = os.path.join(target, "trainlint" + SUFFIX)
-            build = [final, LINT_ENTRY, "-o", lint, "--clang", clang]
-            for shim in ("io.ll", "cli.ll"):
-                build += ["--link", os.path.join(target, "rt", shim)]
-            if WINDOWS:
-                build += ["--link", "-Wl,/STACK:268435456"]
-            emit(final, build[1:])
-            print("installed: %s" % lint)
-            # The project tool, compiled by the compiler just installed.
-            tool = os.path.join(target, "train" + SUFFIX)
-            fs_platform = "fs_windows.ll" if WINDOWS else "fs_unix.ll"
-            command = [TOOL, "-o", tool]
-            for name in ("fs.ll", fs_platform, "io.ll", "cli.ll"):
-                command += ["--link", os.path.join(target, "rt", name)]
-            if WINDOWS:
-                # The compiler inside the tool recurses deeply on its input.
-                command += ["--link", "-Wl,/STACK:268435456"]
-            emit(final, command)
-            print("installed: %s" % tool)
-            # The language server, written in Train and built by the compiler just installed.
-            server = os.path.join(target, "trainlsp" + SUFFIX)
-            command = [final, os.path.join(SELF, "src", "trainlsp.train"), "--rt", os.path.join(target, "rt"), "--clang", clang]
-            for name in ("io.ll", "cli.ll"):
-                command += ["--link", os.path.join(RT, name)]
-            if WINDOWS:
-                command += ["--link", "-Wl,/STACK:268435456"]
-            command += ["-o", server]
-            done = subprocess.run(command, capture_output=True, text=True)
-            if done.returncode != 0:
-                sys.exit("trainself_bootstrap: building trainlsp failed\n%s%s" % (done.stdout[-4000:], done.stderr[-4000:]))
-            print("installed: %s" % server)
+            install_tools(final, os.path.abspath(args.install), clang)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

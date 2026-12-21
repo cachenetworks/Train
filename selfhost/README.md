@@ -32,6 +32,27 @@ it writes no debug information (`-g` is refused) and links only `.ll` files
 refused with a message. It is checked by `cargo test -p locomotive --test
 selfhost_native`.
 
+Stage 0 without clang (D-096, Linux x86-64 only): `python
+scripts/trainself_bootstrap.py --from-trainself EXE [--install DIR]` takes an
+existing `trainself` (a previous install's) and rebuilds the runtime IR and
+the compiler with `--backend native`, each generation with the one before,
+until two generations are the same bytes; the last one then builds the tools
+below natively, with `PATH` emptied, so no clang, assembler or linker can run.
+It also reports whether the rebuilt compiler's IR equals the seeds. No binary
+is committed: the IR seeds stay the trust root, and `--update` still needs
+clang. Every tool links only `.ll` runtime files and none is built with `-g`,
+so the native back end builds all of them. `scripts/install.sh` uses
+`--install` (default) or `--from-trainself`; checked by `cargo test -p
+locomotive --test selfhost_install -- --ignored`.
+
+`train` (below) links the programs it builds with clang by default; with
+`--backend native` or `TRAIN_BACKEND=native`, or by itself when clang is not
+found (`TRAIN_CLANG`, `PATH`) on Linux x86-64, it writes them with the native
+back end and prints `note: clang not found; building with the native back
+end ...` once per command. Native builds have no debug information (`--release`
+makes no difference to the code), `train debug` refuses to run, and manifest native inputs (`.o`/`.a`/`lib:`) are refused. `train help`
+does not list `--backend`, since its text is compared with the Rust tool's.
+
 `--install` also builds `trainlint` (`src/trainlint.train`), the linter written
 in Train (`src/lint.carriage`): `trainlint [--strict] [--quiet] [--list FILE]
 FILE...` prints the same warnings as `train lint`, checked by
