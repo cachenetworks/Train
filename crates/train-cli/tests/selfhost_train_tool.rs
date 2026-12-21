@@ -36,7 +36,7 @@ fn clang() -> Option<PathBuf> {
 }
 
 /// `TRAIN_TOOL_BACKEND=native` builds the Train-written tools with
-/// `trainself --backend native` (D-090, Linux x86-64 only) instead of clang,
+/// `trainself --backend native` (D-091, Linux x86-64 only) instead of clang,
 /// so that this whole file checks natively generated code. The programs the
 /// tool itself builds still go through clang.
 fn native_backend() -> bool {

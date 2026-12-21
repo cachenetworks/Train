@@ -1,4 +1,4 @@
-//! The native back end of `trainself` (`selfhost/src/native.carriage`, D-090):
+//! The native back end of `trainself` (`selfhost/src/native.carriage`, D-091):
 //! `trainself --backend native` writes a Linux x86-64 executable itself, with
 //! no clang, no assembler and no linker.
 //!

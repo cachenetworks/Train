@@ -50,7 +50,7 @@ board native;
 // makes a dependency package boardable: `board NAME;` reads
 // `DIR/src/lib.carriage` and `board NAME.a.b;` reads `DIR/src/a/b.carriage`.
 //
-// `--backend native` (D-090) needs no clang: the merged module is translated
+// `--backend native` (D-091) needs no clang: the merged module is translated
 // to machine code and written as an executable by selfhost/src/native.carriage.
 // It produces Linux x86-64 executables only and is refused elsewhere; `-g`
 // and `--link` arguments that are not `.ll` files are refused with it, and

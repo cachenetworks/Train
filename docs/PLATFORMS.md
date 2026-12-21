@@ -62,7 +62,7 @@ Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21.
 One Unix defect was found and fixed: `loco_run` in `cli.ll` returned the raw
 `system()` wait status (see CHANGELOG). macOS and Linux arm64 were not run.
 
-## `trainself --backend native` (D-090)
+## `trainself --backend native` (D-091)
 
 The native back end of `trainself` (`selfhost/src/native.carriage`) writes an
 executable without clang, an assembler or a linker. It has one target:

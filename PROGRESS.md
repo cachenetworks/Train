@@ -52,6 +52,16 @@ diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
 
+## Native back end (D-091)
+
+`trainself --backend native` writes Linux x86-64 ELF executables with no
+clang, assembler or linker (`selfhost/src/native.carriage`). Measured
+2026-12-21: all 140 run-pass/run-fail cases behave as with clang
+(`selfhost_native`); `trainself` built natively rebuilds itself natively to
+the same bytes (ignored test); the natively built `train` tool passes its
+tests (`TRAIN_TOOL_BACKEND=native`). The code is unoptimised, about 40 to 50
+times slower than clang's; clang stays the default.
+
 ## Language server in Train (D-077)
 
 `selfhost/src/trainlsp.train` (`lsp_text`, `lsp_json`, `lsp_front`, `lsp_fmt`)

@@ -20,7 +20,7 @@ boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
 [rt/README.md](rt/README.md) for what the runtime is made of.
 
-`trainself --backend native` (D-090, Linux x86-64 with glibc only) needs no
+`trainself --backend native` (D-091, Linux x86-64 with glibc only) needs no
 clang, assembler or linker: `src/native.carriage` translates the merged IR
 module to x86-64 machine code and writes the ELF executable itself, linked
 dynamically against `libc.so.6` and `libm.so.6`. The default stays

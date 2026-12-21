@@ -21,6 +21,16 @@ minor versions may contain breaking changes.
   that name the removed files and the C backend are records of what was true
   when they were written (since retired, D-089).
 
+### Added
+
+- `trainself --backend native` (Linux x86-64, glibc; D-091): a back end
+  written in Train (`selfhost/src/native.carriage`) that turns the merged IR
+  into a dynamically linked ELF executable without clang, an assembler or a
+  linker. It refuses `-g`, non-`.ll` `--link` inputs and other platforms. New
+  runtime shims `loco_num_*`, `loco_text_exec` (`cli.ll`) and `tr_make_exec`
+  (platform files). New tests `selfhost_native`; `selfhost_train_tool` accepts
+  `TRAIN_TOOL_BACKEND=native`.
+
 ### Changed
 
 - Self-hosted: `trainself -g` names functions like trainc (type-qualified

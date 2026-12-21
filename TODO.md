@@ -220,7 +220,10 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [ ] Run the Unix platform files on macOS and Linux arm64
   - [ ] Run the Windows path again: Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21 (CodeView debug information, merged-IR link, fs link in `trainself`, Unix and Windows platform shims); earlier Windows results are dated records
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
-  - [ ] Emit objects or executables directly, without clang
+  - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
+  - [ ] Native back end: store/load forwarding and register allocation (native code measured about 40 to 50 times slower than clang -O1)
+  - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
+  - [ ] A bootstrap that needs no clang (binary or native-readable seed)
   - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
 - [x] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired

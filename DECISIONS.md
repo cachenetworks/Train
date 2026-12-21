@@ -1641,3 +1641,28 @@ DWARF unit does; each `DISubprogram` and its locations use the function's own
 The Train-written `train` mirrors the Rust tool: the debug profile of
 `assemble`/`depart` builds with debug information, unoptimised (`-O0 -g`),
 `--release` without, and `test`/`speedtest` builds without.
+
+## D-091: A native back end in Train for Linux x86-64 (2026-12-21)
+
+`trainself --backend native` writes the executable itself:
+`selfhost/src/native.carriage` reads the merged textual IR module (the same one
+clang gets, D-087) and emits x86-64 code and an ELF64 `ET_EXEC` image.
+Consuming the IR text rather than adding a second code generator to
+`llvm.carriage` keeps one lowering and makes the clang path the reference for
+differential testing. Code generation is two passes per function (assign frame
+slots; emit accumulator-style code through rax/rcx/rdx and xmm0/xmm1), scalars
+follow the System V ABI, aggregates are passed as a pointer to the caller's
+copy and returned through a hidden pointer, phis go through shadow slots
+written on the edges, and functions without branches (at most 40 lines) are
+generated in place of their calls. The image is linked dynamically against
+`libc.so.6` and `libm.so.6` (`PT_INTERP`, `DT_NEEDED`, `DT_HASH`,
+`R_X86_64_GLOB_DAT` into a GOT, `PT_TLS` local-exec, non-executable stack); the
+entry stub calls `__libc_start_main` with a wrapper that runs
+`llvm.global_ctors` and `main`. Decimal float constants are converted by libc
+`strtod` through a shim in `cli.ll`. Rejected: a static executable with our own
+system calls (the runtime uses malloc, stdio, pthreads and strtod), writing
+`.o` files (still needs a linker), and an optimiser now (measured cost: code
+about 40 to 50 times slower than clang -O1). clang stays the default back end;
+`-g`, non-`.ll` `--link` inputs, unknown IR and every platform other than
+Linux x86-64 are refused with a diagnostic. The seeds stay LLVM IR, so
+bootstrapping still needs clang.

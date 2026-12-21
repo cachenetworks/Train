@@ -328,6 +328,17 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
+- **`trainself --backend native` (D-091) does not optimise.** Executables are
+  about 4 times larger and 40 to 50 times slower than clang's (measured
+  2026-12-21: self-build 874 s against 21.6 s). It writes no debug
+  information, links only `.ll` inputs, assumes glibc at
+  `/lib64/ld-linux-x86-64.so.2` (musl is not detected), and reports a C symbol
+  missing from libc/libm only when the program starts. An `alloca` inside a
+  loop and IR instructions outside the subset `llvm.carriage` emits are
+  refused. The refusal on other platforms and the Windows `tr_make_exec` stub
+  have not been run there. In `selfhost_native`, `run-fail/concurrent_panic`
+  is compared by exit status, stdout and panic prefix only (its stderr depends
+  on a race in both builds).
 - **The Train-written compiler's debug information (`-g`, D-086, D-090) has
   been checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows)
   and Mach-O output are emitted but untested. `trainself -g` alone keeps `-O1`,
