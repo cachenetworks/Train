@@ -1708,3 +1708,31 @@ yet (both compilers take only its public types), and their buffers are owned
 by two different runtime models; see docs/INTRINSICS.md. Alternatives
 considered: a `RawPtr` type, generic `read<T>`, an in-source opt-in, an
 implicit no-core via an empty prelude (RFC 0004).
+
+## D-094: Registers in the native back end by rehearsal and linear scan (2026-12-21)
+
+The native back end (D-091) kept every value in a stack slot; its code was 29
+to 61 times slower than clang -O1 in CPU cycles. It now walks each function
+three times: the scan, a rehearsal that runs the emitter with its output
+thrown away and records every read and write of a value, the blocks, the
+jumps and the positions of calls, and the real emit after `allocate` has
+placed the values. Running the emitter itself as the analysis keeps one
+description of what each instruction reads and writes, at the price of a
+slower back end (about 1.5 times, 2 to 2.5 on small programs) and the rule
+that both walks take the same decisions; where the rehearsal cannot know one
+(an aggregate read in place) the function is checked afterwards and
+generated again without it. A scalar `alloca` that is only loaded and stored
+with one type class becomes a value, so the IR needs no SSA construction.
+Liveness is one interval per value (block-local, or the hull of a backward
+propagation over the blocks); a linear scan assigns rsi, rdi, r8 to r10 and,
+for intervals that span a call or a large copy, rbx and r12 to r15; rax, rcx,
+rdx and r11 stay scratch; the least used value is spilled. Callees with
+branches of up to 32 lines are generated in place, constant arguments fold
+`switch`es, and aggregates are read where they are: a field from the
+aggregate it is loaded from, a by-value parameter through the caller's
+pointer, and an `alloca` that only ever holds one whole value as that value.
+Rejected for now: SSA construction and a separate IR in memory (a second
+representation to keep in step with the text), interval splitting, floats in
+registers, and splitting checked-arithmetic pairs into registers; these are
+what is left of the remaining 3.4 to 4.5 times against clang -O1
+(docs/PLATFORMS.md).

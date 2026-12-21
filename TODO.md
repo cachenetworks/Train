@@ -223,7 +223,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [ ] Re-run natively on Windows with the MSVC target (not possible on the development machine)
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
-  - [ ] Native back end: store/load forwarding and register allocation (native code measured about 40 to 50 times slower than clang -O1)
+  - [x] Native back end: register allocation (D-094): values in registers by a linear scan, scalar allocas promoted, small functions with branches generated in place, aggregates read in place. Measured 2026-12-21 in CPU cycles: 4.5 times clang -O1 on a Vec loop (was 61), 3.4 times on the compiler's self-build (was 29)
+  - [ ] Native back end: checked-arithmetic results in registers with `jo`, constant folding, floats in registers, interval splitting; make the back end itself faster (it is about 1.5 times slower than before D-094)
   - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [ ] A bootstrap that needs no clang (binary or native-readable seed)
   - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)

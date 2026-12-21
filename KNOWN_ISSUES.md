@@ -351,9 +351,14 @@
   re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
   `train build`/`train depart` were not run (there is no Windows clang).
   Linux arm64 was run under qemu-user, not on hardware.
-- **`trainself --backend native` (D-091) does not optimise.** Executables are
-  about 4 times larger and 40 to 50 times slower than clang's (measured
-  2026-12-21: self-build 874 s against 21.6 s). It writes no debug
+- **`trainself --backend native` (D-091, D-094) optimises little.** Values
+  live in registers and small functions are generated in place, but
+  executables are about 1.4 to 1.5 times larger than clang's and, measured
+  2026-12-21 in CPU cycles, 3.4 to 4.5 times slower than clang -O1 (the
+  compiler's self-build and a `Vec` loop; docs/PLATFORMS.md). Checked
+  arithmetic results, floats and aggregates still go through memory, and the
+  larger runtime functions are real calls. The back end itself takes about
+  1.5 times as long as before D-094 (2 to 2.5 times on small programs). It writes no debug
   information, links only `.ll` inputs, assumes glibc at
   `/lib64/ld-linux-x86-64.so.2` (musl is not detected), and reports a C symbol
   missing from libc/libm only when the program starts. An `alloca` inside a

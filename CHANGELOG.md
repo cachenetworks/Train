@@ -54,6 +54,16 @@ minor versions may contain breaking changes.
 
 ### Changed
 
+- `trainself --backend native` allocates registers (D-094): a rehearsal walk
+  records where values are read and written, scalar `alloca`s that are only
+  loaded and stored become values, a linear scan gives values registers
+  (callee-saved ones across calls), compare-and-branch is fused, callees with
+  branches of up to 32 lines are generated in place, and aggregates are read
+  in place instead of copied. Measured in CPU cycles: a `Vec` loop 4.5 times
+  clang -O1 (was 61), the compiler's native self-build 3.4 times (was 29);
+  `trainself` built natively 3485144 bytes (was 10157528). The back end
+  itself is about 1.5 times slower. New case `run-pass/register_pressure`.
+
 - `trainself`: integer literals up to 2^128 - 1 lex as in trainc and are
   rejected by the checker (T0027/T0067/T0065). T0087 names generic instances
   (`main.f<T>`) and trait default copies (`main.S.d`) as trainc does, with
