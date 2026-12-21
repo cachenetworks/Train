@@ -70,6 +70,15 @@ impl Counter {
 }
 
 impl String {
+    // `slice` is not built into the compiler: a core library supplies it.
+    pub fn slice(&self, start: u64, end: u64) -> String {
+        if start > end || end > self.len() {
+            Raw.panic("slice out of bounds");
+        }
+        let at = unsafe("`self` is borrowed for the call") { Raw.string_addr(self) };
+        unsafe("`start..end` is inside `self`") { Raw.string_from(at + start, end - start) }
+    }
+
     pub fn double_len(&self) -> u64 { apply(twice, self.len()) / 2 * 2 }
 
     pub fn shout(&mut self) { self.push('!'); }

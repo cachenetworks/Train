@@ -155,7 +155,10 @@ impl Gen<'_> {
             b.seal_all_blocks();
             b.finalize(fc);
         }
-        let name = if body.is_main { "depart" } else { body.key.as_str() };
+        // A core function is shown under its carriage's name, as trainself
+        // shows it, not under the checker's internal module name.
+        let core = body.key.strip_prefix(train_types::PRELUDE_MODULE).map(|rest| format!("core.prelude{rest}"));
+        let name = if body.is_main { "depart" } else { core.as_deref().unwrap_or(body.key.as_str()) };
         self.finish_user_fn(id, &mut ctx, name)
     }
 }
@@ -669,6 +672,11 @@ impl FnGen<'_, '_> {
                         b.ins().store(flags, vals[1], vals[0], 0);
                         Vec::new()
                     }
+                    // A `String` is the address of its buffer: the length
+                    // word, then the bytes.
+                    RawOp::StringAddr => vec![b.ins().iadd_imm_u(vals[0], 8)],
+                    RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
+                    RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
                 }
             }
             Rvalue::Intrinsic(Intrinsic::Op(op), args) => {
@@ -689,7 +697,7 @@ impl FnGen<'_, '_> {
                     Op::StringNew | Op::VecNew | Op::VecFrom => 0,
                     Op::StringFrom => 6,
                     Op::StringLen | Op::VecLen | Op::SliceLen => 1,
-                    Op::StringSlice | Op::VecSlice => 2,
+                    Op::VecSlice => 2,
                     _ => return Err("mutation requires a place".into()),
                 };
                 vec![self.collection(b, code, params, self.layout(ty))?]

@@ -7,7 +7,7 @@ use train_ast::{
     UnOp,
 };
 use train_diagnostics::Span;
-use train_types::{qualified, Builtin, BuiltinOp, LocalId, Resolved, Ty, TypeInfo};
+use train_types::{qualified, Builtin, BuiltinOp, LocalId, RawOp, Resolved, Ty, TypeInfo};
 
 use crate::*;
 
@@ -531,6 +531,21 @@ impl<'a> Builder<'a> {
                     }
                 }
                 Some(Resolved::Builtin(op)) => self.builtin_op(op, receiver, args, ty, span),
+                Some(Resolved::Raw(RawOp::Panic)) => {
+                    // The same terminator as a failed built-in check.
+                    let message = match args.first().map(|a| &a.kind) {
+                        Some(ExprKind::Str(parts)) => parts
+                            .iter()
+                            .map(|p| if let StrPart::Lit(text) = p { text.as_str() } else { "" })
+                            .collect::<String>(),
+                        _ => String::new(),
+                    };
+                    let next = self.new_block();
+                    let cond = Operand::Const(Const::Bool(false));
+                    self.terminate(Terminator::Assert { cond, message, next, span });
+                    self.switch_to(next);
+                    Operand::Const(Const::Undef)
+                }
                 Some(Resolved::Raw(op)) => {
                     let ops = args.iter().map(|a| self.expr(a)).collect();
                     self.eval_temp(ty, Rvalue::Intrinsic(Intrinsic::Raw(op), ops), span)

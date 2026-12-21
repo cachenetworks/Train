@@ -101,8 +101,6 @@ fn m_pop() { err(112); err(111); err(112); err(32); err(102); err(114); err(111)
 // "slice out of bounds"
 fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(98); err(111); err(117); err(110); err(100); err(115); }
 // "attempt to negate with overflow"
-// "invalid UTF-8 boundary"
-fn m_utf8() { err(105); err(110); err(118); err(97); err(108); err(105); err(100); err(32); err(85); err(84); err(70); err(45); err(56); err(32); err(98); err(111); err(117); err(110); err(100); err(97); err(114); err(121); }
 // "train: panic: "
 // One thread at a time reports a panic, so messages from tasks that panic
 // together never interleave: the first takes the flag (the process is about
@@ -622,28 +620,6 @@ pub fn vec_pop(h: i64) -> i64 {
     if n <= 0 { m_prefix(); m_pop(); die(); }
     poke(o, n - 1);
     peek(peek(o + 16) + (n - 1) * 8)
-}
-
-fn continuation(byte: i64) -> bool { byte >= 128 && byte < 192 }
-
-// `s.slice(a, b)`: a new String holding bytes a..b. Panics unless
-// 0 <= a <= b <= len and neither offset splits a UTF-8 character.
-pub fn str_slice(h: i64, a: i64, b: i64) -> i64 {
-    let n = peek(sv_obj(h));
-    if a < 0 || b < a || b > n { m_prefix(); m_slice(); die(); }
-    let bytes = peek(sv_obj(h) + 16);
-    let mut split = false;
-    if a < n { if continuation(peek8(bytes + a)) { split = true; } }
-    if b < n { if continuation(peek8(bytes + b)) { split = true; } }
-    if split { m_prefix(); m_utf8(); die(); }
-    let r = str_new();
-    if b > a {
-        let dst = sv_obj(r);
-        s_reserve(dst, b - a);
-        unsafe("copies b - a live bytes into reserved space") { memcpy(peek(dst + 16), peek(sv_obj(h) + 16) + a, b - a); };
-        poke(dst, b - a);
-    }
-    r
 }
 
 // `v.slice(a, b)`: a fresh Vec holding deep copies of elements a..b.

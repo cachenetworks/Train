@@ -34,6 +34,7 @@ impl String {
     pub fn new() -> String { String.from("") }
     pub fn push(&mut self, c: char) { }
     pub fn push_str(&mut self, s: String) { }
+    // Not a built-in: a core library may define `slice`.
     pub fn slice(&self, a: u64, b: u64) -> String { String.new() }
     pub fn from(s: String) -> String { s }
     pub fn wrong(&self) -> u64 { self.missing() + nope }

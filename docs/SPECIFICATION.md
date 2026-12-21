@@ -57,8 +57,9 @@ beginning with `railway.` never resolve to project files. A Railway module that
 does not exist in that directory is error T0032; an unavailable, incompatible or
 disabled (`--no-railway`) Railway is error T0089. The
 available modules and functions are listed in [RAILWAY.md](RAILWAY.md).
-`Option` and `Result` come from the core library's prelude, which is loaded
-the same way (`--core`, `TRAIN_CORE`) unless `--no-core` is given (9.6).
+`Option`, `Result` and the methods of `String` that are written in Train come
+from the core library's prelude, which is loaded the same way (`--core`,
+`TRAIN_CORE`) unless `--no-core` is given (9.6, 9.7).
 
 ## 2. Lexical structure
 
@@ -229,8 +230,10 @@ Arrays cannot be displayed with `say` yet.
 `String.new()` creates an empty UTF-8 string. `String.from(text)` copies a
 `str`. On a mutable string, `push(c)` appends a character and `push_str(s)`
 appends a `str` or `String`. The length is measured in bytes. Indexing a
-string is an error. `s.slice(start, end)` returns an owned substring and
-panics if either byte offset splits a character.
+string is an error. `s.slice(start, end)` returns an owned substring; it
+panics with `slice out of bounds` unless `start <= end <= s.len()`, and with
+`invalid UTF-8 boundary` if either byte offset splits a character. `slice` is
+a method of the core library (9.7); the others are built into the compiler.
 
 `Vec.from(array)` copies the elements of an array. `Vec.new()` requires an
 expected element type, as in `let mut v: Vec<i64> = Vec.new();`. A mutable
@@ -577,7 +580,7 @@ See [RFC 0001](rfcs/0001-ownership.md) and the
 
 ### 9.5 Raw storage primitives
 
-Seven built-in operations read, write, allocate and free memory by address
+Built-in operations read, write, allocate and free memory by address
 ([RFC 0004](rfcs/0004-raw-storage-and-no-core.md)). An address is a `u64`.
 
 | Call | Result | Meaning |
@@ -589,6 +592,9 @@ Seven built-in operations read, write, allocate and free memory by address
 | `Raw.read64(addr: u64)` | `u64` | The 64-bit word at `addr`, in the machine's byte order |
 | `Raw.write64(addr: u64, value: u64)` | `()` | Stores a 64-bit word |
 | `Raw.copy(to: u64, from: u64, bytes: u64)` | `()` | Copies `bytes` bytes; the two ranges may overlap |
+| `Raw.string_addr(s: String)` | `u64` | Address of the first byte of `s`. The string is not copied or moved |
+| `Raw.string_from(addr: u64, bytes: u64)` | `String` | A new `String` holding a copy of the `bytes` bytes at `addr` |
+| `Raw.panic("message")` | never | Stops the program like a failed built-in check: prints `train: panic: message` and exits with status 101. The argument must be a string literal without interpolation (T0021) |
 
 `Raw` is a built-in namespace, not a type or a value: only the call form
 `Raw.name(arguments)` exists. A local variable, a type or a boarded carriage
@@ -611,7 +617,8 @@ restriction for every carriage of the program. It is unstable: it exists for
 experiments and for the compiler's own tests, cannot be requested from source
 text or a manifest, and is not passed by the project tool. With or without the
 switch, a call must be inside an `unsafe("reason") { ... }` block (T0083
-otherwise), and a closure body cannot contain one.
+otherwise), and a closure body cannot contain one. `Raw.panic` is the
+exception: it touches no memory and needs no `unsafe` block.
 
 ```text
 depart {
@@ -635,10 +642,17 @@ overflow.
 A block is not owned by any value: it is not freed when a variable goes out of
 scope, and copying a struct that holds an address copies the address, not the
 block. `String`, `Vec`, `Slice` and every other value keep their checked
-ownership; the primitives neither accept nor produce them, and there is no
-operation that yields the address of a value or of a collection's buffer.
-Typed access (`read`/`write` of an arbitrary `T`) and `size_of`/`align_of` do
-not exist.
+ownership. Typed access (`read`/`write` of an arbitrary `T`) and
+`size_of`/`align_of` do not exist, and nothing yields the address of a `Vec`,
+a slice or any other value.
+
+`Raw.string_addr` and `Raw.string_from` are the two operations that meet a
+`String`. The address `Raw.string_addr(s)` returns is good for reading
+`s.len()` bytes until `s` is next changed, moved or dropped; the program
+promises not to use it after that and never to write through it (the bytes
+may be shared with copies of `s`). `Raw.string_from` copies, so the new
+`String` is an ordinary owned value; the program promises that the bytes are
+readable and are valid UTF-8.
 
 ### 9.6 Compiling without the core prelude
 
@@ -654,7 +668,55 @@ name in a carriage that does not declare it is error T0091: in a type, as
 matches on `Result`) and through `for x in iter(v)` (which matches on
 `Option`). When a program has T0091 errors, only they are reported.
 
+Under `--no-core` a `String` also has only the operations the compiler builds
+in (`new`, `from`, `len`, `push`, `push_str`). Any other method or associated
+function of `String` is error T0091, since the core library would have
+declared it:
+
+```text
+// error: T0091   (with --no-core)
+depart {
+    let s = String.from("carriage");
+    say(s.slice(0, 3));
+}
+```
+
 The project tool has no such switch; it always builds with the core library.
+
+### 9.7 The core library
+
+The core library is one carriage, `prelude.carriage` in the core directory,
+that every program is compiled with. It may hold `struct`, `enum`, `fn` and
+inherent `impl` items. Anything else (a trait, a trait implementation, a
+`native`, `async` or `signal` declaration, `board`, `depart`) is error T0093
+and is left out.
+
+What a program sees of it:
+
+- its `pub` structs and enums, in every carriage, without `board` and without
+  a qualifier. A carriage that declares a type of the same name uses its own;
+- the `pub` methods and associated functions of those types;
+- the `pub` methods and associated functions it declares for `String`.
+
+Its functions and its types that are not `pub` are its own: a program cannot
+name them, and they never clash with a program's names. Calling a method that
+is not `pub` from outside is error T0033.
+
+The core library is the one place where `impl String { ... }` is allowed
+(elsewhere T0062), and where the raw storage primitives may be used without
+`--unstable-raw` (9.5). An `impl` block for `Vec<T>`, `Slice<T>` or another
+built-in type is T0013 there as anywhere else.
+
+The compiler's own operations of `String` are `new`, `from`, `len`, `push` and
+`push_str`. They always come first: a core library that declares a method
+with one of these names is rejected with T0092, so a call never changes
+meaning depending on the core library in use. `Vec` (`new`, `from`, `len`,
+`push`, `pop`, `slice`) and `Slice` (`len`) are entirely built in.
+
+Core code that a program does not reach is not compiled into it.
+
+The stock core library declares `Option<T>`, `Result<T, E>` and
+`String.slice`.
 
 ## 10. Implementation-defined behaviour
 

@@ -1,11 +1,16 @@
 use super::*;
 use train_diagnostics::FileId;
 
+/// Where the core library's expression numbers start in these tests.
+const CORE_FIRST_EXPR: u32 = 100_000;
+
 /// The core library prelude, read from the repository's `core/` directory.
 fn core_prelude() -> train_ast::Module {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/prelude.carriage");
     let text = std::fs::read_to_string(&path).unwrap();
-    let parsed = train_parser::parse_source(FileId(0), &text);
+    // The core library holds code: its expressions are numbered apart from
+    // the test program's.
+    let parsed = train_parser::parse_source_from(FileId(0), &text, CORE_FIRST_EXPR);
     assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
     train_ast::Module { name: "core.prelude".into(), file: FileId(0), items: parsed.program.items }
 }

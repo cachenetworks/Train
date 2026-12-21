@@ -893,7 +893,6 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_str_push_value(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_str_equal(i64, i64)"));
         self.line(String.from("declare i64 @rt_str_say(i64)"));
-        self.line(String.from("declare i64 @rt_str_slice(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_new()"));
         self.line(String.from("declare i64 @rt_vec_free(i64)"));
         self.line(String.from("declare i64 @rt_vec_copy(i64)"));
@@ -3185,16 +3184,6 @@ impl Emitter {
             let h = self.ld(rv);
             let x = self.rt(String.from("str_len"), "i64 {h}");
             return self.temp(x, 0);
-        }
-        if mname == String.from("slice") && margs.len() == 2 {
-            let a = self.expr(margs[0]);
-            let b = self.expr(margs[1]);
-            let h = self.ld(rv);
-            let ax = self.ld(a);
-            let bx = self.ld(b);
-            let x = self.rt(String.from("str_slice"), "i64 {h}, i64 {ax}, i64 {bx}");
-            let sl = self.temp(x, 3);
-            return self.pend(sl);
         }
         if mname == String.from("push") && margs.len() == 1 {
             let a = self.expr(margs[0]);

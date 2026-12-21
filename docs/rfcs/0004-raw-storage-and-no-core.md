@@ -1,6 +1,6 @@
 # RFC 0004: Raw storage primitives and a mode without the core prelude
 
-- Status: Implemented, except the move of `String`/`Vec`/`Slice` operations into `core/` (see "Implemented scope")
+- Status: Implemented. Core library code and the move of `String.slice` followed in D-095; the rest of `String`, `Vec` and `Slice` has not moved (see "Implemented scope" and "After D-095")
 - Author(s): Train maintainers
 
 ## Summary
@@ -150,7 +150,8 @@ and reports the constructs that needed them.
 
 ## What can move to the core library
 
-Investigated for this RFC; none of it is implemented here.
+Investigated for this RFC; none of it was implemented with it. Points 1 and
+part of 3 were done later (D-095, see "After D-095" at the end).
 
 Three things stand between the primitives and a `String` written in Train:
 
@@ -219,15 +220,77 @@ Implemented in both compilers (`trainc` and the self-hosted `trainself`):
   on both compilers (identical diagnostics, same output and panics, no leaked
   block).
 
-Not implemented:
+Not implemented with this RFC (as first merged, D-093):
 
-- Nothing has moved into `core/`. `String`, `Vec` and `Slice` are compiler
-  built-ins exactly as before, for the reasons in "What can move to the core
-  library". The rule that the core library may use the primitives without the
-  switch is written into `trainc`'s checker (a call inside the prelude module
-  is allowed) but cannot be exercised, because prelude functions are not
-  compiled; the self-hosted checker has no core module to apply it to.
+- Nothing had moved into `core/`, and core code was not compiled.
 - Typed access, `size_of` and `align_of`.
 - The project tools (`train`, Rust and Train versions) accept neither switch.
+
+## After D-095
+
+Implemented in both compilers:
+
+- **Core code runs.** Functions and inherent `impl` blocks of the core
+  library are checked and compiled into the programs that reach them;
+  `impl String` is allowed in core; the rule that core may use the primitives
+  without the switch is now exercised (`tests/core/`). Specification 9.7.
+- **Method lookup on built-in types.** The compiler's operations come first
+  and a core library cannot redefine one (`T0092`). This RFC's draft left the
+  interaction open; the alternative, letting core override a built-in, was
+  rejected because a call would then change meaning with the core library in
+  use, and a checked operation could be replaced by an unchecked one.
+- **Three more primitives**, amending "The primitives" above:
+  `Raw.panic("literal")` (the core-only panic this RFC asked for; not unsafe),
+  `Raw.string_addr(s)` and `Raw.string_from(addr, bytes)`. The draft's "raw
+  parts" list (address, length, reserve, set length) shrank to these two: the
+  length is `len`, and nothing that moved needs to grow a buffer.
+- **`String.slice` is Train code** in `core/prelude.carriage`; the built-in is
+  removed from both compilers and both runtimes. Messages and exit status are
+  unchanged.
+
+Not moved, and why:
+
+- `String.push`, `String.push_str`: they grow the buffer in place. That needs
+  an intrinsic that takes the string as a place and returns the address of
+  the new bytes (`trainc`: a `MutIntrinsic` and a new `train_collection` op
+  that returns both the possibly moved buffer and the address; self-hosted: a
+  runtime function over the handle). It is one more intrinsic per compiler to
+  replace two, the bytes written after it are unchecked, and `push` is the
+  hottest string operation. Not done.
+- `String.new`, `String.from`, `String.len`: each is the buffer itself.
+- `Vec` and `Slice`: `impl<T> Vec<T>` is not accepted in core. Elements have a
+  different layout in the two compilers and there is no typed read or write
+  of a `T`; `Vec.pop` would need to move an element out without copying or
+  dropping it; `Vec.from` takes an array of any length; `Vec.slice` and
+  `Slice.len` are the loan itself.
+
+### What unifying the ownership models would take (not attempted)
+
+Moving the storage, not only operations, means `String` becomes a Train
+struct around a raw block. That needs, in this order:
+
+1. One model of ownership in both compilers. Today `trainc` copies lazily
+   (shared marks, clone on write) and frees by tracing frames; the self-hosted
+   compiler copies eagerly and frees with generated drop calls. A struct
+   with a user-written drop needs a defined moment of destruction, which the
+   tracing model does not have: `trainc` would have to adopt scope-exit drops
+   (it has the liveness analysis for cleanup points, but not move tracking
+   that says which value owns a block after `let b = a`).
+2. Copy and drop hooks in the language (*Proposed* since Phase 4): a way for a
+   type to say what copying and dropping it does, checked so that the hooks
+   cannot be called directly and run exactly once per value. Every place the
+   compilers copy or discard a value has to call them: assignment, argument
+   passing, returns, element reads, struct and enum fields, `Vec` elements,
+   closures' captures, task arguments, panics.
+3. Typed raw access and `size_of`/`align_of`, so `Vec<T>` can store a `T`,
+   with element copy and drop going through (2).
+4. Literals, interpolation, `==`, `say`, indexing and `for` still need the
+   compiler to know the type: they would call core functions by a fixed name
+   (lang items), which is a new kind of coupling to specify.
+5. A performance plan for `trainc`, which does not inline: every operation
+   becomes a call (measured for `slice` in D-095).
+
+Each step changes observable costs and some change semantics (when a value
+dies). None of it is started.
 
 See docs/INTRINSICS.md for what remains a compiler built-in.

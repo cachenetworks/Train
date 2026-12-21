@@ -1,11 +1,16 @@
 use super::*;
 use train_diagnostics::FileId;
 
+/// Where the core library's expression numbers start in these tests.
+const CORE_FIRST_EXPR: u32 = 100_000;
+
 /// The core library prelude, read from the repository's `core/` directory.
 fn core_prelude() -> Module {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/prelude.carriage");
     let text = std::fs::read_to_string(&path).unwrap();
-    let parsed = train_parser::parse_source(FileId(0), &text);
+    // The core library holds code: its expressions are numbered apart from
+    // the test program's.
+    let parsed = train_parser::parse_source_from(FileId(0), &text, CORE_FIRST_EXPR);
     assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
     Module { name: "core.prelude".into(), file: FileId(0), items: parsed.program.items }
 }
@@ -404,7 +409,7 @@ fn core_library_cannot_redefine_a_built_in_or_hold_other_items() {
     let plain = CheckOptions::default();
     let redefine = "impl String { pub fn len(&self) -> u64 { 0 } pub fn push(&mut self, c: char) {} pub fn new() -> String { String.from(\"\") } }\n";
     assert_eq!(codes_in_core(redefine, "depart {}", plain), vec!["T0092", "T0092", "T0092"]);
-    for name in ["new", "from", "len", "push", "push_str", "slice"] {
+    for name in ["new", "from", "len", "push", "push_str"] {
         assert!(builtin_member(Ty::String, name), "String.{name}");
     }
     assert!(!builtin_member(Ty::String, "twice_len"));
@@ -420,4 +425,44 @@ fn core_library_cannot_redefine_a_built_in_or_hold_other_items() {
     let no_core = CheckOptions { unstable_raw: false, no_core: true };
     assert_eq!(codes_with("depart { let s = String.new(); say(s.twice_len()); }", no_core), vec!["T0091"]);
     assert_eq!(codes_with("depart { let s = String.new(); say(s.len()); }", no_core), Vec::<&str>::new());
+}
+
+#[test]
+fn raw_panic_and_string_parts() {
+    let raw = CheckOptions { unstable_raw: true, no_core: false };
+    // `Raw.panic` is not unsafe, takes a literal and never returns.
+    assert_eq!(
+        codes_with("fn f(n: u64) -> u64 { if n > 1 { Raw.panic(\"too big\"); } n }\ndepart { say(f(1)); }", raw),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes_with("fn f(n: u64) -> u64 { Raw.panic(\"always\") }\ndepart { say(f(1)); }", raw),
+        Vec::<&str>::new()
+    );
+    assert_eq!(codes_with("depart { let m = String.from(\"m\"); Raw.panic(m); }", raw), vec!["T0021"]);
+    assert_eq!(codes_with("depart { let n = 1; Raw.panic(\"n is {n}\"); }", raw), vec!["T0021"]);
+    assert_eq!(codes_with("depart { Raw.panic(); }", raw), vec!["T0023"]);
+    assert_eq!(codes("depart { Raw.panic(\"no\"); }"), vec!["T0090"]);
+    // The raw parts of a `String` are unsafe.
+    let parts = "depart { let s = String.from(\"abc\"); let t = unsafe(\"live\") { Raw.string_from(Raw.string_addr(s) + 1, 2) }; say(t); say(s); }";
+    assert_eq!(codes_with(parts, raw), Vec::<&str>::new());
+    assert_eq!(codes(parts), vec!["T0090", "T0090"]);
+    assert_eq!(codes_with("depart { let s = String.new(); let a = Raw.string_addr(s); }", raw), vec!["T0083"]);
+    assert_eq!(codes_with("depart { let a = unsafe(\"x\") { Raw.string_addr(1) }; }", raw), vec!["T0021"]);
+    assert_eq!(codes_with("depart { let a: u64 = unsafe(\"x\") { Raw.string_from(0, 0) }; }", raw), vec!["T0021"]);
+    for (name, op) in [("panic", RawOp::Panic), ("string_addr", RawOp::StringAddr), ("string_from", RawOp::StringFrom)]
+    {
+        assert_eq!(RawOp::from_name(name), Some(op));
+    }
+}
+
+#[test]
+fn string_slice_comes_from_the_core_library() {
+    // The shipped core declares it; `--no-core` leaves it out.
+    ok("depart { let s = String.from(\"abc\"); say(s.slice(0, 1)); }");
+    assert!(!builtin_member(Ty::String, "slice"));
+    let no_core = CheckOptions { unstable_raw: false, no_core: true };
+    assert_eq!(codes_with("depart { let s = String.from(\"abc\"); say(s.slice(0, 1)); }", no_core), vec!["T0091"]);
+    assert_eq!(codes("depart { let s = String.from(\"abc\"); say(s.slice(0)); }"), vec!["T0023"]);
+    assert_eq!(codes("depart { let s = String.from(\"abc\"); say(s.slice(0, true)); }"), vec!["T0021"]);
 }

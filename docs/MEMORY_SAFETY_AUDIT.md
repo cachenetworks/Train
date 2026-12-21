@@ -143,16 +143,19 @@ Internal review, 2026-12-21, Linux x86-64. No independent review.
   core library unless the compiler was started with `--unstable-raw` (`T0090`),
   and reject it outside an `unsafe("reason")` block in any case (`T0083`). The
   first check does not depend on the second, so an `unsafe` block alone unlocks
-  nothing. Source text cannot turn the switch on. The core library has no code
-  today, so in an ordinary build no program can contain a raw operation; this
+  nothing. Source text cannot turn the switch on. When this was written the
+  core library had no code (it has since, see the next section), so in an
+  ordinary build no program could contain a raw operation; this
   is tested (`tests/compile-fail/raw_reserved*`, every `tests/run-pass` program
   re-checked under the switch in `modes.rs`).
 - **Safe code.** Unchanged. `Raw` is a namespace only where no local, type or
   carriage has that name (`tests/run-pass/raw_name_shadowed`), and a program
   without `Raw.` calls lowers exactly as before: the new TIR intrinsic and
   runtime entry points are reached only from a checked `Raw.` call.
-- **Collections.** The primitives neither take nor return `String`, `Vec` or
-  `Slice`, so they give no way to forge one or to obtain a buffer's address.
+- **Collections.** The seven primitives neither take nor return `String`,
+  `Vec` or `Slice`, so they give no way to forge one or to obtain a buffer's
+  address. (`Raw.string_addr` and `Raw.string_from`, added later, do meet a
+  `String`; see the next section.)
   Ownership and borrow checking of values that sit next to an address is
   unchanged (`raw_moves`, `raw_moved_owner` under `tests/modes/unstable-raw`).
 - **The collector's assumption.** The Phase 4 text above says that escape
@@ -177,3 +180,58 @@ Internal review, 2026-12-21, Linux x86-64. No independent review.
 - **`--no-core`.** Removes the two prelude declarations and reports uses of
   their names (`T0091`). It adds no operation and disables no check; a program
   accepted under it is also accepted, with the same meaning, without it.
+
+## Core library code and the raw parts of `String` (D-095)
+
+Internal review, 2026-12-21, Linux x86-64. No independent review. This
+replaces two statements of the section above: the core library now has code,
+and two primitives now meet a `String`.
+
+- **What was added.** The core library's functions and `impl` blocks are
+  compiled, `impl String` is allowed there, and three primitives exist for
+  that code: `Raw.panic` (no memory access), `Raw.string_addr` (the address of
+  a string's bytes) and `Raw.string_from` (a new string copied from an
+  address). `String.slice` is now Train code in `core/prelude.carriage` that
+  uses them.
+- **Unsafe code that every program now contains.** A program that calls
+  `slice` runs four `unsafe` blocks of the core library. Their argument: `self`
+  is borrowed for the call, so its buffer is neither changed nor freed while
+  the address is held; the two `read8` calls are guarded by `start < n` and
+  `end < n`; the copied range is inside the string because
+  `start <= end <= n` was checked first, with a panic otherwise. The checks
+  and their messages are the ones the C and Train runtimes had, and the
+  run-fail and parity suites compare them between the two compilers.
+- **Who can reach the new primitives.** As before: the core library, or any
+  carriage under `--unstable-raw`, and inside `unsafe` except for `Raw.panic`.
+  A core library is a directory the user points the compiler at (`--core`,
+  `TRAIN_CORE`); one that is not the shipped one can contain any `unsafe`
+  code, exactly as it could already contain any `extern "C"` call's worth of
+  trust. `impl String` outside it is still rejected (`T0062`).
+- **What `Raw.string_addr` does not do.** It does not copy, move or share the
+  string, and the collector does not see the address: in `trainc` it is the
+  buffer address plus 8, which is never treated as a root, so holding it keeps
+  nothing alive. Using it after the string changed or died, or writing
+  through it, is undefined behaviour (a write would also bypass copy-on-write
+  of a shared buffer). There is no such operation for `Vec` or `Slice`.
+- **What `Raw.string_from` guarantees.** The result is an ordinary buffer
+  record (`collections.c` op 0, `raw_string_from` in `rt.carriage`): owned,
+  swept and dropped like any other string, never aliasing the source. It does
+  not validate UTF-8; bytes that are not UTF-8 are the caller's fault and can
+  make later character decoding misbehave.
+- **The built-in/core boundary.** A core library cannot replace a built-in
+  operation (`T0092`), so the checked operations a program relies on cannot be
+  swapped for unchecked ones by a core library that looks ordinary.
+- **Collector pacing (`collections.c`).** Found while measuring: a sweep inside
+  a callee reset the one allocation counter all frames shared, so a caller
+  looping over a function that sweeps after allocating never reached its own
+  threshold and its garbage grew without bound (800 MB instead of 25 MB in the
+  slice benchmark, and in existing programs with such a helper). The counter
+  and threshold are now per frame. This changes when a sweep runs, never what
+  one frees. `tests/runtime_ownership.c` covers it.
+- **Sanitizers.** `tests/runtime_ownership.c`, with the new pacing case, was
+  built with `-fsanitize=address,undefined` and passes. The rest of
+  `scripts/check_ownership.py` did not run: `tests/runtime_tasks.c` no longer
+  compiles against `collections.c` (it calls `allocate` with two arguments
+  and a `leave_frame` that does not exist; this predates D-095). So no
+  compiled Train program was run under a sanitizer for this change.
+

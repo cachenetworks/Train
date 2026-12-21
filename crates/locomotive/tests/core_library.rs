@@ -351,3 +351,25 @@ fn trainself_agrees_with_trainc_on_core_code() {
     let _ = std::fs::remove_dir_all(&home);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// The drivers that read no files (the stdin test drivers, the language
+/// server's fallback) carry the core library inside the front end:
+/// `selfhost/src/prelude.carriage` holds the bytes of `core/prelude.carriage`.
+/// `scripts/embed_core.py` rewrites them.
+#[test]
+fn the_embedded_core_is_the_core_library() {
+    let root = repo();
+    let core = norm(&std::fs::read(root.join("core/prelude.carriage")).unwrap());
+    let host = norm(&std::fs::read(root.join("selfhost/src/prelude.carriage")).unwrap());
+    let open = "fn embedded() -> Vec<i64> {\n";
+    let start = host.find(open).expect("`embedded` is declared") + open.len();
+    let end = start + host[start..].find("\n}\n").expect("`embedded` ends");
+    let body = &host[start..end];
+    let list = &body[body.find('[').unwrap() + 1..body.rfind(']').unwrap()];
+    let embedded: Vec<u8> =
+        list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
+    assert!(
+        embedded == core.as_bytes(),
+        "selfhost/src/prelude.carriage does not hold core/prelude.carriage: run scripts/embed_core.py, then scripts/trainself_bootstrap.py --update"
+    );
+}

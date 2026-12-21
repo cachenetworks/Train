@@ -108,10 +108,20 @@ slices use the same indexing and `for` syntax as arrays.
 ## Raw storage primitives
 
 `Raw.alloc(n)`, `Raw.free(a)`, `Raw.read8(a)`, `Raw.write8(a, v)`,
-`Raw.read64(a)`, `Raw.write64(a, v)` and `Raw.copy(to, from, n)` add no
-syntax: they are `postfix` method-call forms on the identifier `Raw`. `Raw` is
-not a keyword; a local, type or boarded carriage of that name takes precedence.
+`Raw.read64(a)`, `Raw.write64(a, v)`, `Raw.copy(to, from, n)`,
+`Raw.string_addr(s)`, `Raw.string_from(a, n)` and `Raw.panic("message")` add
+no syntax: they are `postfix` method-call forms on the identifier `Raw`. `Raw`
+is not a keyword; a local, type or boarded carriage of that name takes
+precedence.
 See [specification section 9.5](SPECIFICATION.md#95-raw-storage-primitives).
+
+## The core library
+
+`core/prelude.carriage` is an ordinary `carriage` file. It adds no syntax
+either: `impl String { ... }` there is the `impl` item of this grammar with
+the type name `String`; which items the core library may hold is a check
+(T0093), not grammar. See
+[specification section 9.7](SPECIFICATION.md#97-the-core-library).
 
 ## Advanced syntax restrictions
 

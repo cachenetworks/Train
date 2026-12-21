@@ -281,6 +281,14 @@ pub enum RawOp {
     Write64,
     /// `Raw.copy(to, from, bytes)`; the ranges may overlap.
     Copy,
+    /// `Raw.panic("message")`: stop the program as a built-in check does.
+    /// Not an unsafe operation.
+    Panic,
+    /// `Raw.string_addr(s)`: the address of the first byte of `s`.
+    StringAddr,
+    /// `Raw.string_from(addr, bytes)`: a new `String` holding a copy of the
+    /// bytes at `addr`.
+    StringFrom,
 }
 
 impl RawOp {
@@ -293,6 +301,9 @@ impl RawOp {
             "read64" => RawOp::Read64,
             "write64" => RawOp::Write64,
             "copy" => RawOp::Copy,
+            "panic" => RawOp::Panic,
+            "string_addr" => RawOp::StringAddr,
+            "string_from" => RawOp::StringFrom,
             _ => return None,
         })
     }
@@ -307,6 +318,9 @@ impl RawOp {
             RawOp::Read64 => (&[Ty::U64], Ty::U64),
             RawOp::Write64 => (&[Ty::U64, Ty::U64], Ty::Unit),
             RawOp::Copy => (&[Ty::U64, Ty::U64, Ty::U64], Ty::Unit),
+            RawOp::Panic => (&[Ty::Str], Ty::Never),
+            RawOp::StringAddr => (&[Ty::String], Ty::U64),
+            RawOp::StringFrom => (&[Ty::U64, Ty::U64], Ty::String),
         }
     }
 }
@@ -332,8 +346,6 @@ pub enum BuiltinOp {
     StringPushStr,
     /// `&mut`: append a `char`.
     StringPush,
-    /// Copy of the bytes `a..b` (must be on character boundaries).
-    StringSlice,
     VecNew,
     VecFrom,
     VecLen,
@@ -611,7 +623,7 @@ fn collection_name(ty: Ty) -> Option<&'static str> {
 /// cannot redefine one of these (`T0092`). docs/INTRINSICS.md lists them.
 pub fn builtin_member(ty: Ty, name: &str) -> bool {
     match ty {
-        Ty::String => matches!(name, "new" | "from" | "len" | "push" | "push_str" | "slice"),
+        Ty::String => matches!(name, "new" | "from" | "len" | "push" | "push_str"),
         Ty::Vec(_) => matches!(name, "new" | "from" | "len" | "push" | "pop" | "slice"),
         Ty::Slice(_) => name == "len",
         _ => false,
@@ -3497,7 +3509,7 @@ impl Checker {
             self.skip_args(args);
             return Ty::Error;
         };
-        if self.unsafe_depth == 0 {
+        if self.unsafe_depth == 0 && op != RawOp::Panic {
             self.err(Diagnostic::error(
                 "T0083",
                 format!("call to unsafe function `Raw.{method}` requires an unsafe block with a reason"),
@@ -3505,7 +3517,22 @@ impl Checker {
             ));
         }
         let (params, result) = op.signature();
-        self.check_args(args, params, &format!("`Raw.{method}`"), e.span);
+        match (op, args) {
+            // The message is part of the program text, as a built-in check's is.
+            (RawOp::Panic, [a]) => {
+                let literal =
+                    matches!(&a.kind, ExprKind::Str(parts) if parts.iter().all(|p| matches!(p, StrPart::Lit(_))));
+                if literal {
+                    self.expr(a, Some(Ty::Str));
+                } else {
+                    self.expr(a, Some(Ty::String));
+                    self.err(
+                        Diagnostic::error("T0021", "`Raw.panic` takes a string literal", a.span).label("not a literal"),
+                    );
+                }
+            }
+            _ => self.check_args(args, params, &format!("`Raw.{method}`"), e.span),
+        }
         self.info.resolved.insert(e.id, Resolved::Raw(op));
         result
     }
@@ -3613,7 +3640,6 @@ impl Checker {
         let (op, params, result): (BuiltinOp, Vec<Ty>, Ty) = match (rt, method) {
             (Ty::String, "len") => (BuiltinOp::StringLen, vec![], Ty::U64),
             (Ty::String, "push") => (BuiltinOp::StringPush, vec![Ty::Char], Ty::Unit),
-            (Ty::String, "slice") => (BuiltinOp::StringSlice, vec![Ty::U64, Ty::U64], Ty::String),
             (Ty::String, "push_str") => {
                 self.require_mut_receiver(e, receiver, method);
                 if args.len() != 1 {

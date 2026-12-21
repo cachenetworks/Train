@@ -1,0 +1,20 @@
+// error: T0021 T0021 T0023 T0021 T0083 T0083 T0021
+depart {
+    let reason = String.from("stored");
+    let n = 3;
+    if n > 5 {
+        Raw.panic(reason);
+    }
+    if n > 6 {
+        Raw.panic("interpolated {n}");
+    }
+    if n > 7 {
+        Raw.panic();
+    }
+    if n > 8 {
+        Raw.panic(n);
+    }
+    let at = Raw.string_addr(reason);
+    let copy = Raw.string_from(at, 1);
+    let wrong = unsafe("a `String` is expected") { Raw.string_addr(n) };
+}

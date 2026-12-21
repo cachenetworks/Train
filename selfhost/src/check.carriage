@@ -2986,7 +2986,6 @@ impl Checker {
         if self.unsafe_depth == 0 && !panic {
             self.diag(String.from("T0083"), "call to unsafe function `Raw.{mname}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
         }
-        self.builtin_args("`Raw.{mname}`", margs, ps, span);
         if panic && margs.len() == 1 {
             // The message is part of the program text, as a built-in check's is.
             let mut literal = false;
@@ -3002,10 +3001,15 @@ impl Checker {
                 },
                 _ => {},
             }
-            if !literal {
+            if literal {
+                self.expr(margs[0], Ty.Text);
+            } else {
+                self.expr(margs[0], Ty.Str);
                 self.diag(String.from("T0021"), String.from("`Raw.panic` takes a string literal"), self.tree.wide[margs[0] as u64]);
                 self.label(String.from("not a literal"));
             }
+        } else {
+            self.builtin_args("`Raw.{mname}`", margs, ps, span);
         }
         ret
     }
@@ -3333,10 +3337,6 @@ impl Checker {
                 }
             }
             return Ty.Unit;
-        }
-        if mname == String.from("slice") {
-            self.slice_bounds(margs, span);
-            return Ty.Str;
         }
         let mut i: u64 = 0;
         while i < margs.len() { self.check_expr(margs[i], Ty.Infer); i += 1; }
