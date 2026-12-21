@@ -8,9 +8,13 @@
 #
 # aarch64-linux: needs clang, ld.lld, qemu-aarch64 and an aarch64 glibc
 #   sysroot ($TRAIN_A64_SYSROOT, default /usr/aarch64-linux-gnu).
-# windows-gnu: needs clang, ld.lld, the mingw-w64 CRT and headers
-#   (/usr/x86_64-w64-mingw32), x86_64-w64-mingw32-gcc and wine. The target is
-#   x86_64-w64-mingw32 (UCRT), not MSVC.
+# windows-gnu: needs wine. The target is x86_64-w64-mingw32 (UCRT), not MSVC.
+#   With a Windows clang that runs under Wine (an unpacked llvm-mingw:
+#   $TRAIN_WINDOWS_CLANG_DIR is its bin directory, or clang.exe is already in
+#   a WINEPATH directory) everything is done by Windows programs, as on
+#   Windows; see "With a Windows clang" below. Otherwise it needs clang,
+#   ld.lld, the mingw-w64 CRT and headers (/usr/x86_64-w64-mingw32),
+#   x86_64-w64-mingw32-gcc and llvm-pdbutil, and follows the steps below.
 # macos: needs clang only. Compiles the merged compiler IR with the macOS
 #   platform files (platform_macos.ll, fs_macos.ll) to Mach-O objects for
 #   arm64 and x86_64; nothing is linked or run here. macOS itself is checked
@@ -29,6 +33,16 @@
 #    (`train build`); the program must run under the emulator.
 # 5. windows-gnu: `trainself -g` must emit CodeView (structural check).
 # 6. aarch64-linux: fs_unix.ll honours O_NOFOLLOW (scripts/cross/nofollow_check.ll).
+#
+# With a Windows clang (windows-gnu only):
+# a. scripts/trainself_bootstrap.py --wine --install: clang.exe links the
+#    seeds, trainself.exe reaches the fixed point and equals the seeds, and
+#    builds train.exe, trainfmt.exe, trainlint.exe and trainlsp.exe.
+# b. scripts/trainself_tool_check.py --wine --cases: the run-pass/run-fail
+#    cases and check.train as in step 3, and the end-to-end checks of the
+#    tools (`train new`, `depart`, `test`, `fmt`, `lint`, ..., `trainfmt`,
+#    `trainlint`, `trainlsp`), each with its expected output.
+# c. Step 5, with the PDB written by the Windows lld.
 #
 # How trainself reaches clang: it runs $TRAIN_CLANG (or --clang). On
 # aarch64-linux that is a two-line wrapper adding --target and --sysroot.
@@ -49,7 +63,7 @@ skip() { echo "skipped: $*"; exit 0; }
 need() { command -v "$1" >/dev/null 2>&1 || skip "$1 not found"; }
 ulimit -s unlimited 2>/dev/null
 CLANG="${TRAIN_HOST_CLANG:-clang}"
-need "$CLANG"
+[ "$TARGET" = windows-gnu ] || need "$CLANG"
 
 case "$TARGET" in
 aarch64-linux)
@@ -62,7 +76,7 @@ aarch64-linux)
     run() { qemu-aarch64 -L "$SYSROOT" "$@"; }
     ;;
 windows-gnu)
-    need ld.lld; need wine; need x86_64-w64-mingw32-gcc; need llvm-pdbutil
+    need wine
     TFLAGS=(--target=x86_64-w64-mingw32 -fuse-ld=lld)
     LFLAGS=(-Wl,--stack,268435456)
     PLAT=windows; EXE=".exe"
@@ -75,6 +89,32 @@ windows-gnu)
     trap 'wineserver -k 2>/dev/null' EXIT
     wine cmd /c exit >/dev/null 2>&1
     run() { wine "$@"; }
+    if [ -n "${TRAIN_WINDOWS_CLANG_DIR:-}" ]; then
+        [ -f "$TRAIN_WINDOWS_CLANG_DIR/clang.exe" ] || { echo "FAIL: no clang.exe in $TRAIN_WINDOWS_CLANG_DIR"; exit 1; }
+        export WINEPATH="$(winepath -w "$TRAIN_WINDOWS_CLANG_DIR")${WINEPATH:+;$WINEPATH}"
+    fi
+    if wine clang.exe --version >/dev/null 2>&1; then
+        echo "clang (Windows, under Wine): $(wine clang.exe --version 2>/dev/null | head -1 | tr -d '\r')"
+        unset TRAIN_CLANG TRAIN_RAILWAY TRAIN_RT TRAIN_CORE
+        # a. Seeds, fixed point and the tools.
+        if python3 -B "$ROOT/scripts/trainself_bootstrap.py" --wine --install "$WORK/inst"; then ok; else echo "FAIL: bootstrap under Wine"; exit 1; fi
+        # b. Cases and tools; its own counts are added to these.
+        python3 -B "$ROOT/scripts/trainself_tool_check.py" "$WORK/inst" --wine --cases --work "$WORK/check" | tee "$WORK/check.log"
+        counts="$(sed -n 's/^tool check .*: \([0-9]*\) passed, \([0-9]*\) failed$/\1 \2/p' "$WORK/check.log")"
+        if [ -z "$counts" ]; then bad "the tool check did not finish"; else PASS=$((PASS + ${counts% *})); FAIL=$((FAIL + ${counts#* })); fi
+        # c. CodeView (D-086), structurally: lld writes a PDB naming the source.
+        cd "$WORK"
+        printf 'depart {\n    say("debug");\n}\n' >dbg.train
+        if run inst/trainself.exe dbg.train -g -o dbg.exe --keep-ir --link -Wl,--pdb=dbg.pdb >build.log 2>&1 && grep -q '!"CodeView", i32 1' dbg.exe.ll \
+            && [ "$(run ./dbg.exe | tr -d '\r')" = debug ]; then
+            if ! command -v llvm-pdbutil >/dev/null 2>&1; then [ -s dbg.pdb ] && ok || bad "no PDB"
+            elif llvm-pdbutil dump -l dbg.pdb 2>/dev/null | grep -q 'dbg.train'; then ok; else bad "the PDB does not name dbg.train"; fi
+        else bad "CodeView debug information"; fi
+        echo "$TARGET check (Windows clang under Wine): $PASS passed, $FAIL failed"
+        [ "$FAIL" = 0 ]; exit
+    fi
+    echo "no Windows clang under Wine (set TRAIN_WINDOWS_CLANG_DIR): replaying trainself's clang command lines with the host clang"
+    need "$CLANG"; need ld.lld; need x86_64-w64-mingw32-gcc; need llvm-pdbutil
     ;;
 macos)
     PLAT=macos

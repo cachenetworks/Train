@@ -211,9 +211,12 @@ pub fn exit(status: i32) {
 fn set_path(which: i32, path: Vec<i64>) {
     unsafe("selects a path buffer") { loco_fs_pick(which); };
     unsafe("empties the path buffer") { loco_fs_clear(); };
+    // In a Windows verbatim path (`\\?\...`) only `\` separates (see loader.open_path).
+    let verbatim = path.len() > 4 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92;
     let mut i: u64 = 0;
     while i < path.len() {
-        let c = path[i] as i32;
+        let mut c = path[i] as i32;
+        if verbatim && c == 47 { c = 92; }
         unsafe("appends one byte to the path buffer") { loco_fs_push(c); };
         i += 1;
     }

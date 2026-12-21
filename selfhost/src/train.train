@@ -541,11 +541,24 @@ fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     out
 }
 
+// The clang to run: TRAIN_CLANG, else `clang` on PATH, else the default
+// Windows install.
 fn find_clang() -> Vec<i64> {
     let named = sys.env(sys.b(String.from("TRAIN_CLANG")));
     if named.ok && named.text.len() > 0 { return named.text; }
+    if on_path(sys.b(String.from("clang"))).len() > 0 { return sys.b(String.from("clang")); }
     if windows() && sys.is_file(sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe"))) { return sys.b(String.from("C:/Program Files/LLVM/bin/clang.exe")); }
     sys.b(String.from("clang"))
+}
+
+// Whether it is known that no clang can be run: none is named, PATH can be
+// read and has none, and (Windows) none is in the working directory, which
+// cmd.exe searches first, or at the default install.
+fn clang_missing() -> bool {
+    if clang_available() { return false; }
+    let path = sys.env(sys.b(String.from("PATH")));
+    if !path.ok { return false; }
+    !(windows() && sys.is_file(sys.b(String.from("clang.exe"))))
 }
 
 fn find_rt() -> Vec<i64> {
@@ -644,6 +657,10 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
     if o.native { return link_native(o, p, ir_path, rt, exe); }
+    if clang_missing() {
+        sys.remove(ir_path);
+        return String.from("clang not found: it turns the compiler's LLVM IR into an executable on this platform. Install LLVM so that `clang` is on PATH, or set TRAIN_CLANG to a clang");
+    }
     let clang = find_clang();
     let mut platform = sys.b(String.from("platform_unix.ll"));
     if windows() { platform = sys.b(String.from("platform_windows.ll")); }
@@ -845,7 +862,38 @@ fn on_path(name: Vec<i64>) -> Vec<i64> {
     Vec.new()
 }
 
+// One word of a debugger's command line. On Windows a word of plain
+// characters is passed as it is and only the others are quoted, which is the
+// command line the Rust tool builds: a program that reads its raw command
+// line (`cmd /c echo`) sees the same text from both. Elsewhere every word is
+// quoted for the shell.
+fn word(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
+    if !windows() { return quoted(command, bytes); }
+    let mut plain = bytes.len() > 0;
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        let safe = (c >= 48 && c <= 58) || (c >= 64 && c <= 90) || (c >= 97 && c <= 122)
+            || c == 95 || c == 45 || c == 46 || c == 47 || c == 92 || c == 61 || c == 43 || c == 44 || c == 126;
+        if !safe { plain = false; }
+        i += 1;
+    }
+    if !plain { return quoted(command, bytes); }
+    let mut out = command;
+    out.push(32);
+    sys.cat(out, bytes)
+}
+
 // Whether `program` can be started: a path to a file, or a name on `PATH`.
+fn has_separator(program: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < program.len() {
+        if program[i] == 47 || program[i] == 92 { return true; }
+        i += 1;
+    }
+    false
+}
+
 fn startable(program: Vec<i64>) -> bool {
     let mut i: u64 = 0;
     while i < program.len() {
@@ -922,15 +970,19 @@ fn cmd_debug(o: Opts) {
     }
     if !startable(program) {
         let shown = sys.t(program);
-        let why = sys.open_error(program);
+        // The Rust tool's wording: on Windows its process launcher says this
+        // for a bare name it cannot find on PATH; a path is handed to the
+        // system, which says whether the file or its directory is missing.
+        let mut why = sys.open_error(program);
+        if windows() && !has_separator(program) { why = String.from("program not found"); }
         tool_error("could not start `{shown}`: {why}");
     }
     let mut command: Vec<i64> = Vec.new();
     if windows() { command.push(34); }
-    command = quoted(command, program);
+    command = word(command, program);
     k = 0;
     while k < args.len() {
-        command = quoted(command, args[k]);
+        command = word(command, args[k]);
         k += 1;
     }
     if windows() { command.push(34); }
@@ -1713,10 +1765,22 @@ fn cmd_login(o: Opts) {
 
 // ---- doc (Manual) ----
 
-// The Unix wording for a path that could not be created or written (on
-// Windows, the wording for a missing path).
+// The operating system's wording for a path that could not be created or
+// written, as the Rust tool reports it. Windows: a directory where a file is
+// to be written refuses access, a file where a directory is to be created
+// already exists, and anything else is a missing path.
 fn write_error(path: Vec<i64>) -> String {
-    if windows() { return sys.open_error(path); }
+    if windows() {
+        if sys.is_dir(path) { return String.from("Access is denied. (os error 5)"); }
+        let mut above = project.parent_dir(path);
+        while above.ok {
+            let k = sys.kind(above.dir);
+            if k == 2 { break; }
+            if k != 0 { return String.from("Cannot create a file when that file already exists. (os error 183)"); }
+            above = project.parent_dir(above.dir);
+        }
+        return sys.open_error(path);
+    }
     if sys.is_dir(path) { return String.from("Is a directory (os error 21)"); }
     let mut up = project.parent_dir(path);
     while up.ok {

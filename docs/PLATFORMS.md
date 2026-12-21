@@ -6,7 +6,8 @@ Valgrind race, memcheck and fuzz scripts on Linux.
 
 | Platform | Toolchain | Status |
 |----------|-----------|--------|
-| Windows 11 x86_64 (MSVC) | Rust 1.97, MSVC Build Tools linker | **Supported.** Full suite passes; CI (`windows-latest`) |
+| Windows 11 x86_64 (MSVC) | Rust 1.97, MSVC Build Tools linker | **Supported** (the Rust tools). CI (`windows-latest`); see "The Rust workspace on Windows" below for the last run |
+| Windows x86-64, the Train-written toolchain | clang (LLVM for Windows with the Visual Studio libraries, or llvm-mingw) and Python 3; no Rust | **Supported** (D-098). Installed by `scripts\install.ps1`; checked on `windows-latest` with both kinds of clang by `.github/workflows/platforms-windows.yml` (below) |
 | Linux x86_64 (glibc 2.41, Debian 13) | Rust 1.100, GCC 14 | **Supported.** Full suite, Helgrind/DRD race check, memcheck of every run-pass/run-fail program, fuzzing; CI (`ubuntu-latest`) |
 | macOS (arm64, x86_64) | Apple clang, python3; no Rust | **Train-written toolchain supported** (`trainself`, `train`, `trainfmt`, `trainlint`, `trainlsp`, installed by `scripts/install.sh`); CI (`macos-latest`, `macos-15-intel`), see "macOS" below. **The Rust tools (`trainc`, `--rust`) are not supported there:** trainc's C runtime needs `strfromd`, which macOS lacks, and its Mach-O debug information has object-level tests only; the Rust workspace was not built or tested on macOS |
 | Linux arm64, Windows arm64 | — | **Untested** with trainc. Windows ARM64 COFF relocations are unsupported by the current Cranelift backend. The self-hosted `trainself` passed its checks on Linux arm64 under qemu-user (2026-12-21, below) |
@@ -57,7 +58,8 @@ pthreads, `fs_unix.ll` and the `train` tool written in Train:
 
 These are the numbers of 2026-12-20. On 2026-12-21 the parity scoreboard
 through `trainself` is 337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 (PROGRESS.md).
-Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21.
+Windows was re-run natively after these changes: see "The Train-written
+toolchain on Windows x86-64" below.
 
 One Unix defect was found and fixed: `loco_run` in `cli.ll` returned the raw
 `system()` wait status (see CHANGELOG). macOS and Linux arm64 were not run.
@@ -71,7 +73,7 @@ executable without clang, an assembler or a linker. It has one target:
 |----------|--------------------|
 | Linux x86-64, glibc | **Supported.** ELF64 `ET_EXEC`, dynamically linked against `libc.so.6` and `libm.so.6` through `/lib64/ld-linux-x86-64.so.2` |
 | Linux x86-64 with another C library (musl) | **Not supported, not detected.** The executable names glibc's loader and library names and will not start |
-| Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal has been run on macOS arm64 and x86-64 (by `trainself` and by `train build --backend native`; "macOS" below); Windows and Linux arm64 were not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
+| Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal has been run on macOS arm64 and x86-64 (by `trainself` and by `train build --backend native`; "macOS" below); and on Windows x86-64 (`trainself` and `train`, natively and under Wine; `scripts/trainself_tool_check.py`); Linux arm64 was not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
 
 Limits: no debug information (`-g` is refused), `--link` accepts only `.ll`
 files (anything that needs a linker is refused), the code is optimised only
@@ -87,8 +89,149 @@ itself natively without it (below).
 |----------|------------------------------|-----------------------------------|----------|
 | Linux x86-64 (glibc) | **Run.** Train-written tools from the IR seeds with clang and python3, no Rust | **Run.** Native rebuild to a fixed point, `PATH` without clang | As before |
 | Linux arm64 and other Unix | Not run. `train` does not fall back to the native back end there | Refused (native back end) | As before |
-| Windows | `scripts/install.ps1` is unchanged: it installs the Rust tools. `python scripts/trainself_bootstrap.py --install DIR` builds the Train-written tools there by hand | Refused | n/a |
+| Windows x86-64 | **Run** (`scripts\install.ps1`, D-098). Train-written tools from the IR seeds with clang and Python 3, no Rust; see the next section | Refused (the native back end writes Linux executables only) | `scripts\install.ps1 -Rust`, as before |
 | macOS arm64 and x86-64 | **Run** ("macOS" below). Train-written tools from the IR seeds with Apple clang and python3, no Rust. `train` never falls back to the native back end there: without clang a build fails | Refused (native back end) | Not supported |
+
+## The Train-written toolchain on Windows x86-64 (D-098)
+
+`scripts\install.ps1` (Windows PowerShell 5.1 or PowerShell 7) builds the
+Train-written toolchain from the LLVM IR seeds with clang and Python 3 and
+installs it in `%TRAIN_HOME%\toolchains\selfhost` (default `TRAIN_HOME`
+`%USERPROFILE%\.train`), with `.cmd` launchers for `train`, `trainself`,
+`trainfmt`, `trainlint`, `trainlsp` and `signal` in `%TRAIN_HOME%\bin`. No
+Rust is used. `-Rust` installs the Rust tools as before.
+
+| clang | Target | Needs | Status |
+|-------|--------|-------|--------|
+| LLVM for Windows (`C:\Program Files\LLVM`) | `x86_64-pc-windows-msvc` | Visual Studio Build Tools with the C++ workload (its linker inputs and the Windows SDK) | **Run** on `windows-latest` |
+| [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (UCRT, x86_64) | `x86_64-w64-windows-gnu` | Nothing else: unpack it and put its `bin` on `PATH` | **Run** on `windows-latest` and under Wine |
+| MSYS2 clang, clang-cl, GCC | | | Not run |
+
+How the tools find clang: `TRAIN_CLANG`, else `clang` on `PATH`, else
+`C:\Program Files\LLVM\bin\clang.exe`. When there is none, `train` and
+`trainself` say `clang not found` and how to provide one instead of running a
+command that does not exist. The native back end is not ported: `--backend
+native` and `TRAIN_BACKEND=native` are refused on Windows with a message, and
+there is no fallback to it. Windows arm64 was not run.
+
+What is checked, by `.github/workflows/platforms-windows.yml` on
+`windows-latest` (Windows Server 2025 image `windows-2025-vs2026`, Python
+3.12), once with the runner's LLVM (clang 20.1.8, MSVC target) and once with
+llvm-mingw 20261215 (clang 23.1.8) fetched by checksum, with the runner's LLVM
+moved out of the way in that job. `cargo` and `rustc` are deleted from the
+machine's `PATH` first and the job fails if either can still be found.
+
+1. `python scripts\trainself_bootstrap.py --install DIR`: clang links the
+   seeds, `trainself.exe` recompiles itself and the runtime to the same IR
+   (the fixed point) which equals the checked-in seeds, and builds
+   `train.exe`, `trainfmt.exe`, `trainlint.exe` and `trainlsp.exe`.
+2. `python scripts\trainself_tool_check.py DIR --cases`: every run-pass and
+   run-fail case of `tests/parity-baseline.txt` (146) and
+   `selfhost/rt/check.train` (4 checks) built by `trainself.exe` and run, and
+   the end-to-end tool checks, each against expected output, exit status and
+   files: `train version`, `help`, `new`, `init`, `depart`, `run` from a
+   subdirectory, `assemble`/`build` in both profiles, `inspect` (also a type
+   error, drawn and as JSON), `test` (tickets, `test_*` functions, filters, a
+   failing assertion, a hanging test killed by `--timeout`), `fmt` and
+   `fmt --check` (LF and CRLF files), `lint`, `lint --strict`, `repair` and
+   `--dry-run`, `doc`, `clean`, path dependencies and `freight.lock`,
+   `--locked`, `publish --local` and a Depot dependency, `login`, Railway and
+   `--no-railway`, a project and a toolchain in directories with spaces,
+   `speedtest`, `debug --debugger` with a stand-in debugger, `repl` (LF and
+   CRLF input), `--backend`; `trainself` (default output name, `--emit-ir`,
+   `-g` with CodeView, `--check`, CRLF sources, line endings of a program's
+   output); `trainfmt`; `trainlint`; and `trainlsp` over JSON-RPC
+   (`initialize`, diagnostics on open, formatting, document symbols,
+   `shutdown`, with exact `Content-Length` framing on a binary standard
+   output).
+3. `scripts\install.ps1` under Windows PowerShell 5.1 with `TRAIN_HOME` in a
+   directory with a space: the output must show the fixed point and the
+   layout must be complete (no `trainc`, no leftover staging directory).
+4. With only the launcher directory added to `PATH`, from `cmd.exe`:
+   `train new`, `depart`, `test`, `fmt --check`, `lint --strict`,
+   `assemble --release`, the release program on its own, `trainself
+   --emit-ir`, `trainfmt --check`, `trainlint --strict`; then the outputs are
+   compared and `train depart` is run again from PowerShell.
+5. The tool checks of step 2 (without the cases) against the installed
+   toolchain.
+
+Results of the run of 2026-12-22
+(<https://github.com/cachenetworks/Train/actions/runs/50831786610>), both
+jobs green:
+
+| | MSVC target (clang 20.1.8) | llvm-mingw (clang 23.1.8) |
+|-|----------------------------|---------------------------|
+| 1. Fixed point, seeds equal | yes | yes |
+| 2. Cases and tool checks | 255 passed, 0 failed (150 + 105; the missing-clang group skipped) | 260 passed, 0 failed (150 + 110) |
+| 3. `install.ps1` | installed, layout complete | installed, layout complete |
+| 4. New project from `cmd.exe` and PowerShell | passed; a debug build leaves a PDB | passed; no PDB |
+| 5. Tool checks on the installed toolchain | 105 passed, 0 failed | 110 passed, 0 failed |
+
+From Linux, the same two scripts run the Windows executables under Wine with
+a Windows clang (`--wine`; an unpacked llvm-mingw in a `WINEPATH` directory),
+and `scripts/trainself_cross_check.sh windows-gnu` uses them when
+`TRAIN_WINDOWS_CLANG_DIR` names that clang's `bin` directory. Run on
+2026-12-22 on Arch Linux x86-64 with Wine 11.21 and llvm-mingw 20261215: 262
+checks pass, 0 fail (the bootstrap with its fixed point, 150 cases, 110 tool
+checks, and a PDB that names the source file for `trainself -g` with
+`-Wl,--pdb=`). Without a Windows clang the script
+falls back to replaying `trainself.exe`'s clang command lines with the host
+clang, as described further down (154 checks pass, 0 fail on the same day).
+PowerShell is not run under Wine, so `install.ps1` is checked on Windows only.
+
+What was not run on Windows, or does not work there:
+
+- The check that the tools report a missing clang runs under Wine and in the
+  llvm-mingw job. In the MSVC job it is skipped, because the runner's LLVM
+  sits at the default path where the tools look last.
+- `train debug` was run with a stand-in debugger only; no real debugger
+  (cdb, WinDbg, LLDB, GDB) was started. With the MSVC target a debug
+  build leaves a PDB beside the executable (checked). With llvm-mingw the
+  debug information is still CodeView and lld writes a PDB only when asked
+  (`-Wl,--pdb=`), which `train` does not do (checked: there is none), so
+  `train debug` has no debug information to offer a debugger there.
+- The registry commands (`train publish` to a registry, `login` against a
+  server, registry dependencies) run the system `curl`; on Windows they are
+  exercised only by the Rust workspace's `selfhost_train_tool` test (below),
+  not by the tool check.
+- A program's standard output is a C text stream: `say` ends lines with CRLF
+  on Windows (the same as programs built by `trainc`).
+- The launchers are `.cmd` files, as the Rust install's were: `cmd.exe` and
+  PowerShell find `train`; a POSIX shell (Git Bash) or a program that starts
+  executables without a shell must use `train.cmd` or the `.exe` in
+  `toolchains\selfhost\bin` (for an editor: `trainlsp.exe`).
+- `--from-trainself` (the clang-free rebuild) and the native back end.
+
+### The Rust workspace on Windows
+
+The `rust` job of the same workflow repeats the `windows` job of
+`.github/workflows/ci.yml` on `windows-latest` (it runs only on the
+`ci/windows` branch, for a commit whose message contains `[rust-ci]`). In the
+run of 2026-12-22
+(<https://github.com/cachenetworks/Train/actions/runs/50831786610>):
+
+| Step | Result |
+|------|--------|
+| `cargo fmt --all --check` | passed |
+| `cargo clippy --all-targets --locked -- -D warnings` | passed |
+| `cargo test --locked --no-fail-fast` | passed: 263 tests, 0 failed, 6 ignored. This includes the tests that build the Train-written tools with the runner's clang and compare them with the Rust tools (`selfhost_train_tool`, 22 tests, among them the registry commands against a local server) |
+| Acceptance (`train new`, `depart`, `inspect`, `test`, `assemble --release` with the Rust `train`) | passed |
+| Train frontend tickets (the Rust `train test` in `selfhost/`) | **failed**: `tests/check.ticket::test_unsupported_expressions` is rejected (it is rejected on Linux as well) and the step was stopped at its 20 minute limit before the remaining tickets had run |
+
+What the comparison with the Rust tools showed on Windows and is now the
+tools' behaviour there (each covered by a test that ran in that job):
+
+- A path in the `\\?\` form (what Rust's `canonicalize` returns) is accepted
+  for a source file and a core library directory; the tools
+  convert `/` to `\` in such a path before opening it.
+- Paths that the tools build themselves are shown with `\` in diagnostics,
+  as the Rust tools show them.
+- `train debug --debugger NAME` with a name that is not on `PATH` says
+  `program not found`; with a path that does not exist it gives the system's
+  message (`The system cannot find the path specified. (os error 3)`).
+- One difference remains: the Train-written tools write their own messages
+  through C text streams, so lines end with CRLF on Windows where the Rust
+  tools write LF. The tests compare after removing the carriage returns.
 
 Run on Linux x86-64 (Arch Linux, clang 23) by `cargo test -p locomotive
 --test selfhost_install -- --ignored`, with `PATH` holding only links to `sh`,
@@ -306,9 +449,10 @@ IR), and the script replays that line with the host clang. Linking, and
 `train build`/`train depart` (which run clang from inside the tool), were
 therefore not exercised under Wine. What this proves is the GNU target under
 Wine; native Windows with the MSVC target (`x86_64-pc-windows-msvc`, the
-setting the bootstrap script uses on Windows) was not run, and Windows has
-still not been re-run natively since the changes of 2026-12-20 and
-2026-12-21.
+setting the bootstrap script uses on Windows) was not run in that run. Both
+gaps are closed since: see "The Train-written toolchain on Windows x86-64"
+above for the native Windows runs with both targets and for the Wine run with
+a Windows clang.
 
 **macOS from Linux: compiled to objects only.** `trainself_cross_check.sh
 macos` compiles the merged compiler IR with `platform_macos.ll` and

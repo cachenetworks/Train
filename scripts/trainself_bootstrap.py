@@ -33,6 +33,15 @@ DIR/trainfmt (formatter), DIR/trainlint (linter), DIR/train (project tool)
 and DIR/trainlsp (language server).
 
 clang is $TRAIN_CLANG, else clang on PATH, else the default Windows install.
+On Windows both kinds of clang work: one that targets MSVC (LLVM for Windows,
+which links with the Visual Studio libraries) and one that targets MinGW
+(llvm-mingw, or MSYS2's clang); the linker option that gives the compiler its
+large stack is chosen from `clang -dumpmachine`.
+
+--wine (on Linux) builds and runs the Windows executables under Wine with a
+Windows clang, `clang.exe` in a WINEPATH directory unless $TRAIN_CLANG names
+one: the Windows bootstrap, as a cross check (scripts/trainself_cross_check.sh).
+
 On macOS (arm64 and x86-64) the platform files are platform_macos.ll and
 fs_macos.ll, and the compiler and tools are linked with a 256 MB stack.
 """
@@ -55,13 +64,17 @@ LINT_ENTRY = os.path.join(SELF, "src", "trainlint.train")
 TOOL = os.path.join(SELF, "src", "train.train")
 RUNTIME = os.path.join(RT, "rt.carriage")
 CORE = os.path.join(ROOT, "core")
-WINDOWS = os.name == "nt"
+# Windows executables run under Wine (--wine); set before anything is built.
+WINE = "--wine" in sys.argv[1:]
+WINDOWS = os.name == "nt" or WINE
 MACOS = sys.platform == "darwin"
 PLATFORM = "platform_windows.ll" if WINDOWS else "platform_macos.ll" if MACOS else "platform_unix.ll"
 # trainself lists the Railway directory for an unknown `board railway.*`.
 FS_PLATFORM = "fs_windows.ll" if WINDOWS else "fs_macos.ll" if MACOS else "fs_unix.ll"
 SUFFIX = ".exe" if WINDOWS else ""
 SH = "/bin/sh"
+# What starts a program built here.
+RUNNER = ["wine"] if WINE else []
 MACOS_STACK = "-Wl,-stack_size,0x10000000"
 # The runtime's hand-written IR, installed beside the compiler in rt/.
 RT_FILES = ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "fs_macos.ll", "platform_windows.ll", "platform_unix.ll", "platform_macos.ll")
@@ -71,6 +84,9 @@ def find_clang():
     named = os.environ.get("TRAIN_CLANG")
     if named:
         return named
+    if WINE:
+        # Wine finds it in the WINEPATH directories.
+        return "clang.exe"
     found = shutil.which("clang")
     if found:
         return found
@@ -162,6 +178,21 @@ def merge_ir(paths):
     return b"\n".join(out) + b"\n"
 
 
+def stack_option(clang):
+    """The linker option that gives a Windows executable a 256 MiB stack (the
+    compiler recurses deeply on its own source): link.exe's spelling for a
+    clang that targets MSVC, GNU ld's for one that targets MinGW."""
+    done = subprocess.run(RUNNER + [clang, "-dumpmachine"], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit("trainself_bootstrap: cannot run clang (%s)\n%s%s" % (clang, done.stdout[-2000:], done.stderr[-2000:]))
+    triple = done.stdout.strip()
+    if "msvc" in triple:
+        return "-Wl,/STACK:268435456"
+    if "mingw" in triple or "windows-gnu" in triple:
+        return "-Wl,--stack,268435456"
+    sys.exit("trainself_bootstrap: clang targets `%s`, not Windows (MSVC or MinGW); set TRAIN_CLANG" % triple)
+
+
 def link(clang, compiler_ir, runtime_ir, exe):
     """Build a compiler from its IR, the runtime IR and the IR files in rt/,
     merged into one module so the runtime's small functions are inlined."""
@@ -172,10 +203,9 @@ def link(clang, compiler_ir, runtime_ir, exe):
         with open(whole, "wb") as handle:
             handle.write(merged)
         parts = [whole]
-    command = [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
+    command = RUNNER + [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
     if WINDOWS:
-        # The compiler recurses deeply on its own source.
-        command.append("-Wl,/STACK:268435456")
+        command.append(stack_option(clang))
     elif MACOS:
         # The same, for ld64: macOS caps `ulimit -s` at about 64 MB, so the
         # size of the first thread's stack is recorded in the executable.
@@ -192,7 +222,7 @@ def emit(exe, arguments, library=()):
     library; a compiler built from seeds that predate them (they read an
     embedded prelude) rejects them as unknown, and is run without."""
     for extra in (list(library), []):
-        command = [exe] + arguments + extra
+        command = RUNNER + [exe] + arguments + extra
         if not WINDOWS:
             command = ["sh", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
         done = subprocess.run(command, capture_output=True, text=True)
@@ -212,7 +242,7 @@ def run(command, what, env=None):
     source); exit with its output when it fails."""
     if not WINDOWS:
         command = [SH, "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"'] + command
-    done = subprocess.run(command, capture_output=True, text=True, env=env)
+    done = subprocess.run(RUNNER + command, capture_output=True, text=True, env=env)
     if done.returncode != 0:
         sys.exit("trainself_bootstrap: %s failed\n%s%s" % (what, done.stdout[-4000:], done.stderr[-4000:]))
 
@@ -255,7 +285,7 @@ def install_tools(final, target, clang):
     env = tool_env(clang)
     rt = os.path.join(target, "rt")
     backend = ["--backend", "native"] if clang is None else ["--clang", clang]
-    stack = ["--link", "-Wl,/STACK:268435456"] if WINDOWS else ["--link", MACOS_STACK] if MACOS else []
+    stack = ["--link", stack_option(clang)] if WINDOWS else ["--link", MACOS_STACK] if MACOS else []
     fs_platform = FS_PLATFORM
     tools = (
         # The formatter and the project tool need the file system, io and cli shims.
@@ -337,6 +367,7 @@ def main():
     parser.add_argument("--update", action="store_true", help="rewrite the seeds once the fixed point holds")
     parser.add_argument("--install", metavar="DIR", help="install the compiler, its runtime, Railway and the core library into DIR")
     parser.add_argument("--from-trainself", metavar="EXE", help="no clang: rebuild everything with this trainself and --backend native (Linux x86-64)")
+    parser.add_argument("--wine", action="store_true", help="on Linux: the Windows bootstrap under Wine, with a Windows clang")
     args = parser.parse_args()
     if args.from_trainself:
         if args.update:

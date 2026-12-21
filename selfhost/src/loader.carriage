@@ -168,6 +168,26 @@ fn main_name() -> Vec<i64> {
     Vec.from([109, 97, 105, 110])
 }
 
+fn has_backslash(path: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < path.len() {
+        if path[i] == 92 { return true; }
+        i += 1;
+    }
+    false
+}
+
+// `name` with `\` for `/` when `windows`.
+fn native_name(name: Vec<i64>, windows: bool) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if windows && name[i] == 47 { out.push(92); } else { out.push(name[i]); }
+        i += 1;
+    }
+    out
+}
+
 // `a.b.c` becomes `a/b/c`.
 fn slashed(name: Vec<i64>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
@@ -228,11 +248,16 @@ pub struct Read {
     pub bytes: Vec<i64>,
 }
 
+// A Windows verbatim path (`\\?\C:\...`, what Rust's `canonicalize` returns)
+// is not normalised by the system, so a `/` appended to one names nothing:
+// every `/` in such a path is opened as `\`.
 fn open_path(path: Vec<i64>) -> bool {
     unsafe("loco_path_clear resets the shim's path buffer") { loco_path_clear(); };
+    let verbatim = path.len() > 4 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92;
     let mut i: u64 = 0;
     while i < path.len() {
-        let byte = path[i] as i32;
+        let mut byte = path[i] as i32;
+        if verbatim && byte == 47 { byte = 92; }
         unsafe("loco_path_push appends one byte to the shim's path buffer") { loco_path_push(byte); };
         i += 1;
     }
@@ -638,9 +663,14 @@ impl Loader {
         if !ok {
             self.diag(String.from("T0032"), "cannot find carriage `{wanted}`", m, start, end);
             self.dress(String.from("no such module"), "Create `{text(file_name)}` next to this file, starting with `carriage {wanted};`.");
+            // Shown with the platform's separator below the directory, as
+            // trainc's `Path::join` gives them: `\` on Windows (`fold`), or
+            // when the directory itself is written with `\`.
+            let shown_name = native_name(file_name, self.fold || has_backslash(beside));
+            let shown_beside = concat(dir_of(self.paths.get(m)), shown_name);
             let at_root = concat(self.root, file_name);
-            if same(beside, at_root) { self.note("looked for: {text(beside)}"); }
-            else { self.note("looked for: {text(beside)}, {text(at_root)}"); }
+            if same(beside, at_root) { self.note("looked for: {text(shown_beside)}"); }
+            else { self.note("looked for: {text(shown_beside)}, {text(concat(self.root, shown_name))}"); }
             return;
         }
         if self.names.size() >= max_modules() {

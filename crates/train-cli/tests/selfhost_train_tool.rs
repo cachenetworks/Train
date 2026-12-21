@@ -167,10 +167,13 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         command.env("TRAIN_DEPOT", depot);
     }
     let out: Output = command.output().unwrap();
+    // Line endings are compared as LF: on Windows the Train-written tool and
+    // the programs both tools build write through C text streams (CRLF),
+    // while the Rust tool writes LF.
     Run {
         code: out.status.code().unwrap_or(-1),
-        out: String::from_utf8_lossy(&out.stdout).into_owned(),
-        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        err: String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
     }
 }
 
@@ -178,9 +181,15 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
 /// into `/`, so the two tools' workspaces compare equal.
 fn norm(text: &str, roots: &[&Path]) -> String {
     let mut t = text.replace('\r', "");
-    for root in roots {
+    // A root is mentioned as it was given or in its canonical form (on
+    // Windows the temporary directory has a short `RUNNER~1`-style name).
+    let canonical: Vec<PathBuf> = roots.iter().filter_map(|root| std::fs::canonicalize(root).ok()).collect();
+    for root in canonical.iter().map(PathBuf::as_path).chain(roots.iter().copied()) {
         let r = root.to_string_lossy().into_owned();
-        for variant in [format!("\\\\?\\{r}"), r.clone(), r.replace('\\', "/")] {
+        let r = r.strip_prefix("\\\\?\\").unwrap_or(&r).to_string();
+        // Also the verbatim form with `/`, as the tools show canonical paths.
+        for variant in [format!("\\\\?\\{r}"), format!("//?/{}", r.replace('\\', "/")), r.clone(), r.replace('\\', "/")]
+        {
             t = t.replace(&variant, "WS");
         }
     }
@@ -1560,7 +1569,12 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
     assert_eq!((ra.code, rb.code), (1, 1));
     for r in [&ra, &rb] {
         assert!(r.err.contains("\"code\":\"T0089\""), "{}", r.err);
-        assert!(r.err.contains("cannot read the core library manifest `empty/core.toml`: "), "{}", r.err);
+        // (`\` on Windows, escaped in JSON.)
+        assert!(
+            r.err.replace("\\\\", "/").contains("cannot read the core library manifest `empty/core.toml`: "),
+            "{}",
+            r.err
+        );
         assert!(r.err.contains("A core library directory must contain `core.toml`."), "{}", r.err);
     }
     // In the human form both tools draw the same diagnostic, with the advice.
@@ -1831,8 +1845,8 @@ fn run_registry(which: Which, tool: &Tool, dir: &Path, home: &Path, registry: &s
         .unwrap();
     Run {
         code: out.status.code().unwrap_or(-1),
-        out: String::from_utf8_lossy(&out.stdout).into_owned(),
-        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        err: String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
     }
 }
 
@@ -2484,6 +2498,8 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
             if let Some(found) = which_on_path(name) {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(&found, bin.join(name)).unwrap();
+                #[cfg(not(unix))]
+                let _ = found;
             }
         }
         let base = scratch("debug-nodebugger");
