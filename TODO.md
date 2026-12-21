@@ -176,7 +176,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 
 ### Self-hosted port: open
 - [x] Self-compile fixed point: the compiler compiled itself to identical C twice (`selfhost_fixed_point` test; D-063; that C path and test were retired, D-089; the fixed point now holds for the LLVM IR seeds, below)
-- [ ] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 337 of 337 match, 0 mismatch, 0 unsupported (2026-12-21, Linux x86-64). Open sub-items below are differences the `tests/` cases did not cover.
+- [x] Match `trainc` on every run-pass, run-fail and compile-fail case. Last measured: 345 of 345 match, 0 mismatch, 0 unsupported (2026-12-21, Linux x86-64). Differences outside the `tests/` cases are listed in KNOWN_ISSUES.
   - [x] `f32`/`f64`, float literals, float printing and `as` casts to and from floats; `railway.math` compiles (D-068)
   - [x] Overflow panics for `as` casts and negation that match trainc (`run-fail/cast_overflow`, `run-fail/negate_overflow`; D-068)
   - [x] Exhaustiveness checking of nested patterns (`compile-fail/nested_not_exhaustive`; D-069)
