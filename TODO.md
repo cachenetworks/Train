@@ -184,8 +184,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Tasks: `track`, `spawn`/`await`/`cancel`, async functions, futures (T0084-T0087) and signals, on OS threads with a task runtime written in Train and LLVM IR, no C (D-071; LLVM backend only; run on Windows and Linux x86-64)
   - [x] Floats in `unsafe extern "C"` signatures; `==` on arrays of structs, enums, floats and nested arrays; T0031; slice panic wording; parser recovery as in trainc (D-083)
   - [x] Differences a mutation fuzzer found (diagnostic order and presence, T0039 for unknown `String`/`Vec` methods, generic enum array literals, block-scoped carriage shadowing) are fixed and covered by new cases (D-088)
-  - [ ] Self-hosted lexer: integer literals between 2^64 and 2^128 should give T0027 like trainc (T0004 today)
-  - [ ] Prove T0087 naming for generic instances and for closures in non-entry carriages
+  - [x] Self-hosted lexer: integer literals between 2^64 and 2^128 give T0027 like trainc (`compile-fail/int_literal_u128`, `int_literal_too_large`)
+  - [x] T0087 naming for generic instances, trait default copies and closures in non-entry carriages matches trainc (six new `compile-fail/tasks_*` cases; D-088 addendum)
   - [x] Generic methods, with bounds and inference; `pub` methods across carriages (`run-pass/generic_methods`; D-080). `unsafe`, `async` and native methods are not part of the language: trainc rejects them at parse time (T0010) and the self-hosted parser matches
   - [x] Function values in collections, struct fields and enum payloads; unannotated `let f = |x| ...` closures (`run-pass/closures_first_class`, `run-pass/closures_generic`; D-079)
   - [x] A `spawn` handle used inside a local closure (D-083); async functions as values and async methods are rejected by trainc too, with the same codes
@@ -194,7 +194,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] `train fmt` (`--check`), `train lint`, `train repair` (`--dry-run`), `--message-format json`, `--no-railway`, `--core`, and the core library and Railway found on disk like `trainself` (D-078; `selfhost_train_tool`)
   - [x] `train doc`, `speedtest`, `repl`, `login`, `publish` to the registry and fetching on resolve, through the system `curl` (D-081, hardened in D-082; `selfhost_train_tool`)
   - [x] `train debug` (Conductor) ported; `trainself -g` emits LLVM debug metadata: line tables for every module, functions, primitive scalar locals and parameters (D-086; `selfhost_debuginfo`, checked with llvm-dwarfdump and gdb on Linux)
-  - [ ] `trainself -g`: per-file compile units, qualified method and generic names, debug information in ordinary debug builds of the Train-written tool
+  - [x] `trainself -g`: trainc-qualified subprogram names (methods, generic instances, Railway, closures, `depart`), every function scoped to its own file under one compile unit, debug information in debug-profile `assemble`/`depart` of the Train-written tool (D-090; `selfhost_debuginfo`, `selfhost_train_tool`)
   - [x] The tool draws compiler diagnostics with source snippets, labels and notes; JSON carries `label` and `notes` (D-084)
   - [x] `trainself` diagnostics identical to trainc's plain output (`selfhost_diagnostics`: every compile-fail case byte-identical, empty allow-list; D-084, D-088)
   - [x] `trainself`: T0087 follows trainc's control-flow graph, with the same reasons, closure names, spans and help (D-088)
@@ -217,20 +217,25 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Clang-only bootstrap from LLVM IR seeds, no Rust and no C (`scripts/trainself_bootstrap.py`, `selfhost_trainself` test)
   - [x] Test the Unix platform file and `trainself` on Linux (WSL 2 Debian 13, clang 19.1.7; D-075, `scripts/trainself_linux_check.sh`; again natively on Arch Linux, clang 23, with floats, tasks and the `train` tool, 2026-12-20)
   - [x] `f32`/`f64` (D-068), fixed-size arrays and `str` (D-069), tasks and signals (D-071)
-  - [ ] Run the Unix platform files on macOS and Linux arm64
-  - [ ] Run the Windows path again: Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21 (CodeView debug information, merged-IR link, fs link in `trainself`, Unix and Windows platform shims); earlier Windows results are dated records
+  - [x] Run the Unix platform files on Linux arm64 (qemu-user emulation, 2026-12-21: 150 of 150 checks, fixed point byte-identical; `scripts/trainself_cross_check.sh`, D-092)
+  - [ ] macOS: `platform_unix.ll`/`fs_unix.ll` need macOS values (`__stdoutp`, open flags, `dirent`/`utsname` layout); link and run on hardware (only compiling to Mach-O objects was checked)
+  - [x] Run the Windows path again after the changes of 2026-12-20/21: done under Wine with the `x86_64-w64-mingw32` target (2026-12-21: 149 of 149 checks, fixed point identical, CodeView checked structurally)
+  - [ ] Re-run natively on Windows with the MSVC target (not possible on the development machine)
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
-  - [ ] Emit objects or executables directly, without clang
+  - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
+  - [ ] Native back end: store/load forwarding and register allocation (native code measured about 40 to 50 times slower than clang -O1)
+  - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
+  - [ ] A bootstrap that needs no clang (binary or native-readable seed)
   - [ ] Retire the Rust compiler `trainc` as the reference and stage 0 (it is still both; not started)
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
-- [ ] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
+- [x] Tooling parity (formatter, linter, language server, `train repair`) before the Rust compiler can be retired
   - [x] Formatter in Train: `trainfmt` (`selfhost/src/fmt.carriage`) is byte-identical to `train fmt` on every Train file of the repository (D-073)
   - [x] Linter in Train: `selfhost/src/lint.carriage`, command line `trainlint`, output identical to `train_lint` on every Train file of the repository, tasks, `track`, signals and interpolations included (D-074)
   - [x] Language server in Train (`trainlsp`, D-077), compared with Signal by `selfhost_lsp`; remaining gaps listed in KNOWN_ISSUES
   - [x] `trainfmt` over a project (`src/` and `tests/`) and over directories, sharing the walk with `train fmt` (D-085); `train fmt` has no standard-input mode, so neither has `trainfmt`
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
-  - [ ] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (the only open item of this group)
+  - [x] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (D-077 addendum 2)
 
 ## Architecture: separate compiler, core, Railway and runtime
 

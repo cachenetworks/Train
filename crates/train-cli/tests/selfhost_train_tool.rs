@@ -14,6 +14,8 @@
 //!
 //! This test lives in train-cli (not locomotive) because it needs the
 //! `CARGO_BIN_EXE_train` binary. Without clang it prints a notice and passes.
+//! With `TRAIN_TOOL_BACKEND=native` the tools are built by `trainself`'s
+//! native back end instead (see `native_backend`).
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -31,6 +33,14 @@ fn clang() -> Option<PathBuf> {
     }
     let installed = Path::new(r"C:\Program Files\LLVM\bin\clang.exe");
     installed.is_file().then(|| installed.to_path_buf())
+}
+
+/// `TRAIN_TOOL_BACKEND=native` builds the Train-written tools with
+/// `trainself --backend native` (D-091, Linux x86-64 only) instead of clang,
+/// so that this whole file checks natively generated code. The programs the
+/// tool itself builds still go through clang.
+fn native_backend() -> bool {
+    std::env::var("TRAIN_TOOL_BACKEND").is_ok_and(|v| v == "native")
 }
 
 struct Tool {
@@ -108,6 +118,9 @@ fn build_tool() -> Option<Tool> {
         .env_remove("TRAIN_RT")
         .env("TRAIN_CORE", root.join("core"))
         .env("TRAIN_CLANG", &clang);
+    if native_backend() {
+        compile.args(["--backend", "native"]);
+    }
     for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
         compile.arg("--link").arg(home.join("rt").join(name));
     }
@@ -906,6 +919,9 @@ fn trainfmt(tool: &Tool) -> &'static Path {
             .env_remove("TRAIN_RT")
             .env("TRAIN_CORE", root.join("core"))
             .env("TRAIN_CLANG", &tool.clang);
+        if native_backend() {
+            compile.args(["--backend", "native"]);
+        }
         for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
             compile.arg("--link").arg(tool.home.join("rt").join(name));
         }
@@ -2495,4 +2511,78 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
         assert!(rb.out.lines().any(|l| l == line), "train help lacks {line:?}");
     }
     assert!(!rb.out.contains("use the Rust `train`"), "{}", rb.out);
+}
+
+/// Like the Rust tool, `assemble` and `depart` in the debug profile build
+/// with debug information (unoptimised, so stepping and locals work) and
+/// `--release` builds without. The line table and a gdb breakpoint resolve to
+/// the entry file and to dependency carriages.
+#[test]
+fn debug_profile_builds_carry_debug_information_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    // The Rust tool's C runtime may carry line tables of its own, so look
+    // for the program's source file name in the debug sections.
+    let has_line_table = |exe: &Path| {
+        let bytes = std::fs::read(exe).unwrap();
+        bytes.windows(11).any(|w| w == b".debug_line") && bytes.windows(10).any(|w| w == b"main.train")
+    };
+    for which in [Which::Rust, Which::Train] {
+        let base = scratch(&format!("profiles-{which:?}"));
+        workspace(&base);
+        let app = base.join("app");
+        let r = run_in(which, tool, &app, None, &["assemble"]);
+        assert_eq!(r.code, 0, "{which:?} assemble: {}", r.err);
+        let r = run_in(which, tool, &app, None, &["assemble", "--release"]);
+        assert_eq!(r.code, 0, "{which:?} assemble --release: {}", r.err);
+        let debug = app.join("build/debug").join(locomotive::exe_name("app"));
+        let release = app.join("build/release").join(locomotive::exe_name("app"));
+        if cfg!(target_os = "linux") {
+            assert!(has_line_table(&debug), "{which:?}: no line table in the debug build");
+            assert!(!has_line_table(&release), "{which:?}: a line table in the release build");
+        }
+        let r = run_in(which, tool, &app, None, &["depart"]);
+        assert_eq!((r.code, r.out.as_str()), (0, "36\n"), "{which:?} depart: {}", r.err);
+        if cfg!(target_os = "linux") {
+            assert!(has_line_table(&debug), "{which:?}: `depart` built without a line table");
+        }
+        if which == Which::Train && cfg!(target_os = "linux") {
+            if Command::new("llvm-dwarfdump").arg("--version").output().is_ok_and(|o| o.status.success()) {
+                let dump = Command::new("llvm-dwarfdump").arg("--debug-line").arg(&debug).output().unwrap();
+                let text = String::from_utf8_lossy(&dump.stdout);
+                for file in ["main.train", "lib.carriage", "shapes.carriage"] {
+                    assert!(text.contains(&format!("{file}\"")), "no {file} in the line table:\n{text}");
+                }
+                let dump = Command::new("llvm-dwarfdump").arg("--debug-info").arg(&debug).output().unwrap();
+                let text = String::from_utf8_lossy(&dump.stdout);
+                for name in ["\"geo.shapes.square\"", "\"units.scale\"", "\"geo.double\"", "\"depart\""] {
+                    assert!(text.contains(name), "no subprogram {name}:\n{text}");
+                }
+            }
+            if which_on_path("gdb").is_some() {
+                let session = Command::new("gdb")
+                    .args(["-batch", "-nx", "-ex", "set debuginfod enabled off"])
+                    .args([
+                        "-ex",
+                        "break shapes.carriage:4",
+                        "-ex",
+                        "run",
+                        "-ex",
+                        "print x",
+                        "-ex",
+                        "bt",
+                        "-ex",
+                        "kill",
+                    ])
+                    .arg(&debug)
+                    .current_dir(&app)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&session.stdout);
+                for want in ["shapes.carriage:4", "$1 = 6", "main.train:5"] {
+                    assert!(text.contains(want), "gdb session lacks `{want}`:\n{text}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

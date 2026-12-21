@@ -175,6 +175,13 @@ struct Server {
     texts: Vec<Vec<i64>>,
     // URIs that were sent diagnostics, so they can be cleared later.
     published: Vec<Vec<i64>>,
+    // Analyses of the programs asked about since the last edit, by the key of
+    // their entry file. Every didOpen, didChange, didSave and didClose clears
+    // them, because any open buffer can be a file of any program.
+    cache_keys: Vec<Vec<i64>>,
+    cache_progs: Vec<Prog>,
+    // How many programs were analysed (answered by `trainlsp/analyses`).
+    analyses: u64,
     fold: bool,
     exit: bool,
     shutdown: bool,
@@ -256,9 +263,31 @@ impl Server {
         path
     }
 
-    // Check the program containing `path`, with open buffers overriding disk.
-    fn program(&self, path: Vec<i64>) -> Prog {
+    // Forget every cached analysis: a buffer was opened, changed, saved or closed.
+    fn invalidate(&mut self) {
+        self.cache_keys = Vec.new();
+        self.cache_progs = Vec.new();
+    }
+
+    // The program containing `path`, from the cache when nothing changed since
+    // it was analysed.
+    fn program(&mut self, path: Vec<i64>) -> Prog {
         let entry = self.entry_for(path);
+        let key = self.key(entry);
+        let mut i: u64 = 0;
+        while i < self.cache_keys.len() {
+            if lsp_text.same(self.cache_keys[i], key) { return self.cache_progs[i]; }
+            i += 1;
+        }
+        let prog = self.analyse(entry);
+        self.analyses += 1;
+        self.cache_keys.push(key);
+        self.cache_progs.push(prog);
+        prog
+    }
+
+    // Check the program whose entry file is `entry`, with open buffers overriding disk.
+    fn analyse(&self, entry: Vec<i64>) -> Prog {
         let mut keys = loader.new_table();
         let mut srcs = loader.new_table();
         let mut i: u64 = 0;
@@ -385,7 +414,7 @@ impl Server {
     }
 
     // The program containing the document `uri`, and the document's module.
-    fn check(&self, uri: Vec<i64>) -> Checked {
+    fn check(&mut self, uri: Vec<i64>) -> Checked {
         let none = Checked { ok: false, file: 0, a: lsp_front.empty() };
         let at = self.find_doc(uri);
         if at < 0 { return none; }
@@ -397,7 +426,7 @@ impl Server {
     }
 
     // The checked program and the offset of the request's position in the document.
-    fn at(&self, d: lsp_json.Doc, params: i64) -> At {
+    fn at(&mut self, d: lsp_json.Doc, params: i64) -> At {
         let none = At { ok: false, offset: 0, c: Checked { ok: false, file: 0, a: lsp_front.empty() } };
         let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
         if !d.is_string(uri) { return none; }
@@ -412,7 +441,7 @@ impl Server {
         At { ok: true, offset: offset, c: c }
     }
 
-    fn hover(&self, d: lsp_json.Doc, id: i64, params: i64) {
+    fn hover(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
         let r = self.at(d, params);
         if !r.ok {
             self.reply_null(d, id);
@@ -436,7 +465,7 @@ impl Server {
         self.reply(d, id, o);
     }
 
-    fn definition(&self, d: lsp_json.Doc, id: i64, params: i64) {
+    fn definition(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
         let r = self.at(d, params);
         if !r.ok {
             self.reply_null(d, id);
@@ -457,7 +486,7 @@ impl Server {
         self.reply(d, id, o);
     }
 
-    fn symbols(&self, d: lsp_json.Doc, id: i64, params: i64) {
+    fn symbols(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
         let mut empty = lsp_text.new_out();
         empty.lit(String.from("[]"));
         let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
@@ -549,16 +578,30 @@ impl Server {
             self.exit = true;
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didOpen"))) {
             self.open(uri, d.string(d.get(doc, String.from("text"))));
+            self.invalidate();
             self.diagnose(uri);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didChange"))) {
             let change = d.last_child(d.get(params, String.from("contentChanges")));
             let text = d.get(change, String.from("text"));
             if d.is_string(text) { self.open(uri, d.string(text)); }
+            self.invalidate();
             self.diagnose(uri);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didSave"))) {
+            // The file on disk may have changed.
+            self.invalidate();
             self.diagnose(uri);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/didClose"))) {
             self.close(uri);
+            self.invalidate();
+        } else if lsp_text.same(method, lsp_text.lit(String.from("workspace/didChangeWatchedFiles"))) {
+            self.invalidate();
+        } else if lsp_text.same(method, lsp_text.lit(String.from("trainlsp/analyses"))) {
+            // Not part of the protocol: how many analyses ran, for the tests of the cache.
+            let mut o = lsp_text.new_out();
+            o.lit(String.from("{{\"analyses\":"));
+            o.num(self.analyses as i64);
+            o.byte(125);
+            self.reply(d, id, o);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/hover"))) {
             self.hover(d, id, params);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/definition"))) {
@@ -590,6 +633,7 @@ depart {
     unsafe("switches standard output to binary mode") { loco_stdout_binary(); };
     let mut s = Server {
         uris: Vec.new(), paths: Vec.new(), texts: Vec.new(), published: Vec.new(),
+        cache_keys: Vec.new(), cache_progs: Vec.new(), analyses: 0,
         fold: windows(), exit: false, shutdown: false,
     };
     loop {

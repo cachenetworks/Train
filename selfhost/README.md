@@ -20,6 +20,18 @@ boardable. After changing `src/` or
 `rt/`, run the script with `--update` to refresh the seeds. See
 [rt/README.md](rt/README.md) for what the runtime is made of.
 
+`trainself --backend native` (D-091, Linux x86-64 with glibc only) needs no
+clang, assembler or linker: `src/native.carriage` translates the merged IR
+module to x86-64 machine code and writes the ELF executable itself, linked
+dynamically against `libc.so.6` and `libm.so.6`. The default stays
+`--backend clang`. The native back end does not optimise (every value lives
+in a stack slot; only functions without branches are generated in place of
+their calls), so its executables are larger and much slower than clang's;
+it writes no debug information (`-g` is refused) and links only `.ll` files
+(`--link` of anything else is refused). On any other platform the option is
+refused with a message. It is checked by `cargo test -p locomotive --test
+selfhost_native`.
+
 `--install` also builds `trainlint` (`src/trainlint.train`), the linter written
 in Train (`src/lint.carriage`): `trainlint [--strict] [--quiet] [--list FILE]
 FILE...` prints the same warnings as `train lint`, checked by

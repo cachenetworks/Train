@@ -273,12 +273,14 @@
 - **`trainlsp` (the language server written in Train, D-077)** matches Signal
   on diagnostics, hover, definition and outline in `selfhost_lsp`, which
   compares the two servers message for message. It differs in
-  `serverInfo.name`, in the OS wording of the missing-manifest error, in hover
-  on a `track` group's lowered calls, and in definition of task handles
-  declared in loops and of closure parameters inside task closures (Signal
-  answers differently or null). It answers definition of locals inside
-  first-class closure bodies, which Signal does not. It re-analyses the whole
-  program on every request (no cache), and has no `--core` option: the core
+  `serverInfo.name`, in the OS wording of the missing-manifest error, in
+  definition of names used inside closures that take over a task handle
+  (trainlsp answers another range, Signal null) and in the hover range of the
+  `if` of an `else if`. It answers definition of locals inside
+  first-class closure bodies, which Signal does not. It caches each program's
+  analysis until a document is opened, changed, saved or closed, so a file
+  changed on disk with no notification is seen only at the next notification.
+  It has no `--core` option: the core
   library and Railway are found through `TRAIN_CORE`/`TRAIN_RAILWAY`, beside
   the executable, or in `../lib/train`.
 - **The VS Code extension is not published to the Marketplace.** Build the
@@ -299,10 +301,9 @@
   `selfhost_diagnostics` holds every compile-fail case byte-identical to
   trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
   (not checked in) found no further difference in its last rounds. Known
-  differences: an integer literal between 2^64 and 2^128 gives T0027 in
-  trainc and T0004 in the self-hosted lexer; T0087 names for closures inside
-  generic instances and in non-entry carriage modules are best effort and not
-  proven by tests; `tests/bootstrap/self/vectors.train` is rejected with
+  differences: self-hosted T0087 for trait default copies in generic impls
+  and default methods on built-in types is not covered by tests;
+  `tests/bootstrap/self/vectors.train` is rejected with
   T0099 (`Vec.from` of a non-array).
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
@@ -326,14 +327,32 @@
   included (`selfhost_lint`: 0 unsupported). As a command it prints a
   line-oriented format rather than the Rust renderer's snippets and does not
   apply fixes; `train lint` and `train repair` of the Train-written tool do.
-- **The Train-written compiler's debug information (`-g`, D-086) has been
-  checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows) and
-  Mach-O output are emitted but untested. `trainself -g` keeps `-O1`, so
-  locals can be optimised out (Conductor builds of the Train-written tool use
-  `-O0`). Methods and generic instances are named without their type or type
-  arguments, and there is one compile unit for all files. Ordinary
-  `train assemble` in the Train-written tool does not add debug information,
-  unlike the Rust tool.
+- **`trainself` on other platforms (D-092).** macOS: the Unix platform files
+  use glibc/Linux names and constants (`stdout`, open flags, the
+  `dirent.d_name` offset, `utsname`); only compiling to objects has been
+  checked, nothing was linked or run. Native Windows with MSVC has not been
+  re-run since 2026-12-20; only the GNU target under Wine was. Under Wine,
+  `train build`/`train depart` were not run (there is no Windows clang).
+  Linux arm64 was run under qemu-user, not on hardware.
+- **`trainself --backend native` (D-091) does not optimise.** Executables are
+  about 4 times larger and 40 to 50 times slower than clang's (measured
+  2026-12-21: self-build 874 s against 21.6 s). It writes no debug
+  information, links only `.ll` inputs, assumes glibc at
+  `/lib64/ld-linux-x86-64.so.2` (musl is not detected), and reports a C symbol
+  missing from libc/libm only when the program starts. An `alloca` inside a
+  loop and IR instructions outside the subset `llvm.carriage` emits are
+  refused. The refusal on other platforms and the Windows `tr_make_exec` stub
+  have not been run there. In `selfhost_native`, `run-fail/concurrent_panic`
+  is compared by exit status, stdout and panic prefix only (its stderr depends
+  on a race in both builds).
+- **The Train-written compiler's debug information (`-g`, D-086, D-090) has
+  been checked with llvm-dwarfdump and gdb on Linux only.** CodeView (Windows)
+  and Mach-O output are emitted but untested. `trainself -g` alone keeps `-O1`,
+  so locals can be optimised out; pass `--link -O0` (debug-profile builds of
+  the Train-written `train` use `-O0 -g`). Instance names are built from value
+  shapes: `str` prints as `String` and a function type as `fn`. gdb looks
+  C-language functions up by their linkage (IR) names, so `break NAME` and
+  frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
 - **The Train-written `train` tool** (D-072, D-078, D-081):
   `speedtest`'s build time includes a second front-end pass.
   Registry requests (`login`, `publish`, fetching on resolve) need the system

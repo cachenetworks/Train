@@ -432,8 +432,8 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         let why = sys.open_error(entry);
         tool_error("cannot read `{shown}`: {why}");
     }
-    let mut built = driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs);
-    if want_ir && o.debug_info { built = driver.compile_debug(request(p, entry), Vec.new(), p.libs); }
+    // One front-end pass: with debug information when the IR is wanted.
+    let mut built = if want_ir && o.debug_info { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
     show_diags(o, p, built, true);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -629,8 +629,12 @@ fn src_entry(p: Proj) -> Vec<i64> {
     sys.join_native(sys.join_native(p.root, sys.b(String.from("src"))), sys.b(String.from("main.train")))
 }
 
-// Build the project; returns the executable path.
-fn assemble(o: Opts) -> Vec<i64> {
+// Build the project; returns the executable path. Like the Rust tool, the
+// debug profile carries debug information (unoptimised, `-O0 -g`) and
+// `--release` does not.
+fn assemble(given: Opts) -> Vec<i64> {
+    let mut o = given;
+    if !o.release { o.debug_info = true; }
     check_target(o);
     let p = project(o);
     header(o);

@@ -87,21 +87,38 @@ impl Loc {
     }
 }
 
-// A function's name as written in source: a module function's resolved name
-// `<module>__<name>` becomes `<module>.<name>`. (Identifiers are ASCII.)
-fn source_name(name: String) -> String {
+// An item's name as written in source: a module item's resolved name
+// `<module>__<name>` loses its module, and an instance of a generic type its
+// `#N` suffix. (Identifiers are ASCII.)
+fn bare_name(name: String) -> String {
     let mut cut: u64 = 0;
     let mut found = false;
+    let mut end = name.len();
     let mut i: u64 = 0;
-    while i + 2 <= name.len() {
-        if name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i; found = true; }
+    while i < name.len() {
+        if i + 2 <= name.len() && name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i + 2; found = true; }
+        if name.slice(i, i + 1) == String.from("#") { end = i; }
         i += 1;
     }
-    if !found || cut + 2 >= name.len() { return name; }
-    let mut out = name.slice(0, cut);
-    out.push('.');
-    out.push_str(name.slice(cut + 2, name.len()));
-    out
+    if !found || cut >= end { return name.slice(0, end); }
+    name.slice(cut, end)
+}
+
+// The name trainc gives a scalar type code (see `dtype`).
+fn scalar_code_name(code: i64) -> String {
+    if code == 1 { return String.from("bool"); }
+    if code == 2 { return String.from("char"); }
+    if code == 3 { return String.from("String"); }
+    if code == 4 { return String.from("i8"); }
+    if code == 5 { return String.from("i16"); }
+    if code == 6 { return String.from("i32"); }
+    if code == 8 { return String.from("u8"); }
+    if code == 9 { return String.from("u16"); }
+    if code == 10 { return String.from("u32"); }
+    if code == 11 { return String.from("u64"); }
+    if code == 12 { return String.from("f32"); }
+    if code == 13 { return String.from("f64"); }
+    String.from("i64")
 }
 
 // `bytes` as the body of an LLVM metadata string.
@@ -219,6 +236,11 @@ struct Emitter {
     dtys: Vec<u64>,
     dlines: Vec<u64>,
     dlat: Vec<u64>,
+    // Each module's name as trainc qualifies functions with it (`main` for
+    // the entry module), and the type-qualified name (`Point.sum`,
+    // `ident<i64>`) of the function `function_c` emits next (empty: its own).
+    dmnames: Vec<String>,
+    dshown: String,
 }
 
 // The display kind for a checker type code (see `check.ty_code`), or `none_id()`
@@ -996,6 +1018,82 @@ impl Emitter {
         f
     }
 
+    // A type shape as trainc prints it in an instance name (`i64`,
+    // `Vec<i64>`, `Pair<bool>`). Shapes do not tell `str` from `String` or
+    // carry a function value's signature: those print as `String` and `fn`.
+    fn dshape(&self, v: Value) -> String {
+        if v.sidx != ast.none_id() { return self.dcode_name(1000 + v.sidx); }
+        if v.eidx != ast.none_id() { return self.dcode_name(2000 + v.eidx); }
+        if v.kind == 4 {
+            if v.ecode == ast.none_id() { return String.from("Vec<_>"); }
+            return "Vec<{self.dcode_name(v.ecode)}>";
+        }
+        if v.kind == 5 { return String.from("fn"); }
+        if v.kind >= 100 { return scalar_code_name(v.kind - 100); }
+        scalar_code_name(v.kind)
+    }
+
+    // The same for an element code (see `value_ecode`).
+    fn dcode_name(&self, code: u32) -> String {
+        if code >= vbase() {
+            if code == vbase() { return String.from("Vec<_>"); }
+            return "Vec<{self.dcode_name(code - vbase())}>";
+        }
+        if code >= fbase() { return String.from("fn"); }
+        if code >= 2000 {
+            let e = self.eenums[(code - 2000) as u64];
+            if e.tmpl != ast.none_id() && e.targs.len() > 0 { return "{bare_name(self.tree.enums[e.tmpl as u64].name)}{self.dargs(e.targs)}"; }
+            return bare_name(e.name);
+        }
+        if code >= 1000 {
+            let st = self.estructs[(code - 1000) as u64];
+            if st.tmpl != ast.none_id() && st.targs.len() > 0 { return "{bare_name(self.tree.structs[st.tmpl as u64].name)}{self.dargs(st.targs)}"; }
+            return bare_name(st.name);
+        }
+        let k = code as i64;
+        if k >= 100 { return scalar_code_name(k - 100); }
+        scalar_code_name(k)
+    }
+
+    // `<A, B>` for type argument shapes (empty for none).
+    fn dargs(&self, args: Vec<Value>) -> String {
+        if args.len() == 0 { return String.new(); }
+        let mut out = String.from("<");
+        let mut i: u64 = 0;
+        while i < args.len() {
+            if i > 0 { out.push_str(", "); }
+            out.push_str(self.dshape(args[i]));
+            i += 1;
+        }
+        out.push('>');
+        out
+    }
+
+    // Function `name` with body block `body` without its module's `<module>__`.
+    fn dstrip(&self, body: u32, name: String) -> String {
+        let cid = self.dblock_expr(body);
+        if cid == ast.none_id() { return name; }
+        let m = self.dmodule(cid);
+        let mut pre = String.new();
+        let modname = self.dmnames[m];
+        let mut i: u64 = 0;
+        while i < modname.len() {
+            let c = modname.slice(i, i + 1);
+            if c == String.from(".") { pre.push('_'); } else { pre.push_str(c); }
+            i += 1;
+        }
+        pre.push_str("__");
+        if name.len() > pre.len() && name.slice(0, pre.len()) == pre { return name.slice(pre.len(), name.len()); }
+        name
+    }
+
+    // The type a method key (see `EMeth`) names, as written in source.
+    fn dkey_name(&self, key: u32) -> String {
+        if key >= 2000 { return bare_name(self.tree.enums[(key - 2000) as u64].name); }
+        if key >= 1000 { return bare_name(self.tree.structs[(key - 1000) as u64].name); }
+        scalar_code_name(key as i64)
+    }
+
     // Enter a described function named `name` (`linkage` in the IR) whose
     // declaration starts at byte `at` of the module holding expression `cid`;
     // returns its DISubprogram, which the caller attaches to the `define`.
@@ -1003,7 +1101,9 @@ impl Emitter {
         let m = self.dmodule(cid);
         let f = self.dfile(m);
         let l = self.dline(m, at);
-        let shown = source_name(name);
+        // trainc's names: `MODULE.NAME`, except the program's entry `depart`.
+        let mut shown = name;
+        if shown != String.from("depart") { shown = "{self.dmnames[m]}.{name}"; }
         let sp = self.dnode("distinct !DISubprogram(name: \"{shown}\", linkageName: \"{linkage}\", scope: !{f}, file: !{f}, line: {l}, type: !1, scopeLine: {l}, spFlags: DISPFlagDefinition, unit: !0)");
         self.dsp = sp;
         self.dset(cid, at);
@@ -1087,6 +1187,36 @@ impl Emitter {
         ast.none_id()
     }
 
+    // Module `m`'s name from its `carriage NAME;` line (`main` for the
+    // entry module, which has none).
+    fn dmodule_name(&self, m: u64) -> String {
+        let base = self.loc.sat[m];
+        let end = self.loc.sat[m + 1];
+        let mut k = base;
+        let mut start_of_line = true;
+        while k + 9 <= end {
+            let c = self.loc.sdata[k];
+            if start_of_line && c == 99 {
+                let mut word = String.new();
+                let mut j: u64 = 0;
+                while j < 9 { word.push(self.loc.sdata[k + j] as u8 as char); j += 1; }
+                if word == String.from("carriage ") {
+                    let mut name = String.new();
+                    let mut p = k + 9;
+                    while p < end && self.loc.sdata[p] != 59 && self.loc.sdata[p] != 10 {
+                        let ch = self.loc.sdata[p];
+                        if ch != 32 && ch != 9 && ch != 13 { name.push(ch as u8 as char); }
+                        p += 1;
+                    }
+                    if name.len() > 0 { return name; }
+                }
+            }
+            start_of_line = c == 10;
+            k += 1;
+        }
+        String.from("main")
+    }
+
     // Line starts of every module, computed once.
     fn dprepare(&mut self) {
         let mut m: u64 = 0;
@@ -1101,6 +1231,8 @@ impl Emitter {
             }
             self.dlat.push(self.dlines.len());
             self.dfiles.push(0);
+            let name = self.dmodule_name(m);
+            self.dmnames.push(name);
             m += 1;
         }
         let mut k: u64 = 0;
@@ -1506,7 +1638,9 @@ impl Emitter {
                 self.loop_lbase = Vec.new();
                 self.loop_pmark = Vec.new();
                 self.code = String.new();
+                if self.loc.debug { self.dshown = "{self.dkey_name(m.key)}.{m.name}{self.dargs(g.args)}"; }
                 self.function_c(f, g.cname, false, g.selfv);
+                self.dshown = String.new();
                 let body = self.code;
                 self.gdefs.push_str(body);
             }
@@ -2972,7 +3106,7 @@ impl Emitter {
                 self.locals.push(Local { name: nm, value: sv, owned: false });
                 String.from("true")
             },
-            ast.PatKind.Int(neg, val) => {
+            ast.PatKind.Int(neg, val, _) => {
                 let x = self.ld(sv);
                 let c = lit(val, neg);
                 self.eq_i1(x, c)
@@ -3470,7 +3604,9 @@ impl Emitter {
         let proto = self.code;
         self.gprotos.push_str(proto);
         self.code = String.new();
+        if self.loc.debug { self.dshown = "{self.dstrip(f.body, f.name)}{self.dargs(shapes)}"; }
         self.function_c(f, cname, false, no_hint());
+        self.dshown = String.new();
         let body = self.code;
         self.gdefs.push_str(body);
         self.tnames = saved_names;
@@ -3629,7 +3765,7 @@ impl Emitter {
             if h.kind == 5 && h.ecode != ast.none_id() { w = h.ecode; }
         }
         match e.kind {
-            ast.EKind.Int(n) => self.temp(lit(n, false), 0),
+            ast.EKind.Int(n, _) => self.temp(lit(n, false), 0),
             ast.EKind.Char(n) => { let cs: String = "{n}"; self.temp(cs, 2) },
             ast.EKind.Float(text) => {
                 // An `f32` literal rounds the `double` it spells, as trainc does.
@@ -3657,11 +3793,11 @@ impl Emitter {
                 let v = self.lookup(n, e.span);
                 self.emit_copy(v)
             }
-            ast.EKind.Closure(ps, body) => self.closure_emit(ps, body, w, e.span),
+            ast.EKind.Closure(ps, body) => self.closure_emit(id, ps, body, w, e.span),
             ast.EKind.Unary(op, x) => {
                 if op == ast.UnOp.Neg {
                     match self.tree.exprs[x as u64].kind {
-                        ast.EKind.Int(n) => { return self.temp(lit(n, true), 0); }
+                        ast.EKind.Int(n, _) => { return self.temp(lit(n, true), 0); }
                         _ => {}
                     }
                 }
@@ -3909,7 +4045,9 @@ impl Emitter {
         let mut dbg_attach = String.new();
         let dcid = self.dblock_expr(f.body);
         if self.loc.debug && !prototype && dcid != ast.none_id() {
-            let sp = self.dbegin(f.name, cname, dcid, f.span.start);
+            let mut shown = self.dshown;
+            if shown.len() == 0 { shown = self.dstrip(f.body, f.name); }
+            let sp = self.dbegin(shown, cname, dcid, f.span.start);
             dbg_attach = " !dbg !{sp}";
         }
         let mut params = String.new();
@@ -4653,7 +4791,7 @@ impl Emitter {
     }
 
     // Lift a closure body to `cloN` and build its environment block.
-    fn closure_emit(&mut self, ps: Vec<u32>, body: u32, w: u32, span: token.Span) -> Value {
+    fn closure_emit(&mut self, cid: u32, ps: Vec<u32>, body: u32, w: u32, span: token.Span) -> Value {
         let mut names: Vec<String> = Vec.new();
         let mut pvals: Vec<Value> = Vec.new();
         let mut i: u64 = 0;
@@ -4748,7 +4886,7 @@ impl Emitter {
         self.dloc = String.new();
         let mut dbg_attach = String.new();
         if self.loc.debug {
-            let sp = self.dbegin(String.from("{{closure}}"), "clo{cn}", body, span.start);
+            let sp = self.dbegin("@closure{self.tree.eids[cid as u64]}", "clo{cn}", body, span.start);
             dbg_attach = " !dbg !{sp}";
         }
         // Prologue: captured words come out of the environment block.
@@ -4931,7 +5069,9 @@ impl Emitter {
             while mi < self.emeths.len() {
                 let m = self.emeths[mi];
                 if m.gnames.len() == 0 {
+                    if self.loc.debug { self.dshown = "{self.dkey_name(m.key)}.{m.name}"; }
                     self.function_c(self.tree.fns[m.node as u64], "mt_{m.key}_{m.name}", pass == 0, self.self_shape(m.key));
+                    self.dshown = String.new();
                 }
                 mi += 1;
             }
@@ -4952,7 +5092,7 @@ impl Emitter {
                     ast.IKind.DepartItem(id) => {
                         let dcid = self.dblock_expr(id);
                         if main_attach.len() == 0 && dcid != ast.none_id() {
-                            let sp = self.dbegin(String.from("main"), String.from("main"), dcid, item.span.start);
+                            let sp = self.dbegin(String.from("depart"), String.from("main"), dcid, item.span.start);
                             main_attach = " !dbg !{sp}";
                         }
                     }
@@ -5026,7 +5166,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
-        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
+        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
@@ -5044,7 +5184,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
-        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(),
+        dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
     };
     emitter.run();
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }

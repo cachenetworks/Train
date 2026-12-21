@@ -1,5 +1,7 @@
-; Operating-system layer of fs.ll for Unix (POSIX; Linux x86-64 `dirent`
-; layout).
+; Operating-system layer of fs.ll for Unix (POSIX; the Linux glibc `dirent`
+; layout, which x86-64 and arm64 share). The IR has no target triple, so the
+; one value that differs between those two, O_NOFOLLOW, is chosen at run time
+; (`fsu.nofollow`).
 
 declare i32 @access(ptr, i32)
 declare ptr @opendir(ptr)
@@ -162,7 +164,9 @@ mk:
   ret i32 %mv
 file:
   ; O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW (Linux), mode 0600.
-  %fd = call i32 @open(ptr %path, i32 131649, i32 384)
+  %nf = call i32 @fsu.nofollow()
+  %fl = or i32 %nf, 577
+  %fd = call i32 @open(ptr %path, i32 %fl, i32 384)
   %bad = icmp slt i32 %fd, 0
   br i1 %bad, label %no, label %opened
 opened:
@@ -176,6 +180,40 @@ no:
   ret i32 0
 }
 
+declare i32 @uname(ptr)
+
+; O_NOFOLLOW for the running Linux: 0x8000 on arm and arm64 (asm-generic
+; values), 0x20000 on x86-64 and the other targets of asm-generic/fcntl.h.
+; `utsname.machine` is at byte 260 (six 65-byte fields).
+define internal i32 @fsu.nofollow() {
+entry:
+  %u = alloca [390 x i8], align 1
+  %r = call i32 @uname(ptr %u)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %look, label %other
+look:
+  %m = getelementptr i8, ptr %u, i64 260
+  %c0 = load i8, ptr %m, align 1
+  %m1 = getelementptr i8, ptr %u, i64 261
+  %c1 = load i8, ptr %m1, align 1
+  %m2 = getelementptr i8, ptr %u, i64 262
+  %c2 = load i8, ptr %m2, align 1
+  ; "arm..." or "aarch64"
+  %a = icmp eq i8 %c0, 97
+  %r1 = icmp eq i8 %c1, 114
+  %m3 = icmp eq i8 %c2, 109
+  %arm = and i1 %r1, %m3
+  %a1 = icmp eq i8 %c1, 97
+  %r2 = icmp eq i8 %c2, 114
+  %aarch = and i1 %a1, %r2
+  %either = or i1 %arm, %aarch
+  %yes = and i1 %a, %either
+  %v = select i1 %yes, i32 32768, i32 131072
+  ret i32 %v
+other:
+  ret i32 131072
+}
+
 declare i32 @fchmod(i32, i32)
 declare ptr @fdopen(i32, ptr)
 declare i64 @lseek(i32, i64, i32)
@@ -186,7 +224,9 @@ declare i64 @lseek(i32, i64, i32)
 ; descriptor (`mode` is "wb"), so nothing is reopened by path. Null on failure.
 define ptr @tr_fs_private_open(ptr %path, ptr %mode) {
 entry:
-  %fd = call i32 @open(ptr %path, i32 131649, i32 384)
+  %nf = call i32 @fsu.nofollow()
+  %fl = or i32 %nf, 577
+  %fd = call i32 @open(ptr %path, i32 %fl, i32 384)
   %bad = icmp slt i32 %fd, 0
   br i1 %bad, label %no, label %opened
 opened:
@@ -210,7 +250,8 @@ no:
 ; lseek to the end), or -1 when it cannot be opened.
 define i64 @tr_fs_size(ptr %path) {
 entry:
-  %fd = call i32 @open(ptr %path, i32 131072, i32 0)
+  %nf = call i32 @fsu.nofollow()
+  %fd = call i32 @open(ptr %path, i32 %nf, i32 0)
   %bad = icmp slt i32 %fd, 0
   br i1 %bad, label %no, label %opened
 opened:

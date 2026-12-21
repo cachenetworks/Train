@@ -21,7 +21,44 @@ minor versions may contain breaking changes.
   that name the removed files and the C backend are records of what was true
   when they were written (since retired, D-089).
 
+### Added
+
+- `scripts/trainself_cross_check.sh` and the ignored `selfhost_cross` tests:
+  `trainself` on Linux arm64 under qemu-user, on Windows GNU
+  (`x86_64-w64-mingw32`) under Wine, and compiled to macOS objects (D-092).
+
+- `trainself --backend native` (Linux x86-64, glibc; D-091): a back end
+  written in Train (`selfhost/src/native.carriage`) that turns the merged IR
+  into a dynamically linked ELF executable without clang, an assembler or a
+  linker. It refuses `-g`, non-`.ll` `--link` inputs and other platforms. New
+  runtime shims `loco_num_*`, `loco_text_exec` (`cli.ll`) and `tr_make_exec`
+  (platform files). New tests `selfhost_native`; `selfhost_train_tool` accepts
+  `TRAIN_TOOL_BACKEND=native`.
+
+### Fixed
+
+- `selfhost/rt/fs_unix.ll` used the x86-64 value of `O_NOFOLLOW` (0x20000,
+  which is `O_LARGEFILE` on arm64), so private file opens followed symbolic
+  links on Linux arm64. The flag is now chosen at run time.
+
 ### Changed
+
+- `trainself`: integer literals up to 2^128 - 1 lex as in trainc and are
+  rejected by the checker (T0027/T0067/T0065). T0087 names generic instances
+  (`main.f<T>`) and trait default copies (`main.S.d`) as trainc does, with
+  trainc's closure ids, nested carriage names (`rail.yard`) and spans starting
+  at `pub`. `module.Type { .. }` now uses up an expression id as in trainc.
+
+- Self-hosted: `trainself -g` names functions like trainc (type-qualified
+  methods, generic instance arguments, Railway modules) and scopes each to its
+  own source file; `train assemble`/`depart` of the Train-written tool now
+  include debug information in debug builds (`-O0 -g`), like the Rust tool
+  (D-090).
+
+- `trainlsp`: hover in `track` groups and definitions of handles declared in
+  loops match Signal, and analyses are cached between edits (D-077 addendum
+  2). Signal fixes: hover on a track task shows its result type, and
+  definitions find `let`s in trailing blocks.
 
 - `trainlsp` publishes resolver and checker diagnostics for the file they
   belong to (sorted as trainc prints them, with `help:` lines), reads the core

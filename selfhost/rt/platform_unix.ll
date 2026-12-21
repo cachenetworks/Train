@@ -188,3 +188,12 @@ define ptr @tr_cwd() {
   %p = call ptr @getcwd(ptr @tr_cwd_buf, i64 4096)
   ret ptr %p
 }
+
+; Give a file the permissions of an executable (rwxr-xr-x): 1 on success.
+declare i32 @chmod(ptr, i32)
+define i32 @tr_make_exec(ptr %path) {
+  %r = call i32 @chmod(ptr %path, i32 493)
+  %ok = icmp eq i32 %r, 0
+  %v = zext i1 %ok to i32
+  ret i32 %v
+}

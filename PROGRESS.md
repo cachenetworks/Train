@@ -52,6 +52,23 @@ diagnostic. The self-hosted compiler compiles itself to a fixed point: three
 stages emit byte-identical LLVM IR (`selfhost_llvm_fixed_point`, ignored by
 default, and `selfhost_trainself`). What stays built in: docs/INTRINSICS.md.
 
+## Native back end (D-091)
+
+`trainself --backend native` writes Linux x86-64 ELF executables with no
+clang, assembler or linker (`selfhost/src/native.carriage`). Measured
+2026-12-21: all 140 run-pass/run-fail cases behave as with clang
+(`selfhost_native`); `trainself` built natively rebuilds itself natively to
+the same bytes (ignored test); the natively built `train` tool passes its
+tests (`TRAIN_TOOL_BACKEND=native`). The code is unoptimised, about 40 to 50
+times slower than clang's; clang stays the default.
+
+## Other platforms, cross-checked (D-092)
+
+2026-12-21, from x86-64 Linux (`scripts/trainself_cross_check.sh`): Linux
+arm64 under qemu-user, 150 of 150 checks, fixed point byte-identical. Windows
+`x86_64-w64-mingw32` under Wine, 149 of 149, fixed point identical, CodeView
+checked structurally. macOS: Mach-O objects only, nothing linked or run.
+
 ## Language server in Train (D-077)
 
 `selfhost/src/trainlsp.train` (`lsp_text`, `lsp_json`, `lsp_front`, `lsp_fmt`)
@@ -61,7 +78,9 @@ through `loader.load_with`), hover, definition, outline and Rail formatting.
 `cargo test -p locomotive --test selfhost_lsp` builds it from the seeds and
 compares its replies with Signal's on scripted sessions; the differences it
 allows are listed in D-077. Installed by `scripts/trainself_bootstrap.py
---install DIR`.
+--install DIR`. It caches analyses between edits and matches Signal on `track`
+groups and on handles declared in loops (sweep `hover_track.src`; D-077
+addendum 2).
 
 ## Tasks, async and signals in the self-hosted compiler (D-071)
 
@@ -204,7 +223,8 @@ Since D-081 it also has `doc` (byte-identical pages), `speedtest`, `repl`,
 `login`, `publish` to the registry and fetching on resolve, the last three
 through the system `curl` (Linux x86-64). Since D-086 it has `debug` too
 (Conductor, with `-O0 -g` builds), so the Train-written tool has every command
-of the Rust tool.
+of the Rust tool. Since D-090 its debug-profile `assemble`/`depart` builds
+carry debug information, and `trainself -g` names functions as trainc does.
 
 ### Bootstrap subset (`bootstrap/self`)
 

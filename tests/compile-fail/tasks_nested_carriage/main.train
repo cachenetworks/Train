@@ -1,0 +1,6 @@
+// error: T0087 T0087 T0087 T0087 T0087 T0087 T0087 T0087
+// Functions, instances, closures and default copies of the nested carriage `rail.yard`.
+board rail.yard;
+fn local<T>(x: T) -> T { let h = spawn sq2(1); x }
+async fn sq2(n: i64) -> i64 { n }
+depart { say(yard.plain()); say(yard.gen(1)); say(yard.gen(true)); say(local(1)); let d = yard.Depot { n: 1 }; say(d.d()); }

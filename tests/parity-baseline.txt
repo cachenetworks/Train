@@ -84,6 +84,8 @@ compile-fail/generic_type_errors
 compile-fail/if_else_types
 compile-fail/immutable
 compile-fail/impl_builtin
+compile-fail/int_literal_too_large
+compile-fail/int_literal_u128
 compile-fail/interpolation_contexts
 compile-fail/interpolation_untyped
 compile-fail/let_unit_value
@@ -166,6 +168,8 @@ compile-fail/task_shadow
 compile-fail/task_spawn_mut
 compile-fail/task_track_mismatch
 compile-fail/task_track_unknown
+compile-fail/tasks_carriage_closures
+compile-fail/tasks_carriage_default
 compile-fail/tasks_closure_argument
 compile-fail/tasks_closure_branch
 compile-fail/tasks_closure_in_fn
@@ -186,6 +190,10 @@ compile-fail/tasks_flow_match_arm
 compile-fail/tasks_flow_method
 compile-fail/tasks_flow_respawn
 compile-fail/tasks_flow_short_circuit
+compile-fail/tasks_generic_closures
+compile-fail/tasks_generic_instances
+compile-fail/tasks_nested_carriage
+compile-fail/tasks_pub_and_default
 compile-fail/trait_errors
 compile-fail/trait_self_errors
 compile-fail/try_unknown_type

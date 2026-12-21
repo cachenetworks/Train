@@ -1,0 +1,7 @@
+carriage yard;
+async fn sq(n: i64) -> i64 { n * n }
+fn ap(f: fn() -> i64) -> i64 { f() }
+pub fn later() -> i64 { let w = 2; ap(|| { let k = spawn sq(w); 3 }) }
+pub fn pick<T>(x: T) -> T { let w = 2; ap(|| { let k = spawn sq(w); cancel k; cancel k; 3 }); x }
+pub struct Depot { n: i64 }
+impl Depot { pub fn run(&self) -> i64 { let h = spawn sq(self.n); 0 } }

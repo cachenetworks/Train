@@ -1582,6 +1582,15 @@ only. The bootstrap script and all test link lines changed together.
 `llvm.reject` records the module of the function being generated
 (`Output.mods`), so T0099 is rendered with file and snippet.
 
+## Addendum to D-088: instance order, closure ids and u128 literals (2026-12-21)
+
+Instance bodies follow trainc: the checker records which body requested each
+instance, and trainc's order is rebuilt (item order per module, then a
+last-in-first-out stack of pending instances). Closures in instances and in
+default-method copies get trainc's fresh pre-order ids (`renumber_expr`),
+counted from the parser's last id, with default copies first. The self-hosted
+integer token carries the low and high 64 bits of trainc's u128.
+
 ## Addendum to D-077: `trainlsp` uses the file tables and the core from disk (2026-12-21)
 
 Differences 4 to 6 of D-077 are closed: file names, the core from disk, and
@@ -1594,6 +1603,20 @@ because boarding `driver` would pull in `sys` and `input`, which clash with
 the extern declarations of `trainlsp.train` (T0025) and need `fs.ll`. Two
 Signal bugs (definition of generic calls, definition of aliased locals) were
 fixed in `crates/locomotive/src/ide.rs` instead of being copied.
+
+## Addendum 2 to D-077: track ties, block tails and a request cache (2026-12-21)
+
+`track` tasks are lowered to an argument binding, a launch and a join with the
+same span. Hover and definition pick the shortest span, then prefer any
+expression over a `@start_` launch and the launch over generated `@` locals,
+so hovering a task shows its result type (Signal showed the handle's `i64`, a
+bug fixed in `ide.rs`). Signal's search for `let`s now also walks block tails,
+so locals in a trailing loop, `if` or `match` resolve. `trainlsp` caches
+analyses per entry file and clears the cache on didOpen, didChange, didSave,
+didClose and didChangeWatchedFiles. Clearing everything is simpler than
+tracking which programs a buffer belongs to, and any edit can affect any
+program. The non-protocol request `trainlsp/analyses` reports the count for
+tests.
 
 ## D-089: Retire the self-hosted C backend (2026-12-21)
 
@@ -1614,3 +1637,52 @@ rebuild) were removed, because `selfhost_llvm_fixed_point` and
 The C input shims `selfhost/runtime/input.c` and `files.c` stay, because the
 trainc-built front-end test drivers (`main`, `validate`, `load`, `check_paths`)
 link them, which keeps those tests independent of clang.
+
+## D-090: Self-hosted debug names, file scopes and debug-profile builds (2026-12-21)
+
+`trainself -g` names subprograms as trainc does (`MODULE.NAME`,
+`MODULE.Type.method`, type arguments in `<>`, `MODULE.@closureN` from the AST's
+trainc-compatible expression ids, `depart` for the entry) and keeps the IR
+symbol as `linkageName`. Module names come from each module's `carriage` line.
+We keep one `DICompileUnit` per IR module, as LLVM does and as trainc's single
+DWARF unit does; each `DISubprogram` and its locations use the function's own
+`DIFile`, which is enough for line tables and `break file:line` in every file.
+The Train-written `train` mirrors the Rust tool: the debug profile of
+`assemble`/`depart` builds with debug information, unoptimised (`-O0 -g`),
+`--release` without, and `test`/`speedtest` builds without.
+
+## D-091: A native back end in Train for Linux x86-64 (2026-12-21)
+
+`trainself --backend native` writes the executable itself:
+`selfhost/src/native.carriage` reads the merged textual IR module (the same one
+clang gets, D-087) and emits x86-64 code and an ELF64 `ET_EXEC` image.
+Consuming the IR text rather than adding a second code generator to
+`llvm.carriage` keeps one lowering and makes the clang path the reference for
+differential testing. Code generation is two passes per function (assign frame
+slots; emit accumulator-style code through rax/rcx/rdx and xmm0/xmm1), scalars
+follow the System V ABI, aggregates are passed as a pointer to the caller's
+copy and returned through a hidden pointer, phis go through shadow slots
+written on the edges, and functions without branches (at most 40 lines) are
+generated in place of their calls. The image is linked dynamically against
+`libc.so.6` and `libm.so.6` (`PT_INTERP`, `DT_NEEDED`, `DT_HASH`,
+`R_X86_64_GLOB_DAT` into a GOT, `PT_TLS` local-exec, non-executable stack); the
+entry stub calls `__libc_start_main` with a wrapper that runs
+`llvm.global_ctors` and `main`. Decimal float constants are converted by libc
+`strtod` through a shim in `cli.ll`. Rejected: a static executable with our own
+system calls (the runtime uses malloc, stdio, pthreads and strtod), writing
+`.o` files (still needs a linker), and an optimiser now (measured cost: code
+about 40 to 50 times slower than clang -O1). clang stays the default back end;
+`-g`, non-`.ll` `--link` inputs, unknown IR and every platform other than
+Linux x86-64 are refused with a diagnostic. The seeds stay LLVM IR, so
+bootstrapping still needs clang.
+
+## D-092: Cross targets go through `TRAIN_CLANG` (2026-12-21)
+
+`trainself`'s IR has no triple or datalayout, so one seed set serves every
+target. Cross builds set `$TRAIN_CLANG` to a wrapper that adds `--target` and
+`--sysroot`, instead of new compiler flags. Windows-GNU (`x86_64-w64-mingw32`,
+UCRT) is accepted as a second Windows target because the runtime IR uses only
+UCRT and Win32 functions. Constants that differ between Unix architectures
+(`O_NOFOLLOW`) are chosen at run time from `uname()` rather than splitting
+`fs_unix.ll`. Emulated runs (qemu-user, Wine) are recorded as such; they do
+not stand in for hardware or for the MSVC target.

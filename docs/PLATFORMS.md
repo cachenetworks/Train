@@ -9,7 +9,7 @@ Valgrind race, memcheck and fuzz scripts on Linux.
 | Windows 11 x86_64 (MSVC) | Rust 1.97, MSVC Build Tools linker | **Supported.** Full suite passes; CI (`windows-latest`) |
 | Linux x86_64 (glibc 2.41, Debian 13) | Rust 1.100, GCC 14 | **Supported.** Full suite, Helgrind/DRD race check, memcheck of every run-pass/run-fail program, fuzzing; CI (`ubuntu-latest`) |
 | macOS (x86_64, arm64) | — | **Not supported yet.** Float output needs `strfromd`, which macOS lacks; Mach-O debug information has object-level tests only. Not tested on hardware |
-| Linux arm64, Windows arm64 | — | **Untested.** Windows ARM64 COFF relocations are unsupported by the current Cranelift backend |
+| Linux arm64, Windows arm64 | — | **Untested** with trainc. Windows ARM64 COFF relocations are unsupported by the current Cranelift backend. The self-hosted `trainself` passed its checks on Linux arm64 under qemu-user (2026-12-21, below) |
 
 ## The no-C LLVM path (`trainself`) on Linux
 
@@ -61,6 +61,132 @@ Windows has not been re-run since the changes of 2026-12-20 and 2026-12-21.
 
 One Unix defect was found and fixed: `loco_run` in `cli.ll` returned the raw
 `system()` wait status (see CHANGELOG). macOS and Linux arm64 were not run.
+
+## `trainself --backend native` (D-091)
+
+The native back end of `trainself` (`selfhost/src/native.carriage`) writes an
+executable without clang, an assembler or a linker. It has one target:
+
+| Platform | `--backend native` |
+|----------|--------------------|
+| Linux x86-64, glibc | **Supported.** ELF64 `ET_EXEC`, dynamically linked against `libc.so.6` and `libm.so.6` through `/lib64/ld-linux-x86-64.so.2` |
+| Linux x86-64 with another C library (musl) | **Not supported, not detected.** The executable names glibc's loader and library names and will not start |
+| Windows, macOS, Linux arm64, anything else | **Refused** with ``trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang` ``. `trainself` decides by reading the header of its own executable (ELF64, little-endian, System V or Linux ABI, x86-64). The refusal itself has been run on Linux x86-64 only, where it does not trigger; the other platforms were not run. `tr_make_exec` in `platform_windows.ll` exists only so that `trainself` links there and has not been run |
+
+Limits: no debug information (`-g` is refused), `--link` accepts only `.ll`
+files (anything that needs a linker is refused), the code is not optimised,
+and a C symbol that neither glibc nor libm exports is found only when the
+program is started. Building `trainself` itself from the IR seeds still needs
+clang.
+
+Run on 2026-12-21, Linux x86-64 (Arch Linux, clang 23), 16 threads, with other
+tests running at the same time, so the times are indications only:
+
+- `cargo test -p locomotive --test selfhost_native`: every case in
+  `tests/run-pass` and `tests/run-fail` (140: 57 and 83) is built with clang
+  and with `--backend native` (with an empty `PATH` and no clang to find) and
+  run; standard output, standard error and exit status are identical for 139,
+  and for `run-fail/concurrent_panic`, where two tasks race to panic in either
+  build, the exit status, standard output and panic prefix are. No case is
+  skipped. The refusals (`-g`, `--link` of an object file, an unknown back
+  end, an IR instruction the back end does not know) pass too.
+- `... -- --ignored` (`native_backend_reaches_a_fixed_point`): `trainself`
+  built natively by the clang-built compiler (82 s under load) builds itself
+  natively again (874 s) to the same 9663472 bytes.
+- `TRAIN_TOOL_BACKEND=native cargo test -p train-cli --test
+  selfhost_train_tool`: `train` and `trainfmt` built by the native back end
+  pass all 21 tests (311 s; 207 s with the clang-built tools, both under load).
+- Building `trainself` from source with the clang-built `trainself`: 51.1 s
+  and 2318376 bytes with clang, 21.6 s and 9663472 bytes with
+  `--backend native`. A hello program: 1.66 s and 65296 bytes with clang,
+  0.82 s and 308248 bytes natively.
+- Run time is far worse: a loop of three million `Vec` pushes and reads takes
+  0.12 s built with clang and 6.1 s built natively (about 50 times), and the
+  natively built compiler takes 874 s for the build the clang-built one does
+  in 21.6 s (about 40 times). Every value goes through a stack slot and the
+  runtime's small functions are real calls.
+
+## `trainself` on Linux arm64, Windows (GNU) and macOS, from an x86-64 host
+
+Run on 2026-12-21 on Arch Linux x86-64 with clang/lld 23.1.4, qemu-aarch64
+(qemu-user) 11.1.3, the aarch64-linux-gnu glibc sysroot of the
+`aarch64-linux-gnu-glibc` package (GCC 16.2.0 toolchain), Wine 11.21 and
+mingw-w64 GCC 16.2.0 (its UCRT CRT and headers). The script is
+`scripts/trainself_cross_check.sh TARGET [WORKDIR]`; it prints `skipped:` and
+succeeds when a tool is missing. `cargo test -p locomotive --test
+selfhost_cross -- --ignored` runs it for the three targets.
+
+The IR seeds carry no target triple or datalayout, so the same seeds are used
+for every target; clang supplies both. `trainself` reaches clang through
+`$TRAIN_CLANG` (or `--clang`), so a cross build points that at a wrapper that
+adds `--target=...` and `--sysroot=...` (D-092); nothing in the compiler was
+changed for these runs.
+
+**Linux arm64 under emulation (aarch64-linux-gnu, qemu-user).** 150 checks
+pass, 0 fail:
+
+- The seeds, merged with the runtime IR files and `platform_unix.ll`, link
+  for aarch64 with clang and lld.
+- The arm64 `trainself`, run under `qemu-aarch64 -L /usr/aarch64-linux-gnu`,
+  compiles `selfhost/src/trainself.train` and `rt.carriage`: the IR is
+  byte-identical to the seeds (the fixed point holds on arm64 in one round).
+- The arm64 `trainself` builds all 140 run-pass/run-fail cases of
+  `tests/parity-baseline.txt` (tasks, signals and task panics included); each
+  runs under qemu with the expected stdout and exit status, or the expected
+  panic message and status 101.
+- `selfhost/rt/check.train`: stdout, stderr (the `high` water marks aside, as
+  on x86-64) and `TRAIN_STATS` (no live strings, vecs or boxes) match.
+- The arm64 `trainself` builds the Train-written `train` tool; `train new`
+  creates a project and `train build` builds it (the tool runs clang through
+  the wrapper), and the program prints its greeting under qemu. `train
+  depart` itself cannot run the result here, because the tool executes it
+  directly and the host kernel has no binfmt entry for arm64.
+- `fs_unix.ll` does not follow a symlink when it opens a private file
+  (`scripts/cross/nofollow_check.ll`).
+
+One portability defect was found and fixed: `fs_unix.ll` passed the x86-64
+value of `O_NOFOLLOW` (0x20000), which on arm64 is `O_LARGEFILE`, so
+`tr_fs_private`, `tr_fs_private_open` and `tr_fs_size` followed symbolic
+links there (the check above truncated the link's target before the fix). The
+flag is now chosen at run time from `uname()` (0x8000 on arm and arm64,
+0x20000 elsewhere). Nothing else needed a change: the `dirent` layout, the
+other `open` flags, `CLOCK_MONOTONIC` and the wait status are the same on
+both. This is emulation; no arm64 hardware was used.
+
+**Windows under Wine (x86_64-w64-mingw32, UCRT).** 149 checks pass, 0 fail:
+
+- The seeds with `platform_windows.ll` and `fs_windows.ll` link for
+  `x86_64-w64-mingw32` with clang and lld (`-Wl,--stack,268435456`); the
+  runtime IR uses only UCRT and Win32 functions that mingw-w64's UCRT import
+  libraries provide, so no source change was needed.
+- Under Wine, `trainself.exe` compiles itself and the runtime: the IR is
+  byte-identical to the seeds.
+- All 140 baseline run-pass/run-fail cases and `check.train` (4 checks) built
+  by `trainself.exe` give the expected results under Wine (output compared
+  with carriage returns removed: the program writes CRLF in text mode).
+- `trainself.exe` builds `train.exe`, and `train new` creates a project.
+- `trainself.exe -g` emits the CodeView module flag; the program links with a
+  PDB that names the source file (`llvm-pdbutil dump -l`) and runs. This is a
+  structural check only; no Windows debugger was run.
+
+There is no Windows clang under Wine, so `$TRAIN_CLANG` is a recorder
+(`scripts/cross/clang_record.c`, built with mingw): `trainself.exe` runs it
+with the exact clang command line it would run (`--keep-ir` keeps the merged
+IR), and the script replays that line with the host clang. Linking, and
+`train build`/`train depart` (which run clang from inside the tool), were
+therefore not exercised under Wine. What this proves is the GNU target under
+Wine; native Windows with the MSVC target (`x86_64-pc-windows-msvc`, the
+setting the bootstrap script uses on Windows) was not run, and Windows has
+still not been re-run natively since the changes of 2026-12-20 and
+2026-12-21.
+
+**macOS: compiled to objects only.** The merged compiler IR with
+`platform_unix.ll` and `fs_unix.ll` compiles with `clang -c` for
+`arm64-apple-macos11` and `x86_64-apple-macos11` to Mach-O objects. Nothing
+was linked or run. Their undefined symbols include `_stdout` (macOS calls it
+`___stdoutp`), and `fs_unix.ll` uses Linux values (`open` flags,
+`dirent.d_name` at byte 19, `utsname` layout) that differ on macOS, so a
+macOS build is known not to work as it stands.
 
 ## Requirements
 
