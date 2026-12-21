@@ -1,0 +1,3834 @@
+carriage native;
+
+// The native back end (D-090): from one textual LLVM IR module to a Linux
+// x86-64 executable, with no clang, no assembler and no linker.
+//
+// The input is the merged module that irlink produces: the program's IR, the
+// Train runtime (rt.ll) and the hand-written IR files in selfhost/rt. Those
+// are the only producers, so only the subset of LLVM IR they use is accepted;
+// anything else is refused with a message (`ok` false, `why` says why and
+// on which line) and nothing is written.
+//
+// Code generation is one function at a time, in two passes over its text:
+//
+//   scan   gives every value a place in the stack frame. An `alloca`, and a
+//          `getelementptr` with constant indices from one, is a known frame
+//          address and needs no code. Labels and their `phi` lines are noted.
+//   emit   translates one instruction after another: operands are loaded
+//          into rax, rcx and rdx (xmm0 and xmm1 for floats), the result is
+//          stored into the value's slot. No value lives in a register
+//          between two instructions.
+//
+// Integers narrower than 64 bits are kept zero-extended in their slots.
+// Scalars are passed as the System V ABI passes them, so calls into the C
+// library and calls back from it (thread entry, exit handlers) work. An
+// aggregate is passed as the address of the caller's copy, which the callee
+// copies into its own frame; an aggregate result is written through an
+// address the caller passes first (as `sret` does). Only Train code passes
+// aggregates, so the convention need match nothing else.
+//
+// The executable is an ELF64 `ET_EXEC` at a fixed address, dynamically
+// linked: `PT_INTERP`, `DT_NEEDED` for libc.so.6 and libm.so.6, one
+// `R_X86_64_GLOB_DAT` relocation per imported symbol that is used, and calls
+// through that table. The entry point calls `__libc_start_main`, so the C
+// library is initialised as for any other program. A thread-local variable
+// is addressed from `fs` (`PT_TLS`, local-exec model).
+
+// From selfhost/rt/cli.ll: a buffer for a number's text, and the double it spells.
+unsafe extern "C" fn loco_num_clear();
+unsafe extern "C" fn loco_num_push(byte: i32);
+unsafe extern "C" fn loco_num_double() -> i64;
+
+pub struct Built { pub ok: bool, pub why: String, pub image: Vec<i64> }
+
+// The keywords, separated by spaces; a word's index is its code:
+//   0 define declare type global constant internal private external
+//   8 unnamed_addr thread_local zeroinitializer null true false undef poison
+//  16 void ptr float double label to align x appending local_unnamed_addr
+//  26 dso_local noinline nounwind tail
+//  30 alloca load store getelementptr call ret br switch unreachable phi
+//  40 select icmp fcmp extractvalue insertvalue cmpxchg inbounds nsw nuw exact
+//  50 add sub mul udiv sdiv urem srem shl lshr ashr and or xor
+//  63 fadd fsub fmul fdiv fneg seq_cst target
+//  70 zext sext trunc bitcast inttoptr ptrtoint sitofp uitofp fptosi fptoui
+//  80 fpext fptrunc source_filename attributes noundef nonnull (86..89 unused)
+//  90 eq ne slt sle sgt sge ult ule ugt uge
+// 100 oeq one olt ole ogt oge uno ord une ueq
+// then the names "@__libc_start_main", "@main", "@llvm.", "@atexit" and
+// "@__cxa_atexit".
+fn keyword_text() -> Vec<i64> {
+    Vec.from([100, 101, 102, 105, 110, 101, 32, 100, 101, 99, 108, 97, 114, 101, 32, 116, 121, 112, 101, 32, 103, 108, 111, 98, 97, 108, 32, 99, 111, 110, 115, 116, 97, 110, 116, 32, 105, 110, 116, 101, 114, 110, 97, 108, 32, 112, 114, 105, 118, 97, 116, 101, 32, 101, 120, 116, 101, 114, 110, 97, 108, 32, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 116, 104, 114, 101, 97, 100, 95, 108, 111, 99, 97, 108, 32, 122, 101, 114, 111, 105, 110, 105, 116, 105, 97, 108, 105, 122, 101, 114, 32, 110, 117, 108, 108, 32, 116, 114, 117, 101, 32, 102, 97, 108, 115, 101, 32, 117, 110, 100, 101, 102, 32, 112, 111, 105, 115, 111, 110, 32, 118, 111, 105, 100, 32, 112, 116, 114, 32, 102, 108, 111, 97, 116, 32, 100, 111, 117, 98, 108, 101, 32, 108, 97, 98, 101, 108, 32, 116, 111, 32, 97, 108, 105, 103, 110, 32, 120, 32, 97, 112, 112, 101, 110, 100, 105, 110, 103, 32, 108, 111, 99, 97, 108, 95, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 100, 115, 111, 95, 108, 111, 99, 97, 108, 32, 110, 111, 105, 110, 108, 105, 110, 101, 32, 110, 111, 117, 110, 119, 105, 110, 100, 32, 116, 97, 105, 108, 32, 97, 108, 108, 111, 99, 97, 32, 108, 111, 97, 100, 32, 115, 116, 111, 114, 101, 32, 103, 101, 116, 101, 108, 101, 109, 101, 110, 116, 112, 116, 114, 32, 99, 97, 108, 108, 32, 114, 101, 116, 32, 98, 114, 32, 115, 119, 105, 116, 99, 104, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 112, 104, 105, 32, 115, 101, 108, 101, 99, 116, 32, 105, 99, 109, 112, 32, 102, 99, 109, 112, 32, 101, 120, 116, 114, 97, 99, 116, 118, 97, 108, 117, 101, 32, 105, 110, 115, 101, 114, 116, 118, 97, 108, 117, 101, 32, 99, 109, 112, 120, 99, 104, 103, 32, 105, 110, 98, 111, 117, 110, 100, 115, 32, 110, 115, 119, 32, 110, 117, 119, 32, 101, 120, 97, 99, 116, 32, 97, 100, 100, 32, 115, 117, 98, 32, 109, 117, 108, 32, 117, 100, 105, 118, 32, 115, 100, 105, 118, 32, 117, 114, 101, 109, 32, 115, 114, 101, 109, 32, 115, 104, 108, 32, 108, 115, 104, 114, 32, 97, 115, 104, 114, 32, 97, 110, 100, 32, 111, 114, 32, 120, 111, 114, 32, 102, 97, 100, 100, 32, 102, 115, 117, 98, 32, 102, 109, 117, 108, 32, 102, 100, 105, 118, 32, 102, 110, 101, 103, 32, 115, 101, 113, 95, 99, 115, 116, 32, 116, 97, 114, 103, 101, 116, 32, 122, 101, 120, 116, 32, 115, 101, 120, 116, 32, 116, 114, 117, 110, 99, 32, 98, 105, 116, 99, 97, 115, 116, 32, 105, 110, 116, 116, 111, 112, 116, 114, 32, 112, 116, 114, 116, 111, 105, 110, 116, 32, 115, 105, 116, 111, 102, 112, 32, 117, 105, 116, 111, 102, 112, 32, 102, 112, 116, 111, 115, 105, 32, 102, 112, 116, 111, 117, 105, 32, 102, 112, 101, 120, 116, 32, 102, 112, 116, 114, 117, 110, 99, 32, 115, 111, 117, 114, 99, 101, 95, 102, 105, 108, 101, 110, 97, 109, 101, 32, 97, 116, 116, 114, 105, 98, 117, 116, 101, 115, 32, 110, 111, 117, 110, 100, 101, 102, 32, 110, 111, 110, 110, 117, 108, 108, 32, 95, 56, 54, 32, 95, 56, 55, 32, 95, 56, 56, 32, 95, 56, 57, 32, 101, 113, 32, 110, 101, 32, 115, 108, 116, 32, 115, 108, 101, 32, 115, 103, 116, 32, 115, 103, 101, 32, 117, 108, 116, 32, 117, 108, 101, 32, 117, 103, 116, 32, 117, 103, 101, 32, 111, 101, 113, 32, 111, 110, 101, 32, 111, 108, 116, 32, 111, 108, 101, 32, 111, 103, 116, 32, 111, 103, 101, 32, 117, 110, 111, 32, 111, 114, 100, 32, 117, 110, 101, 32, 117, 101, 113, 32, 64, 95, 95, 108, 105, 98, 99, 95, 115, 116, 97, 114, 116, 95, 109, 97, 105, 110, 32, 64, 109, 97, 105, 110, 32, 64, 108, 108, 118, 109, 46, 32, 64, 97, 116, 101, 120, 105, 116, 32, 64, 95, 95, 99, 120, 97, 95, 97, 116, 101, 120, 105, 116, 32, 10])
+}
+
+// An operand: `k` 0 an integer constant (`v` its bits, zero-extended from
+// the operand's width), 1 a local value (`v` its index, or -1 when unknown
+// during the scan), 2 a global symbol (`v` its index), 3 zero (`null`,
+// `zeroinitializer`, `undef`).
+struct Opnd { k: i64, v: i64 }
+
+// Where the image is loaded, and where read-only data starts in the file:
+// after the ELF header (64 bytes), nine program headers (56 bytes each) and
+// the interpreter path, rounded up to 16.
+fn base() -> i64 { 4194304 }
+fn ro_start() -> i64 { 608 }
+
+fn up(v: i64, a: i64) -> i64 {
+    let r = v % a;
+    if r == 0 { return v; }
+    v + a - r
+}
+
+fn ident(c: i64) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 36 || c == 45
+}
+
+// The longest body, in lines, that is generated in place of a call to it.
+fn inline_lines() -> i64 { 40 }
+
+fn fits32(v: i64) -> bool { v >= -2147483648 && v <= 2147483647 }
+
+// The integer registers that carry arguments, in order.
+fn arg_reg(i: i64) -> i64 {
+    if i == 0 { return 7; }
+    if i == 1 { return 6; }
+    if i == 2 { return 2; }
+    if i == 3 { return 1; }
+    if i == 4 { return 8; }
+    9
+}
+
+struct Gen {
+    // The module's bytes, then a newline, then `keyword_text()`. `n` is the
+    // module's length and `p` the cursor.
+    src: Vec<i64>,
+    n: i64,
+    p: i64,
+    ok: bool,
+    why: String,
+    // The last word read: its span.
+    ws: i64,
+    we: i64,
+    // Module-level names (keywords, `%type` and `@symbol`, sigil included):
+    // an open-addressing table of entry indexes plus one, and per entry the
+    // span, hash, kind (0 keyword, 1 type, 2 symbol, -1 none yet) and value.
+    cap: i64,
+    bkt: Vec<i64>,
+    es: Vec<i64>,
+    ee: Vec<i64>,
+    eh: Vec<i64>,
+    ek: Vec<i64>,
+    ev: Vec<i64>,
+    // Types. 0 void, 1 i1, 2 i8, 3 i16, 4 i32, 5 i64, 6 ptr, 7 float,
+    // 8 double; the rest are structs (`tk` 5: `ta` first field in
+    // `fty`/`foff`, `tb` field count) and arrays (`tk` 6: `ta` element
+    // type, `tb` length). `tbody` is where a named type's body starts, and
+    // `tdone` 0 before its layout is known, 1 while it is computed, 2 after.
+    tk: Vec<i64>,
+    tsz: Vec<i64>,
+    tal: Vec<i64>,
+    ta: Vec<i64>,
+    tb: Vec<i64>,
+    tbody: Vec<i64>,
+    tdone: Vec<i64>,
+    fty: Vec<i64>,
+    foff: Vec<i64>,
+    // Symbols: kind (1 function defined here, 2 function declared, 3 data
+    // defined here, 4 data declared), section of data (1 read-only, 2 data,
+    // 3 zeroed, 4 thread-local), offset in the section (code offset for a
+    // function, -1 until it is emitted), slot in the import table, whether
+    // an import is used, and its name's entry.
+    sk: Vec<i64>,
+    ssec: Vec<i64>,
+    soff: Vec<i64>,
+    sgot: Vec<i64>,
+    sused: Vec<i64>,
+    sent: Vec<i64>,
+    // For a function: where its `define` line and its body start, and
+    // whether its body is generated in place of calls to it.
+    sdef: Vec<i64>,
+    sbody: Vec<i64>,
+    sinl: Vec<i64>,
+    // Functions to generate: symbol and where the `define` line starts.
+    fsym: Vec<i64>,
+    fpos: Vec<i64>,
+    // Initialisers called before `main` (entries of `llvm.global_ctors`).
+    ctors: Vec<i64>,
+    // Sections.
+    ro: Vec<i64>,
+    da: Vec<i64>,
+    bss: i64,
+    tls: i64,
+    code: Vec<i64>,
+    // Which section an initialiser is being written to (1 or 2).
+    sec: i64,
+    // Addresses, known after the module scan.
+    ro_base: i64,
+    da_base: i64,
+    got_base: i64,
+    bss_base: i64,
+    text_base: i64,
+    d0: i64,
+    dfile_end: i64,
+    dmem_end: i64,
+    t0: i64,
+    ngot: i64,
+    // Fixups: calls (position of a rel32, symbol), absolute function
+    // addresses in code (position of an imm32, symbol) and symbol addresses
+    // in data (section, position, symbol).
+    cfp: Vec<i64>,
+    cfs: Vec<i64>,
+    afp: Vec<i64>,
+    afs: Vec<i64>,
+    dfc: Vec<i64>,
+    dfp: Vec<i64>,
+    dfs: Vec<i64>,
+    // Locals of the function being generated, named without the `%`: an
+    // open-addressing table stamped with the function's generation, and per
+    // local its span, hash, kind (1 a value in a slot, 2 a frame address,
+    // 3 a label), type, frame offset (the place is `rbp - lo`) and, for a
+    // phi, its shadow slot (for a label, its index in `bpos`).
+    lcap: i64,
+    lbkt: Vec<i64>,
+    lgen: Vec<i64>,
+    gen: i64,
+    lbase: i64,
+    ls: Vec<i64>,
+    le: Vec<i64>,
+    lh: Vec<i64>,
+    lsc: Vec<i64>,
+    lk: Vec<i64>,
+    lt: Vec<i64>,
+    lo: Vec<i64>,
+    lx: Vec<i64>,
+    // Labels: code position (-1 before), first phi line in `ppos` and how many.
+    bpos: Vec<i64>,
+    bphi: Vec<i64>,
+    bphn: Vec<i64>,
+    ppos: Vec<i64>,
+    // Jumps to labels not yet placed: position of the rel32, label, and
+    // whether it is an unconditional `jmp`.
+    jfp: Vec<i64>,
+    jfl: Vec<i64>,
+    jfu: Vec<i64>,
+    // The function being generated.
+    frame: i64,
+    frame_max: i64,
+    // Bodies generated in place: the scope of names in use (0 the function's
+    // own), how many scopes the function has opened, how deep the current
+    // one is nested and the local that receives its result.
+    scope: i64,
+    nscope: i64,
+    depth: i64,
+    inl_d: i64,
+    // The call being parsed (see `call_head`).
+    c_rt: i64,
+    c_callee: Opnd,
+    c_var: bool,
+    c_ns: i64,
+    c_ne: i64,
+    fret: i64,
+    sret: i64,
+    curb: i64,
+    seen_any: bool,
+    past_entry: bool,
+    // Scan: where each `alloca` outside the entry block is, and the
+    // backward branches (target label position, branch position).
+    late: Vec<i64>,
+    bet: Vec<i64>,
+    bes: Vec<i64>,
+    // What `gep` found: the base, the constant part and whether an index
+    // was variable.
+    g_base: Opnd,
+    g_off: i64,
+    g_var: bool,
+    // What `walk` found: an element's offset and type.
+    w_off: i64,
+    w_ty: i64,
+    // A memory operand: base register (-1 for an absolute address) and
+    // displacement, set by `addr`.
+    mb: i64,
+    md: i64,
+    // The arguments of the call being generated.
+    at: Vec<i64>,
+    ak: Vec<i64>,
+    av: Vec<i64>,
+    al: Vec<i64>,
+    an: i64,
+    // `atexit`, when this back end defines it, and `__cxa_atexit`.
+    atexit: i64,
+    cxa: i64,
+    out: Vec<i64>,
+}
+
+impl Gen {
+    // ---- errors and text ---------------------------------------------------
+
+    fn fail(&mut self, why: String) {
+        if !self.ok { return; }
+        self.ok = false;
+        let mut line: i64 = 1;
+        let mut i: i64 = 0;
+        while i < self.p && i < self.n {
+            if self.src[i] == 10 { line += 1; }
+            i += 1;
+        }
+        let text: String = "line {line}: {why}";
+        self.why = text;
+    }
+
+    fn cur(&self) -> i64 { self.src[self.p] }
+
+    // Skip blanks; a `;` comment runs to the end of the line.
+    fn skip(&mut self) {
+        loop {
+            let c = self.src[self.p];
+            if c == 32 || c == 9 || c == 13 {
+                self.p += 1;
+            } else if c == 59 {
+                while self.src[self.p] != 10 { self.p += 1; }
+                return;
+            } else {
+                return;
+            }
+        }
+    }
+
+    // Skip blanks, comments and line ends (inside a bracketed list).
+    fn skipnl(&mut self) {
+        loop {
+            self.skip();
+            if self.src[self.p] == 10 && self.p < self.n { self.p += 1; } else { return; }
+        }
+    }
+
+    fn eol(&mut self) {
+        while self.src[self.p] != 10 { self.p += 1; }
+    }
+
+    fn hash(&self, s: i64, e: i64) -> i64 {
+        let mut h: i64 = 7;
+        let mut i = s;
+        while i < e {
+            h = (h * 131 + self.src[i]) % 1000000007;
+            i += 1;
+        }
+        h
+    }
+
+    fn same(&self, a: i64, ae: i64, b: i64, be: i64) -> bool {
+        if ae - a != be - b { return false; }
+        let mut i: i64 = 0;
+        while a + i < ae {
+            if self.src[a + i] != self.src[b + i] { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    // Read a word at the cursor; its keyword code, or -1.
+    fn word(&mut self) -> i64 {
+        self.skip();
+        self.ws = self.p;
+        while ident(self.src[self.p]) { self.p += 1; }
+        self.we = self.p;
+        if self.we == self.ws { return -1; }
+        let id = self.find(self.ws, self.we);
+        if id >= 0 && self.ek[id] == 0 { return self.ev[id]; }
+        return -1;
+    }
+
+    // Read `%name` or `@name` at the cursor; the span includes the sigil.
+    fn name(&mut self) -> bool {
+        self.ws = self.p;
+        self.p += 1;
+        if self.src[self.p] == 34 {
+            self.fail(String.from("a quoted name"));
+            return false;
+        }
+        while ident(self.src[self.p]) { self.p += 1; }
+        self.we = self.p;
+        if self.we == self.ws + 1 {
+            self.fail(String.from("a name is missing"));
+            return false;
+        }
+        true
+    }
+
+    fn expect(&mut self, c: i64) -> bool {
+        self.skip();
+        if self.src[self.p] != c {
+            let what = c as u8 as char;
+            self.fail("expected `{what}`");
+            return false;
+        }
+        self.p += 1;
+        true
+    }
+
+    fn expect_word(&mut self, code: i64) -> bool {
+        let w = self.word();
+        if w != code {
+            self.fail(String.from("unexpected text in an instruction"));
+            return false;
+        }
+        true
+    }
+
+    // A decimal integer, possibly negative.
+    fn number(&mut self) -> i64 {
+        self.skip();
+        let mut neg = false;
+        if self.src[self.p] == 45 {
+            neg = true;
+            self.p += 1;
+        }
+        let c0 = self.src[self.p];
+        if c0 < 48 || c0 > 57 {
+            self.fail(String.from("expected a number"));
+            return 0;
+        }
+        // Accumulated as a negative number, so the smallest i64 can be read.
+        let mut v: i64 = 0;
+        loop {
+            let c = self.src[self.p];
+            if c < 48 || c > 57 { break; }
+            let d = c - 48;
+            if v < -922337203685477580 || (v == -922337203685477580 && d > 8) {
+                self.fail(String.from("an integer does not fit 64 bits"));
+                return 0;
+            }
+            v = v * 10 - d;
+            self.p += 1;
+        }
+        if neg { return v; }
+        if v == -9223372036854775807 - 1 {
+            self.fail(String.from("an integer does not fit 64 bits"));
+            return 0;
+        }
+        0 - v
+    }
+
+    // The bits of a floating-point constant: sixteen hexadecimal digits, or
+    // a decimal number.
+    fn float_bits(&mut self) -> i64 {
+        self.skip();
+        if self.src[self.p] == 48 && self.src[self.p + 1] == 120 {
+            self.p += 2;
+            let mut v: i64 = 0;
+            let mut k: i64 = 0;
+            while k < 16 {
+                let c = self.src[self.p];
+                let mut d: i64 = -1;
+                if c >= 48 && c <= 57 { d = c - 48; }
+                if c >= 65 && c <= 70 { d = c - 55; }
+                if c >= 97 && c <= 102 { d = c - 87; }
+                if d < 0 {
+                    self.fail(String.from("a hexadecimal float needs sixteen digits"));
+                    return 0;
+                }
+                if k == 0 {
+                    if d >= 8 { d -= 16; }
+                    v = d;
+                } else {
+                    v = v * 16 + d;
+                }
+                self.p += 1;
+                k += 1;
+            }
+            return v;
+        }
+        // A decimal constant is read by the C library, as clang reads it.
+        let from = self.p;
+        if self.src[self.p] == 45 { self.p += 1; }
+        let mut digits: i64 = 0;
+        loop {
+            let c = self.src[self.p];
+            let sign = (c == 43 || c == 45) && (self.src[self.p - 1] == 101 || self.src[self.p - 1] == 69);
+            if !((c >= 48 && c <= 57) || c == 46 || c == 101 || c == 69 || sign) { break; }
+            if c >= 48 && c <= 57 { digits += 1; }
+            self.p += 1;
+        }
+        if digits == 0 || self.p - from > 400 {
+            self.fail(String.from("expected a float constant"));
+            return 0;
+        }
+        unsafe("empties the number buffer") { loco_num_clear(); };
+        let mut i = from;
+        while i < self.p {
+            let byte = self.src[i] as i32;
+            unsafe("appends one byte of the constant to the number buffer") { loco_num_push(byte); };
+            i += 1;
+        }
+        unsafe("converts the number buffer to a double") { loco_num_double() }
+    }
+
+    // ---- module names ------------------------------------------------------
+
+    fn find(&self, s: i64, e: i64) -> i64 {
+        let h = self.hash(s, e);
+        let mut i = h % self.cap;
+        loop {
+            let v = self.bkt[i];
+            if v == 0 { return -1; }
+            let id = v - 1;
+            if self.eh[id] == h && self.same(self.es[id], self.ee[id], s, e) { return id; }
+            i += 1;
+            if i == self.cap { i = 0; }
+        }
+    }
+
+    fn place(&mut self, id: i64) {
+        let mut i = self.eh[id] % self.cap;
+        while self.bkt[i] != 0 {
+            i += 1;
+            if i == self.cap { i = 0; }
+        }
+        self.bkt[i] = id + 1;
+    }
+
+    fn intern(&mut self, s: i64, e: i64) -> i64 {
+        let found = self.find(s, e);
+        if found >= 0 { return found; }
+        let id = self.es.len() as i64;
+        self.es.push(s);
+        self.ee.push(e);
+        self.eh.push(self.hash(s, e));
+        self.ek.push(-1);
+        self.ev.push(0);
+        if (id + 1) * 2 > self.cap {
+            let bigger = self.cap * 2 + 1;
+            let mut i: i64 = 0;
+            while i < self.cap {
+                self.bkt[i] = 0;
+                i += 1;
+            }
+            while i < bigger {
+                self.bkt.push(0);
+                i += 1;
+            }
+            self.cap = bigger;
+            let mut k: i64 = 0;
+            while k <= id {
+                self.place(k);
+                k += 1;
+            }
+        } else {
+            self.place(id);
+        }
+        id
+    }
+
+    // The words after the module: keywords, then three names.
+    fn setup(&mut self) {
+        self.src.push(10);
+        let text = keyword_text();
+        let from = self.src.len() as i64;
+        let mut i: i64 = 0;
+        while i < text.len() as i64 {
+            self.src.push(text[i]);
+            i += 1;
+        }
+        let mut code: i64 = 0;
+        let mut s = from;
+        while code < 110 {
+            let mut e = s;
+            while self.src[e] != 32 { e += 1; }
+            let id = self.intern(s, e);
+            self.ek[id] = 0;
+            self.ev[id] = code;
+            code += 1;
+            s = e + 1;
+        }
+        // "@__libc_start_main"
+        let mut e = s;
+        while self.src[e] != 32 { e += 1; }
+        let start = self.intern(s, e);
+        let sym = self.symbol(start);
+        self.sk[sym] = 2;
+        self.sused[sym] = 1;
+        // The scalar types.
+        let mut t: i64 = 0;
+        while t < 9 {
+            let mut size: i64 = 8;
+            if t == 0 { size = 0; }
+            if t == 1 || t == 2 { size = 1; }
+            if t == 3 { size = 2; }
+            if t == 4 || t == 7 { size = 4; }
+            let mut align = size;
+            if align == 0 { align = 1; }
+            self.new_type(0, size, align, 0, 0);
+            t += 1;
+        }
+    }
+
+    // Set the word span to name `k` after the keywords: 0 is
+    // `@__libc_start_main`, 1 `@main`, 3 `@atexit`, 4 `@__cxa_atexit`.
+    fn tail_span(&mut self, k: i64) {
+        let mut s = self.n + 1;
+        let mut skip: i64 = 110 + k;
+        while skip > 0 {
+            while self.src[s] != 32 { s += 1; }
+            s += 1;
+            skip -= 1;
+        }
+        let mut e = s;
+        while self.src[e] != 32 { e += 1; }
+        self.ws = s;
+        self.we = e;
+    }
+
+    // The entry of that name, or -1.
+    fn tail_name(&mut self, k: i64) -> i64 {
+        self.tail_span(k);
+        self.find(self.ws, self.we)
+    }
+
+    // Does the name at `s..e` start with "@llvm."?
+    fn is_intrinsic(&self, s: i64, e: i64) -> bool {
+        if e - s < 6 { return false; }
+        self.src[s + 1] == 108 && self.src[s + 2] == 108 && self.src[s + 3] == 118 && self.src[s + 4] == 109 && self.src[s + 5] == 46
+    }
+
+    // The symbol named by entry `id`, created when new.
+    fn symbol(&mut self, id: i64) -> i64 {
+        if self.ek[id] == 2 { return self.ev[id]; }
+        let sym = self.sk.len() as i64;
+        self.sk.push(0);
+        self.ssec.push(0);
+        self.soff.push(-1);
+        self.sgot.push(-1);
+        self.sused.push(0);
+        self.sent.push(id);
+        self.sdef.push(0);
+        self.sbody.push(0);
+        self.sinl.push(0);
+        self.ek[id] = 2;
+        self.ev[id] = sym;
+        sym
+    }
+
+    // ---- types -------------------------------------------------------------
+
+    fn new_type(&mut self, kind: i64, size: i64, align: i64, a: i64, b: i64) -> i64 {
+        let id = self.tk.len() as i64;
+        self.tk.push(kind);
+        self.tsz.push(size);
+        self.tal.push(align);
+        self.ta.push(a);
+        self.tb.push(b);
+        self.tbody.push(-1);
+        self.tdone.push(2);
+        id
+    }
+
+    fn aggregate(&self, t: i64) -> bool { t > 8 }
+
+    // Bits of an integer or pointer type.
+    fn bits(&self, t: i64) -> i64 {
+        if t == 1 { return 1; }
+        if t == 2 { return 8; }
+        if t == 3 { return 16; }
+        if t == 4 { return 32; }
+        64
+    }
+
+    // Parse `{ T, T, ... }` at the cursor into struct type `id`.
+    fn struct_body(&mut self, id: i64) {
+        if !self.expect(123) { return; }
+        let mut tys: Vec<i64> = Vec.new();
+        self.skip();
+        if self.cur() == 125 {
+            self.p += 1;
+        } else {
+            loop {
+                let t = self.ty();
+                if !self.ok { return; }
+                tys.push(t);
+                self.skip();
+                if self.cur() == 44 {
+                    self.p += 1;
+                } else if self.cur() == 125 {
+                    self.p += 1;
+                    break;
+                } else {
+                    self.fail(String.from("expected `,` or `}}` in a struct type"));
+                    return;
+                }
+            }
+        }
+        let first = self.fty.len() as i64;
+        let mut off: i64 = 0;
+        let mut align: i64 = 1;
+        let mut i: i64 = 0;
+        while i < tys.len() as i64 {
+            let t = tys[i];
+            off = up(off, self.tal[t]);
+            self.fty.push(t);
+            self.foff.push(off);
+            off += self.tsz[t];
+            if self.tal[t] > align { align = self.tal[t]; }
+            i += 1;
+        }
+        self.tk[id] = 5;
+        self.tsz[id] = up(off, align);
+        self.tal[id] = align;
+        self.ta[id] = first;
+        self.tb[id] = tys.len() as i64;
+        self.tdone[id] = 2;
+    }
+
+    // Make sure the named type `id` has its layout.
+    fn settle(&mut self, id: i64) {
+        if self.tdone[id] == 2 { return; }
+        if self.tdone[id] == 1 || self.tbody[id] < 0 {
+            self.fail(String.from("a named type is recursive or has no body"));
+            return;
+        }
+        self.tdone[id] = 1;
+        let back = self.p;
+        self.p = self.tbody[id];
+        self.struct_body(id);
+        self.p = back;
+    }
+
+    // Parse a type at the cursor.
+    fn ty(&mut self) -> i64 {
+        self.skip();
+        let c = self.cur();
+        if c == 105 {
+            let d = self.src[self.p + 1];
+            if d >= 48 && d <= 57 {
+                let mut bits: i64 = 0;
+                self.p += 1;
+                while self.src[self.p] >= 48 && self.src[self.p] <= 57 && bits < 1000 {
+                    bits = bits * 10 + (self.src[self.p] - 48);
+                    self.p += 1;
+                }
+                if bits == 64 { return 5; }
+                if bits == 32 { return 4; }
+                if bits == 8 { return 2; }
+                if bits == 1 { return 1; }
+                if bits == 16 { return 3; }
+                self.fail("an integer type of {bits} bits");
+                return 5;
+            }
+        }
+        if c == 37 {
+            if !self.name() { return 5; }
+            let id = self.find(self.ws, self.we);
+            if id < 0 || self.ek[id] != 1 {
+                self.fail(String.from("an unknown named type"));
+                return 5;
+            }
+            let t = self.ev[id];
+            self.settle(t);
+            return t;
+        }
+        if c == 123 {
+            let id = self.new_type(5, 0, 1, 0, 0);
+            self.struct_body(id);
+            return id;
+        }
+        if c == 91 {
+            self.p += 1;
+            let count = self.number();
+            if !self.expect_word(23) { return 5; }
+            let elem = self.ty();
+            if !self.expect(93) { return 5; }
+            if count < 0 || (self.tsz[elem] > 0 && count > 1073741824 / self.tsz[elem]) {
+                self.fail(String.from("an array type is too large"));
+                return 5;
+            }
+            return self.new_type(6, count * self.tsz[elem], self.tal[elem], elem, count);
+        }
+        let w = self.word();
+        if w == 17 { return 6; }
+        if w == 16 { return 0; }
+        if w == 19 { return 8; }
+        if w == 18 { return 7; }
+        self.fail(String.from("a type this back end does not know"));
+        5
+    }
+
+    // Is a type next at the cursor (rather than a linkage or attribute word)?
+    fn type_next(&mut self) -> bool {
+        self.skip();
+        let c = self.cur();
+        if c == 37 || c == 123 || c == 91 { return true; }
+        let back = self.p;
+        let w = self.word();
+        let s = self.ws;
+        let e = self.we;
+        self.p = back;
+        if w == 16 || w == 17 || w == 18 || w == 19 { return true; }
+        if e > s + 1 && self.src[s] == 105 && self.src[s + 1] >= 48 && self.src[s + 1] <= 57 { return true; }
+        false
+    }
+
+    // Narrow a parsed integer to the bits of type `t`, zero-extended.
+    fn narrow(&mut self, v: i64, t: i64) -> i64 {
+        let bits = self.bits(t);
+        if bits == 64 { return v; }
+        if bits == 1 {
+            if v == 0 { return 0; }
+            return 1;
+        }
+        let mut m: i64 = 4294967296;
+        if bits == 16 { m = 65536; }
+        if bits == 8 { m = 256; }
+        if v < 0 - m / 2 || v >= m {
+            self.fail(String.from("an integer constant does not fit its type"));
+            return 0;
+        }
+        if v < 0 { return v + m; }
+        v
+    }
+
+    // The signed value of bits zero-extended from type `t`.
+    fn signed(&self, v: i64, t: i64) -> i64 {
+        let bits = self.bits(t);
+        if bits == 32 && v >= 2147483648 { return v - 4294967296; }
+        if bits == 16 && v >= 32768 { return v - 65536; }
+        if bits == 8 && v >= 128 { return v - 256; }
+        if bits == 1 && v == 1 { return -1; }
+        v
+    }
+
+    // ---- the module scan ---------------------------------------------------
+
+    // Register every named type, global variable and function. Globals are
+    // laid out in their sections as they are met.
+    fn module(&mut self) {
+        // Named types first: a global's type may be defined after it.
+        self.p = 0;
+        while self.p < self.n && self.ok {
+            if self.cur() == 37 { self.type_line(); }
+            self.eol();
+            self.p += 1;
+        }
+        self.p = 0;
+        while self.p < self.n && self.ok {
+            let c = self.cur();
+            let start = self.p;
+            if c == 100 {
+                let w = self.word();
+                if w == 0 {
+                    self.define_line(start);
+                } else if w == 1 {
+                    self.declare_line();
+                } else {
+                    self.fail(String.from("a module line this back end does not know"));
+                }
+            } else if c == 64 {
+                self.global_line();
+            } else if c == 37 || c == 59 || c == 10 || c == 13 {
+                // A type (done above), a comment or an empty line.
+            } else if c == 33 {
+                self.fail(String.from("metadata (debug information is not supported by the native back end)"));
+            } else {
+                let w = self.word();
+                // `target ...` and `source_filename` say nothing this back end needs.
+                if w != 69 && w != 82 {
+                    self.fail(String.from("a module line this back end does not know"));
+                }
+            }
+            if !self.ok { return; }
+            self.eol();
+            self.p += 1;
+        }
+    }
+
+    // `%Name = type { ... }`
+    fn type_line(&mut self) {
+        if !self.name() { return; }
+        let s = self.ws;
+        let e = self.we;
+        if !self.expect(61) { return; }
+        if !self.expect_word(2) { return; }
+        self.skip();
+        if self.cur() != 123 {
+            self.fail(String.from("a named type that is not a struct"));
+            return;
+        }
+        let id = self.intern(s, e);
+        if self.ek[id] != -1 {
+            self.fail(String.from("a type is defined twice"));
+            return;
+        }
+        let t = self.new_type(5, 0, 1, 0, 0);
+        self.tbody[t] = self.p;
+        self.tdone[t] = 0;
+        self.ek[id] = 1;
+        self.ev[id] = t;
+    }
+
+    // Move to the `@` of a `define` or `declare` line and read the name.
+    fn line_symbol(&mut self) -> i64 {
+        while self.cur() != 64 && self.cur() != 10 { self.p += 1; }
+        if self.cur() != 64 || !self.name() {
+            self.fail(String.from("a function line without a name"));
+            return -1;
+        }
+        let id = self.intern(self.ws, self.we);
+        if self.ek[id] != -1 && self.ek[id] != 2 {
+            self.fail(String.from("a name is used twice"));
+            return -1;
+        }
+        self.symbol(id)
+    }
+
+    fn define_line(&mut self, start: i64) {
+        let sym = self.line_symbol();
+        if sym < 0 { return; }
+        if self.sk[sym] == 1 || self.sk[sym] == 3 {
+            self.fail(String.from("a symbol is defined twice"));
+            return;
+        }
+        self.sk[sym] = 1;
+        self.fsym.push(sym);
+        self.fpos.push(start);
+        self.sdef[sym] = start;
+        // `noinline` on the line?
+        let mut marked = false;
+        while self.cur() != 10 {
+            if self.cur() == 110 && self.src[self.p + 1] == 111 && self.src[self.p + 2] == 105 && self.src[self.p + 3] == 110 && self.src[self.p + 4] == 108 && self.src[self.p + 5] == 105 && self.src[self.p + 6] == 110 && self.src[self.p + 7] == 101 {
+                marked = true;
+            }
+            self.p += 1;
+        }
+        self.sbody[sym] = self.p + 1;
+        // Skip the body: it ends with a line that starts with `}`. A body
+        // without a branch (no label after its first line, no `br`, no
+        // `switch`) of at most `inline_lines()` lines is generated in place
+        // where it is called (see `inline`).
+        let mut lines: i64 = 0;
+        let mut straight = true;
+        loop {
+            self.eol();
+            if self.p + 1 >= self.n {
+                self.fail(String.from("a function body does not end"));
+                return;
+            }
+            self.p += 1;
+            if self.cur() == 125 { break; }
+            let mut q = self.p;
+            while self.src[q] == 32 || self.src[q] == 9 { q += 1; }
+            let c = self.src[q];
+            if c != 10 && c != 59 && c != 13 {
+                let mut r = q;
+                while ident(self.src[r]) { r += 1; }
+                if r > q && self.src[r] == 58 {
+                    if lines > 0 { straight = false; }
+                } else if c == 98 && self.src[q + 1] == 114 && self.src[q + 2] == 32 {
+                    straight = false;
+                } else if c == 115 && self.src[q + 1] == 119 {
+                    straight = false;
+                }
+                lines += 1;
+            }
+        }
+        if straight && !marked && lines <= inline_lines() { self.sinl[sym] = 1; }
+    }
+
+    fn declare_line(&mut self) {
+        let sym = self.line_symbol();
+        if sym < 0 { return; }
+        if self.sk[sym] == 0 { self.sk[sym] = 2; }
+    }
+
+    // `@name = [linkage] [thread_local] (global|constant) T init[, align N]`
+    fn global_line(&mut self) {
+        if !self.name() { return; }
+        let id = self.intern(self.ws, self.we);
+        if self.ek[id] != -1 && self.ek[id] != 2 {
+            self.fail(String.from("a name is used twice"));
+            return;
+        }
+        let sym = self.symbol(id);
+        if self.sk[sym] == 1 || self.sk[sym] == 3 {
+            self.fail(String.from("a symbol is defined twice"));
+            return;
+        }
+        if !self.expect(61) { return; }
+        let mut external = false;
+        let mut thread = false;
+        let mut constant = false;
+        let mut appending = false;
+        loop {
+            let w = self.word();
+            if w == 3 { break; }
+            if w == 4 {
+                constant = true;
+                break;
+            }
+            if w == 7 { external = true; }
+            else if w == 9 { thread = true; }
+            else if w == 24 { appending = true; }
+            else if w != 5 && w != 6 && w != 8 && w != 25 && w != 26 {
+                self.fail(String.from("a global variable this back end does not know"));
+                return;
+            }
+        }
+        if appending {
+            // `llvm.global_ctors`: every `ptr @f` that is not the trailing
+            // `ptr null` names an initialiser.
+            while self.cur() != 10 {
+                if self.cur() == 64 {
+                    if !self.name() { return; }
+                    let f = self.intern(self.ws, self.we);
+                    self.ctors.push(f);
+                } else {
+                    self.p += 1;
+                }
+            }
+            // The variable itself is not laid out.
+            self.sk[sym] = 4;
+            return;
+        }
+        let t = self.ty();
+        if !self.ok { return; }
+        if external {
+            if thread {
+                self.fail(String.from("an imported thread-local variable"));
+                return;
+            }
+            self.sk[sym] = 4;
+            return;
+        }
+        self.sk[sym] = 3;
+        let size = self.tsz[t];
+        let mut align = self.tal[t];
+        if size >= 16 { align = 16; }
+        self.skip();
+        let back = self.p;
+        let w = self.word();
+        self.p = back;
+        if thread {
+            if w != 10 {
+                self.fail(String.from("a thread-local variable with an initial value"));
+                return;
+            }
+            self.tls = up(self.tls, align);
+            self.ssec[sym] = 4;
+            self.soff[sym] = self.tls;
+            self.tls += size;
+        } else if w == 10 && !constant {
+            self.bss = up(self.bss, align);
+            self.ssec[sym] = 3;
+            self.soff[sym] = self.bss;
+            self.bss += size;
+        } else {
+            self.sec = 2;
+            if constant { self.sec = 1; }
+            while self.sec_len() % align != 0 { self.put(0); }
+            self.ssec[sym] = self.sec;
+            self.soff[sym] = self.sec_len();
+            self.init(t);
+            if !self.ok { return; }
+            self.skip();
+            if self.cur() != 44 && self.cur() != 10 {
+                self.fail(String.from("unexpected text after an initial value"));
+                return;
+            }
+        }
+        // `, align N`: no more than the variable was given.
+        loop {
+            self.skip();
+            if self.cur() == 10 { break; }
+            if self.cur() == 97 {
+                let a = self.word();
+                if a == 22 {
+                    let n = self.number();
+                    if n > align {
+                        self.fail(String.from("a global variable aligned beyond what this back end gives it"));
+                        return;
+                    }
+                }
+            } else {
+                self.p += 1;
+            }
+        }
+    }
+
+    fn sec_len(&self) -> i64 {
+        if self.sec == 1 { return self.ro.len() as i64; }
+        self.da.len() as i64
+    }
+
+    fn put(&mut self, byte: i64) {
+        if self.sec == 1 { self.ro.push(byte); } else { self.da.push(byte); }
+    }
+
+    // `count` bytes of `v`, least significant first.
+    fn put_int(&mut self, v: i64, count: i64) {
+        let mut x = v;
+        let mut top: i64 = 0;
+        if x < 0 {
+            // Clear the sign bit and remember it for the last byte.
+            x = x + 9223372036854775807 + 1;
+            top = 128;
+        }
+        let mut i: i64 = 0;
+        while i < count {
+            let mut byte = x % 256;
+            x = x / 256;
+            if i == 7 { byte += top; }
+            self.put(byte);
+            i += 1;
+        }
+    }
+
+    fn hex(&mut self, c: i64) -> i64 {
+        if c >= 48 && c <= 57 { return c - 48; }
+        if c >= 65 && c <= 70 { return c - 55; }
+        if c >= 97 && c <= 102 { return c - 87; }
+        self.fail(String.from("a bad escape in a string constant"));
+        0
+    }
+
+    // Write the initial value of type `t` at the cursor to the section.
+    fn init(&mut self, t: i64) {
+        self.skipnl();
+        let size = self.tsz[t];
+        let c = self.cur();
+        if c == 99 && self.src[self.p + 1] == 34 {
+            // c"..." with \XX escapes.
+            self.p += 2;
+            let mut count: i64 = 0;
+            loop {
+                let b = self.cur();
+                if b == 34 { break; }
+                if b == 10 {
+                    self.fail(String.from("a string constant does not end"));
+                    return;
+                }
+                if b == 92 {
+                    if self.src[self.p + 1] == 92 {
+                        self.put(92);
+                        self.p += 2;
+                    } else {
+                        let hi = self.hex(self.src[self.p + 1]);
+                        let lo = self.hex(self.src[self.p + 2]);
+                        self.put(hi * 16 + lo);
+                        self.p += 3;
+                    }
+                } else {
+                    self.put(b);
+                    self.p += 1;
+                }
+                count += 1;
+            }
+            self.p += 1;
+            if count != size { self.fail(String.from("a string constant of the wrong length")); }
+            return;
+        }
+        if c == 91 && self.aggregate(t) && self.tk[t] == 6 {
+            self.p += 1;
+            let elem = self.ta[t];
+            let mut i: i64 = 0;
+            while i < self.tb[t] && self.ok {
+                self.skipnl();
+                let et = self.ty();
+                if !self.ok { return; }
+                if self.tsz[et] != self.tsz[elem] {
+                    self.fail(String.from("an array element of the wrong type"));
+                    return;
+                }
+                self.init(elem);
+                self.skipnl();
+                if self.cur() == 44 { self.p += 1; }
+                i += 1;
+            }
+            self.skipnl();
+            self.expect(93);
+            return;
+        }
+        if c == 123 && self.aggregate(t) && self.tk[t] == 5 {
+            self.p += 1;
+            let from = self.sec_len();
+            let mut i: i64 = 0;
+            while i < self.tb[t] && self.ok {
+                let ft = self.fty[self.ta[t] + i];
+                while self.sec_len() - from < self.foff[self.ta[t] + i] { self.put(0); }
+                self.skipnl();
+                let et = self.ty();
+                if !self.ok { return; }
+                if self.tsz[et] != self.tsz[ft] {
+                    self.fail(String.from("a struct field of the wrong type"));
+                    return;
+                }
+                self.init(ft);
+                self.skipnl();
+                if self.cur() == 44 { self.p += 1; }
+                i += 1;
+            }
+            while self.sec_len() - from < size { self.put(0); }
+            self.skipnl();
+            self.expect(125);
+            return;
+        }
+        if c == 64 {
+            if t != 6 || !self.name() {
+                self.fail(String.from("a symbol where no pointer is expected"));
+                return;
+            }
+            let id = self.intern(self.ws, self.we);
+            let sym = self.symbol(id);
+            self.dfc.push(self.sec);
+            self.dfp.push(self.sec_len());
+            self.dfs.push(sym);
+            self.put_int(0, 8);
+            return;
+        }
+        if c == 45 || (c >= 48 && c <= 57) {
+            if t == 7 || t == 8 {
+                let bits = self.float_bits();
+                if t == 7 && bits != 0 {
+                    self.fail(String.from("a `float` constant other than zero"));
+                    return;
+                }
+                self.put_int(bits, size);
+                return;
+            }
+            if t < 1 || t > 5 {
+                self.fail(String.from("a number where no integer is expected"));
+                return;
+            }
+            let parsed = self.number();
+            let v = self.narrow(parsed, t);
+            self.put_int(v, size);
+            return;
+        }
+        let w = self.word();
+        if w == 10 || w == 11 || w == 14 || w == 15 || w == 13 {
+            let mut i: i64 = 0;
+            while i < size {
+                self.put(0);
+                i += 1;
+            }
+            return;
+        }
+        if w == 12 && t == 1 {
+            self.put(1);
+            return;
+        }
+        self.fail(String.from("an initial value this back end does not know"));
+    }
+
+    // Give every import a slot and every section its address.
+    fn layout(&mut self) {
+        // The C library exports no `atexit` (it is linked statically into C
+        // programs): a declared `atexit` is defined here, over `__cxa_atexit`.
+        let named = self.tail_name(3);
+        if named >= 0 && self.ek[named] == 2 && self.sk[self.ev[named]] == 2 {
+            self.atexit = self.ev[named];
+            self.sk[self.atexit] = 1;
+            self.tail_span(4);
+            let id = self.intern(self.ws, self.we);
+            self.cxa = self.symbol(id);
+            if self.sk[self.cxa] == 0 { self.sk[self.cxa] = 2; }
+            self.sused[self.cxa] = 1;
+        }
+        let mut s: i64 = 0;
+        while s < self.sk.len() as i64 {
+            if self.sk[s] == 2 || self.sk[s] == 4 {
+                self.sgot[s] = self.ngot;
+                self.ngot += 1;
+            } else if self.sk[s] == 0 {
+                self.p = self.es[self.sent[s]];
+                self.fail(String.from("a symbol is used but neither defined nor declared"));
+                return;
+            }
+            s += 1;
+        }
+        self.ro_base = base() + ro_start();
+        self.d0 = up(ro_start() + self.ro.len() as i64, 4096);
+        self.da_base = base() + self.d0;
+        self.got_base = self.da_base + up(self.da.len() as i64, 8);
+        let got_end = self.got_base + 8 * self.ngot;
+        self.bss_base = up(got_end, 16);
+        self.dmem_end = self.bss_base + self.bss;
+        self.dfile_end = self.d0 + (got_end - self.da_base);
+        self.t0 = up(self.dfile_end, 4096);
+        self.text_base = up(self.dmem_end, 4096);
+        if self.text_base > 1073741824 {
+            self.fail(String.from("the program's data is larger than this back end can address"));
+        }
+    }
+
+    // The address of data symbol `s`.
+    fn data_addr(&self, s: i64) -> i64 {
+        let sec = self.ssec[s];
+        if sec == 1 { return self.ro_base + self.soff[s]; }
+        if sec == 2 { return self.da_base + self.soff[s]; }
+        self.bss_base + self.soff[s]
+    }
+
+    // ---- machine code ------------------------------------------------------
+    // Registers are numbered as the processor numbers them: rax 0, rcx 1,
+    // rdx 2, rsp 4, rbp 5, rsi 6, rdi 7, r8 to r11. An opcode above 255 is a
+    // two-byte opcode: 3840 (0x0F00) plus its second byte.
+
+    fn b(&mut self, byte: i64) { self.code.push(byte); }
+
+    // Four bytes of `v`, which is between -2^31 and 2^32.
+    fn d32(&mut self, v: i64) {
+        let mut x = v;
+        if x < 0 { x += 4294967296; }
+        self.code.push(x % 256);
+        x = x / 256;
+        self.code.push(x % 256);
+        x = x / 256;
+        self.code.push(x % 256);
+        self.code.push(x / 256);
+    }
+
+    fn q64(&mut self, v: i64) {
+        let mut x = v;
+        let mut top: i64 = 0;
+        if x < 0 {
+            x = x + 9223372036854775807 + 1;
+            top = 2147483648;
+        }
+        self.d32(x % 4294967296);
+        self.d32(x / 4294967296 + top);
+    }
+
+    fn patch32(&mut self, at: i64, v: i64) {
+        let mut x = v;
+        if x < 0 { x += 4294967296; }
+        self.code[at] = x % 256;
+        x = x / 256;
+        self.code[at + 1] = x % 256;
+        x = x / 256;
+        self.code[at + 2] = x % 256;
+        self.code[at + 3] = x / 256;
+    }
+
+    fn here(&self) -> i64 { self.code.len() as i64 }
+
+    fn prefix(&mut self, pfx: i64, w: i64, opc: i64, reg: i64, rm: i64) {
+        if pfx != 0 { self.b(pfx); }
+        let mut rex: i64 = 0;
+        if w == 1 { rex += 8; }
+        if reg >= 8 { rex += 4; }
+        if rm >= 8 { rex += 1; }
+        if rex != 0 { self.b(64 + rex); }
+        if opc >= 256 {
+            self.b(15);
+            self.b(opc % 256);
+        } else {
+            self.b(opc);
+        }
+    }
+
+    // An instruction with a register and a memory operand `[base + disp]`
+    // (an absolute address when `base` is -1).
+    fn im(&mut self, pfx: i64, w: i64, opc: i64, reg: i64, base: i64, disp: i64) {
+        let mut rm = base;
+        if base < 0 { rm = 0; }
+        self.prefix(pfx, w, opc, reg, rm);
+        let r = reg % 8;
+        if base < 0 {
+            self.b(r * 8 + 4);
+            self.b(37);
+            self.d32(disp);
+            return;
+        }
+        let bb = base % 8;
+        let mut md: i64 = 2;
+        if disp == 0 && bb != 5 {
+            md = 0;
+        } else if disp >= -128 && disp <= 127 {
+            md = 1;
+        }
+        self.b(md * 64 + r * 8 + bb);
+        if bb == 4 { self.b(36); }
+        if md == 1 {
+            if disp < 0 { self.b(disp + 256); } else { self.b(disp); }
+        } else if md == 2 {
+            self.d32(disp);
+        }
+    }
+
+    // An instruction with two registers; `rm` is the one in the r/m field.
+    fn ir(&mut self, pfx: i64, w: i64, opc: i64, reg: i64, rm: i64) {
+        self.prefix(pfx, w, opc, reg, rm);
+        self.b(192 + (reg % 8) * 8 + rm % 8);
+    }
+
+    // reg <- the 64-bit constant `v`.
+    fn mov_imm(&mut self, reg: i64, v: i64) {
+        if v == 0 {
+            self.ir(0, 0, 49, reg, reg);
+        } else if v > 0 && v < 4294967296 {
+            if reg >= 8 { self.b(65); }
+            self.b(184 + reg % 8);
+            self.d32(v);
+        } else if fits32(v) {
+            self.ir(0, 1, 199, 0, reg);
+            self.d32(v);
+        } else {
+            if reg >= 8 { self.b(73); } else { self.b(72); }
+            self.b(184 + reg % 8);
+            self.q64(v);
+        }
+    }
+
+    // rax <- rax zero-extended from `bits`.
+    fn canon(&mut self, bits: i64) {
+        if bits == 32 { self.ir(0, 0, 137, 0, 0); }
+        else if bits == 16 { self.ir(0, 0, 3840 + 183, 0, 0); }
+        else if bits == 8 { self.ir(0, 0, 3840 + 182, 0, 0); }
+        else if bits == 1 {
+            self.b(131);
+            self.b(224);
+            self.b(1);
+        }
+    }
+
+    // reg <- reg sign-extended from `bits` (reg is rax, rcx or rdx).
+    fn sext(&mut self, reg: i64, bits: i64) {
+        if bits == 32 { self.ir(0, 1, 99, reg, reg); }
+        else if bits == 16 { self.ir(0, 1, 3840 + 191, reg, reg); }
+        else if bits == 8 { self.ir(0, 1, 3840 + 190, reg, reg); }
+        else if bits == 1 { self.ir(0, 1, 247, 3, reg); }
+    }
+
+    // rax <- the scalar of type `t` at `[base + disp]`.
+    fn rd(&mut self, t: i64, base: i64, disp: i64) {
+        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 139, 0, base, disp); }
+        else if t == 4 || t == 7 { self.im(0, 0, 139, 0, base, disp); }
+        else if t == 3 { self.im(0, 0, 3840 + 183, 0, base, disp); }
+        else { self.im(0, 0, 3840 + 182, 0, base, disp); }
+    }
+
+    // `[base + disp]` <- rax as a scalar of type `t`.
+    fn wr(&mut self, t: i64, base: i64, disp: i64) {
+        if t == 5 || t == 6 || t == 8 { self.im(0, 1, 137, 0, base, disp); }
+        else if t == 4 || t == 7 { self.im(0, 0, 137, 0, base, disp); }
+        else if t == 3 { self.im(102, 0, 137, 0, base, disp); }
+        else { self.im(0, 0, 136, 0, base, disp); }
+    }
+
+    // `[base + disp]` <- the constant `v` (which fits 32 signed bits) as a
+    // scalar of type `t`.
+    fn wr_imm(&mut self, t: i64, base: i64, disp: i64, v: i64) {
+        if t == 5 || t == 6 || t == 8 {
+            self.im(0, 1, 199, 0, base, disp);
+            self.d32(v);
+        } else if t == 4 || t == 7 {
+            self.im(0, 0, 199, 0, base, disp);
+            self.d32(v);
+        } else if t == 3 {
+            self.im(102, 0, 199, 0, base, disp);
+            let mut x = v;
+            if x < 0 { x += 65536; }
+            self.b(x % 256);
+            self.b(x / 256 % 256);
+        } else {
+            self.im(0, 0, 198, 0, base, disp);
+            let mut x = v;
+            if x < 0 { x += 256; }
+            self.b(x % 256);
+        }
+    }
+
+    // Copy `size` bytes from `[sb + sd]` to `[db + dd]`. Neither base is
+    // rax, rsi or rdi; rax, rcx, rsi and rdi are overwritten.
+    fn copy(&mut self, db: i64, dd: i64, sb: i64, sd: i64, size: i64) {
+        if size <= 64 {
+            let mut o: i64 = 0;
+            while o + 8 <= size {
+                self.im(0, 1, 139, 0, sb, sd + o);
+                self.im(0, 1, 137, 0, db, dd + o);
+                o += 8;
+            }
+            if o + 4 <= size {
+                self.im(0, 0, 139, 0, sb, sd + o);
+                self.im(0, 0, 137, 0, db, dd + o);
+                o += 4;
+            }
+            if o + 2 <= size {
+                self.im(0, 0, 3840 + 183, 0, sb, sd + o);
+                self.im(102, 0, 137, 0, db, dd + o);
+                o += 2;
+            }
+            if o < size {
+                self.im(0, 0, 3840 + 182, 0, sb, sd + o);
+                self.im(0, 0, 136, 0, db, dd + o);
+            }
+            return;
+        }
+        self.im(0, 1, 141, 6, sb, sd);
+        self.im(0, 1, 141, 7, db, dd);
+        self.mov_imm(1, size / 8);
+        // rep movsq
+        self.b(243);
+        self.b(72);
+        self.b(165);
+        if size % 8 != 0 {
+            self.mov_imm(1, size % 8);
+            // rep movsb
+            self.b(243);
+            self.b(164);
+        }
+    }
+
+    // Zero `size` bytes at `[db + dd]`; the base is not rax or rdi.
+    fn zero(&mut self, db: i64, dd: i64, size: i64) {
+        if size <= 64 {
+            let mut o: i64 = 0;
+            while o + 8 <= size {
+                self.wr_imm(5, db, dd + o, 0);
+                o += 8;
+            }
+            if o + 4 <= size {
+                self.wr_imm(4, db, dd + o, 0);
+                o += 4;
+            }
+            if o + 2 <= size {
+                self.wr_imm(3, db, dd + o, 0);
+                o += 2;
+            }
+            if o < size { self.wr_imm(2, db, dd + o, 0); }
+            return;
+        }
+        self.im(0, 1, 141, 7, db, dd);
+        self.mov_imm(0, 0);
+        self.mov_imm(1, size / 8);
+        // rep stosq
+        self.b(243);
+        self.b(72);
+        self.b(171);
+        if size % 8 != 0 {
+            self.mov_imm(1, size % 8);
+            // rep stosb
+            self.b(243);
+            self.b(170);
+        }
+    }
+
+    // ---- operands ----------------------------------------------------------
+
+    fn zero_opnd(&self) -> Opnd { Opnd { k: 3, v: 0 } }
+
+    // Parse an operand of type `t`. With `known` false (the scan) a local
+    // that is not yet known has index -1.
+    fn opnd(&mut self, t: i64, known: bool) -> Opnd {
+        self.skip();
+        let c = self.cur();
+        if c == 37 {
+            if !self.name() { return self.zero_opnd(); }
+            let id = self.lfind(self.ws + 1, self.we);
+            if id < 0 && known { self.fail(String.from("a value is used that the function does not define")); }
+            return Opnd { k: 1, v: id };
+        }
+        if c == 64 {
+            if !self.name() { return self.zero_opnd(); }
+            let id = self.find(self.ws, self.we);
+            if id < 0 || self.ek[id] != 2 {
+                self.fail(String.from("a symbol is used that the module does not declare"));
+                return self.zero_opnd();
+            }
+            return Opnd { k: 2, v: self.ev[id] };
+        }
+        if c == 45 || (c >= 48 && c <= 57) {
+            if t == 7 || t == 8 {
+                let bits = self.float_bits();
+                if t == 7 && bits != 0 { self.fail(String.from("a `float` constant other than zero")); }
+                return Opnd { k: 0, v: bits };
+            }
+            if t < 1 || t > 5 {
+                self.fail(String.from("a number where no integer is expected"));
+                return self.zero_opnd();
+            }
+            let parsed = self.number();
+            let v = self.narrow(parsed, t);
+            return Opnd { k: 0, v: v };
+        }
+        let w = self.word();
+        if w == 12 { return Opnd { k: 0, v: 1 }; }
+        if w == 13 { return Opnd { k: 0, v: 0 }; }
+        if w == 10 || w == 11 || w == 14 || w == 15 { return self.zero_opnd(); }
+        if w == 75 {
+            // ptrtoint (ptr @symbol to i64)
+            if !self.expect(40) { return self.zero_opnd(); }
+            if !self.expect_word(17) { return self.zero_opnd(); }
+            self.skip();
+            if self.cur() != 64 {
+                self.fail(String.from("a constant expression this back end does not know"));
+                return self.zero_opnd();
+            }
+            let inner = self.opnd(6, known);
+            if !self.expect_word(21) { return self.zero_opnd(); }
+            let to = self.ty();
+            if to != 5 { self.fail(String.from("a constant expression this back end does not know")); }
+            if !self.expect(41) { return self.zero_opnd(); }
+            return inner;
+        }
+        self.fail(String.from("an operand this back end does not know"));
+        self.zero_opnd()
+    }
+
+    // reg <- the scalar operand `o` (its 64 bits).
+    fn load(&mut self, reg: i64, o: Opnd) {
+        if !self.ok { return; }
+        if o.k == 0 {
+            self.mov_imm(reg, o.v);
+        } else if o.k == 3 {
+            self.mov_imm(reg, 0);
+        } else if o.k == 1 {
+            let kind = self.lk[o.v];
+            if kind == 1 {
+                self.im(0, 1, 139, reg, 5, 0 - self.lo[o.v]);
+            } else if kind == 2 {
+                self.im(0, 1, 141, reg, 5, 0 - self.lo[o.v]);
+            } else {
+                self.fail(String.from("a label is used as a value"));
+            }
+        } else {
+            let s = o.v;
+            let kind = self.sk[s];
+            if kind == 1 {
+                // The function's address is known when all are generated.
+                if reg >= 8 { self.b(65); }
+                self.b(184 + reg % 8);
+                self.afp.push(self.here());
+                self.afs.push(s);
+                self.d32(0);
+            } else if kind == 2 || kind == 4 {
+                self.sused[s] = 1;
+                self.im(0, 1, 139, reg, -1, self.got_base + 8 * self.sgot[s]);
+            } else if self.ssec[s] == 4 {
+                // The thread's block ends at the address in fs:0.
+                self.b(100);
+                self.im(0, 1, 139, reg, -1, 0);
+                self.im(0, 1, 141, reg, reg, self.soff[s] - up(self.tls, 16));
+            } else {
+                self.mov_imm(reg, self.data_addr(s));
+            }
+        }
+    }
+
+    // Set `mb`/`md` to the memory the pointer operand `o` points at, loading
+    // it into `scratch` when it is not a frame or a fixed address.
+    fn addr(&mut self, o: Opnd, scratch: i64) {
+        if !self.ok { return; }
+        if o.k == 1 && self.lk[o.v] == 2 {
+            self.mb = 5;
+            self.md = 0 - self.lo[o.v];
+            return;
+        }
+        if o.k == 2 && self.sk[o.v] == 3 && self.ssec[o.v] != 4 {
+            self.mb = -1;
+            self.md = self.data_addr(o.v);
+            return;
+        }
+        self.load(scratch, o);
+        self.mb = scratch;
+        self.md = 0;
+    }
+
+    // xmm `x` <- the float or double operand `o`.
+    fn fload(&mut self, x: i64, o: Opnd) {
+        if !self.ok { return; }
+        if o.k == 1 && self.lk[o.v] == 1 {
+            self.im(243, 0, 3840 + 126, x, 5, 0 - self.lo[o.v]);
+        } else {
+            self.load(0, o);
+            self.ir(102, 1, 3840 + 110, x, 0);
+        }
+    }
+
+    // The slot of local `d` <- rax.
+    fn keep(&mut self, d: i64) {
+        self.im(0, 1, 137, 0, 5, 0 - self.lo[d]);
+    }
+
+    // The slot of local `d` <- xmm0.
+    fn fkeep(&mut self, d: i64) {
+        self.im(102, 0, 3840 + 214, 0, 5, 0 - self.lo[d]);
+    }
+
+    // ---- locals ------------------------------------------------------------
+
+    // A local's hash: its name's, and the scope it is in.
+    fn lhash(&self, s: i64, e: i64) -> i64 {
+        (self.hash(s, e) + self.scope * 7919) % 1000000007
+    }
+
+    fn lfind(&self, s: i64, e: i64) -> i64 {
+        let h = self.lhash(s, e);
+        let mut i = h % self.lcap;
+        loop {
+            if self.lgen[i] != self.gen { return -1; }
+            let id = self.lbkt[i];
+            if self.lh[id] == h && self.lsc[id] == self.scope && self.same(self.ls[id], self.le[id], s, e) { return id; }
+            i += 1;
+            if i == self.lcap { i = 0; }
+        }
+    }
+
+    fn lplace(&mut self, id: i64) {
+        let mut i = self.lh[id] % self.lcap;
+        while self.lgen[i] == self.gen {
+            i += 1;
+            if i == self.lcap { i = 0; }
+        }
+        self.lgen[i] = self.gen;
+        self.lbkt[i] = id;
+    }
+
+    // Add the local named `s..e`; -1 (and an error) when it exists.
+    fn ladd(&mut self, s: i64, e: i64, kind: i64, t: i64, off: i64) -> i64 {
+        if self.lfind(s, e) >= 0 {
+            self.fail(String.from("a local name is defined twice"));
+            return -1;
+        }
+        let id = self.ls.len() as i64;
+        self.ls.push(s);
+        self.le.push(e);
+        self.lh.push(self.lhash(s, e));
+        self.lsc.push(self.scope);
+        self.lk.push(kind);
+        self.lt.push(t);
+        self.lo.push(off);
+        self.lx.push(0);
+        if (id - self.lbase + 1) * 2 > self.lcap {
+            let bigger = self.lcap * 2 + 1;
+            let mut i = self.lcap;
+            while i < bigger {
+                self.lbkt.push(0);
+                self.lgen.push(0);
+                i += 1;
+            }
+            self.lcap = bigger;
+            self.gen += 1;
+            let mut k = self.lbase;
+            while k <= id {
+                self.lplace(k);
+                k += 1;
+            }
+        } else {
+            self.lplace(id);
+        }
+        id
+    }
+
+    // Room in the frame: the offset of `size` bytes aligned to `align`.
+    fn room(&mut self, size: i64, align: i64) -> i64 {
+        let mut bytes = up(size, 8);
+        if bytes == 0 { bytes = 8; }
+        let mut a = align;
+        if a < 8 { a = 8; }
+        self.frame = up(self.frame + bytes, a);
+        if self.frame > self.frame_max { self.frame_max = self.frame; }
+        self.frame
+    }
+
+    // A value of type `t` named `s..e`, in a new slot.
+    fn value(&mut self, s: i64, e: i64, t: i64) -> i64 {
+        if t == 0 {
+            self.fail(String.from("a value of type void"));
+            return -1;
+        }
+        let off = self.room(self.tsz[t], self.tal[t]);
+        self.ladd(s, e, 1, t, off)
+    }
+
+    // Walk the constant indexes at the cursor (`, 1, 0`) from aggregate type
+    // `t`; `w_off` and `w_ty` become the element's offset and type.
+    fn walk(&mut self, t: i64) {
+        let mut cur = t;
+        let mut off: i64 = 0;
+        loop {
+            self.skip();
+            if self.cur() != 44 { break; }
+            self.p += 1;
+            let i = self.number();
+            if !self.ok { return; }
+            if !self.aggregate(cur) || i < 0 || i >= self.tb[cur] {
+                self.fail(String.from("an index outside an aggregate"));
+                return;
+            }
+            if self.tk[cur] == 5 {
+                off += self.foff[self.ta[cur] + i];
+                cur = self.fty[self.ta[cur] + i];
+            } else {
+                cur = self.ta[cur];
+                off += i * self.tsz[cur];
+            }
+        }
+        self.w_off = off;
+        self.w_ty = cur;
+    }
+
+    // `getelementptr T, ptr base, indexes` with the cursor after the keyword.
+    // Sets `g_base`, `g_off` (the constant part) and `g_var`. With `emit`,
+    // rax holds the base plus the variable part afterwards when `g_var`.
+    fn gep(&mut self, emit: bool) {
+        loop {
+            self.skip();
+            let back = self.p;
+            let w = self.word();
+            if w != 46 && w != 47 && w != 48 {
+                self.p = back;
+                break;
+            }
+        }
+        let t = self.ty();
+        if !self.expect(44) { return; }
+        if !self.expect_word(17) { return; }
+        let basis = self.opnd(6, emit);
+        if !self.ok { return; }
+        self.g_base = basis;
+        let mut off: i64 = 0;
+        let mut variable = false;
+        let mut cur = t;
+        let mut first = true;
+        loop {
+            self.skip();
+            if self.cur() != 44 { break; }
+            self.p += 1;
+            let it = self.ty();
+            let iv = self.opnd(it, emit);
+            if !self.ok { return; }
+            if it < 1 || it > 5 {
+                self.fail(String.from("an index that is not an integer"));
+                return;
+            }
+            let mut scale: i64 = 0;
+            if first {
+                scale = self.tsz[cur];
+            } else if self.aggregate(cur) && self.tk[cur] == 5 {
+                if iv.k != 0 || iv.v >= self.tb[cur] {
+                    self.fail(String.from("a struct index that is not a constant in range"));
+                    return;
+                }
+                off += self.foff[self.ta[cur] + iv.v];
+                cur = self.fty[self.ta[cur] + iv.v];
+            } else if self.aggregate(cur) {
+                cur = self.ta[cur];
+                scale = self.tsz[cur];
+            } else {
+                self.fail(String.from("an index into a scalar"));
+                return;
+            }
+            if scale > 0 {
+                if iv.k == 0 {
+                    off += self.signed(iv.v, it) * scale;
+                } else if iv.k != 3 {
+                    if emit {
+                        if !variable { self.load(0, basis); }
+                        self.load(1, iv);
+                        self.sext(1, self.bits(it));
+                        if scale != 1 {
+                            // imul rcx, rcx, scale
+                            self.ir(0, 1, 105, 1, 1);
+                            self.d32(scale);
+                        }
+                        self.ir(0, 1, 1, 1, 0);
+                    }
+                    variable = true;
+                }
+            }
+            first = false;
+        }
+        self.g_off = off;
+        self.g_var = variable;
+    }
+
+    // ---- a function: the scan ----------------------------------------------
+
+    // Is the line at the cursor a label (`name:`)? Sets the word span.
+    fn label_line(&mut self) -> bool {
+        let mut q = self.p;
+        while ident(self.src[q]) { q += 1; }
+        if q > self.p && self.src[q] == 58 {
+            self.ws = self.p;
+            self.we = q;
+            return true;
+        }
+        false
+    }
+
+    // Note the backward branches of the line at the cursor (a `br`, a
+    // `switch` or one of its continuation lines): each `label %name` whose
+    // label is already placed, as the pair (label position, this position).
+    fn note_branches(&mut self) {
+        let from = self.p;
+        let mut q = self.p;
+        while self.src[q] != 10 {
+            if self.src[q] == 37 && q >= 6 && self.src[q - 1] == 32 && self.src[q - 2] == 108 && self.src[q - 3] == 101 && self.src[q - 4] == 98 && self.src[q - 5] == 97 && self.src[q - 6] == 108 {
+                let mut e = q + 1;
+                while ident(self.src[e]) { e += 1; }
+                let id = self.lfind(q + 1, e);
+                if id >= 0 && self.lk[id] == 3 {
+                    self.bet.push(self.lo[id]);
+                    self.bes.push(from);
+                }
+                q = e;
+            } else {
+                q += 1;
+            }
+        }
+    }
+
+    // A struct `{ T, i1 }`, the result of `cmpxchg`.
+    fn pair(&mut self, t: i64) -> i64 {
+        let first = self.fty.len() as i64;
+        self.fty.push(t);
+        self.foff.push(0);
+        self.fty.push(1);
+        self.foff.push(8);
+        self.new_type(5, 16, 8, first, 2)
+    }
+
+    // Give the line's result, if any, its place. The cursor is at the line's
+    // first character and is left somewhere in the line.
+    fn scan_line(&mut self) {
+        self.skip();
+        let c = self.cur();
+        if c == 10 { return; }
+        if self.label_line() {
+            // A body generated in place has no branches: its one label is not needed.
+            if self.depth > 0 { return; }
+            if self.seen_any { self.past_entry = true; }
+            self.seen_any = true;
+            let id = self.ladd(self.ws, self.we, 3, 0, self.p);
+            if id < 0 { return; }
+            self.lx[id] = self.bpos.len() as i64;
+            self.curb = id;
+            self.bpos.push(-1);
+            self.bphi.push(self.ppos.len() as i64);
+            self.bphn.push(0);
+            return;
+        }
+        if self.depth == 0 { self.seen_any = true; }
+        if c != 37 {
+            let line = self.p;
+            let mut op = self.word();
+            if op == 29 { op = self.word(); }
+            if op == 34 {
+                // A call without a result may still be generated in place.
+                self.call_head(false);
+                if self.ok && self.inlined() { self.inline(self.c_callee.v, -1, false); }
+            } else if self.depth == 0 {
+                self.p = line;
+                self.note_branches();
+            }
+            return;
+        }
+        let line = self.p;
+        if !self.name() { return; }
+        let s = self.ws + 1;
+        let e = self.we;
+        if !self.expect(61) { return; }
+        let mut op = self.word();
+        if op == 29 { op = self.word(); }
+        if op == 30 {
+            // alloca T[, align N]
+            // Outside the entry block it must not be in a loop (see `function`).
+            // In a body generated in place it is that call's own, as in a call.
+            if self.past_entry && self.depth == 0 { self.late.push(line); }
+            let t = self.ty();
+            if !self.ok { return; }
+            let mut align = self.tal[t];
+            self.skip();
+            if self.cur() == 44 {
+                self.p += 1;
+                if !self.expect_word(22) { return; }
+                let n = self.number();
+                if n > 16 {
+                    self.fail(String.from("an `alloca` aligned beyond 16"));
+                    return;
+                }
+                if n > align { align = n; }
+            }
+            let off = self.room(self.tsz[t], align);
+            self.ladd(s, e, 2, 6, off);
+        } else if op == 33 {
+            self.gep(false);
+            if !self.ok { return; }
+            let basis = self.g_base;
+            if basis.k == 1 && basis.v >= 0 && !self.g_var && self.lk[basis.v] == 2 {
+                self.ladd(s, e, 2, 6, self.lo[basis.v] - self.g_off);
+            } else {
+                self.value(s, e, 6);
+            }
+        } else if op == 31 || op == 44 || op == 67 || (op >= 50 && op <= 66) {
+            // load T, ...; insertvalue T ...; binary operators and fneg.
+            loop {
+                self.skip();
+                let back = self.p;
+                let w = self.word();
+                if w != 47 && w != 48 && w != 49 {
+                    self.p = back;
+                    break;
+                }
+            }
+            let t = self.ty();
+            if !self.ok { return; }
+            self.value(s, e, t);
+        } else if op == 34 {
+            self.call_head(false);
+            if !self.ok { return; }
+            let id = self.value(s, e, self.c_rt);
+            if id >= 0 && self.inlined() { self.inline(self.c_callee.v, id, false); }
+        } else if op == 39 {
+            let t = self.ty();
+            if !self.ok { return; }
+            if self.aggregate(t) {
+                self.fail(String.from("a `phi` of an aggregate"));
+                return;
+            }
+            let id = self.value(s, e, t);
+            if id < 0 { return; }
+            self.lx[id] = self.room(8, 8);
+            if self.curb < 0 {
+                self.fail(String.from("a `phi` in a block without a label"));
+                return;
+            }
+            let block = self.lx[self.curb];
+            self.ppos.push(line);
+            self.bphn[block] += 1;
+        } else if op == 41 || op == 42 {
+            self.value(s, e, 1);
+        } else if op >= 70 && op <= 81 {
+            // cast T value to T2
+            let from = self.ty();
+            self.opnd(from, false);
+            if !self.expect_word(21) { return; }
+            let t = self.ty();
+            if !self.ok { return; }
+            self.value(s, e, t);
+        } else if op == 40 {
+            // select i1 c, T a, T b
+            let ct = self.ty();
+            self.opnd(ct, false);
+            if !self.expect(44) { return; }
+            let t = self.ty();
+            if !self.ok { return; }
+            self.value(s, e, t);
+        } else if op == 43 {
+            // extractvalue T v, indexes
+            let t = self.ty();
+            self.opnd(t, false);
+            if !self.ok { return; }
+            self.walk(t);
+            if !self.ok { return; }
+            self.value(s, e, self.w_ty);
+        } else if op == 45 {
+            // cmpxchg ptr p, T old, T new ...
+            if !self.expect_word(17) { return; }
+            self.opnd(6, false);
+            if !self.expect(44) { return; }
+            let t = self.ty();
+            if !self.ok { return; }
+            let both = self.pair(t);
+            self.value(s, e, both);
+        } else {
+            self.fail(String.from("an instruction this back end does not know"));
+        }
+    }
+
+    // ---- a function: code --------------------------------------------------
+
+    // Read `label %name` at the cursor; the label's local, or -1.
+    fn label_ref(&mut self) -> i64 {
+        if !self.expect_word(20) { return -1; }
+        self.skip();
+        if self.cur() != 37 || !self.name() {
+            self.fail(String.from("expected a label"));
+            return -1;
+        }
+        let id = self.lfind(self.ws + 1, self.we);
+        if id < 0 || self.lk[id] != 3 {
+            self.fail(String.from("a branch to a label the function does not have"));
+            return -1;
+        }
+        id
+    }
+
+    // A jump to label `l`: `cc` -1 for `jmp`, else the condition code.
+    fn jump(&mut self, cc: i64, l: i64) {
+        if cc < 0 {
+            self.b(233);
+        } else {
+            self.b(15);
+            self.b(128 + cc);
+        }
+        self.jfp.push(self.here());
+        self.jfl.push(l);
+        if cc < 0 { self.jfu.push(1); } else { self.jfu.push(0); }
+        self.d32(0);
+    }
+
+    // Before a jump from the current block to label `l`: give each phi of
+    // `l` its incoming value, in the phi's shadow slot.
+    fn edge(&mut self, l: i64) {
+        if !self.ok { return; }
+        let block = self.lx[l];
+        let count = self.bphn[block];
+        if count == 0 { return; }
+        let back = self.p;
+        let mut k: i64 = 0;
+        while k < count && self.ok {
+            self.p = self.ppos[self.bphi[block] + k];
+            self.skip();
+            self.name();
+            let d = self.lfind(self.ws + 1, self.we);
+            self.expect(61);
+            self.word();
+            let t = self.ty();
+            let mut found = false;
+            while self.ok && !found {
+                if !self.expect(91) { break; }
+                let v = self.opnd(t, true);
+                if !self.expect(44) { break; }
+                self.skip();
+                if self.cur() != 37 || !self.name() {
+                    self.fail(String.from("expected a label in a `phi`"));
+                    break;
+                }
+                let from = self.lfind(self.ws + 1, self.we);
+                if !self.expect(93) { break; }
+                if from == self.curb && self.ok {
+                    self.load(0, v);
+                    self.im(0, 1, 137, 0, 5, 0 - self.lx[d]);
+                    found = true;
+                } else {
+                    self.skip();
+                    if self.cur() != 44 {
+                        self.fail(String.from("a `phi` has no value for one of its predecessors"));
+                        break;
+                    }
+                    self.p += 1;
+                }
+            }
+            k += 1;
+        }
+        if self.ok { self.p = back; }
+    }
+
+    fn has_phi(&self, l: i64) -> bool {
+        self.bphn[self.lx[l]] > 0
+    }
+
+    // Place label `l` here. A `jmp` to it that was just emitted is removed.
+    fn place_label(&mut self, l: i64) {
+        let n = self.jfp.len() as i64;
+        if n > 0 && self.jfl[n - 1] == l && self.jfu[n - 1] == 1 && self.jfp[n - 1] + 4 == self.here() {
+            self.jfp.pop();
+            self.jfl.pop();
+            self.jfu.pop();
+            let mut k: i64 = 0;
+            while k < 5 {
+                self.code.pop();
+                k += 1;
+            }
+        }
+        self.bpos[self.lx[l]] = self.here();
+        self.curb = l;
+    }
+
+    fn leave(&mut self) {
+        self.b(201);
+        self.b(195);
+    }
+
+    // Generate the instruction on the line at the cursor.
+    fn emit_line(&mut self) {
+        self.skip();
+        let c = self.cur();
+        if c == 10 { return; }
+        if self.label_line() {
+            if self.depth > 0 { return; }
+            let l = self.lfind(self.ws, self.we);
+            self.place_label(l);
+            return;
+        }
+        let mut d: i64 = -1;
+        if c == 37 {
+            if !self.name() { return; }
+            d = self.lfind(self.ws + 1, self.we);
+            if d < 0 {
+                self.fail(String.from("a value the scan did not see"));
+                return;
+            }
+            if !self.expect(61) { return; }
+        }
+        let mut op = self.word();
+        if op == 29 { op = self.word(); }
+        if op == 30 {
+            return;
+        } else if op == 31 {
+            self.do_load(d);
+        } else if op == 32 {
+            self.do_store();
+        } else if op == 33 {
+            if self.lk[d] == 2 { return; }
+            self.gep(true);
+            if !self.ok { return; }
+            if !self.g_var { self.load(0, self.g_base); }
+            if self.g_off != 0 {
+                if fits32(self.g_off) {
+                    self.ir(0, 1, 129, 0, 0);
+                    self.d32(self.g_off);
+                } else {
+                    self.mov_imm(1, self.g_off);
+                    self.ir(0, 1, 1, 1, 0);
+                }
+            }
+            self.keep(d);
+        } else if op == 34 {
+            self.do_call(d);
+        } else if op == 35 {
+            self.do_ret();
+        } else if op == 36 {
+            self.do_br();
+        } else if op == 37 {
+            self.do_switch();
+        } else if op == 38 {
+            // ud2
+            self.b(15);
+            self.b(11);
+        } else if op == 39 {
+            self.im(0, 1, 139, 0, 5, 0 - self.lx[d]);
+            self.keep(d);
+        } else if op == 40 {
+            self.do_select(d);
+        } else if op == 41 {
+            self.do_icmp(d);
+        } else if op == 42 {
+            self.do_fcmp(d);
+        } else if op == 43 {
+            self.do_extract(d);
+        } else if op == 44 {
+            self.do_insert(d);
+        } else if op == 45 {
+            self.do_cmpxchg(d);
+        } else if op >= 50 && op <= 62 {
+            self.do_binary(op, d);
+        } else if op >= 63 && op <= 66 {
+            self.do_float(op, d);
+        } else if op == 67 {
+            let t = self.ty();
+            let a = self.opnd(t, true);
+            if !self.ok { return; }
+            self.load(0, a);
+            // btc: flip the sign bit.
+            if t == 8 {
+                self.ir(0, 1, 3840 + 186, 7, 0);
+                self.b(63);
+            } else {
+                self.ir(0, 0, 3840 + 186, 7, 0);
+                self.b(31);
+            }
+            self.keep(d);
+        } else if op >= 70 && op <= 81 {
+            self.do_cast(op, d);
+        } else {
+            self.fail(String.from("an instruction this back end does not know"));
+        }
+    }
+
+    fn do_load(&mut self, d: i64) {
+        let t = self.ty();
+        if !self.expect(44) { return; }
+        if !self.expect_word(17) { return; }
+        let ptr = self.opnd(6, true);
+        if !self.ok || d < 0 { return; }
+        if self.aggregate(t) {
+            self.addr(ptr, 2);
+            self.copy(5, 0 - self.lo[d], self.mb, self.md, self.tsz[t]);
+        } else {
+            self.addr(ptr, 1);
+            self.rd(t, self.mb, self.md);
+            self.keep(d);
+        }
+    }
+
+    // Store the constant of type `t` at the cursor to `[base + disp]`, one
+    // scalar at a time. The base is rbp, rdx or an absolute address.
+    fn store_const(&mut self, t: i64, base: i64, disp: i64) {
+        if !self.ok { return; }
+        self.skip();
+        let c = self.cur();
+        if self.aggregate(t) && (c == 91 || c == 123) {
+            let closing = c + 2;
+            self.p += 1;
+            let mut i: i64 = 0;
+            while i < self.tb[t] && self.ok {
+                let mut et = self.ta[t];
+                let mut off = i * self.tsz[et];
+                if self.tk[t] == 5 {
+                    et = self.fty[self.ta[t] + i];
+                    off = self.foff[self.ta[t] + i];
+                }
+                let written = self.ty();
+                if !self.ok { return; }
+                if self.tsz[written] != self.tsz[et] {
+                    self.fail(String.from("an aggregate constant with an element of the wrong type"));
+                    return;
+                }
+                self.store_const(et, base, disp + off);
+                self.skip();
+                if self.cur() == 44 { self.p += 1; }
+                i += 1;
+            }
+            self.expect(closing);
+            return;
+        }
+        let v = self.opnd(t, true);
+        if !self.ok { return; }
+        if self.aggregate(t) {
+            if v.k != 3 {
+                self.fail(String.from("an aggregate constant this back end does not know"));
+                return;
+            }
+            self.zero(base, disp, self.tsz[t]);
+        } else if v.k == 3 || (v.k == 0 && fits32(v.v)) {
+            let mut imm: i64 = 0;
+            if v.k == 0 { imm = v.v; }
+            self.wr_imm(t, base, disp, imm);
+        } else {
+            self.load(0, v);
+            self.wr(t, base, disp);
+        }
+    }
+
+    fn do_store(&mut self) {
+        let t = self.ty();
+        self.skip();
+        if self.aggregate(t) && (self.cur() == 91 || self.cur() == 123) {
+            // `store [3 x i64] [i64 0, i64 1, i64 0], ptr %p`: find the
+            // pointer after the constant, then come back for the elements.
+            let constant = self.p;
+            let mut depth: i64 = 0;
+            loop {
+                let c = self.cur();
+                if c == 10 {
+                    self.fail(String.from("an aggregate constant does not end"));
+                    return;
+                }
+                if c == 91 || c == 123 { depth += 1; }
+                if c == 93 || c == 125 { depth -= 1; }
+                self.p += 1;
+                if depth == 0 { break; }
+            }
+            if !self.expect(44) { return; }
+            if !self.expect_word(17) { return; }
+            let target = self.opnd(6, true);
+            if !self.ok { return; }
+            self.addr(target, 2);
+            let base = self.mb;
+            let disp = self.md;
+            self.p = constant;
+            self.store_const(t, base, disp);
+            return;
+        }
+        let v = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        if !self.expect_word(17) { return; }
+        let ptr = self.opnd(6, true);
+        if !self.ok { return; }
+        if self.aggregate(t) {
+            self.addr(ptr, 2);
+            if v.k == 3 {
+                self.zero(self.mb, self.md, self.tsz[t]);
+            } else if v.k == 1 {
+                self.copy(self.mb, self.md, 5, 0 - self.lo[v.v], self.tsz[t]);
+            } else {
+                self.fail(String.from("an aggregate constant"));
+            }
+            return;
+        }
+        if (v.k == 0 && fits32(v.v)) || v.k == 3 {
+            self.addr(ptr, 1);
+            let mut imm: i64 = 0;
+            if v.k == 0 { imm = v.v; }
+            self.wr_imm(t, self.mb, self.md, imm);
+            return;
+        }
+        self.load(0, v);
+        self.addr(ptr, 1);
+        self.wr(t, self.mb, self.md);
+    }
+
+    fn do_binary(&mut self, op: i64, d: i64) {
+        loop {
+            self.skip();
+            let back = self.p;
+            let w = self.word();
+            if w != 47 && w != 48 && w != 49 {
+                self.p = back;
+                break;
+            }
+        }
+        let t = self.ty();
+        let a = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let o = self.opnd(t, true);
+        if !self.ok { return; }
+        if t < 1 || t > 5 {
+            self.fail(String.from("integer arithmetic on another type"));
+            return;
+        }
+        let bits = self.bits(t);
+        self.load(0, a);
+        // add, sub, and, or, xor with a small constant.
+        let mut code: i64 = -1;
+        if op == 50 { code = 0; }
+        if op == 51 { code = 5; }
+        if op == 60 { code = 4; }
+        if op == 61 { code = 1; }
+        if op == 62 { code = 6; }
+        if code >= 0 && o.k == 0 && fits32(o.v) {
+            self.ir(0, 1, 129, code, 0);
+            self.d32(o.v);
+            self.canon(bits);
+            self.keep(d);
+            return;
+        }
+        self.load(1, o);
+        if op == 50 { self.ir(0, 1, 1, 1, 0); }
+        else if op == 51 { self.ir(0, 1, 41, 1, 0); }
+        else if op == 60 { self.ir(0, 1, 33, 1, 0); }
+        else if op == 61 { self.ir(0, 1, 9, 1, 0); }
+        else if op == 62 { self.ir(0, 1, 49, 1, 0); }
+        else if op == 52 { self.ir(0, 1, 3840 + 175, 0, 1); }
+        else if op == 53 || op == 55 {
+            // xor edx, edx; div rcx
+            self.ir(0, 0, 49, 2, 2);
+            self.ir(0, 1, 247, 6, 1);
+            if op == 55 { self.ir(0, 1, 137, 2, 0); }
+        } else if op == 54 || op == 56 {
+            self.sext(0, bits);
+            self.sext(1, bits);
+            // cqo; idiv rcx
+            self.b(72);
+            self.b(153);
+            self.ir(0, 1, 247, 7, 1);
+            if op == 56 { self.ir(0, 1, 137, 2, 0); }
+        } else if op == 57 {
+            self.ir(0, 1, 211, 4, 0);
+        } else if op == 58 {
+            self.ir(0, 1, 211, 5, 0);
+        } else {
+            self.sext(0, bits);
+            self.ir(0, 1, 211, 7, 0);
+        }
+        self.canon(bits);
+        self.keep(d);
+    }
+
+    fn do_float(&mut self, op: i64, d: i64) {
+        let t = self.ty();
+        let a = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let o = self.opnd(t, true);
+        if !self.ok { return; }
+        if t != 7 && t != 8 {
+            self.fail(String.from("float arithmetic on another type"));
+            return;
+        }
+        self.fload(0, a);
+        self.fload(1, o);
+        let mut pfx: i64 = 242;
+        if t == 7 { pfx = 243; }
+        let mut code: i64 = 88;
+        if op == 64 { code = 92; }
+        if op == 65 { code = 89; }
+        if op == 66 { code = 94; }
+        self.ir(pfx, 0, 3840 + code, 0, 1);
+        self.fkeep(d);
+    }
+
+    // rax <- al as 0 or 1, into the slot of `d`.
+    fn keep_flag(&mut self, cc: i64, d: i64) {
+        self.ir(0, 0, 3840 + 144 + cc, 0, 0);
+        self.ir(0, 0, 3840 + 182, 0, 0);
+        self.keep(d);
+    }
+
+    fn do_icmp(&mut self, d: i64) {
+        let pred = self.word();
+        let t = self.ty();
+        let a = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let o = self.opnd(t, true);
+        if !self.ok { return; }
+        if t < 1 || t > 6 || pred < 90 || pred > 99 {
+            self.fail(String.from("an integer comparison this back end does not know"));
+            return;
+        }
+        let bits = self.bits(t);
+        let is_signed = pred >= 92 && pred <= 95;
+        self.load(0, a);
+        if is_signed { self.sext(0, bits); }
+        let mut small = o.k == 3 || (o.k == 0 && fits32(o.v));
+        if is_signed && bits < 64 && o.k == 0 { small = false; }
+        if small {
+            let mut imm: i64 = 0;
+            if o.k == 0 { imm = o.v; }
+            self.ir(0, 1, 129, 7, 0);
+            self.d32(imm);
+        } else {
+            self.load(1, o);
+            if is_signed { self.sext(1, bits); }
+            self.ir(0, 1, 57, 1, 0);
+        }
+        let mut cc: i64 = 4;
+        if pred == 91 { cc = 5; }
+        if pred == 92 { cc = 12; }
+        if pred == 93 { cc = 14; }
+        if pred == 94 { cc = 15; }
+        if pred == 95 { cc = 13; }
+        if pred == 96 { cc = 2; }
+        if pred == 97 { cc = 6; }
+        if pred == 98 { cc = 7; }
+        if pred == 99 { cc = 3; }
+        self.keep_flag(cc, d);
+    }
+
+    fn do_fcmp(&mut self, d: i64) {
+        let pred = self.word();
+        let t = self.ty();
+        let a = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let o = self.opnd(t, true);
+        if !self.ok { return; }
+        if t != 7 && t != 8 {
+            self.fail(String.from("a float comparison on another type"));
+            return;
+        }
+        // "Less" compares the other way round, so that an unordered pair
+        // sets the flags the same way for every predicate.
+        let swap = pred == 102 || pred == 103 || pred == 98 || pred == 99;
+        if swap {
+            self.fload(0, o);
+            self.fload(1, a);
+        } else {
+            self.fload(0, a);
+            self.fload(1, o);
+        }
+        let mut pfx: i64 = 102;
+        if t == 7 { pfx = 0; }
+        // ucomisd xmm0, xmm1: above, equal, below; unordered sets ZF, PF, CF.
+        self.ir(pfx, 0, 3840 + 46, 0, 1);
+        if pred == 100 || pred == 108 {
+            // oeq: equal and ordered. une: not equal or unordered.
+            let mut first: i64 = 4;
+            let mut second: i64 = 11;
+            let mut join: i64 = 33;
+            if pred == 108 {
+                first = 5;
+                second = 10;
+                join = 9;
+            }
+            self.ir(0, 0, 3840 + 144 + first, 0, 0);
+            self.ir(0, 0, 3840 + 144 + second, 0, 1);
+            // and/or al, cl
+            self.ir(0, 0, join - 1, 1, 0);
+            self.ir(0, 0, 3840 + 182, 0, 0);
+            self.keep(d);
+            return;
+        }
+        let mut cc: i64 = -1;
+        if pred == 104 || pred == 102 { cc = 7; }
+        if pred == 105 || pred == 103 { cc = 3; }
+        if pred == 101 { cc = 5; }
+        if pred == 109 { cc = 4; }
+        if pred == 106 { cc = 10; }
+        if pred == 107 { cc = 11; }
+        if pred == 96 || pred == 98 { cc = 2; }
+        if pred == 97 || pred == 99 { cc = 6; }
+        if cc < 0 {
+            self.fail(String.from("a float comparison this back end does not know"));
+            return;
+        }
+        self.keep_flag(cc, d);
+    }
+
+    fn do_select(&mut self, d: i64) {
+        let ct = self.ty();
+        let c = self.opnd(ct, true);
+        if !self.expect(44) { return; }
+        let t = self.ty();
+        let a = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let t2 = self.ty();
+        let o = self.opnd(t2, true);
+        if !self.ok { return; }
+        if ct != 1 || self.aggregate(t) {
+            self.fail(String.from("a `select` this back end does not know"));
+            return;
+        }
+        self.load(0, a);
+        self.load(1, o);
+        self.load(2, c);
+        // test edx, edx; cmovz rax, rcx
+        self.ir(0, 0, 133, 2, 2);
+        self.ir(0, 1, 3840 + 68, 0, 1);
+        self.keep(d);
+    }
+
+    fn do_cast(&mut self, op: i64, d: i64) {
+        let from = self.ty();
+        let v = self.opnd(from, true);
+        if !self.expect_word(21) { return; }
+        let to = self.ty();
+        if !self.ok { return; }
+        if self.aggregate(from) || self.aggregate(to) {
+            self.fail(String.from("a cast of an aggregate"));
+            return;
+        }
+        if op == 70 || op == 73 || op == 74 || op == 75 || op == 72 {
+            // zext, bitcast, inttoptr, ptrtoint, trunc: the same bits, cut
+            // to the target's width.
+            self.load(0, v);
+            if to >= 1 && to <= 4 { self.canon(self.bits(to)); }
+            if to == 7 { self.canon(32); }
+            self.keep(d);
+        } else if op == 71 {
+            self.load(0, v);
+            self.sext(0, self.bits(from));
+            self.canon(self.bits(to));
+            self.keep(d);
+        } else if op == 76 || op == 77 {
+            // sitofp, uitofp
+            let mut pfx: i64 = 242;
+            if to == 7 { pfx = 243; }
+            self.load(0, v);
+            if op == 76 {
+                self.sext(0, self.bits(from));
+                self.ir(pfx, 1, 3840 + 42, 0, 0);
+            } else if self.bits(from) < 64 {
+                self.ir(pfx, 1, 3840 + 42, 0, 0);
+            } else {
+                // A value with the top bit set is halved (keeping the lost
+                // bit for rounding), converted and doubled.
+                // test rax, rax; js slow
+                self.ir(0, 1, 133, 0, 0);
+                self.b(120);
+                let slow = self.here();
+                self.b(0);
+                self.ir(pfx, 1, 3840 + 42, 0, 0);
+                self.b(235);
+                let done = self.here();
+                self.b(0);
+                self.code[slow] = self.here() - slow - 1;
+                // mov rcx, rax; shr rax, 1; and ecx, 1; or rax, rcx
+                self.ir(0, 1, 137, 0, 1);
+                self.ir(0, 1, 209, 5, 0);
+                self.b(131);
+                self.b(225);
+                self.b(1);
+                self.ir(0, 1, 9, 1, 0);
+                self.ir(pfx, 1, 3840 + 42, 0, 0);
+                // addsd/addss xmm0, xmm0
+                self.ir(pfx, 0, 3840 + 88, 0, 0);
+                self.code[done] = self.here() - done - 1;
+            }
+            self.fkeep(d);
+        } else if op == 78 || op == 79 {
+            // fptosi, fptoui
+            let mut pfx: i64 = 242;
+            if from == 7 { pfx = 243; }
+            self.fload(0, v);
+            if op == 79 && self.bits(to) == 64 {
+                // Below 2^63 convert directly; else subtract 2^63, convert
+                // and set the top bit.
+                if from == 7 { self.mov_imm(0, 1593835520); } else { self.mov_imm(0, 4890909195324358656); }
+                self.ir(102, 1, 3840 + 110, 1, 0);
+                // ucomisd xmm0, xmm1; jae big
+                let mut cmp: i64 = 102;
+                if from == 7 { cmp = 0; }
+                self.ir(cmp, 0, 3840 + 46, 0, 1);
+                self.b(115);
+                let big = self.here();
+                self.b(0);
+                self.ir(pfx, 1, 3840 + 44, 0, 0);
+                self.b(235);
+                let done = self.here();
+                self.b(0);
+                self.code[big] = self.here() - big - 1;
+                // subsd xmm0, xmm1; cvttsd2si rax, xmm0; btc rax, 63
+                self.ir(pfx, 0, 3840 + 92, 0, 1);
+                self.ir(pfx, 1, 3840 + 44, 0, 0);
+                self.ir(0, 1, 3840 + 186, 7, 0);
+                self.b(63);
+                self.code[done] = self.here() - done - 1;
+            } else {
+                self.ir(pfx, 1, 3840 + 44, 0, 0);
+                self.canon(self.bits(to));
+            }
+            self.keep(d);
+        } else if op == 80 {
+            self.fload(0, v);
+            self.ir(243, 0, 3840 + 90, 0, 0);
+            self.fkeep(d);
+        } else {
+            self.fload(0, v);
+            self.ir(242, 0, 3840 + 90, 0, 0);
+            self.fkeep(d);
+        }
+    }
+
+    fn do_extract(&mut self, d: i64) {
+        let t = self.ty();
+        let v = self.opnd(t, true);
+        if !self.ok { return; }
+        self.walk(t);
+        if !self.ok { return; }
+        let et = self.w_ty;
+        let off = self.w_off;
+        if v.k == 3 {
+            self.zero(5, 0 - self.lo[d], up(self.tsz[et], 8));
+            return;
+        }
+        if v.k != 1 || self.lk[v.v] != 1 {
+            self.fail(String.from("an aggregate constant"));
+            return;
+        }
+        if self.aggregate(et) {
+            self.copy(5, 0 - self.lo[d], 5, off - self.lo[v.v], self.tsz[et]);
+        } else {
+            self.rd(et, 5, off - self.lo[v.v]);
+            self.keep(d);
+        }
+    }
+
+    fn do_insert(&mut self, d: i64) {
+        let t = self.ty();
+        let v = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let et = self.ty();
+        let e = self.opnd(et, true);
+        if !self.ok { return; }
+        self.walk(t);
+        if !self.ok { return; }
+        let off = self.w_off;
+        if self.tsz[et] != self.tsz[self.w_ty] {
+            self.fail(String.from("an `insertvalue` of the wrong type"));
+            return;
+        }
+        if v.k == 3 {
+            self.zero(5, 0 - self.lo[d], self.tsz[t]);
+        } else if v.k == 1 && self.lk[v.v] == 1 {
+            self.copy(5, 0 - self.lo[d], 5, 0 - self.lo[v.v], self.tsz[t]);
+        } else {
+            self.fail(String.from("an aggregate constant"));
+            return;
+        }
+        if self.aggregate(et) {
+            if e.k == 3 {
+                self.zero(5, off - self.lo[d], self.tsz[et]);
+            } else if e.k == 1 && self.lk[e.v] == 1 {
+                self.copy(5, off - self.lo[d], 5, 0 - self.lo[e.v], self.tsz[et]);
+            } else {
+                self.fail(String.from("an aggregate constant"));
+            }
+        } else {
+            self.load(0, e);
+            self.wr(et, 5, off - self.lo[d]);
+        }
+    }
+
+    fn do_cmpxchg(&mut self, d: i64) {
+        if !self.expect_word(17) { return; }
+        let ptr = self.opnd(6, true);
+        if !self.expect(44) { return; }
+        let t = self.ty();
+        let old = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let t2 = self.ty();
+        let new = self.opnd(t2, true);
+        if !self.ok { return; }
+        if t != 5 && t != 6 {
+            self.fail(String.from("a `cmpxchg` of a type other than i64"));
+            return;
+        }
+        self.load(1, ptr);
+        self.load(0, old);
+        self.load(2, new);
+        // lock cmpxchg [rcx], rdx; sete cl
+        self.b(240);
+        self.im(0, 1, 3840 + 177, 2, 1, 0);
+        self.ir(0, 0, 3840 + 148, 0, 1);
+        self.ir(0, 0, 3840 + 182, 1, 1);
+        self.keep(d);
+        self.im(0, 1, 137, 1, 5, 8 - self.lo[d]);
+    }
+
+    fn do_ret(&mut self) {
+        self.skip();
+        let t = self.ty();
+        if !self.ok { return; }
+        if self.depth > 0 {
+            // The end of a body generated in place: its value is the call's result.
+            if t == 0 || self.inl_d < 0 { return; }
+            let v = self.opnd(t, true);
+            if !self.ok { return; }
+            let d = self.inl_d;
+            if self.aggregate(t) {
+                if v.k == 3 {
+                    self.zero(5, 0 - self.lo[d], self.tsz[t]);
+                } else if v.k == 1 && self.lk[v.v] == 1 {
+                    self.copy(5, 0 - self.lo[d], 5, 0 - self.lo[v.v], self.tsz[t]);
+                } else {
+                    self.fail(String.from("an aggregate constant"));
+                }
+            } else {
+                self.load(0, v);
+                self.keep(d);
+            }
+            return;
+        }
+        if t == 0 {
+            self.leave();
+            return;
+        }
+        let v = self.opnd(t, true);
+        if !self.ok { return; }
+        if self.aggregate(t) {
+            self.im(0, 1, 139, 2, 5, 0 - self.sret);
+            if v.k == 3 {
+                self.zero(2, 0, self.tsz[t]);
+            } else if v.k == 1 && self.lk[v.v] == 1 {
+                self.copy(2, 0, 5, 0 - self.lo[v.v], self.tsz[t]);
+            } else {
+                self.fail(String.from("an aggregate constant"));
+            }
+        } else if t == 7 || t == 8 {
+            self.fload(0, v);
+        } else {
+            self.load(0, v);
+        }
+        self.leave();
+    }
+
+    fn do_br(&mut self) {
+        self.skip();
+        let back = self.p;
+        let w = self.word();
+        self.p = back;
+        if w == 20 {
+            let l = self.label_ref();
+            if l < 0 { return; }
+            self.edge(l);
+            self.jump(-1, l);
+            return;
+        }
+        let ct = self.ty();
+        let c = self.opnd(ct, true);
+        if !self.expect(44) { return; }
+        let yes = self.label_ref();
+        if !self.expect(44) { return; }
+        let no = self.label_ref();
+        if !self.ok { return; }
+        if c.k == 0 || c.k == 3 {
+            let mut l = no;
+            if c.k == 0 && c.v != 0 { l = yes; }
+            self.edge(l);
+            self.jump(-1, l);
+            return;
+        }
+        self.load(0, c);
+        // test eax, eax
+        self.ir(0, 0, 133, 0, 0);
+        if !self.has_phi(yes) && !self.has_phi(no) {
+            self.jump(5, yes);
+            self.jump(-1, no);
+            return;
+        }
+        // jz over the first edge
+        self.b(15);
+        self.b(132);
+        let over = self.here();
+        self.d32(0);
+        self.edge(yes);
+        self.jump(-1, yes);
+        self.patch32(over, self.here() - over - 4);
+        self.edge(no);
+        self.jump(-1, no);
+    }
+
+    fn do_switch(&mut self) {
+        let t = self.ty();
+        let v = self.opnd(t, true);
+        if !self.expect(44) { return; }
+        let other = self.label_ref();
+        if !self.expect(91) { return; }
+        if !self.ok { return; }
+        self.load(0, v);
+        loop {
+            self.skipnl();
+            if self.cur() == 93 { break; }
+            let ct = self.ty();
+            let c = self.opnd(ct, true);
+            if !self.expect(44) { return; }
+            let l = self.label_ref();
+            if !self.ok { return; }
+            if c.k != 0 {
+                self.fail(String.from("a `switch` case that is not a constant"));
+                return;
+            }
+            if fits32(c.v) {
+                self.ir(0, 1, 129, 7, 0);
+                self.d32(c.v);
+            } else {
+                self.mov_imm(1, c.v);
+                self.ir(0, 1, 57, 1, 0);
+            }
+            if self.has_phi(l) {
+                // jne over the edge
+                self.b(15);
+                self.b(133);
+                let over = self.here();
+                self.d32(0);
+                self.edge(l);
+                self.jump(-1, l);
+                self.patch32(over, self.here() - over - 4);
+            } else {
+                self.jump(4, l);
+            }
+        }
+        self.edge(other);
+        self.jump(-1, other);
+    }
+
+    // `llvm.{s,u}{add,sub,mul}.with.overflow.i64(a, b)`: the result and the
+    // overflow flag, as `{ i64, i1 }`. Returns false for another intrinsic.
+    fn overflow(&mut self, s: i64, e: i64, d: i64) -> bool {
+        if e - s != 28 || self.src[s + 11] != 119 || self.src[s + 16] != 111 || self.src[s + 25] != 105 || self.src[s + 26] != 54 || self.src[s + 27] != 52 {
+            return false;
+        }
+        let sign = self.src[s + 6];
+        let what = self.src[s + 7];
+        if (sign != 115 && sign != 117) || (what != 97 && what != 115 && what != 109) { return false; }
+        if self.an != 2 || d < 0 { return false; }
+        self.load(0, Opnd { k: self.ak[0], v: self.av[0] });
+        self.load(1, Opnd { k: self.ak[1], v: self.av[1] });
+        // Signed overflow sets OF; unsigned sets CF.
+        let mut cc: i64 = 0;
+        if sign == 117 { cc = 2; }
+        if what == 97 {
+            self.ir(0, 1, 1, 1, 0);
+        } else if what == 115 {
+            self.ir(0, 1, 41, 1, 0);
+        } else if sign == 115 {
+            self.ir(0, 1, 3840 + 175, 0, 1);
+        } else {
+            // mul rcx: rdx:rax <- rax * rcx, OF and CF set when rdx is not 0.
+            self.ir(0, 1, 247, 4, 1);
+            cc = 0;
+        }
+        self.ir(0, 0, 3840 + 144 + cc, 0, 1);
+        self.ir(0, 0, 3840 + 182, 1, 1);
+        self.keep(d);
+        self.im(0, 1, 137, 1, 5, 8 - self.lo[d]);
+        true
+    }
+
+    // Parse a call from after the `call` word: the result type, the callee
+    // and the arguments. Sets `c_rt`, `c_callee`, `c_var` (variadic), the
+    // callee's name span `c_ns..c_ne` and the arguments `at`/`ak`/`av`.
+    fn call_head(&mut self, known: bool) {
+        self.c_rt = self.ty();
+        if !self.ok { return; }
+        self.skip();
+        self.c_var = false;
+        if self.cur() == 40 {
+            // The callee's type, `(ptr, i64, ...)`.
+            while self.cur() != 41 && self.cur() != 10 {
+                if self.cur() == 46 { self.c_var = true; }
+                self.p += 1;
+            }
+            if !self.expect(41) { return; }
+            self.skip();
+        }
+        let c = self.cur();
+        self.c_callee = Opnd { k: 3, v: 0 };
+        self.c_ns = 0;
+        self.c_ne = 0;
+        if c == 64 {
+            self.c_callee = self.opnd(6, known);
+            self.c_ns = self.ws;
+            self.c_ne = self.we;
+        } else if c == 37 {
+            self.c_callee = self.opnd(6, known);
+        } else {
+            self.fail(String.from("a call this back end does not know"));
+        }
+        if !self.expect(40) { return; }
+        self.an = 0;
+        loop {
+            self.skip();
+            if self.cur() == 41 { break; }
+            let t = self.ty();
+            let v = self.opnd(t, known);
+            if !self.ok { return; }
+            if self.an < self.at.len() as i64 {
+                self.at[self.an] = t;
+                self.ak[self.an] = v.k;
+                self.av[self.an] = v.v;
+            } else {
+                self.at.push(t);
+                self.ak.push(v.k);
+                self.av.push(v.v);
+                self.al.push(0);
+            }
+            self.an += 1;
+            self.skip();
+            if self.cur() == 44 { self.p += 1; }
+            else if self.cur() != 41 {
+                self.fail(String.from("expected `,` or `)` in a call"));
+                return;
+            }
+        }
+    }
+
+    // Is the call just parsed one whose callee's body is generated in place?
+    fn inlined(&self) -> bool {
+        let c = self.c_callee;
+        c.k == 2 && self.sk[c.v] == 1 && self.sinl[c.v] == 1 && self.depth < 3 && !self.c_var
+    }
+
+    // Generate (or, with `emit` false, scan) the body of function `sym` in
+    // place of the call just parsed, whose result is local `d` (or -1).
+    // Only a function without branches is treated so (`sinl`): its lines are
+    // translated like the caller's own, in a scope of their own for names.
+    // A parameter is another name for the argument's place when the argument
+    // is a local value, and otherwise a slot the argument is stored into.
+    // The frame room the body takes is free again after it, since nothing
+    // outside refers to it: the result is copied into `d` by its `ret`.
+    fn inline(&mut self, sym: i64, d: i64, emit: bool) {
+        let back = self.p;
+        let outer = self.scope;
+        let outer_d = self.inl_d;
+        let frame = self.frame;
+        self.nscope += 1;
+        let inner = self.nscope;
+        self.p = self.sdef[sym];
+        while self.cur() != 64 { self.p += 1; }
+        if !self.name() { return; }
+        if !self.expect(40) { return; }
+        let mut i: i64 = 0;
+        loop {
+            self.skip();
+            if self.cur() == 41 { break; }
+            let t = self.ty();
+            if !self.ok { return; }
+            loop {
+                self.skip();
+                if self.cur() == 37 { break; }
+                let w = self.word();
+                if w != 84 && w != 85 {
+                    self.fail(String.from("a parameter this back end does not know"));
+                    return;
+                }
+            }
+            if !self.name() { return; }
+            let ps = self.ws + 1;
+            let pe = self.we;
+            if i >= self.an {
+                self.p = back;
+                self.fail(String.from("a call with fewer arguments than the function has parameters"));
+                return;
+            }
+            let a = Opnd { k: self.ak[i], v: self.av[i] };
+            self.scope = inner;
+            if !emit {
+                if a.k == 1 && a.v >= 0 && (self.lk[a.v] == 1 || self.lk[a.v] == 2) {
+                    self.ladd(ps, pe, self.lk[a.v], t, self.lo[a.v]);
+                } else {
+                    self.value(ps, pe, t);
+                }
+            } else {
+                let id = self.lfind(ps, pe);
+                if id < 0 {
+                    self.fail(String.from("a parameter the scan did not see"));
+                    return;
+                }
+                let same = a.k == 1 && self.lk[a.v] == self.lk[id] && self.lo[a.v] == self.lo[id];
+                if !same {
+                    if self.aggregate(t) {
+                        if a.k != 1 || self.lk[a.v] != 1 {
+                            self.fail(String.from("an aggregate constant as an argument"));
+                            return;
+                        }
+                        self.copy(5, 0 - self.lo[id], 5, 0 - self.lo[a.v], self.tsz[t]);
+                    } else {
+                        self.load(0, a);
+                        self.keep(id);
+                    }
+                }
+            }
+            self.scope = outer;
+            if !self.ok { return; }
+            i += 1;
+            self.skip();
+            if self.cur() == 44 { self.p += 1; }
+        }
+        if i != self.an {
+            self.p = back;
+            self.fail(String.from("a call with more arguments than the function has parameters"));
+            return;
+        }
+        self.scope = inner;
+        self.depth += 1;
+        self.inl_d = d;
+        self.p = self.sbody[sym];
+        while self.ok && self.cur() != 125 {
+            if emit { self.emit_line(); } else { self.scan_line(); }
+            self.eol();
+            self.p += 1;
+        }
+        if !self.ok { return; }
+        self.depth -= 1;
+        self.inl_d = outer_d;
+        self.scope = outer;
+        self.frame = frame;
+        self.p = back;
+    }
+
+    fn do_call(&mut self, d: i64) {
+        self.call_head(true);
+        if !self.ok { return; }
+        let rt = self.c_rt;
+        let callee = self.c_callee;
+        let variadic = self.c_var;
+        let ns = self.c_ns;
+        let ne = self.c_ne;
+        if callee.k == 2 && self.is_intrinsic(ns, ne) {
+            if !self.overflow(ns, ne, d) {
+                self.fail(String.from("an intrinsic this back end does not know"));
+            }
+            return;
+        }
+        if self.inlined() {
+            self.inline(callee.v, d, true);
+            return;
+        }
+        if self.aggregate(rt) && d < 0 {
+            self.fail(String.from("a call whose aggregate result is not named"));
+            return;
+        }
+        // Where each argument goes: 0..5 an integer register, 100..107 an
+        // xmm register, 200 and up a stack word.
+        let mut ni: i64 = 0;
+        if self.aggregate(rt) { ni = 1; }
+        let mut nf: i64 = 0;
+        let mut nstack: i64 = 0;
+        let mut i: i64 = 0;
+        while i < self.an {
+            let t = self.at[i];
+            if self.aggregate(t) && (self.ak[i] != 1 || self.lk[self.av[i]] != 1) {
+                self.fail(String.from("an aggregate constant as an argument"));
+                return;
+            }
+            if (t == 7 || t == 8) && nf < 8 {
+                self.al[i] = 100 + nf;
+                nf += 1;
+            } else if t != 7 && t != 8 && ni < 6 {
+                self.al[i] = ni;
+                ni += 1;
+            } else {
+                self.al[i] = 200 + nstack;
+                nstack += 1;
+            }
+            i += 1;
+        }
+        let room = 8 * up(nstack, 2);
+        if room > 0 {
+            // sub rsp, room
+            self.ir(0, 1, 129, 5, 4);
+            self.d32(room);
+        }
+        i = 0;
+        while i < self.an {
+            if self.al[i] >= 200 {
+                let o = Opnd { k: self.ak[i], v: self.av[i] };
+                if self.aggregate(self.at[i]) {
+                    self.im(0, 1, 141, 0, 5, 0 - self.lo[o.v]);
+                } else {
+                    self.load(0, o);
+                }
+                self.im(0, 1, 137, 0, 4, 8 * (self.al[i] - 200));
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.an {
+            let o = Opnd { k: self.ak[i], v: self.av[i] };
+            if self.al[i] >= 100 && self.al[i] < 200 {
+                self.fload(self.al[i] - 100, o);
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.an {
+            let o = Opnd { k: self.ak[i], v: self.av[i] };
+            if self.al[i] < 100 {
+                let reg = arg_reg(self.al[i]);
+                if self.aggregate(self.at[i]) {
+                    self.im(0, 1, 141, reg, 5, 0 - self.lo[o.v]);
+                } else {
+                    self.load(reg, o);
+                }
+            }
+            i += 1;
+        }
+        if self.aggregate(rt) { self.im(0, 1, 141, 7, 5, 0 - self.lo[d]); }
+        if !self.ok { return; }
+        if callee.k == 2 && self.sk[callee.v] == 1 {
+            if variadic { self.mov_imm(0, nf); }
+            self.b(232);
+            self.cfp.push(self.here());
+            self.cfs.push(callee.v);
+            self.d32(0);
+        } else if callee.k == 2 && self.sk[callee.v] == 2 {
+            if variadic { self.mov_imm(0, nf); }
+            self.sused[callee.v] = 1;
+            // call [slot]
+            self.im(0, 0, 255, 2, -1, self.got_base + 8 * self.sgot[callee.v]);
+        } else if callee.k == 1 {
+            self.load(11, callee);
+            if variadic { self.mov_imm(0, nf); }
+            self.ir(0, 0, 255, 2, 11);
+        } else {
+            self.fail(String.from("a call of something that is not a function"));
+            return;
+        }
+        if room > 0 {
+            // add rsp, room
+            self.ir(0, 1, 129, 0, 4);
+            self.d32(room);
+        }
+        if d < 0 || rt == 0 || self.aggregate(rt) { return; }
+        if rt == 7 || rt == 8 {
+            self.fkeep(d);
+        } else {
+            self.canon(self.bits(rt));
+            self.keep(d);
+        }
+    }
+
+    // Generate function `f` (an index into `fsym`).
+    fn function(&mut self, f: i64) {
+        let sym = self.fsym[f];
+        self.p = self.fpos[f];
+        self.gen += 1;
+        self.lbase = self.ls.len() as i64;
+        self.frame = 0;
+        self.frame_max = 0;
+        self.scope = 0;
+        self.nscope = 0;
+        self.depth = 0;
+        self.inl_d = -1;
+        self.sret = 0;
+        self.curb = -1;
+        self.seen_any = false;
+        self.past_entry = false;
+        // define [linkage] T @name(T %a, ...) [attributes] {
+        self.word();
+        while !self.type_next() {
+            let w = self.word();
+            if w != 5 && w != 6 && w != 26 && w != 8 && w != 25 {
+                self.fail(String.from("a function with a linkage or attribute this back end does not know"));
+                return;
+            }
+        }
+        self.fret = self.ty();
+        if !self.ok { return; }
+        if self.aggregate(self.fret) { self.sret = self.room(8, 8); }
+        self.skip();
+        if self.cur() != 64 || !self.name() { return; }
+        if !self.expect(40) { return; }
+        let first = self.ls.len() as i64;
+        loop {
+            self.skip();
+            if self.cur() == 41 { break; }
+            let t = self.ty();
+            if !self.ok { return; }
+            loop {
+                self.skip();
+                if self.cur() == 37 { break; }
+                let w = self.word();
+                if w != 84 && w != 85 {
+                    self.fail(String.from("a parameter this back end does not know"));
+                    return;
+                }
+            }
+            if !self.name() { return; }
+            if self.value(self.ws + 1, self.we, t) < 0 { return; }
+            self.skip();
+            if self.cur() == 44 { self.p += 1; }
+            else if self.cur() != 41 {
+                self.fail(String.from("expected `,` or `)` in the parameters"));
+                return;
+            }
+        }
+        let params = self.ls.len() as i64 - first;
+        self.p += 1;
+        loop {
+            self.skip();
+            if self.cur() == 123 { break; }
+            let w = self.word();
+            if w != 27 && w != 28 && w != 8 && w != 25 {
+                self.fail(String.from("a function attribute this back end does not know"));
+                return;
+            }
+        }
+        self.eol();
+        self.p += 1;
+        let body = self.p;
+        // The scan.
+        while self.ok && self.cur() != 125 {
+            self.scan_line();
+            self.eol();
+            self.p += 1;
+        }
+        if !self.ok { return; }
+        // Every `alloca` is one fixed place in the frame. That is what LLVM
+        // means in the entry block; elsewhere it is the same only if the
+        // instruction cannot run twice in one call, so one that lies between
+        // a backward branch and its target is refused.
+        while self.late.len() > 0 {
+            let a = self.late.pop();
+            let mut k: i64 = 0;
+            while k < self.bet.len() as i64 {
+                if self.bet[k] <= a && a <= self.bes[k] {
+                    self.p = a;
+                    self.fail(String.from("an `alloca` inside a loop"));
+                    return;
+                }
+                k += 1;
+            }
+        }
+        while self.bet.len() > 0 {
+            self.bet.pop();
+            self.bes.pop();
+        }
+        // The prologue: push rbp; mov rbp, rsp; sub rsp, frame.
+        self.soff[sym] = self.here();
+        self.b(85);
+        self.b(72);
+        self.b(137);
+        self.b(229);
+        self.ir(0, 1, 129, 5, 4);
+        self.d32(up(self.frame_max, 16));
+        // Parameters into their slots.
+        let mut ni: i64 = 0;
+        if self.sret > 0 {
+            self.im(0, 1, 137, 7, 5, 0 - self.sret);
+            ni = 1;
+        }
+        let mut nf: i64 = 0;
+        let mut nstack: i64 = 0;
+        let mut i: i64 = 0;
+        while i < params {
+            let id = first + i;
+            let t = self.lt[id];
+            if (t == 7 || t == 8) && nf < 8 {
+                self.im(102, 0, 3840 + 214, nf, 5, 0 - self.lo[id]);
+                nf += 1;
+            } else if t != 7 && t != 8 && ni < 6 {
+                self.im(0, 1, 137, arg_reg(ni), 5, 0 - self.lo[id]);
+                ni += 1;
+            } else {
+                self.im(0, 1, 139, 0, 5, 16 + 8 * nstack);
+                self.keep(id);
+                nstack += 1;
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < params {
+            let id = first + i;
+            let t = self.lt[id];
+            if self.aggregate(t) {
+                // The slot holds the address of the caller's copy.
+                self.im(0, 1, 139, 2, 5, 0 - self.lo[id]);
+                self.copy(5, 0 - self.lo[id], 2, 0, self.tsz[t]);
+            } else if t >= 1 && t <= 4 {
+                self.im(0, 1, 139, 0, 5, 0 - self.lo[id]);
+                self.canon(self.bits(t));
+                self.keep(id);
+            }
+            i += 1;
+        }
+        // The code.
+        self.p = body;
+        self.curb = -1;
+        self.nscope = 0;
+        while self.ok && self.cur() != 125 {
+            self.emit_line();
+            self.eol();
+            self.p += 1;
+        }
+        if !self.ok { return; }
+        while self.jfp.len() > 0 {
+            let at = self.jfp.pop();
+            let l = self.jfl.pop();
+            self.jfu.pop();
+            let target = self.bpos[self.lx[l]];
+            if target < 0 {
+                self.fail(String.from("a label was never placed"));
+                return;
+            }
+            self.patch32(at, target - at - 4);
+        }
+    }
+
+    // The entry point and the function `__libc_start_main` calls: it runs the
+    // initialisers with `main`'s arguments, then `main`.
+    fn start(&mut self) {
+        let main_id = self.tail_name(1);
+        if main_id < 0 || self.ek[main_id] != 2 || self.sk[self.ev[main_id]] != 1 {
+            self.fail(String.from("the module defines no `main`"));
+            return;
+        }
+        let start_sym = self.ev[self.tail_name(0)];
+        // xor ebp, ebp; mov r9, rdx; pop rsi; mov rdx, rsp; and rsp, -16;
+        // push rax; push rsp; xor r8d, r8d; xor ecx, ecx
+        self.b(49); self.b(237);
+        self.b(73); self.b(137); self.b(209);
+        self.b(94);
+        self.b(72); self.b(137); self.b(226);
+        self.b(72); self.b(131); self.b(228); self.b(240);
+        self.b(80);
+        self.b(84);
+        self.b(69); self.b(49); self.b(192);
+        self.b(49); self.b(201);
+        // mov edi, wrapper; call [__libc_start_main]; hlt
+        self.b(191);
+        let at = self.here();
+        self.d32(0);
+        self.im(0, 0, 255, 2, -1, self.got_base + 8 * self.sgot[start_sym]);
+        self.b(244);
+        while self.here() % 16 != 0 { self.b(204); }
+        if self.atexit >= 0 {
+            // atexit(f) is __cxa_atexit(f, 0, 0): xor esi, esi; xor edx, edx;
+            // jmp [__cxa_atexit]
+            self.soff[self.atexit] = self.here();
+            self.b(49); self.b(246);
+            self.b(49); self.b(210);
+            self.im(0, 0, 255, 4, -1, self.got_base + 8 * self.sgot[self.cxa]);
+            while self.here() % 16 != 0 { self.b(204); }
+        }
+        self.patch32(at, self.text_base + self.here());
+        // push rbp; mov rbp, rsp; sub rsp, 32; save edi, rsi, rdx
+        self.b(85);
+        self.b(72); self.b(137); self.b(229);
+        self.ir(0, 1, 129, 5, 4);
+        self.d32(32);
+        self.im(0, 1, 137, 7, 5, -8);
+        self.im(0, 1, 137, 6, 5, -16);
+        self.im(0, 1, 137, 2, 5, -24);
+        let mut i: i64 = 0;
+        while i <= self.ctors.len() as i64 {
+            let mut target = self.ev[main_id];
+            if i < self.ctors.len() as i64 {
+                let id = self.ctors[i];
+                if self.ek[id] != 2 || self.sk[self.ev[id]] != 1 {
+                    self.fail(String.from("an initialiser that the module does not define"));
+                    return;
+                }
+                target = self.ev[id];
+            }
+            self.im(0, 1, 139, 7, 5, -8);
+            self.im(0, 1, 139, 6, 5, -16);
+            self.im(0, 1, 139, 2, 5, -24);
+            self.b(232);
+            self.cfp.push(self.here());
+            self.cfs.push(target);
+            self.d32(0);
+            i += 1;
+        }
+        self.leave();
+    }
+
+    // Resolve what waited for every function's address.
+    fn fixups(&mut self) {
+        let mut i: i64 = 0;
+        while i < self.cfp.len() as i64 {
+            let at = self.cfp[i];
+            self.patch32(at, self.soff[self.cfs[i]] - at - 4);
+            i += 1;
+        }
+        i = 0;
+        while i < self.afp.len() as i64 {
+            self.patch32(self.afp[i], self.text_base + self.soff[self.afs[i]]);
+            i += 1;
+        }
+        i = 0;
+        while i < self.dfp.len() as i64 {
+            let s = self.dfs[i];
+            let mut v: i64 = 0;
+            if self.sk[s] == 1 {
+                v = self.text_base + self.soff[s];
+            } else if self.sk[s] == 3 && self.ssec[s] != 4 {
+                v = self.data_addr(s);
+            } else {
+                self.p = self.es[self.sent[s]];
+                self.fail(String.from("an imported or thread-local symbol's address in initial data"));
+                return;
+            }
+            // Addresses are below 2^32.
+            let mut k: i64 = 0;
+            while k < 4 {
+                if self.dfc[i] == 1 { self.ro[self.dfp[i] + k] = v % 256; } else { self.da[self.dfp[i] + k] = v % 256; }
+                v = v / 256;
+                k += 1;
+            }
+            i += 1;
+        }
+    }
+
+    // ---- the executable ----------------------------------------------------
+
+    fn o8(&mut self, v: i64) { self.out.push(v); }
+
+    fn o16(&mut self, v: i64) {
+        self.out.push(v % 256);
+        self.out.push(v / 256);
+    }
+
+    fn o32(&mut self, v: i64) {
+        let mut x = v;
+        let mut k: i64 = 0;
+        while k < 4 {
+            self.out.push(x % 256);
+            x = x / 256;
+            k += 1;
+        }
+    }
+
+    fn o64(&mut self, v: i64) {
+        let mut x = v;
+        let mut k: i64 = 0;
+        while k < 8 {
+            self.out.push(x % 256);
+            x = x / 256;
+            k += 1;
+        }
+    }
+
+    fn pad_to(&mut self, size: i64) {
+        while (self.out.len() as i64) < size { self.out.push(0); }
+    }
+
+    fn phdr(&mut self, kind: i64, flags: i64, off: i64, addr: i64, filesz: i64, memsz: i64, align: i64) {
+        self.o32(kind);
+        self.o32(flags);
+        self.o64(off);
+        self.o64(addr);
+        self.o64(addr);
+        self.o64(filesz);
+        self.o64(memsz);
+        self.o64(align);
+    }
+
+    fn dyn(&mut self, tag: i64, v: i64) {
+        self.o64(tag);
+        self.o64(v);
+    }
+
+    // Append the bytes of `text` (ASCII) and a NUL.
+    fn ostr(&mut self, text: Vec<i64>) {
+        let mut i: i64 = 0;
+        while i < text.len() as i64 {
+            self.out.push(text[i]);
+            i += 1;
+        }
+        self.out.push(0);
+    }
+
+    fn image(&mut self) {
+        let text_size = self.here();
+        let y0 = up(self.t0 + text_size, 4096);
+        let dyn_base = up(self.text_base + text_size, 4096);
+        // The imports that are used, in symbol order.
+        let mut imports: Vec<i64> = Vec.new();
+        let mut names: i64 = 0;
+        let mut s: i64 = 0;
+        while s < self.sk.len() as i64 {
+            if (self.sk[s] == 2 || self.sk[s] == 4) && self.sused[s] == 1 {
+                imports.push(s);
+                let id = self.sent[s];
+                names += self.ee[id] - self.es[id];
+            }
+            s += 1;
+        }
+        let nsym = imports.len() as i64 + 1;
+        // Offsets within the last segment.
+        let symtab: i64 = 0;
+        let strtab = symtab + 24 * nsym;
+        // "\0libc.so.6\0libm.so.6\0" and each name without its `@`, with a NUL.
+        let strsz = 21 + names;
+        let hash = up(strtab + strsz, 8);
+        let rela = up(hash + 4 * (3 + nsym), 8);
+        let dynamic = rela + 24 * (nsym - 1);
+        let dyn_count: i64 = 13;
+        let dyn_size = dynamic + 16 * dyn_count;
+        // After the loaded part: a symbol table naming every function (for
+        // debuggers and profilers), its strings, the section names and seven
+        // section headers (null, .text, .symtab, .strtab, .shstrtab, and
+        // .dynstr and .dynamic, which tools expect to find named).
+        let nfun = self.fsym.len() as i64;
+        let mut fnames: i64 = 1;
+        let mut f: i64 = 0;
+        while f < nfun {
+            let id = self.sent[self.fsym[f]];
+            fnames += self.ee[id] - self.es[id];
+            f += 1;
+        }
+        let sym_off = up(y0 + dyn_size, 8);
+        let str_off = sym_off + 24 * (nfun + 1);
+        let shstr_off = str_off + fnames;
+        let sh_off = up(shstr_off + 50, 8);
+
+        // ELF header.
+        self.o8(127); self.o8(69); self.o8(76); self.o8(70);
+        self.o8(2); self.o8(1); self.o8(1); self.o8(0);
+        self.o64(0);
+        self.o16(2);
+        self.o16(62);
+        self.o32(1);
+        self.o64(self.text_base);
+        self.o64(64);
+        self.o64(sh_off);
+        self.o32(0);
+        self.o16(64);
+        self.o16(56);
+        self.o16(9);
+        self.o16(64);
+        self.o16(7);
+        self.o16(4);
+        // Program headers.
+        let ro_size = ro_start() + self.ro.len() as i64;
+        self.phdr(6, 4, 64, base() + 64, 504, 504, 8);
+        self.phdr(3, 4, 568, base() + 568, 28, 28, 1);
+        self.phdr(1, 4, 0, base(), ro_size, ro_size, 4096);
+        self.phdr(1, 6, self.d0, self.da_base, self.dfile_end - self.d0, self.dmem_end - self.da_base, 4096);
+        self.phdr(1, 5, self.t0, self.text_base, text_size, text_size, 4096);
+        self.phdr(1, 6, y0, dyn_base, dyn_size, dyn_size, 4096);
+        self.phdr(2, 6, y0 + dynamic, dyn_base + dynamic, 16 * dyn_count, 16 * dyn_count, 8);
+        // PT_GNU_STACK: the stack is not executable.
+        self.phdr(1685382481, 6, 0, 0, 0, 0, 16);
+        if self.tls > 0 {
+            self.phdr(7, 4, y0, dyn_base, 0, up(self.tls, 16), 16);
+        } else {
+            self.phdr(0, 0, 0, 0, 0, 0, 0);
+        }
+        // "/lib64/ld-linux-x86-64.so.2"
+        self.ostr(Vec.from([47, 108, 105, 98, 54, 52, 47, 108, 100, 45, 108, 105, 110, 117, 120, 45, 120, 56, 54, 45, 54, 52, 46, 115, 111, 46, 50]));
+        self.pad_to(ro_start());
+        let mut i: i64 = 0;
+        while i < self.ro.len() as i64 {
+            self.out.push(self.ro[i]);
+            i += 1;
+        }
+        self.pad_to(self.d0);
+        i = 0;
+        while i < self.da.len() as i64 {
+            self.out.push(self.da[i]);
+            i += 1;
+        }
+        self.pad_to(self.t0);
+        i = 0;
+        while i < text_size {
+            self.out.push(self.code[i]);
+            i += 1;
+        }
+        self.pad_to(y0);
+        // The dynamic symbol table: the null symbol, then the imports.
+        self.pad_to(y0 + 24);
+        let mut name_off: i64 = 21;
+        i = 0;
+        while i < imports.len() as i64 {
+            let sym = imports[i];
+            let id = self.sent[sym];
+            self.o32(name_off);
+            // Global; a function or an object.
+            if self.sk[sym] == 2 { self.o8(18); } else { self.o8(17); }
+            self.o8(0);
+            self.o16(0);
+            self.o64(0);
+            self.o64(0);
+            name_off += self.ee[id] - self.es[id];
+            i += 1;
+        }
+        // The string table.
+        self.o8(0);
+        // "libc.so.6", "libm.so.6"
+        self.ostr(Vec.from([108, 105, 98, 99, 46, 115, 111, 46, 54]));
+        self.ostr(Vec.from([108, 105, 98, 109, 46, 115, 111, 46, 54]));
+        i = 0;
+        while i < imports.len() as i64 {
+            let id = self.sent[imports[i]];
+            let mut k = self.es[id] + 1;
+            while k < self.ee[id] {
+                self.out.push(self.src[k]);
+                k += 1;
+            }
+            self.out.push(0);
+            i += 1;
+        }
+        // The hash table: one empty bucket. Nothing is looked up here, since
+        // this file defines no dynamic symbol.
+        self.pad_to(y0 + hash);
+        self.o32(1);
+        self.o32(nsym);
+        self.o32(0);
+        i = 0;
+        while i < nsym {
+            self.o32(0);
+            i += 1;
+        }
+        // One R_X86_64_GLOB_DAT relocation per import.
+        self.pad_to(y0 + rela);
+        i = 0;
+        while i < imports.len() as i64 {
+            self.o64(self.got_base + 8 * self.sgot[imports[i]]);
+            self.o32(6);
+            self.o32(i + 1);
+            self.o64(0);
+            i += 1;
+        }
+        // The dynamic section.
+        self.dyn(1, 1);
+        self.dyn(1, 11);
+        self.dyn(4, dyn_base + hash);
+        self.dyn(5, dyn_base + strtab);
+        self.dyn(6, dyn_base + symtab);
+        self.dyn(10, strsz);
+        self.dyn(11, 24);
+        self.dyn(7, dyn_base + rela);
+        self.dyn(8, 24 * (nsym - 1));
+        self.dyn(9, 24);
+        // DT_FLAGS: DF_BIND_NOW. DT_DEBUG, for debuggers.
+        self.dyn(30, 8);
+        self.dyn(21, 0);
+        self.dyn(0, 0);
+        // The symbol table: the null symbol, then each function (global,
+        // in section 1) from its first byte to the next function's.
+        self.pad_to(sym_off + 24);
+        let mut name_at: i64 = 1;
+        f = 0;
+        while f < nfun {
+            let sym = self.fsym[f];
+            let id = self.sent[sym];
+            let mut end = text_size;
+            if f + 1 < nfun { end = self.soff[self.fsym[f + 1]]; }
+            self.o32(name_at);
+            self.o8(18);
+            self.o8(0);
+            self.o16(1);
+            self.o64(self.text_base + self.soff[sym]);
+            self.o64(end - self.soff[sym]);
+            name_at += self.ee[id] - self.es[id];
+            f += 1;
+        }
+        self.o8(0);
+        f = 0;
+        while f < nfun {
+            let id = self.sent[self.fsym[f]];
+            let mut k = self.es[id] + 1;
+            while k < self.ee[id] {
+                self.out.push(self.src[k]);
+                k += 1;
+            }
+            self.out.push(0);
+            f += 1;
+        }
+        // "\0.text\0.symtab\0.strtab\0.shstrtab\0.dynstr\0.dynamic\0"
+        self.o8(0);
+        self.ostr(Vec.from([46, 116, 101, 120, 116]));
+        self.ostr(Vec.from([46, 115, 121, 109, 116, 97, 98]));
+        self.ostr(Vec.from([46, 115, 116, 114, 116, 97, 98]));
+        self.ostr(Vec.from([46, 115, 104, 115, 116, 114, 116, 97, 98]));
+        self.ostr(Vec.from([46, 100, 121, 110, 115, 116, 114]));
+        self.ostr(Vec.from([46, 100, 121, 110, 97, 109, 105, 99]));
+        self.pad_to(sh_off);
+        self.shdr(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        // .text: PROGBITS, allocated and executable.
+        self.shdr(1, 1, 6, self.text_base, self.t0, text_size, 0, 0, 16, 0);
+        // .symtab: its strings are section 3; the first global symbol is 1.
+        self.shdr(7, 2, 0, 0, sym_off, 24 * (nfun + 1), 3, 1, 8, 24);
+        self.shdr(15, 3, 0, 0, str_off, fnames, 0, 0, 1, 0);
+        self.shdr(23, 3, 0, 0, shstr_off, 50, 0, 0, 1, 0);
+        self.shdr(33, 3, 2, dyn_base + strtab, y0 + strtab, strsz, 0, 0, 1, 0);
+        self.shdr(41, 6, 3, dyn_base + dynamic, y0 + dynamic, 16 * dyn_count, 5, 0, 8, 16);
+    }
+
+    fn shdr(&mut self, name: i64, kind: i64, flags: i64, addr: i64, off: i64, size: i64, link: i64, info: i64, align: i64, entsize: i64) {
+        self.o32(name);
+        self.o32(kind);
+        self.o64(flags);
+        self.o64(addr);
+        self.o64(off);
+        self.o64(size);
+        self.o32(link);
+        self.o32(info);
+        self.o64(align);
+        self.o64(entsize);
+    }
+}
+
+// Translate the IR module `ir` into the bytes of an executable.
+pub fn build(ir: Vec<i64>) -> Built {
+    let count = ir.len() as i64;
+    let mut g = Gen {
+        src: ir, n: count, p: 0, ok: true, why: String.new(), ws: 0, we: 0,
+        cap: 0, bkt: Vec.new(), es: Vec.new(), ee: Vec.new(), eh: Vec.new(), ek: Vec.new(), ev: Vec.new(),
+        tk: Vec.new(), tsz: Vec.new(), tal: Vec.new(), ta: Vec.new(), tb: Vec.new(), tbody: Vec.new(), tdone: Vec.new(),
+        fty: Vec.new(), foff: Vec.new(),
+        sk: Vec.new(), ssec: Vec.new(), soff: Vec.new(), sgot: Vec.new(), sused: Vec.new(), sent: Vec.new(), sdef: Vec.new(), sbody: Vec.new(), sinl: Vec.new(),
+        fsym: Vec.new(), fpos: Vec.new(), ctors: Vec.new(),
+        ro: Vec.new(), da: Vec.new(), bss: 0, tls: 0, code: Vec.new(), sec: 1,
+        ro_base: 0, da_base: 0, got_base: 0, bss_base: 0, text_base: 0, d0: 0, dfile_end: 0, dmem_end: 0, t0: 0, ngot: 0,
+        cfp: Vec.new(), cfs: Vec.new(), afp: Vec.new(), afs: Vec.new(), dfc: Vec.new(), dfp: Vec.new(), dfs: Vec.new(),
+        lcap: 0, lbkt: Vec.new(), lgen: Vec.new(), gen: 1, lbase: 0,
+        ls: Vec.new(), le: Vec.new(), lh: Vec.new(), lsc: Vec.new(), lk: Vec.new(), lt: Vec.new(), lo: Vec.new(), lx: Vec.new(),
+        bpos: Vec.new(), bphi: Vec.new(), bphn: Vec.new(), ppos: Vec.new(),
+        jfp: Vec.new(), jfl: Vec.new(), jfu: Vec.new(),
+        frame: 0, frame_max: 0, scope: 0, nscope: 0, depth: 0, inl_d: -1,
+        c_rt: 0, c_callee: Opnd { k: 3, v: 0 }, c_var: false, c_ns: 0, c_ne: 0,
+        fret: 0, sret: 0, curb: -1, seen_any: false, past_entry: false, late: Vec.new(), bet: Vec.new(), bes: Vec.new(),
+        g_base: Opnd { k: 3, v: 0 }, g_off: 0, g_var: false, w_off: 0, w_ty: 0, mb: 0, md: 0,
+        at: Vec.new(), ak: Vec.new(), av: Vec.new(), al: Vec.new(), an: 0, atexit: -1, cxa: -1,
+        out: Vec.new(),
+    };
+    if count == 0 || g.src[count - 1] != 10 {
+        return Built { ok: false, why: String.from("the IR module is empty or does not end with a newline"), image: Vec.new() };
+    }
+    let mut i: i64 = 0;
+    while i < 1021 {
+        g.bkt.push(0);
+        g.lbkt.push(0);
+        g.lgen.push(0);
+        i += 1;
+    }
+    g.cap = 1021;
+    g.lcap = 1021;
+    g.setup();
+    g.module();
+    if g.ok { g.layout(); }
+    if g.ok { g.start(); }
+    let mut f: i64 = 0;
+    while g.ok && f < g.fsym.len() as i64 {
+        g.function(f);
+        f += 1;
+    }
+    if g.ok { g.fixups(); }
+    if g.ok { g.image(); }
+    if !g.ok {
+        return Built { ok: false, why: g.why, image: Vec.new() };
+    }
+    Built { ok: true, why: String.new(), image: g.out }
+}

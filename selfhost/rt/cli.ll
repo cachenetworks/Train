@@ -343,3 +343,57 @@ ask:
 no:
   ret i32 0
 }
+
+; For the native back end (selfhost/src/native.carriage, D-090).
+; A float constant of the IR, pushed byte by byte into its own small buffer:
+; `loco_num_double` returns the bits of the double the text spells, as the C
+; library's `strtod` reads it (which is how clang reads the same constant).
+; Text longer than 511 bytes is cut; the caller refuses such constants.
+declare double @strtod(ptr, ptr)
+
+@cli.num = internal global [512 x i8] zeroinitializer
+@cli.numlen = internal global i64 0
+
+define void @loco_num_clear() {
+  store i64 0, ptr @cli.numlen, align 8
+  store i8 0, ptr @cli.num, align 1
+  ret void
+}
+
+define void @loco_num_push(i32 %byte) {
+entry:
+  %len = load i64, ptr @cli.numlen, align 8
+  %full = icmp sge i64 %len, 511
+  br i1 %full, label %done, label %append
+append:
+  %p = getelementptr [512 x i8], ptr @cli.num, i64 0, i64 %len
+  %b = trunc i32 %byte to i8
+  store i8 %b, ptr %p, align 1
+  %len1 = add i64 %len, 1
+  %q = getelementptr [512 x i8], ptr @cli.num, i64 0, i64 %len1
+  store i8 0, ptr %q, align 1
+  store i64 %len1, ptr @cli.numlen, align 8
+  br label %done
+done:
+  ret void
+}
+
+define i64 @loco_num_double() {
+  %d = call double @strtod(ptr @cli.num, ptr null)
+  %bits = bitcast double %d to i64
+  ret i64 %bits
+}
+
+; Mark the file named by the text buffer as executable: 1 on success.
+declare i32 @tr_make_exec(ptr)
+
+define i32 @loco_text_exec() {
+entry:
+  %ok = call i1 @cli.usable()
+  br i1 %ok, label %mark, label %no
+mark:
+  %r = call i32 @tr_make_exec(ptr @cli.text)
+  ret i32 %r
+no:
+  ret i32 0
+}

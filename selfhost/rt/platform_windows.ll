@@ -186,3 +186,9 @@ define ptr @tr_cwd() {
   %p = call ptr @_getcwd(ptr @tr_cwd_buf, i32 4096)
   ret ptr %p
 }
+
+; Files need no executable permission here (the native back end, the only
+; caller, does not produce Windows executables).
+define i32 @tr_make_exec(ptr %path) {
+  ret i32 1
+}

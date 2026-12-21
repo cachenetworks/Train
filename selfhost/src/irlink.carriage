@@ -30,7 +30,18 @@ carriage irlink;
 
 board loader;
 
-pub struct Merged { pub ok: bool, pub why: String, pub text: String }
+// `text` is the merged module for `merge`; `bytes` holds it instead for
+// `merge_bytes` (the native back end reads bytes, clang a file).
+pub struct Merged { pub ok: bool, pub why: String, pub text: String, pub bytes: Vec<i64> }
+
+// Where the merged module is written: a `String`, or bytes when `raw`.
+struct Sink { raw: bool, text: String, bytes: Vec<i64> }
+
+impl Sink {
+    fn put(&mut self, c: i64) {
+        if self.raw { self.bytes.push(c); } else { self.text.push(c as u8 as char); }
+    }
+}
 
 // Runtime function bodies longer than this many lines are not inlined.
 fn big_body() -> u64 { 40 }
@@ -276,8 +287,8 @@ impl Linker {
         false
     }
 
-    fn emit(&self) -> String {
-        let mut out = String.new();
+    fn emit(&self, raw: bool) -> Sink {
+        let mut out = Sink { raw: raw, text: String.new(), bytes: Vec.new() };
         let mut k: u64 = 0;
         let mut m: u64 = 0;
         while m + 1 < self.mstart.len() {
@@ -302,23 +313,36 @@ impl Linker {
                 if keep {
                     let mut i = s;
                     while i < e {
-                        if i == brace { out.push_str(" noinline"); }
+                        if i == brace {
+                            // " noinline"
+                            let word: Vec<i64> = Vec.from([32, 110, 111, 105, 110, 108, 105, 110, 101]);
+                            for w in word.slice(0, word.len()) { out.put(w); }
+                        }
                         let c = self.all[i];
-                        out.push(c as u8 as char);
+                        out.put(c);
                         i += 1;
                         if c == 64 && renaming {
                             let from = i;
                             while i < e && ident(self.all[i]) {
-                                out.push(self.all[i] as u8 as char);
+                                out.put(self.all[i]);
                                 i += 1;
                             }
                             if i > from && self.renames(m, from, i) {
-                                let tail: String = ".m{m}";
-                                out.push_str(tail);
+                                // ".mK", K the module index in decimal.
+                                out.put(46);
+                                out.put(109);
+                                let mut digits: Vec<i64> = Vec.new();
+                                let mut v = m;
+                                loop {
+                                    digits.push(48 + ((v % 10) as i64));
+                                    v = v / 10;
+                                    if v == 0 { break; }
+                                }
+                                while digits.len() > 0 { out.put(digits.pop()); }
                             }
                         }
                     }
-                    out.push('\n');
+                    out.put(10);
                 }
                 s = e + 1;
             }
@@ -331,6 +355,15 @@ impl Linker {
 // Merge the IR files at `paths` (each a byte path; the first is the program)
 // into one module.
 pub fn merge(paths: loader.Table) -> Merged {
+    merge_as(paths, false)
+}
+
+// The same, with the module as bytes.
+pub fn merge_bytes(paths: loader.Table) -> Merged {
+    merge_as(paths, true)
+}
+
+fn merge_as(paths: loader.Table, raw: bool) -> Merged {
     let mut l = Linker {
         all: Vec.new(), mstart: Vec.new(), sl: Vec.new(), se: Vec.new(), smod: Vec.new(), skind: Vec.new(),
         ns: Vec.new(), ne: Vec.new(), nh: Vec.new(), nlocal: Vec.new(), renamed: Vec.new(),
@@ -342,7 +375,7 @@ pub fn merge(paths: loader.Table) -> Merged {
         let read = loader.read_file(path);
         if !read.found {
             let why: String = "cannot read `{loader.text(path)}`";
-            return Merged { ok: false, why: why, text: String.new() };
+            return Merged { ok: false, why: why, text: String.new(), bytes: Vec.new() };
         }
         let bytes = read.bytes;
         let mut plain = true;
@@ -351,7 +384,7 @@ pub fn merge(paths: loader.Table) -> Merged {
             let c = bytes[i];
             if c < 0 || c > 126 || (c < 32 && c != 9 && c != 10 && c != 13) {
                 let why: String = "`{loader.text(path)}` holds a byte outside printable ASCII";
-                return Merged { ok: false, why: why, text: String.new() };
+                return Merged { ok: false, why: why, text: String.new(), bytes: Vec.new() };
             }
             if c == 13 { plain = false; }
             i += 1;
@@ -373,7 +406,8 @@ pub fn merge(paths: loader.Table) -> Merged {
     }
     l.mstart.push(l.all.len());
     if !l.scan() || !l.resolve() {
-        return Merged { ok: false, why: l.why, text: String.new() };
+        return Merged { ok: false, why: l.why, text: String.new(), bytes: Vec.new() };
     }
-    Merged { ok: true, why: String.new(), text: l.emit() }
+    let out = l.emit(raw);
+    Merged { ok: true, why: String.new(), text: out.text, bytes: out.bytes }
 }
