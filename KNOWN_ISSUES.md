@@ -191,6 +191,17 @@
   `crates/locomotive/collections.c` for the target.
 - **No `==` on aggregates containing `str`.**
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals.
+- **A C function can be imported by one carriage per program.** When two
+  carriages of one program (for example two packages) each declare the same
+  `unsafe extern "C" fn`, even with the same signature, the build fails with
+  T0025 "defined more than once". Seen with the Train-written `train` 2.1.0;
+  the specification only promises that conflicting declarations are
+  rejected. Until this is fixed, packages put their C imports in one shared
+  package (`libc` on the Depot) and call that.
+- **A parameter named like a boarded carriage hides it in the whole `impl`.**
+  Seen once: a method parameter `bytes` made `bytes.of(...)` in other methods
+  of the same `impl` fail with T0020. Renaming the parameter fixed it. Not
+  reduced to a minimal case yet.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
 - **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).

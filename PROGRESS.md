@@ -330,10 +330,13 @@ See the [bootstrap instructions](bootstrap/README.md).
   `depot_commands_like_the_rust_tool`, which compare the two tools.
 - A library project is a package to its own tickets and programs (D-100),
   in both `train` tools.
-- First packages, written outside this repository in `~/Projects/train-packages`
-  and tested with `train test`: `bytes`, `url`, `base64`, `json`, `http`
-  (runs the system `curl`; Unix only) and `discord` (REST and webhooks; no
-  gateway, since Train has no sockets or WebSockets).
+- Packages, written outside this repository in `~/Projects/train-packages`,
+  tested with `train test` (70 tests) and published on the Depot: `bytes`,
+  `url`, `base64`, `path`, `json`, `libc` (the one package that imports C:
+  memory, files, processes, sockets), `fs`, `env`, `time`, `random`,
+  `process`, `net` (TCP), `http` (runs the system `curl`), `websocket`
+  (`wss://` through `openssl s_client`) and `discord` (gateway, slash
+  commands, REST, webhooks). The system packages are Unix only.
 - Not done: package signing (*Proposed*, D-099), email or password reset by
   the user, organisations, and the registry commands on Windows and macOS
   have not been run (they use the system `curl`).
