@@ -41,6 +41,8 @@ and macOS.
 - `tests/packages-smoke` uses the Depot's system packages (files,
   environment, processes, sockets, HTTPS, a `wss://` connection); the release
   workflow runs it on Linux, Windows and macOS after installing the archive.
+  It passed on `ubuntu-24.04`, `windows-latest` and `macos-15-intel`; no
+  arm64 macOS runner was free to run it.
 
 ## [2.1.0] - 2026-12-22
 

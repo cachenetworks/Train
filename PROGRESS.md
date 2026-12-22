@@ -345,9 +345,13 @@ See the [bootstrap instructions](bootstrap/README.md).
   (71 tests) pass on Linux x86-64 and, with a Windows toolchain built by
   `scripts/trainself_bootstrap.py --wine`, under Wine 11; `http` (Windows
   `curl`), `websocket` and the `discord` gateway against a local stand-in
-  give the same output on both. Not run: macOS, a real Windows machine, and
-  MSVC's `link.exe`. `wss://` on Windows goes through a PowerShell script
-  that was run with PowerShell 7 on Linux only.
+  give the same output on both. The release workflow's package smoke test
+  (`tests/packages-smoke`, nine checks) passed on GitHub's `ubuntu-24.04`,
+  `windows-latest` (so with Windows PowerShell for `wss://`) and
+  `macos-15-intel` runners; it found that directory listing was wrong on
+  Intel macOS, fixed in `libc` 0.2.1. Not run: macOS on arm64 (no runner was
+  free), the packages' own tickets on a real Windows or macOS machine, and
+  MSVC's `link.exe`.
 - Not done: package signing (*Proposed*, D-099), email or password reset by
   the user, organisations, and the registry commands on Windows and macOS
   have not been run (they use the system `curl`).
