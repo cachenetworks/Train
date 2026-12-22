@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.1.0] - unreleased
+## [2.1.0] - 2026-12-22
 
 The Depot registry is finished: accounts, a website, search, yanking and
 shared ownership. The hosted registry at https://trainlang.xyz/depot/ runs

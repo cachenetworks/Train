@@ -1,7 +1,7 @@
 # Progress
 
-**Current version:** 2.1.0 in this repository (not released yet). The last
-release is 2.0.0 "Autonomous Locomotive" (2026-12-22), for
+**Current version:** 2.1.0 (2026-12-22), the Depot release, after
+2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
 
