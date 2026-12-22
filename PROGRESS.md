@@ -347,10 +347,10 @@ See the [bootstrap instructions](bootstrap/README.md).
   `curl`), `websocket` and the `discord` gateway against a local stand-in
   give the same output on both. The release workflow's package smoke test
   (`tests/packages-smoke`, nine checks) passed on GitHub's `ubuntu-24.04`,
-  `windows-latest` (so with Windows PowerShell for `wss://`) and
-  `macos-15-intel` runners; it found that directory listing was wrong on
-  Intel macOS, fixed in `libc` 0.2.1. Not run: macOS on arm64 (no runner was
-  free), the packages' own tickets on a real Windows or macOS machine, and
+  `windows-latest` (so with Windows PowerShell for `wss://`),
+  `macos-15-intel` and `macos-latest` (arm64) runners; it found that
+  directory listing was wrong on Intel macOS, fixed in `libc` 0.2.1. Not
+  run: the packages' own tickets on a real Windows or macOS machine, and
   MSVC's `link.exe`.
 - Not done: package signing (*Proposed*, D-099), email or password reset by
   the user, organisations, and the registry commands on Windows and macOS
