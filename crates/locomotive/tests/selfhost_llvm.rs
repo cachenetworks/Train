@@ -825,7 +825,10 @@ fn check_program(tools: &Tools, source: &str, stem: &str, leak_check: bool) -> O
 fn check_case(tools: &Tools, id: &str, file: &Path) -> Outcome {
     let railway = tools.root.join("../railway");
     let path = file.to_string_lossy().replace('\\', "/");
-    let (status, ir) = run_driver(&tools.compile_paths, path.as_bytes(), &railway);
+    // The request: the entry path, no Railway line (the environment names
+    // it), and the platform whose carriage variants are loaded (D-101).
+    let request = format!("{path}\n\n!platform={}", locomotive::host_platform());
+    let (status, ir) = run_driver(&tools.compile_paths, request.as_bytes(), &railway);
     if status != Some(0) {
         return if ir.contains("T0099") {
             Outcome::Rejected

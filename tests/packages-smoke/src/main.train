@@ -1,0 +1,117 @@
+// Uses the Depot's system packages on the platform it is built on. Each line
+// it prints starts with `ok` or `FAIL`; the release workflow runs it on
+// Linux, macOS and Windows and looks for `FAIL`.
+board bytes;
+board env;
+board fs;
+board http;
+board libc;
+board net;
+board process;
+board random;
+board time;
+board websocket;
+
+fn report(name: str, good: bool) {
+    if good { say("ok {name}"); } else { say("FAIL {name}"); }
+}
+
+fn files() -> bool {
+    let dir = String.from("smoke-dir");
+    let mut file = String.from("smoke-dir/héllo.txt");
+    if libc.windows() { file = String.from("smoke-dir\\héllo.txt"); }
+    if !fs.make_dir(dir) && !fs.is_dir(dir) { return false; }
+    if !fs.write_text(file, String.from("one\ntwo\n")) { return false; }
+    let lines = fs.read_lines(file);
+    let listed = fs.list(dir);
+    let good = lines.ok && lines.lines.len() == 2 && listed.ok && listed.names.len() == 1
+        && listed.names[0] == String.from("héllo.txt") && fs.size(file) == 8;
+    good && fs.remove(file) && fs.remove_dir(dir) && !fs.exists(dir) && fs.current_dir().len() > 0
+}
+
+fn environment() -> bool {
+    if !env.set(String.from("TRAIN_SMOKE"), String.from("väl")) { return false; }
+    let v = env.get(String.from("TRAIN_SMOKE"));
+    // A program this one starts sees the variable.
+    let mut line = String.from("echo $TRAIN_SMOKE");
+    if libc.windows() { line = String.from("echo %TRAIN_SMOKE%"); }
+    let seen = process.shell(line);
+    let good = v.found && v.text == String.from("väl") && seen.success() && seen.line().len() >= 3;
+    good && env.unset(String.from("TRAIN_SMOKE")) && !env.has(String.from("TRAIN_SMOKE"))
+        && env.temp_dir().len() > 0 && env.home().len() > 0
+}
+
+fn arguments() -> bool {
+    let a = env.args();
+    // macOS cannot read them yet.
+    if !a.ok { return libc.macos(); }
+    a.list.len() >= 1 && a.list[0].len() > 0
+}
+
+fn clocks() -> bool {
+    let t = time.timer();
+    time.sleep_ms(30);
+    let passed = t.elapsed_ms();
+    time.now() > 1700000000 && passed >= 20 && passed < 5000 && time.now_iso().len() == 20
+}
+
+fn randomness() -> bool {
+    let a = random.hex(16);
+    let b = random.hex(16);
+    a.len() == 32 && a != b && random.uuid().len() == 36 && random.below(10) < 10
+}
+
+fn programs() -> bool {
+    let mut copy = process.command(String.from("cat"));
+    if libc.windows() { copy = process.command(String.from("sort")); }
+    let r = copy.input(String.from("through\n")).output();
+    let missing = process.command(String.from("no-such-program-here")).output();
+    r.success() && r.line() == String.from("through") && !missing.ok
+}
+
+fn sockets() -> bool {
+    let mut server = net.listen(String.from("127.0.0.1"), 47611);
+    if !server.ok { return false; }
+    let mut client = net.connect(String.from("127.0.0.1"), 47611);
+    let mut peer = server.accept(3000);
+    let mut good = client.ok && peer.ok;
+    if good {
+        good = client.write_text(String.from("ping"));
+        let got = peer.read(16, 3000);
+        good = good && got.ok && bytes.text(got.bytes) == String.from("ping");
+    }
+    client.close();
+    peer.close();
+    server.close();
+    good
+}
+
+fn web() -> bool {
+    let r = http.get(String.from("https://trainlang.xyz/depot/api/v1/stats")).send();
+    if !r.ok { say(r.error); }
+    r.ok && r.status == 200 && r.body.len() > 10
+}
+
+fn secure_socket() -> bool {
+    let mut s = websocket.connect(String.from("wss://gateway.discord.gg/?v=10&encoding=json"));
+    if !s.ok {
+        say(s.error);
+        return false;
+    }
+    let m = s.next(15000);
+    s.close(1000);
+    // The gateway greets with op 10.
+    m.ok && m.text.len() > 20
+}
+
+depart {
+    report("fs", files());
+    report("env", environment());
+    report("args", arguments());
+    report("time", clocks());
+    report("random", randomness());
+    report("process", programs());
+    report("net", sockets());
+    report("http", web());
+    report("websocket", secure_socket());
+}

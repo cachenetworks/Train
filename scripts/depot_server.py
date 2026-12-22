@@ -808,13 +808,16 @@ class Depot:
         meta = package_metadata(fields)
         digest = _sha256_hex(data)
         with self._writing():
+            # Compared with the names on disk before the index is read: on a
+            # file system that ignores case, `Geo-X` would otherwise open the
+            # index of `geo-x` and be taken for that package.
+            for other in os.listdir(self.packages_dir):
+                if other != name and normalized(other) == normalized(name):
+                    raise DepotError(
+                        409, f"the name `{name}` is too close to the existing package `{other}`; choose another"
+                    )
             index = self._index(name)
             if index is None:
-                for other in os.listdir(self.packages_dir):
-                    if other != name and normalized(other) == normalized(name):
-                        raise DepotError(
-                            409, f"the name `{name}` is too close to the existing package `{other}`; choose another"
-                        )
                 index = {"name": name, "owners": [account], "created": _now(), "versions": []}
             elif index.get("blocked"):
                 raise DepotError(403, f"the package name `{name}` is not available")

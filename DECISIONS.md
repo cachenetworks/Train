@@ -1918,3 +1918,65 @@ from the package list.
 Rejected: a special case in `train test` only (an example program in the same
 project would still fail), and requiring tickets to board `lib` (a different
 name from the one users write).
+
+## D-101: Platform variants of a carriage (2026-12-22)
+
+The system packages on the Depot (`libc` and what is built on it) import
+POSIX functions, so a program that used them did not link on Windows. Train
+has no conditional compilation, and an unused import still has to resolve.
+
+A carriage can now have a whole-file variant per platform:
+`NAME.windows.carriage`, `NAME.macos.carriage`, `NAME.linux.carriage`. The
+loaders of both compilers pick the variant for the platform being built for
+when it exists, for a project's carriages and for packages. `trainc` takes
+the platform from `--target`; the Train-written tools pass their own platform
+to the loader in a `!platform=NAME` request line, and `trainself --platform`
+overrides it (which type-checks a Windows variant on Linux). The language
+server uses the platform it runs on.
+
+Why files and not items: selection happens before parsing, so nothing in the
+lexer, parser, checker, formatter or linter changes, a 2.1.0 toolchain reads
+such a package as before (it ignores the extra file), and the two compilers
+cannot disagree about a half-checked inactive branch. Go's `_windows.go`
+files are the precedent. The cost is duplication: the files share no code,
+and the compiler does not check that they offer the same items. `libc` is
+the only package that needs a variant; the packages above it are one source
+and ask `libc.windows()` where behaviour differs.
+
+Rejected: a `when windows { ... }` item block (a keyword, changes in every
+tool, and unchecked code in the inactive branch); a manifest table mapping
+platforms to entry files (the compilers resolve packages from a directory and
+do not read manifests); dropping unused imports at link time (a wrapper that
+calls `fork` is still referenced).
+
+**Verified.** `tests/run-pass/module_platform` (both compilers, parity),
+`platform_carriages_and_shared_imports_in_a_project` (both `train` tools),
+and the Depot packages' tickets under Wine with a Windows toolchain built by
+`scripts/trainself_bootstrap.py --wine`.
+
+## D-102: Windows executables link the socket library (2026-12-22)
+
+Windows keeps sockets in `ws2_32`, which neither clang nor `link.exe` links
+by default, and a dependency cannot declare native inputs. Rather than open
+manifests of dependencies to linker arguments, both tools add `ws2_32` to
+every Windows link (`-lws2_32` for clang, `ws2_32.lib` for `link.exe`), as
+Rust's standard library does. An import library that nothing uses adds
+nothing to the executable. The `link.exe` line was not run: this machine has
+no MSVC.
+
+## D-103: The same C import in several carriages (2026-12-22)
+
+`trainc` keys an import by its carriage, so two carriages could always import
+the same symbol with the same signature. The Train-written checker keeps an
+import under its bare symbol and reported the second one as a duplicate
+definition (T0025), which made two packages that both declared `fclose`
+unusable together. It now accepts an import of a symbol another carriage has
+imported with the same signature, and the code generator declares the symbol
+once. A second import in the same carriage is still T0025 and a different
+signature still T0085, as in `trainc`.
+
+Found by the same work: a method parameter named like a boarded carriage hid
+the carriage in the rest of its `impl`, because the resolver gave parameters
+the scope of their enclosing item, which for a method is the `impl`. A
+parameter's scope now ends with its own function. (`trainc` was right.)
+`tests/run-pass/module_shared_import` and `module_param_scope` cover both.

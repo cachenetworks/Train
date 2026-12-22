@@ -283,8 +283,27 @@ impl Res {
         }
         i = self.marks[m * 8 + 5];
         end = self.marks[(m + 1) * 8 + 5];
+        // A parameter is in scope to the end of its own function: a method's
+        // parameter does not reach the other methods of its `impl`.
+        let mut param_end: Vec<u64> = Vec.new();
+        let mut k: u64 = 0;
+        while k < self.a.params.len() {
+            param_end.push(max);
+            k += 1;
+        }
+        k = 0;
+        while k < self.a.fns.len() {
+            let f = self.a.fns[k];
+            if f.body != ast.none_id() {
+                let stop = self.a.blocks[f.body as u64].span.end;
+                for id in f.params.slice(0, f.params.len()) {
+                    param_end[id as u64] = stop;
+                }
+            }
+            k += 1;
+        }
         while i < end {
-            self.add_local(self.a.params[i].name, self.a.params[i].span.start, max);
+            self.add_local(self.a.params[i].name, self.a.params[i].span.start, param_end[i]);
             i += 1;
         }
         i = self.marks[m * 8 + 6];

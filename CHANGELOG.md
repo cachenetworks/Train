@@ -5,6 +5,43 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-22
+
+Packages that call the system can now be written for Windows as well as Linux
+and macOS.
+
+### Added
+
+- **Platform variants of a carriage** (D-101). `NAME.windows.carriage`,
+  `NAME.macos.carriage` or `NAME.linux.carriage` beside `NAME.carriage` is
+  loaded in its place when building for that platform, in projects and in
+  packages (`src/lib.windows.carriage`). `trainc --target` and the new
+  `trainself --platform windows|macos|linux` choose the platform.
+- **Windows executables are linked with `ws2_32`** (D-102), so a package can
+  import socket functions.
+- `train --color auto` (the default) in the Train-written tool colours
+  diagnostics when they go to a terminal and `NO_COLOR` is not set, as the
+  Rust tool does. Not on Windows, where it stays `never`.
+- `train help` of the Train-written tool lists `--backend`.
+
+### Fixed
+
+- **Two carriages can import the same C function** when built by the
+  Train-written compiler (D-103). It reported T0025 "defined more than once";
+  `trainc` always accepted it.
+- **A method parameter named like a boarded carriage** no longer hides the
+  carriage in the other methods of the same `impl` (Train-written compiler).
+- **Registry server on a file system that ignores case** (Windows): a
+  package name differing from an existing one only in case was taken for
+  that package instead of being refused as too close. This failed the
+  Windows CI job of 2.1.0.
+
+### Tests
+
+- `tests/packages-smoke` uses the Depot's system packages (files,
+  environment, processes, sockets, HTTPS, a `wss://` connection); the release
+  workflow runs it on Linux, Windows and macOS after installing the archive.
+
 ## [2.1.0] - 2026-12-22
 
 The Depot registry is finished: accounts, a website, search, yanking and

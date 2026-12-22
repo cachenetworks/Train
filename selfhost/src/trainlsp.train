@@ -28,11 +28,12 @@ board loader;
 unsafe extern "C" fn loco_input_next() -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 unsafe extern "C" fn loco_is_windows() -> i32;
+unsafe extern "C" fn loco_is_macos() -> i32;
 unsafe extern "C" fn loco_stdout_binary();
 unsafe extern "C" fn loco_flush();
 unsafe extern "C" fn putchar(byte: i32) -> i32;
 
-fn version() -> String { String.from("2.1.0") }
+fn version() -> String { String.from("2.2.0") }
 
 // The next byte of standard input, or -1 at the end.
 fn next_byte() -> i64 {
@@ -303,6 +304,11 @@ impl Server {
         let mut request = entry;
         request.push(10);
         request = lsp_text.join(request, found.railway);
+        // Which carriage variants to load (D-101): "\n!platform=NAME".
+        request = lsp_text.join(request, Vec.from([10, 33, 112, 108, 97, 116, 102, 111, 114, 109, 61]));
+        if windows() { request = lsp_text.join(request, Vec.from([119, 105, 110, 100, 111, 119, 115])); }
+        else if unsafe("asks which platform this is") { loco_is_macos() } == 1 { request = lsp_text.join(request, Vec.from([109, 97, 99, 111, 115])); }
+        else { request = lsp_text.join(request, Vec.from([108, 105, 110, 117, 120])); }
         request = lsp_text.join(request, found.tail);
         Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold, found) }
     }

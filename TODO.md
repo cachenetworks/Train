@@ -126,6 +126,10 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Remote Depot: protocol, `train login`, publish and fetch over HTTPS, reference server (`scripts/depot_server.py`), tests
   - Registry deployment and package signing are tracked under [Needs the project owner](#needs-the-project-owner).
 - [x] Depot completed (D-099): accounts, expiring and revocable tokens, owners, yanking, search, download counts, package metadata and READMEs, operator take-down, the registry website (`scripts/depot_web.py`), and `train add`, `search`, `yank`, `owner`, `logout` in both tools
+- [x] Platform variants of a carriage (`NAME.windows.carriage`), the same C import in several carriages, `ws2_32` on Windows links (D-101 to D-103, 2.2.0)
+- [x] The Depot's system packages on Windows (`libc` variant; tickets pass under Wine)
+- [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)
+- [ ] Let a dependency name system libraries to link (*Proposed*; today Windows links `ws2_32` always, D-102)
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
 - [ ] Password reset by the account holder (needs email) and organisation accounts for the registry (*Proposed*)
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)

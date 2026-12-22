@@ -147,6 +147,13 @@ fn windows() -> bool {
     w == 1
 }
 
+// The name carriage variants use for this platform (D-101).
+fn host_platform() -> Vec<i64> {
+    if windows() { return Vec.from([119, 105, 110, 100, 111, 119, 115]); }
+    if macos() { return Vec.from([109, 97, 99, 111, 115]); }
+    Vec.from([108, 105, 110, 117, 120])
+}
+
 fn macos() -> bool {
     let m = unsafe("asks which platform this is") { loco_is_macos() };
     m == 1
@@ -582,7 +589,7 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -602,6 +609,8 @@ depart {
     let mut extra_ir: Vec<i64> = Vec.new();
     // Dependency packages, one `\nNAME=DIR` line each, as the loader reads them.
     let mut packages: Vec<i64> = Vec.new();
+    // `--platform NAME`: the carriage variants to load; empty is this platform.
+    let mut platform: Vec<i64> = Vec.new();
     let mut emit_ir = false;
     let mut lib = false;
     let mut check_only = false;
@@ -636,7 +645,7 @@ depart {
             keep_ir = true;
         } else if is(a, String.from("-g")) {
             debug = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) {
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -645,6 +654,13 @@ depart {
                 if is(a, String.from("-o")) { out_path = v; }
                 else if is(a, String.from("--railway")) { railway = v; }
                 else if is(a, String.from("--core")) { core_flag = v; }
+                else if is(a, String.from("--platform")) {
+                    if is(v, String.from("windows")) || is(v, String.from("macos")) || is(v, String.from("linux")) { platform = v; }
+                    else {
+                        say("trainself: `--platform` takes `windows`, `macos` or `linux`");
+                        bad = true;
+                    }
+                }
                 else if is(a, String.from("--rt")) { rt = v; }
                 else if is(a, String.from("--clang")) { clang = v; }
                 else if is(a, String.from("--backend")) {
@@ -749,6 +765,10 @@ depart {
     request = join(request, railway);
     request = join(request, packages);
     request = join(request, railway_lines);
+    // Which carriage variants to load (D-101): "\n!platform=NAME".
+    if platform.len() == 0 { platform = host_platform(); }
+    request = join(request, Vec.from([10, 33, 112, 108, 97, 116, 102, 111, 114, 109, 61]));
+    request = join(request, platform);
     if !emit_ir {
         if rt.len() == 0 { rt = variable(0); }
         if rt.len() == 0 { rt = join(here, k_rt()); }
@@ -974,6 +994,10 @@ depart {
         command = join(command, extra_ir);
     }
     command = join(command, extra);
+    // Windows sockets live in their own system library, which a package
+    // cannot ask for; an unused import library costs nothing (D-102).
+    // " -lws2_32"
+    if windows() { command = join(command, Vec.from([32, 45, 108, 119, 115, 50, 95, 51, 50])); }
     command = join(command, k_out_flag());
     command.push(34);
     command = join(command, out_path);

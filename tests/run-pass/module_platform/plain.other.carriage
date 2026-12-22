@@ -1,0 +1,3 @@
+carriage plain;
+
+pub fn source() -> String { String.from("other") }

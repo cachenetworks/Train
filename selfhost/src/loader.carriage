@@ -357,6 +357,9 @@ struct Loader {
     ov_keys: Table,
     ov_srcs: Table,
     fold: bool,
+    // The platform whose carriage variants are loaded (`windows`, `macos`,
+    // `linux`; D-101), from the request's `!platform=` line. Empty: none.
+    platform: Vec<i64>,
     // The modules each module boards, in order (module indexes, including
     // ones already loaded), and where module `m`'s list starts in `deps`.
     deps: Vec<u64>,
@@ -559,6 +562,23 @@ impl Loader {
         exists(path)
     }
 
+    // `dir/name.carriage` is replaced by `dir/name.<platform>.carriage` when
+    // that file exists (D-101).
+    fn variant(&self, path: Vec<i64>) -> Vec<i64> {
+        let tail = ext().len();
+        if self.platform.len() == 0 || path.len() <= tail { return path; }
+        let mut other: Vec<i64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < path.len() - tail {
+            other.push(path[i]);
+            i += 1;
+        }
+        other.push(46);
+        other = concat(concat(other, self.platform), ext());
+        if self.has_file(other) { return other; }
+        path
+    }
+
     fn read_at(&self, path: Vec<i64>) -> Read {
         let at = self.ov_keys.find(path_key(path, self.fold));
         if at >= 0 { return Read { found: true, bytes: self.ov_srcs.get(at as u64) }; }
@@ -592,7 +612,7 @@ impl Loader {
                     k += 1;
                 }
             }
-            real = concat(real, ext());
+            real = self.variant(concat(real, ext()));
             let found = self.read_at(real);
             if !found.found {
                 self.diag(String.from("T0032"), "package `{text(head)}` has no carriage `{wanted}`", m, start, end);
@@ -653,11 +673,11 @@ impl Loader {
         }
         let file_name = concat(slashed(target), ext());
         let beside = concat(dir_of(self.paths.get(m)), file_name);
-        let mut found = beside;
+        let mut found = self.variant(beside);
         let mut ok = self.has_file(found);
         if !ok {
             let at_root = concat(self.root, file_name);
-            found = at_root;
+            found = self.variant(at_root);
             ok = self.has_file(found);
         }
         if !ok {
@@ -804,8 +824,9 @@ fn with_slash(dir: Vec<i64>) -> Vec<i64> {
 // Load the entry file and every carriage it reaches. `request` is lines: the
 // entry path; the Railway directory (when empty or missing, the TRAIN_RAILWAY
 // environment variable is used); then one `name=directory` line for each
-// dependency package, whose carriages are read from `directory/src`. Railway
-// is never embedded in the compiler.
+// dependency package, whose carriages are read from `directory/src`. A line
+// `!platform=NAME` chooses the carriage variants (D-101). Railway is never
+// embedded in the compiler.
 pub fn load(request: Vec<i64>) -> LoadOut {
     load_with(request, new_table(), new_table(), false)
 }
@@ -821,6 +842,7 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
     let mut pkg_dirs = new_table();
     let mut railway_unavailable = false;
     let mut no_railway = false;
+    let mut platform: Vec<i64> = Vec.new();
     while at < request.len() {
         let line = trim(line_at(request, at));
         at += line_at(request, at).len() + 1;
@@ -833,7 +855,17 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
                 rest.push(line[k]);
                 k += 1;
             }
+            // "platform="
+            let key: Vec<i64> = Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 61]);
             if same(rest, Vec.from([110, 111, 45, 114, 97, 105, 108, 119, 97, 121])) { no_railway = true; }
+            else if starts_with(rest, key) {
+                platform = Vec.new();
+                k = key.len();
+                while k < rest.len() {
+                    platform.push(rest[k]);
+                    k += 1;
+                }
+            }
             else { railway_unavailable = true; }
             continue;
         }
@@ -877,6 +909,7 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
         ov_keys: ov_keys,
         ov_srcs: ov_srcs,
         fold: fold,
+        platform: platform,
         deps: Vec.new(),
         dep_starts: Vec.new(),
     };

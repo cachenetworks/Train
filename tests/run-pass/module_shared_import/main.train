@@ -1,0 +1,8 @@
+// Two carriages import the same C function with the same signature.
+board left;
+board right;
+
+depart {
+    say(left.size(-3));
+    say(right.size(4));
+}

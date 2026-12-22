@@ -30,6 +30,7 @@ declare i32 @tr_fs_private(ptr, i32)
 declare ptr @tr_fs_private_open(ptr, ptr)
 declare i64 @tr_fs_size(ptr)
 declare i32 @tr_fs_stdin_tty()
+declare i32 @tr_fs_stderr_tty()
 declare i32 @tr_fs_mkdir(ptr)
 declare i32 @tr_fs_rmdir(ptr)
 declare i32 @tr_fs_open_out(ptr)
@@ -723,6 +724,12 @@ define void @loco_fs_out_byte(i32 %byte) {
 ; 1 when standard input is a terminal, else 0.
 define i32 @loco_fs_stdin_tty() {
   %r = call i32 @tr_fs_stdin_tty()
+  ret i32 %r
+}
+
+; 1 when standard error is a terminal, else 0.
+define i32 @loco_fs_stderr_tty() {
+  %r = call i32 @tr_fs_stderr_tty()
   ret i32 %r
 }
 

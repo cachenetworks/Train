@@ -52,7 +52,7 @@ unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 
-fn version() -> String { String.from("2.1.0") }
+fn version() -> String { String.from("2.2.0") }
 
 // ---- command line ----
 
@@ -218,6 +218,8 @@ fn is(a: Vec<i64>, flag: String) -> bool {
 fn parse_opts(count: i32) -> OptsOut {
     let mut o = new_opts();
     let mut backend: Vec<i64> = Vec.new();
+    // Whether `--color always` or `--color never` was given.
+    let mut color_chosen = false;
     let mut n: i32 = 2;
     while n < count {
         let a = argument(n);
@@ -290,7 +292,9 @@ fn parse_opts(count: i32) -> OptsOut {
                 return opts_fail(String.from("--color must be `auto`, `always` or `never`"));
             }
             n += 1;
-            if is(v, String.from("always")) { o.color = true; }
+            color_chosen = true;
+            o.color = is(v, String.from("always"));
+            if is(v, String.from("auto")) { color_chosen = false; }
         } else if a.len() > 0 && a[0] == 45 {
             let shown = sys.t(a);
             return opts_fail("unknown option `{shown}`");
@@ -299,6 +303,13 @@ fn parse_opts(count: i32) -> OptsOut {
         }
     }
     if o.json { o.quiet = true; }
+    // `--color auto`, the default: colour when diagnostics go to a terminal
+    // and NO_COLOR is not set, as the Rust tool decides it. Not on Windows,
+    // where an older console would show the escape codes as text.
+    if !color_chosen {
+        let off = sys.env(sys.b(String.from("NO_COLOR")));
+        o.color = !windows() && sys.stderr_is_tty() && !off.ok;
+    }
     if backend.len() == 0 {
         let named = sys.env(sys.b(String.from("TRAIN_BACKEND")));
         if named.ok && named.text.len() > 0 {
@@ -453,6 +464,11 @@ fn request(p: Proj, entry: Vec<i64>) -> Vec<i64> {
         r = sys.cat(r, strip_verbatim(p.pkgs[i].root));
         i += 1;
     }
+    // Which carriage variants to load (D-101).
+    let mut platform = String.from("\n!platform=linux");
+    if windows() { platform = String.from("\n!platform=windows"); }
+    else if sys.macos() { platform = String.from("\n!platform=macos"); }
+    r = sys.cat(r, sys.b(platform));
     sys.cat(r, p.libs.tail)
 }
 
@@ -717,6 +733,9 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
         command = quoted(command, sys.join_native(rt, platform));
     }
     command = sys.cat(command, native_inputs(p));
+    // Windows sockets live in their own system library, which a package
+    // cannot ask for; an unused import library costs nothing (D-102).
+    if windows() { command = sys.cat(command, sys.b(String.from(" -lws2_32"))); }
     command = sys.cat(command, sys.b(String.from(" -o")));
     command = quoted(command, exe);
     if windows() { command.push(34); }
@@ -2588,7 +2607,8 @@ fn help() {
     say("    --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual");
     say("    --professional             Plain diagnostic headings, no railway theme");
     say("    --message-format <fmt>     human (default) or json");
-    say("    --color <when>             always, or never (default; auto is never)");
+    say("    --color <when>             auto (default: colour on a terminal unless NO_COLOR is set; never on Windows), always or never");
+    say("    --backend <name>           clang (default) or native: no clang needed, Linux x86-64 only, slower code (else $TRAIN_BACKEND)");
     say("    --strict                   Treat warnings as errors (inspect, lint)");
     say("    --dry-run                  Show what `repair` would change without writing");
     say("    --check                    Report unformatted files without changing them (fmt)");

@@ -41,6 +41,7 @@ unsafe extern "C" fn loco_fs_w_open_private() -> i32;
 unsafe extern "C" fn loco_fs_size() -> i64;
 unsafe extern "C" fn loco_fs_out_byte(byte: i32);
 unsafe extern "C" fn loco_fs_stdin_tty() -> i32;
+unsafe extern "C" fn loco_fs_stderr_tty() -> i32;
 unsafe extern "C" fn loco_sha_init();
 unsafe extern "C" fn loco_sha_byte(byte: i32);
 unsafe extern "C" fn loco_sha_finish();
@@ -493,6 +494,12 @@ pub fn out_bytes(bytes: Vec<i64>) {
 // Whether standard input is a terminal.
 pub fn stdin_is_tty() -> bool {
     let r = unsafe("asks whether standard input is a terminal") { loco_fs_stdin_tty() };
+    r == 1
+}
+
+// Whether standard error is a terminal.
+pub fn stderr_is_tty() -> bool {
+    let r = unsafe("asks whether standard error is a terminal") { loco_fs_stderr_tty() };
     r == 1
 }
 

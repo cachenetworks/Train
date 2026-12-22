@@ -1,0 +1,7 @@
+carriage right;
+
+unsafe extern "C" fn abs(value: i32) -> i32;
+
+pub fn size(value: i32) -> i32 {
+    unsafe("abs accepts any value but the lowest") { abs(value) }
+}

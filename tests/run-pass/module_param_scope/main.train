@@ -1,0 +1,22 @@
+// A parameter named like a boarded carriage hides it in its own function
+// only, not in the other methods of the `impl`.
+board gauge;
+
+struct Dial { base: i64 }
+
+impl Dial {
+    fn shifted(&self, gauge: i64) -> i64 { gauge + self.base }
+    fn read(&self) -> i64 { gauge.level() + self.base }
+}
+
+fn plain(gauge: i64) -> i64 { gauge * 2 }
+
+fn after() -> i64 { gauge.level() }
+
+depart {
+    let d = Dial { base: 1 };
+    say(d.shifted(1));
+    say(d.read());
+    say(plain(4));
+    say(after());
+}

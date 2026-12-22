@@ -191,17 +191,15 @@
   `crates/locomotive/collections.c` for the target.
 - **No `==` on aggregates containing `str`.**
 - **Arrays are limited to 4096 scalar values** per value (`T0065`), and lengths must be integer literals.
-- **A C function can be imported by one carriage per program.** When two
-  carriages of one program (for example two packages) each declare the same
-  `unsafe extern "C" fn`, even with the same signature, the build fails with
-  T0025 "defined more than once". Seen with the Train-written `train` 2.1.0;
-  the specification only promises that conflicting declarations are
-  rejected. Until this is fixed, packages put their C imports in one shared
-  package (`libc` on the Depot) and call that.
-- **A parameter named like a boarded carriage hides it in the whole `impl`.**
-  Seen once: a method parameter `bytes` made `bytes.of(...)` in other methods
-  of the same `impl` fail with T0020. Renaming the parameter fixed it. Not
-  reduced to a minimal case yet.
+- **Platform variants are whole files and are not compared** (D-101). A
+  variant shares no code with the plain carriage, and nothing checks that the
+  two offer the same public items: a function missing from one is found only
+  when a program that uses it is built on that platform. Both `train` tools
+  build and test with the variant of the platform they run on
+  (`trainself --platform` and `trainc --target` type-check another);
+  `train fmt` formats every `.carriage` file, variants included. The language
+  servers use the platform they run on. The Windows `link.exe` line with
+  `ws2_32.lib` (D-102) has not been run.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
 - **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
@@ -285,7 +283,8 @@
   is sent in a second request after the archive and is not covered by any
   checksum. Website sessions are kept in memory, so a restart of the server
   signs everyone out. Download counts are raw request counts. Dependencies
-  cannot declare native inputs. One version of each package name per build.
+  cannot declare native inputs (on Windows the socket library is linked
+  always, D-102). One version of each package name per build.
   The reference server has no TLS of its own. On Windows it must run as one
   process per data directory, and the credentials file is not restricted to
   the owner. A package that uses `description`, `repository`, `homepage` or
@@ -414,7 +413,7 @@
   It now also runs on macOS (D-097) and Windows (D-098). The install has no `trainc`
   and no `junction` (no Train port). It takes about 15 minutes. Programs built
   natively have no debug information, `train debug` needs clang, and manifest
-  native inputs need clang. `train help` does not mention `--backend`. The
+  native inputs need clang. The
   launchers raise the stack limit to unlimited, and programs started by
   `train depart` inherit that limit.
 - **The Train-written `train` tool** (D-072, D-078, D-081):
@@ -434,7 +433,7 @@
   reaches it. `repair` lists repaired files in path order (the
   Rust tool's order is unspecified). `fmt` skips a file larger than 64 MiB.
   The tool needs a core library beside it (or `--core`/`TRAIN_CORE`); there is
-  no repository fallback. `--color auto` is `never`. The Windows paths of the
+  no repository fallback. `--color auto` is `never` on Windows. The Windows paths of the
   new commands are untested. Names and paths in messages show non-ASCII bytes
   as `?`. A ticket is compiled from a temporary
   `src/ticket-entry.train` so `board` finds the project's carriages. `test`

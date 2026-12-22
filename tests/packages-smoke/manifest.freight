@@ -1,0 +1,18 @@
+freight {
+    name: "packages-smoke",
+    version: "0.1.0",
+    edition: "2026",
+
+    dependencies {
+        bytes: "^0.1.0"
+        env: "^0.2.0"
+        fs: "^0.1.1"
+        http: "^0.2.0"
+        libc: "^0.2.0"
+        net: "^0.1.1"
+        process: "^0.2.0"
+        random: "^0.1.1"
+        time: "^0.1.1"
+        websocket: "^0.2.0"
+    }
+}

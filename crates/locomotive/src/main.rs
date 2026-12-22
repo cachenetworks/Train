@@ -110,6 +110,8 @@ fn run() -> ExitCode {
         return ExitCode::from(64);
     }
 
+    // Carriage variants follow the target (D-101).
+    libs.platform = target.as_deref().map(|t| locomotive::platform_of_target(t).to_string());
     locomotive::set_library_options(libs);
     let checked = match locomotive::check_file(&input) {
         Ok(c) => c,

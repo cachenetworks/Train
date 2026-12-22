@@ -394,6 +394,13 @@ define i32 @tr_fs_stdin_tty() {
   ret i32 %v
 }
 
+define i32 @tr_fs_stderr_tty() {
+  %r = call i32 @_isatty(i32 2)
+  %t = icmp ne i32 %r, 0
+  %v = zext i1 %t to i32
+  ret i32 %v
+}
+
 ; ---------------------------------------------------------------- clock
 
 declare i32 @QueryPerformanceCounter(ptr)

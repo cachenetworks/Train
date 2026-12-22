@@ -15,8 +15,9 @@ pub use train_types::ENTRY_MODULE;
 pub mod ide;
 mod libs;
 pub use libs::{
-    check_manifest, library_options, list_modules, locate, parse_manifest, set_library_options, version_matches,
-    Library, LibraryError, LibraryOptions, Manifest, SearchPlaces,
+    check_manifest, host_platform, library_options, list_modules, locate, parse_manifest, platform_of_target,
+    platform_variant, set_library_options, version_matches, Library, LibraryError, LibraryOptions, Manifest,
+    SearchPlaces,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -251,6 +252,7 @@ pub fn check_program_in(
         vec![(train_types::ENTRY_MODULE.to_string(), entry.to_path_buf(), None)];
     let mut entry_text = Some(text);
     let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
+    let platform = libs.platform.as_deref().unwrap_or(libs::host_platform());
     // Railway's directory, resolved the first time a program boards it.
     let mut railway: Option<Option<PathBuf>> = None;
 
@@ -367,6 +369,7 @@ pub fn check_program_in(
                     None => pkg.src.join("lib.carriage"),
                     Some(r) => pkg.src.join(format!("{}.carriage", r.replace('.', "/"))),
                 };
+                let file = libs::platform_variant(file, platform);
                 if file.is_file() {
                     pending.push((target.clone(), file, Some(*span)));
                 } else {
@@ -423,8 +426,11 @@ pub fn check_program_in(
                     candidates.push(c);
                 }
             }
-            match candidates.iter().find(|c| c.is_file()) {
-                Some(found) => pending.push((target.clone(), found.clone(), Some(*span))),
+            // A platform variant beside a candidate is found even when the
+            // plain file is missing.
+            let located = candidates.iter().map(|c| libs::platform_variant(c.clone(), platform)).find(|c| c.is_file());
+            match located {
+                Some(found) => pending.push((target.clone(), found, Some(*span))),
                 None => {
                     let tried: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
                     diagnostics.push(
@@ -696,7 +702,9 @@ fn link_debug(
             .arg(format!("/OUT:{}", output.display()))
             .arg(object)
             // Static CRT so the executable has no runtime DLL dependencies.
-            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "kernel32.lib"]);
+            // Sockets have their own system library, which a package cannot
+            // ask for; an unused import library costs nothing (D-102).
+            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "kernel32.lib", "ws2_32.lib"]);
         cmd
     } else {
         let mut cmd = Command::new(override_linker.unwrap_or_else(|| "cc".into()));

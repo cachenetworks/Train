@@ -1,7 +1,9 @@
 # Progress
 
-**Current version:** 2.1.0 (2026-12-22), the Depot release, after
-2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
+**Current version:** 2.2.0 (2026-12-22, not yet released: committed locally),
+which adds platform variants of a carriage so that packages can support
+Windows (D-101 to D-103). Before it: 2.1.0 (2026-12-22), the Depot release,
+and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
 
@@ -9,7 +11,7 @@ by `scripts/package_selfhost.py` (workflow `release.yml`).
 
 Done and measured (Linux x86-64, Arch, clang 23): `trainself` bootstraps from
 the IR seeds with clang alone; the parity scoreboard through `trainself` is
-337 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 337 cases; `selfhost_diagnostics` has
+357 MATCH, 0 MISMATCH, 0 UNSUPPORTED of 357 cases (2026-12-22); `selfhost_diagnostics` has
 every compile-fail case byte-identical to trainc with an empty allow-list; the
 Train-written `train` tool has every command of the Rust tool, `debug`
 included; `trainfmt`, `trainlint` and `trainlsp` are compared with the Rust
@@ -336,7 +338,16 @@ See the [bootstrap instructions](bootstrap/README.md).
   memory, files, processes, sockets), `fs`, `env`, `time`, `random`,
   `process`, `net` (TCP), `http` (runs the system `curl`), `websocket`
   (`wss://` through `openssl s_client`) and `discord` (gateway, slash
-  commands, REST, webhooks). The system packages are Unix only.
+  commands, REST, webhooks).
+- The system packages run on Windows from 2.2.0: `libc` has a Windows
+  variant (`src/lib.windows.carriage`, D-101) written against the Windows API
+  with UTF-16 paths, and the packages above it are one source. Their tickets
+  (71 tests) pass on Linux x86-64 and, with a Windows toolchain built by
+  `scripts/trainself_bootstrap.py --wine`, under Wine 11; `http` (Windows
+  `curl`), `websocket` and the `discord` gateway against a local stand-in
+  give the same output on both. Not run: macOS, a real Windows machine, and
+  MSVC's `link.exe`. `wss://` on Windows goes through a PowerShell script
+  that was run with PowerShell 7 on Linux only.
 - Not done: package signing (*Proposed*, D-099), email or password reset by
   the user, organisations, and the registry commands on Windows and macOS
   have not been run (they use the system `curl`).

@@ -68,6 +68,45 @@ pub struct LibraryOptions {
     /// `--unstable-raw`: allow the raw storage primitives outside the core
     /// library (RFC 0004).
     pub unstable_raw: bool,
+    /// The platform whose carriage variants are loaded (`windows`, `macos`
+    /// or `linux`; D-101). `None` is the platform the compiler runs on.
+    pub platform: Option<String>,
+}
+
+/// The name carriage variants use for the platform the compiler runs on.
+pub fn host_platform() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+/// The platform name of a target triple, as carriage variants spell it.
+pub fn platform_of_target(triple: &str) -> &'static str {
+    if triple.contains("windows") {
+        "windows"
+    } else if triple.contains("apple") || triple.contains("darwin") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+/// `dir/name.carriage` is replaced by `dir/name.<platform>.carriage` when
+/// that file exists (D-101).
+pub fn platform_variant(path: PathBuf, platform: &str) -> PathBuf {
+    if let (Some(stem), Some("carriage")) =
+        (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
+    {
+        let variant = path.with_file_name(format!("{stem}.{platform}.carriage"));
+        if variant.is_file() {
+            return variant;
+        }
+    }
+    path
 }
 
 static OPTIONS: Mutex<Option<LibraryOptions>> = Mutex::new(None);

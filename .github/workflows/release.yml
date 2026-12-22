@@ -78,6 +78,34 @@ jobs:
           call train test || exit /b 1
           call train fmt --check || exit /b 1
           call train lint || exit /b 1
+      # The Depot's system packages, fetched from the registry and used on
+      # this platform (tests/packages-smoke). It needs the network, so a
+      # failure here is reported but does not stop the archives.
+      - name: Depot packages on this platform (Unix)
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eu
+          export TRAIN_HOME="$RUNNER_TEMP/train-home"
+          export PATH="$TRAIN_HOME/bin:$PATH"
+          cd tests/packages-smoke
+          train depart -q | tee smoke.txt
+          if grep -q '^FAIL' smoke.txt; then exit 1; fi
+          test "$(grep -c '^ok ' smoke.txt)" = 9
+      - name: Depot packages on this platform (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: cmd
+        run: |
+          set "TRAIN_HOME=%RUNNER_TEMP%\train-home"
+          set "PATH=%TRAIN_HOME%\bin;%PATH%"
+          cd tests\packages-smoke || exit /b 1
+          call train depart -q > smoke.txt
+          type smoke.txt
+          findstr /b /c:"FAIL" smoke.txt && exit /b 1
+          findstr /b /c:"ok websocket" smoke.txt || exit /b 1
+          findstr /b /c:"ok fs" smoke.txt || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
           name: train-${{ matrix.os }}

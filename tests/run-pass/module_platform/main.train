@@ -1,0 +1,9 @@
+// `board gauge;` loads `gauge.<platform>.carriage` when there is one for the
+// platform being built for, and `gauge.carriage` otherwise.
+board gauge;
+board plain;
+
+depart {
+    say(gauge.source());
+    say(plain.source());
+}

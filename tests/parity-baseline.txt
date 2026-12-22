@@ -326,6 +326,9 @@ run-pass/lifetimes
 run-pass/module_local_name
 run-pass/module_local_scope
 run-pass/module_methods
+run-pass/module_param_scope
+run-pass/module_platform
+run-pass/module_shared_import
 run-pass/module_types
 run-pass/modules
 run-pass/nested_modules

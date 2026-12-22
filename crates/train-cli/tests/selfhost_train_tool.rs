@@ -825,6 +825,52 @@ fn a_library_is_a_package_to_its_own_tickets_and_programs() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A carriage with a variant for the platform is loaded from the variant, in a
+/// project's own carriages and in a package's `lib.carriage` (D-101), and two
+/// carriages may import the same C function.
+#[test]
+fn platform_carriages_and_shared_imports_in_a_project() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("platform");
+    let host = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let other = if host == "linux" { "windows" } else { "linux" };
+    let import = "unsafe extern \"C\" fn abs(value: i32) -> i32;\n";
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"plat-kit\", version: \"0.1.0\" }");
+        // The plain library would not compile: only the variant is read.
+        write(&dir.join("src/lib.carriage"), "carriage plat_kit;\npub fn where_from() -> i64 { nothing }\n");
+        write(
+            &dir.join(format!("src/lib.{host}.carriage")),
+            &format!("carriage plat_kit;\n{import}pub fn where_from() -> i32 {{ unsafe(\"abs of a small number\") {{ abs(-7) }} }}\n"),
+        );
+        write(
+            &dir.join("src/gauge.carriage"),
+            &format!("carriage gauge;\n{import}pub fn level() -> i32 {{ unsafe(\"abs of a small number\") {{ abs(-1) }} }}\n"),
+        );
+        write(&dir.join(format!("src/gauge.{other}.carriage")), "carriage gauge;\npub fn level() -> i32 { 99 }\n");
+        write(
+            &dir.join("src/main.train"),
+            "board plat_kit;\nboard gauge;\ndepart { say(plat_kit.where_from()); say(gauge.level()); }\n",
+        );
+    };
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    let ra = run_in(Which::Rust, tool, &a, None, &["depart", "-q"]);
+    let rb = run_in(Which::Train, tool, &b, None, &["depart", "-q"]);
+    assert_eq!(ra.code, 0, "{}", ra.err);
+    assert_eq!(rb.code, 0, "{}", rb.err);
+    assert_eq!(ra.out.replace("\r\n", "\n"), "7\n1\n", "{}", ra.err);
+    assert_eq!(rb.out.replace("\r\n", "\n"), "7\n1\n", "{}", rb.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Every file under `dir` (but not `build/`), as `path\ncontents\n`, sorted.
 fn tree(dir: &Path) -> String {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
@@ -1558,7 +1604,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.1.0",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.2.0",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1576,7 +1622,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.1.0",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.2.0",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {

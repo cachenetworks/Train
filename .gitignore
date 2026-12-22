@@ -4,3 +4,6 @@
 # Local Claude Code state (agent worktrees)
 .claude/
 dist/
+
+# Resolved afresh from the Depot by the release workflow.
+tests/packages-smoke/freight.lock

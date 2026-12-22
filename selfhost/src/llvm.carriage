@@ -5204,7 +5204,9 @@ impl Emitter {
             let mut fi: u64 = 0;
             while fi < self.tree.fns.len() {
                 let f = self.tree.fns[fi];
-                if !self.is_method_node(fi as u32) && f.generics.len() == 0 && fi < self.tree.core_fn {
+                // A C symbol imported by several carriages is declared once.
+                let repeated = f.is_foreign && self.native_node(f.name) != fi as u32;
+                if !repeated && !self.is_method_node(fi as u32) && f.generics.len() == 0 && fi < self.tree.core_fn {
                     self.function_c(f, "{self.fpre}{f.name}", pass == 0, no_hint());
                 }
                 fi += 1;

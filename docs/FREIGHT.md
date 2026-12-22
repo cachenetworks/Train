@@ -60,6 +60,19 @@ tickets under `tests/` and its own `src/main.train` board it by name
 (`board geo;`), exactly as a project that depends on it would. A dependency
 with the same module name takes precedence.
 
+## Packages for more than one platform
+
+A package that calls the C library can ship a second source for a platform:
+`src/lib.windows.carriage` is loaded in place of `src/lib.carriage` when a
+toolchain from 2.2.0 builds for Windows (`macos` and `linux` work the same
+way, and so do the package's other carriages; see "Platform variants" in the
+[specification](SPECIFICATION.md)). `train publish` packs every file under
+`src/`, variants included, and checks the variant for the platform it runs
+on. An older toolchain ignores the variants and reads `lib.carriage`.
+
+A package cannot name libraries to link. The C library is always linked, and
+on Windows so are `kernel32` and the socket library `ws2_32`.
+
 ## Publishing
 
 `train publish` checks the package (as `train inspect` does) and then uploads

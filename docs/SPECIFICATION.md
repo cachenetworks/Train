@@ -40,6 +40,24 @@ is `T0032`. Boarding the same module twice in one file is `T0025`. The entry
 module cannot be boarded. Modules may board each other in cycles: they hold
 only functions, so there is no initialisation order to resolve.
 
+#### Platform variants
+
+A carriage may have a variant for one platform beside it: `NAME.windows.carriage`,
+`NAME.macos.carriage` or `NAME.linux.carriage`. Wherever `board` would load
+`NAME.carriage`, the compiler loads the variant for the platform it is
+building for when that file exists, and `NAME.carriage` otherwise. The
+variant is the whole module: `NAME.carriage` is not read, need not compile on
+that platform and need not exist. A variant declares the same name
+(`carriage NAME;`) and is expected to offer the same public items, but the
+compiler does not compare the files. This applies to a project's own
+carriages and to carriages of packages (`src/lib.windows.carriage` is a
+package's entry on Windows); it does not apply to the entry file, to tickets
+or to Railway. The platform is the one the compiler runs on; `trainc
+--target` and `trainself --platform` choose another.
+
+A variant exists so that a module can import different C functions on
+different systems. Code that does not need that should stay in one file.
+
 ### 1.3 Namespaces and visibility
 
 Each module has its own function namespace. Inside a module, `f(...)` calls
@@ -908,13 +926,18 @@ result. A `str` argument is passed as a NUL-terminated `const char*` to the
 literal's bytes; an embedded `\0` ends the C string early, and the callee must
 not write through or keep the pointer. `str` results are rejected. The narrow
 integer ABI uses signed or unsigned extension as appropriate. Calls require a reason-bearing
-unsafe block. Reserved runtime symbols and conflicting declarations of the
-same imported symbol are rejected. The programmer must ensure the linked
+unsafe block. Reserved runtime symbols are rejected. Several carriages of
+one program may import the same symbol when their declarations agree in
+parameter and result types; declarations that disagree are rejected
+(`T0085`), and so is a second import of a symbol in the same carriage
+(`T0025`). The programmer must ensure the linked
 symbol has the declared ABI and obeys its contract. Imports resolve through
 the platform linker. `trainc --link PATH` may be repeated when building an
 executable. Paths are supplied to the linker in argument order after Train's
 objects. Windows accepts `.obj`, `.o` and `.lib`; Unix accepts `.o` and `.a`.
-Inputs must exist and be built for the target. `trainc --link-lib NAME`
+Inputs must exist and be built for the target. On Windows every executable
+is also linked with the system's socket library (`ws2_32`), so that imports
+of socket functions resolve without a linker option. `trainc --link-lib NAME`
 links a system library by name (`-lNAME` on Unix, `NAME.lib` with MSVC);
 names use letters, digits, `_`, `-`, `.` and `+`. The compiler cannot verify the
 foreign ABI. This option is incompatible with `--check` and object or TIR output.
