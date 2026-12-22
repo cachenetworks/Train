@@ -19,6 +19,12 @@ pub struct Dep {
     pub version: Vec<i64>,
 }
 
+// Keys the registry shows on a package's page; the tools only accept them.
+fn registry_field(k: Vec<i64>) -> bool {
+    sys.eq(k, sys.b(String.from("description"))) || sys.eq(k, sys.b(String.from("repository")))
+        || sys.eq(k, sys.b(String.from("homepage"))) || sys.eq(k, sys.b(String.from("keywords")))
+}
+
 pub struct Pair {
     pub key: Vec<i64>,
     pub value: Vec<i64>,
@@ -277,6 +283,7 @@ pub fn parse(src: Vec<i64>) -> Parsed {
         else if sys.eq(k, sys.b(String.from("version"))) { m.version = v; }
         else if sys.eq(k, sys.b(String.from("edition"))) { m.has_edition = true; m.edition = v; }
         else if sys.eq(k, sys.b(String.from("license"))) { m.has_license = true; m.license = v; }
+        else if registry_field(k) { continue; }
         else if sys.starts_with(k, sys.b(String.from("dependencies."))) {
             let rest = sys.sub(k, 13, k.len());
             let at = dot(rest);

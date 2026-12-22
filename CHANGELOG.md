@@ -5,6 +5,66 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.1.0] - unreleased
+
+The Depot registry is finished: accounts, a website, search, yanking and
+shared ownership. The hosted registry at https://trainlang.xyz/depot/ runs
+this version.
+
+### Breaking
+
+- **Registry tokens belong to accounts.** `POST /depot/api/v1/tokens` with
+  only a label is refused. Create an account and a token on the registry's
+  website, or send `account` and `password` with the request. `train login`
+  and `train publish` work as before, also from a 2.0.0 toolchain. The hosted
+  registry held no packages and no tokens when this changed.
+
+### Added
+
+- **Registry website** (`scripts/depot_web.py`): a front page, search, a page
+  per package with its README, versions, dependencies, files with a source
+  view, owners, download counts and checksums, a page per publisher, account
+  pages (sign up, sign in, tokens, password) and a publishing guide.
+- **Accounts and tokens** in the registry server: passwords stored as scrypt
+  hashes, any number of tokens per account, optional expiry, revocation,
+  sign-in rate limits.
+- **`train add <name>[@<version>]`** writes a registry dependency into
+  `manifest.freight`. **`train search <words>`** searches the registry.
+  **`train yank <version> [--undo]`** withdraws or restores a version.
+  **`train owner [add|remove <account>]`** lists and changes a package's
+  owners. **`train logout`** forgets the stored token. All of them are in
+  both `train` tools with the same output (`depot_commands_like_the_rust_tool`).
+- **Package metadata.** `manifest.freight` accepts `description`,
+  `repository`, `homepage` and `keywords`; the registry checks and shows them.
+  `train publish` sends `README.md` when the project has one.
+- **`String.byte(i)`** returns one byte of a string as a `u8` (core library,
+  written in Train; panics with `byte index out of bounds`). Before it, a
+  program could read a string only by comparing one-character slices, which
+  panics inside a character that is not ASCII.
+- **Yanked versions.** The index marks them; a build that does not pin a
+  yanked version no longer chooses it.
+- Registry API: `GET /search`, `GET /stats`, `GET /<name>`, README, yank and
+  owner endpoints (docs/FREIGHT.md). Download counts per version.
+- Operator commands (`depot_server.py admin ...`): reset a password, disable
+  an account, take a version or a package down.
+- `DEPOT_CLIENT_IP_HEADER` makes rate limits use the address a trusted
+  reverse proxy reports.
+
+### Changed
+
+- **A library can test itself.** A project with `src/lib.carriage` is a
+  package to its own tickets and programs, so `tests/*.ticket` can
+  `board` the library by its name. Before, `train test` in a library looked
+  for `src/<name>.carriage` and rejected the ticket. Both `train` tools
+  (`a_library_is_a_package_to_its_own_tickets_and_programs`).
+- The registry refuses a manifest that sets a key twice, a package name that
+  differs from an existing one only in letter case or `-`/`_`, path
+  dependencies, native inputs and malformed dependency requirements.
+- Registry writes also take a file lock on Unix, so the operator commands can
+  run beside the server.
+- A package that uses the new manifest keys needs a 2.1.0 toolchain; 2.0.0
+  rejects them as unknown keys.
+
 ## [2.0.0] "Autonomous Locomotive" - 2026-12-22
 
 The self-hosting release. On Linux x86-64 the whole toolchain is written in

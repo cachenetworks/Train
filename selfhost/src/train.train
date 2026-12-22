@@ -52,7 +52,7 @@ unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 
-fn version() -> String { String.from("2.0.0") }
+fn version() -> String { String.from("2.1.0") }
 
 // ---- command line ----
 
@@ -132,6 +132,7 @@ struct Opts {
     check: bool,
     locked: bool,
     local: bool,
+    undo: bool,
     professional: bool,
     color: bool,
     runs: u64,
@@ -171,6 +172,7 @@ fn new_opts() -> Opts {
         check: false,
         locked: false,
         local: false,
+        undo: false,
         professional: false,
         color: false,
         runs: 10,
@@ -274,6 +276,7 @@ fn parse_opts(count: i32) -> OptsOut {
             n += 1;
             backend = v;
         } else if is(a, String.from("--local")) { o.local = true; }
+        else if is(a, String.from("--undo")) { o.undo = true; }
         else if is(a, String.from("--message-format")) {
             let v = argument(n);
             if !more || (!is(v, String.from("human")) && !is(v, String.from("json"))) {
@@ -355,7 +358,22 @@ fn no_project(msg: String) -> Proj {
 fn find_project(locked_only: bool) -> Proj {
     let f = project.find(locked_only);
     if !f.ok { return no_project(f.err); }
-    Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: f.pkgs, libs: driver.no_libs() }
+    let mut pkgs = f.pkgs;
+    // A library is a package to its own project too, so its tickets and
+    // examples board it by name, as a project that depends on it would.
+    if sys.is_file(rel_path(f.root, sys.b(String.from("src/lib.carriage")))) {
+        let own = sys.replace(f.m.name, 45, 95);
+        let mut taken = false;
+        let mut i: u64 = 0;
+        while i < pkgs.len() {
+            if sys.eq(sys.replace(pkgs[i].name, 45, 95), own) { taken = true; }
+            i += 1;
+        }
+        if !taken {
+            pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false });
+        }
+    }
+    Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: pkgs, libs: driver.no_libs() }
 }
 
 // The project of the working directory, with the libraries the options name;
@@ -1648,13 +1666,11 @@ fn cmd_publish(o: Opts) {
         tool_error(String.from("nothing to publish: add src/lib.carriage (a library) or src/main.train"));
     }
     // A library is checked by boarding it from a throwaway entry point.
-    let mut with_self = p;
     if sys.is_file(lib) {
         let check_entry = rel_path(p.root, sys.b(String.from("src/publish-check.train")));
         let text = sys.cat(sys.cat(sys.b(String.from("board ")), module), sys.b(String.from(";\ndepart {{}}\n")));
         if !sys.write(check_entry, text) { tool_error(String.from("cannot write src/publish-check.train")); }
-        with_self.pkgs.push(freight.Resolved { name: p.m.name, version: p.m.version, root: p.root, checksum: Vec.new(), depot: false });
-        let built = driver.compile(request(with_self, check_entry), true, Vec.new(), p.libs);
+        let built = driver.compile(request(p, check_entry), true, Vec.new(), p.libs);
         sys.remove(check_entry);
         if !built.ok {
             show_diags(o, p, built, false);
@@ -1698,6 +1714,20 @@ fn cmd_publish(o: Opts) {
     let b = sys.t(base.text);
     let h = sys.t(sha.text);
     sys.err("Published {n} {v} to {b} (sha256 {h})");
+    // The README is shown on the package's page. The version is published
+    // either way, so a failure here is only reported.
+    let readme = sys.read(rel_path(p.root, sys.b(String.from("README.md"))));
+    if readme.found {
+        let mut failed = String.new();
+        if readme.bytes.len() > registry.readme_limit() {
+            failed = String.from("it is larger than 256 KiB");
+        } else if !tar.valid_utf8(readme.bytes) {
+            failed = String.from("it is not UTF-8");
+        } else {
+            failed = registry.set_readme(base.text, p.m.name, p.m.version, readme.bytes);
+        }
+        if failed.len() > 0 { sys.err("train publish: warning: README.md was not uploaded: {failed}"); }
+    }
 }
 
 // Upload the package to the registry at `base` with the token stored for it
@@ -1752,6 +1782,288 @@ fn cmd_login(o: Opts) {
     let b = sys.t(base.text);
     let path = sys.t(saved.text);
     sys.err("Token saved for {b} in {path}");
+}
+
+// The registry the options name, or a tool error for `command`.
+fn registry_base(o: Opts, command: String) -> Vec<i64> {
+    let base = registry.registry_url(o.registry, o.has_registry);
+    if !base.ok {
+        let e = base.err;
+        tool_error("train {command}: {e}");
+    }
+    base.text
+}
+
+// The project's manifest, without resolving dependencies.
+fn located() -> project.Located {
+    let at = project.locate();
+    if !at.ok { tool_error(at.err); }
+    at
+}
+
+// `train logout [--registry <url>]`: forget the token of a registry.
+fn cmd_logout(o: Opts) {
+    if o.positional.len() != 0 { usage_error(String.from("usage: train logout [--registry <url>]")); }
+    let base = registry_base(o, String.from("logout"));
+    let b = sys.t(base);
+    let gone = registry.logout(base);
+    if !gone.ok {
+        let e = gone.err;
+        tool_error("train logout: {e}");
+    }
+    if gone.had {
+        let path = sys.t(gone.path);
+        sys.err("Token for {b} removed from {path}");
+    } else {
+        sys.err("No token is stored for {b}");
+    }
+}
+
+fn blank(c: i64) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+fn word_byte(c: i64) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45
+}
+
+// Whether the text before `at`, without trailing blanks, ends with the word
+// `dependencies`.
+fn after_dependencies(text: Vec<i64>, at: u64) -> bool {
+    let word = sys.b(String.from("dependencies"));
+    let mut end = at;
+    while end > 0 && blank(text[end - 1]) { end -= 1; }
+    if end < word.len() { return false; }
+    let from = end - word.len();
+    if !sys.eq(sys.sub(text, from, end), word) { return false; }
+    from == 0 || !word_byte(text[from - 1])
+}
+
+// `text` with the dependency `name: "req"` added: inside the `dependencies`
+// table when there is one, else in a new table before the manifest's closing
+// brace. Comments and strings are skipped while looking.
+fn add_dependency(text: Vec<i64>, name: Vec<i64>, req: Vec<i64>) -> registry.Text {
+    let mut i: u64 = 0;
+    let mut depth: u64 = 0;
+    let mut table: i64 = -1;
+    let mut close: i64 = -1;
+    while i < text.len() {
+        let c = text[i];
+        if c == 47 && i + 1 < text.len() && text[i + 1] == 47 {
+            while i < text.len() && text[i] != 10 { i += 1; }
+            continue;
+        }
+        if c == 34 {
+            i += 1;
+            while i < text.len() && text[i] != 34 {
+                if text[i] == 92 { i += 2; } else { i += 1; }
+            }
+        } else if c == 123 {
+            depth += 1;
+            if depth == 2 && table < 0 && after_dependencies(text, i) { table = (i as i64) + 1; }
+        } else if c == 125 {
+            if depth > 0 { depth -= 1; }
+            if depth == 0 { close = i as i64; }
+        }
+        i += 1;
+    }
+    let mut line = sys.cat(name, sys.b(String.from(": \"")));
+    line = sys.cat(sys.cat(line, req), sys.b(String.from("\",")));
+    let mut at: u64 = 0;
+    let mut added: Vec<i64> = Vec.new();
+    if table >= 0 {
+        at = table as u64;
+        added = sys.cat(sys.b(String.from("\n        ")), line);
+    } else if close >= 0 {
+        at = close as u64;
+        added = sys.cat(sys.b(String.from("\n    dependencies {{\n        ")), line);
+        added = sys.cat(added, sys.b(String.from("\n    }}\n")));
+    } else {
+        return registry.Text { ok: false, err: String.from("manifest.freight has no closing `}}`"), text: Vec.new() };
+    }
+    if at > text.len() { at = text.len(); }
+    let out = sys.cat(sys.cat(sys.sub(text, 0, at), added), sys.sub(text, at, text.len()));
+    registry.Text { ok: true, err: String.new(), text: out }
+}
+
+fn has_dependency(m: manifest.Manifest, name: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i < m.deps.len() {
+        if sys.eq(m.deps[i].name, name) { return true; }
+        i += 1;
+    }
+    false
+}
+
+// `train add <name>[@<req>]`: add a registry package to the dependencies.
+fn cmd_add(o: Opts) {
+    if o.positional.len() != 1 { usage_error(String.from("usage: train add <name>[@<version>] [--registry <url>]")); }
+    let spec = o.positional[0];
+    let split = sys.index_of(spec, 64);
+    let mut name = spec;
+    let mut wanted: Vec<i64> = Vec.new();
+    let has_wanted = split >= 0;
+    if has_wanted {
+        name = sys.sub(spec, 0, split as u64);
+        wanted = sys.sub(spec, (split as u64) + 1, spec.len());
+    }
+    let n = sys.t(name);
+    if !registry.valid_name(name) {
+        let shown = sys.t(registry.clean(name));
+        tool_error("train add: `{shown}` is not a package name: use 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit");
+    }
+    if has_wanted {
+        let mut bare = wanted;
+        if wanted.len() > 0 && wanted[0] == 94 { bare = sys.sub(wanted, 1, wanted.len()); }
+        if !registry.valid_version(bare) {
+            let shown = sys.t(registry.clean(wanted));
+            tool_error("train add: `{shown}` is not a version: write `{n}@1.2.3` or `{n}@^1.2.3`");
+        }
+    }
+    let at = located();
+    if has_dependency(at.m, name) {
+        tool_error("train add: `{n}` is already a dependency; edit manifest.freight to change its version");
+    }
+    if sys.eq(name, at.m.name) { tool_error("train add: a package cannot depend on itself (`{n}`)"); }
+    let base = registry_base(o, String.from("add"));
+    let b = sys.t(base);
+    let remote = registry.index(base, name);
+    if !remote.ok {
+        let e = remote.err;
+        tool_error("train add: {e}");
+    }
+    if remote.list.len() == 0 { tool_error("train add: package `{n}` is not in the registry at {b}"); }
+    // The newest version that is not yanked.
+    let mut found = false;
+    let mut best = freight.parse_version(sys.b(String.from("x")));
+    let mut newest: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < remote.list.len() {
+        let r = remote.list[i];
+        i += 1;
+        if r.yanked { continue; }
+        if has_wanted {
+            let s = freight.satisfies(r.version, wanted);
+            if !s.ok || !s.yes { continue; }
+        }
+        let v = freight.parse_version(r.version);
+        if v.ok && (!found || freight.ver_greater(v, best)) {
+            best = v;
+            newest = r.version;
+            found = true;
+        }
+    }
+    let mut req = wanted;
+    if !found {
+        if has_wanted {
+            let w = sys.t(wanted);
+            tool_error("train add: no published version of `{n}` matches `{w}` at {b}");
+        }
+        tool_error("train add: every published version of `{n}` is yanked at {b}");
+    }
+    if !has_wanted { req = sys.cat(sys.b(String.from("^")), newest); }
+    let q = sys.t(req);
+    let edited = add_dependency(at.text, name, req);
+    if !edited.ok {
+        let e = edited.err;
+        tool_error("train add: {e}");
+    }
+    let again = manifest.parse(edited.text);
+    let mut added = false;
+    if again.ok {
+        let mut k: u64 = 0;
+        while k < again.m.deps.len() {
+            let d = again.m.deps[k];
+            if sys.eq(d.name, name) && d.has_version && sys.eq(d.version, req) { added = true; }
+            k += 1;
+        }
+    }
+    if !added { tool_error("train add: could not add the dependency to manifest.freight; add `{n}: \"{q}\"` by hand"); }
+    if !sys.write(sys.join_native(at.root, project.manifest_file()), edited.text) {
+        tool_error(String.from("train add: cannot write manifest.freight"));
+    }
+    let v = sys.t(newest);
+    sys.err("Added {n} {q} to manifest.freight (newest matching version: {v})");
+}
+
+// `train search <words...>`: list matching packages of the registry.
+fn cmd_search(o: Opts) {
+    if o.positional.len() == 0 { usage_error(String.from("usage: train search <words...> [--registry <url>]")); }
+    let mut query: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < o.positional.len() {
+        if i > 0 { query.push(32); }
+        query = sys.cat(query, o.positional[i]);
+        i += 1;
+    }
+    let base = registry_base(o, String.from("search"));
+    let b = sys.t(base);
+    let found = registry.search(base, query);
+    if !found.ok {
+        let e = found.err;
+        tool_error("train search: {e}");
+    }
+    if found.list.len() == 0 {
+        let shown = sys.t(registry.clean(query));
+        sys.err("No package matches `{shown}` at {b}");
+    }
+    let mut k: u64 = 0;
+    while k < found.list.len() {
+        let f = found.list[k];
+        k += 1;
+        let name = sys.t(f.name);
+        let latest = sys.t(f.latest);
+        if f.description.len() == 0 {
+            say("{name} {latest}");
+        } else {
+            let about = sys.t(f.description);
+            say("{name} {latest} - {about}");
+        }
+    }
+    if found.total > found.list.len() {
+        let more = found.total - found.list.len();
+        let q = sys.t(registry.percent_encode(query));
+        sys.err("{more} more at {b}/depot/search?q={q}");
+    }
+}
+
+// `train yank <version> [--undo]`: withdraw a version of this package.
+fn cmd_yank(o: Opts) {
+    if o.positional.len() != 1 { usage_error(String.from("usage: train yank <version> [--undo] [--registry <url>]")); }
+    let version = o.positional[0];
+    if !registry.valid_version(version) {
+        let shown = sys.t(registry.clean(version));
+        tool_error("train yank: version `{shown}` must be exactly major.minor.patch");
+    }
+    let at = located();
+    let base = registry_base(o, String.from("yank"));
+    let failed = registry.yank(base, at.m.name, version, o.undo);
+    if failed.len() > 0 { tool_error("train yank: {failed}"); }
+    let n = sys.t(at.m.name);
+    let v = sys.t(version);
+    let b = sys.t(base);
+    if o.undo { sys.err("Restored {n} {v} at {b}"); } else { sys.err("Yanked {n} {v} at {b}"); }
+}
+
+// `train owner`, `train owner add <account>`, `train owner remove <account>`.
+fn cmd_owner(o: Opts) {
+    let count = o.positional.len();
+    let mut change = false;
+    let mut remove = false;
+    let mut good = count == 0 || (count == 1 && is(o.positional[0], String.from("list")));
+    if count == 2 && is(o.positional[0], String.from("add")) { good = true; change = true; }
+    if count == 2 && is(o.positional[0], String.from("remove")) { good = true; change = true; remove = true; }
+    if !good { usage_error(String.from("usage: train owner [list | add <account> | remove <account>] [--registry <url>]")); }
+    let at = located();
+    let base = registry_base(o, String.from("owner"));
+    let mut owners = registry.Text { ok: true, err: String.new(), text: Vec.new() };
+    if change { owners = registry.change_owner(base, at.m.name, o.positional[1], remove); }
+    else { owners = registry.owners(base, at.m.name); }
+    if !owners.ok {
+        let e = owners.err;
+        tool_error("train owner: {e}");
+    }
+    let n = sys.t(at.m.name);
+    let list = sys.t(owners.text);
+    say("Owners of {n}: {list}");
 }
 
 // ---- doc (Manual) ----
@@ -2254,6 +2566,11 @@ fn help() {
     say("    repair               Apply the linter's safe fixes (--dry-run to preview)");
     say("    publish              Depot: publish this package to the registry (--registry, $TRAIN_REGISTRY)");
     say("    login <token>        Depot: store a registry token in ~/.train/credentials");
+    say("    logout               Depot: forget the stored registry token");
+    say("    add <name>[@<req>]   Depot: add a registry package to this project's dependencies");
+    say("    search <words>       Depot: search the registry");
+    say("    yank <version>       Depot: withdraw a published version of this package (--undo to restore it)");
+    say("    owner [add|remove <account>]  Depot: list or change the accounts that own this package");
     say("    doc                  Manual: write HTML documentation to build/doc/");
     say("    speedtest            Speedometer: time compile stages and release runs");
     say("    debug [ARGS...]      Conductor: build with debug info and start a debugger");
@@ -2277,7 +2594,8 @@ fn help() {
     say("    --check                    Report unformatted files without changing them (fmt)");
     say("    --locked                   Fail if freight.lock would change");
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
-    say("    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
+    say("    --registry <url>           Depot registry for the Depot commands (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
+    say("    --undo                     `yank`: make a yanked version available again");
     say("    --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry");
     say("    --runs <n>                 Program runs for `speedtest` (default 10)");
     say("    --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)");
@@ -2312,6 +2630,11 @@ depart {
     else if is(cmd, String.from("doc")) { cmd_doc(o); }
     else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
     else if is(cmd, String.from("login")) { cmd_login(o); }
+    else if is(cmd, String.from("logout")) { cmd_logout(o); }
+    else if is(cmd, String.from("add")) { cmd_add(o); }
+    else if is(cmd, String.from("search")) { cmd_search(o); }
+    else if is(cmd, String.from("yank")) { cmd_yank(o); }
+    else if is(cmd, String.from("owner")) { cmd_owner(o); }
     else if is(cmd, String.from("repl")) { cmd_repl(o); }
     else if is(cmd, String.from("debug")) { cmd_debug(o); }
     else if is(cmd, String.from("version")) || is(cmd, String.from("--version")) || is(cmd, String.from("-V")) {

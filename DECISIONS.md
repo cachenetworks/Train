@@ -1841,3 +1841,80 @@ ported and are refused with a diagnostic.
 MSVC-target clang 20.1.8, 255 checks; llvm-mingw clang 23.1.8, 260 checks;
 installer and new-project flow included. The same script runs under Wine
 (`--wine`): 262 checks with llvm-mingw.
+
+## D-099: Completing the Depot: accounts, website, yanking; signing deferred (2026-12-22)
+
+**Decision.** The registry gets accounts. A package is owned by a list of
+accounts, a token belongs to an account, may expire and can be revoked.
+Bare-label tokens (`POST /tokens {"name"}`) are gone; the hosted registry
+held no tokens and no packages, so nothing was migrated. `train login
+<token>` is unchanged, so a 2.0.0 toolchain still publishes and installs.
+
+Passwords are hashed with scrypt from the Python standard library. There is
+no email: a registry that stores no addresses has nothing to leak and needs
+no mail service, at the price that only the operator can reset a password
+(`admin reset-password`).
+
+The website (`scripts/depot_web.py`) is a second module over the same `Depot`
+object and is rendered on the server with no inline script or style. README
+files go through a small Markdown renderer in the module that escapes all
+HTML, because the standard library has none and a dependency would break the
+"standard library only" rule of the server.
+
+**README outside the archive.** `train publish` sends `README.md` in a second
+request. The archive format and its checksum stay as they were, so packages
+remain installable by 2.0.0 and a README never changes what is compiled.
+
+**Metadata in the manifest.** `description`, `repository`, `homepage` and
+`keywords` are plain strings (the manifest grammar has no lists; keywords are
+comma-separated). The tools accept them and the registry validates them. A
+2.0.0 toolchain rejects unknown keys, so packages using them need 2.1.0;
+this is why the version is 2.1.0 and not a patch.
+
+**Yanking, not deletion.** Owners can yank and un-yank. A yanked version
+stays downloadable, so locked builds keep working; unpinned resolution and
+`train add` skip it. Only the operator removes content
+(`admin remove-version`, `remove-package`), and a removed version number or
+package name is never reused.
+
+**Names.** A new package name is refused when it equals an existing one
+after folding letter case and `-`/`_`, since both would be boarded as the
+same module and look alike.
+
+**`train add`** edits the manifest text instead of rewriting the file, so
+comments and layout survive. It inserts one line after the `{` of the
+top-level `dependencies` table, or a new table before the final `}`, and
+re-parses the result before writing.
+
+**Signing stays *Proposed*.** A registry-signed index would need a signature
+check in both clients. The Train-written client has no big-number or
+elliptic-curve code, and the server may use only the Python standard
+library, which has no signature scheme either. Writing Ed25519 by hand in
+two places for this release would add unreviewed cryptography to the install
+path. What protects installs today is HTTPS, the archive SHA-256 from the
+index and the package checksum pinned in `freight.lock`. The remaining gap
+is the first fetch of a version from a compromised registry. Whether to
+close it, and with which trust model (a registry key or author keys), is
+left to the project owner.
+
+**Verified.** `scripts/depot_test.py` (16 tests), `registry.rs` (8 tests),
+and `depot_commands_like_the_rust_tool`, which runs every new command
+through both `train` tools against the server and compares the transcripts.
+
+## D-100: A library project is a package to itself (2026-12-22)
+
+`train test` in a project with only `src/lib.carriage` could not run a ticket
+that began `board <name>;`: the project's own name was not a package, so the
+loader looked for `src/<name>.carriage`. Only `train publish` added the
+project to the package list, for its own check.
+
+Both `train` tools now add the project to its package list whenever
+`src/lib.carriage` exists, unless a dependency already has that module name.
+Tickets, `src/main.train` and the publish check all see the library the way a
+dependent project does, so a ticket tests the public surface a user gets.
+The lockfile is unchanged: it is written from the resolved dependencies, not
+from the package list.
+
+Rejected: a special case in `train test` only (an example program in the same
+project would still fail), and requiring tickets to board `lib` (a different
+name from the one users write).

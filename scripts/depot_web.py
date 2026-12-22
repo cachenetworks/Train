@@ -938,7 +938,8 @@ Publishing needs an account.</p>
 <pre class="shell"><code>train add units            # newest version, written as units: "^0.3.1"
 train add units@0.3.0      # that version or a compatible newer one
 train search unit          # search from the command line</code></pre>
-<p><code>train add</code> edits <code>dependencies</code> in <code>manifest.freight</code>. You can also write the line yourself:</p>
+<p><code>train add</code> edits <code>dependencies</code> in <code>manifest.freight</code>. It needs Train 2.1.0 or later,
+as do <code>search</code>, <code>yank</code>, <code>owner</code> and <code>logout</code>. With any version you can write the line yourself:</p>
 <pre><code>freight {{
     name: "app",
     version: "0.1.0",

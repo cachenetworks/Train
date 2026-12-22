@@ -232,8 +232,11 @@ Arrays cannot be displayed with `say` yet.
 appends a `str` or `String`. The length is measured in bytes. Indexing a
 string is an error. `s.slice(start, end)` returns an owned substring; it
 panics with `slice out of bounds` unless `start <= end <= s.len()`, and with
-`invalid UTF-8 boundary` if either byte offset splits a character. `slice` is
-a method of the core library (9.7); the others are built into the compiler.
+`invalid UTF-8 boundary` if either byte offset splits a character.
+`s.byte(i)` returns byte `i` of the string as a `u8`, counted from 0; it
+panics with `byte index out of bounds` unless `i < s.len()`. A character
+that is not ASCII takes several bytes. `slice` and `byte` are methods of the
+core library (9.7); the others are built into the compiler.
 
 `Vec.from(array)` copies the elements of an array. `Vec.new()` requires an
 expected element type, as in `let mut v: Vec<i64> = Vec.new();`. A mutable
@@ -715,8 +718,8 @@ meaning depending on the core library in use. `Vec` (`new`, `from`, `len`,
 
 Core code that a program does not reach is not compiled into it.
 
-The stock core library declares `Option<T>`, `Result<T, E>` and
-`String.slice`.
+The stock core library declares `Option<T>`, `Result<T, E>`,
+`String.slice` and `String.byte`.
 
 ## 10. Implementation-defined behaviour
 

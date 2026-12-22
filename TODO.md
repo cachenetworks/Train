@@ -125,6 +125,9 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
 - [x] Remote Depot: protocol, `train login`, publish and fetch over HTTPS, reference server (`scripts/depot_server.py`), tests
   - Registry deployment and package signing are tracked under [Needs the project owner](#needs-the-project-owner).
+- [x] Depot completed (D-099): accounts, expiring and revocable tokens, owners, yanking, search, download counts, package metadata and READMEs, operator take-down, the registry website (`scripts/depot_web.py`), and `train add`, `search`, `yank`, `owner`, `logout` in both tools
+- [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
+- [ ] Password reset by the account holder (needs email) and organisation accounts for the registry (*Proposed*)
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
 
@@ -263,4 +266,4 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 ## Needs the project owner
 
 - [x] Deploy the registry at trainlang.xyz (running as its own service behind `/depot/`; checked on 2026-12-22: it answers the documented protocol, and the server was updated to this repository's `scripts/depot_server.py`)
-- [ ] *Proposed* Package signing for Depot (design decision pending)
+- [ ] *Proposed* Package signing for Depot (deferred in D-099: it needs a signature check in the Train-written client and a key-distribution design; the owner decides whether to take it up)

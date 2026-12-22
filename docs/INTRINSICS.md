@@ -14,7 +14,7 @@ promise. Source of truth: `Builtin`, `BuiltinOp` and `Native` in
   visible in every module.
 - All of Railway (`railway.math`, `railway.text`, `railway.vec`) and the module
   list: external, see [RAILWAY.md](RAILWAY.md).
-- `String.slice`: now a method in `core/prelude.carriage`, written in Train
+- `String.slice` and `String.byte`: methods in `core/prelude.carriage`, written in Train
   over `Raw.string_addr`, `Raw.read8`, `Raw.string_from` and `Raw.panic`
   (D-095). Neither compiler has code for it any more: `BuiltinOp::StringSlice`
   and the UTF-8 branch of `collections.c` op 2 are gone from `trainc`, and

@@ -1,0 +1,24 @@
+// `String.byte`: the bytes of a string, including those of a character that
+// takes several.
+fn sum(s: String) -> u64 {
+    let mut total: u64 = 0;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        total += s.byte(i) as u64;
+        i += 1;
+    }
+    total
+}
+
+depart {
+    let s = String.from("Az é");
+    say(s.len());
+    say(s.byte(0));
+    say(s.byte(1));
+    say(s.byte(2));
+    say(s.byte(3));
+    say(s.byte(4));
+    say(sum(s));
+    say(sum(String.new()));
+    say(String.from("tab\there").byte(3));
+}

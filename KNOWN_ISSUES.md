@@ -266,14 +266,21 @@
   and `Vec<i64>` helpers. Generic collection helpers, string search,
   character iteration, files, time and environment access are missing because
   the language lacks the traits and runtime support they need.
-- **Depot registry limits.** There is no yanking, deletion, search, token
-  revocation UI or token expiry. Ownership cannot be transferred. Archives and
-  index checksums are unsigned, and the first fetch of a version is trusted
-  (trust on first use). Dependencies cannot declare native inputs. One version
-  of each package name per build. Rate limits use the TCP peer address and do
-  not read proxy headers. The reference server has no TLS and must run as one
-  process per data directory. Windows does not restrict the credentials file to
-  the owner.
+- **Depot registry limits.** Archives and index checksums are unsigned, and
+  the first fetch of a version is trusted (trust on first use; D-099). An
+  account has no email address, so a lost password can only be reset by the
+  registry's operator, and there are no organisation accounts. Owners cannot
+  delete a version, only yank it; the operator can take one down. The README
+  is sent in a second request after the archive and is not covered by any
+  checksum. Website sessions are kept in memory, so a restart of the server
+  signs everyone out. Download counts are raw request counts. Dependencies
+  cannot declare native inputs. One version of each package name per build.
+  The reference server has no TLS of its own. On Windows it must run as one
+  process per data directory, and the credentials file is not restricted to
+  the owner. A package that uses `description`, `repository`, `homepage` or
+  `keywords` cannot be built or installed by a 2.0.0 toolchain. `train add`
+  inserts its line right after the `{` of `dependencies` and does not
+  reformat a manifest written on one line.
 - **Platform recompiles the whole session for every input.** Each input
   compiles and links a fresh program that re-runs earlier statements with their
   output hidden, so latency grows with the session and earlier side effects

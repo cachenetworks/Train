@@ -791,6 +791,40 @@ fn dependency_names_with_dashes_are_boarded_with_underscores() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+#[test]
+fn a_library_is_a_package_to_its_own_tickets_and_programs() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("ownlib");
+    let project = |dir: &Path| {
+        write(&dir.join("manifest.freight"), "freight { name: \"unit-kit\", version: \"0.1.0\" }");
+        write(&dir.join("src/lib.carriage"), "carriage unit_kit;\npub fn twice(x: i64) -> i64 { x + x }\n");
+        write(&dir.join("src/main.train"), "board unit_kit;\ndepart { say(unit_kit.twice(21)); }\n");
+        write(
+            &dir.join("tests/kit.ticket"),
+            "board unit_kit;\nfn test_twice() { assert(unit_kit.twice(4) == 8); }\ndepart {}\n",
+        );
+    };
+    let (a, b) = (base.join("rust"), base.join("train"));
+    project(&a);
+    project(&b);
+    for args in [&["test"][..], &["depart", "-q"]] {
+        let ra = run_in(Which::Rust, tool, &a, None, args);
+        let rb = run_in(Which::Train, tool, &b, None, args);
+        assert_eq!(ra.code, 0, "{args:?}: {}", ra.err);
+        assert_eq!(rb.code, 0, "{args:?}: {}", rb.err);
+        assert_eq!(ra.out.replace("\r\n", "\n"), rb.out.replace("\r\n", "\n"), "{args:?}");
+    }
+    let rb = run_in(Which::Train, tool, &b, None, &["test"]);
+    assert!(rb.err.contains("tests/kit.ticket::test_twice ... punched"), "{}", rb.err);
+    let rb = run_in(Which::Train, tool, &b, None, &["depart", "-q"]);
+    assert_eq!(rb.out.replace("\r\n", "\n"), "42\n", "{}", rb.err);
+    // A project without `src/lib.carriage` is no package: the name stays free.
+    std::fs::remove_file(b.join("src/lib.carriage")).unwrap();
+    let rb = run_in(Which::Train, tool, &b, None, &["depart", "-q"]);
+    assert_ne!(rb.code, 0, "{}", rb.out);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// Every file under `dir` (but not `build/`), as `path\ncontents\n`, sorted.
 fn tree(dir: &Path) -> String {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
@@ -1524,7 +1558,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.0.0",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.1.0",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1542,7 +1576,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.0.0",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.1.0",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {
@@ -1993,6 +2027,155 @@ fn registry_publish_login_and_install_like_the_rust_tool() {
         transcripts.push(log.into_inner());
     }
     // The sha256 of the archive is the same: both tools write the same bytes.
+    assert_eq!(transcripts[0], transcripts[1]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `add`, `search`, `yank`, `owner` and `logout`, the README upload and the
+/// registry keys of the manifest: the same messages, files and registry
+/// state from both tools.
+#[test]
+fn depot_commands_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    if !curl_available() {
+        println!("skipped: curl not found");
+        return;
+    }
+    let base = scratch("depot-commands");
+    let mut transcripts = Vec::new();
+    for which in [Which::Rust, Which::Train] {
+        let Some(srv) = depot_server(if which == Which::Rust { "commands-rust" } else { "commands-train" }) else {
+            println!("skipped: no Python 3");
+            return;
+        };
+        let ws = base.join(if which == Which::Rust { "rust" } else { "train" });
+        let (home_a, home_b) = (ws.join("home-a"), ws.join("home-b"));
+        let units = |version: &str| {
+            format!(
+                "freight {{\n    name: \"units\",\n    version: \"{version}\",\n    description: \"Unit conversions\",\n    \
+                 license: \"MIT\",\n    repository: \"https://example.org/units\",\n    homepage: \"https://example.org\",\n    \
+                 keywords: \"units, math\",\n}}\n"
+            )
+        };
+        write(&ws.join("units/manifest.freight"), &units("0.3.1"));
+        write(
+            &ws.join("units/src/lib.carriage"),
+            "carriage units;\n\npub fn scale(x: i64, k: i64) -> i64 {\n    x * k\n}\n",
+        );
+        write(&ws.join("units/README.md"), "# units\n\nScale things.\n");
+        write(
+            &ws.join("app/manifest.freight"),
+            "freight {\n    name: \"app\",\n    version: \"0.1.0\",\n\n    dependencies {\n    }\n}\n",
+        );
+        write(&ws.join("app/src/main.train"), "board units;\n\ndepart {\n    say(units.scale(5, 3));\n}\n");
+        write(&ws.join("bare/manifest.freight"), "freight { name: \"bare\", version: \"0.1.0\" } // the end\n");
+        let log = std::cell::RefCell::new(String::new());
+        let step = |dir: &str, home: &Path, args: &[&str]| {
+            let r = run_registry(which, tool, &ws.join(dir), home, &srv.url, args);
+            let entry = format!("{dir} {args:?} [{}]\n{}{}", r.code, norm(&r.err, &[&ws]), r.out);
+            log.borrow_mut().push_str(&entry.replace(&srv.url, "URL"));
+            r
+        };
+        let api = |path: &str| {
+            let out = Command::new("curl").arg("-s").arg(format!("{}/depot/api/v1/{path}", srv.url)).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        let url = srv.url.as_str();
+        let token_a = issue_token(url, "publisher-a");
+        let token_b = issue_token(url, "publisher-b");
+        assert_eq!(run_registry(which, tool, &ws.join("units"), &home_a, url, &["login", &token_a]).code, 0);
+        assert_eq!(run_registry(which, tool, &ws.join("units"), &home_b, url, &["login", &token_b]).code, 0);
+        // Nothing is published yet.
+        step("app", &home_a, &["search", "units"]);
+        step("app", &home_a, &["add", "units"]);
+        step("units", &home_a, &["owner"]);
+        step("units", &home_a, &["yank", "0.3.1"]);
+        // Publishing sends the README; the registry reads the manifest's keys.
+        step("units", &home_a, &["publish"]);
+        assert_eq!(api("units/0.3.1/readme"), "# units\n\nScale things.\n");
+        let doc: serde_json::Value = serde_json::from_str(&api("units")).unwrap();
+        let v = &doc["versions"][0];
+        assert_eq!(v["description"], "Unit conversions");
+        assert_eq!(v["keywords"], serde_json::json!(["units", "math"]));
+        assert_eq!((v["license"].as_str(), v["readme"].as_bool()), (Some("MIT"), Some(true)));
+        // A README that cannot be sent is reported; the version is published.
+        write(&ws.join("units/manifest.freight"), &units("0.3.2"));
+        std::fs::write(ws.join("units/README.md"), [0xff, 0xfe, b'\n']).unwrap();
+        let r = step("units", &home_a, &["publish"]);
+        assert!(r.code == 0 && r.err.contains("README.md was not uploaded: it is not UTF-8"), "{}", r.err);
+        write(&ws.join("units/manifest.freight"), &units("0.4.0"));
+        std::fs::remove_file(ws.join("units/README.md")).unwrap();
+        step("units", &home_a, &["publish"]);
+        // Search.
+        let r = step("app", &home_a, &["search", "unit", "conversions"]);
+        assert_eq!(r.out, "units 0.4.0 - Unit conversions\n", "{}", r.err);
+        step("app", &home_a, &["search", "keyword:math"]);
+        step("app", &home_a, &["search", "no such thing & more"]);
+        step("app", &home_a, &["search"]);
+        // Yanking: only an owner, only a published version; `add` and new builds skip it.
+        step("units", &home_b, &["yank", "0.4.0"]);
+        step("units", &home_a, &["yank", "0.9.0"]);
+        step("units", &home_a, &["yank", "0.4"]);
+        step("units", &home_a, &["yank"]);
+        let r = step("units", &home_a, &["yank", "0.4.0"]);
+        assert!(r.err.contains("Yanked units 0.4.0"), "{}", r.err);
+        assert!(api("units/index").contains("\"yanked\": true"));
+        step("app", &home_a, &["add", "units@0.4.0"]);
+        step("app", &home_a, &["add", "units@^9.0.0"]);
+        step("app", &home_a, &["add", "units@latest"]);
+        step("app", &home_a, &["add", "-units"]);
+        step("app", &home_a, &["add", "app"]);
+        step("app", &home_a, &["add"]);
+        let r = step("app", &home_a, &["add", "units"]);
+        assert!(r.err.contains("Added units ^0.3.2 to manifest.freight"), "{}", r.err);
+        let edited = std::fs::read_to_string(ws.join("app/manifest.freight")).unwrap();
+        assert!(edited.contains("    dependencies {\n        units: \"^0.3.2\",\n    }\n"), "{edited}");
+        log.borrow_mut().push_str(&edited);
+        step("app", &home_a, &["add", "units"]);
+        let r = step("app", &ws.join("home-c"), &["depart", "-q"]);
+        assert_eq!(r.out, "15\n", "{}", r.err);
+        assert!(std::fs::read_to_string(ws.join("app/freight.lock")).unwrap().contains("version = \"0.3.2\""));
+        // A manifest without a dependencies table gets one.
+        step("bare", &home_a, &["add", "units@^0.3.1"]);
+        log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("bare/manifest.freight")).unwrap());
+        step("bare", &home_a, &["inspect", "-q"]);
+        // Undo the yank: the newest version is chosen again.
+        step("units", &home_a, &["yank", "0.4.0", "--undo"]);
+        assert!(!api("units/index").contains("\"yanked\": true"));
+        // Owners.
+        let r = step("units", &home_a, &["owner"]);
+        assert_eq!(r.out, "Owners of units: publisher-a\n", "{}", r.err);
+        step("units", &home_b, &["owner", "add", "publisher-b"]);
+        step("units", &home_a, &["owner", "add", "nobody-here"]);
+        step("units", &home_a, &["owner", "add", "Not An Account"]);
+        step("units", &home_a, &["owner", "add"]);
+        step("units", &home_a, &["owner", "remove", "publisher-a"]);
+        let r = step("units", &home_a, &["owner", "add", "publisher-b"]);
+        assert_eq!(r.out, "Owners of units: publisher-a, publisher-b\n", "{}", r.err);
+        step("units", &home_b, &["yank", "0.3.1"]);
+        step("units", &home_b, &["owner", "remove", "publisher-a"]);
+        step("units", &home_a, &["owner", "list"]);
+        step("units", &home_a, &["yank", "0.3.1", "--undo"]);
+        // Logging out forgets only this registry's token.
+        run_registry(
+            which,
+            tool,
+            &ws.join("units"),
+            &home_a,
+            "https://depot.example.org",
+            &["login", "trn_another-registry-token-0123"],
+        );
+        step("units", &home_a, &["logout"]);
+        step("units", &home_a, &["logout"]);
+        step("units", &home_a, &["logout", "extra"]);
+        step("units", &home_a, &["yank", "0.3.2"]);
+        let creds = std::fs::read_to_string(home_a.join("credentials")).unwrap();
+        assert!(creds.contains("trn_another-registry-token-0123") && !creds.contains(&token_a), "{creds}");
+        // Outside a project.
+        step(".", &home_b, &["yank", "0.3.1"]);
+        step(".", &home_b, &["add", "units"]);
+        transcripts.push(log.into_inner());
+    }
     assert_eq!(transcripts[0], transcripts[1]);
     let _ = std::fs::remove_dir_all(base);
 }

@@ -75,7 +75,7 @@ pub fn locked_versions(lock: &str) -> Locked {
 }
 
 /// `major.minor.patch`; missing parts are 0.
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let mut parts = s.split('.').map(|p| p.parse::<u64>().ok());
     let v = (parts.next()??, parts.next().unwrap_or(Some(0))?, parts.next().unwrap_or(Some(0))?);
     parts.next().is_none().then_some(v)
@@ -162,9 +162,10 @@ fn ensure_cached(name: &str, req: &str, locked: &Locked) -> Result<(), String> {
             None => return Err(format!("`{name}` {v}, pinned in freight.lock, is not published at {base}")),
         },
         None => {
+            // A yanked version is never chosen for a build that does not pin it.
             let best = remote
                 .iter()
-                .filter(|r| satisfies(&r.version, req).unwrap_or(false))
+                .filter(|r| !r.yanked && satisfies(&r.version, req).unwrap_or(false))
                 .filter_map(|r| parse_version(&r.version).map(|p| (p, r)))
                 .max_by_key(|(p, _)| *p);
             match best {

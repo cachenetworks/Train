@@ -243,7 +243,7 @@ fn ver_at_least(v: Ver, r: Ver) -> bool {
     v.patch >= r.patch
 }
 
-fn ver_greater(v: Ver, r: Ver) -> bool {
+pub fn ver_greater(v: Ver, r: Ver) -> bool {
     if v.major != r.major { return v.major > r.major; }
     if v.minor != r.minor { return v.minor > r.minor; }
     v.patch > r.patch
@@ -548,7 +548,7 @@ fn ensure_cached(depot_dir: Vec<i64>, name: Vec<i64>, req: Vec<i64>, locked: Vec
         return "package `{shown}` is not in the Depot at {at_dir} and the registry {b} could not be used: {e}";
     }
     let mut found = false;
-    let mut wanted = registry.Remote { version: Vec.new(), sha256: Vec.new() };
+    let mut wanted = registry.Remote { version: Vec.new(), sha256: Vec.new(), yanked: false };
     if pinned {
         let mut i: u64 = 0;
         while i < remote.list.len() {
@@ -571,7 +571,8 @@ fn ensure_cached(depot_dir: Vec<i64>, name: Vec<i64>, req: Vec<i64>, locked: Vec
             i += 1;
             let s = satisfies(r.version, req);
             let p = parse_version(r.version);
-            if s.ok && s.yes && p.ok && (!found || !ver_greater(best, p)) {
+            // A yanked version is never chosen for a build that does not pin it.
+            if !r.yanked && s.ok && s.yes && p.ok && (!found || !ver_greater(best, p)) {
                 best = p;
                 wanted = r;
                 found = true;

@@ -11,7 +11,7 @@ not an independent third-party audit.
 | `trainc`, `train` frontend | Source text of any program being checked or built | The user's own toolchain and file system |
 | Freight / Depot | Contents of a shared Depot directory | The project's own manifest |
 | Remote Depot client | Archives and index entries from the registry; network peers | The token file and the project's manifest |
-| Remote Depot server (`scripts/depot_server.py`) | Uploads and token requests from anyone | The data directory and the process owner |
+| Remote Depot server and website (`scripts/depot_server.py`, `scripts/depot_web.py`) | Uploads, account and token requests, form posts, README and manifest text from anyone | The data directory, the operator commands and the process owner |
 | `train repl`, `trainc` work files | Other local users of a shared temp directory | — |
 | `signal` (LSP) | Documents opened in the editor | The editor process |
 | Generated programs | — (memory safety is covered by [MEMORY_SAFETY_AUDIT.md](MEMORY_SAFETY_AUDIT.md)) | `unsafe` blocks and C imports, by contract |
@@ -134,3 +134,30 @@ not an independent review.
 - `train publish` uploads to the default registry unless `--local` is given.
   Published versions cannot be deleted, so the first publish of a mistaken
   version is permanent.
+
+## Registry accounts and website notes (2026-12-22)
+
+Added with D-099. Like the notes above, these come from design review and
+the tests (`scripts/depot_test.py`), not from an external audit.
+
+- **Passwords and tokens.** Passwords are stored as scrypt hashes with a
+  per-account salt, tokens as SHA-256. Sign-in is limited to 10 attempts a
+  minute per client and per account, and an unknown account costs the same
+  hash as a wrong password. Disabling an account or resetting its password
+  through the operator command revokes its tokens.
+- **Stored cross-site scripting.** Package names, descriptions, keywords,
+  links, source files and README files are written by publishers. Every value
+  is HTML-escaped; links are checked against a pattern on publish and again
+  when rendered; README Markdown is rendered by code that escapes first and
+  emits only a fixed set of tags, with links limited to `http`, `https` and
+  `mailto`. Pages carry a Content-Security-Policy without inline script.
+- **Cross-site request forgery.** The session cookie is `HttpOnly` and
+  `SameSite=Strict`, and every form that changes something needs the
+  session's CSRF token. Sign-in and sign-up forms carry none.
+- **Confusable names.** A name equal to an existing one after folding case
+  and `-`/`_` is refused. Other look-alikes (`ge0`, `geo2`) are not detected.
+- **Disagreement about the manifest.** The server refuses a manifest that
+  sets a key twice, so it cannot store a version under one name that a client
+  would read as another.
+- **Not covered.** No second factor, no email verification, no audit log of
+  owner changes, no malware scanning of packages, and no signatures.

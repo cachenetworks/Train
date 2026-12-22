@@ -1,6 +1,7 @@
 # Progress
 
-**Current version:** 2.0.0 "Autonomous Locomotive" (2026-12-22), released for
+**Current version:** 2.1.0 in this repository (not released yet). The last
+release is 2.0.0 "Autonomous Locomotive" (2026-12-22), for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
 
@@ -313,16 +314,29 @@ into bytecode and executes it in Train. Stage 0 still builds the compiler.
 The math fixture produced 14, 6, 4, -3 and 7 on Windows and Debian WSL.
 See the [bootstrap instructions](bootstrap/README.md).
 
-## Remote Depot (unreleased)
+## Depot (D-099, 2.1.0)
 
-- Depot protocol, client and reference server are implemented:
-  `train login`, `train publish` (uploads by default; `--local` for the local
-  Depot), and fetch-on-resolve with checksum verification. The tests in
-  `crates/train-cli/tests/registry.rs` run `scripts/depot_server.py` on a random
-  localhost port. They cover publish, duplicate publish (409), wrong owner
-  (403), install through a dependent project, checksum mismatch, hostile
-  archives, auth, size limits and rate limits.
-- The registry is live at https://trainlang.xyz. Not done: package signing.
+- The registry is complete and live at https://trainlang.xyz/depot/:
+  accounts with hashed passwords, expiring and revocable tokens, shared
+  ownership, yanking, search, download counts, package metadata and READMEs,
+  operator take-down commands, and a website over all of it
+  (`scripts/depot_server.py`, `scripts/depot_web.py`).
+- Both `train` tools have `add`, `search`, `yank`, `owner` and `logout`,
+  send the README on publish and skip yanked versions when resolving.
+- Tests: `scripts/depot_test.py` (16 tests of the server and the website,
+  run by `cargo test` through `depot_server.rs`), `registry.rs` (8 tests of
+  the Rust client against the server) and, in `selfhost_train_tool.rs`,
+  `registry_publish_login_and_install_like_the_rust_tool` and
+  `depot_commands_like_the_rust_tool`, which compare the two tools.
+- A library project is a package to its own tickets and programs (D-100),
+  in both `train` tools.
+- First packages, written outside this repository in `~/Projects/train-packages`
+  and tested with `train test`: `bytes`, `url`, `base64`, `json`, `http`
+  (runs the system `curl`; Unix only) and `discord` (REST and webhooks; no
+  gateway, since Train has no sockets or WebSockets).
+- Not done: package signing (*Proposed*, D-099), email or password reset by
+  the user, organisations, and the registry commands on Windows and macOS
+  have not been run (they use the system `curl`).
   See [docs/FREIGHT.md](docs/FREIGHT.md#remote-registry).
 
 ## Work included in 1.0

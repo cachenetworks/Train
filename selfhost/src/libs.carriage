@@ -24,7 +24,7 @@ unsafe extern "C" fn loco_dir_is() -> i32;
 
 // The trainc version this compiler matches; a test keeps it equal to
 // `locomotive::VERSION`.
-pub fn compiler_version() -> Vec<i64> { Vec.from([50, 46, 48, 46, 48]) }
+pub fn compiler_version() -> Vec<i64> { Vec.from([50, 46, 49, 46, 48]) }
 
 // "core.toml", "railway.toml"
 fn k_core_toml() -> Vec<i64> { Vec.from([99, 111, 114, 101, 46, 116, 111, 109, 108]) }

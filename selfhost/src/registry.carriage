@@ -30,6 +30,9 @@ fn index_limit() -> u64 { 1048576 }
 
 fn error_limit() -> u64 { 65536 }
 
+// Largest README `train publish` sends.
+pub fn readme_limit() -> u64 { 262144 }
+
 pub struct Text {
     pub ok: bool,
     pub err: String,
@@ -297,7 +300,10 @@ fn curl_message(errfile: Vec<i64>) -> Vec<i64> {
     clean(text)
 }
 
-fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
+// `method` is empty for GET. Another method sends `upload` as a body of type
+// `ctype` when `ctype` is not empty, else an empty body with its length
+// (proxies refuse a POST or PUT without one).
+fn exchange(work: Vec<i64>, method: Vec<i64>, ctype: Vec<i64>, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
     let shown = sys.t(url);
     if !printable(url) || !printable(token) {
         return reply_fail(String.from("a registry URL or token holds control characters"));
@@ -317,13 +323,17 @@ fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: V
     if token.len() > 0 {
         c = sys.cat(c, setting(String.from("header"), sys.cat(lit(String.from("Authorization: Bearer ")), token)));
     }
-    if put {
-        let archive = sys.join_native(work, lit(String.from("upload.tar")));
-        if !sys.write_private(archive, upload) { return reply_fail(String.from("cannot write the archive to upload")); }
-        c = sys.cat(c, setting(String.from("request"), lit(String.from("PUT"))));
-        c = sys.cat(c, setting(String.from("header"), lit(String.from("Content-Type: application/x-tar"))));
+    if method.len() > 0 {
+        c = sys.cat(c, setting(String.from("request"), method));
         c = sys.cat(c, setting(String.from("header"), lit(String.from("Expect:"))));
-        c = sys.cat(c, setting(String.from("data-binary"), sys.cat(lit(String.from("@")), archive)));
+        if ctype.len() > 0 {
+            let archive = sys.join_native(work, lit(String.from("upload.tar")));
+            if !sys.write_private(archive, upload) { return reply_fail(String.from("cannot write the archive to upload")); }
+            c = sys.cat(c, setting(String.from("header"), sys.cat(lit(String.from("Content-Type: ")), ctype)));
+            c = sys.cat(c, setting(String.from("data-binary"), sys.cat(lit(String.from("@")), archive)));
+        } else {
+            c = sys.cat(c, setting(String.from("header"), lit(String.from("Content-Length: 0"))));
+        }
     }
     if !sys.write_private(cfg, c) { return reply_fail(String.from("cannot write the request for curl")); }
     // `-q` (first) keeps curl from reading a user's .curlrc.
@@ -379,9 +389,15 @@ fn exchange(work: Vec<i64>, put: bool, url: Vec<i64>, upload: Vec<i64>, token: V
 // One request: GET, or PUT of `upload` when `put`; `token` (when not
 // empty) is sent as a bearer token. The body is limited to `limit` bytes.
 pub fn request(put: bool, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
+    if put { return send(lit(String.from("PUT")), lit(String.from("application/x-tar")), url, upload, token, limit); }
+    send(Vec.new(), Vec.new(), url, upload, token, limit)
+}
+
+// One request with any method; see `exchange`.
+fn send(method: Vec<i64>, ctype: Vec<i64>, url: Vec<i64>, upload: Vec<i64>, token: Vec<i64>, limit: u64) -> Reply {
     let w = work_dir();
     if !w.ok { return reply_fail(w.err); }
-    let r = exchange(w.text, put, url, upload, token, limit);
+    let r = exchange(w.text, method, ctype, url, upload, token, limit);
     remove_tree(w.text);
     r
 }
@@ -402,6 +418,8 @@ pub fn server_message(r: Reply) -> String {
 pub struct Remote {
     pub version: Vec<i64>,
     pub sha256: Vec<i64>,
+    // Withdrawn by its publisher: only a build that already pins it uses it.
+    pub yanked: bool,
 }
 
 pub struct Index {
@@ -458,7 +476,8 @@ pub fn index(base: Vec<i64>, name: Vec<i64>) -> Index {
             if !hex(sha[k]) { sha_ok = false; }
             k += 1;
         }
-        if valid_version(v) && sha_ok { list.push(Remote { version: v, sha256: lower(sha) }); }
+        let yanked = d.is_true(d.get(entry, String.from("yanked")));
+        if valid_version(v) && sha_ok { list.push(Remote { version: v, sha256: lower(sha), yanked: yanked }); }
     }
     Index { ok: true, err: String.new(), list: list }
 }
@@ -519,6 +538,178 @@ pub fn upload(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, archive: Vec<i6
     let m = server_message(r);
     if r.status == 401 { return text_fail("{m}; create a new token and run `train login <token>`"); }
     text_fail(m)
+}
+
+// ---- changes: README, yanking, owners ----
+
+pub struct Change {
+    pub ok: bool,
+    pub err: String,
+    pub doc: lsp_json.Doc,
+}
+
+fn change_fail(msg: String) -> Change { Change { ok: false, err: msg, doc: lsp_json.parse(lit(String.from("null"))) } }
+
+// A request that changes something: `method` on `tail` with the stored token
+// and, when `ctype` is not empty, a body. Replies other than 200 become the
+// registry's message.
+fn change(base: Vec<i64>, method: String, tail: Vec<i64>, ctype: Vec<i64>, body: Vec<i64>) -> Change {
+    let token = token_for(base);
+    if !token.ok { return change_fail(token.err); }
+    let r = send(lit(method), ctype, url_for(base, tail), body, token.text, error_limit());
+    if !r.ok { return change_fail(r.err); }
+    if r.status == 200 {
+        let d = lsp_json.parse(r.body);
+        if !d.ok { return change_fail(String.from("registry reply is not JSON")); }
+        return Change { ok: true, err: String.new(), doc: d };
+    }
+    let m = server_message(r);
+    if r.status == 401 { return change_fail("{m}; create a new token and run `train login <token>`"); }
+    change_fail(m)
+}
+
+fn version_tail(name: Vec<i64>, version: Vec<i64>, leaf: String) -> Vec<i64> {
+    let mut t = sys.cat(lit(String.from("/")), name);
+    t = sys.cat(sys.cat(t, lit(String.from("/"))), version);
+    sys.cat(t, lit(leaf))
+}
+
+// Send `text` as the README of a published version. Empty on success.
+pub fn set_readme(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, text: Vec<i64>) -> String {
+    let c = change(base, String.from("PUT"), version_tail(name, version, String.from("/readme")), lit(String.from("text/markdown; charset=utf-8")), text);
+    c.err
+}
+
+// Yank `version` of `name`, or undo the yank. Empty on success.
+pub fn yank(base: Vec<i64>, name: Vec<i64>, version: Vec<i64>, undo: bool) -> String {
+    let mut method = String.from("POST");
+    if undo { method = String.from("DELETE"); }
+    let c = change(base, method, version_tail(name, version, String.from("/yank")), Vec.new(), Vec.new());
+    c.err
+}
+
+// The `owners` of a reply, joined with `, `.
+fn owner_list(d: lsp_json.Doc) -> Vec<i64> {
+    let owners = d.get(0, String.from("owners"));
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    loop {
+        let o = d.at(owners, i);
+        if o < 0 { break; }
+        i += 1;
+        if !d.is_string(o) { continue; }
+        if out.len() > 0 { out = sys.cat(out, lit(String.from(", "))); }
+        out = sys.cat(out, clean(d.string(o)));
+    }
+    out
+}
+
+// The accounts that own `name`, joined with `, `.
+pub fn owners(base: Vec<i64>, name: Vec<i64>) -> Text {
+    let url = url_for(base, sys.cat(sys.cat(lit(String.from("/")), name), lit(String.from("/owners"))));
+    let r = request(false, url, Vec.new(), Vec.new(), index_limit());
+    if !r.ok { return text_fail(r.err); }
+    if r.status != 200 { return text_fail(server_message(r)); }
+    let d = lsp_json.parse(r.body);
+    if !d.ok { return text_fail(String.from("registry reply is not JSON")); }
+    text_ok(owner_list(d))
+}
+
+// Account names of the registry: 3 to 32 lowercase letters, digits or `-`,
+// starting with a letter.
+pub fn valid_account(name: Vec<i64>) -> bool {
+    if name.len() < 3 || name.len() > 32 { return false; }
+    if name[0] < 97 || name[0] > 122 { return false; }
+    let mut i: u64 = 0;
+    while i < name.len() {
+        let c = name[i];
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Add `account` to the owners of `name`, or remove it; the owners afterwards.
+pub fn change_owner(base: Vec<i64>, name: Vec<i64>, account: Vec<i64>, remove: bool) -> Text {
+    if !valid_account(account) {
+        let shown = sys.t(clean(account));
+        return text_fail("`{shown}` is not an account name: 3 to 32 lowercase letters, digits or `-`, starting with a letter");
+    }
+    let mut method = String.from("PUT");
+    if remove { method = String.from("DELETE"); }
+    let tail = sys.cat(sys.cat(sys.cat(lit(String.from("/")), name), lit(String.from("/owners/"))), account);
+    let c = change(base, method, tail, Vec.new(), Vec.new());
+    if !c.ok { return text_fail(c.err); }
+    text_ok(owner_list(c.doc))
+}
+
+// ---- search ----
+
+fn hex_digit(n: i64) -> i64 {
+    if n < 10 { return 48 + n; }
+    55 + n
+}
+
+// `text` percent-encoded for a query string: everything but ASCII letters,
+// digits, `-`, `.`, `_` and `~`.
+pub fn percent_encode(text: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < text.len() {
+        let c = text[i];
+        i += 1;
+        if alnum(c) || c == 45 || c == 46 || c == 95 || c == 126 {
+            out.push(c);
+        } else {
+            out.push(37);
+            out.push(hex_digit((c / 16) % 16));
+            out.push(hex_digit(c % 16));
+        }
+    }
+    out
+}
+
+pub struct Found {
+    pub name: Vec<i64>,
+    pub latest: Vec<i64>,
+    pub description: Vec<i64>,
+}
+
+pub struct Results {
+    pub ok: bool,
+    pub err: String,
+    pub list: Vec<Found>,
+    pub total: u64,
+}
+
+fn results_fail(msg: String) -> Results { Results { ok: false, err: msg, list: Vec.new(), total: 0 } }
+
+// Packages matching `query`: the first page of results and the total.
+pub fn search(base: Vec<i64>, query: Vec<i64>) -> Results {
+    let mut tail = sys.cat(lit(String.from("/search?q=")), percent_encode(query));
+    tail = sys.cat(tail, lit(String.from("&per_page=20")));
+    let r = request(false, url_for(base, tail), Vec.new(), Vec.new(), index_limit());
+    if !r.ok { return results_fail(r.err); }
+    if r.status != 200 { return results_fail(server_message(r)); }
+    let d = lsp_json.parse(r.body);
+    if !d.ok { return results_fail(String.from("registry reply is not JSON")); }
+    let packages = d.get(0, String.from("packages"));
+    if !d.is_array(packages) { return results_fail(String.from("registry reply has no `packages` list")); }
+    let mut list: Vec<Found> = Vec.new();
+    let mut i: u64 = 0;
+    loop {
+        let item = d.at(packages, i);
+        if item < 0 { break; }
+        i += 1;
+        let name = d.string(d.get(item, String.from("name")));
+        let latest = d.string(d.get(item, String.from("latest")));
+        if valid_name(name) && valid_version(latest) {
+            list.push(Found { name: name, latest: latest, description: clean(d.string(d.get(item, String.from("description")))) });
+        }
+    }
+    let mut total = d.uint(d.get(0, String.from("total")));
+    if total < list.len() { total = list.len(); }
+    Results { ok: true, err: String.new(), list: list, total: total }
 }
 
 // ---- credentials ----
@@ -671,6 +862,36 @@ pub fn login(base: Vec<i64>, token: Vec<i64>) -> Text {
     let failed = write_credentials(path.text, creds_put(c, base, token));
     if failed.len() > 0 { return text_fail(failed); }
     path
+}
+
+pub struct Forgot {
+    pub ok: bool,
+    pub err: String,
+    pub path: Vec<i64>,
+    pub had: bool,
+}
+
+// Forget the token stored for the registry at `base`.
+pub fn logout(base: Vec<i64>) -> Forgot {
+    let path = credentials_path();
+    if !path.ok { return Forgot { ok: false, err: path.err, path: Vec.new(), had: false }; }
+    let c = read_credentials(path.text);
+    if !c.ok { return Forgot { ok: false, err: c.err, path: Vec.new(), had: false }; }
+    let mut kept = Creds { ok: true, err: String.new(), urls: Vec.new(), tokens: Vec.new() };
+    let mut had = false;
+    let mut i: u64 = 0;
+    while i < c.urls.len() {
+        if sys.eq(c.urls[i], base) { had = true; } else {
+            kept.urls.push(c.urls[i]);
+            kept.tokens.push(c.tokens[i]);
+        }
+        i += 1;
+    }
+    if had {
+        let failed = write_credentials(path.text, kept);
+        if failed.len() > 0 { return Forgot { ok: false, err: failed, path: Vec.new(), had: false }; }
+    }
+    Forgot { ok: true, err: String.new(), path: path.text, had: had }
 }
 
 fn token_for(base: Vec<i64>) -> Text {

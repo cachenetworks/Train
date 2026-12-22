@@ -22,6 +22,8 @@ pub const REGISTRY_ENV: &str = "TRAIN_REGISTRY";
 const API: &str = "/depot/api/v1";
 const INDEX_LIMIT: u64 = 1024 * 1024;
 const ERROR_LIMIT: u64 = 64 * 1024;
+/// Largest README `train publish` sends.
+pub const README_LIMIT: usize = 256 * 1024;
 
 /// One published version listed by the registry index.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +31,8 @@ pub struct RemoteVersion {
     pub version: String,
     /// Lowercase hex SHA-256 of the archive bytes.
     pub sha256: String,
+    /// Withdrawn by its publisher: only a build that already pins it uses it.
+    pub yanked: bool,
 }
 
 /// The registry base URL: `explicit` (from `--registry`), else `$TRAIN_REGISTRY`,
@@ -191,7 +195,8 @@ fn parse_index(body: &[u8], name: &str) -> Result<Vec<RemoteVersion>, String> {
         let sha = entry.get("sha256").and_then(|v| v.as_str()).unwrap_or_default();
         let sha_ok = sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit());
         if valid_version(version) && sha_ok {
-            out.push(RemoteVersion { version: version.to_string(), sha256: sha.to_ascii_lowercase() });
+            let yanked = entry.get("yanked").and_then(|v| v.as_bool()).unwrap_or(false);
+            out.push(RemoteVersion { version: version.to_string(), sha256: sha.to_ascii_lowercase(), yanked });
         }
     }
     Ok(out)
@@ -301,6 +306,132 @@ pub fn publish_package(base: &str, root: &Path, m: &Manifest) -> Result<String, 
     Err(server_message(&reply))
 }
 
+/// A request that changes something: `method` on `url` with the stored
+/// token and an optional body. Replies other than `200` become the
+/// registry's message.
+fn change(base: &str, method: &str, tail: &str, body: Option<(&str, &[u8])>) -> Result<serde_json::Value, String> {
+    let token = token_for(base)?;
+    let url = format!("{base}{API}{tail}");
+    let auth = format!("Bearer {token}");
+    let result = match (method, body) {
+        ("PUT", Some((kind, data))) => {
+            agent().put(&url).header("Authorization", &auth).header("Content-Type", kind).send(data)
+        }
+        ("PUT", None) => agent().put(&url).header("Authorization", &auth).send_empty(),
+        ("POST", _) => agent().post(&url).header("Authorization", &auth).send_empty(),
+        _ => agent().delete(&url).header("Authorization", &auth).call(),
+    };
+    let reply = finish(result, &url, ERROR_LIMIT)?;
+    if reply.status == 200 {
+        return serde_json::from_slice(&reply.body).map_err(|e| format!("registry reply is not JSON: {e}"));
+    }
+    if reply.status == 401 {
+        return Err(format!("{}; create a new token and run `train login <token>`", server_message(&reply)));
+    }
+    Err(server_message(&reply))
+}
+
+/// Send `text` as the README of a published version.
+pub fn set_readme(base: &str, name: &str, version: &str, text: &[u8]) -> Result<(), String> {
+    change(base, "PUT", &format!("/{name}/{version}/readme"), Some(("text/markdown; charset=utf-8", text))).map(|_| ())
+}
+
+/// Yank `version` of `name`, or undo the yank.
+pub fn yank(base: &str, name: &str, version: &str, undo: bool) -> Result<(), String> {
+    change(base, if undo { "DELETE" } else { "POST" }, &format!("/{name}/{version}/yank"), None).map(|_| ())
+}
+
+fn owner_list(value: &serde_json::Value) -> Vec<String> {
+    value
+        .get("owners")
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().filter_map(|o| o.as_str()).map(clean).collect())
+        .unwrap_or_default()
+}
+
+/// The accounts that own `name`.
+pub fn owners(base: &str, name: &str) -> Result<Vec<String>, String> {
+    let url = format!("{base}{API}/{name}/owners");
+    let reply = finish(agent().get(&url).call(), &url, INDEX_LIMIT)?;
+    if reply.status != 200 {
+        return Err(server_message(&reply));
+    }
+    let value = serde_json::from_slice(&reply.body).map_err(|e| format!("registry reply is not JSON: {e}"))?;
+    Ok(owner_list(&value))
+}
+
+/// Add `account` to the owners of `name`, or remove it. The owners afterwards.
+pub fn change_owner(base: &str, name: &str, account: &str, remove: bool) -> Result<Vec<String>, String> {
+    if !valid_account(account) {
+        return Err(format!(
+            "`{}` is not an account name: 3 to 32 lowercase letters, digits or `-`, starting with a letter",
+            clean(account)
+        ));
+    }
+    change(base, if remove { "DELETE" } else { "PUT" }, &format!("/{name}/owners/{account}"), None)
+        .map(|v| owner_list(&v))
+}
+
+/// Account names of the registry: 3 to 32 lowercase letters, digits or `-`,
+/// starting with a letter.
+pub fn valid_account(name: &str) -> bool {
+    (3..=32).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// One search result.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub name: String,
+    pub latest: String,
+    pub description: String,
+}
+
+/// `text` percent-encoded for a query string: everything but ASCII letters,
+/// digits, `-`, `.`, `_` and `~`.
+pub fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Packages matching `query`: the first page of results and the total.
+pub fn search(base: &str, query: &str) -> Result<(Vec<Found>, u64), String> {
+    let url = format!("{base}{API}/search?q={}&per_page=20", percent_encode(query));
+    let reply = finish(agent().get(&url).call(), &url, INDEX_LIMIT)?;
+    if reply.status != 200 {
+        return Err(server_message(&reply));
+    }
+    parse_search(&reply.body)
+}
+
+fn parse_search(body: &[u8]) -> Result<(Vec<Found>, u64), String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| format!("registry reply is not JSON: {e}"))?;
+    let list = value.get("packages").and_then(|v| v.as_array()).ok_or("registry reply has no `packages` list")?;
+    let mut out = Vec::new();
+    for item in list {
+        let text = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+        if valid_name(text("name")) && valid_version(text("latest")) {
+            out.push(Found {
+                name: text("name").to_string(),
+                latest: text("latest").to_string(),
+                description: clean(text("description")),
+            });
+        }
+    }
+    let shown = out.len() as u64;
+    let total = value.get("total").and_then(|v| v.as_u64()).unwrap_or(shown).max(shown);
+    Ok((out, total))
+}
+
 /// `$TRAIN_HOME` (the `.train` directory), else `~/.train`.
 fn train_home() -> Result<PathBuf, String> {
     if let Some(h) = std::env::var_os("TRAIN_HOME") {
@@ -389,6 +520,18 @@ pub fn login(base: &str, token: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Forget the token stored for the registry at `base`. Returns the
+/// credentials file and whether a token was there.
+pub fn logout(base: &str) -> Result<(PathBuf, bool), String> {
+    let path = credentials_path()?;
+    let mut map = read_credentials(&path)?;
+    let had = map.remove(base).is_some();
+    if had {
+        write_credentials(&path, &map)?;
+    }
+    Ok((path, had))
+}
+
 fn token_for(base: &str) -> Result<String, String> {
     read_credentials(&credentials_path()?)?
         .remove(base)
@@ -462,6 +605,24 @@ mod tests {
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].version, "1.0.0");
         assert_eq!(v[0].sha256, "ab00000000000000000000000000000000000000000000000000000000000000");
+    }
+
+    #[test]
+    fn yanked_flags_and_search_results_are_read() {
+        let body = br#"{"versions":[
+            {"version":"1.0.0","sha256":"ab00000000000000000000000000000000000000000000000000000000000000","yanked":true},
+            {"version":"1.0.1","sha256":"ab00000000000000000000000000000000000000000000000000000000000000"}]}"#;
+        let v = parse_index(body, "geo").unwrap();
+        assert_eq!((v[0].yanked, v[1].yanked), (true, false));
+        let body = br#"{"total":7,"packages":[
+            {"name":"geo","latest":"1.2.0","description":"Shapes \u001b[31m"},
+            {"name":"../x","latest":"1.0.0"},{"name":"units","latest":"0.3.1"}]}"#;
+        let (found, total) = parse_search(body).unwrap();
+        assert_eq!(total, 7);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].description, "Shapes ?[31m");
+        assert_eq!(percent_encode("a b&c=d/~e.f"), "a%20b%26c%3Dd%2F~e.f");
+        assert!(valid_account("al-ice9") && !valid_account("Al") && !valid_account("9lives") && !valid_account("ab"));
     }
 
     #[test]

@@ -228,6 +228,7 @@ run-fail/slice_string_bounds
 run-fail/slice_vec_bounds
 run-fail/slice_vec_reversed
 run-fail/string_boundary
+run-fail/string_byte_bounds
 run-fail/tasks_panic_index
 run-fail/tasks_panic_overflow
 run-fail/vector_index
@@ -337,6 +338,7 @@ run-pass/register_pressure
 run-pass/scalar_cast
 run-pass/shadowing_and_blocks
 run-pass/signals_fifo
+run-pass/string_byte
 run-pass/structs_enums
 run-pass/task_modules
 run-pass/tasks

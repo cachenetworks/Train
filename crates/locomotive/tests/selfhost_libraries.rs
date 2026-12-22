@@ -309,7 +309,7 @@ fn trainself_finds_checks_and_names_libraries() {
             bare.run(&proj, &["--check", "main.train", "--core", &s(&root.join("core")), "--railway", &s(&rw)], &[]);
         assert!(out.status.success(), "{ok}: {}", text(&out));
     }
-    for bad in ["20", "2.1", "1", ""] {
+    for bad in ["20", "2.99", "1", ""] {
         std::fs::write(
             rw.join("railway.toml"),
             format!("name = \"railway\"\nversion = \"2.0.1\"\ncompiler = \"{bad}\"\n"),

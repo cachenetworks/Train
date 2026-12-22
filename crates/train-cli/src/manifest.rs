@@ -18,6 +18,14 @@ pub struct Manifest {
     pub version: String,
     pub edition: Option<String>,
     pub license: Option<String>,
+    /// One line about the package, shown by the registry.
+    pub description: Option<String>,
+    /// Where the source lives (an http or https URL).
+    pub repository: Option<String>,
+    /// The project's website (an http or https URL).
+    pub homepage: Option<String>,
+    /// Search keywords, separated by commas.
+    pub keywords: Option<String>,
     pub dependencies: BTreeMap<String, Dependency>,
     pub native: BTreeMap<String, String>,
 }
@@ -163,6 +171,10 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
             "version" => m.version = v,
             "edition" => m.edition = Some(v),
             "license" => m.license = Some(v),
+            "description" => m.description = Some(v),
+            "repository" => m.repository = Some(v),
+            "homepage" => m.homepage = Some(v),
+            "keywords" => m.keywords = Some(v),
             _ => match k.strip_prefix("dependencies.") {
                 Some(dep) => {
                     let (name, field) = match dep.split_once('.') {

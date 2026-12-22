@@ -49,6 +49,11 @@ COMMANDS:
     debug [ARGS...]      Conductor: build with debug info and start a debugger
     publish              Depot: publish this package to the registry (--registry, $TRAIN_REGISTRY)
     login <token>        Depot: store a registry token in ~/.train/credentials
+    logout               Depot: forget the stored registry token
+    add <name>[@<req>]   Depot: add a registry package to this project's dependencies
+    search <words>       Depot: search the registry
+    yank <version>       Depot: withdraw a published version of this package (--undo to restore it)
+    owner [add|remove <account>]  Depot: list or change the accounts that own this package
     clean                Remove build output
     version              Print version information
     help                 Print this message
@@ -71,7 +76,8 @@ OPTIONS:
     --runs <n>                 Program runs for `speedtest` (default 10)
     --debugger <command>       Debugger for `debug` (default: first of cdb, lldb, gdb on PATH)
     --timeout <secs>           Per-test time limit for `test` (default 60)
-    --registry <url>           Depot registry for `publish` and `login` (default $TRAIN_REGISTRY, else https://trainlang.xyz)
+    --registry <url>           Depot registry for the Depot commands (default $TRAIN_REGISTRY, else https://trainlang.xyz)
+    --undo                     `yank`: make a yanked version available again
     --local                    `publish` into the local Depot ($TRAIN_DEPOT) instead of the registry
 
 EXIT CODES:
@@ -93,6 +99,7 @@ struct Opts {
     timeout: u64,
     registry: Option<String>,
     local: bool,
+    undo: bool,
     positional: Vec<String>,
 }
 
@@ -138,6 +145,11 @@ fn run() -> ExitCode {
         "debug" => cmd_debug(&opts),
         "publish" => cmd_publish(&opts),
         "login" => cmd_login(&opts),
+        "logout" => cmd_logout(&opts),
+        "add" => cmd_add(&opts),
+        "search" => cmd_search(&opts),
+        "yank" => cmd_yank(&opts),
+        "owner" => cmd_owner(&opts),
         other => {
             eprintln!("train: unknown command `{other}`\nRun `train help` for usage.");
             ExitCode::from(exit::USAGE)
@@ -164,6 +176,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         timeout: DEFAULT_TIMEOUT,
         registry: None,
         local: false,
+        undo: false,
         positional: Vec::new(),
     };
     let mut libs = locomotive::LibraryOptions::default();
@@ -196,6 +209,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--target" => o.target = Some(it.next().ok_or("--target needs a value")?.clone()),
             "--registry" => o.registry = Some(it.next().ok_or("--registry needs a URL")?.clone()),
             "--local" => o.local = true,
+            "--undo" => o.undo = true,
             "--message-format" => match it.next().map(String::as_str) {
                 Some("human") => o.report.format = MessageFormat::Human,
                 Some("json") => o.report.format = MessageFormat::Json,
@@ -329,7 +343,9 @@ impl Project {
 /// Set by `--locked`: fail instead of updating `freight.lock`.
 static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn find_project() -> Result<Project, String> {
+/// The project's directory, the text of its manifest and the manifest,
+/// without resolving dependencies.
+fn find_manifest() -> Result<(PathBuf, String, manifest::Manifest), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = cwd
         .ancestors()
@@ -340,6 +356,11 @@ fn find_project() -> Result<Project, String> {
         .to_path_buf();
     let text = std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("cannot read {MANIFEST}: {e}"))?;
     let manifest = manifest::parse(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    Ok((root, text, manifest))
+}
+
+fn find_project() -> Result<Project, String> {
+    let (root, _, manifest) = find_manifest()?;
     let lock_path = root.join(freight::LOCKFILE);
     let current = std::fs::read_to_string(&lock_path).ok().map(|t| t.replace("\r\n", "\n"));
     let locked = freight::locked_versions(current.as_deref().unwrap_or(""));
@@ -352,10 +373,16 @@ fn find_project() -> Result<Project, String> {
         }
         std::fs::write(&lock_path, &lock).map_err(|e| format!("cannot write {}: {e}", freight::LOCKFILE))?;
     }
-    let packages = resolved
+    let mut packages: Vec<locomotive::Package> = resolved
         .iter()
         .map(|r| locomotive::Package { name: r.name.replace('-', "_"), src: r.root.join("src") })
         .collect();
+    // A library is a package to its own project too, so its tickets and
+    // examples board it by name, as a project that depends on it would.
+    let own = manifest.name.replace('-', "_");
+    if root.join("src/lib.carriage").is_file() && packages.iter().all(|p| p.name != own) {
+        packages.push(locomotive::Package { name: own, src: root.join("src") });
+    }
     Ok(Project { root, manifest, packages })
 }
 
@@ -1095,11 +1122,9 @@ fn cmd_publish(o: &Opts) -> ExitCode {
     if entries.is_empty() {
         return tool_error("nothing to publish: add src/lib.carriage (a library) or src/main.train");
     }
-    let mut packages = p.packages.clone();
-    packages.push(locomotive::Package { name: module, src: p.root.join("src") });
     for (path, text) in entries {
         let text = if text.is_empty() { std::fs::read_to_string(&path).unwrap_or_default() } else { text };
-        let checked = locomotive::check_program_with(&path, text, &[p.root.join("src")], &packages, &mut |f| {
+        let checked = locomotive::check_program_with(&path, text, &[p.root.join("src")], &p.packages, &mut |f| {
             std::fs::read_to_string(f).ok()
         });
         if checked.error_count() > 0 {
@@ -1127,6 +1152,20 @@ fn cmd_publish(o: &Opts) -> ExitCode {
     match registry::publish_package(&base, &p.root, &p.manifest) {
         Ok(sha) => {
             eprintln!("Published {} {} to {base} (sha256 {sha})", p.manifest.name, p.manifest.version);
+            // The README is shown on the package's page. The version is
+            // published either way, so a failure here is only reported.
+            if let Ok(text) = std::fs::read(p.root.join("README.md")) {
+                let sent = if text.len() > registry::README_LIMIT {
+                    Err("it is larger than 256 KiB".to_string())
+                } else if std::str::from_utf8(&text).is_err() {
+                    Err("it is not UTF-8".to_string())
+                } else {
+                    registry::set_readme(&base, &p.manifest.name, &p.manifest.version, &text)
+                };
+                if let Err(e) = sent {
+                    eprintln!("train publish: warning: README.md was not uploaded: {e}");
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(e) => tool_error(format!("train publish: {e}")),
@@ -1149,6 +1188,255 @@ fn cmd_login(o: &Opts) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => tool_error(format!("train login: {e}")),
+    }
+}
+
+/// `train logout [--registry <url>]`: forget the token of a registry.
+fn cmd_logout(o: &Opts) -> ExitCode {
+    if !o.positional.is_empty() {
+        eprintln!("usage: train logout [--registry <url>]");
+        return ExitCode::from(exit::USAGE);
+    }
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train logout: {e}")),
+    };
+    match registry::logout(&base) {
+        Ok((path, true)) => {
+            eprintln!("Token for {base} removed from {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Ok((_, false)) => {
+            eprintln!("No token is stored for {base}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train logout: {e}")),
+    }
+}
+
+/// `manifest` with the dependency `name: "req"` added: inside the
+/// `dependencies` table when there is one, else in a new table before the
+/// manifest's closing brace. Comments and strings are skipped while looking.
+fn add_dependency(manifest: &str, name: &str, req: &str) -> Result<String, String> {
+    let b = manifest.as_bytes();
+    let (mut i, mut depth) = (0, 0usize);
+    let mut table = None; // just after the `{` of `dependencies`
+    let mut close = None; // the manifest's closing `}`
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'{' => {
+                depth += 1;
+                if depth == 2 && table.is_none() && manifest[..i].trim_end().ends_with("dependencies") {
+                    let before = manifest[..i].trim_end();
+                    let word = &before[..before.len() - "dependencies".len()];
+                    if !word.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                        table = Some(i + 1);
+                    }
+                }
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let line = format!("{name}: \"{req}\",");
+    let (at, text) = match (table, close) {
+        (Some(at), _) => (at, format!("\n        {line}")),
+        (None, Some(at)) => (at, format!("\n    dependencies {{\n        {line}\n    }}\n")),
+        (None, None) => return Err(format!("{MANIFEST} has no closing `}}`")),
+    };
+    Ok(format!("{}{text}{}", &manifest[..at], &manifest[at..]))
+}
+
+/// `train add <name>[@<req>]`: add a registry package to the dependencies.
+fn cmd_add(o: &Opts) -> ExitCode {
+    let [spec] = o.positional.as_slice() else {
+        eprintln!("usage: train add <name>[@<version>] [--registry <url>]");
+        return ExitCode::from(exit::USAGE);
+    };
+    let (name, wanted) = match spec.split_once('@') {
+        Some((n, r)) => (n, Some(r)),
+        None => (spec.as_str(), None),
+    };
+    let fail = |e: String| tool_error(format!("train add: {e}"));
+    if !registry::valid_name(name) {
+        return fail(format!(
+            "`{}` is not a package name: use 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit",
+            registry::clean(name)
+        ));
+    }
+    if let Some(r) = wanted {
+        if !registry::valid_version(r.strip_prefix('^').unwrap_or(r)) {
+            return fail(format!("`{}` is not a version: write `{name}@1.2.3` or `{name}@^1.2.3`", registry::clean(r)));
+        }
+    }
+    let (root, text, m) = match find_manifest() {
+        Ok(found) => found,
+        Err(e) => return tool_error(e),
+    };
+    if m.dependencies.contains_key(name) {
+        return fail(format!("`{name}` is already a dependency; edit {MANIFEST} to change its version"));
+    }
+    if name == m.name {
+        return fail(format!("a package cannot depend on itself (`{name}`)"));
+    }
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return fail(e),
+    };
+    let remote = match registry::index(&base, name) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    if remote.is_empty() {
+        return fail(format!("package `{name}` is not in the registry at {base}"));
+    }
+    // The newest version that is not yanked; an exact version may be yanked.
+    let newest = |req: Option<&str>| {
+        remote
+            .iter()
+            .filter(|r| !r.yanked && req.is_none_or(|q| freight::satisfies(&r.version, q).unwrap_or(false)))
+            .filter_map(|r| freight::parse_version(&r.version).map(|p| (p, r.version.clone())))
+            .max()
+            .map(|(_, v)| v)
+    };
+    let (req, found) = match wanted {
+        Some(r) => match newest(Some(r)) {
+            Some(v) => (r.to_string(), v),
+            None => return fail(format!("no published version of `{name}` matches `{r}` at {base}")),
+        },
+        None => match newest(None) {
+            Some(v) => (format!("^{v}"), v),
+            None => return fail(format!("every published version of `{name}` is yanked at {base}")),
+        },
+    };
+    let edited = match add_dependency(&text, name, &req) {
+        Ok(t) => t,
+        Err(e) => return fail(e),
+    };
+    match manifest::parse(&edited) {
+        Ok(new) if new.dependencies.get(name).and_then(|d| d.version.as_deref()) == Some(req.as_str()) => {}
+        _ => return fail(format!("could not add the dependency to {MANIFEST}; add `{name}: \"{req}\"` by hand")),
+    }
+    if let Err(e) = std::fs::write(root.join(MANIFEST), edited) {
+        return fail(format!("cannot write {MANIFEST}: {e}"));
+    }
+    eprintln!("Added {name} {req} to {MANIFEST} (newest matching version: {found})");
+    ExitCode::SUCCESS
+}
+
+/// `train search <words...>`: list matching packages of the registry.
+fn cmd_search(o: &Opts) -> ExitCode {
+    if o.positional.is_empty() {
+        eprintln!("usage: train search <words...> [--registry <url>]");
+        return ExitCode::from(exit::USAGE);
+    }
+    let query = o.positional.join(" ");
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train search: {e}")),
+    };
+    match registry::search(&base, &query) {
+        Ok((found, total)) => {
+            if found.is_empty() {
+                eprintln!("No package matches `{}` at {base}", registry::clean(&query));
+            }
+            for f in &found {
+                if f.description.is_empty() {
+                    println!("{} {}", f.name, f.latest);
+                } else {
+                    println!("{} {} - {}", f.name, f.latest, f.description);
+                }
+            }
+            if total > found.len() as u64 {
+                eprintln!(
+                    "{} more at {base}/depot/search?q={}",
+                    total - found.len() as u64,
+                    registry::percent_encode(&query)
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train search: {e}")),
+    }
+}
+
+/// `train yank <version> [--undo]`: withdraw a version of this package.
+fn cmd_yank(o: &Opts) -> ExitCode {
+    let [version] = o.positional.as_slice() else {
+        eprintln!("usage: train yank <version> [--undo] [--registry <url>]");
+        return ExitCode::from(exit::USAGE);
+    };
+    if !registry::valid_version(version) {
+        return tool_error(format!(
+            "train yank: version `{}` must be exactly major.minor.patch",
+            registry::clean(version)
+        ));
+    }
+    let (_, _, m) = match find_manifest() {
+        Ok(found) => found,
+        Err(e) => return tool_error(e),
+    };
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train yank: {e}")),
+    };
+    match registry::yank(&base, &m.name, version, o.undo) {
+        Ok(()) => {
+            eprintln!("{} {} {version} at {base}", if o.undo { "Restored" } else { "Yanked" }, m.name);
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train yank: {e}")),
+    }
+}
+
+/// `train owner`, `train owner add <account>`, `train owner remove <account>`.
+fn cmd_owner(o: &Opts) -> ExitCode {
+    let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
+    let action = match args.as_slice() {
+        [] | ["list"] => None,
+        ["add", account] => Some((false, *account)),
+        ["remove", account] => Some((true, *account)),
+        _ => {
+            eprintln!("usage: train owner [list | add <account> | remove <account>] [--registry <url>]");
+            return ExitCode::from(exit::USAGE);
+        }
+    };
+    let (_, _, m) = match find_manifest() {
+        Ok(found) => found,
+        Err(e) => return tool_error(e),
+    };
+    let base = match registry::registry_url(o.registry.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return tool_error(format!("train owner: {e}")),
+    };
+    let owners = match action {
+        None => registry::owners(&base, &m.name),
+        Some((remove, account)) => registry::change_owner(&base, &m.name, account, remove),
+    };
+    match owners {
+        Ok(list) => {
+            println!("Owners of {}: {}", m.name, list.join(", "));
+            ExitCode::SUCCESS
+        }
+        Err(e) => tool_error(format!("train owner: {e}")),
     }
 }
 

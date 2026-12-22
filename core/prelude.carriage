@@ -40,4 +40,13 @@ impl String {
         }
         unsafe("`start..end` lies inside the bytes of `self`") { Raw.string_from(at + start, end - start) }
     }
+
+    // Byte `i` of this string, counted from 0. Panics unless `i < self.len()`.
+    pub fn byte(&self, i: u64) -> u8 {
+        if i >= self.len() {
+            Raw.panic("byte index out of bounds");
+        }
+        let at = unsafe("`self` is borrowed, so its bytes stay where they are") { Raw.string_addr(self) };
+        unsafe("`i < self.len()`: a byte of `self`") { Raw.read8(at + i) }
+    }
 }

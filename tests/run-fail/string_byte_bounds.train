@@ -1,0 +1,2 @@
+// panic: byte index out of bounds
+depart { let v = String.from("hello"); say(v.byte(5)); }

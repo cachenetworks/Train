@@ -1,5 +1,5 @@
 # Core library: declarations every program sees without boarding (the prelude).
 # `compiler` lists the trainc versions (prefix match) this copy supports.
 name = "core"
-version = "2.0.0"
+version = "2.1.0"
 compiler = "2"

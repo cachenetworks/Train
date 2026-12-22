@@ -50,15 +50,29 @@ fn failed(msg: String) -> Found {
     Found { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m, pkgs: Vec.new() }
 }
 
-pub fn find(locked_only: bool) -> Found {
+pub struct Located {
+    pub ok: bool,
+    pub err: String,
+    pub root: Vec<i64>,
+    // The manifest as it is on disk, and parsed.
+    pub text: Vec<i64>,
+    pub m: manifest.Manifest,
+}
+
+fn not_located(msg: String) -> Located {
+    Located { ok: false, err: msg, root: Vec.new(), text: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m }
+}
+
+// The project's directory and manifest, without resolving dependencies.
+pub fn locate() -> Located {
     let here = sys.cwd();
-    if !here.ok { return failed(String.from("cannot find the working directory")); }
+    if !here.ok { return not_located(String.from("cannot find the working directory")); }
     let mut root = here.text;
     loop {
         if sys.is_file(sys.join_native(root, manifest_file())) { break; }
         let up = parent_dir(root);
         if !up.ok {
-            return failed(String.from("no `manifest.freight` found in this directory or any parent. Create a project with `train new <name>`."));
+            return not_located(String.from("no `manifest.freight` found in this directory or any parent. Create a project with `train new <name>`."));
         }
         root = up.dir;
     }
@@ -66,13 +80,21 @@ pub fn find(locked_only: bool) -> Found {
     let read = sys.read(mpath);
     if !read.found {
         let why = sys.open_error(mpath);
-        return failed("cannot read manifest.freight: {why}");
+        return not_located("cannot read manifest.freight: {why}");
     }
     let parsed = manifest.parse(read.bytes);
     if !parsed.ok {
         let e = parsed.err;
-        return failed("manifest.freight: {e}");
+        return not_located("manifest.freight: {e}");
     }
+    Located { ok: true, err: String.new(), root: root, text: read.bytes, m: parsed.m }
+}
+
+pub fn find(locked_only: bool) -> Found {
+    let at = locate();
+    if !at.ok { return failed(at.err); }
+    let root = at.root;
+    let parsed = at;
     let lock_path = sys.join_native(root, freight.lock_name());
     let lock = sys.read(lock_path);
     let mut current: Vec<i64> = Vec.new();

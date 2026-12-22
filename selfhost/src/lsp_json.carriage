@@ -359,6 +359,14 @@ impl Doc {
 
     pub fn is_array(&self, node: i64) -> bool { node >= 0 && self.kind[node as u64] == 5 }
 
+    pub fn is_true(&self, node: i64) -> bool { node >= 0 && self.kind[node as u64] == 2 }
+
+    // The value of a non-negative integer, else 0.
+    pub fn uint(&self, node: i64) -> u64 {
+        if !self.is_uint(node) { return 0; }
+        self.num[node as u64] as u64
+    }
+
     // Non-negative integer (serde's `as_u64`).
     pub fn is_uint(&self, node: i64) -> bool {
         node >= 0 && self.kind[node as u64] == 3 && self.num[node as u64] >= 0

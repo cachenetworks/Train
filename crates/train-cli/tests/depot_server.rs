@@ -18,10 +18,5 @@ fn depot_server_and_website_tests_pass() {
     };
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/depot_test.py");
     let out = Command::new(python).arg("-B").arg(script).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
