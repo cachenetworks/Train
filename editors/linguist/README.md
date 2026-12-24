@@ -17,7 +17,7 @@ From Linguist's [CONTRIBUTING](https://github.com/github-linguist/linguist/blob/
 | An entry in `languages.yml` | Ready: [languages.yml](languages.yml) (`script/update-ids` adds the id) |
 | A colour, with a reason | Ready: `#e55c1a`, the orange of the logo; no other language has it |
 | A TextMate grammar under an accepted licence | Ready: [train.tmLanguage.json](../vscode/syntaxes/train.tmLanguage.json), MIT. Linguist's grammar compiler accepts it |
-| A grammar repository | To do: Linguist adds it as a submodule, so it should be a small repository of its own |
+| A grammar repository, which Linguist adds as a submodule | Ready: [train-grammar](https://github.com/cachenetworks/train-grammar). Copy the grammar there when it changes here |
 | Heuristics where others use the extension | Ready: [heuristics.yml](heuristics.yml), [generic.yml](generic.yml) |
 | Real code as samples, not tutorials, small enough for the diff view | Ready, see below |
 

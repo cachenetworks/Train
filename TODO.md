@@ -135,7 +135,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110). trainlang.xyz refuses such packages until `scripts/depot_server.py` is deployed there
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
 - [x] The repository on GitHub: Train files highlighted, generated seeds out of the language bar (`.gitattributes`)
-- [ ] Train in GitHub's Linguist: entry, colour, grammar, heuristic and samples are ready ([editors/linguist](editors/linguist/README.md)); it needs 2000 indexed files per extension across many users, and a grammar repository
+- [ ] Train in GitHub's Linguist: entry, colour, grammar, heuristic and samples are ready ([editors/linguist](editors/linguist/README.md)); it needs 2000 indexed files per extension across many users
 - [ ] Password reset by the account holder (needs email) and organisation accounts for the registry (*Proposed*)
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
