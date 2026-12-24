@@ -1,0 +1,309 @@
+carriage lsp_complete;
+
+board ast;
+board token;
+board lexer;
+board lsp_text;
+board lsp_front;
+board lsp_names;
+
+// What an editor asks for while a name or a call is being written (D-109).
+// The text is then rarely a whole program, so the server repairs it first
+// (`trainlsp.train`): the unfinished name is taken out or replaced, and these
+// functions look at the repaired program.
+
+// One completion: `kind` is the protocol's completion item kind.
+pub struct Item { pub label: String, pub kind: i64, pub detail: Vec<i64> }
+
+fn plain(label: String, kind: i64, detail: String) -> Item {
+    Item { label: label, kind: kind, detail: lsp_text.lit(detail) }
+}
+
+// The completion item kind of a declaration or local of kind `k`.
+fn item_kind(k: i64) -> i64 {
+    if k == 0 { return 9; }
+    if k == 1 { return 22; }
+    if k == 2 { return 13; }
+    if k == 3 { return 8; }
+    if k == 4 { return 25; }
+    if k == 7 { return 5; }
+    if k == 8 { return 20; }
+    if k == 9 { return 3; }
+    if k == 10 { return 2; }
+    6
+}
+
+pub fn is_name_byte(c: i64) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95
+}
+
+// How declaration `d` is written, up to its body: `fn f(a: i64) -> bool`,
+// `x: i64`, `struct P`.
+pub fn heading(x: lsp_names.Index, d: lsp_names.Decl) -> Vec<i64> {
+    let src = x.a.srcs.get(d.file);
+    let mut to = d.to;
+    if d.kind >= 9 {
+        let f = x.a.tree.fns[d.item];
+        if f.body != ast.none_id() { to = x.a.tree.blocks[f.body as u64].span.start; }
+    } else if d.kind >= 1 && d.kind <= 3 {
+        to = d.from;
+        while to < src.len() && src[to] != 123 { to += 1; }
+    } else if d.kind == 7 {
+        while to < src.len() && src[to] != 44 && src[to] != 10 && src[to] != 125 { to += 1; }
+    }
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = d.from;
+    // One line, single spaces.
+    while i < to && i < src.len() {
+        let c = src[i];
+        if c == 32 || c == 10 || c == 13 || c == 9 {
+            if out.len() > 0 && out[out.len() - 1] != 32 { out.push(32); }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    while out.len() > 0 && (out[out.len() - 1] == 32 || out[out.len() - 1] == 59) { out.pop(); }
+    out
+}
+
+fn builtin_members(ty: String, on_type: bool) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec.new();
+    if ty == String.from("String") || ty == String.from("str") {
+        if on_type {
+            out.push(plain(String.from("new"), 3, String.from("fn new() -> String")));
+            out.push(plain(String.from("from"), 3, String.from("fn from(text: str) -> String")));
+            return out;
+        }
+        out.push(plain(String.from("len"), 2, String.from("fn len(&self) -> u64")));
+        if ty == String.from("str") { return out; }
+        out.push(plain(String.from("push"), 2, String.from("fn push(&mut self, c: char)")));
+        out.push(plain(String.from("push_str"), 2, String.from("fn push_str(&mut self, s: String)")));
+        out.push(plain(String.from("slice"), 2, String.from("fn slice(&self, start: u64, end: u64) -> String")));
+        out.push(plain(String.from("byte"), 2, String.from("fn byte(&self, i: u64) -> u8")));
+    }
+    if ty == String.from("Vec") {
+        if on_type {
+            out.push(plain(String.from("new"), 3, String.from("fn new() -> Vec<T>")));
+            out.push(plain(String.from("from"), 3, String.from("fn from(array: [T; N]) -> Vec<T>")));
+            return out;
+        }
+        out.push(plain(String.from("len"), 2, String.from("fn len(&self) -> u64")));
+        out.push(plain(String.from("push"), 2, String.from("fn push(&mut self, value: T)")));
+        out.push(plain(String.from("pop"), 2, String.from("fn pop(&mut self) -> T")));
+        out.push(plain(String.from("slice"), 2, String.from("fn slice(&self, start: u64, end: u64) -> Slice<T>")));
+    }
+    if ty == String.from("Slice") && !on_type { out.push(plain(String.from("len"), 2, String.from("fn len(&self) -> u64"))); }
+    if ty == String.from("Option") && on_type {
+        out.push(plain(String.from("Some"), 20, String.from("Some(T)")));
+        out.push(plain(String.from("None"), 20, String.from("None")));
+    }
+    if ty == String.from("Result") && on_type {
+        out.push(plain(String.from("Ok"), 20, String.from("Ok(T)")));
+        out.push(plain(String.from("Err"), 20, String.from("Err(E)")));
+    }
+    out
+}
+
+// The members of the type declared as `ty`: its variants and functions
+// without `self` when the type itself stands before the dot, else its fields
+// and methods.
+fn members_of(x: lsp_names.Index, ty: lsp_names.Decl, on_type: bool, from: u64) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec.new();
+    let mut i: u64 = 0;
+    while i < x.decls.len() {
+        let d = x.decls[i];
+        if d.file == ty.file && d.owner == ty.name && d.kind >= 7 && (d.public || d.file == from) {
+            let mut fits = !on_type;
+            if d.kind == 8 { fits = on_type; }
+            if d.kind == 10 && x.a.tree.fns[d.item].receiver == 0 { fits = on_type; }
+            else if d.kind == 10 { fits = !on_type; }
+            if fits { out.push(Item { label: d.name, kind: item_kind(d.kind), detail: heading(x, d) }); }
+        }
+        i += 1;
+    }
+    out
+}
+
+// The expression of module `m` that ends at `end`, the shortest one, or -1.
+fn ending_at(x: lsp_names.Index, m: u64, end: u64) -> i64 {
+    let mut best: i64 = -1;
+    let mut length: u64 = 0;
+    let ext = x.a.extents(m, lsp_front.toks(x.a.srcs.get(m)));
+    let mut i = x.a.expr_start(m);
+    while i < x.a.expr_end(m) {
+        if ext.end(i as u32) == end {
+            let n = end - ext.start(i as u32);
+            if best < 0 || n < length {
+                best = i as i64;
+                length = n;
+            }
+        }
+        i += 1;
+    }
+    best
+}
+
+fn in_scope(x: lsp_names.Index, name: String) -> bool {
+    let mut i: u64 = 0;
+    while i < x.seen.len() {
+        if x.seen[i] == name { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn base_name(shown: Vec<i64>) -> String {
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < shown.len() && shown[i] != 60 {
+        out.push(shown[i] as u8 as char);
+        i += 1;
+    }
+    out
+}
+
+// What can follow `receiver.`, where the receiver ends at `end` in module
+// `m`; `x` was built with the scope at that place.
+pub fn members(x: lsp_names.Index, m: u64, end: u64) -> Vec<Item> {
+    let none: Vec<Item> = Vec.new();
+    let id = ending_at(x, m, end);
+    if id < 0 { return none; }
+    match x.a.tree.exprs[id as u64].kind {
+        ast.EKind.Ident(n) => {
+            if !in_scope(x, n) {
+                let ty = x.find(m, n, 1, 2, String.new());
+                if ty >= 0 { return members_of(x, x.decls[ty as u64], true, m); }
+                let to = x.boarded(m, n);
+                if to < x.a.names.size() {
+                    let mut out: Vec<Item> = Vec.new();
+                    let mut i: u64 = 0;
+                    while i < x.decls.len() {
+                        let d = x.decls[i];
+                        if d.file == to && d.public && d.owner.len() == 0 { out.push(Item { label: d.name, kind: item_kind(d.kind), detail: heading(x, d) }); }
+                        i += 1;
+                    }
+                    return out;
+                }
+                return builtin_members(n, true);
+            }
+        },
+        ast.EKind.Field(b, n) => {
+            match x.a.tree.exprs[b as u64].kind {
+                ast.EKind.Ident(q) => {
+                    let to = x.boarded(m, q);
+                    if !in_scope(x, q) && to < x.a.names.size() {
+                        let ty = x.find(to, n, 1, 2, String.new());
+                        if ty >= 0 { return members_of(x, x.decls[ty as u64], true, m); }
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+    if x.a.types.len() == 0 { return none; }
+    let shown = x.a.expr_type(id as u32);
+    if shown.len() > 0 && shown[0] == 91 { return Vec.from([plain(String.from("len"), 2, String.from("fn len(&self) -> u64"))]); }
+    let ty = x.shown_decl(m, shown);
+    if ty >= 0 { return members_of(x, x.decls[ty as u64], false, m); }
+    builtin_members(base_name(shown), false)
+}
+
+// The names that can start an expression or a type at the place `x` was
+// built for, in module `m`.
+pub fn names(x: lsp_names.Index, m: u64) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec.new();
+    let mut i: u64 = 0;
+    while i < x.seen.len() {
+        let mut hidden = false;
+        let mut k: u64 = 0;
+        while k < i {
+            if x.seen[k] == x.seen[i] { hidden = true; }
+            k += 1;
+        }
+        if !hidden { out.push(plain(x.seen[i], item_kind(x.seen_kind[i]), String.new())); }
+        i += 1;
+    }
+    i = 0;
+    while i < x.decls.len() {
+        let d = x.decls[i];
+        if d.file == m && d.owner.len() == 0 { out.push(Item { label: d.name, kind: item_kind(d.kind), detail: heading(x, d) }); }
+        i += 1;
+    }
+    i = 0;
+    while i < x.bm.len() {
+        if x.bm[i] == m { out.push(plain(x.bn[i], 9, String.from("carriage"))); }
+        i += 1;
+    }
+    let words: Vec<String> = Vec.from([
+        String.from("let"), String.from("mut"), String.from("if"), String.from("else"), String.from("while"), String.from("loop"),
+        String.from("for"), String.from("in"), String.from("break"), String.from("continue"), String.from("return"), String.from("match"),
+        String.from("true"), String.from("false"), String.from("as"), String.from("fn"), String.from("pub"), String.from("struct"),
+        String.from("enum"), String.from("impl"), String.from("trait"), String.from("board"), String.from("depart"), String.from("unsafe"),
+        String.from("track"), String.from("async"), String.from("await"),
+    ]);
+    i = 0;
+    while i < words.len() {
+        out.push(plain(words[i], 14, String.new()));
+        i += 1;
+    }
+    out.push(plain(String.from("say"), 3, String.from("say(value)")));
+    out.push(plain(String.from("assert"), 3, String.from("assert(condition)")));
+    let types: Vec<String> = Vec.from([
+        String.from("i8"), String.from("i16"), String.from("i32"), String.from("i64"), String.from("u8"), String.from("u16"),
+        String.from("u32"), String.from("u64"), String.from("f32"), String.from("f64"), String.from("bool"), String.from("char"),
+        String.from("str"), String.from("String"), String.from("Vec"), String.from("Slice"), String.from("Option"), String.from("Result"),
+    ]);
+    i = 0;
+    while i < types.len() {
+        if x.find(m, types[i], 1, 2, String.new()) < 0 { out.push(plain(types[i], 22, String.new())); }
+        i += 1;
+    }
+    out
+}
+
+// The call around an offset: where the name before its `(` starts and ends,
+// and which argument the offset is in.
+pub struct Site { pub found: bool, pub start: u64, pub end: u64, pub open: u64, pub argument: u64 }
+
+pub fn call_at(src: Vec<i64>, offset: u64) -> Site {
+    let t = lsp_front.toks(src);
+    let mut i = t.first_at(offset);
+    let mut depth: u64 = 0;
+    let mut commas: u64 = 0;
+    while i > 0 {
+        i -= 1;
+        let g = t.tag(i);
+        if g == 2 {
+            depth += 1;
+        } else if g == 1 || g == 3 || g == 4 {
+            if depth > 0 {
+                depth -= 1;
+            } else {
+                if g == 4 && i > 0 && t.tag(i - 1) == 8 { return Site { found: true, start: t.t[i - 1].span.start, end: t.t[i - 1].span.end, open: t.t[i].span.start, argument: commas }; }
+                // Inside `[..]` or `{..}`: not an argument of a call here.
+                if g == 3 { break; }
+                commas = 0;
+            }
+        } else if depth == 0 {
+            match t.t[i].kind {
+                token.TokKind.Comma => { commas += 1; },
+                token.TokKind.Semi => { break; },
+                _ => {},
+            }
+        }
+    }
+    Site { found: false, start: 0, end: 0, open: 0, argument: 0 }
+}
+
+// Is `word` one identifier that is not reserved?
+pub fn is_name(word: Vec<i64>) -> bool {
+    let lexed = lexer.lex(word);
+    if lexed.diags.len() > 0 || lexed.tokens.len() < 1 || lexed.tokens.len() > 2 { return false; }
+    if lexed.tokens[0].span.start != 0 || lexed.tokens[0].span.end != word.len() { return false; }
+    match lexed.tokens[0].kind {
+        token.TokKind.Ident(_) => true,
+        _ => false,
+    }
+}

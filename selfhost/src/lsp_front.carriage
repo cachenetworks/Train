@@ -202,7 +202,11 @@ pub fn empty() -> Analysis {
 // lines of `found.tail`. `ov_keys` and `ov_srcs` are the open buffers (see
 // `loader.load_with`); `found` the core library and Railway as `trainself`
 // finds them.
-pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, found: Libs) -> Analysis {
+//
+// `depth` 0 stops after parsing, 1 is the whole check, and 2 keeps the types
+// the checker found in a program with errors too (completion looks at
+// unfinished programs).
+pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, found: Libs, depth: u64) -> Analysis {
     let out = loader.load_with(request, ov_keys, ov_srcs, fold);
     let count = out.names.size();
     let mut diags: Vec<FDiag> = Vec.new();
@@ -220,7 +224,7 @@ pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, 
         diags.push(FDiag { file: d.file, start: d.start, end: d.end, code: d.code, msg: message, help: help });
         i += 1;
     }
-    if out.diags.len() == 0 {
+    if out.diags.len() == 0 && depth > 0 {
         if !found.core_ok {
             // An unusable core library belongs to the start of the entry file,
             // a prelude that does not parse to the prelude itself.
@@ -252,7 +256,7 @@ pub fn analyze(request: Vec<i64>, ov_keys: loader.Table, ov_srcs: loader.Table, 
                     i += 1;
                 }
                 // Like Signal, types are available only for a program without errors.
-                if checked.diags.len() == 0 && resolved.diags.len() == 0 {
+                if depth == 2 || (checked.diags.len() == 0 && resolved.diags.len() == 0) {
                     types = checked.types;
                     shown = checked.shown;
                 }
@@ -291,11 +295,11 @@ fn kw_code(k: token.Kw) -> i64 {
 
 // The tokens of one module, to find the spans of declared names (the syntax
 // tree keeps only whole-declaration spans).
-struct Toks { t: Vec<token.Token> }
+pub struct Toks { pub t: Vec<token.Token> }
 
 impl Toks {
     // Index of the first token starting at or after `from`.
-    fn first_at(&self, from: u64) -> u64 {
+    pub fn first_at(&self, from: u64) -> u64 {
         let mut lo: u64 = 0;
         let mut hi = self.t.len();
         while lo < hi {
@@ -312,7 +316,7 @@ impl Toks {
         }
     }
 
-    fn is_ident(&self, i: u64) -> bool {
+    pub fn is_ident(&self, i: u64) -> bool {
         match self.t[i].kind {
             token.TokKind.Ident(_) => true,
             _ => false,
@@ -353,7 +357,7 @@ impl Toks {
     }
 
     // 1 opening bracket, 2 closing bracket, 3 `{`, 4 `(`, 5 `.`, 6 `<`, 7 `>`, 8 name.
-    fn tag(&self, i: u64) -> i64 {
+    pub fn tag(&self, i: u64) -> i64 {
         match self.t[i].kind {
             token.TokKind.LParen => 4,
             token.TokKind.LBrace => 3,
@@ -388,7 +392,7 @@ impl Toks {
     }
 
     // The end of the bracket group opened by token `from`.
-    fn close_end(&self, from: u64) -> u64 {
+    pub fn close_end(&self, from: u64) -> u64 {
         let mut depth: u64 = 0;
         let mut i = from;
         while i < self.t.len() {
@@ -458,7 +462,7 @@ impl Toks {
 
     // The end of the last token in `start..end`: declaration spans run on
     // to the next token, but an editor wants them to stop at the `}`.
-    fn last_end(&self, start: u64, end: u64) -> u64 {
+    pub fn last_end(&self, start: u64, end: u64) -> u64 {
         let mut i = self.first_at(end);
         while i > 0 {
             i -= 1;
@@ -486,21 +490,21 @@ impl Toks {
 // True extents of the expressions of one module. The parser records only the
 // first token of most expressions (`self.i` is the span of its `.`), so the
 // ends are rebuilt from the children and the brackets in the token stream.
-struct Ext {
+pub struct Ext {
     base: u64,
     lo: Vec<u64>,
     hi: Vec<u64>,
 }
 
 impl Ext {
-    fn start(&self, id: u32) -> u64 { self.lo[(id as u64) - self.base] }
+    pub fn start(&self, id: u32) -> u64 { self.lo[(id as u64) - self.base] }
 
-    fn end(&self, id: u32) -> u64 { self.hi[(id as u64) - self.base] }
+    pub fn end(&self, id: u32) -> u64 { self.hi[(id as u64) - self.base] }
 }
 
 // The tokens of a module, followed (inside each string literal) by the tokens
 // of its `{..}` interpolations, so expressions in a hole can be measured too.
-fn toks(src: Vec<i64>) -> Toks {
+pub fn toks(src: Vec<i64>) -> Toks {
     let lexed = lexer.lex(src).tokens;
     let mut all: Vec<token.Token> = Vec.new();
     let mut k: u64 = 0;
@@ -797,13 +801,13 @@ impl Analysis {
         return -1;
     }
 
-    fn item_start(&self, m: u64) -> u64 { self.marks[m * 8 + 3] }
+    pub fn item_start(&self, m: u64) -> u64 { self.marks[m * 8 + 3] }
 
-    fn item_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8 + 3] }
+    pub fn item_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8 + 3] }
 
-    fn expr_start(&self, m: u64) -> u64 { self.marks[m * 8] }
+    pub fn expr_start(&self, m: u64) -> u64 { self.marks[m * 8] }
 
-    fn expr_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8] }
+    pub fn expr_end(&self, m: u64) -> u64 { self.marks[(m + 1) * 8] }
 
     // Top-level declarations of module `m` in source order.
     pub fn symbols(&self, m: u64) -> Vec<Sym> {
@@ -905,7 +909,7 @@ impl Analysis {
         Vec.new()
     }
 
-    fn extents(&self, m: u64, t: Toks) -> Ext {
+    pub fn extents(&self, m: u64, t: Toks) -> Ext {
         let base = self.expr_start(m);
         let stop = self.expr_end(m);
         let mut x = Ext { base: base, lo: Vec.new(), hi: Vec.new() };
@@ -1103,7 +1107,7 @@ impl Analysis {
     // The type shown for expression `e`: the checker's type code, with the
     // few cases the code cannot tell apart settled from the expression itself
     // (a string literal is `str`, a statement-like expression is `()`).
-    fn expr_type(&self, e: u32) -> Vec<i64> {
+    pub fn expr_type(&self, e: u32) -> Vec<i64> {
         let x = self.tree.exprs[e as u64];
         let code = self.types[e as u64];
         if self.shown[e as u64].len() == 0 {

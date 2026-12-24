@@ -2,6 +2,8 @@ board lsp_text;
 board lsp_json;
 board lsp_front;
 board lsp_fmt;
+board lsp_names;
+board lsp_complete;
 board loader;
 
 // Signal's counterpart written in Train: the language server over standard
@@ -280,7 +282,7 @@ impl Server {
             if lsp_text.same(self.cache_keys[i], key) { return self.cache_progs[i]; }
             i += 1;
         }
-        let prog = self.analyse(entry);
+        let prog = self.analyse(entry, Vec.new(), Vec.new(), 1);
         self.analyses += 1;
         self.cache_keys.push(key);
         self.cache_progs.push(prog);
@@ -288,10 +290,18 @@ impl Server {
     }
 
     // Check the program whose entry file is `entry`, with open buffers overriding disk.
-    fn analyse(&self, entry: Vec<i64>) -> Prog {
+    // The texts `with` stand for the files `at` before that; `depth` as in
+    // `lsp_front.analyze`.
+    fn analyse(&self, entry: Vec<i64>, at: Vec<Vec<i64>>, with: Vec<Vec<i64>>, depth: u64) -> Prog {
         let mut keys = loader.new_table();
         let mut srcs = loader.new_table();
         let mut i: u64 = 0;
+        while i < at.len() {
+            keys.add(self.key(at[i]));
+            srcs.add(with[i]);
+            i += 1;
+        }
+        i = 0;
         while i < self.paths.len() {
             keys.add(self.key(self.paths[i]));
             srcs.add(self.texts[i]);
@@ -310,7 +320,7 @@ impl Server {
         else if unsafe("asks which platform this is") { loco_is_macos() } == 1 { request = lsp_text.join(request, Vec.from([109, 97, 99, 111, 115])); }
         else { request = lsp_text.join(request, Vec.from([108, 105, 110, 117, 120])); }
         request = lsp_text.join(request, found.tail);
-        Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold, found) }
+        Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold, found, depth) }
     }
 
     fn reply_head(&self, d: lsp_json.Doc, id: i64) -> lsp_text.Out {
@@ -477,7 +487,22 @@ impl Server {
             self.reply_null(d, id);
             return;
         }
-        let f = r.c.a.definition_at(r.c.file, r.offset);
+        let mut f = r.c.a.definition_at(r.c.file, r.offset);
+        if !f.found {
+            // What Signal does not follow: types, fields, variants,
+            // parameters and carriages.
+            let x = lsp_names.build(r.c.a, 0, 0);
+            let o = x.at(r.c.file, r.offset);
+            if o >= 0 {
+                let to = x.occs[o as u64];
+                let n = x.name_at(to.at_file, to.at);
+                f.found = true;
+                f.file = to.at_file;
+                f.start = n.start;
+                f.end = n.end;
+                if to.kind == 0 { f.end = n.start; }
+            }
+        }
         if !f.found {
             self.reply_null(d, id);
             return;
@@ -528,6 +553,505 @@ impl Server {
         self.reply(d, id, o);
     }
 
+    // `{"uri":..,"range":..}` of an occurrence.
+    fn location(&self, o: lsp_text.Out, a: lsp_front.Analysis, t: lsp_text.Text, at: lsp_names.Occ) -> lsp_text.Out {
+        let mut out = o;
+        out.lit(String.from("{{\"uri\":"));
+        out.string(lsp_text.path_to_uri(a.paths.get(at.file)));
+        out.lit(String.from(",\"range\":"));
+        out = self.range(out, t, at.start, at.end);
+        out.byte(125);
+        out
+    }
+
+    // textDocument/references, or with `here` textDocument/documentHighlight:
+    // those in the document itself, without its URI.
+    fn references(&mut self, d: lsp_json.Doc, id: i64, params: i64, here: bool) {
+        let mut o = lsp_text.new_out();
+        o.byte(91);
+        let r = self.at(d, params);
+        if r.ok {
+            let x = lsp_names.build(r.c.a, 0, 0);
+            let which = x.at(r.c.file, r.offset);
+            if which >= 0 {
+                let context = d.get(params, String.from("context"));
+                let declared = here || d.is_true(d.get(context, String.from("includeDeclaration")));
+                let list = x.uses(which);
+                let mut count: u64 = 0;
+                let mut file: u64 = 0;
+                let mut t = lsp_text.new_text(r.c.a.srcs.get(0));
+                let mut i: u64 = 0;
+                while i < list.len() {
+                    let u = list[i];
+                    if (declared || !u.decl) && (!here || u.file == r.c.file) {
+                        if u.file != file {
+                            file = u.file;
+                            t = lsp_text.new_text(r.c.a.srcs.get(file));
+                        }
+                        if count > 0 { o.byte(44); }
+                        count += 1;
+                        if here {
+                            o.lit(String.from("{{\"range\":"));
+                            o = self.range(o, t, u.start, u.end);
+                            o.byte(125);
+                        } else {
+                            o = self.location(o, r.c.a, t, u);
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+        o.byte(93);
+        self.reply(d, id, o);
+    }
+
+    fn reply_error(&self, d: lsp_json.Doc, id: i64, code: i64, message: Vec<i64>) {
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":"));
+        o = d.write(id, o);
+        o.lit(String.from(",\"error\":{{\"code\":"));
+        o.num(code);
+        o.lit(String.from(",\"message\":"));
+        o.string(message);
+        o.lit(String.from("}}}}"));
+        send(o);
+    }
+
+    fn prepare_rename(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let r = self.at(d, params);
+        if r.ok {
+            let x = lsp_names.build(r.c.a, 0, 0);
+            let which = x.at(r.c.file, r.offset);
+            if which >= 0 && x.occs[which as u64].kind != 0 {
+                let u = x.occs[which as u64];
+                self.reply(d, id, self.range(lsp_text.new_out(), lsp_text.new_text(r.c.a.srcs.get(u.file)), u.start, u.end));
+                return;
+            }
+        }
+        self.reply_null(d, id);
+    }
+
+    // The renamed program is checked before anything is answered: it must have
+    // no errors and every name in it must mean what it meant before.
+    fn rename(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let r = self.at(d, params);
+        let word = d.string(d.get(params, String.from("newName")));
+        if !r.ok {
+            self.reply_error(d, id, -32803, lsp_text.lit(String.from("the document is not part of a program that can be checked")));
+            return;
+        }
+        if !lsp_complete.is_name(word) {
+            self.reply_error(d, id, -32602, lsp_text.lit(String.from("the new name is not an identifier, or it is a keyword")));
+            return;
+        }
+        let a = r.c.a;
+        if a.types.len() == 0 {
+            self.reply_error(d, id, -32803, lsp_text.lit(String.from("the program has errors; rename needs one that checks")));
+            return;
+        }
+        let x = lsp_names.build(a, 0, 0);
+        let which = x.at(r.c.file, r.offset);
+        if which < 0 || x.occs[which as u64].kind == 0 {
+            self.reply_error(d, id, -32803, lsp_text.lit(String.from("this name cannot be renamed")));
+            return;
+        }
+        let list = x.uses(which);
+        let to = x.occs[which as u64];
+        let refusal = self.unresolved(x, to);
+        if refusal.len() > 0 {
+            self.reply_error(d, id, -32803, refusal);
+            return;
+        }
+        // The program's own files are below its entry file's directory.
+        let home = parent_of(a.paths.get(0));
+        let mut files: Vec<Vec<i64>> = Vec.new();
+        let mut texts: Vec<Vec<i64>> = Vec.new();
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"changes\":{{"));
+        let mut i: u64 = 0;
+        while i < list.len() {
+            let file = list[i].file;
+            let path = a.paths.get(file);
+            if home.found && !lsp_text.starts_with(path, home.dir) {
+                self.reply_error(d, id, -32803, lsp_text.lit(String.from("the name is declared or used in a library, which is not changed")));
+                return;
+            }
+            let src = a.srcs.get(file);
+            let t = lsp_text.new_text(src);
+            let mut text: Vec<i64> = Vec.new();
+            let mut done: u64 = 0;
+            if files.len() > 0 { o.byte(44); }
+            o.string(lsp_text.path_to_uri(path));
+            o.lit(String.from(":["));
+            let first = i;
+            while i < list.len() && list[i].file == file {
+                let u = list[i];
+                if i > first { o.byte(44); }
+                o.lit(String.from("{{\"range\":"));
+                o = self.range(o, t, u.start, u.end);
+                o.lit(String.from(",\"newText\":"));
+                o.string(word);
+                o.byte(125);
+                text = lsp_text.join(text, lsp_text.part(src, done, u.start));
+                text = lsp_text.join(text, word);
+                done = u.end;
+                i += 1;
+            }
+            o.byte(93);
+            text = lsp_text.join(text, lsp_text.from(src, done));
+            files.push(path);
+            texts.push(text);
+        }
+        o.lit(String.from("}}}}"));
+        let after = self.analyse(a.paths.get(0), files, texts, 1);
+        let mut same = after.ok && after.a.types.len() > 0;
+        if same {
+            let y = lsp_names.build(after.a, 0, 0);
+            same = y.occs.len() == x.occs.len();
+            if same {
+                let target = y.occs[which as u64];
+                let mut k: u64 = 0;
+                while k < x.occs.len() {
+                    let p = x.occs[k];
+                    let q = y.occs[k];
+                    if (p.at_file == to.at_file && p.at == to.at && p.kind == to.kind) != (q.at_file == target.at_file && q.at == target.at && q.kind == target.kind) { same = false; }
+                    k += 1;
+                }
+            }
+        }
+        if !same {
+            self.reply_error(d, id, -32803, lsp_text.lit(String.from("with the new name the program would not check or would mean something else")));
+            return;
+        }
+        self.reply(d, id, o);
+    }
+
+    // Why not every use of the name that occurrence `to` declares is known, or
+    // nothing: a token of that name the index could not resolve.
+    fn unresolved(&self, x: lsp_names.Index, to: lsp_names.Occ) -> Vec<i64> {
+        let name = lsp_text.part(x.a.srcs.get(to.at_file), to.at, to.at + (to.end - to.start));
+        let home = parent_of(x.a.paths.get(0));
+        let mut m: u64 = 0;
+        while m < x.a.srcs.size() {
+            // A library does not know the program's names.
+            if home.found && !lsp_text.starts_with(x.a.paths.get(m), home.dir) {
+                m += 1;
+                continue;
+            }
+            // A local is used only in the declaration around it.
+            let mut from: u64 = 0;
+            let mut stop: u64 = 0;
+            if to.kind >= 4 && to.kind <= 6 {
+                if m == to.at_file {
+                    let mut i = x.a.item_start(m);
+                    while i < x.a.item_end(m) {
+                        let s = x.a.tree.items[i].span;
+                        if s.start <= to.at && to.at <= s.end {
+                            from = s.start;
+                            stop = s.end;
+                        }
+                        i += 1;
+                    }
+                }
+            } else {
+                stop = x.a.srcs.get(m).len();
+            }
+            if stop > from {
+                let src = x.a.srcs.get(m);
+                let t = lsp_front.toks(src);
+                let mut i = t.first_at(from);
+                while i < t.t.len() && t.t[i].span.start < stop {
+                    let s = t.t[i].span;
+                    if t.tag(i) == 8 && s.end - s.start == name.len() && lsp_text.same(lsp_text.part(src, s.start, s.end), name) {
+                        let mut known = false;
+                        let mut k: u64 = 0;
+                        while k < x.occs.len() && !known {
+                            if x.occs[k].file == m && x.occs[k].start == s.start { known = true; }
+                            k += 1;
+                        }
+                        if !known {
+                            let p = lsp_text.new_text(src).position(s.start);
+                            let mut why = lsp_text.lit(String.from("cannot tell what this name means at "));
+                            why = lsp_text.join(why, x.a.paths.get(m));
+                            return lsp_text.join(why, lsp_text.lit(":{p.line + 1}:{p.character + 1}"));
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            m += 1;
+        }
+        Vec.new()
+    }
+
+    // The program with the document's text replaced by `text`, or not `ok`
+    // when it does not parse.
+    fn patched(&self, path: Vec<i64>, text: Vec<i64>, depth: u64) -> Checked {
+        let mut c = Checked { ok: false, file: 0, a: lsp_front.empty() };
+        let p = self.analyse(self.entry_for(path), Vec.from([path]), Vec.from([text]), depth);
+        if !p.ok || p.a.tree.items.len() == 0 { return c; }
+        let m = p.a.module_of(path, self.fold);
+        if m < 0 { return c; }
+        // A file the loader could not parse has a diagnostic and no names.
+        let mut i: u64 = 0;
+        while i < p.a.diags.len() {
+            if p.a.diags[i].code.len() > 2 && (p.a.diags[i].code.slice(0, 3) == String.from("T00")) && p.a.item_start(m as u64) == p.a.item_end(m as u64) { return c; }
+            i += 1;
+        }
+        if depth == 0 && p.a.diags.len() > 0 { return c; }
+        c.ok = true;
+        c.file = m as u64;
+        c.a = p.a;
+        c
+    }
+
+    // The open document of a request and the offset of its position, without
+    // checking anything.
+    fn place(&self, d: lsp_json.Doc, params: i64) -> Place {
+        let none = Place { ok: false, path: Vec.new(), text: Vec.new(), offset: 0 };
+        let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
+        if !d.is_string(uri) { return none; }
+        let at = self.find_doc(d.string(uri));
+        if at < 0 { return none; }
+        let pos = d.get(params, String.from("position"));
+        let line = d.get(pos, String.from("line"));
+        let ch = d.get(pos, String.from("character"));
+        if !d.is_uint(line) || !d.is_uint(ch) { return none; }
+        let text = self.texts[at as u64];
+        Place { ok: true, path: self.paths[at as u64], text: text, offset: lsp_text.new_text(text).offset(d.num[line as u64] as u64, d.num[ch as u64] as u64) }
+    }
+
+    fn complete(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let mut items: Vec<lsp_complete.Item> = Vec.new();
+        let w = self.place(d, params);
+        if w.ok {
+            // The unfinished name around the cursor.
+            let mut from = w.offset;
+            while from > 0 && lsp_complete.is_name_byte(w.text[from - 1]) { from -= 1; }
+            let mut to = w.offset;
+            while to < w.text.len() && lsp_complete.is_name_byte(w.text[to]) { to += 1; }
+            let after = lsp_text.from(w.text, to);
+            if from > 0 && w.text[from - 1] == 46 && !(from > 1 && w.text[from - 2] == 46) {
+                // After a dot: look at the program without it.
+                let end = from - 1;
+                let before = lsp_text.part(w.text, 0, end);
+                let mut k: u64 = 0;
+                while k < 2 && items.len() == 0 {
+                    let mut text = before;
+                    if k == 1 { text.push(59); }
+                    let c = self.patched(w.path, lsp_text.join(text, after), 2);
+                    if c.ok { items = lsp_complete.members(lsp_names.build(c.a, c.file, end), c.file, end); }
+                    k += 1;
+                }
+            } else {
+                // Otherwise with something that parses where the name is: a
+                // number, a statement, a type, a declaration or nothing.
+                let before = lsp_text.part(w.text, 0, from);
+                let fill: Vec<String> = Vec.from([String.from("0"), String.from("0;"), String.from("i64"), String.from(" "), String.from("i64;")]);
+                let mut k: u64 = 0;
+                while k < fill.len() && items.len() == 0 {
+                    let text = lsp_text.join(lsp_text.join(before, lsp_text.lit(fill[k])), after);
+                    let c = self.patched(w.path, text, 0);
+                    if c.ok { items = lsp_complete.names(lsp_names.build(c.a, c.file, from), c.file); }
+                    k += 1;
+                }
+            }
+        }
+        let mut o = lsp_text.new_out();
+        o.byte(91);
+        let mut i: u64 = 0;
+        while i < items.len() {
+            if i > 0 { o.byte(44); }
+            o.lit(String.from("{{\"label\":"));
+            o.string(lsp_text.lit(items[i].label));
+            o.lit(String.from(",\"kind\":"));
+            o.num(items[i].kind);
+            if items[i].detail.len() > 0 {
+                o.lit(String.from(",\"detail\":"));
+                o.string(items[i].detail);
+            }
+            o.byte(125);
+            i += 1;
+        }
+        o.byte(93);
+        self.reply(d, id, o);
+    }
+
+    fn signature(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let w = self.place(d, params);
+        let mut site = lsp_complete.Site { found: false, start: 0, end: 0, open: 0, argument: 0 };
+        if w.ok { site = lsp_complete.call_at(w.text, w.offset); }
+        let mut label: Vec<i64> = Vec.new();
+        if site.found {
+            // The program with the call written as `name()`: from its `(` on,
+            // up to the cursor and over the `)` that may follow, is left out.
+            let mut to = w.offset;
+            while to < w.text.len() && w.text[to] == 32 { to += 1; }
+            if to < w.text.len() && w.text[to] == 41 { to += 1; }
+            let name = lsp_text.part(w.text, site.start, site.end);
+            let mut k: u64 = 0;
+            while k < 2 && label.len() == 0 {
+                let member = site.start > 0 && w.text[site.start - 1] == 46;
+                let mut before = lsp_text.part(w.text, 0, site.start);
+                if member { before = lsp_text.part(w.text, 0, site.start - 1); } else { before.push(48); }
+                if k == 1 { before.push(59); }
+                let text = lsp_text.join(before, lsp_text.from(w.text, to));
+                let mut list: Vec<lsp_complete.Item> = Vec.new();
+                if member {
+                    let end = site.start - 1;
+                    let c = self.patched(w.path, text, 2);
+                    if c.ok { list = lsp_complete.members(lsp_names.build(c.a, c.file, end), c.file, end); }
+                } else {
+                    let c = self.patched(w.path, text, 0);
+                    if c.ok { list = lsp_complete.names(lsp_names.build(c.a, c.file, site.start), c.file); }
+                }
+                let mut i: u64 = 0;
+                while i < list.len() {
+                    if label.len() == 0 && lsp_text.same(lsp_text.lit(list[i].label), name) { label = list[i].detail; }
+                    i += 1;
+                }
+                k += 1;
+            }
+        }
+        // The parameters: the parts of the first `(..)` of the heading, without `self`.
+        let mut starts: Vec<u64> = Vec.new();
+        let mut ends: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        let mut depth: u64 = 0;
+        let mut from: u64 = 0;
+        while i < label.len() {
+            let c = label[i];
+            if c == 40 || c == 91 || c == 60 {
+                depth += 1;
+                if c == 40 && depth == 1 { from = i + 1; }
+            }
+            let closes = c == 41 || c == 93 || (c == 62 && i > 0 && label[i - 1] != 45);
+            if from > 0 && ((c == 44 && depth == 1) || (c == 41 && depth == 1)) {
+                while from < i && label[from] == 32 { from += 1; }
+                let part = lsp_text.part(label, from, i);
+                let own = part.len() >= 4 && lsp_text.same(lsp_text.from(part, part.len() - 4), lsp_text.lit(String.from("self")));
+                if part.len() > 0 && !own {
+                    starts.push(from);
+                    ends.push(i);
+                }
+                from = i + 1;
+                if c == 41 { break; }
+            }
+            if closes && depth > 0 { depth -= 1; }
+            i += 1;
+        }
+        if label.len() == 0 {
+            self.reply_null(d, id);
+            return;
+        }
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"signatures\":[{{\"label\":"));
+        o.string(label);
+        o.lit(String.from(",\"parameters\":["));
+        i = 0;
+        while i < starts.len() {
+            if i > 0 { o.byte(44); }
+            o.lit(String.from("{{\"label\":["));
+            o.num(starts[i] as i64);
+            o.byte(44);
+            o.num(ends[i] as i64);
+            o.lit(String.from("]}}"));
+            i += 1;
+        }
+        o.lit(String.from("]}}],\"activeSignature\":0,\"activeParameter\":"));
+        o.num(site.argument as i64);
+        o.byte(125);
+        self.reply(d, id, o);
+    }
+
+    // textDocument/semanticTokens/full: per name its line and column relative
+    // to the one before, its length, type and whether it is the declaration.
+    fn semantic(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let mut o = lsp_text.new_out();
+        o.lit(String.from("{{\"data\":["));
+        let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
+        if d.is_string(uri) {
+            let c = self.check(d.string(uri));
+            if c.ok {
+                let x = lsp_names.build(c.a, 0, 0);
+                let list = x.in_file(c.file);
+                let t = lsp_text.new_text(c.a.srcs.get(c.file));
+                let mut line: u64 = 0;
+                let mut column: u64 = 0;
+                let mut i: u64 = 0;
+                while i < list.len() {
+                    let u = list[i];
+                    let p = t.position(u.start);
+                    if i > 0 { o.byte(44); }
+                    o.num((p.line - line) as i64);
+                    o.byte(44);
+                    if p.line == line { o.num((p.character - column) as i64); } else { o.num(p.character as i64); }
+                    o.byte(44);
+                    o.num((u.end - u.start) as i64);
+                    o.byte(44);
+                    o.num(u.kind);
+                    if u.decl { o.lit(String.from(",1")); } else { o.lit(String.from(",0")); }
+                    line = p.line;
+                    column = p.character;
+                    i += 1;
+                }
+            }
+        }
+        o.lit(String.from("]}}"));
+        self.reply(d, id, o);
+    }
+
+    // workspace/symbol: the declarations of the programs of the open documents
+    // whose name contains the query.
+    fn workspace(&mut self, d: lsp_json.Doc, id: i64, params: i64) {
+        let query = d.string(d.get(params, String.from("query")));
+        let mut o = lsp_text.new_out();
+        o.byte(91);
+        let mut count: u64 = 0;
+        let mut entries: Vec<Vec<i64>> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.paths.len() {
+            let entry = self.key(self.entry_for(self.paths[i]));
+            let mut known = false;
+            let mut k: u64 = 0;
+            while k < entries.len() {
+                if lsp_text.same(entries[k], entry) { known = true; }
+                k += 1;
+            }
+            if !known {
+                entries.push(entry);
+                let p = self.program(self.paths[i]);
+                let mut m: u64 = 0;
+                while p.ok && m < p.a.names.size() {
+                    let list = p.a.symbols(m);
+                    let t = lsp_text.new_text(p.a.srcs.get(m));
+                    k = 0;
+                    while k < list.len() {
+                        if lsp_text.contains(list[k].name, query) {
+                            if count > 0 { o.byte(44); }
+                            count += 1;
+                            o.lit(String.from("{{\"name\":"));
+                            o.string(list[k].name);
+                            o.lit(String.from(",\"kind\":"));
+                            o.num(list[k].kind);
+                            o.lit(String.from(",\"location\":{{\"uri\":"));
+                            o.string(lsp_text.path_to_uri(p.a.paths.get(m)));
+                            o.lit(String.from(",\"range\":"));
+                            o = self.range(o, t, list[k].n0, list[k].n1);
+                            o.lit(String.from("}}}}"));
+                        }
+                        k += 1;
+                    }
+                    m += 1;
+                }
+            }
+            i += 1;
+        }
+        o.byte(93);
+        self.reply(d, id, o);
+    }
+
     fn format(&self, d: lsp_json.Doc, id: i64, params: i64) {
         let uri = d.get(d.get(params, String.from("textDocument")), String.from("uri"));
         if !d.is_string(uri) {
@@ -562,7 +1086,13 @@ impl Server {
     fn initialize(&self, d: lsp_json.Doc, id: i64) {
         let mut o = lsp_text.new_out();
         o.lit(String.from("{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,"));
-        o.lit(String.from("\"documentSymbolProvider\":true,\"documentFormattingProvider\":true}},"));
+        o.lit(String.from("\"documentSymbolProvider\":true,\"documentFormattingProvider\":true,"));
+        o.lit(String.from("\"referencesProvider\":true,\"documentHighlightProvider\":true,\"workspaceSymbolProvider\":true,"));
+        o.lit(String.from("\"renameProvider\":{{\"prepareProvider\":true}},\"completionProvider\":{{\"triggerCharacters\":[\".\"]}},"));
+        o.lit(String.from("\"signatureHelpProvider\":{{\"triggerCharacters\":[\"(\",\",\"]}},"));
+        o.lit(String.from("\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":"));
+        o.lit(lsp_names.token_types());
+        o.lit(String.from(",\"tokenModifiers\":[\"declaration\"]}},\"full\":true}}}},"));
         o.lit(String.from("\"serverInfo\":{{\"name\":\"trainlsp\",\"version\":\""));
         o.lit(version());
         o.lit(String.from("\"}}}}"));
@@ -616,6 +1146,22 @@ impl Server {
             self.symbols(d, id, params);
         } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/formatting"))) {
             self.format(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/references"))) {
+            self.references(d, id, params, false);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/documentHighlight"))) {
+            self.references(d, id, params, true);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/prepareRename"))) {
+            self.prepare_rename(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/rename"))) {
+            self.rename(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/completion"))) {
+            self.complete(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/signatureHelp"))) {
+            self.signature(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("textDocument/semanticTokens/full"))) {
+            self.semantic(d, id, params);
+        } else if lsp_text.same(method, lsp_text.lit(String.from("workspace/symbol"))) {
+            self.workspace(d, id, params);
         } else if id >= 0 {
             let mut o = lsp_text.new_out();
             o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":"));
@@ -632,6 +1178,9 @@ impl Server {
 }
 
 struct Checked { ok: bool, file: u64, a: lsp_front.Analysis }
+
+// An open document and an offset in it.
+struct Place { ok: bool, path: Vec<i64>, text: Vec<i64>, offset: u64 }
 
 struct At { ok: bool, offset: u64, c: Checked }
 
