@@ -13,6 +13,19 @@ fixed number of cases; the end-to-end property links one executable per case,
 so keep its case count small. A failing case prints a minimal counterexample:
 turn it into an ordinary regression test before fixing the bug.
 
+Without Rust, with an installed Train-written toolchain (what the Linux CI
+workflow `toolchain-linux.yml` does first):
+
+    python3 scripts/trainself_bootstrap.py --install DIR      # after a change to selfhost/: --update too
+    python3 scripts/trainself_suite.py DIR/trainself          # every program of tests/, via clang
+    python3 scripts/trainself_suite.py DIR/trainself --backend native --tool memcheck
+
+The last form runs the produced programs under Valgrind (`memcheck`,
+`helgrind` or `drd`). A program that ends with live heap objects fails.
+`scripts/perf_check.py DIR/trainself` compares instruction counts with
+`benches/instructions.json`; after a deliberate change record new ones with
+`--update`, using the clang version named in that file.
+
 ## Adding a language test
 
 - `tests/run-pass/NAME.train` plus `NAME.out`: the program must print exactly `NAME.out`.

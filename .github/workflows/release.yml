@@ -15,7 +15,12 @@ permissions:
   contents: read
 
 jobs:
+  # No archive without the full check of the toolchain, parity included.
+  gate:
+    uses: ./.github/workflows/toolchain-linux.yml
+
   package:
+    needs: gate
     strategy:
       fail-fast: false
       matrix:
@@ -78,34 +83,6 @@ jobs:
           call train test || exit /b 1
           call train fmt --check || exit /b 1
           call train lint || exit /b 1
-      # The Depot's system packages, fetched from the registry and used on
-      # this platform (tests/packages-smoke). It needs the network, so a
-      # failure here is reported but does not stop the archives.
-      - name: Depot packages on this platform (Unix)
-        if: runner.os != 'Windows'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -eu
-          export TRAIN_HOME="$RUNNER_TEMP/train-home"
-          export PATH="$TRAIN_HOME/bin:$PATH"
-          cd tests/packages-smoke
-          train depart -q | tee smoke.txt
-          if grep -q '^FAIL' smoke.txt; then exit 1; fi
-          test "$(grep -c '^ok ' smoke.txt)" = 9
-      - name: Depot packages on this platform (Windows)
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: cmd
-        run: |
-          set "TRAIN_HOME=%RUNNER_TEMP%\train-home"
-          set "PATH=%TRAIN_HOME%\bin;%PATH%"
-          cd tests\packages-smoke || exit /b 1
-          call train depart -q > smoke.txt
-          type smoke.txt
-          findstr /b /c:"FAIL" smoke.txt && exit /b 1
-          findstr /b /c:"ok websocket" smoke.txt || exit /b 1
-          findstr /b /c:"ok fs" smoke.txt || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
           name: train-${{ matrix.os }}
@@ -114,3 +91,57 @@ jobs:
             dist/train-*.zip
             dist/train-*.sha256
           if-no-files-found: error
+
+  # The Depot's system packages, fetched from the registry and used on each
+  # platform (tests/packages-smoke). Unlike everything above this needs the
+  # network and trainlang.xyz, so it is a job of its own that cannot fail the
+  # release: read its result.
+  packages-network:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
+    name: Depot packages over the network (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: train-${{ matrix.os }}
+          path: dist
+      - name: Install and use the packages (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/unpacked"; mkdir -p "$work"
+          tar -xzf dist/train-*.tar.gz -C "$work"
+          export TRAIN_HOME="$RUNNER_TEMP/train-home"
+          "$work"/train-*/install.sh
+          export PATH="$TRAIN_HOME/bin:$PATH"
+          cd tests/packages-smoke
+          train depart -q | tee smoke.txt
+          if grep -q '^FAIL' smoke.txt; then exit 1; fi
+          test "$(grep -c '^ok ' smoke.txt)" = 9
+      - name: Install and use the packages (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\unpacked" || exit /b 1
+          for %%Z in (dist\train-*.zip) do tar -xf "%%Z" -C "%RUNNER_TEMP%\unpacked" || exit /b 1
+          set "TRAIN_HOME=%RUNNER_TEMP%\train-home"
+          for /d %%D in ("%RUNNER_TEMP%\unpacked\train-*") do call "%%D\install.cmd" || exit /b 1
+          set "PATH=%TRAIN_HOME%\bin;%PATH%"
+          cd tests\packages-smoke || exit /b 1
+          call train depart -q > smoke.txt
+          type smoke.txt
+          findstr /b /c:"FAIL" smoke.txt && exit /b 1
+          findstr /b /c:"ok websocket" smoke.txt || exit /b 1
+          findstr /b /c:"ok fs" smoke.txt || exit /b 1
