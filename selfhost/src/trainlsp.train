@@ -5,6 +5,7 @@ board lsp_fmt;
 board lsp_names;
 board lsp_complete;
 board loader;
+board libs;
 
 // Signal's counterpart written in Train: the language server over standard
 // input and output (JSON-RPC with `Content-Length` framing), a port of
@@ -35,7 +36,7 @@ unsafe extern "C" fn loco_stdout_binary();
 unsafe extern "C" fn loco_flush();
 unsafe extern "C" fn putchar(byte: i32) -> i32;
 
-fn version() -> String { String.from("2.3.0") }
+fn version() -> String { libs.version() }
 
 // The next byte of standard input, or -1 at the end.
 fn next_byte() -> i64 {
