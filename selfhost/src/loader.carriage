@@ -359,6 +359,8 @@ struct Loader {
     ov_keys: Table,
     ov_srcs: Table,
     fold: bool,
+    // The entry file is a library, which needs no `depart` (`!library`, D-113).
+    library: bool,
     // The platform whose carriage variants are loaded (`windows`, `macos`,
     // `linux`; D-101), from the request's `!platform=` line. Empty: none.
     platform: Vec<i64>,
@@ -551,7 +553,7 @@ impl Loader {
             }
             i += 1;
         }
-        if is_entry && !has_depart && self.diags.len() == 0 {
+        if is_entry && !has_depart && !self.library && self.diags.len() == 0 {
             let end = self.srcs.get(m).len();
             self.diag(String.from("T0012"), String.from("no `depart` block found"), m, end, end);
             self.dress(String.from("the program needs an entry point"), String.from("Add an entry point:\n\ndepart {{\n    say(\"All aboard!\");\n}}"));
@@ -844,6 +846,7 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
     let mut pkg_dirs = new_table();
     let mut railway_unavailable = false;
     let mut no_railway = false;
+    let mut library = false;
     let mut platform: Vec<i64> = Vec.new();
     while at < request.len() {
         let line = trim(line_at(request, at));
@@ -860,6 +863,8 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
             // "platform="
             let key: Vec<i64> = Vec.from([112, 108, 97, 116, 102, 111, 114, 109, 61]);
             if same(rest, Vec.from([110, 111, 45, 114, 97, 105, 108, 119, 97, 121])) { no_railway = true; }
+            // "library"
+            else if same(rest, Vec.from([108, 105, 98, 114, 97, 114, 121])) { library = true; }
             else if starts_with(rest, key) {
                 platform = Vec.new();
                 k = key.len();
@@ -903,6 +908,7 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
         root: dir_of(entry),
         railway: lib,
         railway_unavailable: railway_unavailable,
+        library: library,
         railway_reported: false,
         no_railway: no_railway,
         pkg_names: pkg_names,

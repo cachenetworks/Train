@@ -446,6 +446,7 @@ pub fn check_program_in(
         }
 
         if is_entry
+            && !libs.library
             && !items.iter().any(|i| matches!(i, Item::Depart { .. }))
             && !diagnostics.iter().any(|d| d.span.file == file)
         {
@@ -582,8 +583,75 @@ pub fn emit_object_backend(
         let (l, c) = f.line_col(span.start as usize);
         (f.path.to_string_lossy().replace('\\', "/"), l as u32, c as u32)
     };
-    let options = train_codegen::Options { opt, backend, debug_info, target: target.map(str::to_string) };
+    let library = libs::library_options().library;
+    let options = train_codegen::Options { opt, backend, debug_info, target: target.map(str::to_string), library };
     train_codegen::compile_object(program, info, &options, &locate).map_err(CompileError::Codegen)
+}
+
+/// Why a library without exported functions is not built.
+const NO_EXPORTS: &str = "the library exports nothing: declare a function `pub extern \"C\" fn name(...)`";
+
+/// The file name of the shared library `stem` for the target.
+pub fn library_name(stem: &str, target: Option<&str>) -> String {
+    match target.map_or_else(host_platform, platform_of_target) {
+        "windows" => format!("{stem}.dll"),
+        "macos" => format!("lib{stem}.dylib"),
+        _ => format!("lib{stem}.so"),
+    }
+}
+
+/// A C header declaring the exported functions of the library `name`.
+/// Parameter names are comments: any Train name is allowed there, a C or C++
+/// keyword included.
+pub fn c_header(checked: &Checked, name: &str) -> String {
+    let Some((program, info)) = &checked.program else { return String::new() };
+    let c_type = |ty: train_types::Ty| {
+        use train_types::Ty;
+        match ty {
+            Ty::I8 => "int8_t",
+            Ty::U8 => "uint8_t",
+            Ty::I16 => "int16_t",
+            Ty::U16 => "uint16_t",
+            Ty::I32 => "int32_t",
+            Ty::U32 => "uint32_t",
+            Ty::I64 => "int64_t",
+            Ty::U64 => "uint64_t",
+            Ty::F32 => "float",
+            Ty::F64 => "double",
+            Ty::Bool => "bool",
+            _ => "void",
+        }
+    };
+    let guard: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    let mut out = format!(
+        "/* The C functions of the Train library {name}. Written by train; do not edit. */\n\
+         #ifndef TRAIN_LIBRARY_{guard}_H\n#define TRAIN_LIBRARY_{guard}_H\n\n\
+         #include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n"
+    );
+    // By name, so that the order carriages are loaded in does not matter.
+    let mut declared = std::collections::BTreeMap::new();
+    for m in program {
+        for item in &m.items {
+            let train_ast::Item::Fn(f) = item else { continue };
+            let Some((symbol, key)) = info.exports.iter().find(|(symbol, _)| f.exported && *symbol == f.name) else {
+                continue;
+            };
+            let sig = &info.fns[key];
+            let params: Vec<String> =
+                f.params.iter().zip(&sig.params).map(|(p, &ty)| format!("{} /* {} */", c_type(ty), p.name)).collect();
+            let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+            declared.insert(symbol, format!("{} {symbol}({params});\n", c_type(sig.ret)));
+        }
+    }
+    out.extend(declared.into_values());
+    out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
+    out
+}
+
+/// The C symbols of the `pub extern "C"` functions, in source order.
+pub fn exports(checked: &Checked) -> Vec<String> {
+    checked.program.iter().flat_map(|(_, info)| info.exports.iter().map(|(symbol, _)| symbol.clone())).collect()
 }
 
 /// Name of an executable on the host platform.
@@ -600,7 +668,7 @@ pub fn link(object: &Path, output: &Path) -> Result<(), CompileError> {
 /// Link for `target`. A foreign target needs `TRAIN_LINKER`: an MSVC-style
 /// linker for Windows targets, a `cc`-style driver otherwise.
 pub fn link_for(object: &Path, output: &Path, target: Option<&str>) -> Result<(), CompileError> {
-    link_debug(object, output, target, false, &[])
+    link_debug(object, output, target, false, &[], None)
 }
 /// Prefix of a native input naming a system library (`lib:m` links `-lm`
 /// or `m.lib`) rather than a file.
@@ -641,12 +709,24 @@ fn native_inputs(inputs: &[PathBuf], windows: bool) -> Result<Vec<std::ffi::OsSt
         .collect()
 }
 
+/// What the linker is told to keep visible: a linker version script, or the
+/// list of names that Apple's linker reads.
+fn export_list(symbols: &[String], macos: bool) -> String {
+    if macos {
+        return symbols.iter().map(|s| format!("_{s}\n")).collect();
+    }
+    let names: String = symbols.iter().map(|s| format!(" {s};")).collect();
+    format!("{{ global:{names} local: *; }};\n")
+}
+
 fn link_debug(
     object: &Path,
     output: &Path,
     target: Option<&str>,
     debug: bool,
     inputs: &[PathBuf],
+    // A shared library with these symbols instead of an executable.
+    exports: Option<&[String]>,
 ) -> Result<(), CompileError> {
     let override_linker = std::env::var_os("TRAIN_LINKER");
     if target.is_some() && override_linker.is_none() {
@@ -705,10 +785,40 @@ fn link_debug(
             // Sockets have their own system library, which a package cannot
             // ask for; an unused import library costs nothing (D-102).
             .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "kernel32.lib", "ws2_32.lib"]);
+        if let Some(symbols) = exports {
+            cmd.arg("/DLL").args(symbols.iter().map(|s| format!("/EXPORT:{s}")));
+        }
         cmd
     } else {
         let mut cmd = Command::new(override_linker.unwrap_or_else(|| "cc".into()));
         cmd.arg(object).arg("-o").arg(output);
+        if let Some(symbols) = exports {
+            let list = object.with_extension("exports");
+            let macos = target.map_or_else(host_platform, platform_of_target) == "macos";
+            std::fs::write(&list, export_list(symbols, macos)).map_err(|e| CompileError::Io(list.clone(), e))?;
+            let name = output.file_name().unwrap_or_default();
+            let mut linker = |arg: &std::ffi::OsStr| {
+                cmd.arg("-Xlinker").arg(arg);
+            };
+            if macos {
+                let mut install = std::ffi::OsString::from("@rpath/");
+                install.push(name);
+                linker("-install_name".as_ref());
+                linker(&install);
+                linker("-exported_symbols_list".as_ref());
+                linker(list.as_ref());
+                cmd.arg("-dynamiclib");
+            } else {
+                linker("-soname".as_ref());
+                linker(name);
+                linker("--version-script".as_ref());
+                linker(list.as_ref());
+                // Missing symbols are errors, as for an executable.
+                linker("-z".as_ref());
+                linker("defs".as_ref());
+                cmd.arg("-shared");
+            }
+        }
         cmd
     };
     if needs_tasks {
@@ -771,7 +881,7 @@ pub fn build_executable_backend(
 ) -> Result<(), CompileError> {
     build_executable_configured(
         checked,
-        BuildOptions { opt, target, debug_info, backend, native_inputs: &[] },
+        BuildOptions { opt, target, debug_info, backend, ..Default::default() },
         work_dir,
         output,
     )
@@ -785,6 +895,8 @@ pub struct BuildOptions<'a> {
     pub debug_info: bool,
     pub backend: train_codegen::Backend,
     pub native_inputs: &'a [PathBuf],
+    /// Link a shared library of the exported functions, not an executable.
+    pub library: bool,
 }
 
 impl Default for BuildOptions<'_> {
@@ -795,6 +907,7 @@ impl Default for BuildOptions<'_> {
             debug_info: false,
             backend: train_codegen::Backend::default(),
             native_inputs: &[],
+            library: false,
         }
     }
 }
@@ -805,7 +918,11 @@ pub fn build_executable_configured(
     work_dir: &Path,
     output: &Path,
 ) -> Result<(), CompileError> {
-    let BuildOptions { opt, target, debug_info, backend, native_inputs } = options;
+    let BuildOptions { opt, target, debug_info, backend, native_inputs, library } = options;
+    let symbols = library.then(|| exports(checked));
+    if symbols.as_ref().is_some_and(Vec::is_empty) {
+        return Err(CompileError::Link(NO_EXPORTS.into()));
+    }
     let object = emit_object_backend(checked, opt, target, debug_info, backend)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;
     let stem = output.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
@@ -815,5 +932,5 @@ pub fn build_executable_configured(
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|e| CompileError::Io(parent.to_path_buf(), e))?;
     }
-    link_debug(&obj_path, output, target, debug_info, native_inputs)
+    link_debug(&obj_path, output, target, debug_info, native_inputs, symbols.as_deref())
 }

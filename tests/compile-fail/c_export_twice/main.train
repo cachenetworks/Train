@@ -1,0 +1,7 @@
+// error: T0085
+// C symbols have no carriage in front of them.
+board other;
+
+pub extern "C" fn twice(x: i64) -> i64 { x + x }
+
+depart { say(other.half(2)); }

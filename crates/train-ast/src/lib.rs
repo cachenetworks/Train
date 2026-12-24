@@ -82,6 +82,8 @@ pub struct FnDecl {
     pub unsafe_fn: bool,
     /// Declared `pub`: callable from other modules.
     pub public: bool,
+    /// Declared `pub extern "C"`: also callable from C, by its bare name.
+    pub exported: bool,
     pub name: String,
     pub name_span: Span,
     /// Type parameters: `fn name<T, U>(...)`.

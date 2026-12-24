@@ -970,8 +970,37 @@ freight {
 
 Relative paths resolve from the project root, and aliases determine link order
 lexicographically. Absolute paths are also allowed. Pointers, callbacks,
-variadics, aggregate layouts, automatic library discovery and exports remain
+variadics, aggregate layouts and automatic library discovery remain
 *Proposed*.
+
+### 11.7 C exports and shared libraries
+
+```train
+pub extern "C" fn area(w: i32, h: i32) -> i32 { w * h }
+```
+
+A `pub extern "C" fn` is an ordinary function, which other carriages can call,
+that C can call too. Its C symbol is its name without the carriage. It is a
+free function without type parameters; parameters are `i8` to `i64`, `u8` to
+`u64`, `f32`, `f64` or `bool`, and so is the result, if there is one. Text and
+other values that own memory cannot cross. The symbol is an ASCII name that is
+not a word of C or C++, `main`, or a name the runtimes use (`malloc`, or one
+that starts with `_`, `rt_` or `train_`, for example). A program exports a
+symbol once and does not import it as well. Violations are `T0085`, and an ABI
+other than `"C"` is `T0084`.
+
+A **shared library** holds the exported functions of its entry file and of every
+carriage and package it boards, and shows no other symbol. It has no `depart`
+that runs, and needs none. `trainc lib.train --emit lib [--header FILE]` and
+`trainself lib.train --shared [--header FILE]` write `liblib.so`,
+`liblib.dylib` or `lib.dll`; `train assemble --lib` builds `src/lib.carriage`
+of a project to `build/<profile>/` with a C header beside it. A library that
+exports nothing is an error. The native back end (`--backend native`) does not
+make libraries.
+
+Any thread of the host may call an exported function, several at once. Nothing
+has to be started or stopped. A panic in the library ends the whole process
+with status 101, as in a Train program.
 
 ## Experimental bootstrap interpreter
 

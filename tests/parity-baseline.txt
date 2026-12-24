@@ -17,6 +17,12 @@ compile-fail/async_unknown
 compile-fail/borrow_arithmetic
 compile-fail/builtin_method_arity
 compile-fail/builtin_type_receiver
+compile-fail/c_export_abi
+compile-fail/c_export_imported
+compile-fail/c_export_not_a_function
+compile-fail/c_export_private
+compile-fail/c_export_rules
+compile-fail/c_export_twice
 compile-fail/cast_errors
 compile-fail/char_errors
 compile-fail/char_type_errors
@@ -147,6 +153,7 @@ compile-fail/recursive_struct
 compile-fail/result_operand
 compile-fail/result_return
 compile-fail/say_arg_count
+compile-fail/script_line_late
 compile-fail/self_outside_impl
 compile-fail/signal_payload
 compile-fail/signal_type
@@ -323,6 +330,7 @@ run-pass/advanced
 run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
+run-pass/c_export
 run-pass/cast_compare
 run-pass/chars
 run-pass/closures_contextual
@@ -334,7 +342,9 @@ run-pass/collections
 run-pass/control_flow
 run-pass/conversions_equality
 run-pass/core_slice_raw_named
+run-pass/expected_types_reach_literals
 run-pass/float_formats
+run-pass/float_text_stored
 run-pass/floats
 run-pass/foreign
 run-pass/foreign_floats
@@ -352,6 +362,7 @@ run-pass/large_frame
 run-pass/lifetimes
 run-pass/module_entry_core
 run-pass/module_entry_types
+run-pass/module_let_scope
 run-pass/module_local_closure
 run-pass/module_local_name
 run-pass/module_local_scope
@@ -376,11 +387,13 @@ run-pass/railway_text_order
 run-pass/raw_name_shadowed
 run-pass/register_pressure
 run-pass/scalar_cast
+run-pass/script_line
 run-pass/shadowing_and_blocks
 run-pass/signals_fifo
 run-pass/store_expected_type
 run-pass/string_byte
 run-pass/string_traits
+run-pass/struct_literal_in_condition
 run-pass/structs_enums
 run-pass/task_modules
 run-pass/tasks

@@ -16,6 +16,7 @@ board prelude;
 board loader;
 board libs;
 board sys;
+board clib;
 
 // The libraries a compile uses, found once per run (`find_libs`).
 pub struct Libs {
@@ -42,6 +43,8 @@ pub struct Libs {
     // `--unstable-raw` and `--no-core` (RFC 0004), see `with_switches`.
     pub unstable_raw: bool,
     pub no_core: bool,
+    // The entry is a library for other languages, see `for_library`.
+    pub library: bool,
 }
 
 // `found` for a compilation with these switches. Without the core library
@@ -55,6 +58,15 @@ pub fn with_switches(found: Libs, unstable_raw: bool, no_core: bool) -> Libs {
         out.core_path = Vec.new();
         out.core = Vec.new();
     }
+    out
+}
+
+// `found` for compiling a library: the entry needs no `depart`, and the IR has
+// the exported C functions in place of a `main` (D-113).
+pub fn for_library(found: Libs) -> Libs {
+    let mut out = found;
+    out.library = true;
+    out.tail = sys.cat(out.tail, sys.b(String.from("\n!library")));
     out
 }
 
@@ -75,6 +87,7 @@ fn no_core(code: String, message: String, help: String) -> Libs {
         railway_help: String.new(),
         unstable_raw: false,
         no_core: false,
+        library: false,
     }
 }
 
@@ -166,6 +179,9 @@ pub struct Built {
     pub srcs: loader.Table,
     pub modules: u64,
     pub ranks: Vec<u64>,
+    // The C symbols a library exports and their C declarations.
+    pub exports: Vec<String>,
+    pub declared: String,
 }
 
 struct Acc {
@@ -192,7 +208,7 @@ impl Acc {
 }
 
 fn done(acc: Acc, ok: bool, ir: String) -> Built {
-    Built { ok: ok, diags: acc.lines, list: acc.list, ir: ir, paths: acc.paths, srcs: acc.srcs, modules: acc.modules, ranks: acc.ranks }
+    Built { ok: ok, diags: acc.lines, list: acc.list, ir: ir, paths: acc.paths, srcs: acc.srcs, modules: acc.modules, ranks: acc.ranks, exports: Vec.new(), declared: String.new() }
 }
 
 // The first line of `request`: the entry path.
@@ -363,6 +379,8 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         loc.dir = Vec.from([46]);
         if here.ok { loc.dir = here.text; }
     }
+    loc.library = found.library;
+    loc.dll = found.library && sys.sep() == 92;
     let generated = llvm.generate_at(program, checked.types, loc);
     // What the backend cannot generate, located in its module like every
     // other diagnostic.
@@ -376,7 +394,12 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         i += 1;
     }
     if generated.diags.len() > 0 { return done(acc, false, String.new()); }
-    done(acc, true, generated.code)
+    let mut built = done(acc, true, generated.code);
+    if found.library {
+        built.exports = clib.exports(program);
+        built.declared = clib.declarations(program);
+    }
+    built
 }
 
 // Write `ir` to `path` by sending standard output there for a moment.

@@ -1,0 +1,31 @@
+// A `let` named like a function or a boarded carriage hides it to the end of
+// its own function only, not in the later methods of the `impl` or trait.
+board gauge;
+board dial;
+
+struct Needle { base: i64 }
+
+trait Reads {
+    fn twice(&self) -> i64 { let gauge = 2; gauge * self.raw() }
+    fn plus(&self) -> i64 { gauge.level() + self.raw() }
+    fn raw(&self) -> i64;
+}
+
+impl Reads for Needle {
+    fn raw(&self) -> i64 { let gauge = self.base; gauge }
+}
+
+impl Needle {
+    fn shifted(&self) -> i64 { let gauge = self.base; gauge + 1 }
+    fn read(&self) -> i64 { gauge.level() + self.base }
+}
+
+depart {
+    let n = Needle { base: 1 };
+    say(n.shifted());
+    say(n.read());
+    say(n.twice());
+    say(n.plus());
+    say(dial.check(4));
+    say(dial.check(7));
+}

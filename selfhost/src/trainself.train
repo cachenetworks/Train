@@ -12,6 +12,8 @@ board libs;
 board report;
 board irlink;
 board native;
+board clib;
+board sys;
 
 // The Train compiler's command line, written in Train:
 //
@@ -19,7 +21,7 @@ board native;
 //                          [--no-railway] [--no-core] [--unstable-raw]
 //                          [--rt DIR] [--package NAME=DIR]...
 //                          [--clang PATH] [--link ARG]... [--keep-ir]
-//                          [--backend clang|native]
+//                          [--backend clang|native] [--shared [--header FILE]]
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
@@ -57,6 +59,11 @@ board native;
 // and `--link` arguments that are not `.ll` files are refused with it, and
 // so is a program whose IR modules cannot be merged. `--backend clang` is
 // the default.
+//
+// `--shared` makes a shared library for other languages instead of an
+// executable (D-113): `lib<name>.so`, `lib<name>.dylib` or `<name>.dll` with
+// the program's `pub extern "C"` functions, and no `depart` is needed.
+// `--header` writes a C header that declares them. Only clang links one.
 
 unsafe extern "C" fn loco_input_reject();
 unsafe extern "C" fn loco_arg_count() -> i32;
@@ -588,8 +595,26 @@ fn library(entry: Vec<i64>, out_path: Vec<i64>, core: Vec<i64>) {
     if written != 1 { stop(); }
 }
 
+// `path` without the ending of a Train source file.
+fn without_kind(path: Vec<i64>) -> Vec<i64> {
+    if ends_with(path, k_train()) { return without_tail(path, 6); }
+    if ends_with(path, k_carriage()) { return without_tail(path, 9); }
+    path
+}
+
+// The last component of `path`.
+fn file_name(path: Vec<i64>) -> Vec<i64> {
+    let mut start: u64 = 0;
+    let mut i: u64 = 0;
+    while i < path.len() {
+        if path[i] == 47 || (path[i] == 92 && windows()) { start = i + 1; }
+        i += 1;
+    }
+    sys.sub(path, start, path.len())
+}
+
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native] [--shared [--header FILE]]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -619,6 +644,9 @@ depart {
     let mut no_core = false;
     let mut keep_ir = false;
     let mut debug = false;
+    // `--shared` and `--header FILE`.
+    let mut shared = false;
+    let mut header: Vec<i64> = Vec.new();
     // `--backend native`; and the first `--link` argument that is not IR.
     let mut native_backend = false;
     let mut link_other: Vec<i64> = Vec.new();
@@ -643,9 +671,11 @@ depart {
             no_core = true;
         } else if is(a, String.from("--keep-ir")) {
             keep_ir = true;
+        } else if is(a, String.from("--shared")) {
+            shared = true;
         } else if is(a, String.from("-g")) {
             debug = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) {
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) || is(a, String.from("--header")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -654,6 +684,7 @@ depart {
                 if is(a, String.from("-o")) { out_path = v; }
                 else if is(a, String.from("--railway")) { railway = v; }
                 else if is(a, String.from("--core")) { core_flag = v; }
+                else if is(a, String.from("--header")) { header = v; }
                 else if is(a, String.from("--platform")) {
                     if is(v, String.from("windows")) || is(v, String.from("macos")) || is(v, String.from("linux")) { platform = v; }
                     else {
@@ -707,6 +738,14 @@ depart {
         }
         n += 1;
     }
+    if lib && shared {
+        say("trainself: `--lib` compiles the runtime itself; a library for other languages is `--shared`");
+        bad = true;
+    }
+    if header.len() > 0 && (!shared || emit_ir) {
+        say("trainself: `--header` goes with `--shared`");
+        bad = true;
+    }
     if bad || entry.len() == 0 {
         usage();
         stop();
@@ -718,6 +757,8 @@ depart {
             say("trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang`");
         } else if debug {
             say("trainself: `-g` is not supported with `--backend native` (it writes no debug information); use `--backend clang`");
+        } else if shared {
+            say("trainself: `--shared` needs a linker, which `--backend native` does not use; use `--backend clang`");
         } else if link_other.len() > 0 {
             say("trainself: `--link {loader.text(link_other)}` needs a linker; `--backend native` links only `.ll` files");
         } else {
@@ -769,6 +810,7 @@ depart {
     if platform.len() == 0 { platform = host_platform(); }
     request = join(request, Vec.from([10, 33, 112, 108, 97, 116, 102, 111, 114, 109, 61]));
     request = join(request, platform);
+    if shared { request = join(request, sys.b(String.from("\n!library"))); }
     if !emit_ir {
         if rt.len() == 0 { rt = variable(0); }
         if rt.len() == 0 { rt = join(here, k_rt()); }
@@ -790,10 +832,11 @@ depart {
         }
     }
     if out_path.len() == 0 {
-        if ends_with(entry, k_train()) { out_path = without_tail(entry, 6); }
-        else if ends_with(entry, k_carriage()) { out_path = without_tail(entry, 9); }
-        else { out_path = entry; }
-        if emit_ir { out_path = join(out_path, k_ll()); }
+        out_path = without_kind(entry);
+        if shared && !emit_ir {
+            let stem = file_name(out_path);
+            out_path = join(without_tail(out_path, stem.len()), clib.file_name(stem));
+        } else if emit_ir { out_path = join(out_path, k_ll()); }
         else if windows() { out_path = join(out_path, k_exe()); }
     }
 
@@ -868,6 +911,11 @@ depart {
     }
     if errors.len() > 0 { stop(); }
     if check_only { return; }
+    let exported = clib.exports(program);
+    if shared && exported.len() == 0 {
+        say("trainself: {clib.no_exports()}");
+        stop();
+    }
     let mut loc = llvm.new_loc();
     let mut m: u64 = 0;
     while m < out.names.size() {
@@ -880,6 +928,8 @@ depart {
         loc.codeview = windows();
         loc.dir = working_dir();
     }
+    loc.library = shared;
+    loc.dll = shared && windows();
     let generated = llvm.generate_at(program, checked.types, loc);
     // What the backend cannot generate, rendered like every other diagnostic.
     let mut gstarts: Vec<u64> = Vec.new();
@@ -981,6 +1031,12 @@ depart {
         let rewritten = unsafe("finishes the IR file") { loco_out_end() };
         if rewritten != 1 { stop(); }
     }
+    // What the linker keeps visible in a shared library, in a file for it.
+    let list_path = join(out_path, sys.b(String.from(".exports")));
+    if shared && !windows() && !write_bytes(list_path, clib.export_list(exported)) {
+        say("trainself: cannot write `{loader.text(list_path)}`");
+        stop();
+    }
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
@@ -990,6 +1046,9 @@ depart {
     command = join(command, k_flags());
     // " -g"
     if debug { command = join(command, Vec.from([32, 45, 103])); }
+    if shared {
+        for word in clib.link_words(file_name(out_path), list_path) { command = quoted(command, word); }
+    }
     command = quoted(command, ir_path);
     if !merged.ok {
         command = quoted(command, join(rt, k_rt_ll()));
@@ -1015,5 +1074,13 @@ depart {
         set_text(ir_path);
         unsafe("deletes the temporary IR file") { loco_remove(); };
     }
+    if shared && !windows() {
+        set_text(list_path);
+        unsafe("deletes the list of exported names") { loco_remove(); };
+    }
     if status != 0 { stop(); }
+    if header.len() > 0 && !write_bytes(header, clib.header(file_name(without_kind(entry)), clib.declarations(program))) {
+        say("trainself: cannot write `{loader.text(header)}`");
+        stop();
+    }
 }

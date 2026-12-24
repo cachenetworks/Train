@@ -73,6 +73,54 @@ fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
     int_type(ret) || float_type(ret) || ret == Ty.Bool || ret == Ty.Unit
 }
 
+// C functions that the runtimes call themselves. Defining one of these names
+// would send the runtime to the program's function.
+fn runtime_symbols() -> String { String.from("access atexit calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fputc free freopen getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir posix_spawn printf pthread_create pthread_join puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write") }
+
+// Words of C and C++ that are ordinary names in Train; a header could not
+// declare a function called so.
+fn c_words() -> String { String.from("alignas alignof and asm auto bool case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit co_await co_return co_yield decltype default delete do double dynamic_cast explicit export extern float friend goto inline int long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unsigned using virtual void volatile wchar_t xor") }
+
+// Whether `word` is one of the words of `list`, which single spaces separate.
+fn listed(list: String, word: String) -> bool {
+    let mut at: u64 = 0;
+    let mut i: u64 = 0;
+    while i <= list.len() {
+        if i == list.len() || list.byte(i) == 32 {
+            if i - at == word.len() && list.slice(at, i) == word { return true; }
+            at = i + 1;
+        }
+        i += 1;
+    }
+    false
+}
+
+// `head` followed by digits only: a name the code generator gives.
+fn numbered(name: String, head: String) -> bool {
+    if name.len() <= head.len() || !ast.has_prefix(name, head) { return false; }
+    let mut i = head.len();
+    while i < name.len() {
+        if name.byte(i) < 48 || name.byte(i) > 57 { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Names no `pub extern "C" fn` may have (`reserved_export` in
+// crates/train-types/src/lib.rs, which explains them).
+fn reserved_export(name: String) -> bool {
+    let heads = [
+        String.from("_"), String.from("train_"), String.from("rt_"), String.from("tr_"), String.from("loco_"),
+        String.from("fn_"), String.from("mt_"), String.from("th_"), String.from("cp_"), String.from("dr_"),
+        String.from("kl_"), String.from("eq_"),
+    ];
+    for head in heads { if ast.has_prefix(name, head) { return true; } }
+    numbered(name, String.from("fr")) || numbered(name, String.from("clo")) || numbered(name, String.from("cld"))
+        || name == String.from("main") || listed(runtime_symbols(), name) || listed(c_words(), name)
+}
+
+fn numeric_or_bool(ty: Ty) -> bool { int_type(ty) || float_type(ty) || ty == Ty.Bool }
+
 fn ty_code(ty: Ty) -> u32 {
     match ty {
         Ty.Bool => 1,
@@ -432,6 +480,8 @@ struct Checker {
     tree: ast.Ast,
     diags: Vec<token.Diag>,
     functions: Vec<Signature>,
+    // The C symbols of the `pub extern "C"` functions.
+    exports: Vec<String>,
     methods: Vec<Method>,
     traits: Vec<TraitInfo>,
     impl_trait: Vec<u32>,
@@ -453,6 +503,8 @@ struct Checker {
     // `--no-core`: no prelude was added; uses of the names it would declare
     // are T0091. `core_at`/`core_names` are the ones reported so far.
     no_core: bool,
+    // The loader has looked for the `depart` block, which a library may lack.
+    loaded: bool,
     core_at: Vec<u64>,
     core_mods: Vec<u64>,
     core_names: Vec<String>,
@@ -569,6 +621,34 @@ fn vec_builtin(name: String) -> bool {
 fn slice_builtin(name: String) -> bool { name == String.from("len") }
 
 impl Checker {
+    fn exports_symbol(&self, symbol: String) -> bool {
+        for have in self.exports { if have == symbol { return true; } }
+        false
+    }
+
+    // Check a `pub extern "C" fn` with a body and record its C symbol.
+    fn export_ok(&mut self, f: ast.FnNode, params: Vec<Ty>, ret: Ty) -> bool {
+        let symbol = plain_name(f.name);
+        let mut plain = f.receiver == 0 && f.generics.len() == 0 && (ret == Ty.Unit || numeric_or_bool(ret));
+        for p in params { if !numeric_or_bool(p) { plain = false; } }
+        let mut problem = String.new();
+        if !plain || reserved_export(symbol) {
+            problem = String.from("C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric or bool parameters, and a numeric, bool or no result");
+        } else if self.exports_symbol(symbol) {
+            problem = String.from("the same C symbol is exported more than once");
+        } else {
+            for sig in self.functions {
+                if sig.foreign && sig.name == symbol { problem = String.from("the same C symbol is both imported and exported"); }
+            }
+        }
+        if problem.len() > 0 {
+            self.diag(String.from("T0085"), problem, f.span);
+            return false;
+        }
+        self.exports.push(symbol);
+        true
+    }
+
     // Is the expression being checked part of the core library?
     fn in_core(&self) -> bool {
         self.at != ast.none_id() && self.at as u64 >= self.tree.core_expr
@@ -1097,6 +1177,7 @@ impl Checker {
             }
         }
         let existing = self.function(f.name);
+        if f.exported && !self.export_ok(f, params, ret) { return; }
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
@@ -1106,6 +1187,10 @@ impl Checker {
             }
             if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
                 self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
+                return;
+            }
+            if self.exports_symbol(f.name) {
+                self.diag(String.from("T0085"), String.from("the same C symbol is both imported and exported"), f.span);
                 return;
             }
             // Another carriage may import the same symbol with the same
@@ -5409,7 +5494,7 @@ impl Checker {
             }
             i += 1;
         }
-        if entry == ast.none_id() {
+        if entry == ast.none_id() && !self.loaded {
             self.cur_mod = 0;
             self.diag(String.from("T0012"), String.from("missing depart entry point"), token.Span { start: 0, end: 0 });
         }
@@ -5484,9 +5569,9 @@ pub fn check_program_shown(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, nam
 
 // As `check_program_named`, with the command-line switches of RFC 0004:
 // `raw_ok` is `--unstable-raw`, `no_core` is `--no-core` (the caller then adds
-// no prelude to `tree`).
+// no prelude to `tree`). The loader has already reported a missing `depart`.
 pub fn check_program_flags(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, raw_ok: bool, no_core: bool) -> Typed {
-    check_with_flags(tree, true, marks, owners, names, false, raw_ok, no_core)
+    check_with_flags(tree, true, marks, owners, names, false, raw_ok, no_core, true)
 }
 
 fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>) -> Typed {
@@ -5494,10 +5579,10 @@ fn check_with(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, 
 }
 
 fn check_with_shown(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool) -> Typed {
-    check_with_flags(tree, resolved, marks, owners, names, want_shown, false, false)
+    check_with_flags(tree, resolved, marks, owners, names, want_shown, false, false, false)
 }
 
-fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool, raw_ok: bool, no_core: bool) -> Typed {
+fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool, raw_ok: bool, no_core: bool, loaded: bool) -> Typed {
     let mut types: Vec<u32> = Vec.new();
     let mut shown: Vec<String> = Vec.new();
     let mut n: u64 = 0;
@@ -5513,6 +5598,7 @@ fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         tree: tree,
         diags: Vec.new(),
         functions: Vec.new(),
+        exports: Vec.new(),
         methods: Vec.new(),
         traits: Vec.new(),
         impl_trait: Vec.new(),
@@ -5530,6 +5616,7 @@ fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<
         unsafe_depth: 0,
         raw_ok: raw_ok,
         no_core: no_core,
+        loaded: loaded,
         core_at: Vec.new(),
         core_mods: Vec.new(),
         core_names: Vec.new(),

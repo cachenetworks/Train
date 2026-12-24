@@ -305,6 +305,28 @@ impl Res {
             }
             i += 1;
         }
+        if best != 18446744073709551615 { return best; }
+        // The body of a method is a block of its own: without it a `let`
+        // would reach the later methods of the same `impl` or trait.
+        i = self.marks[m * 8 + 3];
+        let last = self.marks[(m + 1) * 8 + 3];
+        while i < last {
+            let item = self.a.items[i];
+            i += 1;
+            if at < item.span.start || at >= item.span.end { continue; }
+            let mut methods: Vec<u32> = Vec.new();
+            match item.kind {
+                ast.IKind.ImplItem(id) => { methods = self.a.impls[id as u64].methods; },
+                ast.IKind.TraitItem(id) => { methods = self.a.traits[id as u64].methods; },
+                _ => {},
+            }
+            for f in methods {
+                let body = self.a.fns[f as u64].body;
+                if body == ast.none_id() { continue; }
+                let sp = self.a.blocks[body as u64].span;
+                if sp.start <= at && at < sp.end { return sp.end; }
+            }
+        }
         best
     }
 

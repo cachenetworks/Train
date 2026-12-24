@@ -1,0 +1,8 @@
+// error: T0085 T0085 T0085 T0085 T0085
+// What a C export cannot be: text, generics, reserved and C names.
+pub extern "C" fn text(s: str) {}
+pub extern "C" fn make() -> String { String.new() }
+pub extern "C" fn same<T>(x: i64) -> i64 { x }
+pub extern "C" fn malloc(n: u64) -> u64 { n }
+pub extern "C" fn register(n: u64) -> u64 { n }
+depart {}

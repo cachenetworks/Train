@@ -227,7 +227,7 @@
   actual signature and behavior must match the declaration. `str` arguments
   are passed as NUL-terminated `const char*` (an embedded `\0` ends the C
   string early); C must not keep the pointer past the call or write through
-  it. No `String`, raw pointers, aggregates, callbacks, variadics, exports or
+  it. No `String`, raw pointers, aggregates, callbacks, variadics or
   returned strings. Objects, archives and system libraries by name
   (`trainc --link-lib m`, `native { m: "lib:m" }`) can be linked. The toolchain cannot verify the ABI of a linked file. Cross-linking task objects
   requires the target build of `tasks.c` and POSIX thread support where applicable.
@@ -235,8 +235,11 @@
   directory (`TMPDIR`, `TEMP` on Windows) from which programs may run. On Windows
   the Train-written `train` refuses arguments that hold `"`, `%` or a line break,
   because cmd.exe would change them (D-112).
-- **Train builds executables only.** `trainc --emit obj` writes the object file of
-  a program; libraries for other languages are *Proposed* (D-112).
+- **Libraries for other languages are shared libraries with scalar functions**
+  (D-113). Text, structs and callbacks cannot cross the C ABI, there are no
+  static libraries, and the native back end makes no libraries. A panic in a
+  library ends the host process. What a library built by `trainc` prints is
+  written at once, so it can appear before what the host has buffered.
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).

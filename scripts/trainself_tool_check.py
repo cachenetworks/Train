@@ -491,6 +491,40 @@ def check_backends(c):
         )
 
 
+CALL_LIBRARY = """import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+lib.dot.argtypes = [ctypes.c_int32, ctypes.c_int64]
+lib.dot.restype = ctypes.c_int64
+lib.half.argtypes = [ctypes.c_double]
+lib.half.restype = ctypes.c_double
+lib.odd.argtypes = [ctypes.c_uint8]
+lib.odd.restype = ctypes.c_bool
+print(lib.dot(-3, 14), lib.half(5.0), lib.odd(255), lib.odd(4), hasattr(lib, "hidden"))
+"""
+
+
+def check_library(c):
+    """`assemble --lib` (D-113): Python loads the library and calls it."""
+    work = fresh(os.path.join(c.work, "library"))
+    write(work + "/manifest.freight", 'freight { name: "c-kit", version: "0.1.0" }')
+    write(
+        work + "/src/lib.carriage",
+        'carriage c_kit;\n\npub extern "C" fn dot(x: i32, y: i64) -> i64 { hidden(x as i64, y) }\n\npub fn hidden(x: i64, y: i64) -> i64 { x * y }\n\n'
+        'pub extern "C" fn half(x: f64) -> f64 { x / 2.0 }\n\npub extern "C" fn odd(x: u8) -> bool { x % 2 == 1 }\n',
+    )
+    code, out, err = c.run("train", ["assemble", "--lib", "--release", "--professional"], work)
+    name = "c_kit.dll" if c.win else "libc_kit.dylib" if sys.platform == "darwin" else "libc_kit.so"
+    built = os.path.join(work, "build", "release", name)
+    c.ok("train assemble --lib", code == 0 and os.path.isfile(built) and err.endswith("Built %s [release]\n" % c.native("build/release/" + name)), (code, out, err))
+    header = os.path.join(work, "build", "release", "c_kit.h")
+    c.ok("train assemble --lib: the C header", os.path.isfile(header) and b"int64_t dot(int32_t /* x */, int64_t /* y */);\n" in read(header).replace(b"\r\n", b"\n"))
+    if c.wine:
+        c.skip("a library called from Python", "there is no Windows Python under Wine")
+        return
+    done = subprocess.run([sys.executable, "-c", CALL_LIBRARY, built], capture_output=True, text=True)
+    c.same("a library called from Python", (done.returncode, done.stdout, done.stderr), (0, "-42 2.5 True False False\n", ""))
+
+
 def check_debug(c):
     work = os.path.join(c.work, "debug")
     workspace(work)
@@ -739,7 +773,7 @@ def main():
     for name in ("train", "trainself", "trainfmt", "trainlint", "trainlsp"):
         if not os.path.isfile(c.tool(name)):
             sys.exit("trainself_tool_check: no %s in %s" % (name + c.exe, c.bin))
-    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
+    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
     if args.only_cases:
         groups = []
     try:

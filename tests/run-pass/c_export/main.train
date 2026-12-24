@@ -1,0 +1,12 @@
+// A program may export C functions too, to C code linked into it.
+board area;
+
+pub extern "C" fn small(x: i64) -> bool { x < 10 }
+
+fn apply(f: fn(i64) -> bool, x: i64) -> bool { f(x) }
+
+depart {
+    say(area.area_of(6, 7));
+    say(small(3));
+    say(apply(small, 30));
+}

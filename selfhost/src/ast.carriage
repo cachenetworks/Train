@@ -381,6 +381,8 @@ pub struct FnNode {
     pub is_unsafe: bool,
     pub is_foreign: bool,
     pub is_async: bool,
+    // `pub extern "C"`: also callable from C, by its bare name.
+    pub exported: bool,
     pub name: String,
     pub generics: Vec<String>,
     // 0 none, 1 self, 2 &self, 3 &mut self
@@ -1072,7 +1074,7 @@ impl Ast {
         if f.is_unsafe {
             out.push_str("unsafe ");
         }
-        if f.is_foreign { out.push_str("extern \"C\" "); }
+        if f.is_foreign || f.exported { out.push_str("extern \"C\" "); }
         if f.is_async { out.push_str("async "); }
         out.push_str(f.name);
         if f.generics.len() > 0 {

@@ -1,0 +1,5 @@
+// error: T0085
+// One C symbol cannot be both imported and exported.
+unsafe extern "C" fn labs(x: i64) -> i64;
+pub extern "C" fn labs(x: i64) -> i64 { x }
+depart {}

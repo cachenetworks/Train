@@ -133,7 +133,8 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] The Depot's system packages on Windows (`libc` variant; tickets pass under Wine)
 - [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)
 - [x] Run a source file without a project or a lasting executable: `train run FILE.train`, `#!` lines, program arguments (D-112)
-- [ ] *Proposed* Libraries for other languages: functions exported with the C ABI, static and shared library output (D-112)
+- [x] Shared libraries for other languages: `pub extern "C" fn`, `train assemble --lib`, C header (D-113)
+- [ ] *Proposed* Text and structs across the C ABI in exported functions; static libraries (D-113)
 - [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110). trainlang.xyz refuses such packages until `scripts/depot_server.py` is deployed there
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
 - [x] The repository on GitHub: Train files highlighted, generated seeds out of the language bar (`.gitattributes`)
