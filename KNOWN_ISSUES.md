@@ -63,8 +63,7 @@
   places, not flags. A custom core library can add or change public types in
   the prelude but the checker still requires `Option` and `Result` for `?` and
   built-in features; `--no-core` compiles without the prelude (`T0091` for the
-  names it leaves out); the project tools and the language server do not
-  offer it.
+  names it leaves out); the language server does not offer it.
 - `String`, `Vec`, `Slice`, `say`, `assert` and interpolation remain compiler
   built-ins backed by the C runtime; see [docs/INTRINSICS.md](docs/INTRINSICS.md).
   The raw storage primitives exist (D-093) but nothing in `core/` uses them:
@@ -282,9 +281,9 @@
   delete a version, only yank it; the operator can take one down. The README
   is sent in a second request after the archive and is not covered by any
   checksum. Website sessions are kept in memory, so a restart of the server
-  signs everyone out. Download counts are raw request counts. Dependencies
-  cannot declare native inputs (on Windows the socket library is linked
-  always, D-102). One version of each package name per build.
+  signs everyone out. Download counts are raw request counts. A
+  dependency can name system libraries but not bring object files (D-110),
+  and trainlang.xyz refuses such packages until its server is updated. One version of each package name per build.
   The reference server has no TLS of its own. On Windows it must run as one
   process per data directory, and the credentials file is not restricted to
   the owner. A package that uses `description`, `repository`, `homepage` or
@@ -328,8 +327,8 @@
   library and Railway are found through `TRAIN_CORE`/`TRAIN_RAILWAY`, beside
   the executable, or in `../lib/train`.
 - **The VS Code extension is not published to the Marketplace.** Build the
-  `.vsix` locally. It does not download `signal`; install it with
-  `cargo install --path crates/train-lsp`.
+  `.vsix` locally. It does not download a language server: it uses the
+  `trainlsp` of an installed toolchain.
 - **Conductor has not been exercised in a live debugging session here.** (Scripted gdb batch sessions do run in the tests on Linux, for both tools' builds.) The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on
@@ -421,8 +420,8 @@
 - **The Rust-free install (D-096) was first run only on Linux x86-64.**
   It now also runs on macOS (D-097) and Windows (D-098). The install has no `trainc`
   and no `junction` (no Train port). It takes about 15 minutes. Programs built
-  natively have no debug information, `train debug` needs clang, and manifest
-  native inputs need clang. The
+  natively have no debug information, `train debug` needs clang, and so do
+  native inputs, the program's own or a dependency's. The
   launchers raise the stack limit to unlimited, and programs started by
   `train depart` inherit that limit.
 - **The Train-written `train` tool** (D-072, D-078, D-081):

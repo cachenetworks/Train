@@ -39,6 +39,23 @@ pub struct Libs {
     // Why Railway cannot be used; reported at the first `board railway.*`.
     pub railway_message: String,
     pub railway_help: String,
+    // `--unstable-raw` and `--no-core` (RFC 0004), see `with_switches`.
+    pub unstable_raw: bool,
+    pub no_core: bool,
+}
+
+// `found` for a compilation with these switches. Without the core library
+// it does not matter whether one was found, and none is read.
+pub fn with_switches(found: Libs, unstable_raw: bool, no_core: bool) -> Libs {
+    let mut out = found;
+    out.unstable_raw = unstable_raw;
+    out.no_core = no_core;
+    if no_core {
+        out.core_ok = true;
+        out.core_path = Vec.new();
+        out.core = Vec.new();
+    }
+    out
 }
 
 fn no_core(code: String, message: String, help: String) -> Libs {
@@ -56,6 +73,8 @@ fn no_core(code: String, message: String, help: String) -> Libs {
         tail: Vec.new(),
         railway_message: String.new(),
         railway_help: String.new(),
+        unstable_raw: false,
+        no_core: false,
     }
 }
 
@@ -312,7 +331,7 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         module_names.push(loader.text(out.names.get(mn)));
         mn += 1;
     }
-    let checked = check.check_program_named(program, resolved.marks, resolved.owners, module_names);
+    let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, found.unstable_raw, found.no_core);
     // What name resolution let pass (T0033) is reported with the checker's.
     let mut errors = resolved.diags;
     let mut efiles = resolved.files;

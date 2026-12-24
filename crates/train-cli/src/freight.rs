@@ -20,6 +20,41 @@ pub struct Resolved {
     pub root: PathBuf,
     pub checksum: String,
     pub source: Source,
+    /// The system libraries its manifest asks for, as written (`lib:NAME`).
+    pub native: Vec<String>,
+}
+
+/// A native input that names a system library: `lib:NAME`, or for one
+/// platform only `lib.windows:NAME`, `lib.macos:NAME` or `lib.linux:NAME`
+/// (the platform names of carriage variants, D-101). Returns the platform it
+/// is for, if only one, and the name; `None` for anything else, such as a file.
+pub fn system_library(value: &str) -> Option<(Option<&str>, &str)> {
+    let (kind, name) = value.split_once(':')?;
+    match kind.strip_prefix("lib")? {
+        "" => Some((None, name)),
+        ".windows" => Some((Some("windows"), name)),
+        ".macos" => Some((Some("macos"), name)),
+        ".linux" => Some((Some("linux"), name)),
+        _ => None,
+    }
+}
+
+/// A dependency may only name system libraries (D-110): a file would be
+/// machine code nobody can read, and a path could lead anywhere.
+fn only_system_libraries(m: &Manifest, whose: &str) -> Result<(), String> {
+    for value in m.native.values() {
+        let valid = |n: &str| {
+            !n.is_empty()
+                && !n.starts_with('-')
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
+        };
+        if !system_library(value).is_some_and(|(_, name)| valid(name)) {
+            return Err(format!(
+                "{whose}: native input `{value}` is not a system library (`lib:NAME`), the only kind a package may have"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -250,9 +285,7 @@ fn visit(
                 ));
             }
         }
-        if !dm.native.is_empty() {
-            return Err(format!("dependency `{name}`: native inputs in dependencies are not supported yet"));
-        }
+        only_system_libraries(&dm, &format!("dependency `{name}`"))?;
         if let Some(prev) = done.get(name) {
             if prev.source != source {
                 return Err(format!("package `{name}` is used both from the Depot and from a path"));
@@ -269,7 +302,14 @@ fn visit(
         let checksum = checksum(&pkg)?;
         done.insert(
             name.clone(),
-            Resolved { name: name.clone(), version: dm.version.clone(), root: pkg.clone(), checksum, source },
+            Resolved {
+                name: name.clone(),
+                version: dm.version.clone(),
+                root: pkg.clone(),
+                checksum,
+                source,
+                native: dm.native.values().cloned().collect(),
+            },
         );
         chain.push(name.clone());
         visit(&pkg, &dm, locked, chain, done)?;
@@ -346,7 +386,7 @@ pub fn lockfile(root: &Path, pkgs: &[Resolved]) -> String {
 
 /// Whether `m` may be published: a `major.minor.patch` version, no path
 /// dependencies (a published package depends only on published versions),
-/// and no native inputs.
+/// and no native inputs but system libraries.
 pub fn check_publishable(m: &Manifest) -> Result<(), String> {
     if parse_version(&m.version).is_none() {
         return Err(format!("version `{}` is not `major.minor.patch`", m.version));
@@ -354,10 +394,7 @@ pub fn check_publishable(m: &Manifest) -> Result<(), String> {
     if let Some((name, _)) = m.dependencies.iter().find(|(_, d)| d.path.is_some()) {
         return Err(format!("cannot publish with path dependency `{name}`; depend on a published version instead"));
     }
-    if !m.native.is_empty() {
-        return Err("cannot publish a package with native inputs".into());
-    }
-    Ok(())
+    only_system_libraries(m, "cannot publish")
 }
 
 /// The files of a package: its manifest and every source under `src/`, as
@@ -416,6 +453,24 @@ mod tests {
         assert!(!satisfies("0.0.4", "^0.0.3").unwrap());
         assert!(satisfies("1", "1.0.0").unwrap());
         assert!(satisfies("x", "1").is_err());
+    }
+
+    #[test]
+    fn packages_may_only_name_system_libraries() {
+        assert_eq!(system_library("lib:m"), Some((None, "m")));
+        assert_eq!(system_library("lib.windows:ws2_32"), Some((Some("windows"), "ws2_32")));
+        for file in ["lib.solaris:m", "libm:m", "libs/a.o", "C:/a.lib"] {
+            assert_eq!(system_library(file), None, "{file}");
+        }
+        let publishable = |value: &str| {
+            let text = format!("freight {{ name: \"a\", version: \"1.0.0\", native {{ x: \"{value}\" }} }}");
+            check_publishable(&manifest::parse(&text).unwrap())
+        };
+        assert_eq!(publishable("lib:m"), Ok(()));
+        assert_eq!(publishable("lib.linux:stdc++"), Ok(()));
+        for bad in ["a.o", "../a.a", "lib:", "lib:-Wl,-x", "lib:a/b", "lib:a b", "lib.other:m"] {
+            assert!(publishable(bad).unwrap_err().contains("is not a system library"), "{bad}");
+        }
     }
 
     #[test]

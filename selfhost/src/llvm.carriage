@@ -3541,6 +3541,7 @@ impl Emitter {
         let mut kind: i64 = 0;
         let mut vals: Vec<Value> = Vec.new();
         let builtin = name == String.from("say") || name == String.from("assert");
+        let foreign = self.native_node(name) != ast.none_id();
         let mut callee = ast.none_id();
         let mut ci: u64 = 0;
         while ci < self.tree.fns.len() {
@@ -3564,7 +3565,10 @@ impl Emitter {
             }
             ai += 1;
             let mut v = self.expr(id);
-            if !builtin { v = self.own(v); }
+            // A Train function drops its parameters, so it gets values of its
+            // own. A C function drops nothing: it borrows a `str` until it
+            // returns, and what was made for the call goes with the statement.
+            if !builtin && !foreign { v = self.own(v); }
             let ta = self.targ(v);
             if list.len() > 0 { list.push(','); }
             list.push_str(ta);

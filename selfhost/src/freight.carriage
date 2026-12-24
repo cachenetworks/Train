@@ -19,6 +19,58 @@ pub struct Resolved {
     pub root: Vec<i64>,
     pub checksum: Vec<i64>,
     pub depot: bool,
+    // The system libraries its manifest asks for, as written (`lib:NAME`).
+    pub native: Vec<Vec<i64>>,
+}
+
+// A native input that names a system library: `lib:NAME`, or for one platform
+// only `lib.windows:NAME`, `lib.macos:NAME` or `lib.linux:NAME` (the platform
+// names of carriage variants, D-101). `ok` is false for anything else, such
+// as a file; `here` says whether it is for this platform.
+pub struct Library { pub ok: bool, pub here: bool, pub name: Vec<i64> }
+
+pub fn system_library(value: Vec<i64>) -> Library {
+    let mut colon: u64 = 0;
+    while colon < value.len() && value[colon] != 58 { colon += 1; }
+    let none = Library { ok: false, here: false, name: Vec.new() };
+    if colon == value.len() { return none; }
+    let kind = sys.sub(value, 0, colon);
+    let windows = sys.sep() == 92;
+    let mut here = true;
+    if sys.eq(kind, sys.b(String.from("lib.windows"))) { here = windows; }
+    else if sys.eq(kind, sys.b(String.from("lib.macos"))) { here = sys.macos(); }
+    else if sys.eq(kind, sys.b(String.from("lib.linux"))) { here = !windows && !sys.macos(); }
+    else if !sys.eq(kind, sys.b(String.from("lib"))) { return none; }
+    Library { ok: true, here: here, name: sys.sub(value, colon + 1, value.len()) }
+}
+
+// A name the linker takes as a name: no path, no option.
+pub fn valid_library(name: Vec<i64>) -> bool {
+    if name.len() == 0 || name[0] == 45 { return false; }
+    let mut k: u64 = 0;
+    while k < name.len() {
+        let c = name[k];
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45 || c == 46 || c == 43;
+        if !ok { return false; }
+        k += 1;
+    }
+    true
+}
+
+// A dependency may only name system libraries (D-110): a file would be
+// machine code nobody can read, and a path could lead anywhere. Empty when
+// all is well, else the message.
+fn only_system_libraries(m: manifest.Manifest, whose: String) -> String {
+    let mut i: u64 = 0;
+    while i < m.native.len() {
+        let l = system_library(m.native[i].value);
+        if !l.ok || !valid_library(l.name) {
+            let shown = sys.t(m.native[i].value);
+            return "{whose}: native input `{shown}` is not a system library (`lib:NAME`), the only kind a package may have";
+        }
+        i += 1;
+    }
+    String.new()
 }
 
 // A Depot package recorded in an existing lockfile.
@@ -737,9 +789,13 @@ impl Resolver {
                     return false;
                 }
             }
-            if dm.m.native.len() > 0 {
-                self.err = "dependency `{shown}`: native inputs in dependencies are not supported yet";
-                return false;
+            self.err = only_system_libraries(dm.m, "dependency `{shown}`");
+            if self.err.len() > 0 { return false; }
+            let mut native: Vec<Vec<i64>> = Vec.new();
+            let mut nk: u64 = 0;
+            while nk < dm.m.native.len() {
+                native.push(dm.m.native[nk].value);
+                nk += 1;
             }
             let prev = self.find_done(name);
             if prev >= 0 {
@@ -761,7 +817,7 @@ impl Resolver {
             // Insert keeping the names sorted.
             let mut at_index: u64 = 0;
             while at_index < self.done.len() && sys.less(self.done[at_index].name, name) { at_index += 1; }
-            self.done.push(Resolved { name: name, version: dm.m.version, root: pkg, checksum: sum.value, depot: depot_source });
+            self.done.push(Resolved { name: name, version: dm.m.version, root: pkg, checksum: sum.value, depot: depot_source, native: native });
             let mut j = self.done.len() - 1;
             while j > at_index {
                 let tmp = self.done[j];
@@ -871,7 +927,7 @@ pub struct Check {
 }
 
 // Whether `m` may be published: a `major.minor.patch` version, no path
-// dependencies and no native inputs.
+// dependencies and no native inputs but system libraries.
 pub fn check_publishable(m: manifest.Manifest) -> Check {
     if !parse_version(m.version).ok {
         let v = sys.t(m.version);
@@ -885,7 +941,8 @@ pub fn check_publishable(m: manifest.Manifest) -> Check {
         }
         i += 1;
     }
-    if m.native.len() > 0 { return Check { ok: false, err: String.from("cannot publish a package with native inputs") }; }
+    let wrong = only_system_libraries(m, String.from("cannot publish"));
+    if wrong.len() > 0 { return Check { ok: false, err: wrong }; }
     Check { ok: true, err: String.new() }
 }
 

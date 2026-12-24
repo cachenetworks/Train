@@ -717,6 +717,8 @@ pub fn box_free(w: i64) -> i64 {
 pub fn raw_alloc(n: i64) -> i64 {
     let mut size = n;
     if size == 0 { size = 1; }
+    // A `u64` size above the largest `i64` arrives here negative.
+    if size < 0 { sv_fail(); }
     let m = unsafe("allocates a zeroed block of raw storage") { calloc(1, size) };
     if m == 0 { sv_fail(); }
     set_st(10, st(10) + 1);

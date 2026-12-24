@@ -403,7 +403,7 @@ fn resolution_errors_have_the_rust_tools_messages() {
                     "freight { name: \"units\", version: \"0.3.1\", native { a: \"x.lib\" } }",
                 )
             }),
-            "native inputs in dependencies are not supported yet",
+            "dependency `units`: native input `x.lib` is not a system library (`lib:NAME`), the only kind a package may have",
         ),
         (
             "a string where a key belongs",
@@ -770,6 +770,44 @@ fn native_inputs_in_the_manifest_reach_the_linker() {
     let r = run_in(Which::Train, tool, &project, None, &["assemble", "-q"]);
     assert_eq!(r.code, 2, "{}", r.err);
     assert!(r.err.contains("invalid system library name `-bad`"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A dependency may name system libraries (D-110), for all platforms or one.
+#[test]
+fn system_libraries_of_dependencies_reach_the_linker() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("libraries");
+    let kit = |native: &str| {
+        write(
+            &base.join("kit/manifest.freight"),
+            &format!("freight {{ name: \"kit\", version: \"1.0.0\", native {{ {native} }} }}"),
+        )
+    };
+    write(
+        &base.join("app/manifest.freight"),
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { kit { path: \"../kit\" } } }",
+    );
+    write(&base.join("app/src/main.train"), "board kit;\ndepart { say(kit.root(49.0)); }\n");
+    write(
+        &base.join("kit/src/lib.carriage"),
+        "carriage kit;\nunsafe extern \"C\" fn cbrt(x: f64) -> f64;\npub fn root(x: f64) -> f64 { unsafe(\"cbrt takes any number\") { cbrt(x * 7.0) } }\n",
+    );
+    let elsewhere = if cfg!(windows) { "linux" } else { "windows" };
+    let here = locomotive::host_platform();
+    let math = if cfg!(windows) { String::new() } else { "math: \"lib:m\", again: \"lib:m\", ".to_string() };
+    for which in [Which::Rust, Which::Train] {
+        // The library of another platform is not asked for.
+        kit(&format!("{math}other: \"lib.{elsewhere}:train_no_such_library\""));
+        let r = run_in(which, tool, &base.join("app"), None, &["depart", "-q"]);
+        assert_eq!((r.code, r.out.replace("\r\n", "\n").as_str()), (0, "7\n"), "{}", r.err);
+        // One that is asked for does reach the linker.
+        for value in ["lib:train_no_such_library".to_string(), format!("lib.{here}:train_no_such_library")] {
+            kit(&format!("gone: \"{value}\""));
+            let r = run_in(which, tool, &base.join("app"), None, &["depart", "-q"]);
+            assert!(r.code != 0 && r.err.contains("train_no_such_library"), "{value}: {} {}", r.code, r.err);
+        }
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -1672,6 +1710,55 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
         let (ra, rb) = run(false, args, &[]);
         assert_eq!((ra.code, rb.code), (64, 64));
         assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `--unstable-raw` and `--no-core` reach the compiler in both tools: a
+/// program that needs one is refused without it and runs with it.
+#[test]
+fn compiler_switches_work_in_projects() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("switches");
+    for (name, switch, code) in [
+        ("unstable-raw/run-pass/raw_buffer", "--unstable-raw", "T0090"),
+        // Its `Option` replaces the prelude's, so it runs either way.
+        ("no-core/run-pass/nocore_own_types", "--no-core", ""),
+        // Uses `Option`, which is gone with the switch.
+        ("no-core/needs-core", "--no-core", "T0091"),
+    ] {
+        let case = repo().join("tests/modes").join(name);
+        let (source, expected) = if name.ends_with("needs-core") {
+            (String::from("depart { let a: Option<i64> = Option.Some(1); say(1); }\n"), String::from("1\n"))
+        } else {
+            let read = |e: &str| std::fs::read_to_string(case.with_extension(e)).unwrap().replace("\r\n", "\n");
+            (read("train"), read("out"))
+        };
+        for which in [Which::Rust, Which::Train] {
+            let dir = base.join(if which == Which::Rust { "rust" } else { "train" });
+            let _ = std::fs::remove_dir_all(&dir);
+            write(&dir.join("manifest.freight"), "freight { name: \"switches\", version: \"0.1.0\" }");
+            write(&dir.join("src/main.train"), &source);
+            // Which of the two runs must fail, if any.
+            let (without, with) = match code {
+                "T0090" => (false, true),
+                "T0091" => (true, false),
+                _ => (true, true),
+            };
+            for (args, fine) in [(vec!["depart", "-q"], without), (vec!["depart", "-q", switch], with)] {
+                let r = run_in(which, tool, &dir, None, &args);
+                if fine {
+                    assert_eq!(
+                        (r.code, r.out.replace("\r\n", "\n")),
+                        (0, expected.clone()),
+                        "{name} {args:?}: {}",
+                        r.err
+                    );
+                } else {
+                    assert!(r.code == 1 && r.err.contains(code), "{name} {args:?}: {} {}", r.code, r.err);
+                }
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(base);
 }

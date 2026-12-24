@@ -2104,3 +2104,43 @@ is given if no repair parses.
 
 `signal`, the Rust server, does not get these requests. It stays the reference
 for what both servers answer.
+
+## D-110: A dependency may name system libraries, nothing else (2026-12-24)
+
+A package that wraps a C library could not be used: every program that
+depended on it had to repeat the library in its own manifest, and could not
+say so for one platform. Both tools and the registry server now accept
+`lib:NAME` in the `native` table of a dependency and of a published package,
+and `lib.windows:NAME`, `lib.macos:NAME`, `lib.linux:NAME` for one platform
+(the names of D-101; `trainc` takes the platform from `--target`). Each
+library is passed to the linker once.
+
+Object files and archives stay refused outside the program's own manifest.
+They are machine code that nobody can review, they fit one platform, and the
+package checksum does not cover them. A name may hold letters, digits and
+`_ - . +` and may not start with `-`, so a package cannot smuggle in a path or
+a linker option. What it can do is load a library that is installed on the
+machine, which an `extern` declaration already lets it call.
+
+The native back end does not link other libraries, so it refuses such a
+program, as it does for the program's own native inputs. `ws2_32` stays linked
+on Windows (D-102): published packages rely on it.
+
+## D-111: Native executables name symbol versions, from a fixed table (2026-12-24)
+
+glibc keeps old versions of functions whose behaviour changed, and gives a
+program that names no version the oldest. Executables of the native back end
+named none. So they got a `realpath` that fails on a null buffer, a
+`posix_spawn` that runs a script without `#!` through the shell, and the
+condition variables from before NPTL, which Helgrind reported as a wait with a
+mutex that is not held. Programs linked by clang got the current functions.
+
+The back end now writes `DT_VERSYM` and `DT_VERNEED` for the functions in a
+table in `native.carriage`: those in libc.so.6 whose first x86-64 version is
+outdated and whose replacement is not newer than glibc 2.27. Every other
+symbol is bound as before.
+
+Rejected: reading the versions from the C library of the building machine, as a
+linker does. The back end would need that file, the executable would depend on
+the machine, and a program built on a new system would not start on an older
+one.

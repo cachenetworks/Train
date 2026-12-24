@@ -140,6 +140,8 @@ struct Opts {
     railway: Vec<i64>,
     core: Vec<i64>,
     no_railway: bool,
+    no_core: bool,
+    unstable_raw: bool,
     target: Vec<i64>,
     has_target: bool,
     registry: Vec<i64>,
@@ -180,6 +182,8 @@ fn new_opts() -> Opts {
         railway: Vec.new(),
         core: Vec.new(),
         no_railway: false,
+        no_core: false,
+        unstable_raw: false,
         target: Vec.new(),
         has_target: false,
         registry: Vec.new(),
@@ -234,6 +238,8 @@ fn parse_opts(count: i32) -> OptsOut {
             o.core = argument(n);
             n += 1;
         } else if is(a, String.from("--no-railway")) { o.no_railway = true; }
+        else if is(a, String.from("--no-core")) { o.no_core = true; }
+        else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
         else if is(a, String.from("--verbose")) || is(a, String.from("-v")) { o.verbose = true; }
         else if is(a, String.from("--quiet")) || is(a, String.from("-q")) { o.quiet = true; }
@@ -381,7 +387,7 @@ fn find_project(locked_only: bool) -> Proj {
             i += 1;
         }
         if !taken {
-            pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false });
+            pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false, native: Vec.new() });
         }
     }
     Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: pkgs, libs: driver.no_libs() }
@@ -392,7 +398,7 @@ fn find_project(locked_only: bool) -> Proj {
 fn project(o: Opts) -> Proj {
     let mut p = find_project(o.locked);
     if !p.ok { tool_error(p.err); }
-    p.libs = driver.find_libs(o.core, o.railway, o.no_railway, own_dir());
+    p.libs = driver.with_switches(driver.find_libs(o.core, o.railway, o.no_railway, own_dir()), o.unstable_raw, o.no_core);
     p
 }
 
@@ -617,24 +623,35 @@ fn lower(s: Vec<i64>) -> Vec<i64> {
 }
 
 // Linker inputs for the manifest's native inputs: files must be target
-// objects or static libraries; `lib:NAME` is a system library.
+// objects or static libraries; `lib:NAME` is a system library. The system
+// libraries of the dependencies follow, each name once.
 fn native_inputs(p: Proj) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
+    let mut values: Vec<Vec<i64>> = Vec.new();
     let mut i: u64 = 0;
     while i < p.m.native.len() {
-        let v = p.m.native[i].value;
+        values.push(p.m.native[i].value);
         i += 1;
-        if sys.starts_with(v, sys.b(String.from("lib:"))) {
-            let name = sys.sub(v, 4, v.len());
-            let mut valid = name.len() > 0 && name[0] != 45;
-            let mut k: u64 = 0;
-            while k < name.len() {
-                let c = name[k];
-                let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45 || c == 46 || c == 43;
-                if !ok { valid = false; }
-                k += 1;
-            }
-            if !valid {
+    }
+    i = 0;
+    while i < p.pkgs.len() {
+        let asked = p.pkgs[i].native;
+        for v in asked { values.push(v); }
+        i += 1;
+    }
+    let mut named: Vec<Vec<i64>> = Vec.new();
+    i = 0;
+    while i < values.len() {
+        let v = values[i];
+        i += 1;
+        let library = freight.system_library(v);
+        if library.ok {
+            let name = library.name;
+            let mut again = !library.here;
+            for n in named { if sys.eq(n, name) { again = true; } }
+            if again { continue; }
+            named.push(name);
+            if !freight.valid_library(name) {
                 let shown = sys.t(name);
                 tool_error("invalid system library name `{shown}`");
             }
@@ -753,9 +770,9 @@ fn link_native(o: Opts, p: Proj, ir_path: Vec<i64>, rt: Vec<i64>, exe: Vec<i64>)
         sys.remove(ir_path);
         return String.from("`--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang`");
     }
-    if p.m.native.len() > 0 {
+    if native_inputs(p).len() > 0 {
         sys.remove(ir_path);
-        return String.from("the manifest's native inputs need a linker, which `--backend native` does not use; use `--backend clang`");
+        return String.from("the native inputs of the manifest or of a dependency need a linker, which `--backend native` does not use; use `--backend clang`");
     }
     let mut parts = loader.new_table();
     parts.add(ir_path);
@@ -2489,7 +2506,7 @@ fn cmd_repl(o: Opts) {
     let mut p = no_project(String.new());
     p.ok = true;
     p.root = work;
-    p.libs = driver.find_libs(o.core, o.railway, o.no_railway, own_dir());
+    p.libs = driver.with_switches(driver.find_libs(o.core, o.railway, o.no_railway, own_dir()), o.unstable_raw, o.no_core);
     let interactive = sys.stdin_is_tty();
     if interactive {
         let mut head = sys.b(String.from("Platform "));
@@ -2605,6 +2622,8 @@ fn help() {
     say("    --railway <dir>            Use this Railway standard library (else $TRAIN_RAILWAY, else next to the executable)");
     say("    --core <dir>               Use this core library, which holds the prelude (else $TRAIN_CORE, else next to the executable)");
     say("    --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual");
+    say("    --no-core                  Compile without the core library: no `Option`, `Result` or `?`");
+    say("    --unstable-raw             Allow the raw storage primitives (`Raw.*`) outside the core library");
     say("    --professional             Plain diagnostic headings, no railway theme");
     say("    --message-format <fmt>     human (default) or json");
     say("    --color <when>             auto (default: colour on a terminal unless NO_COLOR is set; never on Windows), always or never");

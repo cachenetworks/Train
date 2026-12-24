@@ -23,6 +23,18 @@ minor versions may contain breaking changes.
   symbols, and go to definition for types, fields, variants, parameters and
   carriages. A rename is refused unless the renamed program checks and every
   name still means the same.
+- **A package can name the system libraries it needs** (D-110):
+  `native { m: "lib:m" }`, or `lib.windows:NAME`, `lib.macos:NAME` and
+  `lib.linux:NAME` for one platform.
+- `--no-core` and `--unstable-raw` in `train` (both tools), as in the compilers.
+- `scripts/trainself_suite.py` runs the programs of `tests/` with an installed
+  `trainself`, per back end, also under Valgrind, without Rust.
+- `scripts/perf_check.py` counts the instructions that shortened benchmarks and
+  the compiler execute, and fails when one grows by more than 5%.
+- CI: the Linux workflow of the Train-written toolchain (`toolchain-linux.yml`):
+  bootstrap without Rust, reproducibility, both back ends plain and under
+  Valgrind, a rebuild without clang, parity and performance. A release needs
+  all of it.
 - `scripts/test_parallel.sh` runs the test programs of the workspace side by
   side, and the parity test runs its cases on several threads.
 
@@ -54,6 +66,10 @@ The Train-written compiler (D-104):
 - `T: module.Trait` was not parsed.
 - A type parameter was taken for a type of the same name in a carriage.
 - `x.field = Option.None` and `v[i] = Vec.new()` were refused with T0099.
+- **Programs of the native back end used outdated C library functions**: glibc's
+  first `realpath`, `posix_spawn`, `regexec` and condition variables instead
+  of the current ones (D-111).
+- **A `str` passed to a C function was never freed.** C functions now borrow it.
 - `Vec.from` was refused (T0099) for an array that is not written as a literal.
 - T0080 now marks the whole moved place, and T0025 and the order of
   diagnostics match `trainc`.

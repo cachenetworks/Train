@@ -25,10 +25,10 @@ boardable. After changing `src/` or
 clang, assembler or linker: `src/native.carriage` translates the merged IR
 module to x86-64 machine code and writes the ELF executable itself, linked
 dynamically against `libc.so.6` and `libm.so.6`. The default stays
-`--backend clang`. The native back end does not optimise (every value lives
-in a stack slot; only functions without branches are generated in place of
-their calls), so its executables are larger and much slower than clang's;
-it writes no debug information (`-g` is refused) and links only `.ll` files
+`--backend clang`. The native back end allocates registers (D-094), folds
+constants and generates small functions in place of their calls (D-108); its
+programs are still slower than clang's ([BENCHMARKS](../BENCHMARKS.md)).
+It writes no debug information (`-g` is refused) and links only `.ll` files
 (`--link` of anything else is refused). On any other platform the option is
 refused with a message. It is checked by `cargo test -p locomotive --test
 selfhost_native`.
@@ -70,7 +70,7 @@ locomotive --test selfhost_install -- --ignored`.
 found (`TRAIN_CLANG`, `PATH`) on Linux x86-64, it writes them with the native
 back end and prints `note: clang not found; building with the native back
 end ...` once per command. Native builds have no debug information (`--release`
-makes no difference to the code), `train debug` refuses to run, and manifest native inputs (`.o`/`.a`/`lib:`) are refused. `train help`
+makes no difference to the code), `train debug` refuses to run, and native inputs (`.o`/`.a`/`lib:`) of the manifest or a dependency are refused. `train help`
 does not list `--backend`, since its text is compared with the Rust tool's.
 
 `--install` also builds `trainlint` (`src/trainlint.train`), the linter written

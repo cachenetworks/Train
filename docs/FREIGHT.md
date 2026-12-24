@@ -79,7 +79,7 @@ on Windows so are `kernel32` and the socket library `ws2_32`.
 it to the remote registry. The registry is `--registry <url>`, else
 `$TRAIN_REGISTRY`, else `https://trainlang.xyz`. `train publish --local` copies
 the package into the local Depot instead, as before. A package with path
-dependencies or native inputs cannot be published, and its version must be
+dependencies or native inputs other than system libraries cannot be published, and its version must be
 `major.minor.patch`.
 
 The registry shows these optional manifest keys on the package's page:
@@ -133,7 +133,11 @@ deleted by its owners.
 
 - No cycles: `app -> geo -> app` is an error.
 - One directory per package name across the whole graph.
-- Dependencies cannot declare `native` inputs (yet).
+- The only `native` inputs a dependency may declare are system libraries:
+  `lib:NAME`, or for one platform `lib.windows:NAME`, `lib.macos:NAME` or
+  `lib.linux:NAME`. They are linked into every program that uses the package.
+  A file (`.o`, `.a`) is refused. A toolchain before 2.3.0 refuses a
+  dependency with any `native` input.
 
 ## `freight.lock`
 
@@ -240,7 +244,7 @@ are reserved. Versions are exactly `major.minor.patch` with no leading zeros.
 Published versions cannot change or be deleted through the protocol.
 
 On publish the registry reads the manifest: it refuses a key that is set
-twice, path dependencies, native inputs, a dependency requirement that is not
+twice, path dependencies, native inputs other than system libraries, a dependency requirement that is not
 `1.2.3` or `^1.2`, and metadata that breaks the rules under
 [Publishing](#publishing).
 

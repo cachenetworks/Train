@@ -41,7 +41,8 @@ carriage native;
 // The executable is an ELF64 `ET_EXEC` at a fixed address, dynamically
 // linked: `PT_INTERP`, `DT_NEEDED` for libc.so.6 and libm.so.6, one
 // `R_X86_64_GLOB_DAT` relocation per imported symbol that is used, and calls
-// through that table. The entry point calls `__libc_start_main`, so the C
+// through that table. A symbol version is asked for where glibc's first one is
+// outdated (`versioned_text`). The entry point calls `__libc_start_main`, so the C
 // library is initialised as for any other program. A thread-local variable
 // is addressed from `fs` (`PT_TLS`, local-exec model).
 
@@ -69,6 +70,52 @@ pub struct Built { pub ok: bool, pub why: String, pub image: Vec<i64> }
 // "@__cxa_atexit".
 fn keyword_text() -> Vec<i64> {
     Vec.from([100, 101, 102, 105, 110, 101, 32, 100, 101, 99, 108, 97, 114, 101, 32, 116, 121, 112, 101, 32, 103, 108, 111, 98, 97, 108, 32, 99, 111, 110, 115, 116, 97, 110, 116, 32, 105, 110, 116, 101, 114, 110, 97, 108, 32, 112, 114, 105, 118, 97, 116, 101, 32, 101, 120, 116, 101, 114, 110, 97, 108, 32, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 116, 104, 114, 101, 97, 100, 95, 108, 111, 99, 97, 108, 32, 122, 101, 114, 111, 105, 110, 105, 116, 105, 97, 108, 105, 122, 101, 114, 32, 110, 117, 108, 108, 32, 116, 114, 117, 101, 32, 102, 97, 108, 115, 101, 32, 117, 110, 100, 101, 102, 32, 112, 111, 105, 115, 111, 110, 32, 118, 111, 105, 100, 32, 112, 116, 114, 32, 102, 108, 111, 97, 116, 32, 100, 111, 117, 98, 108, 101, 32, 108, 97, 98, 101, 108, 32, 116, 111, 32, 97, 108, 105, 103, 110, 32, 120, 32, 97, 112, 112, 101, 110, 100, 105, 110, 103, 32, 108, 111, 99, 97, 108, 95, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 100, 115, 111, 95, 108, 111, 99, 97, 108, 32, 110, 111, 105, 110, 108, 105, 110, 101, 32, 110, 111, 117, 110, 119, 105, 110, 100, 32, 116, 97, 105, 108, 32, 97, 108, 108, 111, 99, 97, 32, 108, 111, 97, 100, 32, 115, 116, 111, 114, 101, 32, 103, 101, 116, 101, 108, 101, 109, 101, 110, 116, 112, 116, 114, 32, 99, 97, 108, 108, 32, 114, 101, 116, 32, 98, 114, 32, 115, 119, 105, 116, 99, 104, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 112, 104, 105, 32, 115, 101, 108, 101, 99, 116, 32, 105, 99, 109, 112, 32, 102, 99, 109, 112, 32, 101, 120, 116, 114, 97, 99, 116, 118, 97, 108, 117, 101, 32, 105, 110, 115, 101, 114, 116, 118, 97, 108, 117, 101, 32, 99, 109, 112, 120, 99, 104, 103, 32, 105, 110, 98, 111, 117, 110, 100, 115, 32, 110, 115, 119, 32, 110, 117, 119, 32, 101, 120, 97, 99, 116, 32, 97, 100, 100, 32, 115, 117, 98, 32, 109, 117, 108, 32, 117, 100, 105, 118, 32, 115, 100, 105, 118, 32, 117, 114, 101, 109, 32, 115, 114, 101, 109, 32, 115, 104, 108, 32, 108, 115, 104, 114, 32, 97, 115, 104, 114, 32, 97, 110, 100, 32, 111, 114, 32, 120, 111, 114, 32, 102, 97, 100, 100, 32, 102, 115, 117, 98, 32, 102, 109, 117, 108, 32, 102, 100, 105, 118, 32, 102, 110, 101, 103, 32, 115, 101, 113, 95, 99, 115, 116, 32, 116, 97, 114, 103, 101, 116, 32, 122, 101, 120, 116, 32, 115, 101, 120, 116, 32, 116, 114, 117, 110, 99, 32, 98, 105, 116, 99, 97, 115, 116, 32, 105, 110, 116, 116, 111, 112, 116, 114, 32, 112, 116, 114, 116, 111, 105, 110, 116, 32, 115, 105, 116, 111, 102, 112, 32, 117, 105, 116, 111, 102, 112, 32, 102, 112, 116, 111, 115, 105, 32, 102, 112, 116, 111, 117, 105, 32, 102, 112, 101, 120, 116, 32, 102, 112, 116, 114, 117, 110, 99, 32, 115, 111, 117, 114, 99, 101, 95, 102, 105, 108, 101, 110, 97, 109, 101, 32, 97, 116, 116, 114, 105, 98, 117, 116, 101, 115, 32, 110, 111, 117, 110, 100, 101, 102, 32, 110, 111, 110, 110, 117, 108, 108, 32, 110, 111, 114, 101, 116, 117, 114, 110, 32, 95, 56, 55, 32, 95, 56, 56, 32, 95, 56, 57, 32, 101, 113, 32, 110, 101, 32, 115, 108, 116, 32, 115, 108, 101, 32, 115, 103, 116, 32, 115, 103, 101, 32, 117, 108, 116, 32, 117, 108, 101, 32, 117, 103, 116, 32, 117, 103, 101, 32, 111, 101, 113, 32, 111, 110, 101, 32, 111, 108, 116, 32, 111, 108, 101, 32, 111, 103, 116, 32, 111, 103, 101, 32, 117, 110, 111, 32, 111, 114, 100, 32, 117, 110, 101, 32, 117, 101, 113, 32, 64, 95, 95, 108, 105, 98, 99, 95, 115, 116, 97, 114, 116, 95, 109, 97, 105, 110, 32, 64, 109, 97, 105, 110, 32, 64, 108, 108, 118, 109, 46, 32, 64, 97, 116, 101, 120, 105, 116, 32, 64, 95, 95, 99, 120, 97, 95, 97, 116, 101, 120, 105, 116, 32, 10])
+}
+
+// The functions whose first version in glibc for x86-64 is an outdated one kept
+// for old programs, with the version that replaced it. The dynamic linker
+// takes the first version of a symbol that names none, and so would give a
+// program a `realpath` that refuses a null buffer and condition variables from
+// before NPTL. Later versions that only report errors in another way (`exp`,
+// `log`, `pow`), or that need glibc 2.34, are left out, and so is `memcpy`,
+// whose first version is a `memmove`.
+//
+//   2.3    realpath
+//   2.3.2  pthread_cond_broadcast pthread_cond_destroy pthread_cond_init
+//          pthread_cond_signal pthread_cond_timedwait pthread_cond_wait
+//   2.3.3  nftw nftw64 timer_create timer_delete timer_getoverrun
+//          timer_gettime timer_settime
+//   2.3.4  pthread_attr_getaffinity_np pthread_attr_setaffinity_np
+//          pthread_getaffinity_np pthread_setaffinity_np regexec
+//          sched_getaffinity sched_setaffinity
+//   2.4    lio_listio lio_listio64
+//   2.15   posix_spawn posix_spawnp
+//   2.22   fmemopen
+//   2.24   quick_exit
+//   2.27   glob glob64
+//
+// Here each version comes before its functions, every word ends in a space.
+fn versioned_text() -> Vec<i64> {
+    Vec.from([50, 46, 51, 32, 114, 101, 97, 108, 112, 97, 116, 104, 32, 50, 46, 51, 46, 50, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 98, 114, 111, 97, 100, 99, 97, 115, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 100, 101, 115, 116, 114, 111, 121, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 105, 110, 105, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 115, 105, 103, 110, 97, 108, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 116, 105, 109, 101, 100, 119, 97, 105, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 119, 97, 105, 116, 32, 50, 46, 51, 46, 51, 32, 110, 102, 116, 119, 32, 110, 102, 116, 119, 54, 52, 32, 116, 105, 109, 101, 114, 95, 99, 114, 101, 97, 116, 101, 32, 116, 105, 109, 101, 114, 95, 100, 101, 108, 101, 116, 101, 32, 116, 105, 109, 101, 114, 95, 103, 101, 116, 111, 118, 101, 114, 114, 117, 110, 32, 116, 105, 109, 101, 114, 95, 103, 101, 116, 116, 105, 109, 101, 32, 116, 105, 109, 101, 114, 95, 115, 101, 116, 116, 105, 109, 101, 32, 50, 46, 51, 46, 52, 32, 112, 116, 104, 114, 101, 97, 100, 95, 97, 116, 116, 114, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 97, 116, 116, 114, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 114, 101, 103, 101, 120, 101, 99, 32, 115, 99, 104, 101, 100, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 32, 115, 99, 104, 101, 100, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 32, 50, 46, 52, 32, 108, 105, 111, 95, 108, 105, 115, 116, 105, 111, 32, 108, 105, 111, 95, 108, 105, 115, 116, 105, 111, 54, 52, 32, 50, 46, 49, 53, 32, 112, 111, 115, 105, 120, 95, 115, 112, 97, 119, 110, 32, 112, 111, 115, 105, 120, 95, 115, 112, 97, 119, 110, 112, 32, 50, 46, 50, 50, 32, 102, 109, 101, 109, 111, 112, 101, 110, 32, 50, 46, 50, 52, 32, 113, 117, 105, 99, 107, 95, 101, 120, 105, 116, 32, 50, 46, 50, 55, 32, 103, 108, 111, 98, 32, 103, 108, 111, 98, 54, 52, 32])
+}
+
+// The ELF hash of "GLIBC_" and each version, in the order of that text.
+fn version_hashes() -> Vec<i64> {
+    Vec.from([225011987, 157882738, 157882739, 157882740, 225011988, 110530965, 110530946, 110530948, 110530951])
+}
+
+// The place in the text of the `n`th version (from 0).
+fn version_at(words: Vec<i64>, n: i64) -> i64 {
+    let mut left = n;
+    let mut i: i64 = 0;
+    loop {
+        if words[i] >= 48 && words[i] <= 57 {
+            if left == 0 { return i; }
+            left -= 1;
+        }
+        while words[i] != 32 { i += 1; }
+        i += 1;
+    }
 }
 
 // An operand: `k` 0 an integer constant (`v` its bits, zero-extended from
@@ -5709,6 +5756,23 @@ impl Gen {
         self.out.push(0);
     }
 
+    // Which version (from 0) the import named by `src[s..e]` needs; -1 for any.
+    fn version_of(&self, words: Vec<i64>, s: i64, e: i64) -> i64 {
+        let mut version: i64 = -1;
+        let mut i: i64 = 0;
+        while i < words.len() as i64 {
+            if words[i] >= 48 && words[i] <= 57 { version += 1; }
+            let mut k = s;
+            while words[i] != 32 {
+                if k < e && self.src[k] == words[i] { k += 1; } else { k = e + 1; }
+                i += 1;
+            }
+            if k == e { return version; }
+            i += 1;
+        }
+        return -1;
+    }
+
     fn image(&mut self) {
         let text_size = self.here();
         let y0 = up(self.t0 + text_size, 4096);
@@ -5716,25 +5780,57 @@ impl Gen {
         // The imports that are used, in symbol order.
         let mut imports: Vec<i64> = Vec.new();
         let mut names: i64 = 0;
+        // The version each needs, and the needed ones in order of first use.
+        let words = versioned_text();
+        let mut versions: Vec<i64> = Vec.new();
+        let mut needed: Vec<i64> = Vec.new();
         let mut s: i64 = 0;
         while s < self.sk.len() as i64 {
             if (self.sk[s] == 2 || self.sk[s] == 4) && self.sused[s] == 1 {
                 imports.push(s);
                 let id = self.sent[s];
                 names += self.ee[id] - self.es[id];
+                let version = self.version_of(words, self.es[id] + 1, self.ee[id]);
+                versions.push(version);
+                let mut new = version >= 0;
+                for n in needed { if n == version { new = false; } }
+                if new { needed.push(version); }
             }
             s += 1;
         }
+        // "GLIBC_2.x" and a NUL for each.
+        let mut version_names: Vec<i64> = Vec.new();
+        let mut version_offs: Vec<i64> = Vec.new();
+        for n in needed {
+            version_offs.push(21 + names + version_names.len() as i64);
+            for c in [71, 76, 73, 66, 67, 95] { version_names.push(c); }
+            let mut k = version_at(words, n);
+            while words[k] != 32 {
+                version_names.push(words[k]);
+                k += 1;
+            }
+            version_names.push(0);
+        }
+        let nneed = needed.len() as i64;
         let nsym = imports.len() as i64 + 1;
         // Offsets within the last segment.
         let symtab: i64 = 0;
         let strtab = symtab + 24 * nsym;
         // "\0libc.so.6\0libm.so.6\0" and each name without its `@`, with a NUL.
-        let strsz = 21 + names;
+        // Then the names of the versions.
+        let strsz = 21 + names + version_names.len() as i64;
         let hash = up(strtab + strsz, 8);
-        let rela = up(hash + 4 * (3 + nsym), 8);
+        // The version of each symbol, and the versions needed of libc.so.6.
+        let versym = hash + 4 * (3 + nsym);
+        let mut verneed = versym;
+        let mut rela = up(versym, 8);
+        let mut dyn_count: i64 = 13;
+        if nneed > 0 {
+            verneed = up(versym + 2 * nsym, 8);
+            rela = verneed + 16 + 16 * nneed;
+            dyn_count = 16;
+        }
         let dynamic = rela + 24 * (nsym - 1);
-        let dyn_count: i64 = 13;
         let dyn_size = dynamic + 16 * dyn_count;
         // After the loaded part: a symbol table naming every function (for
         // debuggers and profilers), its strings, the section names and seven
@@ -5840,6 +5936,7 @@ impl Gen {
             self.out.push(0);
             i += 1;
         }
+        for c in version_names { self.out.push(c); }
         // The hash table: one empty bucket. Nothing is looked up here, since
         // this file defines no dynamic symbol.
         self.pad_to(y0 + hash);
@@ -5850,6 +5947,35 @@ impl Gen {
         while i < nsym {
             self.o32(0);
             i += 1;
+        }
+        if nneed > 0 {
+            // 0 for the null symbol, 1 for any version, 2 and up for `needed`.
+            self.o16(0);
+            for version in versions {
+                let mut index: i64 = 1;
+                let mut n: i64 = 0;
+                while n < nneed {
+                    if needed[n] == version { index = n + 2; }
+                    n += 1;
+                }
+                self.o16(index);
+            }
+            self.pad_to(y0 + verneed);
+            self.o16(1);
+            self.o16(nneed);
+            self.o32(1);
+            self.o32(16);
+            self.o32(0);
+            let hashes = version_hashes();
+            let mut n: i64 = 0;
+            while n < nneed {
+                self.o32(hashes[needed[n]]);
+                self.o16(0);
+                self.o16(n + 2);
+                self.o32(version_offs[n]);
+                if n + 1 < nneed { self.o32(16); } else { self.o32(0); }
+                n += 1;
+            }
         }
         // One R_X86_64_GLOB_DAT relocation per import.
         self.pad_to(y0 + rela);
@@ -5872,6 +5998,12 @@ impl Gen {
         self.dyn(7, dyn_base + rela);
         self.dyn(8, 24 * (nsym - 1));
         self.dyn(9, 24);
+        if nneed > 0 {
+            // DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM
+            self.dyn(1879048176, dyn_base + versym);
+            self.dyn(1879048190, dyn_base + verneed);
+            self.dyn(1879048191, 1);
+        }
         // DT_FLAGS: DF_BIND_NOW. DT_DEBUG, for debuggers.
         self.dyn(30, 8);
         self.dyn(21, 0);

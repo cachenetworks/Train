@@ -117,6 +117,7 @@ BEARER_RE = re.compile(r"Bearer ([A-Za-z0-9_-]{16,256})")
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,12}")
 ACCOUNT_RE = re.compile(r"[a-z][a-z0-9-]{2,31}")
 TOKEN_ID_RE = re.compile(r"[0-9a-f]{16}")
+LIBRARY_RE = re.compile(r"lib(?:\.(?:windows|macos|linux))?:[A-Za-z0-9_.+][A-Za-z0-9_.+-]*")
 KEYWORD_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 LINK_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]{1,190}")
 LICENSE_RE = re.compile(r"[A-Za-z0-9 .()+-]{1,64}")
@@ -319,7 +320,12 @@ def package_metadata(fields):
     dependencies = {}
     for key, value in fields.items():
         if key.startswith("native."):
-            raise _bad("cannot publish a package with native inputs")
+            if not LIBRARY_RE.fullmatch(value):
+                raise _bad(
+                    f"cannot publish: native input `{value}` is not a system library (`lib:NAME`), "
+                    "the only kind a package may have"
+                )
+            continue
         if not key.startswith("dependencies."):
             continue
         dep, _, field = key[len("dependencies."):].partition(".")

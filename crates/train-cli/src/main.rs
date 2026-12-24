@@ -66,6 +66,8 @@ OPTIONS:
     --railway <dir>            Use this Railway standard library (else $TRAIN_RAILWAY, else next to the executable)
     --core <dir>               Use this core library, which holds the prelude (else $TRAIN_CORE, else next to the executable)
     --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual
+    --no-core                  Compile without the core library: no `Option`, `Result` or `?`
+    --unstable-raw             Allow the raw storage primitives (`Raw.*`) outside the core library
     --professional             Plain diagnostic headings, no railway theme
     --message-format <fmt>     human (default) or json
     --color <when>             auto (default), always or never
@@ -186,6 +188,8 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--railway" => libs.railway = Some(it.next().ok_or("--railway needs a directory")?.into()),
             "--core" => libs.core = Some(it.next().ok_or("--core needs a directory")?.into()),
             "--no-railway" => libs.no_railway = true,
+            "--no-core" => libs.no_core = true,
+            "--unstable-raw" => libs.unstable_raw = true,
             "--release" => o.release = true,
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
@@ -325,12 +329,27 @@ struct Project {
     root: PathBuf,
     manifest: manifest::Manifest,
     packages: Vec<locomotive::Package>,
+    /// The system libraries the dependencies ask for.
+    libraries: Vec<String>,
 }
 
 impl Project {
-    fn native_inputs(&self) -> Vec<PathBuf> {
-        let lib = |v: &String| v.starts_with(locomotive::SYSTEM_LIBRARY);
-        self.manifest.native.values().map(|v| if lib(v) { PathBuf::from(v) } else { self.root.join(v) }).collect()
+    /// The manifest's native inputs and the dependencies' system libraries
+    /// for the platform being built for, each once.
+    fn native_inputs(&self, target: Option<&str>) -> Vec<PathBuf> {
+        let platform = target.map_or_else(locomotive::host_platform, locomotive::platform_of_target);
+        let mut out: Vec<PathBuf> = Vec::new();
+        for value in self.manifest.native.values().chain(&self.libraries) {
+            let input = match freight::system_library(value) {
+                Some((Some(only), _)) if only != platform => continue,
+                Some((_, name)) => PathBuf::from(format!("{}{name}", locomotive::SYSTEM_LIBRARY)),
+                None => self.root.join(value),
+            };
+            if !out.contains(&input) {
+                out.push(input);
+            }
+        }
+        out
     }
 
     /// Check `path` (whose text is `text`) with the project's `src/` and
@@ -383,7 +402,8 @@ fn find_project() -> Result<Project, String> {
     if root.join("src/lib.carriage").is_file() && packages.iter().all(|p| p.name != own) {
         packages.push(locomotive::Package { name: own, src: root.join("src") });
     }
-    Ok(Project { root, manifest, packages })
+    let libraries = resolved.iter().flat_map(|r| r.native.iter().cloned()).collect();
+    Ok(Project { root, manifest, packages, libraries })
 }
 
 /// Progress output in the railway theme (or plain in professional mode).
@@ -477,7 +497,7 @@ fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
         locomotive::BuildOptions {
             opt,
             debug_info: !o.release,
-            native_inputs: &p.native_inputs(),
+            native_inputs: &p.native_inputs(o.target.as_deref()),
             ..Default::default()
         },
         &out_dir.join("obj"),
@@ -691,7 +711,7 @@ fn cmd_test(o: &Opts) -> ExitCode {
             let exe = work.join(locomotive::exe_name(&stem));
             locomotive::build_executable_configured(
                 &checked,
-                locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(), ..Default::default() },
+                locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(None), ..Default::default() },
                 &work.join("obj"),
                 &exe,
             )
@@ -995,7 +1015,11 @@ fn cmd_speedtest(o: &Opts) -> ExitCode {
     let t1 = Instant::now();
     if let Err(e) = locomotive::build_executable_configured(
         &checked,
-        locomotive::BuildOptions { opt: OptLevel::Release, native_inputs: &p.native_inputs(), ..Default::default() },
+        locomotive::BuildOptions {
+            opt: OptLevel::Release,
+            native_inputs: &p.native_inputs(None),
+            ..Default::default()
+        },
         &out_dir.join("obj"),
         &exe,
     ) {
