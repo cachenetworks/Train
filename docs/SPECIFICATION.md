@@ -649,10 +649,10 @@ depart {
 }
 ```
 
-The compiler switch `--unstable-raw` (`trainc` and `trainself`) lifts that
+The switch `--unstable-raw` (`trainc`, `trainself` and `train`) lifts that
 restriction for every carriage of the program. It is unstable: it exists for
 experiments and for the compiler's own tests, cannot be requested from source
-text or a manifest, and is not passed by the project tool. With or without the
+text or a manifest. With or without the
 switch, a call must be inside an `unsafe("reason") { ... }` block (T0083
 otherwise), and a closure body cannot contain one. `Raw.panic` is the
 exception: it touches no memory and needs no `unsafe` block.
@@ -693,7 +693,7 @@ readable and are valid UTF-8.
 
 ### 9.6 Compiling without the core prelude
 
-`--no-core` (`trainc` and `trainself`) compiles a program without the core
+`--no-core` (`trainc`, `trainself` and `train`) compiles a program without the core
 library: its directory is not looked for and `prelude.carriage` is not read,
 so `Option` and `Result` are not declared. Everything else in this
 specification is unchanged; no check is relaxed.
@@ -717,8 +717,6 @@ depart {
     say(s.slice(0, 3));
 }
 ```
-
-The project tool has no such switch; it always builds with the core library.
 
 ### 9.7 The core library
 

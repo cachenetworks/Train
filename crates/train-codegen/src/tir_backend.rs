@@ -305,9 +305,13 @@ impl FnGen<'_, '_> {
                 let ty = body.place_ty(self.info(), place);
                 let target = self.tir_place(b, body, place)?;
                 let ptr = self.read_place(b, &target)[0];
-                let z = b.ins().iconst(types::I64, 0);
+                let mut z = b.ins().iconst(types::I64, 0);
                 let (code, arg) = if let Some(a) = args.first() {
                     let at = body.operand_ty(self.info(), a);
+                    if at == Ty::F32 {
+                        // Only as many digits as an `f32` needs.
+                        z = b.ins().iconst(types::I64, 1);
+                    }
                     let vals = self.tir_operand(b, body, a, at)?;
                     if matches!(op, Intrinsic::Op(Op::VecPush)) {
                         let addr = self.scratch(b, vals.len());

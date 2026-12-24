@@ -949,6 +949,9 @@ impl Parser {
         let mut has_tail = false;
         let mut tail: u32 = ast.none_id();
         let saved_closures = self.clos_names.len();
+        // Inside the braces a struct literal cannot be mistaken for a body.
+        let saved_no_struct = self.no_struct;
+        self.no_struct = false;
         loop {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
@@ -999,6 +1002,7 @@ impl Parser {
             self.clos_tys.pop();
             self.clos_body.pop();
         }
+        self.no_struct = saved_no_struct;
         self.expect(13, String.from("to close the block"));
         self.ast.add_block(ast.BlockNode {
             unsafe_reason: reason,

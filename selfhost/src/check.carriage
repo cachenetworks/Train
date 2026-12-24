@@ -3566,10 +3566,10 @@ impl Checker {
             self.locals = before;
             let base = self.locals.len();
             covers.push(self.check_pattern(arm.pat, st));
-            // Later arms take the first arm's integer type as a hint, so a bare
-            // literal arm adopts it (as `if`/`else` does).
+            // Later arms are expected to have the first arm's type, so a
+            // literal there adopts it (as `if`/`else` does).
             let mut arm_hint = hint;
-            if have && (int_type(result) || self.is_fn(result)) { arm_hint = result; }
+            if have && result != Ty.Never { arm_hint = result; }
             let bty = self.expr(arm.body, arm_hint);
             while self.locals.len() > base { self.locals.pop(); }
             if bty != Ty.Never {

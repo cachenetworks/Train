@@ -43,6 +43,14 @@ The last form runs the produced programs under Valgrind (`memcheck`,
 
 ## Fuzzing
 
+`scripts/differential_fuzz.py` writes random valid programs and compares what
+every compiler makes of them. No Rust is needed without `--trainc`:
+
+    python3 scripts/differential_fuzz.py DIR/trainself --trainc target/release/trainc --count 300 --seed 7 --minimise
+
+Use a new `--seed` each time. A failing program is kept in
+`target/differential-fuzz/`; add the shortened one to `tests/run-pass/` with the fix.
+
 `fuzz/` is a [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) crate. It is excluded from the main workspace, so `cargo build`/`cargo test` at the root ignore it. Targets:
 
 - `lex`: arbitrary bytes (lossy UTF-8) into `train_lexer::lex`.

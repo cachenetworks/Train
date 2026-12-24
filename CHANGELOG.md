@@ -29,6 +29,8 @@ minor versions may contain breaking changes.
 - `--no-core` and `--unstable-raw` in `train` (both tools), as in the compilers.
 - `scripts/trainself_suite.py` runs the programs of `tests/` with an installed
   `trainself`, per back end, also under Valgrind, without Rust.
+- `scripts/differential_fuzz.py` writes random valid programs and compares both
+  back ends of the Train-written compiler with each other and with `trainc`.
 - `scripts/perf_check.py` counts the instructions that shortened benchmarks and
   the compiler execute, and fails when one grows by more than 5%.
 - CI: the Linux workflow of the Train-written toolchain (`toolchain-linux.yml`):
@@ -66,6 +68,13 @@ The Train-written compiler (D-104):
 - `T: module.Trait` was not parsed.
 - A type parameter was taken for a type of the same name in a carriage.
 - `x.field = Option.None` and `v[i] = Vec.new()` were refused with T0099.
+- **Valid programs were refused with T0099, or crashed the compiler**, where
+  `Option.None`, `Vec.new()` or a list took its type from a method's parameter,
+  a returning branch or arm, `?` on a `Result` holding a Vec or array, or
+  `Vec.from([Option.None, ...])`. In some of them two instances of one generic
+  type were mixed up; clang refused the result, the native back end did not
+  notice.
+- A later `match` arm takes its expected type from the first, as in `trainc`.
 - **Programs of the native back end used outdated C library functions**: glibc's
   first `realpath`, `posix_spawn`, `regexec` and condition variables instead
   of the current ones (D-111).
@@ -73,6 +82,12 @@ The Train-written compiler (D-104):
 - `Vec.from` was refused (T0099) for an array that is not written as a literal.
 - T0080 now marks the whole moved place, and T0025 and the order of
   diagnostics match `trainc`.
+
+Both compilers: a struct literal inside a block in the head of an `if`, `while`,
+`for` or `match` was taken for the start of the body.
+
+The Rust compiler: a float in a stored String (`let s: String = "{x}"`) had six
+digits at most and showed NaN as `-nan`; it now reads as `say` prints it.
 
 The Rust compiler: a call `module.f()` ignored the expected type when
 inferring type arguments, so `let m: map.Map<u8, u8> = map.new();` was T0070.

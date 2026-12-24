@@ -718,6 +718,8 @@ impl Parser<'_> {
             return Err(Bail);
         }
         let saved_closures = self.closures.len();
+        // Inside the braces a struct literal cannot be mistaken for a body.
+        let saved_no_struct = std::mem::replace(&mut self.no_struct, false);
         let mut stmts = Vec::new();
         let mut tail = None;
         while !matches!(self.peek(), T::RBrace | T::Eof) {
@@ -740,6 +742,7 @@ impl Parser<'_> {
             }
         }
         self.depth -= 1;
+        self.no_struct = saved_no_struct;
         self.closures.truncate(saved_closures);
         let end = self.expect(&T::RBrace, "to close the block")?;
         Ok(Block { unsafe_reason: None, stmts, tail, span: start.to(end) })
