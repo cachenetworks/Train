@@ -1,0 +1,7 @@
+- extensions: ['.train', '.ticket']
+  rules:
+  - language: Train
+    pattern:
+    - '^\s*(?:async\s+)?depart\s*\{'
+    - '^\s*(?:carriage|board)\s+[a-z_]\w*(?:\.\w+)*\s*;'
+    - '^\s*(?:pub\s+)?(?:async\s+|unsafe\s+)*fn\s+\w+\s*(?:<[^>]*>)?\s*\('
