@@ -4,6 +4,7 @@
 
     cargo build
     cargo test            # unit tests + end-to-end suite (needs a system linker)
+    scripts/test_parallel.sh   # the same test binaries, several at a time; logs in target/test-parallel
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
 

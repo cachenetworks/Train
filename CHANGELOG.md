@@ -5,6 +5,48 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- **Bounds on the parameters of an inherent `impl` block** (D-105):
+  `impl<K: Key, V> Map<K, V> { ... }`. A type may have several blocks with
+  different bounds.
+- **Traits for `String`** (D-106): `impl Trait for String`.
+- **Railway collections** (D-107): `railway.map` (hash map), `railway.set`,
+  `railway.deque`, `railway.order` (stable merge sort, search, least and
+  greatest for any ordered type), `railway.hash` and `railway.random`
+  (repeatable numbers, not for secrets).
+- `railway.text`: `find`, `find_from`, `contains`, `starts_with`, `ends_with`,
+  `split`, `lines`, `replace`, `trim`, `chars`, `from_chars`, `char_count`,
+  `reverse`, `lower_ascii`, `upper_ascii` and `to_i64`.
+- `scripts/test_parallel.sh` runs the test programs of the workspace side by
+  side, and the parity test runs its cases on several threads.
+
+### Changed
+
+- `railway.vec.sorted` is a merge sort instead of an insertion sort.
+- The Train-written compiler names functions and types `module.name` in LLVM
+  IR and in debugger frames, where it used `module__name` (D-104).
+
+### Fixed
+
+The Train-written compiler (D-104):
+
+- **A wrong function could be called.** Where a carriage had a function and a
+  local closure of the same name, a call used the function.
+- Types, functions and private structs of the entry file were visible inside
+  boarded carriages, and could replace the prelude's `Option` there.
+- Names in different modules could collide (`a.b` with `a_b`, a generic
+  instance with a function named like it), and so could traits of one name in
+  two modules: valid programs were refused and some invalid ones accepted.
+- `T: module.Trait` was not parsed.
+- A type parameter was taken for a type of the same name in a carriage.
+- `x.field = Option.None` and `v[i] = Vec.new()` were refused with T0099.
+- T0080 now marks the whole moved place, and T0025 and the order of
+  diagnostics match `trainc`.
+
+The Rust compiler: a call `module.f()` ignored the expected type when
+inferring type arguments, so `let m: map.Map<u8, u8> = map.new();` was T0070.
+
 ## [2.2.0] - 2026-12-22
 
 Packages that call the system can now be written for Windows as well as Linux

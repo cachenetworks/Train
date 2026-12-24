@@ -109,8 +109,11 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help
 - [x] `manifest.freight` reader
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
-- [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
+- [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`, and since 2.3.0 `hash`, `map`, `set`, `deque`, `order`, `random`; see [docs/RAILWAY.md](docs/RAILWAY.md))
 - [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
+- [x] One namespace per carriage in both compilers: types, functions, traits and symbol names of the entry file no longer leak into carriages or clash with them (D-104)
+- [x] Trait bounds on `impl` type parameters and `impl Trait for String` in both compilers (D-105, D-106)
+- [ ] Railway: files, time, networking, JSON, processes and synchronisation are Depot packages today, not part of Railway; decide per module whether it belongs in the toolchain
 - [ ] Move `String`/`Vec` runtime operations out of the compiler (partly done: raw storage primitives exist, D-093; core library code compiles in both compilers and `String.slice` is Train code in core, D-095. Remaining: a grow-in-place intrinsic for `push`/`push_str`; `impl` for `Vec`/`Slice` in core; `pub` core free functions; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter

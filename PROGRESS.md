@@ -1,8 +1,11 @@
 # Progress
 
-**Current version:** 2.2.0 (2026-12-22, not yet released: committed locally),
+**Current version:** 2.2.0 (released 2026-12-22),
 which adds platform variants of a carriage so that packages can support
-Windows (D-101 to D-103). Before it: 2.1.0 (2026-12-22), the Depot release,
+Windows (D-101 to D-103). Unreleased work towards 2.3.0 is listed in the
+[changelog](CHANGELOG.md): separate module namespaces in the Train-written
+compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`
+(D-106) and generic collections in Railway (D-107). Before it: 2.1.0 (2026-12-22), the Depot release,
 and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
