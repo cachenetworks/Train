@@ -1,0 +1,7 @@
+// error: T0024 T0024 T0039 T0020 T0024 T0020 T0020 T0086 T0020 T0020
+board t4m;
+trait Hid { fn h(&self) -> i64; }
+signal sig: i64;
+fn helper(x: i64) -> i64 { x }
+enum Color { Red, Blue }
+depart { say(t4m.a()); say(helper(1)); }

@@ -88,7 +88,7 @@ impl Loc {
 }
 
 // An item's name as written in source: a module item's resolved name
-// `<module>__<name>` loses its module, and an instance of a generic type its
+// `<module>.<name>` loses its module, and an instance of a generic type its
 // `#N` suffix. (Identifiers are ASCII.)
 fn bare_name(name: String) -> String {
     let mut cut: u64 = 0;
@@ -96,7 +96,7 @@ fn bare_name(name: String) -> String {
     let mut end = name.len();
     let mut i: u64 = 0;
     while i < name.len() {
-        if i + 2 <= name.len() && name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i + 2; found = true; }
+        if name.slice(i, i + 1) == String.from(".") { cut = i + 1; found = true; }
         if name.slice(i, i + 1) == String.from("#") { end = i; }
         i += 1;
     }
@@ -1076,20 +1076,12 @@ impl Emitter {
         out
     }
 
-    // Function `name` with body block `body` without its module's `<module>__`.
+    // Function `name` with body block `body` without its module's `<module>.`.
     fn dstrip(&self, body: u32, name: String) -> String {
         let cid = self.dblock_expr(body);
         if cid == ast.none_id() { return name; }
         let m = self.dmodule(cid);
-        let mut pre = String.new();
-        let modname = self.dmnames[m];
-        let mut i: u64 = 0;
-        while i < modname.len() {
-            let c = modname.slice(i, i + 1);
-            if c == String.from(".") { pre.push('_'); } else { pre.push_str(c); }
-            i += 1;
-        }
-        pre.push_str("__");
+        let pre: String = "{self.dmnames[m]}.";
         if name.len() > pre.len() && name.slice(0, pre.len()) == pre { return name.slice(pre.len(), name.len()); }
         // The core library's own names carry its prefix instead.
         let core = ast.core_prefix();
@@ -3718,7 +3710,7 @@ impl Emitter {
         }
         let f = self.tree.fns[fi];
         let at = self.ginst.len();
-        let cname: String = "{self.fpre}{f.name}__g{at}";
+        let cname: String = "{self.fpre}{f.name}.{at}";
         let saved_names = self.tnames;
         let saved_vals = self.tvals;
         let saved_locals = self.locals;
@@ -3847,6 +3839,11 @@ impl Emitter {
                 let finfo = self.estructs[dst.sidx as u64];
                 let fv = Value { code: target, kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: ast.none_id() };
                 if finfo.fkinds[k as u64] == 5 { self.want = finfo.fecode[k as u64]; }
+                else if !compound {
+                    let mut fs = shape(fv);
+                    fs.ecode = finfo.fecode[k as u64];
+                    if self.wants_hint(fs) { self.set_hint(rhs, fs); }
+                }
                 let mut v = self.expr(rhs);
                 if compound { v = self.operation(op, fv, v); } else { v = self.own(v); }
                 if self.owning(fv) { let dl = self.drop_line(fv); self.line(dl); }
@@ -3860,6 +3857,10 @@ impl Emitter {
                 if b.kind != 4 { return self.reject(t.span); }
                 let iv = self.expr(idx);
                 if is_fcode(b.ecode) { self.want = b.ecode - fbase(); }
+                else if !compound {
+                    let es = self.ecode_shape(b.ecode);
+                    if self.wants_hint(es) { self.set_hint(rhs, es); }
+                }
                 let mut v = self.expr(rhs);
                 if compound {
                     let bh0 = self.targ(b);

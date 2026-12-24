@@ -1,0 +1,22 @@
+// Bounds on the type parameters of an `impl` block.
+board tra;
+trait Key { fn hash(&self) -> u64; fn same(&self, o: Self) -> bool; }
+impl Key for i64 { fn hash(&self) -> u64 { 7 } fn same(&self, o: Self) -> bool { self == o } }
+struct Map<K, V> { keys: Vec<K>, vals: Vec<V> }
+impl<K, V> Map<K, V> { fn new() -> Map<K, V> { Map { keys: Vec.new(), vals: Vec.new() } } fn size(&self) -> u64 { self.keys.len() } }
+impl<K: Key, V> Map<K, V> {
+    fn put(&mut self, k: K, v: V) { let at = self.find(k); if at < self.keys.len() { self.vals[at] = v; } else { self.keys.push(k); self.vals.push(v); } }
+    fn find(&self, k: K) -> u64 { let mut i: u64 = 0; while i < self.keys.len() { if self.keys[i].same(k) { return i; } i += 1; } i }
+    fn get(&self, k: K) -> Option<V> { let at = self.find(k); if at < self.keys.len() { Option.Some(self.vals[at]) } else { Option.None } }
+}
+struct W<T> { v: T }
+impl<T: tra.Show> W<T> { fn show2(&self) -> i64 { self.v.show() + self.v.twice() } }
+depart {
+    let mut m: Map<i64, bool> = Map.new();
+    m.put(3, true); m.put(4, false); m.put(3, false);
+    say(m.size());
+    match m.get(3) { Option.Some(v) => say(v), Option.None => say("none") }
+    match m.get(9) { Option.Some(v) => say(v), Option.None => say("none") }
+    let w = W { v: tra.A { v: 2 } };
+    say(w.show2());
+}

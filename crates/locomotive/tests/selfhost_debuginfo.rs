@@ -498,13 +498,13 @@ fn trainself_g_names_functions_like_trainc_and_maps_every_file() {
     assert_eq!(ir.matches("distinct !DICompileUnit(").count(), 1);
     for (name, linkage) in [
         ("main.Point.sum", "mt_"),
-        ("main.ident<i64>", "fn_ident__g"),
-        ("main.ident<bool>", "fn_ident__g"),
+        ("main.ident<i64>", "fn_ident."),
+        ("main.ident<bool>", "fn_ident."),
         ("main.Pair.first<bool>", "mt_g"),
         ("main.Pair.first<i64>", "mt_g"),
         ("shapes.Box.new", "mt_"),
         ("shapes.Box.get", "mt_"),
-        ("railway.math.gcd", "fn_railway_math__gcd"),
+        ("railway.math.gcd", "fn_railway.math.gcd"),
         ("depart", "main"),
         ("main.@closure", "clo"),
     ] {

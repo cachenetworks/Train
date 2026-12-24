@@ -1,0 +1,5 @@
+// error: T0024
+board lib2;
+struct Hidden { x: i64 }
+fn helper() -> i64 { 7 }
+depart { say(lib2.f()); let h = Hidden { x: helper() }; say(h.x); }

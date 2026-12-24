@@ -1980,3 +1980,53 @@ the carriage in the rest of its `impl`, because the resolver gave parameters
 the scope of their enclosing item, which for a method is the `impl`. A
 parameter's scope now ends with its own function. (`trainc` was right.)
 `tests/run-pass/module_shared_import` and `module_param_scope` cover both.
+
+## D-104: Module names in symbols, and what a carriage can see (2026-12-24)
+
+The Train-written resolver rewrites names to one flat namespace before
+checking. It joined module and name with `__` and left the entry file's names
+bare. Both were wrong: `a.b` and `a_b` could give one symbol, and a carriage
+that used an undeclared name found the entry's declaration of it.
+
+Names are now `module.name`; a dot cannot occur in an identifier, so nothing
+written in a program can collide. Core's own names start with `0core.`. A name a
+carriage uses but only the entry declares becomes `0lib.name`, which stands for
+the prelude's type of that name or for nothing. Generic instances end in `.N`.
+Traits have their own namespace per module, as in `trainc`. Diagnostics remove
+the prefixes.
+
+Rejected: escaping `_` in module names (unreadable symbols and still a
+convention to keep), and a check for collisions (refuses valid programs).
+
+This changes symbol names seen in `--emit-ir` and in gdb. They were never a
+stable interface.
+
+## D-105: Bounds on inherent `impl` parameters (2026-12-24)
+
+A hash map needs `K: Key` for some methods. Writing the bound on every method
+is not possible, since a method cannot bound its type's parameters. So an
+inherent `impl` block may bound them, in both compilers. The bounds are part of
+each method of that block and are checked where the method is called.
+
+Bounds on struct and enum parameters stay T0013: they would have to be checked
+wherever the type is named. Bounds on `impl<T: A> Trait for Name<T>` stay T0013
+too: whether a type implements a trait would then depend on its arguments,
+which neither compiler's trait lookup handles.
+
+## D-106: `String` implements traits (2026-12-24)
+
+Built-in scalars could implement traits and `String` could not, which made it
+useless as a key or in a sort. `impl Trait for String` is now accepted by both
+compilers under the same rules. Inherent `impl String` stays reserved for core.
+
+## D-107: What goes into Railway and what stays on the Depot (2026-12-24)
+
+Railway gets what is pure Train and the same on every platform: collections,
+ordering, hashing, text, repeatable random numbers. Files, environment, time,
+processes, sockets, HTTPS and JSON are already published Depot packages, some
+with a variant per platform and C libraries to link. Copying them into Railway
+would give two versions of each to maintain and tie their fixes to compiler
+releases.
+
+The hash has no secret seed, because Railway cannot read the system's random
+source. That is recorded as a limit in KNOWN_ISSUES.

@@ -1,0 +1,12 @@
+// The entry's own `Option` is not the one a boarded carriage means.
+board lib;
+enum Option<T> { Zip, Zap(T), Zot(T, T) }
+struct Point { x: i64 }
+depart {
+    let o = Option.Zap(3);
+    match o { Option.Zap(v) => say(v), _ => say(0) }
+    match lib.find(4) { _ => say("found") }
+    say(lib.go());
+    let p = Point { x: 1 };
+    say(p.x);
+}

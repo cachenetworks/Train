@@ -4,9 +4,13 @@ carriage scopes;
 // shared arena (D-055); this pass then rewrites each module's nodes in place so
 // the single-file checker and the backend see one flat program:
 //   * a non-entry module's own functions, structs and enums are renamed to
-//     `<module>__<name>` (dots in the module name become `_`);
+//     `<module>.<name>`: no identifier holds a dot, so nothing else can have
+//     that name;
 //   * `alias.f(..)`, `alias.S { .. }`, `alias.Type` and `alias.E.V` become the
 //     mangled name of the target module's item;
+//   * a name such a module uses without declaring it, but which the entry file
+//     declares, becomes `0lib.<name>` (`ast.outer_prefix`), so that it never
+//     means the entry's item: it is the core library's type or unknown;
 //   * visibility (`pub`) and boarding are enforced here with trainc's codes.
 // The entry module keeps its names unchanged.
 //
@@ -49,6 +53,8 @@ struct Res {
     // Names that keep their spelling in a non-entry module: the core
     // library's public types (see `resolve_core`).
     keep: Vec<String>,
+    // Whether the modules are the core library's (`resolve_core`).
+    core: bool,
 }
 
 pub struct Resolved {
@@ -80,6 +86,9 @@ impl Res {
             }
         }
         let mut s = self.prefix[m];
+        // A public type of the core library the program hides in the entry
+        // file: other carriages that do not declare the name still mean it.
+        if self.core && i >= 0 && self.s_kind[i as u64] != 1 && self.s_pub[i as u64] { s = ast.outer_prefix(); }
         s.push_str(name);
         s
     }
@@ -96,10 +105,117 @@ impl Res {
     fn find_sym(&self, m: u64, name: String) -> i64 {
         let mut i: u64 = 0;
         while i < self.s_mod.len() {
-            if self.s_mod[i] == m && self.s_name[i] == name { return i as i64; }
+            if self.s_mod[i] == m && self.s_kind[i] != 5 && self.s_name[i] == name { return i as i64; }
             i += 1;
         }
         return -1;
+    }
+
+    // The trait `name` of module `m`: traits have a namespace of their own.
+    fn find_trait(&self, m: u64, name: String) -> i64 {
+        let mut i: u64 = 0;
+        while i < self.s_mod.len() {
+            if self.s_mod[i] == m && self.s_kind[i] == 5 && self.s_name[i] == name { return i as i64; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    // The resolved name of the trait written `written` (`Trait` or
+    // `m.Trait`) at `span`. An unknown one is the checker's to report.
+    fn trait_name(&mut self, written: String, span: token.Span, report: bool) -> String {
+        let mut dot: u64 = 0;
+        while dot < written.len() && written.byte(dot) != 46 { dot += 1; }
+        if dot >= written.len() {
+            if self.cur == 0 { return written; }
+            if self.find_trait(self.cur, written) >= 0 { return "{self.prefix[self.cur]}{written}"; }
+            if self.find_trait(0, written) >= 0 { return outer(written); }
+            return written;
+        }
+        let module = written.slice(0, dot);
+        let name = written.slice(dot + 1, written.len());
+        self.pos = 18446744073709551615;
+        let t = self.target(module);
+        if t < 0 {
+            if report {
+                self.diag(String.from("T0032"), "module `{module}` is not boarded here", token.Span { start: span.start, end: span.start + module.len() });
+                self.dress(String.new(), "Import it at the top of this file: `board {module};`");
+            }
+            return written;
+        }
+        let i = self.find_trait(t as u64, name);
+        if report && i >= 0 && !self.s_pub[i as u64] && t as u64 != self.cur {
+            self.diag(String.from("T0033"), "trait `{name}` is private", span);
+            self.dress(String.new(), "Mark it `pub trait` in `{self.full[t as u64]}.carriage`.");
+        }
+        if t == 0 { return name; }
+        "{self.prefix[t as u64]}{name}"
+    }
+
+    // Type parameters with every trait bound resolved.
+    fn resolved_generics(&mut self, generics: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        for g in generics.slice(0, generics.len()) {
+            let bounds = ast.bound_names(g);
+            let mut text = ast.bare_name(g);
+            let mut k: u64 = 0;
+            while k < bounds.len() {
+                if k == 0 { text.push_str(": "); } else { text.push_str(" + "); }
+                text.push_str(self.trait_name(bounds[k], token.Span { start: 0, end: 0 }, false));
+                k += 1;
+            }
+            out.push(text);
+        }
+        out
+    }
+
+    fn resolve_fn_bounds(&mut self, id: u32) {
+        let g = self.a.fns[id as u64].generics;
+        if g.len() > 0 { self.a.fns[id as u64].generics = self.resolved_generics(g); }
+    }
+
+    // Traits named by the bounds and `impl` blocks of module `m`. Returns
+    // which of the module's type nodes name a trait.
+    fn rewrite_traits(&mut self, m: u64) -> Vec<bool> {
+        let first = self.marks[m * 8 + 1];
+        let mut named: Vec<bool> = Vec.new();
+        while first + named.len() < self.marks[(m + 1) * 8 + 1] { named.push(false); }
+        // The module's own part of the bounds (the core library's is last).
+        let mut part = m;
+        if self.core { part = self.a.bound_marks.len() - 1; }
+        let mut b = ast.mark_at(self.a.bound_marks, part, self.a.bound_names.len());
+        let stop = ast.mark_at(self.a.bound_marks, part + 1, self.a.bound_names.len());
+        while b < stop {
+            self.a.bound_names[b] = self.trait_name(self.a.bound_names[b], self.a.bound_spans[b], true);
+            b += 1;
+        }
+        let mut i = self.marks[m * 8 + 3];
+        let end = self.marks[(m + 1) * 8 + 3];
+        while i < end {
+            match self.a.items[i].kind {
+                ast.IKind.FnItem(id) => { self.resolve_fn_bounds(id); },
+                ast.IKind.TraitItem(id) => {
+                    let methods = self.a.traits[id as u64].methods;
+                    for f in methods.slice(0, methods.len()) { self.resolve_fn_bounds(f); }
+                },
+                ast.IKind.ImplItem(id) => {
+                    let im = self.a.impls[id as u64];
+                    if im.generics.len() > 0 { self.a.impls[id as u64].generics = self.resolved_generics(im.generics); }
+                    for f in im.methods.slice(0, im.methods.len()) { self.resolve_fn_bounds(f); }
+                    if im.has_trait {
+                        let t = self.a.types[im.trait_ty as u64];
+                        named[im.trait_ty as u64 - first] = true;
+                        let mut written = t.name;
+                        if t.module.len() > 0 { written = "{t.module}.{t.name}"; }
+                        let name = self.trait_name(written, t.span, true);
+                        self.a.types[im.trait_ty as u64] = ast.TypeNode { module: String.new(), name: name, args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };
+                    }
+                },
+                _ => {},
+            }
+            i += 1;
+        }
+        named
     }
 
     // Kind of `name` among the current module's own items (0 = none).
@@ -107,6 +223,39 @@ impl Res {
         let i = self.find_sym(self.cur, name);
         if i < 0 { return 0; }
         self.s_kind[i as u64]
+    }
+
+    // Whether `name`, used in a carriage that does not declare it, is an item
+    // of the entry file, which only the entry file can name unqualified.
+    fn entrys(&self, name: String) -> bool {
+        self.cur != 0 && self.own_kind(name) == 0 && self.find_sym(0, name) >= 0
+    }
+
+    // Whether `name` at source position `at` of module `m` is a type
+    // parameter of the item or method around it: that hides a type.
+    fn type_param(&self, m: u64, name: String, at: u64) -> bool {
+        let mut i = self.marks[m * 8 + 3];
+        let end = self.marks[(m + 1) * 8 + 3];
+        while i < end {
+            let item = self.a.items[i];
+            i += 1;
+            if at < item.span.start || at >= item.span.end { continue; }
+            match item.kind {
+                ast.IKind.FnItem(id) => { return declares(self.a.fns[id as u64].generics, name); },
+                ast.IKind.StructItem(id) => { return declares(self.a.structs[id as u64].generics, name); },
+                ast.IKind.EnumItem(id) => { return declares(self.a.enums[id as u64].generics, name); },
+                ast.IKind.ImplItem(id) => {
+                    let im = self.a.impls[id as u64];
+                    if declares(im.generics, name) { return true; }
+                    for f in im.methods.slice(0, im.methods.len()) {
+                        let d = self.a.fns[f as u64];
+                        if d.generics.len() > 0 && at >= d.span.start && at < d.span.end && declares(d.generics, name) { return true; }
+                    }
+                },
+                _ => {},
+            }
+        }
+        false
     }
 
     // Whether a local named `name` is in scope at `pos`: from its declaration
@@ -237,6 +386,10 @@ impl Res {
                     ast.IKind.Signal(sname, _) => {
                         self.add_sym(m, sname, 4, false, 0);
                     },
+                    ast.IKind.TraitItem(id) => {
+                        let t = self.a.traits[id];
+                        self.add_sym(m, t.name, 5, t.public, id);
+                    },
                     ast.IKind.BoardItem(name) => {
                         let mut j: u64 = 0;
                         while j < self.count {
@@ -345,8 +498,10 @@ impl Res {
             self.pos = e.span.start;
             match e.kind {
                 ast.EKind.Call(name, args) => {
-                    if m != 0 && self.own_kind(name) == 1 {
+                    if m != 0 && self.own_kind(name) == 1 && !self.is_local(name) {
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(self.mangle(m, name), args), span: e.span };
+                    } else if self.entrys(name) && !self.is_local(name) {
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Call(outer(name), args), span: e.span };
                     } else if m != 0 && ast.has_prefix(name, String.from("@")) {
                         // Lowered task and signal operations name their own
                         // carriage's worker or signal.
@@ -396,12 +551,16 @@ impl Res {
                     } else if m != 0 && self.own_kind(x) == 1 && !self.is_local(x) {
                         // A function named as a value (`apply(twice, 3)`).
                         self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(self.mangle(m, x)), span: e.span };
+                    } else if self.entrys(x) && !self.is_local(x) {
+                        self.a.exprs[i] = ast.Expr { kind: ast.EKind.Ident(outer(x)), span: e.span };
                     }
                 },
                 ast.EKind.StructLit(module, sname, inits) => {
                     if module.len() == 0 {
                         if m != 0 && self.own_kind(sname) == 2 {
                             self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(module, self.mangle(m, sname), inits), span: e.span };
+                        } else if self.entrys(sname) {
+                            self.a.exprs[i] = ast.Expr { kind: ast.EKind.StructLit(module, outer(sname), inits), span: e.span };
                         }
                     } else {
                         // A local does not hide a carriage in a struct literal's path.
@@ -434,9 +593,10 @@ impl Res {
         else if ast.has_prefix(name, String.from("@listen_")) { cut = 8; kind = 4; }
         if cut == 0 { return name; }
         let base = ast.after(name, cut);
-        if self.own_kind(base) != kind { return name; }
         let mut out = String.new();
         out.push_str(name.slice(0, cut));
+        if self.entrys(base) { out.push_str(outer(base)); return out; }
+        if self.own_kind(base) != kind { return name; }
         out.push_str(self.mangle(m, base));
         out
     }
@@ -463,16 +623,21 @@ impl Res {
 
     // A local never hides a carriage in a type or a pattern.
     fn rewrite_types(&mut self, m: u64) {
+        let traits = self.rewrite_traits(m);
         self.pos = 18446744073709551615;
         let mut i = self.marks[m * 8 + 1];
         let end = self.marks[(m + 1) * 8 + 1];
         while i < end {
             let t = self.a.types[i];
-            if t.module.len() == 0 {
+            if traits[i - self.marks[m * 8 + 1]] {
+                // Resolved by `rewrite_traits`.
+            } else if t.module.len() == 0 {
                 if m != 0 && t.name.len() > 0 {
                     let kind = self.own_kind(t.name);
-                    if kind == 2 || kind == 3 {
+                    if (kind == 2 || kind == 3) && !self.type_param(m, t.name, t.span.start) {
                         self.a.types[i] = ast.TypeNode { module: t.module, name: self.mangle(m, t.name), args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };
+                    } else if self.entrys(t.name) && !self.type_param(m, t.name, t.span.start) {
+                        self.a.types[i] = ast.TypeNode { module: t.module, name: outer(t.name), args: t.args, is_array: t.is_array, elem: t.elem, arr_len: t.arr_len, span: t.span };
                     }
                 }
             } else {
@@ -501,6 +666,11 @@ impl Res {
                         if m != 0 && self.own_kind(path[0]) == 3 {
                             let mut np: Vec<String> = Vec.new();
                             np.push(self.mangle(m, path[0]));
+                            np.push(path[1]);
+                            self.a.pats[i] = ast.Pat { kind: ast.PatKind.Variant(np, has_args, args), span: p.span };
+                        } else if self.entrys(path[0]) {
+                            let mut np: Vec<String> = Vec.new();
+                            np.push(outer(path[0]));
                             np.push(path[1]);
                             self.a.pats[i] = ast.Pat { kind: ast.PatKind.Variant(np, has_args, args), span: p.span };
                         }
@@ -541,6 +711,9 @@ impl Res {
                     let name = self.mangle(m, self.a.enums[id].name);
                     self.a.enums[id].name = name;
                 },
+                ast.IKind.TraitItem(id) => {
+                    self.a.traits[id].name = "{self.prefix[m]}{self.a.traits[id].name}";
+                },
                 ast.IKind.Signal(sname, sty) => {
                     self.a.items[i] = ast.Item { kind: ast.IKind.Signal(self.mangle(m, sname), sty), span: item.span };
                 },
@@ -549,6 +722,20 @@ impl Res {
             i += 1;
         }
     }
+}
+
+// Whether the type parameters `generics` (`T` or `T: A + B`) declare `name`.
+fn declares(generics: Vec<String>, name: String) -> bool {
+    for g in generics.slice(0, generics.len()) {
+        if ast.bare_name(g) == name { return true; }
+    }
+    false
+}
+
+fn outer(name: String) -> String {
+    let mut s = ast.outer_prefix();
+    s.push_str(name);
+    s
 }
 
 // Resolve every module of the shared arena. `marks` holds the loader's
@@ -581,6 +768,7 @@ pub fn resolve_named(shared: ast.Ast, marks: Vec<u64>, full: Vec<String>, alias:
         hi: 0,
         cur: 0,
         keep: Vec.new(),
+        core: false,
     };
     r.collect();
     let mut m: u64 = 0;
@@ -610,7 +798,7 @@ pub fn resolve_named(shared: ast.Ast, marks: Vec<u64>, full: Vec<String>, alias:
 // Give the core library's own declarations names no program can clash with.
 // The core library was parsed into `shared` after the program: `from` are the
 // arena lengths before it (the eight of `loader`'s marks). Its functions and
-// types are renamed `0core__<name>` (`ast.core_prefix`), and every use of
+// types are renamed `0core.<name>` (`ast.core_prefix`), and every use of
 // them inside the core library with them, exactly as a boarded carriage's are
 // by `resolve`. The names in `keep` stay as written: the public types the
 // program sees unqualified.
@@ -656,6 +844,7 @@ pub fn resolve_core(shared: ast.Ast, from: Vec<u64>, keep: Vec<String>) -> Resol
         hi: 0,
         cur: 1,
         keep: keep,
+        core: true,
     };
     let mut j: u64 = 0;
     while j < 2 {

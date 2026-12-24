@@ -1,0 +1,6 @@
+// Source names that look like the compiler's own names do not clash with them.
+fn ident<T>(x: T) -> T { x }
+fn ident__g0(x: i64) -> i64 { x + 1 }
+fn t3m__id(x: i64) -> i64 { x + 7 }
+board t3m;
+depart { say(ident(3)); say(ident__g0(3)); say(ident(true)); say(t3m.id(1)); say(t3m__id(1)); }

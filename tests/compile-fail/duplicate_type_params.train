@@ -1,0 +1,5 @@
+// error: T0025 T0024 T0025 T0025 T0024 T0024
+fn f<T, T: Zork>(t: T) { }
+struct S<T> { t: T }
+impl<T> S<T> { fn m<T>(&self) { } fn n<U, U: Zork + Yak>(&self) {} }
+depart { }

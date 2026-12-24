@@ -1,0 +1,9 @@
+// error: T0025 T0025 T0025 T0013 T0073
+trait A { fn a(&self) -> i64; }
+trait A { fn b(&self) -> i64; }
+struct A { x: i64 }
+impl A for A { fn a(&self) -> i64 { 1 } }
+impl A for A { fn a(&self) -> i64 { 1 } }
+trait B { fn b<T: Zork>(&self, t: T) -> i64; }
+impl B for i64 { fn c(&self) -> bool { true } }
+depart { }

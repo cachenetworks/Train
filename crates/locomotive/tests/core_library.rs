@@ -326,7 +326,7 @@ fn trainself_agrees_with_trainc_on_core_code() {
         }
     }
     // Core code nothing reaches is not in the IR: no function of the core
-    // library (`fn_0core__*`), no method of `String` (`mt_3_*`).
+    // library (`fn_0core.*`), no method of `String` (`mt_3_*`).
     let ir_of = |case: &str| -> String {
         let path = core_dir("methods").join("run-pass").join(case);
         let ir = home.join(format!("{}.ll", case_name(&path)));
@@ -335,11 +335,11 @@ fn trainself_agrees_with_trainc_on_core_code() {
         std::fs::read_to_string(&ir).unwrap()
     };
     let unused = ir_of("core_unused.train");
-    if unused.contains("0core__") || unused.contains("@mt_") {
+    if unused.contains("0core.") || unused.contains("@mt_") {
         problems.push("core_unused.train: unused core code was emitted".to_string());
     }
     let strings = ir_of("core_string_methods.train");
-    for needed in ["define i64 @fn_0core__twice(", "define i64 @mt_3_shout(ptr %self)"] {
+    for needed in ["define i64 @fn_0core.twice(", "define i64 @mt_3_shout(ptr %self)"] {
         if !strings.contains(needed) {
             problems.push(format!("core_string_methods.train: `{needed}` is missing from the IR"));
         }

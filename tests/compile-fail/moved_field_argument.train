@@ -1,0 +1,4 @@
+// error: T0080
+struct C { addr: String }
+fn f(s: String) -> u64 { s.len() }
+depart { let c = C { addr: String.from("x") }; let d = move c; say(f(c.addr)); say(d.addr.len()); }

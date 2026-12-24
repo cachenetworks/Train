@@ -1,0 +1,6 @@
+// error: T0032 T0032 T0032 T0032
+struct M2 { x: i64 }
+impl zed.Show for M2 { fn show(&self) -> bool { true } }
+fn f<T: zed.Show>(t: T) { }
+fn g(t: zed.T) { }
+depart { let m = zed.K { k: true }; }

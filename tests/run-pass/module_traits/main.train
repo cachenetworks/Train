@@ -1,0 +1,11 @@
+// Each carriage has its own trait `Show`; `tra.Show` works as a bound and in an `impl`.
+board tra;
+board trb;
+trait Show { fn show(&self) -> i64; }
+struct P { x: i64 }
+impl Show for P { fn show(&self) -> i64 { self.x } }
+fn use_it<T: Show>(v: T) -> i64 { v.show() }
+struct Q { x: i64 }
+impl tra.Show for Q { fn show(&self) -> i64 { self.x } }
+fn f<T: tra.Show>(v: T) -> i64 { v.twice() }
+depart { say(f(Q { x: 4 })); say(f(tra.A { v: 1 })); say(use_it(P { x: 5 })); say(tra.go()); say(trb.go()); say(tra.via(tra.A { v: 3 })); }

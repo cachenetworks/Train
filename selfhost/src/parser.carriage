@@ -41,8 +41,6 @@ struct Parser {
     // While true, a `Name { ... }` is not a struct literal, so the `{` of an
     // `if`/`while`/`for`/`match` head starts the body block instead.
     no_struct: bool,
-    // Set by `generics` when the last parameter list carried a trait bound.
-    had_bound: bool,
     // `spawn` handles of the current item (handle name, worker name), in order.
     tasks: Vec<String>,
     workers: Vec<String>,
@@ -444,16 +442,30 @@ impl Parser {
     }
 
     fn bound(&mut self) -> String {
-        let at = self.cur_span();
-        let name = self.expect_ident(String.from("for a trait bound"));
+        let mut at = self.cur_span();
+        let mut name = self.expect_ident(String.from("for a trait bound"));
+        if self.eat(20) {
+            // Another carriage's trait: `m.Trait`.
+            at.end = self.cur_span().end;
+            name.push('.');
+            name.push_str(self.expect_ident(String.from("after `.`")));
+        }
         self.ast.bound_names.push(name);
         self.ast.bound_spans.push(at);
         name
     }
 
+    // Bounds are not implemented on a type's own parameters, nor on the
+    // `impl` of a trait, which they would implement for some instances only.
+    fn reject_bounds(&mut self, first: u64) {
+        if self.bail || first >= self.ast.bound_names.len() { return; }
+        let at = self.ast.bound_spans[first];
+        self.diags.push(token.diag(String.from("T0013"), String.from("trait bounds here are not implemented yet"), at.start, at.end));
+        self.dress(String.from("bound on a type's parameter"), String.new(), String.from("Put the bound on the functions or methods that need it."));
+    }
+
     fn generics(&mut self) -> Vec<String> {
         let mut g: Vec<String> = Vec.new();
-        self.had_bound = false;
         if self.at(33) {
             self.bump();
             loop {
@@ -465,7 +477,6 @@ impl Parser {
                 self.ast.gen_names.push(name);
                 self.ast.gen_spans.push(param_at);
                 if self.eat(18) {
-                    self.had_bound = true;
                     name.push_str(": ");
                     name.push_str(self.bound());
                     while self.eat(25) {
@@ -487,8 +498,9 @@ impl Parser {
         self.bump();
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `struct`"));
+        let bounds_at = self.ast.bound_names.len();
         let generics = self.generics();
-        if self.had_bound { self.ast.bounded_starts.push(start.start); }
+        self.reject_bounds(bounds_at);
         self.expect(12, String.from("to start the field list"));
         let mut fields: Vec<u32> = Vec.new();
         loop {
@@ -527,8 +539,9 @@ impl Parser {
         self.bump();
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `enum`"));
+        let bounds_at = self.ast.bound_names.len();
         let generics = self.generics();
-        if self.had_bound { self.ast.bounded_starts.push(start.start); }
+        self.reject_bounds(bounds_at);
         self.expect(12, String.from("to start the variant list"));
         let mut variants: Vec<u32> = Vec.new();
         loop {
@@ -603,7 +616,6 @@ impl Parser {
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `fn`"));
         let generics = self.generics();
-        if self.had_bound { self.ast.bounded_starts.push(start.start); }
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
         let mut params: Vec<u32> = Vec.new();
@@ -712,6 +724,7 @@ impl Parser {
 
     fn impl_block(&mut self, start: token.Span) {
         self.bump();
+        let bounds_at = self.ast.bound_names.len();
         let generics = self.generics();
         let first = self.type_expr();
         let mut has_trait = false;
@@ -723,6 +736,7 @@ impl Parser {
             has_trait = true;
             trait_ty = first;
             ty = self.type_expr();
+            self.reject_bounds(bounds_at);
         }
         self.expect(12, String.from("to start the `impl` block"));
         let mut methods: Vec<u32> = Vec.new();
@@ -2327,7 +2341,6 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         diags: Vec.new(),
         depth: 0,
         no_struct: false,
-        had_bound: false,
         tasks: Vec.new(),
         workers: Vec.new(),
         in_async: false,
@@ -2342,6 +2355,8 @@ pub fn parse_into(shared: ast.Ast, toks: Vec<token.Token>) -> ParseOut {
         cap_to: Vec.new(),
         cap_stmts: Vec.new(),
     };
+    p.ast.bound_marks.push(p.ast.bound_names.len());
+    p.ast.gen_marks.push(p.ast.gen_names.len());
     p.program();
     p.finish()
 }

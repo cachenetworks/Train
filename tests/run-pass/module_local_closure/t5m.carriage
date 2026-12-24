@@ -1,0 +1,5 @@
+carriage t5m;
+fn dbl(x: i64) -> i64 { x * 2 }
+fn S(x: i64) -> i64 { x }
+fn app(helper: fn(i64) -> i64) -> i64 { helper(4) }
+pub fn go() -> i64 { let dbl: fn(i64) -> i64 = |x: i64| x + 1; dbl(5) + app(dbl) }

@@ -77,11 +77,10 @@
   rather than a clearer message. `--unstable-raw` paths are not covered by the
   sanitizer, memcheck or race scripts, and no automated test covers them with
   `--backend native`.
-- Two differences between the compilers found on 2026-12-21 and not fixed:
-  `T0080` on a field of a moved struct passed as an argument (`f(c.addr)`)
-  underlines `c.addr` in trainc but only `c` in trainself; and with an empty
-  custom prelude trainc reports an extra `cannot find @err` for `?` that
-  trainself does not.
+- Differences between the compilers that are known and not fixed: with an
+  empty custom prelude trainc reports an extra `cannot find @err` for `?` that
+  trainself does not; and the panic for a `Vec` index out of bounds names the
+  length in programs built by trainself but not in those built by trainc.
 
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
   It supports one explicit carriage, fixed scalar arrays, functions over
@@ -105,8 +104,9 @@
   generic functions (`<T: Trait>`) are supported (D-057); explicit type
   arguments and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
-  the expected type of a `let` annotation, function result or `return`; a type
-  argument only a later use would determine is rejected.
+  the expected type of a `let` annotation, function result, `return` or the
+  variable, field or element assigned to; a type argument only a later use
+  would determine is rejected.
 - Self-hosted owned values are freed at scope end, on early exit and on
   overwrite (D-058). A panic exits without freeing. Reads of an owned value
   that is stored copy it, so a copy costs time proportional to its size. A
@@ -201,7 +201,7 @@
   servers use the platform they run on. The Windows `link.exe` line with
   `ws2_32.lib` (D-102) has not been run.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
-- **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
+- **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or trait implementations (inherent `impl` blocks can have them, D-105). Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
 - **Standard library breadth is limited.** `Option` and `Result` are now
   prelude enums; Railway provides a subset of standard library functions.
@@ -392,14 +392,15 @@
   the Train-written `train` use `-O0 -g`). Instance names are built from value
   shapes: `str` prints as `String` and a function type as `fn`. gdb looks
   C-language functions up by their linkage (IR) names, so `break NAME` and
-  frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
+  frames use e.g. `fn_railway.math.gcd`; the DWARF names are trainc's.
 - **Core library code (D-095) covers `String` only.** `impl` for `Vec` or
   `Slice` in core is rejected (T0013), and core free functions are private to
   core. Core `String.slice` is about 1.6 to 1.8 times slower than the old
   built-in on the Cranelift path (slice-only microbenchmark, debug-profile
   runtime); there is no measurable difference on the clang path.
-- **`trainself`: entry-module types leak into boarded carriages.** Another
-  carriage's `Option` can resolve to the entry module's.
+- **`railway.map` and `railway.set` hash without a secret seed**, so whoever
+  chooses the keys can make every operation take time proportional to the size.
+  Do not use them for untrusted keys in a service.
 - **`tests/runtime_tasks.c` does not compile against `collections.c`**, so
   `scripts/check_ownership.py` covers `runtime_ownership` only.
 - **Windows (D-098).** Train-written tools end their output lines with CRLF

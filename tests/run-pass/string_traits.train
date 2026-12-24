@@ -1,0 +1,25 @@
+// Traits implemented for `String`, with a default method and as a bound.
+trait Name {
+    fn first(&self) -> u8;
+    fn twice(&self) -> u64 { self.first() as u64 * 2 }
+}
+impl Name for String {
+    fn first(&self) -> u8 { self.byte(0) }
+}
+impl Name for i64 {
+    fn first(&self) -> u8 { 1 }
+}
+struct Tag<T> { v: T }
+impl<T: Name> Tag<T> {
+    fn sum(&self) -> u64 { self.v.twice() + self.v.first() as u64 }
+}
+fn of<T: Name>(v: T) -> u64 { v.twice() }
+depart {
+    let s = String.from("abc");
+    say(s.first());
+    say(of(s));
+    say(of(5));
+    let t = Tag { v: s };
+    say(t.sum());
+    say(s.slice(1, 3).twice());
+}

@@ -831,16 +831,18 @@ depart {
     let mut rstarts: Vec<u64> = Vec.new();
     for d in resolved.diags.slice(0, resolved.diags.len()) { rstarts.push(d.start); }
     let rorder = print_order(resolved.files, rstarts, out.ranks);
-    i = 0;
-    while i < resolved.diags.len() {
-        show_in(resolved.diags[rorder[i]], resolved.files[rorder[i]], out, core_path, core);
-        i += 1;
-    }
     let mut fatal = false;
     for d in resolved.diags.slice(0, resolved.diags.len()) {
         if d.code != String.from("T0033") { fatal = true; }
     }
-    if fatal { stop(); }
+    if fatal {
+        i = 0;
+        while i < resolved.diags.len() {
+            show_in(resolved.diags[rorder[i]], resolved.files[rorder[i]], out, core_path, core);
+            i += 1;
+        }
+        stop();
+    }
     // The core prelude's expressions follow the loaded modules' in the arena.
     let core_first = resolved.ast.exprs.len();
     let program = prelude.add_from(resolved.ast, core);
@@ -851,16 +853,20 @@ depart {
         mn += 1;
     }
     let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, unstable_raw, no_core);
-    let errors = checked.diags;
+    // What name resolution let pass (T0033) is reported with the checker's.
+    let mut errors = resolved.diags;
+    let mut efiles = resolved.files;
+    for d in checked.diags.slice(0, checked.diags.len()) { errors.push(d); }
+    for f in checked.files.slice(0, checked.files.len()) { efiles.push(f); }
     let mut cstarts: Vec<u64> = Vec.new();
     for d in errors.slice(0, errors.len()) { cstarts.push(d.start); }
-    let corder = print_order(checked.files, cstarts, out.ranks);
+    let corder = print_order(efiles, cstarts, out.ranks);
     i = 0;
     while i < errors.len() {
-        show_in(errors[corder[i]], checked.files[corder[i]], out, core_path, core);
+        show_in(errors[corder[i]], efiles[corder[i]], out, core_path, core);
         i += 1;
     }
-    if errors.len() > 0 || resolved.diags.len() > 0 { stop(); }
+    if errors.len() > 0 { stop(); }
     if check_only { return; }
     let mut loc = llvm.new_loc();
     let mut m: u64 = 0;

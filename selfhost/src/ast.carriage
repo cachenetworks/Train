@@ -30,10 +30,10 @@ pub fn bare_name(g: String) -> String {
 impl Ast {
     // The span of type parameter `name` at or after `from`, skipping `skip`
     // earlier ones of that name.
-    pub fn gen_span(&self, name: String, from: token.Span, skip: u64) -> token.Span {
+    pub fn gen_span(&self, m: u64, name: String, from: token.Span, skip: u64) -> token.Span {
         let mut left = skip;
-        let mut i: u64 = 0;
-        while i < self.gen_names.len() {
+        let mut i = mark_at(self.gen_marks, m, self.gen_names.len());
+        while i < mark_at(self.gen_marks, m + 1, self.gen_names.len()) {
             if self.gen_spans[i].start >= from.start && self.gen_names[i] == name {
                 if left == 0 { return self.gen_spans[i]; }
                 left -= 1;
@@ -43,15 +43,21 @@ impl Ast {
         from
     }
 
-    // The span of the bound `name` written at or after `from`.
-    pub fn bound_span(&self, name: String, from: token.Span) -> token.Span {
-        let mut i: u64 = 0;
-        while i < self.bound_names.len() {
+    // The span of the bound `name` written at or after `from` in module `m`.
+    pub fn bound_span(&self, m: u64, name: String, from: token.Span) -> token.Span {
+        let mut i = mark_at(self.bound_marks, m, self.bound_names.len());
+        while i < mark_at(self.bound_marks, m + 1, self.bound_names.len()) {
             if self.bound_spans[i].start >= from.start && self.bound_names[i] == name { return self.bound_spans[i]; }
             i += 1;
         }
         from
     }
+}
+
+// Where parse number `m` begins in a list all parses share: spans of two
+// modules cannot be told apart, their places in the lists can.
+pub fn mark_at(marks: Vec<u64>, m: u64, size: u64) -> u64 {
+    if m < marks.len() { marks[m] } else { size }
 }
 
 pub fn bound_names(g: String) -> Vec<String> {
@@ -425,7 +431,6 @@ pub struct Ast {
     pub traits: Vec<TraitDecl>,
     pub impls: Vec<ImplBlock>,
     // Start offsets of declarations whose type parameters carry trait bounds.
-    pub bounded_starts: Vec<u64>,
     // Spans kept for diagnostics only, as trainc's tree has them (the `span`
     // of a node is left as the rest of this compiler expects it). Per
     // expression: `wide` is the whole expression, `named` the name in it (a
@@ -445,6 +450,9 @@ pub struct Ast {
     pub bound_names: Vec<String>,
     // Every type parameter, in source order.
     pub gen_names: Vec<String>,
+    // The lengths of `bound_names` and `gen_names` before each parse.
+    pub bound_marks: Vec<u64>,
+    pub gen_marks: Vec<u64>,
     pub gen_spans: Vec<token.Span>,
     pub bound_spans: Vec<token.Span>,
     // Per pattern: the last segment of a variant path and the one before it.
@@ -472,7 +480,12 @@ pub fn no_core() -> u64 { 18446744073709551615 }
 
 // The prefix `scopes.resolve_core` gives the core library's own names. It
 // starts with a digit, so no carriage name can produce it.
-pub fn core_prefix() -> String { String.from("0core__") }
+pub fn core_prefix() -> String { String.from("0core.") }
+
+// The prefix of what a carriage names without declaring or boarding it when
+// the entry file declares that name: the core library's public type the entry
+// hides, or nothing at all. The entry's own item is never meant.
+pub fn outer_prefix() -> String { String.from("0lib.") }
 
 pub fn new_ast() -> Ast {
     Ast {
@@ -495,7 +508,6 @@ pub fn new_ast() -> Ast {
         closure_params: Vec.new(),
         traits: Vec.new(),
         impls: Vec.new(),
-        bounded_starts: Vec.new(),
         wide: Vec.new(),
         named: Vec.new(),
         fn_names: Vec.new(),
@@ -506,6 +518,8 @@ pub fn new_ast() -> Ast {
         let_names: Vec.new(),
         bound_names: Vec.new(),
         gen_names: Vec.new(),
+        bound_marks: Vec.new(),
+        gen_marks: Vec.new(),
         gen_spans: Vec.new(),
         bound_spans: Vec.new(),
         pat_names: Vec.new(),
@@ -520,15 +534,6 @@ pub fn new_ast() -> Ast {
 }
 
 impl Ast {
-    pub fn is_bounded(&self, start: u64) -> bool {
-        let mut i: u64 = 0;
-        while i < self.bounded_starts.len() {
-            if self.bounded_starts[i] == start { return true; }
-            i += 1;
-        }
-        false
-    }
-
     pub fn add_expr(&mut self, kind: EKind, span: token.Span) -> u32 {
         let id = self.exprs.len() as u32;
         self.exprs.push(Expr { kind: kind, span: span });

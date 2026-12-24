@@ -1,0 +1,13 @@
+// error: T0039 T0074 T0024 T0033 T0033 T0024 T0024 T0074
+board tra; board trb;
+trait Key { fn hash(&self) -> u64; }
+struct M<K> { k: K }
+impl<K> M<K> { fn bad(&self) -> u64 { self.k.hash() } fn bad2(&self) -> u64 { self.good() } }
+impl<K: Key> M<K> { fn good(&self) -> u64 { self.k.hash() } }
+impl<K: Nope> M<K> { fn g1(&self) -> u64 { 1 } fn g2(&self) -> u64 { 1 } }
+impl<K: trb.Show> M<K> { fn g3(&self) -> u64 { 1 } }
+impl trb.Show for M2 { fn show(&self) -> bool { true } }
+struct M2 { x: i64 }
+impl tra.Nope for M2 { }
+fn f<T: tra.Nope + Key + Key>(t: T) { }
+depart { let m = M { k: true }; say(m.good()); }
