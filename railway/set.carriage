@@ -1,0 +1,67 @@
+carriage railway.set;
+
+// `Set<T>`: a hash set. Its values are kept as the keys of a `map.Map`, so
+// they implement `hash.Key` and have the same order.
+board railway.hash;
+board railway.map;
+
+pub struct Set<T> {
+    items: map.Map<T, bool>,
+}
+
+pub fn new<T>() -> Set<T> { Set { items: map.new() } }
+
+impl<T> Set<T> {
+    pub fn len(&self) -> u64 { self.items.len() }
+
+    pub fn is_empty(&self) -> bool { self.items.is_empty() }
+
+    // Value `i`, for `i` from 0 to `len() - 1`. Panics for any other `i`.
+    pub fn at(&self, i: u64) -> T { self.items.key_at(i) }
+
+    pub fn values(&self) -> Vec<T> { self.items.keys() }
+
+    pub fn clear(&mut self) { self.items.clear(); }
+}
+
+impl<T: hash.Key> Set<T> {
+    pub fn contains(&self, value: T) -> bool { self.items.contains(value) }
+
+    // Add `value`. Returns whether it was not in the set yet.
+    pub fn insert(&mut self, value: T) -> bool {
+        if self.items.contains(value) { return false; }
+        self.items.insert(value, true);
+        true
+    }
+
+    // Remove `value`. Returns whether it was in the set.
+    pub fn remove(&mut self, value: T) -> bool {
+        match self.items.remove(value) { Option.Some(_) => true, Option.None => false }
+    }
+
+    // The values in this set, in `other` or in both.
+    pub fn union(&self, other: Set<T>) -> Set<T> {
+        let mut out: Set<T> = Set { items: self.items };
+        for v in other.values() { out.insert(v); }
+        out
+    }
+
+    // The values in both sets.
+    pub fn intersection(&self, other: Set<T>) -> Set<T> {
+        let mut out: Set<T> = Set { items: map.new() };
+        for v in self.values() { if other.contains(v) { out.insert(v); } }
+        out
+    }
+
+    // The values in this set and not in `other`.
+    pub fn difference(&self, other: Set<T>) -> Set<T> {
+        let mut out: Set<T> = Set { items: map.new() };
+        for v in self.values() { if !other.contains(v) { out.insert(v); } }
+        out
+    }
+
+    pub fn is_subset(&self, other: Set<T>) -> bool {
+        for v in self.values() { if !other.contains(v) { return false; } }
+        true
+    }
+}

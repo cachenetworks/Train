@@ -1,0 +1,110 @@
+carriage railway.order;
+
+// Values with an order, and what can be done with a `Vec` of them. The order
+// is implemented here for the integer types, `char` and `String` (by bytes,
+// which is by character code); implement it for your own type with
+// `impl order.Order for Name`.
+
+pub trait Order {
+    // Whether `self` comes before `other`. It must be a strict order: false
+    // both ways round for equal values.
+    fn before(&self, other: Self) -> bool;
+}
+
+impl Order for u8 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for u16 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for u32 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for u64 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for i8 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for i16 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for i32 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for i64 { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for char { fn before(&self, other: Self) -> bool { self < other } }
+impl Order for String {
+    fn before(&self, other: Self) -> bool {
+        let mut i: u64 = 0;
+        while i < self.len() && i < other.len() {
+            if self.byte(i) != other.byte(i) { return self.byte(i) < other.byte(i); }
+            i += 1;
+        }
+        self.len() < other.len()
+    }
+}
+
+// `v` in order. Values that are equal in order keep their places relative to
+// each other. Merge sort: O(n log n) comparisons.
+pub fn sorted<T: Order>(v: Vec<T>) -> Vec<T> {
+    let mut from = v;
+    let n = from.len();
+    let mut run: u64 = 1;
+    while run < n {
+        let mut to: Vec<T> = Vec.new();
+        let mut start: u64 = 0;
+        while start < n {
+            let mut middle = start + run;
+            if middle > n { middle = n; }
+            let mut end = middle + run;
+            if end > n { end = n; }
+            let mut a = start;
+            let mut b = middle;
+            while a < middle || b < end {
+                if b == end || (a < middle && !from[b].before(from[a])) {
+                    to.push(from[a]);
+                    a += 1;
+                } else {
+                    to.push(from[b]);
+                    b += 1;
+                }
+            }
+            start = end;
+        }
+        from = to;
+        run *= 2;
+    }
+    from
+}
+
+pub fn is_sorted<T: Order>(v: Vec<T>) -> bool {
+    let mut i: u64 = 1;
+    while i < v.len() {
+        if v[i].before(v[i - 1]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// The first of the least values.
+pub fn least<T: Order>(v: Vec<T>) -> Option<T> {
+    if v.len() == 0 { return Option.None; }
+    let mut at: u64 = 0;
+    let mut i: u64 = 1;
+    while i < v.len() {
+        if v[i].before(v[at]) { at = i; }
+        i += 1;
+    }
+    Option.Some(v[at])
+}
+
+// The first of the greatest values.
+pub fn greatest<T: Order>(v: Vec<T>) -> Option<T> {
+    if v.len() == 0 { return Option.None; }
+    let mut at: u64 = 0;
+    let mut i: u64 = 1;
+    while i < v.len() {
+        if v[at].before(v[i]) { at = i; }
+        i += 1;
+    }
+    Option.Some(v[at])
+}
+
+// Where `value` belongs in the sorted `v`: before every value that is not
+// before it. `v.len()` when every value is.
+pub fn position<T: Order>(v: Vec<T>, value: T) -> u64 {
+    let mut low: u64 = 0;
+    let mut high = v.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if v[middle].before(value) { low = middle + 1; } else { high = middle; }
+    }
+    low
+}

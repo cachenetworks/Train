@@ -1,0 +1,82 @@
+carriage railway.random;
+
+// Repeatable pseudo-random numbers: the same seed gives the same numbers on
+// every platform. For simulations, tests and games. NOT for secrets, tokens
+// or keys: the numbers can be predicted. The Depot package `random` reads the
+// operating system's secure source.
+//
+// The generator is L'Ecuyer's combined multiplicative congruential generator
+// (1988), period about 2.3 * 10^18. Its products fit in a `u64`, so it needs
+// none of the wrapping arithmetic Train does not have.
+
+pub struct Random {
+    a: u64,
+    b: u64,
+}
+
+pub fn seeded(seed: u64) -> Random {
+    let mut r = Random { a: seed % 2147483562 + 1, b: seed / 2147483562 % 2147483398 + 1 };
+    // Seeds that differ little give first numbers that differ little.
+    let mut i: u64 = 0;
+    while i < 8 { r.next(); i += 1; }
+    r
+}
+
+impl Random {
+    // A number from 0 to 2147483561.
+    fn next(&mut self) -> u64 {
+        self.a = self.a * 40014 % 2147483563;
+        self.b = self.b * 40692 % 2147483399;
+        (self.a + 2147483562 - self.b % 2147483562) % 2147483562
+    }
+
+    // A number from 0 to `n - 1`, each equally likely. Panics if `n` is 0 or
+    // more than 2147483562 squared.
+    pub fn below(&mut self, n: u64) -> u64 {
+        assert(n > 0);
+        let base: u64 = 2147483562;
+        if n <= base {
+            // Numbers past the last whole multiple of `n` are drawn again.
+            let limit = base - base % n;
+            loop {
+                let x = self.next();
+                if x < limit { return x % n; }
+            }
+        }
+        let span = base * base;
+        assert(n <= span);
+        let limit = span - span % n;
+        loop {
+            let high = self.next();
+            let x = high * base + self.next();
+            if x < limit { return x % n; }
+        }
+    }
+
+    // A number from `low` to `high`, both included.
+    pub fn between(&mut self, low: i64, high: i64) -> i64 {
+        assert(low <= high);
+        low + self.below((high - low) as u64 + 1) as i64
+    }
+
+    // A number from 0.0 up to but not including 1.0.
+    pub fn unit(&mut self) -> f64 { self.next() as f64 / 2147483562.0 }
+
+    pub fn flip(&mut self) -> bool { self.below(2) == 1 }
+
+    // The numbers from 0 to `n - 1` in random order, for shuffling anything:
+    // read element `order[i]` where element `i` was read.
+    pub fn order(&mut self, n: u64) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < n { out.push(i); i += 1; }
+        while i > 1 {
+            let j = self.below(i);
+            i -= 1;
+            let held = out[i];
+            out[i] = out[j];
+            out[j] = held;
+        }
+        out
+    }
+}

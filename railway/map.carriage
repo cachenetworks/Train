@@ -1,0 +1,158 @@
+carriage railway.map;
+
+// `Map<K, V>`: a hash map. Keys implement `hash.Key`, which `railway.hash`
+// does for the integer types, `bool`, `char` and `String`. Entries keep the
+// order they were inserted in until one is removed: the last entry then takes
+// the place of the removed one.
+//
+//     let mut ages: map.Map<String, u32> = map.new();
+//     ages.insert(String.from("Ada"), 36);
+//     match ages.get(String.from("Ada")) { Option.Some(n) => say(n), Option.None => {} }
+board railway.hash;
+
+pub struct Map<K, V> {
+    keys: Vec<K>,
+    vals: Vec<V>,
+    hashes: Vec<u64>,
+    // Open addressing with linear probing: 0 for a free slot, else one more
+    // than the entry's index. At most 3/4 of the slots are in use.
+    slots: Vec<u64>,
+}
+
+pub fn new<K, V>() -> Map<K, V> {
+    Map { keys: Vec.new(), vals: Vec.new(), hashes: Vec.new(), slots: Vec.new() }
+}
+
+impl<K, V> Map<K, V> {
+    pub fn len(&self) -> u64 { self.keys.len() }
+
+    pub fn is_empty(&self) -> bool { self.keys.len() == 0 }
+
+    // Entry `i`, for `i` from 0 to `len() - 1`. Panics for any other `i`.
+    pub fn key_at(&self, i: u64) -> K { self.keys[i] }
+    pub fn value_at(&self, i: u64) -> V { self.vals[i] }
+
+    pub fn keys(&self) -> Vec<K> { self.keys }
+    pub fn values(&self) -> Vec<V> { self.vals }
+
+    pub fn clear(&mut self) {
+        self.keys = Vec.new();
+        self.vals = Vec.new();
+        self.hashes = Vec.new();
+        self.slots = Vec.new();
+    }
+
+    // Give every entry a slot in a table of `size` slots.
+    fn rebuild(&mut self, size: u64) {
+        let mut slots: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < size { slots.push(0); i += 1; }
+        i = 0;
+        while i < self.hashes.len() {
+            let mut at = self.hashes[i] % size;
+            while slots[at] != 0 { at = (at + 1) % size; }
+            i += 1;
+            slots[at] = i;
+        }
+        self.slots = slots;
+    }
+
+    // The slot that points at entry `entry`, whose hash is `h`.
+    fn slot_of(&self, h: u64, entry: u64) -> u64 {
+        let mut at = h % self.slots.len();
+        while self.slots[at] != entry + 1 { at = (at + 1) % self.slots.len(); }
+        at
+    }
+
+    // Free slot `at`, moving later entries of its run back so that a search
+    // never meets a hole before the entry it looks for.
+    fn free_slot(&mut self, at: u64) {
+        let size = self.slots.len();
+        let mut hole = at;
+        let mut next = (at + 1) % size;
+        while self.slots[next] != 0 {
+            let home = self.hashes[self.slots[next] - 1] % size;
+            // How far each is past the entry's home slot, going round.
+            if (next + size - home) % size >= (next + size - hole) % size {
+                self.slots[hole] = self.slots[next];
+                hole = next;
+            }
+            next = (next + 1) % size;
+        }
+        self.slots[hole] = 0;
+    }
+}
+
+impl<K: hash.Key, V> Map<K, V> {
+    // The index of `key`'s entry, or `len()`.
+    fn find(&self, key: K, h: u64) -> u64 {
+        let size = self.slots.len();
+        if size == 0 { return self.keys.len(); }
+        let mut at = h % size;
+        while self.slots[at] != 0 {
+            let entry = self.slots[at] - 1;
+            if self.hashes[entry] == h && self.keys[entry].same(key) { return entry; }
+            at = (at + 1) % size;
+        }
+        self.keys.len()
+    }
+
+    pub fn contains(&self, key: K) -> bool { self.find(key, key.hash()) < self.keys.len() }
+
+    pub fn get(&self, key: K) -> Option<V> {
+        let entry = self.find(key, key.hash());
+        if entry < self.keys.len() { Option.Some(self.vals[entry]) } else { Option.None }
+    }
+
+    // The value of `key`, or `other` when there is none.
+    pub fn get_or(&self, key: K, other: V) -> V {
+        let entry = self.find(key, key.hash());
+        if entry < self.keys.len() { self.vals[entry] } else { other }
+    }
+
+    // Set the value of `key`. Returns the value it replaces.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        let h = key.hash();
+        let entry = self.find(key, h);
+        if entry < self.keys.len() {
+            let old = self.vals[entry];
+            self.vals[entry] = value;
+            return Option.Some(old);
+        }
+        self.keys.push(key);
+        self.vals.push(value);
+        self.hashes.push(h);
+        let size = self.slots.len();
+        if self.keys.len() * 4 > size * 3 {
+            let mut bigger = size * 2;
+            if bigger == 0 { bigger = 8; }
+            self.rebuild(bigger);
+            return Option.None;
+        }
+        let mut at = h % size;
+        while self.slots[at] != 0 { at = (at + 1) % size; }
+        self.slots[at] = self.keys.len();
+        Option.None
+    }
+
+    // Remove `key` and return its value.
+    pub fn remove(&mut self, key: K) -> Option<V> {
+        let h = key.hash();
+        let entry = self.find(key, h);
+        if entry == self.keys.len() { return Option.None; }
+        let old = self.vals[entry];
+        self.free_slot(self.slot_of(h, entry));
+        let last = self.keys.len() - 1;
+        if entry < last {
+            let moved = self.slot_of(self.hashes[last], last);
+            self.slots[moved] = entry + 1;
+            self.keys[entry] = self.keys[last];
+            self.vals[entry] = self.vals[last];
+            self.hashes[entry] = self.hashes[last];
+        }
+        self.keys.pop();
+        self.vals.pop();
+        self.hashes.pop();
+        Option.Some(old)
+    }
+}

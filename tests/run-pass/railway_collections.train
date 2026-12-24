@@ -1,0 +1,104 @@
+// Railway collections: `map.Map`, `set.Set` and `deque.Deque`.
+board railway.hash;
+board railway.map;
+board railway.set;
+board railway.deque;
+
+struct Seat { car: u32, row: u32 }
+impl hash.Key for Seat {
+    fn hash(&self) -> u64 { hash.join(hash.mix(self.car as u64), self.row as u64) }
+    fn same(&self, other: Self) -> bool { self == other }
+}
+
+fn show(v: Option<String>) -> String { match v { Option.Some(s) => s, Option.None => String.from("none") } }
+
+// A map must agree with a plain list of keys and values through a long run
+// of inserts and removals.
+fn check_map() -> u64 {
+    let mut m: map.Map<u64, u64> = map.new();
+    let mut have: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < 64 { have.push(0); i += 1; }
+    let mut x: u64 = 7;
+    let mut step: u64 = 0;
+    let mut size: u64 = 0;
+    while step < 5000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let k = x / 65536 % 64;
+        if x / 8 % 3 == 0 {
+            let r = m.remove(k * 8);
+            match r { Option.Some(v) => assert(v == have[k]), Option.None => assert(have[k] == 0) }
+            if have[k] != 0 { size -= 1; }
+            have[k] = 0;
+        } else {
+            if have[k] == 0 { size += 1; }
+            have[k] = step + 1;
+            m.insert(k * 8, step + 1);
+        }
+        assert(m.len() == size);
+        step += 1;
+    }
+    i = 0;
+    while i < 64 { assert(m.get_or(i * 8, 0) == have[i]); assert(m.contains(i * 8) == (have[i] != 0)); i += 1; }
+    m.len()
+}
+
+depart {
+    let mut names: map.Map<String, String> = map.new();
+    say(show(names.insert(String.from("one"), String.from("engine"))));
+    say(show(names.insert(String.from("two"), String.from("carriage"))));
+    say(show(names.insert(String.from("one"), String.from("caboose"))));
+    say(show(names.get(String.from("one"))));
+    say(show(names.get(String.from("three"))));
+    let copy = names;
+    say(show(names.remove(String.from("one"))));
+    say(show(names.remove(String.from("one"))));
+    say(names.len());
+    say(copy.len());
+    for k in copy.keys() { say(k); }
+    names.clear();
+    say(names.is_empty());
+
+    let mut seats: map.Map<Seat, bool> = map.new();
+    seats.insert(Seat { car: 1, row: 2 }, true);
+    say(seats.contains(Seat { car: 1, row: 2 }));
+    say(seats.contains(Seat { car: 2, row: 1 }));
+    say(check_map() > 20);
+
+    let mut a: set.Set<char> = set.new();
+    for c in ['t', 'r', 'a', 'i', 'n', 't'] { a.insert(c); }
+    say(a.len());
+    let mut b: set.Set<char> = set.new();
+    say(b.insert('a'));
+    say(b.insert('a'));
+    b.insert('z');
+    say(a.union(b).len());
+    say(a.intersection(b).len());
+    say(a.difference(b).len());
+    say(b.is_subset(a));
+    say(b.remove('z'));
+    say(b.remove('z'));
+    say(b.is_subset(a));
+
+    let mut q: deque.Deque<i64> = deque.new();
+    let mut n: i64 = 0;
+    let mut out: i64 = 0;
+    while n < 100 {
+        q.push_back(n);
+        q.push_back(-n);
+        match q.pop_front() { Option.Some(v) => { out = out * 3 % 1000003 + v; }, Option.None => {} }
+        n += 1;
+    }
+    say(out);
+    say(q.len());
+    q.push_front(77);
+    match q.front() { Option.Some(v) => say(v), Option.None => say("none") }
+    match q.pop_back() { Option.Some(v) => say(v), Option.None => say("none") }
+    match q.get(200) { Option.Some(v) => say(v), Option.None => say("none") }
+    let mut words: deque.Deque<String> = deque.new();
+    words.push_back(String.from("b"));
+    words.push_front(String.from("a"));
+    say(show(words.pop_front()));
+    say(show(words.pop_front()));
+    say(show(words.pop_front()));
+}
