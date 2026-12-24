@@ -3,6 +3,7 @@
 
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
+const { serverCommand } = require("./server");
 
 let client;
 
@@ -11,7 +12,7 @@ function start(context) {
   if (!config.get("enabled", true)) {
     return;
   }
-  const command = config.get("path", "signal");
+  const command = serverCommand(config.get("path", "signal"));
   client = new LanguageClient(
     "train-signal",
     "Train (Signal)",
@@ -21,7 +22,7 @@ function start(context) {
   client.start().catch((err) => {
     vscode.window.showErrorMessage(
       `Could not start the Signal language server (${command}): ${err.message}. ` +
-        "Install it with `cargo install --path crates/train-lsp` or set `train.signal.path`."
+        "Install the Train toolchain (https://trainlang.xyz) or set `train.signal.path`."
     );
   });
   context.subscriptions.push({ dispose: () => client && client.stop() });
