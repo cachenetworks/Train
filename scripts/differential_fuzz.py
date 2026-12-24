@@ -258,10 +258,12 @@ class Maker:
         if t == "char":
             return f"(({self.typed('u8', scope, d)} % 26 + 97) as char)"
         if t == "String":
+            # Only a short text grows. In a loop `v = v + v` would otherwise
+            # double it each time and need more memory than there is.
             if r < 0.5:
                 name = self.name("t")
                 parts = "".join(
-                    f" {name}.{self.r.choice(['push_str(' + self.expr('String', scope, d - 1) + ')', 'push(' + self.expr('char', scope, d - 1) + ')'])};"
+                    f" if {name}.len() < 400 {{ {name}.{self.r.choice(['push_str(' + self.expr('String', scope, d - 1) + ')', 'push(' + self.expr('char', scope, d - 1) + ')'])}; }}"
                     for _ in range(self.r.randint(1, 3))
                 )
                 return f"{{ let mut {name}: String = {self.expr('String', scope, d)};{parts} {name} }}"
@@ -269,7 +271,10 @@ class Maker:
             for _ in range(self.r.randint(1, 3)):
                 part = self.r.choice(SCALARS + ["String"])
                 n = self.name("t")
-                lets += f"let {n}: {part} = {self.expr(part, scope, d)}; "
+                if part == "String":
+                    lets += f"let mut {n}: String = {self.expr(part, scope, d)}; if {n}.len() > 400 {{ {n} = String.new(); }} "
+                else:
+                    lets += f"let {n}: {part} = {self.expr(part, scope, d)}; "
                 names.append(n)
             n = self.name("t")
             return f"{{ {lets}let {n}: String = \"<{' '.join('{' + x + '}' for x in names)}>\"; {n} }}"
