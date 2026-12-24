@@ -115,7 +115,7 @@ clang-free installs); `scripts/memcheck.sh` clean on 145 programs (Valgrind
 in an Ubuntu 24.04 container). macOS and Windows results come from GitHub
 runners (D-097, D-098).
 
-## Native back end (D-091, D-094)
+## Native back end (D-091, D-094, D-108)
 
 `trainself --backend native` writes Linux x86-64 ELF executables with no
 clang, assembler or linker (`selfhost/src/native.carriage`). Measured
@@ -124,8 +124,13 @@ clang, assembler or linker (`selfhost/src/native.carriage`). Measured
 the same bytes (ignored test); the natively built `train` tool passes its
 tests (`TRAIN_TOOL_BACKEND=native`). Since D-094 values live in registers
 (linear scan) and small functions are generated in place: in CPU cycles the
-code is 3.4 to 4.5 times slower than clang -O1 (29 to 61 times before), and
-`trainself` is 3.5 MB instead of 10.2 MB. clang stays the default.
+code was 3.4 to 4.5 times slower than clang -O1 (29 to 61 times before), and
+`trainself` was 3.5 MB instead of 10.2 MB. Since D-108 (2026-12-24) it folds
+constants, removes unread results, does checked arithmetic in registers and
+keeps panics out of the main path: 1.4 to 2.9 times the cycles of clang -O1 on
+the benchmarks, `trainself` 3.1 MB, all 181 run-pass and run-fail cases as with
+clang, and the native fixed point is now an ordinary test. clang stays the
+default.
 
 ## Other platforms, cross-checked (D-092)
 

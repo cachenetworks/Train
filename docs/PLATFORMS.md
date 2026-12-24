@@ -241,6 +241,9 @@ trainc or junction. A fresh project's `train new`, `depart`, `test`,
 installed `train` then builds with the native back end and says so once per
 command).
 
+The back end has since been improved (D-108); current figures are in
+[BENCHMARKS.md](../BENCHMARKS.md). The following is the record of D-094.
+
 Run on 2026-12-21, Linux x86-64 (Arch Linux, clang 23), 16 threads, after
 D-094. Other agents' builds and tests were running on the machine the whole
 time (load average 5 to 20) and the same command varied by a factor of up to

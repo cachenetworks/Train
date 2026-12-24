@@ -33,48 +33,50 @@ declare {i64, i1} @llvm.umul.with.overflow.i64(i64, i64)
 @m.r11 = private unnamed_addr constant [48 x i8] c"value out of range for `u64` in `as` conversion\00"
 @m.neg = private unnamed_addr constant [32 x i8] c"attempt to negate with overflow\00"
 
-define internal i64 @fail.add() noinline {
+; These report a panic, which ends the process: `rt_panic_train` does not return.
+; The `noreturn` comments tell the native back end so, `unreachable` tells clang.
+define internal i64 @fail.add() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.add to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.sub() noinline {
+define internal i64 @fail.sub() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.sub to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.mul() noinline {
+define internal i64 @fail.mul() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.mul to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.div0() noinline {
+define internal i64 @fail.div0() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.div0 to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.divo() noinline {
+define internal i64 @fail.divo() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.divo to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.rem0() noinline {
+define internal i64 @fail.rem0() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.rem0 to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.remo() noinline {
+define internal i64 @fail.remo() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.remo to i64))
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.uni() noinline {
+define internal i64 @fail.uni() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.uni to i64))
-  ret i64 %r
+  unreachable
 }
 
 ; The conversion's target width code names its message, as in trainc.
-define internal i64 @fail.range(i64 %to) noinline {
+define internal i64 @fail.range(i64 %to) noinline { ; noreturn
   switch i64 %to, label %t7 [ i64 4, label %t4  i64 5, label %t5  i64 6, label %t6  i64 7, label %t7  i64 8, label %t8  i64 9, label %t9  i64 10, label %t10  i64 11, label %t11  ]
 t4:
   br label %done
@@ -95,12 +97,12 @@ t11:
 done:
   %p = phi i64 [ ptrtoint (ptr @m.r4 to i64), %t4 ], [ ptrtoint (ptr @m.r5 to i64), %t5 ], [ ptrtoint (ptr @m.r6 to i64), %t6 ], [ ptrtoint (ptr @m.r7 to i64), %t7 ], [ ptrtoint (ptr @m.r8 to i64), %t8 ], [ ptrtoint (ptr @m.r9 to i64), %t9 ], [ ptrtoint (ptr @m.r10 to i64), %t10 ], [ ptrtoint (ptr @m.r11 to i64), %t11 ]
   %r = call i64 @rt_panic_train(i64 %p)
-  ret i64 %r
+  unreachable
 }
 
-define internal i64 @fail.neg() noinline {
+define internal i64 @fail.neg() noinline { ; noreturn
   %r = call i64 @rt_panic_train(i64 ptrtoint (ptr @m.neg to i64))
-  ret i64 %r
+  unreachable
 }
 
 define i64 @rt_add(i64 %a, i64 %b) {

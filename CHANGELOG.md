@@ -18,11 +18,24 @@ minor versions may contain breaking changes.
 - `railway.text`: `find`, `find_from`, `contains`, `starts_with`, `ends_with`,
   `split`, `lines`, `replace`, `trim`, `chars`, `from_chars`, `char_count`,
   `reverse`, `lower_ascii`, `upper_ascii` and `to_i64`.
+- **Language server** (`trainlsp`, D-109): completion, find references,
+  document highlights, rename, signature help, semantic tokens and workspace
+  symbols, and go to definition for types, fields, variants, parameters and
+  carriages. A rename is refused unless the renamed program checks and every
+  name still means the same.
 - `scripts/test_parallel.sh` runs the test programs of the workspace side by
   side, and the parity test runs its cases on several threads.
 
 ### Changed
 
+- **The native back end optimises** (D-108): constant and copy propagation,
+  removal of unread results, checked arithmetic in registers, panics out of
+  the main path and deeper in-place generation of small functions. All
+  overflow, bounds and division checks stay.
+- The Train-written runtime indexes, fills, copies and frees arrays and Vecs of
+  plain words faster.
+- `benches/run.py --trainself EXE` also measures the Train-written compiler, and
+  reports CPU cycles and executable sizes.
 - `railway.vec.sorted` is a merge sort instead of an insertion sort.
 - The Train-written compiler names functions and types `module.name` in LLVM
   IR and in debugger frames, where it used `module__name` (D-104).
@@ -41,6 +54,7 @@ The Train-written compiler (D-104):
 - `T: module.Trait` was not parsed.
 - A type parameter was taken for a type of the same name in a carriage.
 - `x.field = Option.None` and `v[i] = Vec.new()` were refused with T0099.
+- `Vec.from` was refused (T0099) for an array that is not written as a literal.
 - T0080 now marks the whole moved place, and T0025 and the order of
   diagnostics match `trainc`.
 

@@ -6,11 +6,18 @@ profiles), builds the Rust references in benches/reference/ with
 `rustc -O -C overflow-checks=on`, runs each executable N times and reports
 min / median wall-clock time, trainc compile time, and checksum verification.
 
-Usage: python benches/run.py [--runs N] [--skip-debug]
+With --trainself EXE (an installed Train-written compiler, for example
+~/.train/toolchains/selfhost/trainself) the programs are also built with it
+through clang and, on Linux x86-64, through its native back end. Where
+`perf stat` works, the median number of user-mode CPU cycles is reported too:
+it varies far less between runs than time does.
+
+Usage: python benches/run.py [--runs N] [--skip-debug] [--trainself EXE]
 """
 
 import argparse
 import os
+import platform
 import shutil
 import statistics
 import subprocess
@@ -42,19 +49,34 @@ def timed(cmd):
     return elapsed, res.stdout.strip()
 
 
+def cycles(exe):
+    """User-mode cycles of one run, or None where they cannot be counted."""
+    perf = shutil.which("perf")
+    if not perf:
+        return None
+    res = subprocess.run(
+        [perf, "stat", "-x,", "-e", "cycles:u", exe], capture_output=True, text=True
+    )
+    count = res.stderr.strip().split(",")[0]
+    return int(count) if res.returncode == 0 and count.isdigit() else None
+
+
 def bench(exe, runs, expected):
-    times, ok = [], True
+    times, counts, ok = [], [], True
     for _ in range(runs):
         t, out = timed([exe])
         times.append(t)
         ok = ok and out == expected
-    return min(times), statistics.median(times), ok
+        counts.append(cycles(exe))
+    count = None if None in counts else statistics.median(counts)
+    return min(times), statistics.median(times), count, os.path.getsize(exe), ok
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--skip-debug", action="store_true")
+    ap.add_argument("--trainself", help="also measure this Train-written compiler")
     args = ap.parse_args()
 
     os.makedirs(OUT, exist_ok=True)
@@ -69,6 +91,12 @@ def main():
     if not args.skip_debug:
         profiles.insert(0, ("train debug", []))
 
+    own = []
+    if args.trainself:
+        own.append(("trainself, clang -O1", ["--link", "-O1"]))
+        if sys.platform == "linux" and platform.machine() == "x86_64":
+            own.append(("trainself --backend native", ["--backend", "native"]))
+
     rows = []
     for name, expected in EXPECTED.items():
         src = os.path.join(BENCH, name + ".train")
@@ -77,26 +105,34 @@ def main():
             # Compile time: median of 3 builds, trainc invoked directly so
             # cargo's own startup is not counted.
             ctimes = [timed([trainc, src, "-o", exe] + flags)[0] for _ in range(3)]
-            mn, med, ok = bench(exe, args.runs, expected)
-            rows.append((name, label, statistics.median(ctimes), mn, med, ok))
+            rows.append(
+                (name, label, statistics.median(ctimes), *bench(exe, args.runs, expected))
+            )
+        for label, flags in own:
+            exe = os.path.join(OUT, f"{name}-{'native' if 'native' in flags else 'clang'}{EXE}")
+            ctimes = [timed([args.trainself, src, "-o", exe] + flags)[0] for _ in range(3)]
+            rows.append(
+                (name, label, statistics.median(ctimes), *bench(exe, args.runs, expected))
+            )
         if rustc:
             exe = os.path.join(OUT, f"{name}-rust{EXE}")
             rs = os.path.join(REF, name + ".rs")
             ctime, _ = timed(
                 [rustc, "-O", "-C", "overflow-checks=on", rs, "-o", exe]
             )
-            mn, med, ok = bench(exe, args.runs, expected)
-            rows.append((name, "rust -O (overflow-checks=on)", ctime, mn, med, ok))
+            label = "rust -O (overflow-checks=on)"
+            rows.append((name, label, ctime, *bench(exe, args.runs, expected)))
 
     print()
     print(f"runs per executable: {args.runs}")
-    print("| benchmark | build | compile (s) | min (s) | median (s) | checksum |")
-    print("|---|---|---:|---:|---:|---|")
+    print("| benchmark | build | compile (s) | min (s) | median (s) | Mcycles | size (bytes) | checksum |")
+    print("|---|---|---:|---:|---:|---:|---:|---|")
     failed = False
-    for name, label, c, mn, med, ok in rows:
+    for name, label, c, mn, med, count, size, ok in rows:
         failed |= not ok
         print(
             f"| {name} | {label} | {c:.3f} | {mn:.3f} | {med:.3f} | "
+            f"{'-' if count is None else round(count / 1e6)} | {size} | "
             f"{'ok' if ok else 'MISMATCH'} |"
         )
     if failed:

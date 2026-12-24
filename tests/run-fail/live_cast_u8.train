@@ -1,0 +1,11 @@
+// panic: value out of range for `u8` in `as` conversion
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let a = two() * 200;
+    say(a as u8);
+    say(keep);
+}

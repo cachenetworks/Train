@@ -21,7 +21,7 @@ language cannot express:
 
 | File | Provides |
 |---|---|
-| `mem.ll` | read/write a byte or word at an address, call through a function address, unsigned divide by 10, the runtime's 16 words of global state (thread-local, D-071), the shared words and panic flag of the task runtime, and the float primitives (classify, widen an `f32`, `strtod`, compare) |
+| `mem.ll` | read/write a byte or word at an address, the address of a word or record inside a block (`tr_at`, not checked: the runtime checks the index first), call through a function address, unsigned divide by 10, the runtime's 16 words of global state (thread-local, D-071), the shared words and panic flag of the task runtime, and the float primitives (classify, widen an `f32`, `strtod`, compare) |
 | `arith.ll` | checked arithmetic for every integer width, with overflow intrinsics, checked `as` (integer and float to integer, with trainc's per-type panic messages) and checked negation |
 | `io.ll` | standard input, read-only source files, `TRAIN_RAILWAY` (the compiler's `loco_*` input shims), binary standard output and flush (`trainlsp`) |
 | `cli.ll` | arguments, the executable's path, environment, writing the IR file, running clang (for `trainself`), testing for a directory (library lookup, D-076), and writing further files, exit with a chosen status and pointing standard output at standard error (`trainfmt`, D-073); for the native back end (D-091): a decimal float constant to its bits through `strtod` (`loco_num_*`) and marking the written file executable (`loco_text_exec`) |

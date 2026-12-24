@@ -20,7 +20,7 @@ Rust references and checked against Train's output).
 ## How to run
 
 ```
-python benches/run.py            # --runs N (default 5), --skip-debug
+python benches/run.py            # --runs N (default 5), --skip-debug, --trainself EXE
 ```
 
 The runner builds `trainc` with `cargo build --release --bin trainc`, then
@@ -28,12 +28,67 @@ invokes `target/release/trainc` directly (so cargo startup is not counted):
 
 - Train debug: `trainc benches/X.train -o target/bench/X-dbg.exe`
 - Train release: `trainc benches/X.train -o target/bench/X-rel.exe --release`
+- with `--trainself EXE`, the Train-written compiler: `EXE benches/X.train
+  --link -O1` (through clang) and, on Linux x86-64, `--backend native`
 - Rust: `rustc -O -C overflow-checks=on benches/reference/X.rs -o target/bench/X-rust.exe`
 
 Compile time is the median of 3 `trainc` invocations (including linking with
 `link.exe`); for Rust it is a single `rustc` run. Runtime is wall-clock time of
 the whole process (including startup), measured with Python's
 `time.perf_counter`, over 5 runs.
+
+Where `perf stat` can count them, `Mcycles` is the median number of millions of
+user-mode CPU cycles over the same number of runs. It moves by about one per
+cent between runs, wall time by much more.
+
+## Results — 2026-12-24, the Train-written compiler
+
+Environment:
+
+- CPU: AMD Ryzen 7 5800HS (8 cores, 16 threads), 16 GB RAM
+- OS: Arch Linux, kernel 7.2.15, x86-64
+- Train: the 2.3.0 development tree (version string 2.2.0), `trainself` built
+  with clang -O1; `trainc --release` from the same tree
+- clang 23.1.4, rustc 1.99.1 (58cf8f9c3 2026-10-13), Python 3.14.10
+- `benches/run.py --runs 3 --skip-debug --trainself ...`
+
+| benchmark | build | compile (s) | min (s) | median (s) | Mcycles | size (bytes) | checksum |
+|---|---|---:|---:|---:|---:|---:|---|
+| fib | train --release | 0.019 | 0.059 | 0.059 | 235 | 16840 | ok |
+| fib | trainself, clang -O1 | 0.299 | 0.035 | 0.035 | 139 | 57856 | ok |
+| fib | trainself --backend native | 0.193 | 0.050 | 0.052 | 201 | 63264 | ok |
+| fib | rust -O (overflow-checks=on) | 0.063 | 0.039 | 0.039 | 154 | 4537480 | ok |
+| sieve | train --release | 0.024 | 0.200 | 0.201 | 818 | 49648 | ok |
+| sieve | trainself, clang -O1 | 0.306 | 0.834 | 0.840 | 3335 | 61928 | ok |
+| sieve | trainself --backend native | 0.191 | 1.335 | 1.339 | 5286 | 63232 | ok |
+| sieve | rust -O (overflow-checks=on) | 0.105 | 0.072 | 0.073 | 293 | 4537800 | ok |
+| collatz | train --release | 0.019 | 0.256 | 0.256 | 1048 | 16920 | ok |
+| collatz | trainself, clang -O1 | 0.301 | 0.166 | 0.166 | 680 | 57864 | ok |
+| collatz | trainself --backend native | 0.191 | 0.225 | 0.226 | 924 | 63264 | ok |
+| collatz | rust -O (overflow-checks=on) | 0.067 | 0.168 | 0.168 | 687 | 4537896 | ok |
+| particles | train --release | 0.056 | 0.107 | 0.108 | 419 | 193256 | ok |
+| particles | trainself, clang -O1 | 0.318 | 0.118 | 0.120 | 471 | 62128 | ok |
+| particles | trainself --backend native | 0.201 | 0.348 | 0.350 | 1371 | 67520 | ok |
+| particles | rust -O (overflow-checks=on) | 0.079 | 0.028 | 0.028 | 106 | 4539336 | ok |
+
+What the native back end of 2.2.0 needed for the same programs on the same
+machine, on the same day (median of three runs):
+
+| benchmark | 2.2.0 native, Mcycles | now, Mcycles | 2.2.0 native, bytes | now, bytes |
+|---|---:|---:|---:|---:|
+| fib | 397 | 201 | 99776 | 63264 |
+| sieve | 30658 | 5286 | 99744 | 63232 |
+| collatz | 2672 | 924 | 99776 | 63264 |
+| particles | 2796 | 1371 | 104040 | 67520 |
+
+Reading them:
+
+- `sieve` is where the Train-written compiler loses: 4 times (clang) and 6.5
+  times (native) the cycles of `trainc --release`. Its arrays are handles to
+  heap blocks with a word per element (KNOWN_ISSUES).
+- The native back end takes 1.4 to 2.9 times the cycles of clang on the same
+  IR. `particles` is worst: structs are copied through memory.
+- The Rust sizes are of unstripped executables and not comparable.
 
 ## Results — 2026-12-16
 

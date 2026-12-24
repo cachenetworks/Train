@@ -17,8 +17,7 @@
 //! - `native_backend_refuses_what_it_cannot_do`: `-g`, a `--link` argument
 //!   that needs a linker and an unknown back end are refused with a message
 //!   and nothing is written.
-//! - `native_backend_reaches_a_fixed_point` (ignored, takes many minutes:
-//!   native code is not optimised): `trainself` built by its own native back
+//! - `native_backend_reaches_a_fixed_point`: `trainself` built by its own native back
 //!   end builds itself again, natively, to the same bytes.
 //!
 //! The back end has one target. On any other platform, and without clang or
@@ -295,7 +294,6 @@ fn native_backend_refuses_what_it_cannot_do() {
 }
 
 #[test]
-#[ignore = "takes many minutes; see module docs"]
 fn native_backend_reaches_a_fixed_point() {
     let Some(tools) = tools("fixed") else { return };
     let entry = repo().join("selfhost/src/trainself.train");

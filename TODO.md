@@ -253,6 +253,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
   - [x] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (D-077 addendum 2)
+  - [x] `trainlsp`: completion, references, highlights, rename, signature help, semantic tokens, workspace symbols, definition of types, fields and carriages (D-109)
+  - [ ] `trainlsp`: load Freight dependencies; analyse only what changed
 
 ## Architecture: separate compiler, core, Railway and runtime
 

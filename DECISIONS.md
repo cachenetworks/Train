@@ -2030,3 +2030,77 @@ releases.
 
 The hash has no secret seed, because Railway cannot read the system's random
 source. That is recorded as a limit in KNOWN_ISSUES.
+
+## D-108: The native back end optimises what it can prove, in its own two passes (2026-12-24)
+
+`--backend native` generated code directly from LLVM IR meant for clang's
+optimiser: every variable in memory, every checked operation a call that
+returns a pair. There were two ways to improve that: a separate optimiser on
+an own intermediate form, or more knowledge in the passes the back end already
+makes over a function. The second was chosen. It keeps the back end one file
+and one IR, and it does not slow small programs down.
+
+What it does now, per function:
+
+- Constants and copies are followed through variables that are written once,
+  and comparisons, selects, casts and small arithmetic on constants are
+  computed at compile time. A checked operation is folded only when its result
+  is known not to overflow; otherwise the check and its panic stay.
+- A pure result that is never read generates nothing. An operation that can
+  panic is never removed for being unread.
+- Checked `+`, `-` and `*` compute in a register and test the processor's
+  overflow or carry flag, in place of a pair in memory.
+- A comparison used only by the next branch becomes part of the branch.
+- Panicking calls are generated once per function, after its last block. The
+  runtime marks them with a `noreturn` comment, which compilers up to 2.2.0
+  ignore, so they can still build this version.
+- A copy of a variable that does not change while the copy lives shares its
+  register. Which value goes to memory is decided by its use weighted by loop
+  depth.
+- Small functions are generated in place up to five levels deep (three
+  before). Five was both faster and smaller on the programs measured.
+
+No check is dropped: an index check disappears only if both the index and the
+length are constants and the index is inside. The tests are the evidence:
+every run-pass and run-fail program behaves as when built with clang,
+`optimiser_edges` and the `live_*` cases aim at the new code, and the compiler
+rebuilds itself natively to the same bytes.
+
+Floats in registers and removing copies of structs are not done.
+
+The runtime (`rt.carriage`) was the other half of the cost. It computed
+addresses inside its own tables with checked arithmetic; it now uses `tr_at`,
+which is not checked, after the handle and the index have been. Handle, freed
+and bounds checks are unchanged. Letting clang inline larger runtime functions
+(`irlink`'s limit of 40 lines raised to 110 or more) made the compiler about a
+tenth faster and its executable 44% larger, so the limit stays.
+
+The panic functions in `arith.ll` now end in `unreachable`. clang concludes that
+they do not return and drops the code it generated for after a panic.
+
+## D-109: One name index behind the new language server requests (2026-12-24)
+
+References, highlights, rename, completion, semantic tokens and definitions of
+types, fields and carriages need the same thing: which declaration each name
+in the program means. `lsp_names.carriage` walks the checked tree once and
+records that for every name it can resolve. It repeats the scope rules, but
+takes the types of expressions from the checker.
+
+A name it cannot resolve is left out. For most requests that means a missing
+answer. For a rename it could mean a broken program, so rename is strict:
+
+- it refuses if any identifier spelled like the old name in the program's own
+  files (for a local: in the enclosing declaration) is not in the index;
+- it refuses to touch a file outside the directory of the entry file, and to
+  rename a carriage;
+- it checks the edited program before answering. It must have no errors, and
+  the same names must refer to the renamed declaration as before. (So a method
+  that a trait asks for is refused: the program would no longer check.)
+
+Completion and signature help are asked for in text that does not parse. The
+server repairs a copy: it takes out the unfinished member access or call, or
+puts a placeholder where a name is being typed, and analyses that. No answer
+is given if no repair parses.
+
+`signal`, the Rust server, does not get these requests. It stays the reference
+for what both servers answer.

@@ -302,14 +302,22 @@
 - **Speedometer measures whole runs, not functions.** It reports wall-clock
   time for compile stages and complete program runs, including process
   start-up. It does not sample stacks or attribute time to functions.
-- **Signal re-checks the whole program on every change** and has no completion,
-  rename, references or workspace symbols. It does not load Freight
+- **`signal`, the Rust server, re-checks the whole program on every change** and
+  has no completion, rename, references, signature help, semantic tokens or
+  workspace symbols; `trainlsp` has them (D-109). It does not load Freight
   dependencies, so `board` of a package reports T0032 in the editor. Go to
   definition covers functions, methods and `let` locals, not types or fields.
+- **Limits of `trainlsp`'s navigation (D-109).** Completion, signature help
+  and rename analyse the program again for each request. Completion inside a
+  file with another syntax error offers nothing. A method call on a value whose
+  type name is declared in several carriages is not resolved; a rename that
+  would miss such a use is refused. Comments and text in documentation are not
+  renamed. Workspace symbols cover the programs of the open documents, not
+  every file in the folder.
 - **`trainlsp` (the language server written in Train, D-077)** matches Signal
   on diagnostics, hover, definition and outline in `selfhost_lsp`, which
   compares the two servers message for message. It differs in
-  `serverInfo.name`, in the OS wording of the missing-manifest error, in
+  `serverInfo.name`, in having more capabilities, in definitions where Signal has none, in the OS wording of the missing-manifest error, in
   definition of names used inside closures that take over a task handle
   (trainlsp answers another range, Signal null) and in the hover range of the
   `if` of an `else if`. It answers definition of locals inside
@@ -338,9 +346,7 @@
   trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
   (not checked in) found no further difference in its last rounds. Known
   differences: self-hosted T0087 for trait default copies in generic impls
-  and default methods on built-in types is not covered by tests;
-  `tests/bootstrap/self/vectors.train` is rejected with
-  T0099 (`Vec.from` of a non-array).
+  and default methods on built-in types is not covered by tests.
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`
@@ -369,14 +375,16 @@
   stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested. Windows: run natively on a `windows-latest` runner with
   both clang flavours and under Wine with a Windows clang (D-098).
   Linux arm64 was run under qemu-user, not on hardware.
-- **`trainself --backend native` (D-091, D-094) optimises little.** Values
-  live in registers and small functions are generated in place, but
-  executables are about 1.4 to 1.5 times larger than clang's and, measured
-  2026-12-21 in CPU cycles, 3.4 to 4.5 times slower than clang -O1 (the
-  compiler's self-build and a `Vec` loop; docs/PLATFORMS.md). Checked
-  arithmetic results, floats and aggregates still go through memory, and the
-  larger runtime functions are real calls. The back end itself takes about
-  1.5 times as long as before D-094 (2 to 2.5 times on small programs). It writes no debug
+- **Arrays and Vecs are slow to index in `trainself` programs, with either
+  back end.** An array is a handle into a table of heap blocks with one word
+  per element, and each access looks the handle up and checks it. `sieve`
+  takes about four times the cycles of `trainc --release` with clang and 6.5
+  times natively (BENCHMARKS.md). Arrays of fixed size on the stack would
+  remove that; this is not started.
+- **`trainself --backend native` (D-091, D-094, D-108) is behind clang.**
+  On the benchmarks of 2026-12-24 it takes 1.4 to 2.9 times the CPU cycles of
+  clang -O1 ([BENCHMARKS.md](BENCHMARKS.md)). Floats and aggregates still go
+  through memory, and the larger runtime functions are real calls. It writes no debug
   information, links only `.ll` inputs, assumes glibc at
   `/lib64/ld-linux-x86-64.so.2` (musl is not detected), and reports a C symbol
   missing from libc/libm only when the program starts. An `alloca` inside a

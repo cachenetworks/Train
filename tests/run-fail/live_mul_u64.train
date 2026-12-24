@@ -1,0 +1,11 @@
+// panic: attempt to multiply with overflow
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let a: u64 = 4294967296;
+    say(a * a);
+    say(keep);
+}

@@ -3100,7 +3100,11 @@ impl Checker {
                 _ => {
                     let at = self.expr(margs[0], Ty.Infer);
                     match at {
-                        Ty.Array(_) => { return self.unsupported(String.from("`Vec.from` of a non-array"), span); },
+                        Ty.Array(ai) => {
+                            let code = ty_code(self.array_elem(ai));
+                            if code_depth(code) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), span); }
+                            return Ty.Vec(code);
+                        },
                         _ => {},
                     }
                     if at != Ty.Error {
@@ -3446,7 +3450,7 @@ impl Checker {
         if generic { return self.finish_inference(Ty.Enum(eidx), params, map, "{plain_name(ename)}.{vname}", span); }
         if params.len() > 0 {
             let none = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
-            return self.finish_inference(Ty.Enum(eidx), params, none, "{ename}.{vname}", span);
+            return self.finish_inference(Ty.Enum(eidx), params, none, "{plain_name(ename)}.{vname}", span);
         }
         Ty.Enum(eidx)
     }

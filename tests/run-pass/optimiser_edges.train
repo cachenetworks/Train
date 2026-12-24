@@ -1,0 +1,115 @@
+// What the native back end's optimiser relies on: constants kept in
+// variables, variables changed through `&mut`, copies of a variable that is
+// written later, comparisons used twice, division by powers of two, and
+// checked operations at the ends of their ranges.
+struct Counter { n: i64, step: i64 }
+
+impl Counter {
+    fn bump(&mut self) { self.n += self.step; }
+    fn both(&self) -> i64 { self.n * 10 + self.step }
+}
+
+fn two() -> i64 { 2 }
+
+// `a` is copied before the variable is written again.
+fn swap_sum(x: i64, y: i64) -> i64 {
+    let mut a = x;
+    let mut b = y;
+    let mut i = 0;
+    while i < 5 {
+        let t = a;
+        a = b;
+        b = t + a;
+        i += 1;
+    }
+    a * 1000 + b
+}
+
+// One comparison decides twice, with a write to its operand between.
+fn twice(n: i64) -> i64 {
+    let mut m = n;
+    let small = m < 10;
+    m = m + 100;
+    let mut r = 0;
+    if small { r += 1; }
+    if m < 10 { r += 10; }
+    if small && m > 100 { r += 100; }
+    r
+}
+
+fn many(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 {
+    let mut t = 0;
+    let mut i = 0;
+    while i < 3 {
+        t = t + a * 1 + b * 2 + c * 3 + d * 4 + e * 5 + f * 6;
+        t = t - (a - b) * (c - d) - i;
+        i += 1;
+    }
+    t
+}
+
+// Set in only one place, read after the loop came round again.
+fn late(n: i64) -> i64 {
+    let mut last = 7;
+    let mut i = 0;
+    let mut sum = 0;
+    while i < n {
+        if i == 2 { sum += last; }
+        if i % 2 == 1 { last = i; }
+        sum += last;
+        i += 1;
+    }
+    sum
+}
+
+fn pick(which: bool, a: u64, b: u64) -> u64 { if which { a } else { b } }
+
+depart {
+    let mut c = Counter { n: 0, step: 3 };
+    c.bump();
+    c.bump();
+    say(c.both());
+
+    let k = 6;
+    say(k * 7 - two() * k + k % 4);
+    say(swap_sum(1, 2));
+    say(twice(5));
+    say(twice(50));
+    say(many(1, 2, 3, 4, 5, 6));
+    say(many(-1, 20, -300, 4000, -50000, 600000));
+    say(late(6));
+
+    let mut u: u64 = 18446744073709551615;
+    say(u / 1);
+    say(u / 2);
+    say(u / 1073741824);
+    say(u % 1073741824);
+    say(u % 1);
+    say(u / 3);
+    u -= 18446744073709551615;
+    say(u);
+    say(pick(u == 0, 9223372036854775808, 1) / 8);
+
+    let low: i64 = -9223372036854775807;
+    say(low - 1);
+    say((low - 1) / 2);
+    say((low - 1) % 2);
+    say(-7 / 2);
+    say(-7 % 4);
+    say(low + 9223372036854775807);
+
+    let small: u8 = 255;
+    say(small / 16);
+    say(small % 16);
+    let s8: i8 = -128;
+    say(s8 / 4);
+    say(s8 < 0);
+    let wide: i32 = 2147483647;
+    say(wide - 1);
+    say(wide % 1024);
+
+    let flag = 3 > 2;
+    let other = !flag;
+    say(flag && !other);
+    say(other || 1 > 2);
+}
