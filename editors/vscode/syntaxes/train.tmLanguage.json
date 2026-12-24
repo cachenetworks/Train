@@ -35,6 +35,10 @@
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.shebang.train",
+          "match": "\\A#!.*$"
+        },
+        {
           "name": "comment.line.documentation.train",
           "match": "//[/!].*$"
         },

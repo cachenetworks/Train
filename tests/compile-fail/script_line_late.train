@@ -1,0 +1,5 @@
+// error: T0001 T0010
+#!/usr/bin/env train
+depart {
+    say(1);
+}

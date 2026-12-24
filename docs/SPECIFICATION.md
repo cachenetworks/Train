@@ -90,6 +90,8 @@ from the core library's prelude, which is loaded the same way (`--core`,
 - Source text is UTF-8. Files larger than 64 MiB are rejected (`T0006`).
 - Whitespace separates tokens and is otherwise insignificant.
 - Comments: `// line` and `/* block */`. Block comments nest.
+- A file may start with a `#!` line, such as `#!/usr/bin/env train`, which is
+  skipped. It must be the first bytes of the file; elsewhere `#` is `T0001`.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`, excluding reserved keywords.
 - Integer literals: decimal digits with optional `_` separators. A literal has
   no type of its own. Its type is inferred from context, and is `i64` when the

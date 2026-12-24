@@ -7,6 +7,11 @@ minor versions may contain breaking changes.
 
 ### Added
 
+- **Run a source file directly** (D-112): `train run FILE.train [ARGS...]`, or
+  `train FILE.train`, needs no project and leaves no executable behind. A file
+  may start with `#!/usr/bin/env train`.
+- `train run` passes arguments to the program: `train run a b`, or
+  `train run -- --flag`. They were ignored before. `train debug` accepts `--`.
 - **Bounds on the parameters of an inherent `impl` block** (D-105):
   `impl<K: Key, V> Map<K, V> { ... }`. A type may have several blocks with
   different bounds.
@@ -55,6 +60,10 @@ minor versions may contain breaking changes.
   IR and in debugger frames, where it used `module__name` (D-104).
 
 ### Fixed
+
+- The Train-written `train` quotes paths and arguments so that a Unix shell
+  takes them literally. A project path or a `train debug` argument with `$` or a
+  backquote was expanded by the shell.
 
 The Train-written compiler (D-104):
 

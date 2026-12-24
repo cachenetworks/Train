@@ -199,6 +199,10 @@ impl Lexer {
     }
 
     fn run(&mut self) {
+        // `#!/usr/bin/env train`: the line that makes a Unix script.
+        if self.peek(0) == 35 && self.peek(1) == 33 {
+            while self.pos < self.len && self.src[self.pos] != 10 { self.pos += 1; }
+        }
         while self.pos < self.len {
             self.batch();
         }

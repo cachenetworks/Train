@@ -66,7 +66,8 @@ fn gap(s: &str) -> Vec<Gap<'_>> {
                 lines += 1;
                 i += 1;
             }
-            b'/' if b.get(i + 1) == Some(&b'/') => {
+            // A `#` between tokens can only be the file's `#!` line.
+            c if c == b'#' || c == b'/' && b.get(i + 1) == Some(&b'/') => {
                 let end = s[i..].find('\n').map_or(b.len(), |n| i + n);
                 out.push(Gap::Lines(std::mem::take(&mut lines)));
                 out.push(Gap::Comment(&s[i..end]));
@@ -193,7 +194,7 @@ impl<'a> Printer<'a> {
                             self.out.push(' ');
                         }
                         self.out.push_str(c.trim_end());
-                        self.need_break = c.starts_with("//");
+                        self.need_break = c.starts_with("//") || c.starts_with("#!");
                         beside_comment = true;
                         trailing_lines = 0;
                     }

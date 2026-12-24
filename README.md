@@ -112,12 +112,23 @@ Hello from Train!
 The answer is 42
 ```
 
+A single file runs without a project, and nothing is written next to it:
+
+```bash
+echo 'depart { say("Hello!"); }' > hello.train
+train hello.train
+```
+
+With `#!/usr/bin/env train` as its first line and `chmod +x`, it is a script on
+Linux and macOS: `./hello.train`.
+
 ## Commands
 
 | Command | Alias | What it does |
 |---|---|---|
 | `train new <name>` / `train init` | | Create a project |
-| `train depart` | `run` | Build and run |
+| `train depart [ARGS...]` | `run` | Build and run; arguments go to the program |
+| `train run FILE.train [ARGS...]` | `train FILE.train` | Run one source file: no project needed, no executable left behind |
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
 | `train inspect [--strict]` | `check` | Type-check without building |
 | `train speedtest` | | Speedometer: compile-stage and run timings (`--runs <n>`) |

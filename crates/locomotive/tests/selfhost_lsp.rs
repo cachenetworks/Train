@@ -422,6 +422,8 @@ fn trainlsp_answers_like_signal() {
     s.open(&uri, "depart { let x: i32 = true; }");
     s.change(&uri, "fn half(x: i64) -> i64 {   x / 2 }\ndepart {   say(half(3)); }");
     s.query("textDocument/formatting", &uri, None);
+    s.change(&uri, "#!/usr/bin/env train   \n\n\n\ndepart {   say(1); }");
+    s.query("textDocument/formatting", &uri, None);
     s.change(&uri, clean);
     for (needle, skip) in [
         ("total >", 0),

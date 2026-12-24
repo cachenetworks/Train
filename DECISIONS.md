@@ -2144,3 +2144,29 @@ Rejected: reading the versions from the C library of the building machine, as a
 linker does. The back end would need that file, the executable would depend on
 the machine, and a program built on a new system would not start on an older
 one.
+
+## D-112: A source file runs without a project or a lasting executable (2026-12-25)
+
+`train run FILE.train [ARGS...]` builds the file in a new private temporary
+directory, runs it and removes the directory. `train FILE.train` is the same,
+so `#!/usr/bin/env train` works without `env -S`. Train stays a compiled
+language: there is an executable for as long as the program needs one.
+
+- Options of `train` come before the file. Everything after it, or after `--`,
+  belongs to the program, so a script can have its own `--release`.
+- A file inside a project can board what the project can, wherever the command
+  is run. Another file can board the carriages beside it and Railway.
+- The Rust tool removes the directory as soon as the program runs on Unix. The
+  Train-written tool, and both on Windows, remove it when the program ends, so
+  killing the tool itself leaves the directory behind.
+- The Train-written tool starts programs through the system shell. On Unix every
+  argument is quoted literally. cmd.exe cannot pass on `"`, `%` and line breaks
+  safely, so there such an argument is refused.
+
+Rejected: keeping built programs in a cache. It would save the build (measured
+on one small file: 0.02 s in total with the Rust tool, 0.3 s with the
+Train-written one) at the price of deciding when an entry is stale and who may
+write to it.
+
+*Proposed*, not implemented: libraries for other languages. They need functions
+exported with the C ABI and a rule for starting the runtime from foreign code.

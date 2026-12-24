@@ -1,0 +1,5 @@
+#!/usr/bin/env train
+// The first line makes the file a Unix script; the compiler skips it.
+depart {
+    say("on track");
+}

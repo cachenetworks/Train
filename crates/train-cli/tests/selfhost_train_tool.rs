@@ -149,7 +149,7 @@ struct Run {
     err: String,
 }
 
-fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&str]) -> Run {
+fn command_in(which: Which, tool: &Tool, dir: &Path, args: &[&str]) -> Command {
     let exe = match which {
         Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
         Which::Train => tool.train.clone(),
@@ -163,9 +163,18 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
         .env_remove("TRAIN_CORE")
         .env("NO_COLOR", "1");
+    command
+}
+
+fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&str]) -> Run {
+    let mut command = command_in(which, tool, dir, args);
     if let Some(depot) = depot {
         command.env("TRAIN_DEPOT", depot);
     }
+    finish(command)
+}
+
+fn finish(mut command: Command) -> Run {
     let out: Output = command.output().unwrap();
     // Line endings are compared as LF: on Windows the Train-written tool and
     // the programs both tools build write through C text streams (CRLF),
@@ -700,6 +709,142 @@ fn tickets_run_like_the_rust_tool() {
     assert!(rb.err.contains("result: 2 passed, 3 failed"), "{}", rb.err);
     assert!(!rb.err.contains("test_with_arg"));
     assert!(rb.err.contains("broken.ticket"), "{}", rb.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `train run FILE.train` (D-112): no project, no executable left behind, the
+/// arguments and the exit status passed through.
+#[test]
+fn a_source_file_runs_without_a_project() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("run-file");
+    workspace(&base);
+    let temp = base.join("temp dir");
+    std::fs::create_dir_all(&temp).unwrap();
+    let lone = base.join("lone dir");
+    write(&lone.join("help.carriage"), "carriage help;\n\npub fn two() -> i64 {\n    2\n}\n");
+    write(&lone.join("it's.train"), "#!/usr/bin/env train\nboard help;\n\ndepart {\n    say(help.two());\n}\n");
+    write(&lone.join("bad.train"), "depart {\n    let x: i64 = \"a\";\n}\n");
+    write(&lone.join("trap.train"), "depart {\n    let v: Vec<i64> = Vec.new();\n    say(v[3]);\n}\n");
+    // Reads its own arguments, one per line.
+    write(
+        &lone.join("args.train"),
+        r#"unsafe extern "C" fn fopen(path: str, mode: str) -> i64;
+unsafe extern "C" fn fgetc(file: i64) -> i32;
+
+depart {
+    let file = unsafe("opens a file that exists") { fopen("/proc/self/cmdline", "r") };
+    let mut line = String.new();
+    loop {
+        let c = unsafe("reads the open file") { fgetc(file) };
+        if c < 0 { break; }
+        if c == 0 {
+            say("[{line}]");
+            line = String.new();
+        } else {
+            line.push(c as u8 as char);
+        }
+    }
+}
+"#,
+    );
+    // A file in a project boards what the project can, wherever it is run.
+    write(&base.join("app/scripts/area.train"), "board geo.shapes;\n\ndepart {\n    say(shapes.square(7));\n}\n");
+    let run = |which: Which, dir: &Path, args: &[&str]| {
+        let mut c = command_in(which, tool, dir, args);
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            c.env(name, &temp);
+        }
+        let r = finish(c);
+        let left: Vec<_> = std::fs::read_dir(&temp).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(left.is_empty(), "{which:?} {args:?} left {left:?}");
+        r
+    };
+    let absolute = lone.join("bad.train").to_string_lossy().into_owned();
+    let cases: &[(&Path, &[&str], i32, &str)] = &[
+        (&lone, &["run", "it's.train"], 0, "2\n"),
+        (&lone, &["it's.train", "--release"], 0, "2\n"),
+        (&lone, &["depart", "--release", "-v", "it's.train"], 0, "2\n"),
+        (&base, &["run", "lone dir/it's.train"], 0, "2\n"),
+        (&base, &["run", "app/scripts/area.train"], 0, "49\n"),
+        (&lone, &["run", "bad.train"], 1, ""),
+        (&lone, &["run", "--professional", &absolute], 1, ""),
+        (&lone, &["run", "missing.train"], 2, ""),
+        (&lone, &["run", "--target", "foo-bar", "it's.train"], 2, ""),
+        (&lone, &["run", "--nope", "it's.train"], 64, ""),
+    ];
+    for (dir, args, code, out) in cases {
+        let (a, b) = (run(Which::Rust, dir, args), run(Which::Train, dir, args));
+        assert_eq!((a.code, a.out.as_str()), (*code, *out), "{args:?}: {}", a.err);
+        assert_eq!((b.code, b.out.as_str()), (*code, *out), "{args:?}: {}", b.err);
+        assert_eq!(norm(&a.err, &[&base]), norm(&b.err, &[&base]), "{args:?}");
+    }
+    for which in [Which::Rust, Which::Train] {
+        let r = run(which, &lone, &["run", "trap.train"]);
+        assert_eq!(r.code, 101, "{}", r.err);
+        assert!(r.err.contains("index out of bounds"), "{}", r.err);
+        if cfg!(target_os = "linux") {
+            let odd = [
+                "--release",
+                "--",
+                "a b",
+                "",
+                "$HOME",
+                "`id`",
+                "it's",
+                "say \"x\"",
+                "back\\",
+                "*",
+                "%PATH%",
+                "two\nlines",
+            ];
+            let shown: String = odd.iter().map(|a| format!("[{a}]\n")).collect();
+            let mut args = vec!["run", "args.train"];
+            args.extend(odd);
+            let r = run(which, &lone, &args);
+            assert_eq!(r.code, 0, "{}", r.err);
+            assert_eq!(r.out.split_once('\n').unwrap().1, shown, "{which:?}");
+            // A project's program gets its arguments too; `--` lets the first
+            // one look like an option or a source file.
+            std::fs::copy(lone.join("args.train"), base.join("app/src/main.train")).unwrap();
+            for args in [&["run", "x", "-q"][..], &["run", "-q", "--", "x", "-q"], &["run", "--", "x", "-q"]] {
+                let r = run(which, &base.join("app"), args);
+                assert_eq!((r.code, r.out.split_once('\n').unwrap().1), (0, "[x]\n[-q]\n"), "{}", r.err);
+            }
+            let r = run(which, &base.join("app"), &["run", "--", "y.train"]);
+            assert_eq!((r.code, r.out.split_once('\n').unwrap().1), (0, "[y.train]\n"), "{}", r.err);
+        }
+    }
+    let mut names: Vec<_> = std::fs::read_dir(&lone).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["args.train", "bad.train", "help.carriage", "it's.train", "trap.train"]);
+    // What cmd.exe would change is refused, not passed on changed.
+    if cfg!(windows) {
+        for arg in ["%PATH%", "a\"b"] {
+            let r = run(Which::Train, &lone, &["run", "it's.train", arg]);
+            assert_eq!(r.code, 2, "{}", r.out);
+            assert!(r.err.contains("through cmd.exe"), "{}", r.err);
+        }
+    }
+    // The `#!` line starts the tool that is on PATH.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = lone.join("it's.train");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for exe in [Path::new(env!("CARGO_BIN_EXE_train")), &tool.train] {
+            let mut path = std::ffi::OsString::from(exe.parent().unwrap());
+            path.push(":");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            let mut c = Command::new(&script);
+            c.current_dir(&base)
+                .env("PATH", path)
+                .env("TRAIN_CLANG", &tool.clang)
+                .env("TRAIN_RAILWAY", repo().join("railway"));
+            let r = finish(c);
+            assert_eq!((r.code, r.out.as_str()), (0, "2\n"), "{}", r.err);
+        }
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -2753,6 +2898,7 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
         &["debug", "--debugger", "./missing/dbg"],
         &["debug", "--debugger", "   "],
         &["debug", "--debugger"],
+        &["debug", "--debugger", echo, "--", "-x", "--", "y"],
     ];
     for args in runs {
         let (ra, rb, a, b) = both(tool, "debug", &|_| {}, args);

@@ -231,6 +231,12 @@
   returned strings. Objects, archives and system libraries by name
   (`trainc --link-lib m`, `native { m: "lib:m" }`) can be linked. The toolchain cannot verify the ABI of a linked file. Cross-linking task objects
   requires the target build of `tasks.c` and POSIX thread support where applicable.
+- **`train run FILE.train` builds the file every time** and needs a temporary
+  directory (`TMPDIR`, `TEMP` on Windows) from which programs may run. On Windows
+  the Train-written `train` refuses arguments that hold `"`, `%` or a line break,
+  because cmd.exe would change them (D-112).
+- **Train builds executables only.** `trainc --emit obj` writes the object file of
+  a program; libraries for other languages are *Proposed* (D-112).
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).

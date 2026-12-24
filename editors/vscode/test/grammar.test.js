@@ -56,6 +56,7 @@ function lexerKeywords() {
     ["let c = '\\n';", "'\\n'", "string.quoted.single.train"],
     ["let x = 1_000 + 2.5e3; // note", "1_000", "constant.numeric.integer.train"],
     ["let x = 1_000 + 2.5e3; // note", "2.5e3", "constant.numeric.float.train"],
+    ["#!/usr/bin/env train", "#!/usr/bin/env train", "comment.line.shebang.train"],
     ["let x = 1; // note", "// note", "comment.line.double-slash.train"],
     ["/// Docs.", "/// Docs.", "comment.line.documentation.train"],
     ["unsafe extern \"C\" fn abs(x: i32) -> i32;", "extern", "keyword.other.contextual.train"],

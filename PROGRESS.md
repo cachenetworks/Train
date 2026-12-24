@@ -6,8 +6,9 @@ Windows (D-101 to D-103). Unreleased work towards 2.3.0 is listed in the
 [changelog](CHANGELOG.md): separate module namespaces in the Train-written
 compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`
 (D-106), generic collections in Railway (D-107), an optimising native back
-end (D-108), completion, references and rename in `trainlsp` (D-109), and
-system libraries named by packages (D-110). Before it: 2.1.0 (2026-12-22), the Depot release,
+end (D-108), completion, references and rename in `trainlsp` (D-109),
+system libraries named by packages (D-110), and running a source file without a
+project (D-112). Before it: 2.1.0 (2026-12-22), the Depot release,
 and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).

@@ -274,6 +274,10 @@ impl Lexer<'_> {
     }
 
     fn run(&mut self) {
+        // `#!/usr/bin/env train`: the line that makes a Unix script.
+        if self.bytes.starts_with(b"#!") {
+            self.pos = self.bytes.iter().position(|&b| b == b'\n').unwrap_or(self.bytes.len());
+        }
         while self.pos < self.bytes.len() {
             let start = self.pos;
             let c = self.bytes[self.pos];
@@ -595,6 +599,20 @@ mod tests {
         assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["T0001", "T0002"]);
         assert!(matches!(toks.last().unwrap().kind, TokenKind::Eof));
         assert!(toks.iter().any(|t| t.kind == TokenKind::Ident("b".into())));
+    }
+
+    #[test]
+    fn a_script_line_is_skipped_at_the_start_only() {
+        for src in ["#!/usr/bin/env train\nx", "#!\nx", "#! \"open\r\nx"] {
+            let (toks, diags) = lex(FileId(0), src);
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(toks[0].kind, TokenKind::Ident("x".into()), "{src}");
+            assert_eq!(toks[0].span.start as usize, src.len() - 1, "{src}");
+        }
+        assert_eq!(lex(FileId(0), "#!").0.len(), 1);
+        for src in ["\n#!x", " #!x", "#x", "x\n#!x"] {
+            assert_eq!(lex(FileId(0), src).1[0].code, "T0001", "{src}");
+        }
     }
 
     #[test]
