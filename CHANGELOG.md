@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-25
+
+Generic collections, a language server with completion and rename, an
+optimising native back end, and single files that run without a project.
+
 ### Added
 
 - **Run a source file directly** (D-112): `train run FILE.train [ARGS...]`, or

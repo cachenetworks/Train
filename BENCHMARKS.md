@@ -47,7 +47,7 @@ Environment:
 
 - CPU: AMD Ryzen 7 5800HS (8 cores, 16 threads), 16 GB RAM
 - OS: Arch Linux, kernel 7.2.15, x86-64
-- Train: the 2.3.0 development tree (version string 2.2.0), `trainself` built
+- Train: the 2.3.0 development tree, `trainself` built
   with clang -O1; `trainc --release` from the same tree
 - clang 23.1.4, rustc 1.99.1 (58cf8f9c3 2026-10-13), Python 3.14.10
 - `benches/run.py --runs 3 --skip-debug --trainself ...`

@@ -35,7 +35,7 @@ unsafe extern "C" fn loco_stdout_binary();
 unsafe extern "C" fn loco_flush();
 unsafe extern "C" fn putchar(byte: i32) -> i32;
 
-fn version() -> String { String.from("2.2.0") }
+fn version() -> String { String.from("2.3.0") }
 
 // The next byte of standard input, or -1 at the end.
 fn next_byte() -> i64 {
