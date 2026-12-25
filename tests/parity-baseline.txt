@@ -344,6 +344,7 @@ run-pass/advanced
 run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
+run-pass/c_arrays
 run-pass/c_callbacks
 run-pass/c_export
 run-pass/c_structs

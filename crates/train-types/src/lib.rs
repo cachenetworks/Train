@@ -560,6 +560,11 @@ impl TypeInfo {
             out.size = out.size.next_multiple_of(out.align);
             return out;
         }
+        if let Some((elem, len)) = self.array(ty) {
+            let part = self.c_layout(elem);
+            let leaves = (0..len).flat_map(|k| part.leaves.iter().map(move |&(at, leaf)| (k * part.size + at, leaf)));
+            return CLayout { size: len * part.size, align: part.align, leaves: leaves.collect() };
+        }
         let size = match ty {
             Ty::Bool => 1,
             Ty::F32 => 4,
@@ -1593,14 +1598,21 @@ impl Checker {
         }
         for f in &s.fields {
             let found = self.info.structs[id as usize].fields.iter().find(|(n, _)| *n == f.name).map(|(_, t)| *t);
-            let Some(ty) = found.filter(|&t| t != Ty::Error && !self.info.c_type(t)) else { continue };
+            let Some(ty) = found else { continue };
+            let mut part = ty;
+            while let Some((elem, _)) = self.info.array(part) {
+                part = elem;
+            }
+            if part == Ty::Error || self.info.c_type(part) {
+                continue;
+            }
             self.err(
                 Diagnostic::error(
                     "T0085",
                     format!("`{ty}` is not a type of C, so field `{}` has no place", f.name),
                     f.span,
                 )
-                .help("Use fixed-width numbers, `bool`, `Ptr<T>` or another `extern \"C\" struct`."),
+                .help("Use fixed-width numbers, `bool`, `Ptr<T>`, another `extern \"C\" struct`, or arrays of these."),
             );
         }
     }

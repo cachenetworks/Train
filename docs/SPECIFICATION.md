@@ -1015,8 +1015,8 @@ extern "C" struct Handle {}   // only C knows what is inside
 
 An `extern "C" struct` is a Train struct whose layout in memory is the one C
 gives a `struct` with these fields in this order, padding included. The fields
-are types that a `Ptr` can point at, and the struct has no type parameters
-(`T0085`). `p.read()` copies a whole struct out of memory and `p.write(v)` a whole one in;
+are types that a `Ptr` can point at, or arrays of them, which lie inside the struct as in
+C. The struct has no type parameters (`T0085`). `p.read()` copies a whole struct out of memory and `p.write(v)` a whole one in;
 the padding is not written. One without fields stands for a type that a library
 keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
 export through a `Ptr`, not yet by value.

@@ -774,10 +774,17 @@ impl Checker {
         }
         let mut k: u64 = 0;
         while k < types.len() {
-            if types[k] != Ty.Error && !self.c_ty(types[k]) {
+            let mut part = types[k];
+            loop {
+                match part {
+                    Ty.Array(ai) => { part = self.array_elem(ai); },
+                    _ => { break; },
+                }
+            }
+            if part != Ty.Error && !self.c_ty(part) {
                 let fd = self.tree.field_decls[decl.fields[k] as u64];
                 self.diag(String.from("T0085"), "`{self.tname(types[k])}` is not a type of C, so field `{fd.name}` has no place", fd.span);
-                self.help(String.from("Use fixed-width numbers, `bool`, `Ptr<T>` or another `extern \"C\" struct`."));
+                self.help(String.from("Use fixed-width numbers, `bool`, `Ptr<T>`, another `extern \"C\" struct`, or arrays of these."));
             }
             k += 1;
         }
