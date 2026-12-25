@@ -3843,9 +3843,10 @@ impl Checker {
                 if let Ty::Fn(i) = self.info.local_types[local.0 as usize] {
                     let (params, ret) = self.info.fn_types[i as usize].clone();
                     if params.len() != args.len() {
+                        let what = if callee == "@fn" { "this function".into() } else { format!("`{callee}`") };
                         self.err(Diagnostic::error(
                             "T0023",
-                            format!("`{callee}` takes {} argument(s) but {} were supplied", params.len(), args.len()),
+                            format!("{what} takes {} argument(s) but {} were supplied", params.len(), args.len()),
                             span,
                         ));
                         return Ty::Error;
@@ -3856,6 +3857,17 @@ impl Checker {
                     }
                     self.info.indirect_calls.insert(call.id, local);
                     return ret;
+                }
+                if callee == "@fn" {
+                    let ty = self.info.local_types[local.0 as usize];
+                    if ty != Ty::Error {
+                        self.err(
+                            Diagnostic::error("T0021", format!("a value of type `{ty}` cannot be called"), callee_span)
+                                .label("not a function"),
+                        );
+                    }
+                    self.skip_args(args);
+                    return Ty::Error;
                 }
             }
         }

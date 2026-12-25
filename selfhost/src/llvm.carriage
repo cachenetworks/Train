@@ -3633,7 +3633,7 @@ impl Emitter {
     }
 
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
-        if ast.has_prefix(name, String.from("@")) { return self.task_call(name, args, cid); }
+        if ast.has_prefix(name, String.from("@")) && name != String.from("@fn") { return self.task_call(name, args, cid); }
         let li = self.find_local(name);
         if li != ast.none_id() && self.locals[li as u64].value.kind == 5 { return self.indirect_call(self.locals[li as u64].value, args); }
         let mut list = String.new();

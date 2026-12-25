@@ -4152,6 +4152,15 @@ impl Checker {
                 Ty.Fn(fi) => { return self.indirect_call(li, fi, args, span, id); },
                 _ => {},
             }
+            if id == String.from("@fn") {
+                let ty = self.locals[li as u64].ty;
+                if ty != Ty.Error {
+                    self.diag(String.from("T0021"), "a value of type `{self.tname(ty)}` cannot be called", callee_at);
+                    self.label(String.from("not a function"));
+                }
+                for a in args { self.expr(a, Ty.Infer); }
+                return Ty.Error;
+            }
         }
         let say = id == String.from("say");
         let assert_call = id == String.from("assert");
@@ -5315,7 +5324,9 @@ impl Checker {
         let ft = self.fn_types[fi as u64];
         self.read(li, span);
         if ft.params.len() != args.len() {
-            self.diag(String.from("T0023"), "`{id}` takes {ft.params.len()} argument(s) but {args.len()} were supplied", span);
+            let mut what: String = "`{id}`";
+            if id == String.from("@fn") { what = String.from("this function"); }
+            self.diag(String.from("T0023"), "{what} takes {ft.params.len()} argument(s) but {args.len()} were supplied", span);
             return Ty.Error;
         }
         let mut i: u64 = 0;

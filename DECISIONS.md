@@ -2223,3 +2223,21 @@ or that contradicted the specification. Both compilers now follow these rules.
 
 Rejected: refusing a write to a variable that an earlier part read. It would break
 programs that work, for a case that a copy settles.
+
+## D-115: Stack overflow is a panic; programs get a finite stack (2026-12-25)
+
+A runaway recursion ended with a segmentation fault that lost the buffered
+output. Started by an installed `train` it did not end at all: the launchers
+lift the stack limit for the tools, programs inherited that, and the recursion
+took all memory.
+
+- **A handler on its own stack** writes the buffered output, prints
+  `train: panic: stack overflow` and exits with 101. It acts only when the fault lies in
+  the range of the stack; every other fault ends the process as before.
+- **Executables only.** A library must not replace the handlers of its host.
+- **The first thread only.** A task would need a stack for the handler of its own.
+- **The tools lower an unlimited stack to 1 GiB for the programs they start.** A finite
+  limit is left as it is. 1 GiB leaves room for programs that recurse deeply, such as the compiler.
+
+Rejected: removing `ulimit -s unlimited` from the launchers. The compiler recurses
+over the program it compiles.

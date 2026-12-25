@@ -826,8 +826,10 @@ type; a parameter with neither is T0088. The body is checked as its own
 function: `break` and `continue` cannot leave it, `unsafe` blocks around it
 do not apply inside it, and `return` (including `?`) needs a known result
 type. Calling a local of function type, `f(args)`, calls the value; such a
-local shadows a function of the same name. Other callee expressions (for
-example `fs[0](1)`) must be bound to a local first.
+local shadows a function of the same name. An element or the result of a call
+can be called directly, `fs[0](1)` and `pick(3)(4)`; the function value is
+evaluated before the arguments. One in a struct field must be bound to a local
+first, because `s.f(1)` calls a method.
 
 A closure captures, by copy, every outer local it reads, at the moment it is
 created. Heap values (`String`, `Vec`) are shared copy-on-write, so later

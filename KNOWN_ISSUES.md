@@ -11,12 +11,15 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   the keys can make every operation take time proportional to the size. Do not
   use them for untrusted keys in a service. A seed needs a source of
   random numbers in both runtimes.
-- **Stack overflow from deep recursion ends the program with the system's own
-  signal**, not with a Train panic that names the place.
+- **A stack overflow inside a task** ends the program with the system's own signal, not
+  with a panic, and loses output that was not written yet. (On the first thread it is a panic,
+  without the place.)
 - **After a closure syntax error (T0084)** `trainc` can report one more code than
   `trainself`.
 - **On Windows the credentials file and curl's request files have no
   owner-only access list.** They rely on the user profile and `%TEMP%` being private.
+- **On Windows the Train-written tools cannot use names outside ASCII** in
+  arguments and paths: they receive them in the system's code page and show `?`.
 - **`trainlsp` sees a file changed on disk only at the next notification** from
   the editor, and offers no completion in a file with another syntax error.
 - **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
@@ -34,8 +37,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   (inherent `impl` blocks can have them, D-105). Trait methods share the
   type's method namespace. There are no `impl` blocks for `Vec` or `Slice`, no
   specialised `impl Name<i32>` and no explicit type arguments (`f::<T>()`).
-- **Closures** capture by copy only. Only a local can be called (`fs[0](1)` needs a
-  `let` first), and `math.add` cannot be used as a value. An unannotated
+- **Closures** capture by copy only. A function in a struct field needs a `let` before it
+  can be called (`s.f(1)` is a method call), and `math.add` cannot be used as a value. An unannotated
   `let f = |x| ...` is expanded where it is called, so a body that is never
   called is not fully type-checked.
 - **Tasks** are module-local workers with up to 64 scalar parameters and a scalar

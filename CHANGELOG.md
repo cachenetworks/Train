@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- A function value that is an element or a result can be called without a `let`:
+  `fs[0](1)`, `pick(3)(4)`.
+
 ### Fixed
 
 - `?` on a value that is no `Result`, or in a function that returns none, is one
@@ -15,6 +20,11 @@ minor versions may contain breaking changes.
 - The Train-written tools report the system's reason for a failed read or
   write (a full disk was "Permission denied", a long name "No such file").
 - `train add` keeps a `dependencies` table that is written on one line on one line.
+- A stack overflow is a panic: what was printed appears, then `stack overflow`, and
+  the exit status is 101. It was a segmentation fault that lost the output.
+- A program that recurses without end no longer takes all memory when an installed
+  `train` starts it. The launchers lift the stack limit for the tools, and
+  programs inherited that; they get 1 GiB now.
 
 ## [2.4.0] - 2026-12-25
 
@@ -53,7 +63,8 @@ through. Two results change: see "Changed" before upgrading.
   programs checked by `trainself`. It is T0033 now, as in `trainc`.
 - Lines that two tasks print with `say` no longer mix, and short writes are finished.
 - `trainself`: comments inside a `board` path; the message for `::`.
-- The Train-written `train` shows names and paths that are not ASCII.
+- The Train-written `train` shows names and paths that are not ASCII (not yet on
+  Windows).
 - The panic for a `Vec` index out of bounds names the length in programs built by
   `trainc` too.
 - `train assemble --lib` explains that a package name cannot start with a digit.

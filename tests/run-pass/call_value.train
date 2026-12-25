@@ -1,0 +1,15 @@
+// A function value that is an element or a result is called without a `let`.
+struct S { fs: Vec<fn(i64) -> i64> }
+fn pick(n: i64) -> fn(i64) -> i64 { let k = n; let f: fn(i64) -> i64 = |x| x * k; f }
+impl S { fn first(&self) -> fn(i64) -> i64 { self.fs[0] } }
+depart {
+    let mut fs: Vec<fn(i64) -> i64> = Vec.new();
+    fs.push(|x| x + 1); fs.push(pick(10));
+    say(fs[0](1)); say(fs[1](fs[0](1))); say(pick(3)(4));
+    let s = S { fs: fs };
+    say(s.fs[1](2)); say(s.first()(7));
+    say("{s.fs[0](40)} {pick(2)(5) + 1}");
+    let mut i: u64 = 0; say(fs[i]({ i = 1; 5 }));
+    fs[0](1);
+    if fs[0](1) == 2 { say("two"); }
+}
