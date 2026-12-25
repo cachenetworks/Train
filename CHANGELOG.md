@@ -12,6 +12,7 @@ minor versions may contain breaking changes.
 - Pointers for C functions: `Ptr<T>`, in imports, exports and headers. Reading,
   writing and freeing need `unsafe`; `p.text()` copies a C string into a `String`,
   and `s.to_c()` makes one.
+- `extern "C" struct`: a struct with the memory layout of C, for use behind a `Ptr`.
 - `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed

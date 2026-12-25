@@ -660,7 +660,12 @@ impl FnGen<'_, '_> {
                 for o in args {
                     let at = body.operand_ty(self.info(), o);
                     elem = self.info().pointee(at).filter(|_| vals.is_empty()).unwrap_or(elem);
-                    vals.push(*self.tir_operand(b, body, o, at)?.first().ok_or("missing raw operand")?);
+                    let v = self.tir_operand(b, body, o, at)?;
+                    if vals.is_empty() || *op != RawOp::Store {
+                        vals.push(*v.first().ok_or("missing raw operand")?);
+                    } else {
+                        vals.extend(v);
+                    }
                 }
                 let z = b.ins().iconst(types::I64, 0);
                 // Raw addresses are unchecked: the caller's `unsafe` block vouches for them.
@@ -686,18 +691,21 @@ impl FnGen<'_, '_> {
                     RawOp::StringAddr => vec![b.ins().iadd_imm_u(vals[0], 8)],
                     RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
                     RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
-                    RawOp::Size => {
-                        let size = self.info().c_size(elem).ok_or("size of no C type")?;
-                        vec![b.ins().iconst(types::I64, size as i64)]
-                    }
+                    RawOp::Size => vec![b.ins().iconst(types::I64, self.info().c_layout(elem).size as i64)],
                     RawOp::Load => {
-                        let leaf = *self.leaves(elem).first().ok_or("load of no C type")?;
-                        let v = b.ins().load(leaf, flags, vals[0], 0);
-                        // C may store any nonzero byte in a `_Bool` it did not write itself.
-                        vec![if elem == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v }]
+                        let mut out = Vec::new();
+                        for (at, leaf) in self.info().c_layout(elem).leaves {
+                            let ty = *self.leaves(leaf).first().ok_or("load of no C type")?;
+                            let v = b.ins().load(ty, flags, vals[0], at as i32);
+                            // Any nonzero byte is true.
+                            out.push(if leaf == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v });
+                        }
+                        out
                     }
                     RawOp::Store => {
-                        b.ins().store(flags, vals[1], vals[0], 0);
+                        for ((at, _), v) in self.info().c_layout(elem).leaves.into_iter().zip(&vals[1..]) {
+                            b.ins().store(flags, *v, vals[0], at as i32);
+                        }
                         Vec::new()
                     }
                 }

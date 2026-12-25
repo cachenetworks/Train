@@ -9,7 +9,7 @@ quoted. `IDENT`, `INT`, `FLOAT`, `CHAR` and `STRING` are defined in
 program     = { item } EOF ;
 item        = fn_decl | unsafe_fn | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board | async_fn | foreign_fn | export_fn | signal_decl ;
 trait_decl  = [ "pub" ] "trait" IDENT "{" { "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" } "}" ;
-struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
+struct_decl = [ "pub" ] [ "extern" '"C"' ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
 field       = [ "pub" ] IDENT ":" type ;
 enum_decl   = [ "pub" ] "enum" IDENT [ generics ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" [ type { "," type } [ "," ] ] ")" ] ;

@@ -224,6 +224,8 @@ pub struct StructDef {
     pub name: String,
     pub module: String,
     pub public: bool,
+    /// `extern "C" struct`
+    pub extern_c: bool,
     pub fields: Vec<(String, Ty)>,
     /// Whether each field is `pub`, parallel to `fields`.
     pub field_public: Vec<bool>,
@@ -529,16 +531,35 @@ impl TypeInfo {
         (d.module == PRELUDE_MODULE && d.name.starts_with("Ptr<")).then(|| args[0])
     }
 
-    /// Size in bytes of a type that C has too: a number, `bool` or `Ptr`. Its
-    /// alignment is the same.
-    pub fn c_size(&self, ty: Ty) -> Option<u64> {
+    /// Is it a type that C has too: a number, `bool`, `Ptr` or an
+    /// `extern "C" struct`?
+    pub fn c_type(&self, ty: Ty) -> bool {
         match ty {
-            Ty::Bool => Some(1),
-            Ty::F32 => Some(4),
-            Ty::F64 => Some(8),
-            _ if self.pointee(ty).is_some() => Some(8),
-            _ => ty.int_bits().map(|b| u64::from(b / 8)),
+            Ty::Struct(i) if self.structs[i as usize].extern_c => true,
+            _ => ty.is_numeric() || ty == Ty::Bool || self.pointee(ty).is_some(),
         }
+    }
+
+    /// Where C keeps the parts of a [`Self::c_type`].
+    pub fn c_layout(&self, ty: Ty) -> CLayout {
+        if let (Ty::Struct(i), None) = (ty, self.pointee(ty)) {
+            let mut out = CLayout { size: 0, align: 1, leaves: Vec::new() };
+            for (_, field) in &self.structs[i as usize].fields {
+                let part = self.c_layout(*field);
+                let at = out.size.next_multiple_of(part.align);
+                out.leaves.extend(part.leaves.into_iter().map(|(offset, leaf)| (at + offset, leaf)));
+                out.size = at + part.size;
+                out.align = out.align.max(part.align);
+            }
+            out.size = out.size.next_multiple_of(out.align);
+            return out;
+        }
+        let size = match ty {
+            Ty::Bool => 1,
+            Ty::F32 => 4,
+            _ => ty.int_bits().map_or(8, |b| u64::from(b / 8)),
+        };
+        CLayout { size, align: size, leaves: vec![(0, ty)] }
     }
 
     /// Does a value of `ty` own heap memory (a `String`, `Vec` or `Slice`
@@ -604,6 +625,15 @@ impl TypeInfo {
         }
         go(self, ty, &mut Vec::new())
     }
+}
+
+/// A C type in memory: size and alignment in bytes, and the offset of each
+/// scalar, in the order of a value's leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CLayout {
+    pub size: u64,
+    pub align: u64,
+    pub leaves: Vec<(u64, Ty)>,
 }
 
 /// One instantiation of a generic function: a renumbered copy of its
@@ -1278,6 +1308,7 @@ impl Checker {
                     name: name.clone(),
                     module: m.name.clone(),
                     public,
+                    extern_c: matches!(item, Item::Struct(s) if s.extern_c),
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics,
@@ -1371,6 +1402,9 @@ impl Checker {
                     }
                     self.info.structs[id as usize].fields = fields;
                     self.type_params.clear();
+                    if s.extern_c {
+                        self.c_fields(s, id);
+                    }
                 }
                 Item::Enum(e) => {
                     let Some(&Ty::Enum(id)) = self.types.get(&qualified(&m.name, &e.name)) else { continue };
@@ -1543,6 +1577,25 @@ impl Checker {
         self.info.arrays.push(key);
         ARRAY_TYPES.with(|a| *a.borrow_mut() = self.info.arrays.clone());
         Ty::Array(self.info.arrays.len() as u32 - 1)
+    }
+
+    /// An `extern "C" struct` holds types of C only and is not generic.
+    fn c_fields(&mut self, s: &StructDecl, id: u32) {
+        if let Some((_, span)) = s.generics.first() {
+            self.err(Diagnostic::error("T0085", "an `extern \"C\" struct` takes no type parameters", *span));
+        }
+        for f in &s.fields {
+            let found = self.info.structs[id as usize].fields.iter().find(|(n, _)| *n == f.name).map(|(_, t)| *t);
+            let Some(ty) = found.filter(|&t| t != Ty::Error && !self.info.c_type(t)) else { continue };
+            self.err(
+                Diagnostic::error(
+                    "T0085",
+                    format!("`{ty}` is not a type of C, so field `{}` has no place", f.name),
+                    f.span,
+                )
+                .help("Use fixed-width numbers, `bool`, `Ptr<T>` or another `extern \"C\" struct`."),
+            );
+        }
     }
 
     /// The id of element type `elem` for `Vec`/`Slice`, interning it.
@@ -1753,7 +1806,8 @@ impl Checker {
     /// Check a `pub extern "C" fn` with a body and record its C symbol.
     fn export_ok(&mut self, f: &FnDecl, key: &str) -> bool {
         let sig = f.generics.is_empty().then(|| self.fn_sig(f, None));
-        let numeric = |t: &Ty| self.info.c_size(*t).is_some();
+        let numeric =
+            |t: &Ty| !matches!(t, Ty::Struct(i) if self.info.structs[*i as usize].extern_c) && self.info.c_type(*t);
         let fits = sig.is_some_and(|s| {
             s.receiver.is_none() && s.params.iter().all(numeric) && (s.ret == Ty::Unit || numeric(&s.ret))
         });
@@ -1824,14 +1878,17 @@ impl Checker {
                 self.add_fn(listen, sig, &f.name, f.span);
             }
             FunctionKind::Foreign => {
+                let numeric = |t: Ty| {
+                    !matches!(t, Ty::Struct(i) if self.info.structs[i as usize].extern_c) && self.info.c_type(t)
+                };
                 if matches!(
                     f.name.as_str(),
                     "main" | "_Exit" | "write" | "_write" | "strtod" | "strfromd" | "__stdio_common_vsprintf"
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().all(|&t| t == Ty::Str || self.info.c_size(t).is_some())
-                    || !(sig.ret == Ty::Unit || self.info.c_size(sig.ret).is_some())
+                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t))
+                    || !(sig.ret == Ty::Unit || numeric(sig.ret))
                 {
                     self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr or str (const char*) arguments, and a numeric, bool, Ptr or void result",f.span));
                     return;
@@ -4218,14 +4275,14 @@ impl Checker {
         if let (Ty::Struct(t), [elem]) = (template, &args[..]) {
             let d = &self.info.structs[t as usize];
             let pointer = d.module == PRELUDE_MODULE && d.name == "Ptr";
-            if pointer && self.info.c_size(*elem).is_none() && !matches!(elem, Ty::Param(_)) {
+            if pointer && !self.info.c_type(*elem) && !matches!(elem, Ty::Param(_)) {
                 self.err(
                     Diagnostic::error(
                         "T0085",
                         format!("`{elem}` is not a type of C, so `Ptr<{elem}>` cannot exist"),
                         span,
                     )
-                    .help("A `Ptr` points at fixed-width numbers, `bool` or other pointers."),
+                    .help("A `Ptr` points at fixed-width numbers, `bool`, other pointers or an `extern \"C\" struct`."),
                 );
                 return Ty::Error;
             }
@@ -4238,6 +4295,7 @@ impl Checker {
                     name: format!("{}<{}>", d.name, shown.join(", ")),
                     module: d.module.clone(),
                     public: d.public,
+                    extern_c: false,
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics: Vec::new(),

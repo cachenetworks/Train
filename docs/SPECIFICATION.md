@@ -985,7 +985,8 @@ depart {
 ```
 
 `Ptr<T>` of the core library is an address: C's `T *`. `T` is a fixed-width
-number, `bool` or another `Ptr`; anything else is `T0085`. A pointer is a plain
+number, `bool`, another `Ptr` or an `extern "C" struct` (below); anything else
+is `T0085`. A pointer is a plain
 value. It owns nothing, nothing frees its memory, and nothing knows whether the
 memory is still there. `Ptr<u8>` serves as `char *` and as `void *`.
 
@@ -1003,6 +1004,22 @@ memory is still there. `Ptr<u8>` serves as `char *` and as `void *`.
 | `p.read()`, `p.write(v)` | The value at the address. Null is the panic `null pointer` |
 | `p.text()` | `Option<String>`: a copy of the C string at the address. `None` for null and for bytes that are not UTF-8 |
 | `p.free()` | Releases a block of `Ptr.alloc` or `to_c`; not memory from C |
+
+#### Structs
+
+```train
+extern "C" struct Point { x: i32, y: f64, next: Ptr<Point> }
+
+extern "C" struct Handle {}   // only C knows what is inside
+```
+
+An `extern "C" struct` is a Train struct whose layout in memory is the one C
+gives a `struct` with these fields in this order, padding included. The fields
+are types that a `Ptr` can point at, and the struct has no type parameters
+(`T0085`). `p.read()` copies a whole struct out of memory and `p.write(v)` a whole one in;
+the padding is not written. One without fields stands for a type that a library
+keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
+export through a `Ptr`, not yet by value.
 
 Projects and tickets can supply the same inputs in `manifest.freight`:
 

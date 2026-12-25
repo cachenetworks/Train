@@ -627,8 +627,8 @@ impl Checker {
     // Check a `pub extern "C" fn` with a body and record its C symbol.
     fn export_ok(&mut self, f: ast.FnNode, params: Vec<Ty>, ret: Ty) -> bool {
         let symbol = plain_name(f.name);
-        let mut plain = f.receiver == 0 && f.generics.len() == 0 && (ret == Ty.Unit || self.c_ty(ret));
-        for p in params { if !self.c_ty(p) { plain = false; } }
+        let mut plain = f.receiver == 0 && f.generics.len() == 0 && (ret == Ty.Unit || self.c_scalar(ret));
+        for p in params { if !self.c_scalar(p) { plain = false; } }
         let mut problem = String.new();
         if !plain || reserved_export(symbol) {
             problem = String.from("C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric, bool or Ptr parameters, and a numeric, bool, Ptr or no result");
@@ -665,8 +665,35 @@ impl Checker {
         }
     }
 
-    // Is it a type that C has too: a number, `bool` or `Ptr`?
-    fn c_ty(&self, ty: Ty) -> bool { numeric_or_bool(ty) || self.pointee(ty) != Ty.Error }
+    // Does C pass it in one register: a number, `bool` or `Ptr`?
+    fn c_scalar(&self, ty: Ty) -> bool { numeric_or_bool(ty) || self.pointee(ty) != Ty.Error }
+
+    // Is it a type that C has too: one of these, or an `extern "C" struct`?
+    fn c_ty(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => {
+                if self.structs[i as u64].tmpl == ast.none_id() && self.tree.structs[self.structs[i as u64].node as u64].extern_c { return true; }
+            },
+            _ => {},
+        }
+        self.c_scalar(ty)
+    }
+
+    // An `extern "C" struct` holds types of C only and is not generic.
+    fn c_fields(&mut self, decl: ast.StructDecl, types: Vec<Ty>) {
+        if decl.generics.len() > 0 {
+            self.diag(String.from("T0085"), String.from("an `extern \"C\" struct` takes no type parameters"), self.tree.gen_span(self.cur_mod, ast.bare_name(decl.generics[0]), decl.span, 0));
+        }
+        let mut k: u64 = 0;
+        while k < types.len() {
+            if types[k] != Ty.Error && !self.c_ty(types[k]) {
+                let fd = self.tree.field_decls[decl.fields[k] as u64];
+                self.diag(String.from("T0085"), "`{self.tname(types[k])}` is not a type of C, so field `{fd.name}` has no place", fd.span);
+                self.help(String.from("Use fixed-width numbers, `bool`, `Ptr<T>` or another `extern \"C\" struct`."));
+            }
+            k += 1;
+        }
+    }
 
     // Is the expression being checked part of the core library?
     fn in_core(&self) -> bool {
@@ -1200,8 +1227,8 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
-            let mut plain = ret == Ty.Unit || self.c_ty(ret);
-            for p in params { if p != Ty.Text && !self.c_ty(p) { plain = false; } }
+            let mut plain = ret == Ty.Unit || self.c_scalar(ret);
+            for p in params { if p != Ty.Text && !self.c_scalar(p) { plain = false; } }
             if !native_import_ok(f.name, plain) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr or str (const char*) arguments, and a numeric, bool, Ptr or void result"), f.span);
                 return;
@@ -4383,6 +4410,7 @@ impl Checker {
         info.field_types = types;
         self.structs[i] = info;
         self.leave_generics();
+        if decl.extern_c { self.c_fields(decl, types); }
     }
 
     // A primitive type's name is taken too (trainc's `Ty::from_name`).
@@ -4701,7 +4729,7 @@ impl Checker {
                     if !param {
                         let shown = self.tname(args[0]);
                         self.diag(String.from("T0085"), "`{shown}` is not a type of C, so `Ptr<{shown}>` cannot exist", span);
-                        self.help(String.from("A `Ptr` points at fixed-width numbers, `bool` or other pointers."));
+                        self.help(String.from("A `Ptr` points at fixed-width numbers, `bool`, other pointers or an `extern \"C\" struct`."));
                         return Ty.Error;
                     }
                 }

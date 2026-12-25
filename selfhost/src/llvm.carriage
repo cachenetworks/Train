@@ -36,6 +36,9 @@ fn c_bits(kind: i64) -> i64 {
     64
 }
 
+// The next multiple of `align`.
+fn c_up(at: i64, align: i64) -> i64 { (at + align - 1) / align * align }
+
 // A struct's generated layout: field names with their display kinds and struct
 // or enum indices (`none_id()` for a scalar field), in declaration order.
 //
@@ -2893,36 +2896,102 @@ impl Emitter {
         Value { code: name, kind: shape.kind, sidx: shape.sidx, eidx: shape.eidx, ecode: shape.ecode }
     }
 
+    // The fields of a value that C keeps apart: an `extern "C" struct`, not
+    // the one word of a `Ptr`.
+    fn c_parts(&self, v: Value) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec.new();
+        if v.sidx == ast.none_id() || self.estructs[v.sidx as u64].tmpl != ast.none_id() { return out; }
+        let s = self.estructs[v.sidx as u64];
+        let mut k: u64 = 0;
+        while k < s.fnames.len() {
+            out.push(Value { code: String.new(), kind: s.fkinds[k], sidx: s.fsidx[k], eidx: s.feidx[k], ecode: s.fecode[k] });
+            k += 1;
+        }
+        out
+    }
+
+    // Is it a struct of C, also one without fields?
+    fn c_struct(&self, v: Value) -> bool { v.sidx != ast.none_id() && self.estructs[v.sidx as u64].tmpl == ast.none_id() }
+
+    // Alignment in C, in bytes.
+    fn c_align(&self, v: Value) -> i64 {
+        if !self.c_struct(v) { if v.sidx != ast.none_id() { return 8; } return c_bits(v.kind) / 8; }
+        let mut most: i64 = 1;
+        for part in self.c_parts(v) { let a = self.c_align(part); if a > most { most = a; } }
+        most
+    }
+
+    // Size in C, in bytes.
+    fn c_size(&self, v: Value) -> i64 {
+        if !self.c_struct(v) { return self.c_align(v); }
+        let mut at: i64 = 0;
+        for part in self.c_parts(v) { at = c_up(at, self.c_align(part)) + self.c_size(part); }
+        c_up(at, self.c_align(v))
+    }
+
+    // Move a value of this shape between its place `v.code` and the memory of
+    // C at the pointer `p` + `off`.
+    fn c_move(&mut self, v: Value, p: String, off: i64, store: bool) {
+        if self.c_struct(v) {
+            let mut at = off;
+            let mut k: u64 = 0;
+            for part in self.c_parts(v) {
+                self.serial += 1;
+                let f: String = "%r{self.serial}";
+                self.line("  {f} = getelementptr %St{v.sidx}, ptr {v.code}, i32 0, i32 {k}");
+                at = c_up(at, self.c_align(part));
+                self.c_move(Value { code: f, kind: part.kind, sidx: part.sidx, eidx: part.eidx, ecode: part.ecode }, p, at, store);
+                at += self.c_size(part);
+                k += 1;
+            }
+            return;
+        }
+        let bytes = self.c_align(v);
+        let bits = bytes * 8;
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        self.line("  {r} = getelementptr i8, ptr {p}, i64 {off}");
+        if store {
+            let mut x = self.ld(word_of(v));
+            if bits != 64 {
+                self.line("  {r}n = trunc i64 {x} to i{bits}");
+                x = "{r}n";
+            }
+            self.line("  store i{bits} {x}, ptr {r}, align {bytes}");
+            return;
+        }
+        self.line("  {r}v = load i{bits}, ptr {r}, align {bytes}");
+        let mut x: String = "{r}v";
+        if v.kind == 1 && v.sidx == ast.none_id() {
+            // Any nonzero byte is true.
+            self.line("  {r}b = icmp ne i8 {x}, 0");
+            self.line("  {r}w = zext i1 {r}b to i64");
+            x = "{r}w";
+        } else if bits != 64 {
+            let mut widen = String.from("zext");
+            if v.kind >= 104 && v.kind <= 106 { widen = String.from("sext"); }
+            self.line("  {r}w = {widen} i{bits} {x} to i64");
+            x = "{r}w";
+        }
+        self.line("  store i64 {x}, ptr {v.code}");
+    }
+
     // `Raw.size(p)`, `Raw.load(p)` and `Raw.store(p, value)` for `p: Ptr<T>`.
     fn raw_typed(&mut self, mname: String, vals: Vec<Value>) -> Value {
         let elem = self.estructs[vals[0].sidx as u64].targs[0];
-        let bits = c_bits(elem.kind);
-        if mname == String.from("size") { return self.temp("{bits / 8}", 111); }
+        if mname == String.from("size") { return self.temp("{self.c_size(elem)}", 111); }
         let addr = self.ld(word_of(vals[0]));
         self.serial += 1;
         let p: String = "%r{self.serial}";
         self.line("  {p} = inttoptr i64 {addr} to ptr");
         if mname == String.from("store") {
-            let mut x = self.ld(word_of(vals[1]));
-            if bits != 64 {
-                self.line("  {p}n = trunc i64 {x} to i{bits}");
-                x = "{p}n";
-            }
-            self.line("  store i{bits} {x}, ptr {p}, align {bits / 8}");
+            self.c_move(vals[1], p, 0, true);
             return zero();
         }
-        self.line("  {p}v = load i{bits}, ptr {p}, align {bits / 8}");
-        if bits == 64 { return self.word_as("{p}v", elem); }
-        if elem.kind == 1 {
-            // Any nonzero byte is true.
-            self.line("  {p}b = icmp ne i8 {p}v, 0");
-            self.line("  {p}w = zext i1 {p}b to i64");
-        } else {
-            let mut widen = String.from("zext");
-            if elem.kind >= 104 && elem.kind <= 106 { widen = String.from("sext"); }
-            self.line("  {p}w = {widen} i{bits} {p}v to i64");
-        }
-        self.word_as("{p}w", elem)
+        let place = self.slot(self.ctype(elem.sidx, elem.eidx));
+        let made = Value { code: place, kind: elem.kind, sidx: elem.sidx, eidx: elem.eidx, ecode: elem.ecode };
+        self.c_move(made, p, 0, false);
+        made
     }
 
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with

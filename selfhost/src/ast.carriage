@@ -296,6 +296,8 @@ pub struct FieldDecl {
 
 pub struct StructDecl {
     pub public: bool,
+    // `extern "C" struct`: in memory it has the layout of C.
+    pub extern_c: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<u32>,
@@ -1022,6 +1024,7 @@ impl Ast {
         if s.public {
             out.push_str("pub ");
         }
+        if s.extern_c { out.push_str("extern \"C\" "); }
         out.push_str(s.name);
         out.push_str(self.show_generics(s.generics));
         for f in s.fields.slice(0, s.fields.len()) {

@@ -322,6 +322,9 @@ impl Parser<'_> {
                             return self.advanced_error(self.span(), "only the C ABI is supported");
                         }
                         self.bump();
+                        if self.at_kw(Kw::Struct) {
+                            return self.c_struct(true, pub_span);
+                        }
                         if !self.at_kw(Kw::Fn) {
                             self.error_expected("fn", "in a C export");
                             return Err(Bail);
@@ -339,6 +342,18 @@ impl Parser<'_> {
                         Err(Bail)
                     }
                 }
+            }
+            T::Ident(n) if n == "extern" && matches!(self.peek_at(1), T::Str(_)) => {
+                let start = self.bump().span;
+                if !matches!(self.peek(),T::Str(abi) if abi=="C") {
+                    return self.advanced_error(self.span(), "only the C ABI is supported");
+                }
+                self.bump();
+                if !self.at_kw(Kw::Struct) {
+                    self.error_expected("`struct`", "in a C type");
+                    return Err(Bail);
+                }
+                self.c_struct(false, start)
             }
             T::Keyword(Kw::Struct) => {
                 let s = self.span();
@@ -542,6 +557,12 @@ impl Parser<'_> {
         Ok(None)
     }
 
+    /// `struct` after `extern "C"`.
+    fn c_struct(&mut self, public: bool, start: Span) -> PResult<Option<Item>> {
+        let s = self.struct_decl(public, start)?;
+        Ok(Some(Item::Struct(StructDecl { extern_c: true, ..s })))
+    }
+
     fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `struct`")?;
@@ -559,7 +580,7 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(&T::RBrace, "to close the field list")?;
-        Ok(StructDecl { public, name, name_span, generics, fields, span: start.to(end) })
+        Ok(StructDecl { public, extern_c: false, name, name_span, generics, fields, span: start.to(end) })
     }
 
     fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {

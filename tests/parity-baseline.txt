@@ -23,6 +23,8 @@ compile-fail/c_export_not_a_function
 compile-fail/c_export_private
 compile-fail/c_export_rules
 compile-fail/c_export_twice
+compile-fail/c_struct_errors
+compile-fail/c_struct_syntax
 compile-fail/call_value_errors
 compile-fail/cast_errors
 compile-fail/char_errors
@@ -339,6 +341,7 @@ run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
 run-pass/c_export
+run-pass/c_structs
 run-pass/call_value
 run-pass/cast_compare
 run-pass/chars

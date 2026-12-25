@@ -326,7 +326,8 @@ impl Parser {
         self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
-        let export = public && self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        let named = self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        let export = named && (public || self.peek_tag_at(1) == 6);
         if public && !export && !self.at(100) && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
             self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`"));
             return;
@@ -364,6 +365,7 @@ impl Parser {
         }
         if export {
             // pub extern "C" fn name(..) -> T { .. }
+            // extern "C" struct Name { .. }
             self.bump();
             let abi = match self.toks[self.pos].kind {
                 token.TokKind.Str(s, bytes) => s,
@@ -374,6 +376,14 @@ impl Parser {
                 return;
             }
             self.bump();
+            if self.at(114) {
+                self.struct_decl(public, true, start);
+                return;
+            }
+            if !public {
+                self.expected(String.from("`struct`"), String.from("in a C type"));
+                return;
+            }
             if !self.at(100) {
                 self.expected(String.from("fn"), String.from("in a C export"));
                 return;
@@ -387,7 +397,7 @@ impl Parser {
             return;
         }
         if self.at(114) {
-            self.struct_decl(public, start);
+            self.struct_decl(public, false, start);
             return;
         }
         if self.at(115) {
@@ -519,7 +529,7 @@ impl Parser {
         g
     }
 
-    fn struct_decl(&mut self, public: bool, start: token.Span) {
+    fn struct_decl(&mut self, public: bool, extern_c: bool, start: token.Span) {
         self.bump();
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `struct`"));
@@ -551,6 +561,7 @@ impl Parser {
         self.expect(13, String.from("to close the field list"));
         let si = self.ast.add_struct(ast.StructDecl {
             public: public,
+            extern_c: extern_c,
             name: name,
             generics: generics,
             fields: fields,

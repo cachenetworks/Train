@@ -1,0 +1,47 @@
+// `extern "C" struct`: the layout of C, through pointers.
+extern "C" struct Div { quot: i32, rem: i32 }
+
+extern "C" struct Mixed {
+    flag: bool,
+    wide: f64,
+    small: i16,
+    inner: Div,
+    byte: u8,
+    next: Ptr<Mixed>,
+}
+
+// Only C knows what is inside.
+extern "C" struct Opaque {}
+
+impl Div {
+    fn total(&self) -> i32 { self.quot + self.rem }
+}
+
+fn hold(p: Ptr<Opaque>) -> bool { p.is_null() }
+
+depart {
+    let p: Ptr<Mixed> = Ptr.alloc(2);
+    let second = p.offset(1);
+    // 1, 7 padding, 8, 2, 2 padding, 8, 1, 3 padding, 8
+    say(second.addr() - p.addr());
+    let a = Mixed { flag: true, wide: 2.5, small: -3, inner: Div { quot: 7, rem: -2 }, byte: 200, next: second };
+    unsafe("two values were allocated") {
+        p.write(a);
+        second.write(Mixed { small: 9, flag: false, wide: 0.5, inner: a.inner, byte: 1, next: Ptr.null() });
+    };
+    let bytes: Ptr<u8> = p.cast();
+    say(unsafe("inside the block") { bytes.offset(32).read() });
+    let quot: Ptr<i32> = bytes.offset(20).cast();
+    say(unsafe("inside the block") { quot.read() });
+    unsafe("inside the block") { quot.write(40) };
+
+    let mut at = p;
+    while !at.is_null() {
+        let m = unsafe("the list ends with null") { at.read() };
+        say("{m.flag} {m.wide} {m.small} {m.inner.quot} {m.inner.rem} {m.byte} {m.inner.total()}");
+        at = m.next;
+    }
+    say(unsafe("one of the two") { p.read() } == a);
+    unsafe("not used again") { p.free() };
+    say(hold(Ptr.null()));
+}
