@@ -1,0 +1,15 @@
+// A float in an enum payload compares as a number, like any other float.
+enum E { A(f64), B(i64, f32), C }
+struct S { e: E, n: i64 }
+depart {
+    let z = 0.0; let n = z / z;
+    say(E.A(n) == E.A(n));
+    say(E.A(0.0) == E.A(-0.0)); let f: f32 = 0.0; let g: f32 = -0.0;
+    say(E.B(1, f) == E.B(1, g));
+    say(E.B(1, f) == E.B(2, g));
+    say(E.C == E.C);
+    say(E.A(1.5) != E.C);
+    say(S { e: E.A(0.0), n: 1 } == S { e: E.A(-0.0), n: 1 });
+    say([E.A(0.0)] == [E.A(-0.0)]);
+    say(E.A(1.5) == E.A(2.5));
+}

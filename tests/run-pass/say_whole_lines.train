@@ -1,0 +1,10 @@
+// The lines of two tasks do not mix, however many parts a line has.
+async fn talk(n: i64) -> i64 {
+    let mut i = 0;
+    while i < 150 { say("a line of {n} parts, true: {n == 4}, whole"); i += 1; }
+    n
+}
+depart {
+    let a = spawn talk(4); let b = spawn talk(4);
+    say(await a + await b);
+}

@@ -1,7 +1,6 @@
 // `==` and `!=` on arrays of structs, enums, floats and nested arrays, alone
 // and inside structs and enum payloads. Floats compare as numbers (NaN is not
-// equal to itself, 0.0 equals -0.0), except under an enum, where trainc
-// compares the payload cells bit for bit.
+// equal to itself, 0.0 equals -0.0), under an enum too.
 struct P { x: i64, y: i64 }
 struct S { a: [P; 2], n: i64 }
 struct F { v: [f64; 2] }

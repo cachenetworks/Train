@@ -39,6 +39,17 @@ static void unlock_flags(void) { pthread_mutex_unlock(&flag_mutex); }
 #endif
 
 
+// `say` holds this while it writes a line, so lines of two tasks do not mix.
+#ifdef _WIN32
+static SRWLOCK say_mutex = SRWLOCK_INIT;
+void train_say_begin(void) { AcquireSRWLockExclusive(&say_mutex); }
+void train_say_end(void) { ReleaseSRWLockExclusive(&say_mutex); }
+#else
+static pthread_mutex_t say_mutex = PTHREAD_MUTEX_INITIALIZER;
+void train_say_begin(void) { pthread_mutex_lock(&say_mutex); }
+void train_say_end(void) { pthread_mutex_unlock(&say_mutex); }
+#endif
+
 // Generated programs export train_flush_stdout; standalone builds of this
 // runtime (tests) fall back to a no-op.
 #ifdef _MSC_VER

@@ -103,7 +103,7 @@ pub(super) fn validate_handles(body: &Body, info: &TypeInfo) -> Result<(), Strin
                     place(dest)?;
                     ordinary_rvalue(&private, rv)?;
                 }
-                StmtKind::Print(o) => op(o)?,
+                StmtKind::Print(ops) => ops.iter().try_for_each(op)?,
                 StmtKind::MutIntrinsic { place: p, args, dest, .. } => {
                     place(p)?;
                     args.iter().try_for_each(op)?;

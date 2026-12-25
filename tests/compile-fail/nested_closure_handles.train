@@ -1,0 +1,4 @@
+// error: T0087 T0087 T0087 T0087
+async fn w(n: i64) -> i64 { n }
+fn a<T>(t: T) -> T { let f: fn(i64) -> i64 = |x| { let h = spawn w(x); let g: fn(i64) -> i64 = |y| { let h2 = spawn w(y); await h2; await h2 }; g(x) }; f(1); t }
+depart { say(a(1)); say(a(true)); }

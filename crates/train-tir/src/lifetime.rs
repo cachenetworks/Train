@@ -55,7 +55,11 @@ fn transfer(live: &mut Live, stmt: &StmtKind) {
                 read(live, o);
             }
         }
-        StmtKind::Print(o) => read(live, o),
+        StmtKind::Print(ops) => {
+            for o in ops {
+                read(live, o);
+            }
+        }
         StmtKind::StorageLive(_) | StmtKind::StorageDead(_) | StmtKind::Read(_) | StmtKind::Moved(_) => {}
     }
 }

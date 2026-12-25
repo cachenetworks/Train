@@ -315,6 +315,53 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Evaluate `es` left to right. A place that one of them reads and a later
+    /// one writes is copied where it was read. Only then: a copy marks its
+    /// buffers as shared, and the next change to them would clone them.
+    fn exprs<'e>(&mut self, es: impl IntoIterator<Item = &'e Expr>) -> Vec<Operand> {
+        let mut read = Vec::new();
+        for e in es {
+            let v = self.expr(e);
+            let at = self.cur.0 as usize;
+            read.push((v, e.span, at, self.body.blocks[at].stmts.len(), self.body.blocks.len()));
+        }
+        // From the last, so that no recorded position moves.
+        for i in (0..read.len().saturating_sub(1)).rev() {
+            let (v, span, block, stmt, blocks) = read[i].clone();
+            let Operand::Copy(p) = &v else { continue };
+            if self.written_since(p, block, stmt, blocks) {
+                let t = Place::local(self.temp(self.body.place_ty(self.info, p)));
+                let copy = StmtKind::Assign(t.clone(), Rvalue::Use(v));
+                self.body.blocks[block].stmts.insert(stmt, Statement { kind: copy, span });
+                read[i].0 = Operand::Copy(t);
+            }
+        }
+        read.into_iter().map(|x| x.0).collect()
+    }
+
+    /// Does anything built since write a local that `p` reads: statements of
+    /// `block` from `stmt` on, its terminator, or a block from `blocks` on?
+    fn written_since(&self, p: &Place, block: usize, stmt: usize, blocks: usize) -> bool {
+        let reads = |l: Local| l == p.local || p.proj.iter().any(|x| matches!(x, Proj::Index(i) if *i == l));
+        let writes = |s: &Statement| match &s.kind {
+            StmtKind::Assign(to, _) => reads(to.local),
+            StmtKind::MutIntrinsic { place, dest, .. } => {
+                reads(place.local) || dest.as_ref().is_some_and(|d| reads(d.local))
+            }
+            _ => false,
+        };
+        let ends = |t: &Terminator| match t {
+            Terminator::Call { dest, writeback, .. } => {
+                reads(dest.local) || writeback.as_ref().is_some_and(|w| reads(w.local))
+            }
+            _ => false,
+        };
+        let first = &self.body.blocks[block];
+        first.stmts[stmt..].iter().any(writes)
+            || ends(&first.term)
+            || self.body.blocks[blocks..].iter().any(|b| b.stmts.iter().any(writes) || ends(&b.term))
+    }
+
     /// Is `e` a place rooted at a local (`x`, `x.f`, `x[i]`, ...)?
     fn is_place(&self, e: &Expr) -> bool {
         match &e.kind {
@@ -442,9 +489,8 @@ impl<'a> Builder<'a> {
                 Operand::Copy(Place::local(result))
             }
             ExprKind::Binary(op, l, r) => {
-                let lv = self.expr(l);
-                let rv = self.expr(r);
-                self.eval_temp(ty, Rvalue::Binary(*op, lv, rv), span)
+                let ops = self.exprs([&**l, &**r]);
+                self.eval_temp(ty, Rvalue::Binary(*op, ops[0].clone(), ops[1].clone()), span)
             }
             ExprKind::Assign { op, target, value } => {
                 // The value is evaluated before the target's index expressions.
@@ -465,7 +511,7 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Call { args, .. } if self.info.indirect_calls.contains_key(&e.id) => {
                 let callee = self.local_for(self.info.indirect_calls[&e.id], None);
-                let ops = args.iter().map(|a| self.expr(a)).collect();
+                let ops = self.exprs(args);
                 let dest = self.temp(ty);
                 let next = self.new_block();
                 self.terminate(Terminator::Call {
@@ -488,12 +534,12 @@ impl<'a> Builder<'a> {
                 let Some(Resolved::Fn(key)) = self.info.resolved.get(&e.id).cloned() else {
                     return Operand::Const(Const::Undef);
                 };
-                let ops: Vec<Operand> = args.iter().map(|a| self.expr(a)).collect();
+                let ops = self.exprs(args);
                 self.call(key, ops, None, span)
             }
             ExprKind::MethodCall { receiver, args, .. } => match self.info.resolved.get(&e.id).cloned() {
                 Some(Resolved::Variant { enum_id, index }) => {
-                    let ops = args.iter().map(|a| self.expr(a)).collect();
+                    let ops = self.exprs(args);
                     self.eval_temp(
                         ty,
                         Rvalue::Aggregate(AggKind::Variant { enum_ty: Ty::Enum(enum_id), index }, ops),
@@ -501,7 +547,7 @@ impl<'a> Builder<'a> {
                     )
                 }
                 Some(Resolved::Fn(key)) => {
-                    let ops = args.iter().map(|a| self.expr(a)).collect();
+                    let ops = self.exprs(args);
                     self.call(key, ops, None, span)
                 }
                 Some(Resolved::Method(key, recv)) => {
@@ -519,14 +565,13 @@ impl<'a> Builder<'a> {
                         // receiver (`T0081`), so reading it after them
                         // yields the same value.
                         let mut ops = vec![Operand::Copy(p.clone())];
-                        ops.extend(args.iter().map(|a| self.expr(a)));
+                        ops.extend(self.exprs(args));
                         if self.info.explicit_moves {
                             self.push(StmtKind::Read(p.local), span);
                         }
                         self.call(key, ops, Some(p), span)
                     } else {
-                        let mut ops = vec![self.expr(receiver)];
-                        ops.extend(args.iter().map(|a| self.expr(a)));
+                        let ops = self.exprs(std::iter::once(&**receiver).chain(args));
                         self.call(key, ops, None, span)
                     }
                 }
@@ -547,7 +592,7 @@ impl<'a> Builder<'a> {
                     Operand::Const(Const::Undef)
                 }
                 Some(Resolved::Raw(op)) => {
-                    let ops = args.iter().map(|a| self.expr(a)).collect();
+                    let ops = self.exprs(args);
                     self.eval_temp(ty, Rvalue::Intrinsic(Intrinsic::Raw(op), ops), span)
                 }
                 Some(Resolved::ArrayLen(len)) => {
@@ -574,9 +619,10 @@ impl<'a> Builder<'a> {
                 let defs = &self.info.structs[sid as usize].fields;
                 let mut by_index: Vec<Option<Operand>> = vec![None; defs.len()];
                 // Evaluate in source order, lay out in declaration order.
-                for f in fields {
-                    let i = self.info.structs[sid as usize].fields.iter().position(|d| d.0 == f.name).unwrap();
-                    by_index[i] = Some(self.expr(&f.value));
+                let values = self.exprs(fields.iter().map(|f| &f.value));
+                for (f, v) in fields.iter().zip(values) {
+                    let i = defs.iter().position(|d| d.0 == f.name).unwrap();
+                    by_index[i] = Some(v);
                 }
                 let ops = by_index.into_iter().map(|o| o.unwrap_or(Operand::Const(Const::Undef))).collect();
                 self.eval_temp(ty, Rvalue::Aggregate(AggKind::Struct(ty), ops), span)
@@ -676,7 +722,7 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Block(b) => self.block(b),
             ExprKind::ArrayLit(elems) => {
-                let ops = elems.iter().map(|x| self.expr(x)).collect();
+                let ops = self.exprs(elems);
                 self.eval_temp(ty, Rvalue::Aggregate(AggKind::Array(ty), ops), span)
             }
             ExprKind::ArrayRepeat { value, count, .. } => {
@@ -722,7 +768,7 @@ impl<'a> Builder<'a> {
         let assoc = matches!(op, BuiltinOp::StringNew | BuiltinOp::StringFrom | BuiltinOp::VecNew | BuiltinOp::VecFrom);
         if op.mutates() {
             let place = self.place_of(receiver).expect("checked: a mutable place");
-            let ops = args.iter().map(|a| self.expr(a)).collect();
+            let ops = self.exprs(args);
             let dest = (ty != Ty::Unit).then(|| Place::local(self.temp(ty)));
             if self.info.explicit_moves {
                 self.push(StmtKind::Read(place.local), span);
@@ -731,39 +777,31 @@ impl<'a> Builder<'a> {
             self.push(stmt, span);
             return dest.map_or(Operand::Const(Const::Unit), Operand::Copy);
         }
-        let mut ops = Vec::new();
-        if !assoc {
-            ops.push(self.expr(receiver));
-        }
-        ops.extend(args.iter().map(|a| self.expr(a)));
+        let ops = self.exprs((!assoc).then_some(receiver).into_iter().chain(args));
         self.eval_temp(ty, Rvalue::Intrinsic(Intrinsic::Op(op), ops), span)
     }
 
     fn builtin(&mut self, b: Builtin, arg: &Expr, call: &Expr) {
         match b {
             Builtin::Say => {
+                // Everything is evaluated first, then written as one line.
+                let mut line = Vec::new();
                 if let ExprKind::Str(parts) = &arg.kind {
+                    let holes = parts.iter().filter_map(|p| if let StrPart::Expr(x) = p { Some(x) } else { None });
+                    let mut values = self.exprs(holes).into_iter();
                     for p in parts {
-                        match p {
-                            StrPart::Lit(s) if s.is_empty() => {}
-                            StrPart::Lit(s) => {
-                                self.push(StmtKind::Print(Operand::Const(Const::Str(s.clone()))), arg.span)
-                            }
-                            StrPart::Expr(x) => {
-                                let v = self.expr(x);
-                                if self.ty(x) != Ty::Never {
-                                    self.push(StmtKind::Print(v), x.span);
-                                }
-                            }
-                        }
+                        line.extend(match p {
+                            StrPart::Lit(s) if s.is_empty() => None,
+                            StrPart::Lit(s) => Some(Operand::Const(Const::Str(s.clone()))),
+                            StrPart::Expr(_) => values.next(),
+                        });
                     }
                 } else {
-                    let v = self.expr(arg);
-                    if self.ty(arg) != Ty::Never {
-                        self.push(StmtKind::Print(v), arg.span);
-                    }
+                    line.push(self.expr(arg));
                 }
-                self.push(StmtKind::Print(Operand::Const(Const::Str("\n".into()))), call.span);
+                line.retain(|o| *o != Operand::Const(Const::Undef));
+                line.push(Operand::Const(Const::Str("\n".into())));
+                self.push(StmtKind::Print(line), call.span);
             }
             Builtin::Assert => {
                 let c = self.expr(arg);
@@ -787,12 +825,11 @@ impl<'a> Builder<'a> {
         let (counter, end, inclusive, array) = match iter {
             ForIter::Range { start, end, inclusive } => {
                 let t = self.ty(start);
-                let s = self.expr(start);
-                let n = self.expr(end);
+                let ends = self.exprs([&**start, &**end]);
                 let counter = self.temp(t);
                 let bound = self.temp(t);
-                self.assign(Place::local(bound), Rvalue::Use(n), span);
-                self.assign(Place::local(counter), Rvalue::Use(s), span);
+                self.assign(Place::local(bound), Rvalue::Use(ends[1].clone()), span);
+                self.assign(Place::local(counter), Rvalue::Use(ends[0].clone()), span);
                 (counter, bound, *inclusive, None)
             }
             ForIter::Array(x) => {

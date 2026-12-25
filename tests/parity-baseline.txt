@@ -132,6 +132,7 @@ compile-fail/moved_places
 compile-fail/multiple_errors
 compile-fail/mut_self_on_immutable
 compile-fail/native_method
+compile-fail/nested_closure_handles
 compile-fail/nested_module_errors
 compile-fail/nested_not_exhaustive
 compile-fail/no_such_field
@@ -342,6 +343,8 @@ run-pass/collections
 run-pass/control_flow
 run-pass/conversions_equality
 run-pass/core_slice_raw_named
+run-pass/enum_eq_float_payload
+run-pass/evaluation_order
 run-pass/expected_types_reach_literals
 run-pass/float_formats
 run-pass/float_text_stored
@@ -386,6 +389,7 @@ run-pass/railway_collections
 run-pass/railway_text_order
 run-pass/raw_name_shadowed
 run-pass/register_pressure
+run-pass/say_whole_lines
 run-pass/scalar_cast
 run-pass/script_line
 run-pass/shadowing_and_blocks

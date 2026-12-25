@@ -1680,6 +1680,9 @@ impl Parser {
                 e = self.ast.add_expr(ast.EKind.Index(e, ix), start);
                 self.widen(e, whole);
             } else {
+                if t == 19 {
+                    self.fail_dressed(String.from("T0010"), String.from("`::` is not used in Train"), self.cur_span(), String.from("unexpected `::`"), String.new(), String.from("Use `.` for paths, e.g. `database.connect()` or `Signal.Green`."));
+                }
                 return e;
             }
         }

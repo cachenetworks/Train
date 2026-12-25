@@ -749,7 +749,13 @@ fn link_debug(
     let needs_tasks = file.symbols().filter(|s| s.is_undefined()).filter_map(|s| s.name().ok()).any(|s| {
         matches!(
             s.trim_start_matches('_'),
-            "train_spawn" | "train_join" | "train_cancel" | "train_cancelled" | "train_emit" | "train_listen"
+            "train_spawn"
+                | "train_join"
+                | "train_cancel"
+                | "train_cancelled"
+                | "train_emit"
+                | "train_listen"
+                | "train_say_begin"
         )
     });
     if (needs_runtime || needs_tasks) && target.is_some_and(|t| t != env!("TRAIN_HOST")) {

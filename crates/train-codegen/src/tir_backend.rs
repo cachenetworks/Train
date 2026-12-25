@@ -352,12 +352,15 @@ impl FnGen<'_, '_> {
                 let place = self.tir_place(b, body, p)?;
                 self.store(b, &place, &vals)?;
             }
-            StmtKind::Print(op) => {
-                let ty = body.operand_ty(self.info(), op);
-                if !matches!(ty, Ty::Never | Ty::Unit) {
-                    let v = self.tir_operand(b, body, op, ty)?;
-                    self.print_value(b, ty, v[0])?;
+            StmtKind::Print(ops) => {
+                let mut line = Vec::new();
+                for op in ops {
+                    let ty = body.operand_ty(self.info(), op);
+                    if !matches!(ty, Ty::Never | Ty::Unit) {
+                        line.push((ty, self.tir_operand(b, body, op, ty)?[0]));
+                    }
                 }
+                self.print_line(b, &line)?;
             }
             StmtKind::Read(_) | StmtKind::Moved(_) | StmtKind::StorageLive(_) | StmtKind::StorageDead(_) => {}
         }
@@ -825,16 +828,7 @@ impl FnGen<'_, '_> {
             return Ok(b.ins().icmp_imm_s(if op == BinOp::Eq { IntCC::NotEqual } else { IntCC::Equal }, eq, 0));
         }
         if matches!(ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
-            // Aggregate equality: every leaf equal (unused payload slots are zero).
-            let mut all = b.ins().iconst(types::I8, 1);
-            for (&x, &y) in l.iter().zip(r) {
-                let eq = if b.func.dfg.value_type(x).is_float() {
-                    b.ins().fcmp(FloatCC::Equal, x, y)
-                } else {
-                    b.ins().icmp(IntCC::Equal, x, y)
-                };
-                all = b.ins().band(all, eq);
-            }
+            let all = self.same(b, ty, l, r);
             return Ok(if op == BinOp::Eq { all } else { b.ins().bxor_imm_u(all, 1) });
         }
         if op.is_arithmetic() {
@@ -882,7 +876,7 @@ fn to_cell(b: &mut FunctionBuilder, x: Value) -> Value {
 }
 
 /// A 64-bit cell narrowed back to leaf type `t`.
-fn from_cell(b: &mut FunctionBuilder, t: Type, cell: Value) -> Value {
+pub(crate) fn from_cell(b: &mut FunctionBuilder, t: Type, cell: Value) -> Value {
     match t {
         types::I64 => cell,
         types::F64 => b.ins().bitcast(types::F64, MemFlagsData::new(), cell),

@@ -1995,19 +1995,9 @@ impl FnGen<'_, '_> {
         let operand_ty = self.info().ty(l);
         let operand_ty = if operand_ty == Ty::Never { self.info().ty(r) } else { operand_ty };
         if matches!(operand_ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Array(_)) {
-            // Aggregate equality: every leaf equal. Enum payload slots that a
-            // variant does not use are always zero, so leaves compare exactly.
             let lv = self.expr_as(b, l, operand_ty)?;
             let rv = self.expr_as(b, r, operand_ty)?;
-            let mut all = b.ins().iconst(types::I8, 1);
-            for (x, y) in lv.into_iter().zip(rv) {
-                let eq = if b.func.dfg.value_type(x).is_float() {
-                    b.ins().fcmp(FloatCC::Equal, x, y)
-                } else {
-                    b.ins().icmp(IntCC::Equal, x, y)
-                };
-                all = b.ins().band(all, eq);
-            }
+            let all = self.same(b, operand_ty, &lv, &rv);
             return Ok(vec![if op == BinOp::Eq { all } else { b.ins().bxor_imm_u(all, 1) }]);
         }
         let lv = self.scalar(b, l, operand_ty)?;
@@ -2206,11 +2196,90 @@ impl FnGen<'_, '_> {
         self.g.emit_write(b, 1, base, len);
     }
 
-    fn print_expr(&mut self, b: &mut FunctionBuilder, x: &Expr) -> R<()> {
+    /// Are two aggregates equal, leaf by leaf? Payload slots that a variant
+    /// does not use are zero; one that holds a float is compared as a float
+    /// when both values are of that variant.
+    fn same(&self, b: &mut FunctionBuilder, ty: Ty, l: &[Value], r: &[Value]) -> Value {
+        let mut all = b.ins().iconst(types::I8, 1);
+        let parts: Vec<Ty> = match ty {
+            Ty::Struct(i) => self.info().structs[i as usize].fields.iter().map(|f| f.1).collect(),
+            Ty::Array(i) => {
+                let (elem, len) = self.info().arrays[i as usize];
+                vec![elem; len as usize]
+            }
+            Ty::Enum(i) => {
+                let tag = b.ins().icmp(IntCC::Equal, l[0], r[0]);
+                for (v, (_, payload)) in self.info().enums[i as usize].variants.iter().enumerate() {
+                    let tys: Vec<Type> = payload.iter().flat_map(|&t| self.leaves(t)).collect();
+                    let typed = |b: &mut FunctionBuilder, cells: &[Value]| -> Vec<Value> {
+                        tys.iter().zip(&cells[1..]).map(|(&t, &c)| tir_backend::from_cell(b, t, c)).collect()
+                    };
+                    let (x, y) = (typed(b, l), typed(b, r));
+                    let mut at = 0;
+                    let mut equal = b.ins().iconst(types::I8, 1);
+                    for &t in payload {
+                        let end = at + self.leaves(t).len();
+                        let part = self.same(b, t, &x[at..end], &y[at..end]);
+                        equal = b.ins().band(equal, part);
+                        at = end;
+                    }
+                    let other = b.ins().icmp_imm_u(IntCC::NotEqual, l[0], v as i64);
+                    let ok = b.ins().bor(other, equal);
+                    all = b.ins().band(all, ok);
+                }
+                return b.ins().band(all, tag);
+            }
+            _ => {
+                for (&x, &y) in l.iter().zip(r) {
+                    let eq = if b.func.dfg.value_type(x).is_float() {
+                        b.ins().fcmp(FloatCC::Equal, x, y)
+                    } else {
+                        b.ins().icmp(IntCC::Equal, x, y)
+                    };
+                    all = b.ins().band(all, eq);
+                }
+                return all;
+            }
+        };
+        let mut at = 0;
+        for t in parts {
+            let end = at + self.leaves(t).len();
+            let part = self.same(b, t, &l[at..end], &r[at..end]);
+            all = b.ins().band(all, part);
+            at = end;
+        }
+        all
+    }
+
+    /// Write `values`; another task's line cannot come between them.
+    fn print_line(&mut self, b: &mut FunctionBuilder, values: &[(Ty, Value)]) -> R<()> {
+        let tasks = self.info().native.values().any(|n| matches!(n, train_types::Native::Start(_)));
+        if tasks {
+            self.call_runtime(b, "train_say_begin")?;
+        }
+        for &(ty, v) in values {
+            self.print_value(b, ty, v)?;
+        }
+        if tasks {
+            self.call_runtime(b, "train_say_end")?;
+        }
+        Ok(())
+    }
+
+    /// Call `void name(void)` of the C task runtime.
+    fn call_runtime(&mut self, b: &mut FunctionBuilder, name: &str) -> R<()> {
+        let sig = self.g.sig(&[], &[]);
+        let id = self.g.module.declare_function(name, Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let f = self.func_ref(b, id);
+        b.ins().call(f, &[]);
+        Ok(())
+    }
+
+    fn print_expr(&mut self, b: &mut FunctionBuilder, x: &Expr, line: &mut Vec<(Ty, Value)>) -> R<()> {
         let ty = self.info().ty(x);
         let v = self.expr(b, x)?;
         if let (Some(&v), false) = (v.first(), ty == Ty::Never) {
-            self.print_value(b, ty, v)?;
+            line.push((ty, v));
         }
         Ok(())
     }
@@ -2218,22 +2287,20 @@ impl FnGen<'_, '_> {
     fn builtin(&mut self, b: &mut FunctionBuilder, builtin: Builtin, arg: &Expr, call: &Expr) -> R<()> {
         match builtin {
             Builtin::Say => {
+                let mut line = Vec::new();
                 if let ExprKind::Str(parts) = &arg.kind {
                     for p in parts {
                         match p {
                             StrPart::Lit(s) if s.is_empty() => {}
-                            StrPart::Lit(s) => {
-                                let ptr = self.str_ptr(b, s)?;
-                                self.print_value(b, Ty::Str, ptr)?;
-                            }
-                            StrPart::Expr(x) => self.print_expr(b, x)?,
+                            StrPart::Lit(s) => line.push((Ty::Str, self.str_ptr(b, s)?)),
+                            StrPart::Expr(x) => self.print_expr(b, x, &mut line)?,
                         }
                     }
                 } else {
-                    self.print_expr(b, arg)?;
+                    self.print_expr(b, arg, &mut line)?;
                 }
-                let nl = self.str_ptr(b, "\n")?;
-                self.print_value(b, Ty::Str, nl)?;
+                line.push((Ty::Str, self.str_ptr(b, "\n")?));
+                self.print_line(b, &line)?;
             }
             Builtin::Assert => {
                 let c = self.scalar(b, arg, Ty::Bool)?;
