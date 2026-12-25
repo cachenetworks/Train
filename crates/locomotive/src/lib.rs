@@ -134,6 +134,8 @@ pub enum CompileError {
     Codegen(String),
     /// The system linker was missing or failed.
     Link(String),
+    /// A library without a `pub extern "C" fn` was asked for.
+    NoExports,
 }
 
 impl std::fmt::Display for CompileError {
@@ -142,6 +144,9 @@ impl std::fmt::Display for CompileError {
             CompileError::Io(p, e) => write!(f, "cannot read `{}`: {e}", p.display()),
             CompileError::Codegen(m) => write!(f, "code generation failed: {m}"),
             CompileError::Link(m) => write!(f, "linking failed: {m}"),
+            CompileError::NoExports => {
+                write!(f, "the library exports nothing: declare a function `pub extern \"C\" fn name(...)`")
+            }
         }
     }
 }
@@ -588,9 +593,6 @@ pub fn emit_object_backend(
     train_codegen::compile_object(program, info, &options, &locate).map_err(CompileError::Codegen)
 }
 
-/// Why a library without exported functions is not built.
-const NO_EXPORTS: &str = "the library exports nothing: declare a function `pub extern \"C\" fn name(...)`";
-
 /// The file name of the shared library `stem` for the target.
 pub fn library_name(stem: &str, target: Option<&str>) -> String {
     match target.map_or_else(host_platform, platform_of_target) {
@@ -921,7 +923,7 @@ pub fn build_executable_configured(
     let BuildOptions { opt, target, debug_info, backend, native_inputs, library } = options;
     let symbols = library.then(|| exports(checked));
     if symbols.as_ref().is_some_and(Vec::is_empty) {
-        return Err(CompileError::Link(NO_EXPORTS.into()));
+        return Err(CompileError::NoExports);
     }
     let object = emit_object_backend(checked, opt, target, debug_info, backend)?;
     std::fs::create_dir_all(work_dir).map_err(|e| CompileError::Io(work_dir.to_path_buf(), e))?;

@@ -1024,7 +1024,9 @@ int main(int argc, char **argv) {
         let mut results: Vec<String> = [none, empty].iter().map(|r| norm(&r.err, &[&project])).collect();
         for args in steps {
             let r = run_in(which, tool, &project, None, args);
-            results.push(format!("{} {}{}", r.code, norm(&r.out, &[&project]), norm(&r.err, &[&project])));
+            // Microsoft's linker names the import library it makes.
+            let out: String = r.out.lines().filter(|l| !l.contains("Creating library")).collect();
+            results.push(format!("{} {}{}", r.code, norm(&out, &[&project]), norm(&r.err, &[&project])));
         }
         for profile in ["debug", "release"] {
             let out = project.join("build").join(profile);

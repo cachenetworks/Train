@@ -75,11 +75,11 @@ fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
 
 // C functions that the runtimes call themselves. Defining one of these names
 // would send the runtime to the program's function.
-fn runtime_symbols() -> String { String.from("access atexit calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fputc free freopen getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir posix_spawn printf pthread_create pthread_join puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write") }
+fn runtime_symbols() -> String { String.from("AcquireSRWLockExclusive CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fprintf fputc free freopen fwrite getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write") }
 
 // Words of C and C++ that are ordinary names in Train; a header could not
 // declare a function called so.
-fn c_words() -> String { String.from("alignas alignof and asm auto bool case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit co_await co_return co_yield decltype default delete do double dynamic_cast explicit export extern float friend goto inline int long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unsigned using virtual void volatile wchar_t xor") }
+fn c_words() -> String { String.from("alignas alignof and asm auto bool case catch char char16_t char32_t char8_t class co_await co_return co_yield compl concept const consteval constexpr constinit decltype default delete do double dynamic_cast explicit export extern float friend goto inline int linux long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unix unsigned using virtual void volatile wchar_t xor") }
 
 // Whether `word` is one of the words of `list`, which single spaces separate.
 fn listed(list: String, word: String) -> bool {
@@ -112,10 +112,12 @@ fn reserved_export(name: String) -> bool {
     let heads = [
         String.from("_"), String.from("train_"), String.from("rt_"), String.from("tr_"), String.from("loco_"),
         String.from("fn_"), String.from("mt_"), String.from("th_"), String.from("cp_"), String.from("dr_"),
-        String.from("kl_"), String.from("eq_"),
+        String.from("kl_"), String.from("eq_"), String.from("pthread_"), String.from("posix_spawn"),
+        String.from("INT"), String.from("UINT"),
     ];
     for head in heads { if ast.has_prefix(name, head) { return true; } }
     numbered(name, String.from("fr")) || numbered(name, String.from("clo")) || numbered(name, String.from("cld"))
+        || (name.len() > 2 && name.slice(name.len() - 2, name.len()) == String.from("_t"))
         || name == String.from("main") || listed(runtime_symbols(), name) || listed(c_words(), name)
 }
 

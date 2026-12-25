@@ -384,24 +384,43 @@ const IMPORTED_AND_EXPORTED: &str = "the same C symbol is both imported and expo
 
 /// C functions that the runtimes call themselves. Defining one of these names
 /// would send the runtime to the program's function.
-const RUNTIME_SYMBOLS: &str = "access atexit calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fputc free freopen getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir posix_spawn printf pthread_create pthread_join puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
+const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fprintf fputc free freopen fwrite getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
 
 /// Words of C and C++ that are ordinary names in Train; a header could not
 /// declare a function called so.
-const C_WORDS: &str = "alignas alignof and asm auto bool case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit co_await co_return co_yield decltype default delete do double dynamic_cast explicit export extern float friend goto inline int long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unsigned using virtual void volatile wchar_t xor";
+const C_WORDS: &str = "alignas alignof and asm auto bool case catch char char16_t char32_t char8_t class co_await co_return co_yield compl concept const consteval constexpr constinit decltype default delete do double dynamic_cast explicit export extern float friend goto inline int linux long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unix unsigned using virtual void volatile wchar_t xor";
 
-/// Names no `pub extern "C" fn` may have: `main`, words of C and C++, the runtimes' own C calls,
+/// Names no `pub extern "C" fn` may have: `main`, words of C and C++, types and limits of `stdint.h`,
+/// the runtimes' own C calls,
 /// and the names both compilers and their runtimes give to generated code.
 /// `selfhost/src/check.carriage` holds the same rule.
 fn reserved_export(name: &str) -> bool {
-    let generated = ["_", "train_", "rt_", "tr_", "loco_", "fn_", "mt_", "th_", "cp_", "dr_", "kl_", "eq_"]
-        .iter()
-        .any(|p| name.starts_with(p));
+    let generated = [
+        "_",
+        "train_",
+        "rt_",
+        "tr_",
+        "loco_",
+        "fn_",
+        "mt_",
+        "th_",
+        "cp_",
+        "dr_",
+        "kl_",
+        "eq_",
+        "pthread_",
+        "posix_spawn",
+        "INT",
+        "UINT",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p));
     let numbered = ["fr", "clo", "cld"]
         .iter()
         .any(|p| name.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())));
     name == "main"
         || !name.is_ascii()
+        || name.ends_with("_t")
         || generated
         || numbered
         || RUNTIME_SYMBOLS.split(' ').chain(C_WORDS.split(' ')).any(|s| s == name)

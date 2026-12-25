@@ -85,3 +85,45 @@ fn library_options_are_checked() {
     assert!(!dir.join("some.h").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// No export may take the place of a C function that the Train-written runtime
+/// calls, or of a name that breaks the header, and both compilers must hold
+/// the same lists of such names.
+#[test]
+fn names_the_runtime_or_a_header_needs_are_reserved() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap();
+    let mut names: Vec<String> =
+        ["linux", "unix", "int8_t", "size_t", "INT8_MAX", "UINT64_MAX", "INTPTR_MIN"].map(String::from).to_vec();
+    let mut add = |line: &str, start: &str| {
+        let Some((_, rest)) = line.split_once(start) else { return };
+        names.push(rest.split('(').next().unwrap().to_string());
+    };
+    read("selfhost/rt/rt.carriage").lines().for_each(|l| add(l, "extern \"C\" fn "));
+    for entry in std::fs::read_dir(repo.join("selfhost/rt")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ll") {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.lines().filter(|l| l.starts_with("declare ") && !l.contains("@llvm.")).for_each(|l| add(l, "@"));
+        }
+    }
+    assert!(names.iter().any(|n| n == "putchar") && names.iter().any(|n| n == "CloseHandle"));
+    names.sort();
+    names.dedup();
+    let dir = locomotive::private_temp_dir("c-library-names").unwrap();
+    let source: String = names.iter().map(|n| format!("pub extern \"C\" fn {n}() {{}}\n")).collect();
+    std::fs::write(dir.join("names.train"), source).unwrap();
+    let checked = trainc(&["names.train", "--emit", "lib", "--check"], &dir);
+    let text = stderr(&checked);
+    for (i, name) in names.iter().enumerate() {
+        assert!(text.contains(&format!("names.train:{}:1\n", i + 1)), "`{name}` can be exported");
+    }
+    assert_eq!(text.matches("[T0085]").count(), names.len(), "{text}");
+
+    let (rust, train) = (read("crates/train-types/src/lib.rs"), read("selfhost/src/check.carriage"));
+    for list in ["RUNTIME_SYMBOLS: &str = \"", "C_WORDS: &str = \""] {
+        let words = rust.split_once(list).unwrap().1.split('"').next().unwrap();
+        assert!(train.contains(&format!("\"{words}\"")), "check.carriage has another list than {list}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

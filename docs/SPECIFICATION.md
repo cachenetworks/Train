@@ -984,8 +984,9 @@ that C can call too. Its C symbol is its name without the carriage. It is a
 free function without type parameters; parameters are `i8` to `i64`, `u8` to
 `u64`, `f32`, `f64` or `bool`, and so is the result, if there is one. Text and
 other values that own memory cannot cross. The symbol is an ASCII name that is
-not a word of C or C++, `main`, or a name the runtimes use (`malloc`, or one
-that starts with `_`, `rt_` or `train_`, for example). A program exports a
+not a word of C or C++, `main`, a type or limit of `stdint.h` (no name ends in
+`_t`, or starts with `INT` or `UINT`), or a name the runtimes use (`malloc`,
+or one that starts with `_`, `rt_` or `train_`, for example). A program exports a
 symbol once and does not import it as well. Violations are `T0085`, and an ABI
 other than `"C"` is `T0084`.
 
