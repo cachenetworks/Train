@@ -50,6 +50,7 @@ import functools
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -182,6 +183,20 @@ def merge_ir(paths):
     return b"\n".join(out) + b"\n"
 
 
+def manifest_resource():
+    """The manifest as a compiled resource file. link.exe can embed the text
+    itself, but only with mt.exe, which is not on PATH outside a developer
+    prompt."""
+    text = read(MANIFEST)
+    # Size, header size, type and name as numbers, then version, flags and language.
+    entry = lambda size, kind, name, flags, language: struct.pack("<IIHHHHIHHII", size, 32, 0xFFFF, kind, 0xFFFF, name, 0, flags, language, 0, 0)
+    path = os.path.join(SCRATCH.name, "utf8.res")
+    with open(path, "wb") as handle:
+        # An empty entry marks the format; 24 is RT_MANIFEST, 1 a program's own.
+        handle.write(entry(0, 0, 0, 0, 0) + entry(len(text), 24, 1, 0x1030, 0x409) + text + b"\0" * (-len(text) % 4))
+    return path
+
+
 def mingw_manifest(clang):
     """The manifest as an object file, from the `windres` of the same MinGW."""
     beside = os.path.dirname(shutil.which(clang) or clang)
@@ -207,7 +222,7 @@ def windows_options(clang):
         sys.exit("trainself_bootstrap: cannot run clang (%s)\n%s%s" % (clang, done.stdout[-2000:], done.stderr[-2000:]))
     triple = done.stdout.strip()
     if "msvc" in triple:
-        return ("-Wl,/STACK:268435456", "-Wl,/MANIFEST:EMBED", "-Wl,/MANIFESTINPUT:" + MANIFEST)
+        return ("-Wl,/STACK:268435456", manifest_resource())
     if "mingw" in triple or "windows-gnu" in triple:
         return ("-Wl,--stack,268435456",) + mingw_manifest(clang)
     sys.exit("trainself_bootstrap: clang targets `%s`, not Windows (MSVC or MinGW); set TRAIN_CLANG" % triple)

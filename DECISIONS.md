@@ -2310,7 +2310,8 @@ lookups for a long time.
 
 - **A manifest makes the process code page UTF-8** (`selfhost/utf8.manifest`), so the
   runtime keeps the functions with narrow strings. Before Windows 10 1903 the
-  manifest is ignored and everything works as before.
+  manifest is ignored and everything works as before. The bootstrap writes it as a
+  resource file, since link.exe embeds the text only with `mt.exe`.
 - **A private file gets one access entry, for the current user**, while it is still
   empty. "Owner rights" would be shorter, but files made from an elevated
   prompt belong to the Administrators group. If the list cannot be set, the tool
