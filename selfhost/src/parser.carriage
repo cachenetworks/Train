@@ -326,7 +326,8 @@ impl Parser {
         self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
-        if public && !self.at(100) && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
+        let export = public && self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        if public && !export && !self.at(100) && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
             self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`"));
             return;
         }
@@ -359,6 +360,30 @@ impl Parser {
             self.bump();
             let b = self.block();
             self.ast.add_item(ast.IKind.DepartItem(b), self.span_to(start));
+            return;
+        }
+        if export {
+            // pub extern "C" fn name(..) -> T { .. }
+            self.bump();
+            let abi = match self.toks[self.pos].kind {
+                token.TokKind.Str(s, bytes) => s,
+                _ => String.new(),
+            };
+            if !self.at(6) || abi != String.from("C") {
+                self.fail(String.from("T0084"), String.from("only the C ABI is supported"));
+                return;
+            }
+            self.bump();
+            if !self.at(100) {
+                self.expected(String.from("fn"), String.from("in a C export"));
+                return;
+            }
+            let fi = self.parse_fn_decl(true, false, false, false, false);
+            self.ast.fns[fi as u64].exported = true;
+            let whole = token.Span { start: start.start, end: self.ast.fns[fi as u64].span.end };
+            self.ast.fns[fi as u64].span = whole;
+            self.ast.fn_decls[fi as u64] = whole;
+            self.ast.add_item(ast.IKind.FnItem(fi), self.span_to(start));
             return;
         }
         if self.at(114) {
@@ -672,6 +697,7 @@ impl Parser {
             is_unsafe: is_unsafe,
             is_foreign: foreign,
             is_async: is_async,
+            exported: false,
             name: name,
             generics: generics,
             receiver: receiver,

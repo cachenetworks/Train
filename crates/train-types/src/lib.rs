@@ -380,6 +380,52 @@ impl Builtin {
     }
 }
 
+const IMPORTED_AND_EXPORTED: &str = "the same C symbol is both imported and exported";
+
+/// C functions that the runtimes call themselves. Defining one of these names
+/// would send the runtime to the program's function.
+const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc fopen fprintf fputc free freopen fwrite getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
+
+/// Words of C and C++ that are ordinary names in Train; a header could not
+/// declare a function called so.
+const C_WORDS: &str = "alignas alignof and asm auto bool case catch char char16_t char32_t char8_t class co_await co_return co_yield compl concept const consteval constexpr constinit decltype default delete do double dynamic_cast explicit export extern float friend goto inline int linux long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unix unsigned using virtual void volatile wchar_t xor";
+
+/// Names no `pub extern "C" fn` may have: `main`, words of C and C++, types and limits of `stdint.h`,
+/// the runtimes' own C calls,
+/// and the names both compilers and their runtimes give to generated code.
+/// `selfhost/src/check.carriage` holds the same rule.
+fn reserved_export(name: &str) -> bool {
+    let generated = [
+        "_",
+        "train_",
+        "rt_",
+        "tr_",
+        "loco_",
+        "fn_",
+        "mt_",
+        "th_",
+        "cp_",
+        "dr_",
+        "kl_",
+        "eq_",
+        "pthread_",
+        "posix_spawn",
+        "INT",
+        "UINT",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p));
+    let numbered = ["fr", "clo", "cld"]
+        .iter()
+        .any(|p| name.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())));
+    name == "main"
+        || !name.is_ascii()
+        || name.ends_with("_t")
+        || generated
+        || numbered
+        || RUNTIME_SYMBOLS.split(' ').chain(C_WORDS.split(' ')).any(|s| s == name)
+}
+
 #[derive(Clone, Debug)]
 pub enum Native {
     Import(String),
@@ -396,6 +442,8 @@ pub enum Native {
 #[derive(Default, Debug)]
 pub struct TypeInfo {
     pub native: HashMap<String, Native>,
+    /// `pub extern "C"` functions as (C symbol, function key), in source order.
+    pub exports: Vec<(String, String)>,
     pub ownership_syntax: bool,
     pub explicit_moves: bool,
     /// Type of every expression, indexed by `ExprId`.
@@ -1671,6 +1719,30 @@ impl Checker {
         self.info.fns.insert(key, sig);
     }
 
+    /// Check a `pub extern "C" fn` with a body and record its C symbol.
+    fn export_ok(&mut self, f: &FnDecl, key: &str) -> bool {
+        let sig = f.generics.is_empty().then(|| self.fn_sig(f, None));
+        let numeric = |t: &Ty| {
+            matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64)
+                || matches!(t, Ty::F32 | Ty::F64 | Ty::Bool)
+        };
+        let fits = sig.is_some_and(|s| {
+            s.receiver.is_none() && s.params.iter().all(numeric) && (s.ret == Ty::Unit || numeric(&s.ret))
+        });
+        let problem = if !fits || reserved_export(&f.name) {
+            "C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric or bool parameters, and a numeric, bool or no result"
+        } else if self.info.exports.iter().any(|(symbol, _)| symbol == &f.name) {
+            "the same C symbol is exported more than once"
+        } else if self.info.native.values().any(|n| matches!(n, Native::Import(symbol) if symbol == &f.name)) {
+            IMPORTED_AND_EXPORTED
+        } else {
+            self.info.exports.push((f.name.clone(), key.to_string()));
+            return true;
+        };
+        self.err(Diagnostic::error("T0085", problem, f.span));
+        false
+    }
+
     fn native_signature(&mut self, f: &FnDecl, key: String) {
         if !f.generics.is_empty() || f.receiver.is_some() {
             self.err(Diagnostic::error("T0085", "native declarations require a concrete free function", f.span));
@@ -1749,6 +1821,10 @@ impl Checker {
                     self.err(Diagnostic::error("T0085", "conflicting signatures for the same C symbol", f.span));
                     return;
                 }
+                if self.info.exports.iter().any(|(symbol, _)| symbol == &f.name) {
+                    self.err(Diagnostic::error("T0085", IMPORTED_AND_EXPORTED, f.span));
+                    return;
+                }
                 self.info.native.insert(key.clone(), Native::Import(f.name.clone()));
                 self.add_fn(key, sig, &f.name, f.span);
             }
@@ -1776,6 +1852,9 @@ impl Checker {
                     let key = qualified(&p.name, &f.name);
                     if f.kind != FunctionKind::Train {
                         self.native_signature(f, key);
+                        continue;
+                    }
+                    if f.exported && !self.export_ok(f, &key) {
                         continue;
                     }
                     if f.generics.is_empty() {

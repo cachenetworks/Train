@@ -405,5 +405,56 @@ fn trainself_finds_checks_and_names_libraries() {
     );
     assert_eq!(locations(&ours), locations(&theirs), "ours:\n{ours}\ntheirs:\n{theirs}");
 
+    c_library(&full, &work.join("c library"));
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// `trainself --shared` (D-113): the C program and the answers of
+/// `c_library.rs`, which tests `trainc`.
+fn c_library(install: &Install, dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    let fixture = repo().join("tests/c-library");
+    let host = dir.join(locomotive::exe_name("host"));
+    let mut cc = Command::new(&install.clang);
+    cc.arg("-O1").arg(fixture.join("host.c")).arg("-o").arg(&host);
+    if !cfg!(windows) {
+        cc.args(["-lpthread", "-ldl"]);
+    }
+    let built = cc.output().unwrap();
+    assert!(built.status.success(), "{}", text(&built));
+
+    std::fs::copy(fixture.join("mathy.train"), dir.join("mathy.train")).unwrap();
+    let built = install.run(dir, &["mathy.train", "--shared", "--header", "made.h"], &[]);
+    assert!(built.status.success(), "{}", text(&built));
+    let header = |path: &Path| std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(header(&dir.join("made.h")), header(&fixture.join("mathy.h")));
+    let library = dir.join(locomotive::library_name("mathy", None));
+    let mut left: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".ll") || n.contains(".exports"))
+        .collect();
+    left.sort();
+    assert!(left.is_empty(), "left behind: {left:?}");
+
+    // With statistics on, a call that leaked or freed twice would report it.
+    let ran = Command::new(&host).arg(&library).env("TRAIN_STATS", "1").output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran));
+    assert_eq!(text(&ran), "hello 0\nhello 1\ndone\n");
+    let failed = Command::new(&host).arg(&library).arg("panic").output().unwrap();
+    assert_eq!(failed.status.code(), Some(101), "{}", text(&failed));
+    assert!(text(&failed).contains("index out of bounds"), "{}", text(&failed));
+
+    std::fs::write(dir.join("empty.train"), "pub fn f() {}\n").unwrap();
+    for (args, needle) in [
+        (&["empty.train", "--shared"][..], "the library exports nothing"),
+        (&["mathy.train"], "T0012"),
+        (&["mathy.train", "--header", "x.h"], "`--header` goes with `--shared`"),
+        (&["mathy.train", "--shared", "--lib"], "a library for other languages is `--shared`"),
+        (&["mathy.train", "--shared", "--backend", "native"], "--backend"),
+    ] {
+        let refused = install.run(dir, args, &[]);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}: {}", text(&refused));
+        assert!(text(&refused).contains(needle), "{args:?}: {}", text(&refused));
+    }
 }

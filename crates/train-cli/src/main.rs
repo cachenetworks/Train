@@ -62,6 +62,7 @@ COMMANDS:
     help                 Print this message
 
 OPTIONS:
+    --lib                      Build src/lib.carriage as a shared library for other languages, with a C header (assemble)
     --release                  Build with optimisations (assemble, depart, test)
     --target <triple>          Target platform (only the host is supported)
     --verbose, -v              Show each compiler stage
@@ -108,6 +109,8 @@ struct Opts {
     positional: Vec<String>,
     /// `train run FILE.train`: the source file to run instead of a project.
     file: Option<String>,
+    /// `assemble --lib`: build a shared library of `src/lib.carriage`.
+    lib: bool,
 }
 
 fn main() -> ExitCode {
@@ -189,6 +192,7 @@ fn parse_opts(cmd: &str, args: &[String]) -> Result<Opts, String> {
         undo: false,
         positional: Vec::new(),
         file: None,
+        lib: false,
     };
     let runs_program = matches!(cmd, "depart" | "run");
     let mut libs = locomotive::LibraryOptions::default();
@@ -201,6 +205,11 @@ fn parse_opts(cmd: &str, args: &[String]) -> Result<Opts, String> {
             "--no-core" => libs.no_core = true,
             "--unstable-raw" => libs.unstable_raw = true,
             "--release" => o.release = true,
+            "--lib" if matches!(cmd, "assemble" | "build") => {
+                o.lib = true;
+                libs.library = true;
+            }
+            "--lib" => return Err("--lib goes with `assemble`".into()),
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
             "--strict" => o.strict = true,
@@ -528,28 +537,53 @@ fn profile(o: &Opts) -> (OptLevel, &'static str) {
     }
 }
 
-/// Build the project; returns the executable path.
+/// The entry of `assemble --lib`: the library boards itself, as a package that
+/// depends on it does.
+fn library_entry(p: &Project, name: &str, dir: &Path) -> Result<PathBuf, String> {
+    if !p.root.join("src/lib.carriage").is_file() {
+        return Err("`assemble --lib` builds the library in src/lib.carriage, which this project does not have".into());
+    }
+    let entry = dir.join("library.train");
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&entry, format!("board {name};\n")))
+        .map_err(|e| format!("cannot write `{}`: {e}", entry.display()))?;
+    Ok(entry)
+}
+
+/// Build the project; returns the path of the executable or library.
 fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
     check_target(o)?;
     let p = find_project().map_err(tool_error)?;
     let progress = Progress { o };
     progress.header();
-    let checked = check_entry(o, &p, &progress, &p.root.join(ENTRY))?;
     let (opt, prof) = profile(o);
     let out_dir = p.root.join(BUILD_DIR).join(prof);
-    let exe = out_dir.join(locomotive::exe_name(&p.manifest.name));
+    let library = p.manifest.name.replace('-', "_");
+    let (entry, exe) = if o.lib {
+        let entry = library_entry(&p, &library, &out_dir.join("obj")).map_err(tool_error)?;
+        (entry, out_dir.join(locomotive::library_name(&library, None)))
+    } else {
+        (p.root.join(ENTRY), out_dir.join(locomotive::exe_name(&p.manifest.name)))
+    };
+    let checked = check_entry(o, &p, &progress, &entry)?;
     locomotive::build_executable_configured(
         &checked,
         locomotive::BuildOptions {
             opt,
             debug_info: !o.release,
             native_inputs: &p.native_inputs(o.target.as_deref()),
+            library: o.lib,
             ..Default::default()
         },
         &out_dir.join("obj"),
         &exe,
     )
     .map_err(tool_error)?;
+    if o.lib {
+        let header = out_dir.join(format!("{library}.h"));
+        std::fs::write(&header, locomotive::c_header(&checked, &library))
+            .map_err(|e| tool_error(format!("cannot write `{}`: {e}", header.display())))?;
+    }
     progress.stage("Generating machine code", "Generated code");
     progress.stage("Coupling carriages (linking)", "Linked");
     progress.stage("All signals green", "Done");

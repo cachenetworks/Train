@@ -1,5 +1,8 @@
 # Progress
 
+**Unreleased:** shared libraries for other languages (D-113): `pub extern "C"
+fn`, `train assemble --lib`, `trainc --emit lib` and `trainself --shared`.
+
 **Current version:** 2.3.0 (released 2026-12-25; see the
 [changelog](CHANGELOG.md)), which adds separate module namespaces in the Train-written
 compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`

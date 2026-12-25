@@ -67,6 +67,9 @@ pub struct Options {
     pub debug_info: bool,
     /// Target triple; `None` compiles for the host.
     pub target: Option<String>,
+    /// The object is for a shared library, which has no end of `main` at
+    /// which buffered output could be written.
+    pub library: bool,
 }
 
 /// Targets Train can generate objects for. Executables additionally need a
@@ -151,7 +154,7 @@ pub fn compile_object(
         .map_err(|e| e.to_string())?;
     let module = ObjectModule::new(builder);
     let debug = opts.debug_info.then(DebugState::default);
-    let buffer_stdout = !info.native.values().any(|n| matches!(n, train_types::Native::Worker));
+    let buffer_stdout = !opts.library && !info.native.values().any(|n| matches!(n, train_types::Native::Worker));
     let mut g = Gen {
         module,
         info,
@@ -191,6 +194,7 @@ pub fn compile_object(
         for body in &tir.bodies {
             g.define_tir_body(body)?;
         }
+        g.define_exports()?;
         let debug = g.debug.take();
         let mut product = g.module.finish();
         if let Some(d) = debug {
@@ -213,6 +217,7 @@ pub fn compile_object(
             }
         }
     }
+    g.define_exports()?;
     let debug = g.debug.take();
     let mut product = g.module.finish();
     if let Some(d) = debug {
@@ -412,6 +417,34 @@ impl Gen<'_> {
             s.returns.push(param(sig.ret));
         }
         s
+    }
+
+    /// The C entry point of each `pub extern "C" fn`: its symbol, with the C
+    /// calling convention, around the Train function.
+    fn define_exports(&mut self) -> Result<(), String> {
+        let fc = self.module.isa().frontend_config();
+        for (symbol, key) in &self.info.exports {
+            let sig = self.foreign_sig(key);
+            let id = self.module.declare_function(symbol, Linkage::Export, &sig).map_err(|e| e.to_string())?;
+            let mut ctx = self.module.make_context();
+            ctx.func.signature = sig;
+            let mut fctx = FunctionBuilderContext::new();
+            {
+                let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                let entry = b.create_block();
+                b.append_block_params_for_function_params(entry);
+                b.switch_to_block(entry);
+                let args = b.block_params(entry).to_vec();
+                let callee = self.module.declare_func_in_func(self.fns[key], b.func);
+                let call = b.ins().call(callee, &args);
+                let results = b.inst_results(call).to_vec();
+                b.ins().return_(&results);
+                b.seal_all_blocks();
+                b.finalize(fc);
+            }
+            self.finish_fn(id, &mut ctx)?;
+        }
+        Ok(())
     }
 
     fn rt(&self) -> &Runtime {

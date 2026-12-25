@@ -791,6 +791,31 @@ pub fn set_hooks(copy_hook: i64, drop_hook: i64) {
     set_st(12, drop_hook);
 }
 
+// A function that C calls (`pub extern "C" fn`) runs between these two, on
+// whatever thread C uses. The outermost one on a thread installs the hooks and
+// gets 1; leaving it releases the thread's tables, since nothing but a number
+// can survive the call. Inside a running Train program, or a nested call,
+// both do nothing.
+pub fn export_enter(copy_hook: i64, drop_hook: i64) -> i64 {
+    if st(11) != 0 { return 0; }
+    set_hooks(copy_hook, drop_hook);
+    1
+}
+
+pub fn export_leave(outer: i64) {
+    if outer == 0 { return; }
+    if st(4) != 0 || st(9) != 0 || st(10) != 0 {
+        let wanted = unsafe("asks whether TRAIN_STATS is set") { tr_stats_wanted() };
+        if wanted != 0 { report_leak(); }
+    }
+    free_tables();
+    let mut k: i64 = 0;
+    while k < 16 {
+        set_st(k, 0);
+        k += 1;
+    }
+}
+
 // Called first by a compiled program. When the TRAIN_STATS environment
 // variable is set, object counts are printed as the process exits.
 pub fn runtime_init() {
@@ -947,17 +972,23 @@ pub fn task_cells(task: i64) -> i64 {
 pub fn task_leave(task: i64, result: i64) -> i64 {
     poke(task + 16, result);
     // With TRAIN_STATS set, a task that ends owning objects is reported.
-    if shared(3) != 0 && (st(4) != 0 || st(9) != 0 || st(10) != 0) {
-        m_task_leak(); err_int(st(4));
-        m_stats_b(); err_int(st(9));
-        m_stats_c(); err_int(st(10));
-        err(10);
-    }
+    if shared(3) != 0 && (st(4) != 0 || st(9) != 0 || st(10) != 0) { report_leak(); }
+    free_tables();
+    0
+}
+
+fn report_leak() {
+    m_task_leak(); err_int(st(4));
+    m_stats_b(); err_int(st(9));
+    m_stats_c(); err_int(st(10));
+    err(10);
+}
+
+fn free_tables() {
     if st(0) != 0 { unsafe("frees this thread's string table") { free(st(0)); }; }
     if st(5) != 0 { unsafe("frees this thread's vector table") { free(st(5)); }; }
     set_st(0, 0);
     set_st(5, 0);
-    0
 }
 
 // Queue a message for `channel`.

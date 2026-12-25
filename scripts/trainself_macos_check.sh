@@ -121,6 +121,19 @@ cp src/main.train "$WORK/main.formatted"
 sed 's/^    //' "$WORK/main.formatted" >src/main.train
 if train fmt --check >"$WORK/fmt.out" 2>"$WORK/fmt.err"; then bad "train fmt --check accepted an unformatted file" "$WORK/fmt.err"; else ok; fi
 if train fmt >"$WORK/fmt.out" 2>"$WORK/fmt.err" && cmp -s src/main.train "$WORK/main.formatted"; then ok; else bad "train fmt" "$WORK/fmt.out" "$WORK/fmt.err"; fi
+# A shared library that a C program loads at run time (tests/c-library).
+mkdir -p "$WORK/library"
+ext=so
+[ "$OS" = Darwin ] && ext=dylib
+if trainself "$ROOT/tests/c-library/mathy.train" --shared -o "$WORK/library/libmathy.$ext" --header "$WORK/library/mathy.h" >"$WORK/library.log" 2>&1 \
+    && cmp -s "$WORK/library/mathy.h" "$ROOT/tests/c-library/mathy.h" \
+    && "$CLANG" "$ROOT/tests/c-library/host.c" -lpthread -o "$WORK/library/host" >>"$WORK/library.log" 2>&1 \
+    && TRAIN_STATS=1 "$WORK/library/host" "$WORK/library/libmathy.$ext" >"$WORK/library.out" 2>"$WORK/library.err" \
+    && [ "$(cat "$WORK/library.out" "$WORK/library.err")" = "$(printf 'hello 0\nhello 1\ndone')" ]; then
+    ok
+else
+    bad "a shared library called from C" "$WORK/library.log" "$WORK/library.out" "$WORK/library.err"
+fi
 # A failing ticket and a program that panics are reported as such.
 printf 'depart {\n    let v: Vec<i64> = Vec.new();\n    say("{v[3]}");\n}\n' >"$WORK/panic.train"
 if trainself "$WORK/panic.train" -o "$WORK/panic" >"$WORK/panic.log" 2>&1; then

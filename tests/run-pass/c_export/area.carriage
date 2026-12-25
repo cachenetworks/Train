@@ -1,0 +1,4 @@
+carriage area;
+
+// Its C name is `area_of`; Train code calls it as any other function.
+pub extern "C" fn area_of(w: i32, h: i32) -> i32 { w * h }

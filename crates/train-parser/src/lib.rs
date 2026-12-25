@@ -316,6 +316,21 @@ impl Parser<'_> {
                         f.span = pub_span.to(f.span);
                         Ok(Some(Item::Fn(f)))
                     }
+                    T::Ident(n) if n == "extern" => {
+                        self.bump();
+                        if !matches!(self.peek(),T::Str(abi) if abi=="C") {
+                            return self.advanced_error(self.span(), "only the C ABI is supported");
+                        }
+                        self.bump();
+                        if !self.at_kw(Kw::Fn) {
+                            self.error_expected("fn", "in a C export");
+                            return Err(Bail);
+                        }
+                        let mut f = self.fn_decl(true)?;
+                        f.exported = true;
+                        f.span = pub_span.to(f.span);
+                        Ok(Some(Item::Fn(f)))
+                    }
                     T::Keyword(Kw::Struct) => Ok(Some(Item::Struct(self.struct_decl(true, pub_span)?))),
                     T::Keyword(Kw::Enum) => Ok(Some(Item::Enum(self.enum_decl(true, pub_span)?))),
                     T::Keyword(Kw::Trait) => Ok(Some(Item::Trait(self.trait_decl(true, pub_span)?))),
@@ -413,6 +428,7 @@ impl Parser<'_> {
             kind: FunctionKind::Train,
             unsafe_fn: false,
             public,
+            exported: false,
             name,
             name_span,
             generics,

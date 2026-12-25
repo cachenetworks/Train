@@ -130,6 +130,7 @@ Linux and macOS: `./hello.train`.
 | `train depart [ARGS...]` | `run` | Build and run; arguments go to the program |
 | `train run FILE.train [ARGS...]` | `train FILE.train` | Run one source file: no project needed, no executable left behind |
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
+| `train assemble --lib [--release]` | `build --lib` | Build `src/lib.carriage` as a shared library with a C header, for other languages |
 | `train inspect [--strict]` | `check` | Type-check without building |
 | `train speedtest` | | Speedometer: compile-stage and run timings (`--runs <n>`) |
 | `train debug` | | Conductor: build with debug info and start a native debugger |

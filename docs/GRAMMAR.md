@@ -7,7 +7,7 @@ quoted. `IDENT`, `INT`, `FLOAT`, `CHAR` and `STRING` are defined in
 
 ```ebnf
 program     = { item } EOF ;
-item        = fn_decl | unsafe_fn | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board | async_fn | foreign_fn | signal_decl ;
+item        = fn_decl | unsafe_fn | struct_decl | enum_decl | impl_block | trait_decl | depart | carriage | board | async_fn | foreign_fn | export_fn | signal_decl ;
 trait_decl  = [ "pub" ] "trait" IDENT "{" { "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" } "}" ;
 struct_decl = [ "pub" ] "struct" IDENT [ generics ] "{" [ field { "," field } [ "," ] ] "}" ;
 field       = [ "pub" ] IDENT ":" type ;
@@ -21,6 +21,7 @@ unsafe_fn   = [ "pub" ] "unsafe" "fn" IDENT [ generics ] "(" [ params ] ")" [ "-
 fn_decl     = [ "pub" ] "fn" IDENT [ generics ] "(" [ params ] ")" [ "->" type ] block ;
 async_fn    = "async" "fn" IDENT "(" param ")" "->" type block ;
 foreign_fn  = "unsafe" "extern" '"C"' "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" ;
+export_fn   = "pub" "extern" '"C"' "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 signal_decl = "signal" IDENT ":" type ";" ;
 generics    = "<" [ generic { "," generic } [ "," ] ] ">" ;
 generic     = IDENT [ ":" path { "+" path } ] ;     (* bounds: functions, methods and inherent impl blocks only *)

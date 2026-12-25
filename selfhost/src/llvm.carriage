@@ -63,10 +63,14 @@ pub struct Loc {
     pub debug: bool,
     pub codeview: bool,
     pub dir: Vec<i64>,
+    // The program is a library: no `main`. `dll` marks its exported functions
+    // for a Windows linker.
+    pub library: bool,
+    pub dll: bool,
 }
 
 pub fn new_loc() -> Loc {
-    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, codeview: false, dir: Vec.new() }
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, codeview: false, dir: Vec.new(), library: false, dll: false }
 }
 
 impl Loc {
@@ -921,6 +925,13 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @rt_runtime_init()"));
+        for f in self.tree.fns {
+            if f.exported {
+                self.line(String.from("declare i64 @rt_export_enter(ptr, ptr)"));
+                self.line(String.from("declare void @rt_export_leave(i64)"));
+                break;
+            }
+        }
         // The task runtime is declared only by programs that use it.
         let mut tasks = false;
         let mut ti: u64 = 0;
@@ -1809,14 +1820,7 @@ impl Emitter {
         }
         let mut ret = String.from("void");
         if f.has_ret {
-            let rt = self.native_ctype(f.ret);
-            // The attribute precedes the type in a result position.
-            let bare = self.native_bare(f.ret);
-            ret = bare;
-            if rt.len() > bare.len() {
-                let attr = rt.slice(bare.len() + 1, rt.len());
-                ret = "{attr} {bare}";
-            }
+            ret = self.native_ret(f.ret);
         }
         self.line("declare {ret} @{f.name}({params})");
     }
@@ -3527,6 +3531,78 @@ impl Emitter {
         }
     }
 
+    // The C entry point of each `pub extern "C" fn`: the bare name, with C's
+    // types and attributes, around the Train function. C may call it on any
+    // thread, so it prepares that thread's runtime state and releases it.
+    fn emit_exports(&mut self) {
+        let mut fi: u64 = 0;
+        while fi < self.tree.fns.len() {
+            let f = self.tree.fns[fi];
+            if f.exported {
+                let mut params = String.new();
+                let mut k: u64 = 0;
+                for id in f.params {
+                    let full = self.native_ctype(self.tree.params[id as u64].ty);
+                    if k > 0 { params.push_str(", "); }
+                    let one: String = "{full} %c{k}";
+                    params.push_str(one);
+                    k += 1;
+                }
+                let mut ret = String.from("void");
+                if f.has_ret { ret = self.native_ret(f.ret); }
+                let mut dll = String.new();
+                if self.loc.dll { dll = String.from("dllexport "); }
+                self.line("define {dll}{ret} @{bare_name(f.name)}({params}) {{");
+                self.line(String.from("entry:"));
+                self.line(String.from("  %outer = call i64 @rt_export_enter(ptr @cp_elem, ptr @dr_elem)"));
+                let mut list = String.new();
+                k = 0;
+                for id in f.params {
+                    let ty = self.tree.params[id as u64].ty;
+                    let bare = self.native_bare(ty);
+                    let mut x: String = "%c{k}";
+                    if bare == String.from("float") || bare == String.from("double") {
+                        x = self.fl_from(x, bare == String.from("float"));
+                    } else if bare != String.from("i64") {
+                        let widen = self.native_widen(ty);
+                        self.line("  %w{k} = {widen} {bare} {x} to i64");
+                        x = "%w{k}";
+                    }
+                    if k > 0 { list.push_str(", "); }
+                    list.push_str("i64 ");
+                    list.push_str(x);
+                    k += 1;
+                }
+                self.line("  %result = call i64 @{self.fpre}{f.name}({list})");
+                self.line(String.from("  call void @rt_export_leave(i64 %outer)"));
+                if !f.has_ret {
+                    self.line(String.from("  ret void"));
+                } else {
+                    let bare = self.native_bare(f.ret);
+                    let mut x = String.from("%result");
+                    if bare == String.from("float") || bare == String.from("double") {
+                        x = self.fl_to(x, bare == String.from("float"));
+                    } else if bare != String.from("i64") {
+                        self.line("  %narrow = trunc i64 %result to {bare}");
+                        x = String.from("%narrow");
+                    }
+                    self.line("  ret {bare} {x}");
+                }
+                self.line(String.from("}}"));
+            }
+            fi += 1;
+        }
+    }
+
+    // A C result type: the attribute precedes the type.
+    fn native_ret(&mut self, id: u32) -> String {
+        let full = self.native_ctype(id);
+        let bare = self.native_bare(id);
+        if full.len() == bare.len() { return bare; }
+        let attr = full.slice(bare.len() + 1, full.len());
+        "{attr} {bare}"
+    }
+
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
         if ast.has_prefix(name, String.from("@")) { return self.task_call(name, args, cid); }
         let li = self.find_local(name);
@@ -3616,9 +3692,7 @@ impl Emitter {
             }
             let nkind = self.type_value(f.ret, false).kind;
             let rbare = self.native_bare(f.ret);
-            let rfull = self.native_ctype(f.ret);
-            let mut rtext = rbare;
-            if rfull.len() > rbare.len() { let attr = rfull.slice(rbare.len() + 1, rfull.len()); rtext = "{attr} {rbare}"; }
+            let rtext = self.native_ret(f.ret);
             self.serial += 1;
             let nr: String = "%r{self.serial}";
             self.line("  {nr} = call {rtext} @{name}({nlist})");
@@ -5279,8 +5353,8 @@ impl Emitter {
         self.code.push_str(bodies);
         let gdefs = self.gdefs;
         self.code.push_str(gdefs);
-        if !self.lib { self.emit_thunks(); }
-        if !self.lib {
+        if !self.lib { self.emit_thunks(); self.emit_exports(); }
+        if !self.lib && !self.loc.library {
             self.line("define i32 @main(){main_attach} {{");
             self.line(String.from("entry:"));
             self.code.push_str(mentry);

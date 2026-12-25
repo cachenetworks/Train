@@ -2168,5 +2168,32 @@ on one small file: 0.02 s in total with the Rust tool, 0.3 s with the
 Train-written one) at the price of deciding when an entry is stale and who may
 write to it.
 
-*Proposed*, not implemented: libraries for other languages. They need functions
-exported with the C ABI and a rule for starting the runtime from foreign code.
+Libraries for other languages followed in D-113.
+
+## D-113: Shared libraries export `pub extern "C"` functions (2026-12-25)
+
+`pub extern "C" fn` with a body mirrors the import `unsafe extern "C" fn`. The
+Train function stays as it is; beside it the compiler writes an entry point
+with the bare C name and C types. Only numbers and `bool` cross, because the
+compiler can check nothing about a pointer that C passes in, and memory that
+Train owns has no owner on the other side.
+
+- **No start-up call.** The Rust runtime needs none. The state of the
+  Train-written runtime belongs to a thread, so the outermost exported call on
+  a thread sets it up and releases it at the end. Nothing but a number can
+  outlive the call, so nothing is lost.
+- **Names are checked, not changed.** A symbol that the runtimes, C or C++ would
+  take for something else is refused. Both compilers hold the same list.
+- **Only the exports are visible** (version script, Apple's exported symbols
+  list, `dllexport`), so two Train libraries in one process do not meet.
+- **`train assemble --lib`** compiles an entry that boards the package. So a
+  library is built from what its Train users get, and exports of its
+  dependencies are included.
+- **The header** lists the functions by name with the parameter names as
+  comments, since those may be C keywords. Both compilers write the same bytes.
+- A panic ends the process. Unwinding into C is not possible, and returning
+  a value would hide the failure.
+
+Rejected: static libraries for now. They would carry the runtime's symbols into
+the host's link, where two of them collide. Also rejected: an attribute or a
+manifest entry for exports, which would put the ABI away from the signature.

@@ -159,6 +159,7 @@ impl Parser<'_> {
         Ok(Some(Item::Fn(FnDecl {
             kind: FunctionKind::Signal,
             public: false,
+            exported: false,
             unsafe_fn: false,
             name,
             name_span,

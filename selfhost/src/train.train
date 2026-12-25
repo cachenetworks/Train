@@ -12,6 +12,7 @@ board libs;
 board sys;
 board manifest;
 board freight;
+board clib;
 board driver;
 board fmt;
 board fmtrun;
@@ -158,6 +159,8 @@ struct Opts {
     auto_native: bool,
     // `train run FILE.train`: the source file to run instead of a project.
     file: Vec<i64>,
+    // `assemble --lib`: build a shared library of `src/lib.carriage`.
+    lib: bool,
 }
 
 struct OptsOut {
@@ -198,6 +201,7 @@ fn new_opts() -> Opts {
         native: false,
         auto_native: false,
         file: Vec.new(),
+        lib: false,
     }
 }
 
@@ -260,6 +264,10 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
         else if is(a, String.from("--no-core")) { o.no_core = true; }
         else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
+        else if is(a, String.from("--lib")) {
+            if !is(cmd, String.from("assemble")) && !is(cmd, String.from("build")) { return opts_fail(String.from("--lib goes with `assemble`")); }
+            o.lib = true;
+        }
         else if is(a, String.from("--verbose")) || is(a, String.from("-v")) { o.verbose = true; }
         else if is(a, String.from("--quiet")) || is(a, String.from("-q")) { o.quiet = true; }
         else if is(a, String.from("--strict")) { o.strict = true; }
@@ -754,6 +762,11 @@ fn base_name(path: Vec<i64>) -> Vec<i64> {
 // Link `ir` with the runtime into `exe`; an empty string on success, else
 // what went wrong.
 fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) -> String {
+    link_with(o, p, ir, out_dir, exe, Vec.new())
+}
+
+// `link_program` with `words` more for clang.
+fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, words: Vec<i64>) -> String {
     let obj_dir = sys.join_native(out_dir, sys.b(String.from("obj")));
     if !sys.mkdir_all(obj_dir) {
         let shown = sys.t(obj_dir);
@@ -800,6 +813,7 @@ fn link_program(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>) 
     // and every local its slot.
     else if o.debug_info { command = sys.cat(command, sys.b(String.from(" -O0 -g -Wno-override-module"))); }
     else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
+    command = sys.cat(command, words);
     command = quoted(command, ir_path);
     if !merged.ok {
         command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
@@ -864,6 +878,21 @@ fn backend_notice(o: Opts) {
     }
 }
 
+// Link a library's IR into the shared library `file`, like `link_program`.
+fn build_lib(o: Opts, p: Proj, built: driver.Built, out_dir: Vec<i64>, file: Vec<i64>) {
+    if built.exports.len() == 0 { tool_error(clib.no_exports()); }
+    let list = sys.join_native(sys.join_native(out_dir, sys.b(String.from("obj"))), sys.cat(base_name(file), sys.b(String.from(".exports"))));
+    if !windows() && !sys.write(list, clib.export_list(built.exports)) {
+        let shown = sys.t(list);
+        tool_error("cannot write `{shown}`");
+    }
+    let mut words: Vec<i64> = Vec.new();
+    for word in clib.link_words(base_name(file), list) { words = quoted(words, word); }
+    let failure = link_with(o, p, built.ir, out_dir, file, words);
+    if !windows() { sys.remove(list); }
+    if failure.len() > 0 { tool_error(failure); }
+}
+
 // Generate code for `entry` and link it into `exe`.
 fn build_exe(o: Opts, p: Proj, entry: Vec<i64>, out_dir: Vec<i64>, exe: Vec<i64>) {
     let ir = compile_entry(o, p, entry, true);
@@ -880,15 +909,45 @@ fn src_entry(p: Proj) -> Vec<i64> {
 // `--release` does not.
 fn assemble(given: Opts) -> Vec<i64> {
     let mut o = given;
+    if o.lib && o.native {
+        // Only clang links a library; `link_with` says so when it is missing.
+        if !o.auto_native { tool_error(String.from("`--lib` needs a linker, which `--backend native` does not use; use `--backend clang`")); }
+        o.native = false;
+        o.auto_native = false;
+    }
     if !o.release && !o.native { o.debug_info = true; }
     backend_notice(o);
     check_target(o);
-    let p = project(o);
+    let mut p = project(o);
     header(o);
     let prof = profile(o);
     let out_dir = sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), prof);
-    let exe = sys.join_native(out_dir, exe_name(p.m.name));
-    build_exe(o, p, src_entry(p), out_dir, exe);
+    let mut exe = sys.join_native(out_dir, exe_name(p.m.name));
+    if o.lib {
+        if !sys.is_file(rel_path(p.root, sys.b(String.from("src/lib.carriage")))) {
+            tool_error(String.from("`assemble --lib` builds the library in src/lib.carriage, which this project does not have"));
+        }
+        // The library boards itself, as a package that depends on it does.
+        let name = sys.replace(p.m.name, 45, 95);
+        exe = sys.join_native(out_dir, clib.file_name(name));
+        let obj_dir = sys.join_native(out_dir, sys.b(String.from("obj")));
+        let entry = sys.join_native(obj_dir, sys.b(String.from("library.train")));
+        let shown = sys.t(name);
+        if !sys.mkdir_all(obj_dir) || !sys.write(entry, sys.b("board {shown};\n")) {
+            let at = sys.t(entry);
+            tool_error("cannot write `{at}`");
+        }
+        p.libs = driver.for_library(p.libs);
+        let built = check_entry(o, p, entry, true);
+        build_lib(o, p, built, out_dir, exe);
+        let head = sys.join_native(out_dir, sys.cat(name, sys.b(String.from(".h"))));
+        if !sys.write(head, clib.header(name, built.declared)) {
+            let at = sys.t(head);
+            tool_error("cannot write `{at}`");
+        }
+    } else {
+        build_exe(o, p, src_entry(p), out_dir, exe);
+    }
     stage(o, String.from("All signals green"), String.from("Done"));
     if !o.quiet {
         // The executable's path below the project root, with native separators.
@@ -2740,6 +2799,7 @@ fn help() {
     say("    help                 Print this message");
     say("");
     say("OPTIONS:");
+    say("    --lib                      Build src/lib.carriage as a shared library for other languages, with a C header (assemble)");
     say("    --release                  Build with optimisations (assemble, depart, test)");
     say("    --target <triple>          Target platform (only the host is supported)");
     say("    --verbose, -v              Show each compiler stage");

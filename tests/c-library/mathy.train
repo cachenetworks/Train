@@ -1,0 +1,40 @@
+// A library for other languages (D-113): host.c loads it and calls it.
+fn square(x: i64) -> i64 { x * x }
+
+pub extern "C" fn sum_squares(n: i64) -> i64 {
+    let mut total = 0;
+    for i in 1..=n { total += square(i); }
+    total
+}
+
+// Every parameter width; vectors and strings live inside the call.
+pub extern "C" fn mix(a: i8, b: u8, c: i16, d: bool, e: f32, f: f64) -> f64 {
+    let mut v: Vec<f64> = Vec.new();
+    v.push(a as f64);
+    v.push(b as f64);
+    v.push(c as f64);
+    v.push(e as f64);
+    v.push(f);
+    let mut total = 0.0;
+    for x in v { total += x; }
+    let mut text = String.from("sum");
+    text.push_str(" of five");
+    if d && text.len() == 11 { total } else { -total }
+}
+
+pub extern "C" fn negative(x: i8) -> bool { x < 0 }
+
+pub extern "C" fn low(x: i32) -> i8 { (x % 100) as i8 }
+
+pub extern "C" fn half(int: f32) -> f32 { int / 2.0 }
+
+pub extern "C" fn top() -> u64 { 18446744073709551615 }
+
+pub extern "C" fn greet(times: u32) {
+    for i in 0..times { say("hello {i}"); }
+}
+
+pub extern "C" fn at(i: u64) -> i64 {
+    let v = [10, 20, 30];
+    v[i]
+}

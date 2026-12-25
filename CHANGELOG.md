@@ -5,6 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- **Libraries for other languages** (D-113): `pub extern "C" fn` exports a
+  function under its C name, and `train assemble --lib` builds
+  `src/lib.carriage` as a `.so`, `.dylib` or `.dll` with a C header. The
+  compilers do the same with `trainc --emit lib [--header FILE]` and
+  `trainself --shared [--header FILE]`. Numbers and `bool` can cross; text
+  cannot yet.
+
 ## [2.3.0] - 2026-12-25
 
 Generic collections, a language server with completion and rename, an

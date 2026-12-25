@@ -68,6 +68,8 @@ pub struct LibraryOptions {
     /// `--unstable-raw`: allow the raw storage primitives outside the core
     /// library (RFC 0004).
     pub unstable_raw: bool,
+    /// The program is a library: it needs no `depart` block (D-113).
+    pub library: bool,
     /// The platform whose carriage variants are loaded (`windows`, `macos`
     /// or `linux`; D-101). `None` is the platform the compiler runs on.
     pub platform: Option<String>,

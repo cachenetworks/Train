@@ -1,0 +1,162 @@
+carriage clib;
+
+// Shared libraries for other languages (D-113): the C header of the
+// `pub extern "C"` functions, and how the linker is told to make a library
+// that shows these functions and nothing else. The Rust compiler's side is
+// `c_header`, `library_name` and `link_debug` in crates/locomotive/src/lib.rs;
+// both write the same header.
+board ast;
+board sys;
+
+// `linux`, `macos` or `windows`, as in the loader's request (D-101).
+pub fn host() -> String {
+    if sys.sep() == 92 { return String.from("windows"); }
+    if sys.macos() { return String.from("macos"); }
+    String.from("linux")
+}
+
+// The file name of the library `stem` on this platform.
+pub fn file_name(stem: Vec<i64>) -> Vec<i64> {
+    let on = host();
+    if on == String.from("windows") { return sys.cat(stem, sys.b(String.from(".dll"))); }
+    let mut ext = String.from(".so");
+    if on == String.from("macos") { ext = String.from(".dylib"); }
+    sys.cat(sys.cat(sys.b(String.from("lib")), stem), sys.b(ext))
+}
+
+// A resolved name `module.name` without its module.
+fn bare(name: String) -> String {
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name.byte(i) == 46 { cut = i + 1; }
+        i += 1;
+    }
+    name.slice(cut, name.len())
+}
+
+// The C symbols of the exported functions, in source order.
+pub fn exports(tree: ast.Ast) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    for f in tree.fns { if f.exported { out.push(bare(f.name)); } }
+    out
+}
+
+fn c_type(name: String) -> String {
+    if name == String.from("i8") { return String.from("int8_t"); }
+    if name == String.from("u8") { return String.from("uint8_t"); }
+    if name == String.from("i16") { return String.from("int16_t"); }
+    if name == String.from("u16") { return String.from("uint16_t"); }
+    if name == String.from("i32") { return String.from("int32_t"); }
+    if name == String.from("u32") { return String.from("uint32_t"); }
+    if name == String.from("i64") { return String.from("int64_t"); }
+    if name == String.from("u64") { return String.from("uint64_t"); }
+    if name == String.from("f32") { return String.from("float"); }
+    if name == String.from("f64") { return String.from("double"); }
+    name
+}
+
+// The declarations of the exported functions, one line each, by name so that
+// the order carriages are loaded in does not matter. Parameter names are
+// comments: any Train name is allowed there, a C or C++ keyword included.
+pub fn declarations(tree: ast.Ast) -> String {
+    let mut names: Vec<String> = Vec.new();
+    let mut lines: Vec<String> = Vec.new();
+    for f in tree.fns {
+        if !f.exported { continue; }
+        let mut params = String.new();
+        for id in f.params {
+            let p = tree.params[id as u64];
+            if params.len() > 0 { params.push_str(", "); }
+            let one: String = "{c_type(tree.types[p.ty as u64].name)} /* {p.name} */";
+            params.push_str(one);
+        }
+        if params.len() == 0 { params = String.from("void"); }
+        let mut ret = String.from("void");
+        if f.has_ret { ret = c_type(tree.types[f.ret as u64].name); }
+        let line: String = "{ret} {bare(f.name)}({params});\n";
+        // Insertion sort: a library exports few functions.
+        names.push(bare(f.name));
+        lines.push(line);
+        let mut j = names.len() - 1;
+        while j > 0 && sys.less(sys.b(names[j]), sys.b(names[j - 1])) {
+            let name = names[j];
+            names[j] = names[j - 1];
+            names[j - 1] = name;
+            let text = lines[j];
+            lines[j] = lines[j - 1];
+            lines[j - 1] = text;
+            j -= 1;
+        }
+    }
+    let mut out = String.new();
+    for text in lines { out.push_str(text); }
+    out
+}
+
+// The header of the library `name` with these declarations.
+pub fn header(name: Vec<i64>, declared: String) -> Vec<i64> {
+    let mut guard: Vec<i64> = Vec.new();
+    for c in chars(name) {
+        if c >= 97 && c <= 122 { guard.push(c - 32); }
+        else if (c >= 65 && c <= 90) || (c >= 48 && c <= 57) { guard.push(c); }
+        else { guard.push(95); }
+    }
+    let g = sys.t(guard);
+    let shown = sys.t(name);
+    sys.b("/* The C functions of the Train library {shown}. Written by train; do not edit. */\n#ifndef TRAIN_LIBRARY_{g}_H\n#define TRAIN_LIBRARY_{g}_H\n\n#include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n{declared}\n#ifdef __cplusplus\n}}\n#endif\n\n#endif\n")
+}
+
+// The first byte of each UTF-8 character: a header guard has one `_` for one.
+fn chars(text: Vec<i64>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    for c in text { if c < 128 || c >= 192 { out.push(c); } }
+    out
+}
+
+// The text of the file that tells the linker which names to show: a version
+// script, or the list Apple's linker reads.
+pub fn export_list(symbols: Vec<String>) -> Vec<i64> {
+    let mut out = String.new();
+    if host() == String.from("macos") {
+        for s in symbols { out.push_str("_"); out.push_str(s); out.push_str("\n"); }
+        return sys.b(out);
+    }
+    for s in symbols { out.push_str(" "); out.push_str(s); out.push_str(";"); }
+    sys.b("{{ global:{out} local: *; }};\n")
+}
+
+// clang's arguments for a library written to a file called `file`, with the
+// names in the file `list`. On Windows the functions are marked in the IR.
+pub fn link_words(file: Vec<i64>, list: Vec<i64>) -> Vec<Vec<i64>> {
+    let on = host();
+    if on == String.from("windows") { return Vec.from([sys.b(String.from("-shared"))]); }
+    let mut out: Vec<Vec<i64>> = Vec.new();
+    let mut given: Vec<Vec<i64>> = Vec.new();
+    if on == String.from("macos") {
+        out.push(sys.b(String.from("-dynamiclib")));
+        given.push(sys.b(String.from("-install_name")));
+        given.push(sys.cat(sys.b(String.from("@rpath/")), file));
+        given.push(sys.b(String.from("-exported_symbols_list")));
+        given.push(list);
+    } else {
+        out.push(sys.b(String.from("-shared")));
+        given.push(sys.b(String.from("-soname")));
+        given.push(file);
+        given.push(sys.b(String.from("--version-script")));
+        given.push(list);
+        // Missing symbols are errors, as for an executable.
+        given.push(sys.b(String.from("-z")));
+        given.push(sys.b(String.from("defs")));
+    }
+    out.push(sys.b(String.from("-fPIC")));
+    for word in given {
+        out.push(sys.b(String.from("-Xlinker")));
+        out.push(word);
+    }
+    out
+}
+
+pub fn no_exports() -> String {
+    String.from("the library exports nothing: declare a function `pub extern \"C\" fn name(...)`")
+}

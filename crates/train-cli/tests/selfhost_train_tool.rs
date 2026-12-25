@@ -956,6 +956,103 @@ fn system_libraries_of_dependencies_reach_the_linker() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// `assemble --lib` (D-113): the same messages, header and answers from both
+/// tools. The library uses a carriage of its own and a dependency, whose C
+/// functions it exports too.
+#[test]
+fn a_library_for_other_languages_is_built_like_the_rust_tool() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("c-library");
+    let host = base.join(locomotive::exe_name("host"));
+    write(
+        &base.join("host.c"),
+        r#"#include "my_lib.h"
+#include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+static void *load(const char *path) { return (void *)LoadLibraryA(path); }
+static void *find(void *lib, const char *name) { return (void *)GetProcAddress((HMODULE)lib, name); }
+#else
+#include <dlfcn.h>
+static void *load(const char *path) { return dlopen(path, RTLD_NOW); }
+static void *find(void *lib, const char *name) { return dlsym(lib, name); }
+#endif
+int main(int argc, char **argv) {
+    void *lib = argc > 1 ? load(argv[1]) : NULL;
+    if (!lib) return 2;
+    printf("%d %d %g %d\n", (int)((int32_t (*)(int32_t))find(lib, "my_double"))(21),
+           (int)((int64_t (*)(void))find(lib, "my_area"))(), ((double (*)(double))find(lib, "inner_half"))(3.0),
+           find(lib, "quarter") == NULL);
+    return 0;
+}
+"#,
+    );
+    let steps: [&[&str]; 4] = [
+        &["assemble", "--lib"],
+        &["assemble", "--lib", "--release", "--professional"],
+        &["depart", "--lib"],
+        &["inspect", "--lib"],
+    ];
+    let mut seen = Vec::new();
+    for which in [Which::Rust, Which::Train] {
+        let project = base.join(format!("{which:?}"));
+        write(
+            &project.join("manifest.freight"),
+            "freight {\n name: \"my-lib\", version: \"0.1.0\",\n dependencies { shapes { path: \"dep\" } }\n}\n",
+        );
+        write(&project.join("dep/manifest.freight"), "freight { name: \"shapes\", version: \"0.1.0\" }\n");
+        write(
+            &project.join("dep/src/lib.carriage"),
+            "carriage shapes;\npub extern \"C\" fn shapes_area(w: i64, h: i64) -> i64 { w * h }\n",
+        );
+        // Without src/lib.carriage there is no library to build.
+        let none = run_in(which, tool, &project, None, &["assemble", "--lib", "-q"]);
+        assert_eq!(none.code, 2, "{}", none.err);
+        assert!(none.err.contains("src/lib.carriage"), "{}", none.err);
+        write(&project.join("src/lib.carriage"), "carriage my_lib;\npub fn f() {}\n");
+        let empty = run_in(which, tool, &project, None, &["assemble", "--lib", "-q"]);
+        assert_eq!(empty.code, 2, "{}", empty.err);
+        assert!(empty.err.contains("the library exports nothing"), "{}", empty.err);
+        write(
+            &project.join("src/inner.carriage"),
+            "carriage inner;\npub extern \"C\" fn inner_half(x: f64) -> f64 { x / 2.0 }\n",
+        );
+        write(
+            &project.join("src/lib.carriage"),
+            "carriage my_lib;\nboard inner;\nboard shapes;\npub extern \"C\" fn my_double(int: i32) -> i32 { int * 2 }\npub fn quarter(x: f64) -> f64 { inner.inner_half(inner.inner_half(x)) }\npub extern \"C\" fn my_area() -> i64 { shapes.shapes_area(3, 4) }\n",
+        );
+        let mut results: Vec<String> = [none, empty].iter().map(|r| norm(&r.err, &[&project])).collect();
+        for args in steps {
+            let r = run_in(which, tool, &project, None, args);
+            // Microsoft's linker names the import library it makes.
+            let out: String = r.out.lines().filter(|l| !l.contains("Creating library")).collect();
+            results.push(format!("{} {}{}", r.code, norm(&out, &[&project]), norm(&r.err, &[&project])));
+        }
+        for profile in ["debug", "release"] {
+            let out = project.join("build").join(profile);
+            results.push(norm(&std::fs::read_to_string(out.join("my_lib.h")).expect("the C header"), &[]));
+            let cc = Command::new(&tool.clang)
+                .current_dir(&base)
+                .arg("host.c")
+                .args(if cfg!(windows) { &[][..] } else { &["-ldl"] })
+                .arg("-I")
+                .arg(&out)
+                .arg("-o")
+                .arg(&host)
+                .output()
+                .unwrap();
+            assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+            let ran = Command::new(&host).arg(out.join(locomotive::library_name("my_lib", None))).output().unwrap();
+            assert!(ran.status.success(), "{which:?} {profile}: {:?}", ran.status);
+            results.push(norm(&String::from_utf8_lossy(&ran.stdout), &[]));
+        }
+        assert_eq!(results.last().unwrap(), "42 12 1.5 1\n");
+        seen.push(results);
+    }
+    assert_eq!(seen[0], seen[1]);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn dependency_names_with_dashes_are_boarded_with_underscores() {
     let Some(tool) = tool() else { return };
