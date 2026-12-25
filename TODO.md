@@ -140,7 +140,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
   - [x] Raw pointers: `Ptr<T>`; reading, writing and offsets only in `unsafe`
   - [x] C strings as results: `Ptr<u8>` and a copy into a `String`
   - [ ] C structs and unions with the layout of C, through pointers and by value
-  - [ ] Callbacks: a `pub extern "C" fn` passed to C as a function pointer
+  - [x] Callbacks: a `pub extern "C" fn` passed to C as a function pointer
   - [ ] Variadic imports such as `printf`
   - [ ] Bindings written from a C header (`train bind`)
 - [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110)

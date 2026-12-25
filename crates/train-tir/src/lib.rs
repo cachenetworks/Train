@@ -161,6 +161,9 @@ pub enum Const {
     /// The value of an expression that never completes (type `!`). Only
     /// reachable in dead code; lowered as zeros of whatever type is needed.
     Undef,
+    /// The C entry point of the exported function with this symbol, passed
+    /// where a C import takes a function of this type.
+    CFn(String, Ty),
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +277,7 @@ impl Body {
                 Const::Str(_) => Ty::Str,
                 Const::Unit => Ty::Unit,
                 Const::Undef => Ty::Never,
+                Const::CFn(_, ty) => *ty,
             },
         }
     }
@@ -414,6 +418,7 @@ impl fmt::Display for Operand {
                 Const::Str(s) => write!(f, "const {s:?}"),
                 Const::Unit => write!(f, "const ()"),
                 Const::Undef => write!(f, "undef"),
+                Const::CFn(symbol, _) => write!(f, "extern {symbol}"),
             },
         }
     }

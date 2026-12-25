@@ -17,6 +17,7 @@ compile-fail/async_unknown
 compile-fail/borrow_arithmetic
 compile-fail/builtin_method_arity
 compile-fail/builtin_type_receiver
+compile-fail/c_callback_errors
 compile-fail/c_export_abi
 compile-fail/c_export_imported
 compile-fail/c_export_not_a_function
@@ -340,6 +341,7 @@ run-pass/advanced
 run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
+run-pass/c_callbacks
 run-pass/c_export
 run-pass/c_structs
 run-pass/call_value

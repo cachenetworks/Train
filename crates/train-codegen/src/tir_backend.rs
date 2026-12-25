@@ -646,6 +646,14 @@ impl FnGen<'_, '_> {
                 Const::Str(s) => vec![self.str_ptr(b, s)?],
                 Const::Unit => Vec::new(),
                 Const::Undef => self.dummy(b, want),
+                Const::CFn(symbol, _) => {
+                    let exports = &self.info().exports;
+                    let key = exports.iter().find(|(s, _)| s == symbol).map(|(_, k)| k.clone());
+                    let sig = self.g.foreign_sig(&key.ok_or("a callback that is not exported")?);
+                    let id = self.g.module.declare_function(symbol, Linkage::Export, &sig).map_err(|e| e.to_string())?;
+                    let f = self.g.module.declare_func_in_func(id, b.func);
+                    vec![b.ins().func_addr(types::I64, f)]
+                }
             },
         })
     }

@@ -668,6 +668,39 @@ impl Checker {
     // Does C pass it in one register: a number, `bool` or `Ptr`?
     fn c_scalar(&self, ty: Ty) -> bool { numeric_or_bool(ty) || self.pointee(ty) != Ty.Error }
 
+    // Is it a function type that C can call?
+    fn c_callback(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Fn(i) => {
+                let f = self.fn_types[i as u64];
+                let mut plain = f.ret == Ty.Unit || self.c_scalar(f.ret);
+                for p in f.params { if !self.c_scalar(p) { plain = false; } }
+                plain
+            },
+            _ => false,
+        }
+    }
+
+    // C can only call a function that has a C entry point.
+    fn check_callbacks(&mut self, callbacks: Vec<u32>) {
+        for a in callbacks {
+            if self.has_c_entry(a) { continue; }
+            self.diag(String.from("T0085"), String.from("C cannot call this value"), self.tree.wide[a as u64]);
+            self.label(String.from("not a `pub extern \"C\" fn`"));
+            self.help(String.from("Pass the name of a `pub extern \"C\" fn` of this carriage. State goes through a `Ptr` argument."));
+        }
+    }
+
+    fn has_c_entry(&self, e: u32) -> bool {
+        match self.tree.exprs[e as u64].kind {
+            ast.EKind.Ident(id) => {
+                let fi = self.function(id);
+                self.local(id) == ast.none_id() && fi != ast.none_id() && self.tree.fns[self.functions[fi as u64].node as u64].exported
+            },
+            _ => false,
+        }
+    }
+
     // Is it a type that C has too: one of these, or an `extern "C" struct`?
     fn c_ty(&self, ty: Ty) -> bool {
         match ty {
@@ -1228,9 +1261,9 @@ impl Checker {
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
             let mut plain = ret == Ty.Unit || self.c_scalar(ret);
-            for p in params { if p != Ty.Text && !self.c_scalar(p) { plain = false; } }
+            for p in params { if p != Ty.Text && !self.c_scalar(p) && !self.c_callback(p) { plain = false; } }
             if !native_import_ok(f.name, plain) {
-                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr or str (const char*) arguments, and a numeric, bool, Ptr or void result"), f.span);
+                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result"), f.span);
                 return;
             }
             if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
@@ -4233,6 +4266,7 @@ impl Checker {
         let say = id == String.from("say");
         let assert_call = id == String.from("assert");
         let mut parameters: Vec<Ty> = Vec.new();
+        let mut foreign = false;
         let mut ret = Ty.Unit;
         if say {
             if args.len() == 1 { self.say_arg = args[0]; }
@@ -4263,6 +4297,7 @@ impl Checker {
             let f = self.functions[index as u64];
             parameters = f.params;
             ret = f.ret;
+            foreign = f.foreign;
             if f.is_async {
                 self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), callee_at);
             }
@@ -4282,16 +4317,21 @@ impl Checker {
             self.diag(String.from("T0023"), "`{plain_name(id)}` takes {count} argument(s) but {args.len()} were supplied", span);
             self.label(String.from("wrong number of arguments"));
         }
+        let mut callbacks: Vec<u32> = Vec.new();
         let mut i: u64 = 0;
         while i < args.len() {
             let mut want = Ty.Infer;
             if i < count { want = parameters[i]; }
             let actual = self.check_expr(args[i], want);
+            if foreign && actual != Ty.Error {
+                match want { Ty.Fn(_) => { callbacks.push(args[i]); }, _ => {} }
+            }
             if say && actual != Ty.Error && actual != Ty.Never && !displayable(actual) {
                 self.diag(String.from("T0021"), "cannot display a value of type `{self.tname(actual)}`", self.tree.wide[args[i] as u64]);
             }
             i += 1;
         }
+        self.check_callbacks(callbacks);
         ret
     }
 

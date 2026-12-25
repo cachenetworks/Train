@@ -13,6 +13,8 @@ minor versions may contain breaking changes.
   writing and freeing need `unsafe`; `p.text()` copies a C string into a `String`,
   and `s.to_c()` makes one.
 - `extern "C" struct`: a struct with the memory layout of C, for use behind a `Ptr`.
+- Callbacks: an import can take a C function pointer (`f: fn(i32) -> i32`), and the
+  argument is the name of a `pub extern "C" fn`.
 - `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed

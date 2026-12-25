@@ -1021,6 +1021,22 @@ the padding is not written. One without fields stands for a type that a library
 keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
 export through a `Ptr`, not yet by value.
 
+#### Callbacks
+
+```train
+unsafe extern "C" fn qsort(base: Ptr<i32>, n: u64, size: u64, order: fn(Ptr<i32>, Ptr<i32>) -> i32);
+
+pub extern "C" fn rising(a: Ptr<i32>, b: Ptr<i32>) -> i32 {
+    unsafe("qsort passes two elements") { if a.read() < b.read() { -1 } else { 1 } }
+}
+```
+
+A parameter of a function type in an import is a C function pointer. Its own
+parameters and result are types an import can have, other than `str` and function
+types. The argument is the name of a `pub extern "C" fn` (11.7) of the same
+carriage: nothing else has a C entry point, so a closure, a variable or another
+function is `T0085`. State reaches the callback through a `Ptr` that C hands on.
+
 Projects and tickets can supply the same inputs in `manifest.freight`:
 
 ```text
@@ -1032,7 +1048,7 @@ freight {
 ```
 
 Relative paths resolve from the project root, and aliases determine link order
-lexicographically. Absolute paths are also allowed. Callbacks,
+lexicographically. Absolute paths are also allowed. Structs by value,
 variadics, aggregate layouts and automatic library discovery remain
 *Proposed*.
 

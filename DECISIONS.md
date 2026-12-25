@@ -2259,5 +2259,9 @@ strings. Imports took numbers and literals only.
 - **`text` returns an `Option`.** A `String` is UTF-8, and C promises no such thing.
 - **Nothing is freed automatically.** Only the C library knows who owns its memory.
 
+- **A callback is the name of a `pub extern "C" fn`.** The parameter reuses the type
+  `fn(A) -> R`. A closure has an environment that C cannot carry, and an ordinary
+  function has no C entry point, so both are errors, not hidden trampolines.
+
 Rejected: `str` results, which would need a rule for who frees them and would
 trust C to return UTF-8.

@@ -1813,7 +1813,7 @@ impl Emitter {
         if n == String.from("str") { return String.from("i64"); }
         if n == String.from("f32") { return String.from("float"); }
         if n == String.from("f64") { return String.from("double"); }
-        if is_ptr(n) { return String.from("i64"); }
+        if is_ptr(n) || n == String.from("fn") { return String.from("i64"); }
         self.reject(self.tree.types[id as u64].span);
         String.from("i64")
     }
@@ -3805,6 +3805,20 @@ impl Emitter {
                 }
             }
             ai += 1;
+            if foreign && callee != ast.none_id() && ai <= self.tree.fns[callee as u64].params.len()
+                && self.tree.types[self.tree.params[self.tree.fns[callee as u64].params[ai - 1] as u64].ty as u64].name == String.from("fn") {
+                // The C entry point of an exported function.
+                match self.tree.exprs[id as u64].kind {
+                    ast.EKind.Ident(target) => {
+                        self.serial += 1;
+                        let entry: String = "%r{self.serial}";
+                        self.line("  {entry} = ptrtoint ptr @{bare_name(target)} to i64");
+                        vals.push(self.temp(entry, 0));
+                    },
+                    _ => { return self.reject(self.tree.exprs[id as u64].span); },
+                }
+                continue;
+            }
             let mut v = self.expr(id);
             // A Train function drops its parameters, so it gets values of its
             // own. A C function drops nothing: it borrows a `str` until it

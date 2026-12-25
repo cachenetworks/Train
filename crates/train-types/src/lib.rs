@@ -1881,16 +1881,21 @@ impl Checker {
                 let numeric = |t: Ty| {
                     !matches!(t, Ty::Struct(i) if self.info.structs[i as usize].extern_c) && self.info.c_type(t)
                 };
+                let callback = |t: Ty| {
+                    let Ty::Fn(i) = t else { return false };
+                    let (params, ret) = &self.info.fn_types[i as usize];
+                    params.iter().all(|&p| numeric(p)) && (*ret == Ty::Unit || numeric(*ret))
+                };
                 if matches!(
                     f.name.as_str(),
                     "main" | "_Exit" | "write" | "_write" | "strtod" | "strfromd" | "__stdio_common_vsprintf"
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t))
+                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t) || callback(t))
                     || !(sig.ret == Ty::Unit || numeric(sig.ret))
                 {
-                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr or str (const char*) arguments, and a numeric, bool, Ptr or void result",f.span));
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result",f.span));
                     return;
                 }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {
@@ -3931,6 +3936,21 @@ impl Checker {
         self.check_unsafe(sig, method, span);
     }
 
+    /// C can only call a function that has a C entry point.
+    fn check_callbacks(&mut self, args: &[Expr], params: &[Ty]) {
+        for (a, _) in args.iter().zip(params).filter(|(_, p)| matches!(p, Ty::Fn(_))) {
+            let key = self.info.fn_values.get(&a.id).filter(|_| matches!(a.kind, ExprKind::Ident(_)));
+            let exported = key.is_some_and(|key| self.info.exports.iter().any(|(_, k)| k == key));
+            if !exported && self.info.ty(a) != Ty::Error {
+                self.err(
+                    Diagnostic::error("T0085", "C cannot call this value", a.span)
+                        .label("not a `pub extern \"C\" fn`")
+                        .help("Pass the name of a `pub extern \"C\" fn` of this carriage. State goes through a `Ptr` argument."),
+                );
+            }
+        }
+    }
+
     fn check_unsafe(&mut self, sig: &FnSig, name: &str, span: Span) {
         if sig.unsafe_fn && self.unsafe_depth == 0 {
             self.err(Diagnostic::error(
@@ -4070,6 +4090,9 @@ impl Checker {
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
         }
         self.check_args(args, &sig.params, &format!("`{callee}`"), span);
+        if matches!(self.info.native.get(&target), Some(Native::Import(_))) {
+            self.check_callbacks(args, &sig.params);
+        }
         self.uses(&target);
         self.info.resolved.insert(call.id, Resolved::Fn(target));
         sig.ret
