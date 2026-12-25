@@ -11,8 +11,6 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   the keys can make every operation take time proportional to the size. Do not
   use them for untrusted keys in a service. A seed needs a source of
   random numbers in both runtimes.
-- **After a closure syntax error (T0084)** `trainc` can report one more code than
-  `trainself`.
 - **On Windows the credentials file and curl's request files have no
   owner-only access list.** They rely on the user profile and `%TEMP%` being private.
 - **On Windows the Train-written tools cannot use names outside ASCII** in

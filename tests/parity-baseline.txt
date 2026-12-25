@@ -45,6 +45,7 @@ compile-fail/closure_field_type
 compile-fail/closure_generic_value
 compile-fail/closure_infer_generic
 compile-fail/closure_loop_shadow
+compile-fail/closure_match_pattern
 compile-fail/closure_move
 compile-fail/closure_nested_call
 compile-fail/closure_not_value
