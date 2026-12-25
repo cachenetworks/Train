@@ -2287,3 +2287,21 @@ strings. Imports took numbers and literals only.
 
 Rejected: `str` results, which would need a rule for who frees them and would
 trust C to return UTF-8.
+
+## D-117: every hash depends on a secret of the process (2026-12-25)
+
+`railway.map` hashed with fixed constants, so a client that chooses the keys could
+prepare thousands that share one place.
+
+- **The secret goes into the hash, not into the table.** Keys with equal hashes
+  collide in every table, whatever seed the table adds.
+- **One number per process**, drawn from the operating system at the first use. Maps
+  keep insertion order, so a program prints the same as before.
+- **`Process.secret()` is public**, because `railway` is ordinary Train code and can use
+  only what every program can. A program's own type `Process` still wins.
+- **`join` mixes its first part before it adds the second.** With a fixed factor,
+  pairs could be prepared whose sums agree for many secrets.
+
+Rejected: SipHash, which needs wrapping arithmetic on 64 bits that Train does not
+have. These hashes stop prepared keys, not someone who can measure single
+lookups for a long time.

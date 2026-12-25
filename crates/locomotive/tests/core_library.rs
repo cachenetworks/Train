@@ -144,6 +144,27 @@ fn trainc_runs_programs_that_use_core_code() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// Two runs of one program hash differently, so nobody can prepare keys that collide.
+#[test]
+fn every_run_has_its_own_hashes() {
+    let work = locomotive::private_temp_dir("train-secret").unwrap();
+    let source = work.join("main.train");
+    std::fs::write(
+        &source,
+        "board railway.hash;\ndepart { say(hash.mix(1)); say(hash.of_string(String.from(\"a\"))); }\n",
+    )
+    .unwrap();
+    let checked = locomotive::check_file(&source).unwrap();
+    assert_eq!(checked.error_count(), 0, "{}", checked.render(plain()));
+    let exe = work.join(locomotive::exe_name("main"));
+    locomotive::build_executable_backend(&checked, OptLevel::Debug, None, false, Backend::Tir, &work, &exe).unwrap();
+    let run = || norm(&Command::new(&exe).output().unwrap().stdout);
+    let (first, second) = (run(), run());
+    assert!(first.lines().zip(second.lines()).all(|(a, b)| a != b), "{first}{second}");
+    assert_eq!(first.lines().count(), 2);
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 #[test]
 fn trainc_rejects_the_core_cases() {
     for core in CORES {

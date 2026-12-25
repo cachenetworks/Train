@@ -10,30 +10,34 @@ pub trait Key {
     fn same(&self, other: Self) -> bool;
 }
 
-// Spread the bits of `x` over the whole word. Arithmetic in Train is checked,
-// so the product is taken modulo the prime 4294967291 on each half, which
-// never overflows a `u64`.
+// Spread the bits of `x` over the whole word, in a way that differs from one run
+// of the program to the next: two numbers chosen in advance collide only by
+// chance. Arithmetic in Train is checked, so the product is taken modulo the
+// prime 4294967291 on each half, which never overflows a `u64`.
 pub fn mix(x: u64) -> u64 {
     let p: u64 = 4294967291;
+    let secret = Process.secret();
     let low = x % 4294967296;
     let high = x / 4294967296;
-    let a = (low * 2654435761 + high % p * 1540483477 % p + 97) % p;
+    let a = (low * (secret % (p - 1) + 1) + high % p * (secret / 4294967296 % (p - 1) + 1) % p + 97) % p;
     (a * 3266489917 + low / 65536 + 13) % p
 }
 
 // Combine the hash `h` of what came before with the hash `next`, for keys
 // made of several parts.
 pub fn join(h: u64, next: u64) -> u64 {
-    mix(h % 4294967296 * 31 + next % 4294967296)
+    mix(mix(h) + next % 4294967296)
 }
 
 pub fn of_string(s: String) -> u64 {
-    // Polynomial hash modulo a prime below 2^32, so no step can overflow.
+    // Polynomial hash at a secret point, modulo a prime below 2^32, so no step
+    // can overflow.
+    let base = Process.secret() % 4294967000 + 257;
     let mut h: u64 = 5381;
     let mut i: u64 = 0;
     let n = s.len();
     while i < n {
-        h = (h * 257 + s.byte(i) as u64 + 1) % 4294967291;
+        h = (h * base + s.byte(i) as u64 + 1) % 4294967291;
         i += 1;
     }
     mix(h)

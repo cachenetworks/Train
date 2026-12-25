@@ -3,10 +3,17 @@
 // clone. A buffer that was never shared is mutated in place, with doubling
 // capacity, so pushes and element writes are amortised O(1). No user-visible
 // raw pointers.
+#define _CRT_RAND_S
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 typedef uint64_t U;
 typedef struct { U len; unsigned char data[]; } Buffer;
 
@@ -25,6 +32,35 @@ static void fail(const char *msg) {
     train_flush_stdout();
     fprintf(stderr,"train: panic: %s\n",msg);
     _Exit(101);
+}
+
+// A random number that this process keeps: nobody outside can choose keys that
+// `railway.hash` sends to one place. Tasks may ask for it at the same time.
+static U secret(void) {
+    static U kept;
+    // A thread's own copy, so that only its first use has to be atomic.
+    static TRAIN_TLS U here;
+    if (!here) {
+        U drawn=0;
+#ifdef _WIN32
+        unsigned part[2]={0,0};
+        rand_s(&part[0]); rand_s(&part[1]);
+        memcpy(&drawn,part,8);
+#elif defined(__APPLE__)
+        arc4random_buf(&drawn,8);
+#else
+        if (getrandom(&drawn,8,0)!=8) drawn=0;
+#endif
+        // Without a source, at least where the system put the stack.
+        drawn=(drawn^(U)&drawn)|1;
+#ifdef _MSC_VER
+        U old=(U)_InterlockedCompareExchange64((volatile long long*)&kept,(long long)drawn,0);
+#else
+        U old=__sync_val_compare_and_swap(&kept,0,drawn);
+#endif
+        here=old ? old : drawn;
+    }
+    return here;
 }
 
 // Every live buffer has one record. Records form a list ordered by frame
@@ -335,6 +371,7 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
         memmove((void*)p,(const void*)a,(size_t)b);
         return 0;
     }
+    if (op==23) return secret();
     Allocation *node;
     if (op==0) {
         node=allocate(b,width,b,scan);

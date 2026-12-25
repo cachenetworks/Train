@@ -7,10 +7,6 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
 
 ## Open defects
 
-- **`railway.map` and `railway.set` hash without a secret seed.** Whoever chooses
-  the keys can make every operation take time proportional to the size. Do not
-  use them for untrusted keys in a service. A seed needs a source of
-  random numbers in both runtimes.
 - **On Windows the credentials file and curl's request files have no
   owner-only access list.** They rely on the user profile and `%TEMP%` being private.
 - **On Windows the Train-written tools cannot use names outside ASCII** in
