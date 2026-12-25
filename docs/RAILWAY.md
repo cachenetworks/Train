@@ -188,7 +188,9 @@ first-in, first-out queue.
 The trait `Key` (`hash(&self) -> u64` and `same(&self, other: Self) -> bool`),
 implemented for `String`, `char`, `bool`, `u8` to `u64`, `i32` and `i64`. For a
 type of your own, write `impl hash.Key for Name`; `mix(x: u64)`, `join(h, next)`
-and `of_string(s)` help to build the hash. The hash is not cryptographic.
+and `of_string(s)` help to build the hash. Every run of a program has its own hashes, so that nobody
+can prepare keys that collide: do not store a hash or send one. A `hash` of your own is
+protected when it goes through these functions. The hash is not cryptographic.
 
 ## `railway.order`
 

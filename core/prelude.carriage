@@ -161,3 +161,13 @@ impl<T> Ptr<T> {
         Option.Some(unsafe("`n` bytes before the NUL, checked above") { Raw.string_from(self.addr, n) })
     }
 }
+
+// The running program.
+pub struct Process {}
+
+impl Process {
+    // A random number that stays the same while the program runs. `railway.hash`
+    // mixes it into every hash, so that nobody can prepare keys that collide.
+    // Not for keys or tokens: hashes that leave the program may give it away.
+    pub fn secret() -> u64 { unsafe("reads a number") { Raw.secret() } }
+}

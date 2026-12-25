@@ -33,6 +33,7 @@ added for the core library's own code (D-095):
 | `Raw.panic("message")` | Stops the program the way a failed built-in check does: `train: panic: message`, exit status 101, no source position. The message is a literal. Not an unsafe operation |
 | `Raw.string_addr(s)` | Address of the first byte of a `String`. The bytes stay there until the string is next changed or dropped |
 | `Raw.string_from(addr, bytes)` | A new `String` holding a copy of the bytes at `addr`. The caller vouches that they are UTF-8 |
+| `Raw.secret()` | A random number that the process keeps (D-117), from `getrandom`, `arc4random_buf` or `rand_s`. Behind `Process.secret()` |
 | `Raw.size(p)`, `Raw.load(p)`, `Raw.store(p, v)` | For `p: Ptr<T>` (D-116): the size of `T` in C, the `T` at `p`, and storing one. `Ptr` in `core/prelude.carriage` is written over them |
 
 They are compiler intrinsics by nature, in both compilers:
@@ -103,7 +104,7 @@ Both compilers check every function and `impl` block of
 | `?`, `match`, patterns, closures, generics and traits | Language constructs | `?` and exhaustiveness rely on `Option`/`Result` being enums known to the checker; the rest are language semantics |
 | `native` declarations, workers, `start`/`join`/`cancel`, `emit`/`listen` (`Native`) | Foreign calls and tasks | Need the platform ABI, the task runtime (`tasks.c`) and TIR task checking (`T0087`) |
 | `unsafe` blocks and `extern "C"` | Escape hatch to C | By definition a compiler/linker feature |
-| `Raw.*` (`alloc`, `free`, `read8`, `write8`, `read64`, `write64`, `copy`, `panic`, `string_addr`, `string_from`) | Raw storage primitives, the core-only panic and the raw parts of a `String` | Loads, stores, allocator calls and the panic path are code generation; who may call them is a check (`T0090`, `T0083`) |
+| `Raw.*` (`alloc`, `free`, `read8`, `write8`, `read64`, `write64`, `copy`, `panic`, `string_addr`, `string_from`, `secret`) | Raw storage primitives, the core-only panic and the raw parts of a `String` | Loads, stores, allocator calls and the panic path are code generation; who may call them is a check (`T0090`, `T0083`) |
 
 ## Candidates to move (not done)
 

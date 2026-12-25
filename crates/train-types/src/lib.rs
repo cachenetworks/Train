@@ -300,6 +300,8 @@ pub enum RawOp {
     Load,
     /// `Raw.store(p, value)`
     Store,
+    /// `Raw.secret()`: a random number, the same for the whole process.
+    Secret,
 }
 
 impl RawOp {
@@ -318,6 +320,7 @@ impl RawOp {
             "size" => RawOp::Size,
             "load" => RawOp::Load,
             "store" => RawOp::Store,
+            "secret" => RawOp::Secret,
             _ => return None,
         })
     }
@@ -336,6 +339,7 @@ impl RawOp {
             RawOp::Panic => (&[Ty::Str], Ty::Never),
             RawOp::StringAddr => (&[Ty::String], Ty::U64),
             RawOp::StringFrom => (&[Ty::U64, Ty::U64], Ty::String),
+            RawOp::Secret => (&[], Ty::U64),
             RawOp::Size | RawOp::Load | RawOp::Store => (&[], Ty::Error),
         }
     }
@@ -400,7 +404,7 @@ const IMPORTED_AND_EXPORTED: &str = "the same C symbol is both imported and expo
 
 /// C functions that the runtimes call themselves. Defining one of these names
 /// would send the runtime to the program's function.
-const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
+const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access arc4random_buf atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrandom getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise rand_s read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
 
 /// Words of C and C++ that are ordinary names in Train; a header could not
 /// declare a function called so.

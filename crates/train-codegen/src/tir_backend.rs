@@ -760,6 +760,7 @@ impl FnGen<'_, '_> {
                         self.collection(b, 22, [vals[0], vals[1], vals[2]], 0)?;
                         Vec::new()
                     }
+                    RawOp::Secret => vec![self.collection(b, 23, [z, z, z], 0)?],
                     RawOp::Read8 => vec![b.ins().load(types::I8, flags, vals[0], 0)],
                     RawOp::Read64 => vec![b.ins().load(types::I64, flags, vals[0], 0)],
                     RawOp::Write8 | RawOp::Write64 => {

@@ -641,6 +641,7 @@ Built-in operations read, write, allocate and free memory by address
 | `Raw.read64(addr: u64)` | `u64` | The 64-bit word at `addr`, in the machine's byte order |
 | `Raw.write64(addr: u64, value: u64)` | `()` | Stores a 64-bit word |
 | `Raw.copy(to: u64, from: u64, bytes: u64)` | `()` | Copies `bytes` bytes; the two ranges may overlap |
+| `Raw.secret()` | `u64` | A random number from the operating system, never 0 and the same for the whole run |
 | `Raw.string_addr(s: String)` | `u64` | Address of the first byte of `s`. The string is not copied or moved |
 | `Raw.string_from(addr: u64, bytes: u64)` | `String` | A new `String` holding a copy of the `bytes` bytes at `addr` |
 | `Raw.panic("message")` | never | Stops the program like a failed built-in check: prints `train: panic: message` and exits with status 101. The argument must be a string literal without interpolation (T0021) |

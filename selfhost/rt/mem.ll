@@ -153,3 +153,29 @@ try:
 done:
   ret void
 }
+
+; A random number that this process keeps: nobody outside can choose keys that
+; `railway.hash` sends to one place. Tasks may ask for it at the same time.
+@tr_secret = internal global i64 0
+; A thread's own copy, so that only its first use has to be atomic.
+@tr_secret_here = internal thread_local global i64 zeroinitializer
+
+declare i64 @tr_random()
+
+define i64 @rt_raw_secret() {
+entry:
+  %have = load i64, ptr @tr_secret_here, align 8
+  %known = icmp ne i64 %have, 0
+  br i1 %known, label %done, label %draw
+draw:
+  %random = call i64 @tr_random()
+  %odd = or i64 %random, 1
+  %r = cmpxchg ptr @tr_secret, i64 0, i64 %odd seq_cst seq_cst
+  %old = extractvalue { i64, i1 } %r, 0
+  %first = icmp eq i64 %old, 0
+  %kept = select i1 %first, i64 %odd, i64 %old
+  store i64 %kept, ptr @tr_secret_here, align 8
+  ret i64 %kept
+done:
+  ret i64 %have
+}

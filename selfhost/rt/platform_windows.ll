@@ -262,3 +262,17 @@ other:
 define void @tr_child_stack(i32 %start) {
   ret void
 }
+
+; Random bits from the system.
+declare i32 @rand_s(ptr)
+
+define i64 @tr_random() {
+entry:
+  %word = alloca i64, align 8
+  store i64 0, ptr %word, align 8
+  %high = getelementptr i8, ptr %word, i64 4
+  %a = call i32 @rand_s(ptr %word)
+  %b = call i32 @rand_s(ptr %high)
+  %bits = load i64, ptr %word, align 8
+  ret i64 %bits
+}

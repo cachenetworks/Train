@@ -21,6 +21,13 @@ minor versions may contain breaking changes.
   C header.
 - `pub unsafe extern "C" fn`: an import that other carriages can call.
 - `unsafe fn` in an `impl` block without a trait.
+- `Process.secret()`: a random number that stays the same while the program runs.
+
+### Security
+
+- Every hash of `railway.hash`, and so `railway.map` and `railway.set`, depends on a
+  number chosen when the program runs. Before, whoever chose the keys could make them all
+  collide. Hash values now differ from run to run; the order of a map does not.
 
 ### Fixed
 
