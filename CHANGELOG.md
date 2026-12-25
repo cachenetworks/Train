@@ -13,6 +13,35 @@ minor versions may contain breaking changes.
   compilers do the same with `trainc --emit lib [--header FILE]` and
   `trainself --shared [--header FILE]`. Numbers and `bool` can cross; text
   cannot yet.
+- `trainlsp` finds the packages of a project through `freight.lock` and checks
+  projects that are libraries.
+- CI: the Train-written toolchain on Linux arm64.
+
+### Changed
+
+- **A float in an enum payload compares as a number** (D-114): `E.A(0.0) ==
+  E.A(-0.0)` is true and a NaN payload differs from itself. Both were the other way round.
+- **Parts of an expression keep the value they had when they were evaluated**, from
+  left to right (D-114). `f(n, { n = 5; 1 })` passed the new `n` in programs
+  built by `trainc`.
+- `--backend native` is refused where glibc's loader is missing (musl), instead of
+  making a program that cannot start.
+
+### Fixed
+
+- **Use of freed memory in programs built by `trainself`**, when one part of an
+  expression replaced a `String` or `Vec` that an earlier part had read, or that an
+  assignment was about to write to. Reads ended in a panic; a write could be lost.
+- A private field could be written through a path (`a.b.c = x`, `v[0].f = x`) in
+  programs checked by `trainself`. It is T0033 now, as in `trainc`.
+- Lines that two tasks print with `say` no longer mix, and short writes are finished.
+- `trainself`: comments inside a `board` path; the message for `::`.
+- The Train-written `train` shows names and paths that are not ASCII.
+- The panic for a `Vec` index out of bounds names the length in programs built by
+  `trainc` too.
+- `train assemble --lib` explains that a package name cannot start with a digit.
+- `scripts/depot_server.py`: a client whose upload is refused receives the reason
+  instead of a broken connection.
 
 ## [2.3.0] - 2026-12-25
 

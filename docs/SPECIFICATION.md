@@ -440,8 +440,14 @@ modules.
 | 1 | `\|\|` | left, short-circuit | `bool` |
 | 0 | `=` `+=` `-=` `*=` `/=` `%=` | right | target must be a mutable variable, or a field or element of one |
 
-Assignment expressions have type `()`. The right-hand side is evaluated before
-any index expressions in the target.
+Operands, arguments, elements, fields and the holes of a string are evaluated from
+left to right, and each keeps the value it had then: with `n` at 1,
+`n + { n = 5; 1 }` is 2. An index is evaluated before the collection it indexes is
+read. Assignment expressions have type `()`. The right-hand side is evaluated before
+any index expressions in the target, and the target is read after it.
+
+`==` on structs, enums and arrays compares every part, an enum's variant first.
+Floats inside them compare as numbers: NaN differs from itself and `0.0 == -0.0`.
 
 ### 6.2 Integer arithmetic semantics
 
@@ -553,7 +559,7 @@ binds tighter than binary operators and looser than prefix ones:
 
 | Function | Behaviour |
 |---|---|
-| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, float, `bool`, `char`, `str`, `String` or interpolated string. Output is unbuffered. |
+| `say(x)` | Writes `x` to standard output followed by `\n`. `x` may be an integer, float, `bool`, `char`, `str`, `String` or interpolated string. All parts are evaluated first and then written as one line, so the lines of two tasks do not mix. |
 | `assert(c)` | If `c` is `false`, panics with `assertion failed at <file>:<line>:<col>`. |
 
 ## 8. Panics

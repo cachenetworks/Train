@@ -862,6 +862,7 @@ lent receiver removes the dominant cost with no runtime change.
   enum equals another when the bits do (NaN equals NaN, `0.0` differs from
   `-0.0`); the backend copies that quirk, including for structs reached through
   an enum payload (a second `eqb_St` helper compares their floats as integers).
+  *Superseded by D-114: floats compare as numbers everywhere.*
 - **Not done.** Floats in `unsafe extern "C"` signatures are rejected with
   T0099 (trainc allows them). The C emitter was not extended: it rejects float
   types and literals with T0099 as before.
@@ -2197,3 +2198,28 @@ Train owns has no owner on the other side.
 Rejected: static libraries for now. They would carry the runtime's symbols into
 the host's link, where two of them collide. Also rejected: an attribute or a
 manifest entry for exports, which would put the ABI away from the signature.
+
+## D-114: Parts keep their value, floats are numbers, a line is one unit (2026-12-25)
+
+Clearing the list of known issues turned up behaviour that no document defined
+or that contradicted the specification. Both compilers now follow these rules.
+
+- **Evaluation is left to right and each part keeps the value it had.** `trainc`
+  read variables late, so `f(n, { n = 5; 1 })` passed 5. `trainself` lent the
+  storage of a `String` or `Vec` that a later part could replace, and then read
+  freed memory. `trainc` now copies a place when a later part writes to its
+  variable. `trainself` does the same where it would otherwise lend.
+  Without such a write no copy is made.
+- **An assignment evaluates its value first**, then finds the target. The old
+  order in `trainself` could write into a buffer that the value had replaced.
+- **A float in an enum payload compares as a number.** It compared bits, only
+  because a payload is stored as integers. `E.A(0.0) == E.A(-0.0)` is now true, and
+  a NaN payload differs from itself.
+- **`say` writes its line as one unit** in both runtimes, under the lock of the
+  output stream or of the task runtime. The parts are evaluated before, so
+  a hole that prints cannot split the line that holds it.
+- **`trainlsp` reads `freight.lock`** for the directories of packages. It never
+  resolves, fetches or writes: an editor must not change a project.
+
+Rejected: refusing a write to a variable that an earlier part read. It would break
+programs that work, for a case that a copy settles.

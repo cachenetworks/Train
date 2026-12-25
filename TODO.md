@@ -134,8 +134,9 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)
 - [x] Run a source file without a project or a lasting executable: `train run FILE.train`, `#!` lines, program arguments (D-112)
 - [x] Shared libraries for other languages: `pub extern "C" fn`, `train assemble --lib`, C header (D-113)
+- [ ] *Proposed* A secret seed for `railway.hash`, from a random-number primitive in both runtimes
 - [ ] *Proposed* Text and structs across the C ABI in exported functions; static libraries (D-113)
-- [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110). trainlang.xyz refuses such packages until `scripts/depot_server.py` is deployed there
+- [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110)
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
 - [x] The repository on GitHub: Train files highlighted, generated seeds out of the language bar (`.gitattributes`)
 - [ ] Train in GitHub's Linguist: entry, colour, grammar, heuristic and samples are ready ([editors/linguist](editors/linguist/README.md)); it needs 2000 indexed files per extension across many users
@@ -259,7 +260,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
   - [x] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (D-077 addendum 2)
   - [x] `trainlsp`: completion, references, highlights, rename, signature help, semantic tokens, workspace symbols, definition of types, fields and carriages (D-109)
-  - [ ] `trainlsp`: load Freight dependencies; analyse only what changed
+  - [x] `trainlsp`: load Freight dependencies from `freight.lock` (D-114)
+  - [ ] `trainlsp`: analyse only what changed
 
 ## Architecture: separate compiler, core, Railway and runtime
 

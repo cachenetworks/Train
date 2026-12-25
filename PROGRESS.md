@@ -1,7 +1,9 @@
 # Progress
 
 **Unreleased:** shared libraries for other languages (D-113): `pub extern "C"
-fn`, `train assemble --lib`, `trainc --emit lib` and `trainself --shared`.
+fn`, `train assemble --lib`, `trainc --emit lib` and `trainself --shared`; the
+defects of [KNOWN_ISSUES](KNOWN_ISSUES.md) worked through: evaluation order, float
+payloads and whole output lines (D-114).
 
 **Current version:** 2.3.0 (released 2026-12-25; see the
 [changelog](CHANGELOG.md)), which adds separate module namespaces in the Train-written
