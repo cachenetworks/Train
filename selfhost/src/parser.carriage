@@ -770,13 +770,15 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
-            // As in trainc, a method takes `pub` but no `unsafe` or `async`.
+            // As in trainc, a method is never `async`, and `unsafe` only
+            // outside a trait: a call through a bound could not see it.
             let fstart = self.cur_span();
             let mpub = self.eat(119);
+            let munsafe = !has_trait && self.eat(121);
             if !self.at(100) {
                 self.expected(String.from("`fn`"), String.from("inside an `impl` block"));
             } else {
-                let fid = self.parse_fn_decl(mpub, false, false, false, false);
+                let fid = self.parse_fn_decl(mpub, munsafe, false, false, false);
                 self.ast.fn_decls[fid as u64] = token.Span { start: fstart.start, end: self.ast.fns[fid as u64].span.end };
                 methods.push(fid);
             }

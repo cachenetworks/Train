@@ -227,6 +227,7 @@ compile-fail/unsafe_call
 compile-fail/unsafe_method
 compile-fail/unsafe_move
 compile-fail/unsafe_reason
+compile-fail/unsafe_trait_impl
 compile-fail/unsafe_trait_method
 compile-fail/vec_string_assoc
 run-fail/add_overflow
@@ -416,6 +417,7 @@ run-pass/tasks_stress
 run-pass/tasks_wide
 run-pass/trait_defaults
 run-pass/traits
+run-pass/unsafe_methods
 run-pass/value_semantics
 run-pass/vec_from_array_value
 run-pass/vector_plain_words

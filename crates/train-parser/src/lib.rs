@@ -606,11 +606,14 @@ impl Parser<'_> {
         while !matches!(self.peek(), T::RBrace | T::Eof) {
             let fstart = self.span();
             let public = self.eat(&T::Keyword(Kw::Pub));
+            // A call through a trait bound could not see the obligation.
+            let unsafe_fn = trait_.is_none() && self.eat(&T::Keyword(Kw::Unsafe));
             if !self.at_kw(Kw::Fn) {
                 self.error_expected("`fn`", "inside an `impl` block");
                 return Err(Bail);
             }
             let mut f = self.fn_decl(public)?;
+            f.unsafe_fn = unsafe_fn;
             f.span = fstart.to(f.span);
             methods.push(f);
         }

@@ -3824,6 +3824,17 @@ impl Checker {
                     .help(format!("Mark it public in {place}: `pub fn {method}(...)`.")),
             );
         }
+        self.check_unsafe(sig, method, span);
+    }
+
+    fn check_unsafe(&mut self, sig: &FnSig, name: &str, span: Span) {
+        if sig.unsafe_fn && self.unsafe_depth == 0 {
+            self.err(Diagnostic::error(
+                "T0083",
+                format!("call to unsafe function `{name}` requires an unsafe block with a reason"),
+                span,
+            ));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3949,13 +3960,7 @@ impl Checker {
                 );
             }
         }
-        if sig.unsafe_fn && self.unsafe_depth == 0 {
-            self.err(Diagnostic::error(
-                "T0083",
-                format!("call to unsafe function `{callee}` requires an unsafe block with a reason"),
-                callee_span,
-            ));
-        }
+        self.check_unsafe(&sig, callee, callee_span);
         if let Some(g) = self.generics.get(&target).cloned() {
             let init = vec![None; g.params.len()];
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);

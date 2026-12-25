@@ -604,7 +604,8 @@ an alias is supported. `self` cannot be transferred.
 
 ### 9.3 Unsafe calls
 
-A top-level `unsafe fn` declares a caller obligation. Its calls require
+An `unsafe fn`, at the top level or in an `impl` block without a trait, declares a
+caller obligation. Its calls require
 an enclosing `unsafe("reason") { ... }` expression with a nonempty literal
 reason without braces. This applies inside unsafe functions too. A block
 authorizes calls only in that lexical region. Bounds, arithmetic, move and

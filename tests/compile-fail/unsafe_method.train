@@ -1,11 +1,14 @@
-// error: T0010 T0010
+// error: T0083 T0083 T0083
 struct C { n: i64 }
 
 impl C {
-    unsafe fn peek(&self) -> i64 { self.n }
+    pub unsafe fn peek(&self) -> i64 { self.n }
+    unsafe fn make(n: i64) -> C { C { n: n } }
+    unsafe fn twice(&self) -> i64 { self.peek() * 2 }
 }
 
 depart {
-    let c = C { n: 1 };
+    let c = C.make(1);
     say(unsafe("reads a field") { c.peek() });
+    say(c.peek());
 }

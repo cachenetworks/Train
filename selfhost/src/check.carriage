@@ -2585,8 +2585,8 @@ impl Checker {
     fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32, in_trait: bool, ibk: Vec<u64>, ibt: Vec<u32>) {
         let f = self.tree.fns[node as u64];
         // The parser gives none of these (T0010, as in trainc); kept as a guard.
-        if f.is_unsafe || f.is_foreign || f.is_async || f.body == ast.none_id() {
-            self.unsupported(String.from("unsafe, native, async or bodiless methods"), f.span);
+        if f.is_foreign || f.is_async || f.body == ast.none_id() {
+            self.unsupported(String.from("native, async or bodiless methods"), f.span);
             return;
         }
         if selfty == Ty.Str && string_builtin(f.name) {
@@ -2894,6 +2894,9 @@ impl Checker {
             let home = lookup_mod(self.fn_mod, m.node);
             if core_method { self.help("Mark it public in the core library: `pub fn {m.name}(...)`."); }
             else if home < self.mod_names.len() { self.help("Mark it public in `{self.mod_names[home]}.carriage`: `pub fn {m.name}(...)`."); }
+        }
+        if self.tree.fns[m.node as u64].is_unsafe && self.unsafe_depth == 0 {
+            self.diag(String.from("T0083"), "call to unsafe function `{m.name}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
         }
         if margs.len() != m.params.len() {
             let mut what: String = "method `{m.name}`";
