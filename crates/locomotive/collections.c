@@ -361,7 +361,11 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
         return (U)q;
     }
     if (op==4) {
-        if (a>=p->len) fail("index out of bounds");
+        if (a>=p->len) {
+            char msg[64];
+            snprintf(msg,sizeof msg,"index out of bounds: the length is %llu",(unsigned long long)p->len);
+            fail(msg);
+        }
         return (U)(p->data+a*width);
     }
     if (op==5) {

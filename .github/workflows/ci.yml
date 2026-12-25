@@ -76,6 +76,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: cargo build --locked --release -p locomotive
       - run: sh scripts/race_check.sh target/release/trainc
+      - run: python3 scripts/check_concurrency.py --disable-aslr
+      - run: cargo build --locked -p locomotive
+      - run: python3 scripts/check_ownership.py
 
   readiness:
     runs-on: ubuntu-latest

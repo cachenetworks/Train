@@ -94,15 +94,8 @@ fn own_path() -> Vec<i64> {
     path
 }
 
-// Whether executables written by the native back end run here: this tool is
-// itself an ELF64 little-endian x86-64 executable for System V or Linux.
-fn native_target() -> bool {
-    if windows() { return false; }
-    let head = loader.read_head(own_path(), 20);
-    head.len() == 20 && head[0] == 127 && head[1] == 69 && head[2] == 76 && head[3] == 70
-        && head[4] == 2 && head[5] == 1 && (head[7] == 0 || head[7] == 3)
-        && head[18] == 62 && head[19] == 0
-}
+// Whether the native back end's executables run here.
+fn native_target() -> bool { !windows() && native.runs_here(own_path()) }
 
 // The host's target name on macOS, from the Mach-O header of this tool's own
 // file (64-bit little-endian; CPU type 0x0100000c is arm64).
@@ -929,6 +922,10 @@ fn assemble(given: Opts) -> Vec<i64> {
         }
         // The library boards itself, as a package that depends on it does.
         let name = sys.replace(p.m.name, 45, 95);
+        if name[0] >= 48 && name[0] <= 57 {
+            let bad = sys.t(name);
+            tool_error("`assemble --lib` cannot use the package name `{bad}`: `board` needs a name that starts with a letter");
+        }
         exe = sys.join_native(out_dir, clib.file_name(name));
         let obj_dir = sys.join_native(out_dir, sys.b(String.from("obj")));
         let entry = sys.join_native(obj_dir, sys.b(String.from("library.train")));

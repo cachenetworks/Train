@@ -1844,7 +1844,7 @@ impl Checker {
         self.label(String.from("unknown field"));
     }
 
-    fn place_field(&mut self, bt: Ty, fname: String, span: token.Span) -> Ty {
+    fn place_field(&mut self, bt: Ty, fname: String, base: u32, span: token.Span) -> Ty {
         match bt {
             Ty.Struct(si) => {
                 let fidx = self.field_index(si, fname);
@@ -1852,6 +1852,7 @@ impl Checker {
                     self.no_field(bt, fname, span);
                     return Ty.Error;
                 }
+                self.field_visible(si, fidx, base, span);
                 self.structs[si as u64].field_types[fidx as u64]
             },
             Ty.Error => Ty.Error,
@@ -1900,7 +1901,7 @@ impl Checker {
             },
             ast.EKind.Field(base, fname) => {
                 let bt = self.place_ty(base, span);
-                self.place_field(bt, fname, self.tree.named[id as u64])
+                self.place_field(bt, fname, base, self.tree.named[id as u64])
             },
             ast.EKind.Index(base, idx) => {
                 let bt = self.place_ty(base, span);
@@ -2000,7 +2001,7 @@ impl Checker {
                     },
                     _ => {
                         let bt = self.place_ty(base, span);
-                        ty = self.place_field(bt, fname, self.tree.named[target as u64]);
+                        ty = self.place_field(bt, fname, base, self.tree.named[target as u64]);
                     },
                 }
             },

@@ -252,16 +252,8 @@ fn own_path() -> Vec<i64> {
     path
 }
 
-// Whether the native back end's output runs here: this compiler is itself an
-// ELF64 little-endian x86-64 executable for System V or Linux (the header of
-// its own file says so). The back end has no other target.
-fn native_target() -> bool {
-    if windows() { return false; }
-    let head = loader.read_head(own_path(), 20);
-    head.len() == 20 && head[0] == 127 && head[1] == 69 && head[2] == 76 && head[3] == 70
-        && head[4] == 2 && head[5] == 1 && (head[7] == 0 || head[7] == 3)
-        && head[18] == 62 && head[19] == 0
-}
+// Whether the native back end's executables run here.
+fn native_target() -> bool { !windows() && native.runs_here(own_path()) }
 
 // Write `bytes` to the file at `path`, replacing it: true when all is written.
 fn write_bytes(path: Vec<i64>, bytes: Vec<i64>) -> bool {

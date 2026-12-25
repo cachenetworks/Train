@@ -634,12 +634,37 @@ impl Gen<'_> {
         }
     }
 
-    /// Emit a call to `write(fd, ptr, len)`.
+    /// Emit a call to `write(fd, ptr, len)`. Standard output repeats it until
+    /// everything is written, since a write may take only a part; an error ends
+    /// the loop.
     fn raw_write(&mut self, b: &mut FunctionBuilder, fd: i64, ptr: Value, len: Value) {
         let write = self.module.declare_func_in_func(self.rt().write, b.func);
-        let fd = b.ins().iconst(types::I32, fd);
-        let len = if self.windows { b.ins().ireduce(types::I32, len) } else { len };
-        b.ins().call(write, &[fd, ptr, len]);
+        let fd_value = b.ins().iconst(types::I32, fd);
+        if fd != 1 {
+            let len = if self.windows { b.ins().ireduce(types::I32, len) } else { len };
+            b.ins().call(write, &[fd_value, ptr, len]);
+            return;
+        }
+        let (again, more, done) = (b.create_block(), b.create_block(), b.create_block());
+        b.append_block_param(again, types::I64);
+        b.append_block_param(again, types::I64);
+        b.ins().jump(again, &[ptr.into(), len.into()]);
+        b.switch_to_block(again);
+        let (at, left) = (b.block_params(again)[0], b.block_params(again)[1]);
+        let count = if self.windows { b.ins().ireduce(types::I32, left) } else { left };
+        let call = b.ins().call(write, &[fd_value, at, count]);
+        let wrote = b.inst_results(call)[0];
+        let wrote = if self.windows { b.ins().sextend(types::I64, wrote) } else { wrote };
+        let progress = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, wrote, 0);
+        b.ins().brif(progress, more, &[], done, &[]);
+        b.seal_block(more);
+        b.switch_to_block(more);
+        let at = b.ins().iadd(at, wrote);
+        let left = b.ins().isub(left, wrote);
+        b.ins().brif(left, again, &[at.into(), left.into()], done, &[]);
+        b.seal_block(again);
+        b.seal_block(done);
+        b.switch_to_block(done);
     }
 
     fn define_runtime(&mut self) -> Result<(), String> {

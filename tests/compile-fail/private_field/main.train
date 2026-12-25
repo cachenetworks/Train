@@ -1,5 +1,7 @@
-// error: T0033 T0033 T0033
+// error: T0033 T0033 T0033 T0033 T0033
 board depot;
+
+struct Yard { engine: depot.Engine }
 
 depart {
     let mut e = depot.make();
@@ -7,4 +9,9 @@ depart {
     say(e.fuel);
     e.fuel = 3;
     let f = depot.Engine { name: "x", fuel: 1 };
+    let mut yard = Yard { engine: depot.make() };
+    yard.engine.name = "Mallard";
+    yard.engine.fuel = 3;
+    let mut all: Vec<depot.Engine> = Vec.new();
+    all[0].fuel += 1;
 }

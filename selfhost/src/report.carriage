@@ -54,42 +54,13 @@ fn chars_between(src: Vec<i64>, from: u64, to: u64) -> u64 {
 
 // The path as trainc shows it: forward slashes.
 fn shown_path(path: Vec<i64>) -> String {
-    let mut s = String.new();
+    let mut shown = path;
     let mut i: u64 = 0;
-    while i < path.len() {
-        let c = path[i];
-        if c == 92 { s.push('/'); }
-        else if c >= 32 && c < 127 { s.push(c as u8 as char); }
-        else { s.push('?'); }
+    while i < shown.len() {
+        if shown[i] == 92 { shown[i] = 47; }
         i += 1;
     }
-    s
-}
-
-// The characters of `src[from..to]` as text (UTF-8 decoded; a malformed byte
-// shows as `?`).
-fn text_between(src: Vec<i64>, from: u64, to: u64) -> String {
-    let mut s = String.new();
-    let mut i = from;
-    while i < to && i < src.len() {
-        let c = src[i];
-        let mut extra: u64 = 0;
-        let mut v: i64 = c;
-        if c >= 240 { extra = 3; v = c - 240; }
-        else if c >= 224 { extra = 2; v = c - 224; }
-        else if c >= 192 { extra = 1; v = c - 192; }
-        else if c >= 128 { v = 63; }
-        let mut k: u64 = 0;
-        while k < extra && i + 1 < to && i + 1 < src.len() && src[i + 1] >= 128 && src[i + 1] < 192 {
-            i += 1;
-            v = v * 64 + (src[i] - 128);
-            k += 1;
-        }
-        if k < extra || v > 1114111 || (v >= 55296 && v < 57344) { v = 63; }
-        s.push(v as u32 as char);
-        i += 1;
-    }
-    s
+    loader.text(shown)
 }
 
 struct Place { line: u64, col: u64 }
@@ -166,7 +137,7 @@ pub fn show(d: token.Diag, path: Vec<i64>, src: Vec<i64>) {
     if line > 2 { l = line - 2; }
     while l <= line {
         let from = line_start(src, l);
-        say("{right(l, gutter)} | {text_between(src, from, line_end(src, from))}");
+        say("{right(l, gutter)} | {loader.text_between(src, from, line_end(src, from))}");
         l += 1;
     }
     let mut width: u64 = 1;

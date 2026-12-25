@@ -4,38 +4,11 @@ carriage lsp_text;
 // of bytes, output is built in an `Out`, and positions are LSP positions (zero
 // based lines, UTF-16 columns). Port of `crates/train-lsp/src/position.rs` and
 // the URI functions in `crates/train-lsp/src/main.rs`.
+board loader;
 
-// The printable ASCII characters in order, starting at byte 32.
-fn table() -> String {
-    String.from(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{{|}}~")
-}
-
-// The bytes of an ASCII text (the language cannot read a String's bytes).
+// The bytes of `s`.
 pub fn lit(s: String) -> Vec<i64> {
-    let t = table();
-    let mut out: Vec<i64> = Vec.new();
-    let mut i: u64 = 0;
-    while i < s.len() {
-        let c = s.slice(i, i + 1);
-        if c == String.from("\n") {
-            out.push(10);
-        } else if c == String.from("\r") {
-            out.push(13);
-        } else if c == String.from("\t") {
-            out.push(9);
-        } else {
-            let mut j: u64 = 0;
-            while j < t.len() {
-                if t.slice(j, j + 1) == c {
-                    out.push(32 + (j as i64));
-                    break;
-                }
-                j += 1;
-            }
-        }
-        i += 1;
-    }
-    out
+    loader.bytes(s)
 }
 
 pub fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
