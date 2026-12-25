@@ -2280,6 +2280,10 @@ strings. Imports took numbers and literals only.
   form is ten times as large and says nothing more. The command exists in the Train-written
   `train` only, the one that is released. What it cannot express is left out with a comment,
   never approximated: a wrong layout would corrupt memory.
+- **`printf` and its relatives need one more library with MSVC**, whose headers have them only
+  as inline functions: `legacy_stdio_definitions`. `trainc` always names it. `trainself` cannot
+  tell which C library its clang uses, so for a program with a variadic import it adds
+  a C file of three lines in which `_MSC_VER` decides.
 
 Rejected: `str` results, which would need a rule for who frees them and would
 trust C to return UTF-8.

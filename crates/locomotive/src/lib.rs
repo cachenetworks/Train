@@ -804,7 +804,10 @@ fn link_debug(
             // Static CRT so the executable has no runtime DLL dependencies.
             // Sockets have their own system library, which a package cannot
             // ask for; an unused import library costs nothing (D-102).
-            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "kernel32.lib", "ws2_32.lib"]);
+            // `printf` and its relatives are inline in Microsoft's C headers;
+            // imports find them in the "legacy" library.
+            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "legacy_stdio_definitions.lib"])
+            .args(["kernel32.lib", "ws2_32.lib"]);
         if let Some(symbols) = exports {
             cmd.arg("/DLL").args(symbols.iter().map(|s| format!("/EXPORT:{s}")));
         }

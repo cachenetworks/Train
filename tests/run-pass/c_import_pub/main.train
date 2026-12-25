@@ -15,4 +15,8 @@ depart {
     }
     let d: Ptr<csrc.Div> = Ptr.alloc(1);
     say(unsafe("zeroed") { d.read() }.rem);
+    unsafe("not used again") {
+        p.free();
+        d.free();
+    };
 }
