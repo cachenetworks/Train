@@ -338,7 +338,7 @@ fn raw_calls_resolve_to_their_primitive() {
     let (info, diags) = check_modules_with(std::slice::from_ref(&module), p.expr_count, Some(&core_prelude()), options);
     assert!(diags.is_empty(), "{diags:#?}");
     // The core library calls the primitive too: count the program's calls.
-    let program = info.resolved.iter().filter(|(id, _)| id.0 < CORE_FIRST_EXPR);
+    let program = info.resolved.iter().filter(|(id, _)| id.0 < p.expr_count);
     assert_eq!(program.filter(|(_, r)| **r == Resolved::Raw(RawOp::Alloc)).count(), 1);
 }
 
