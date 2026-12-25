@@ -46,8 +46,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   literals, and passing, returning or iterating copies every element.
 - **`iter(value)` is reserved** in the iterable of a `for`. Errors are not
   converted by `?`.
-- **C imports** take numbers, `bool`, `Ptr<T>` and `str` arguments. Structs cross
-  through a `Ptr` only; unions are not supported yet ([TODO](TODO.md)). `str` becomes a
+- **C imports** take numbers, `bool`, `Ptr<T>` and `str` arguments. Structs and unions cross
+  through a `Ptr` only, not by value ([TODO](TODO.md)). `str` becomes a
   NUL-terminated `const char*`, so an embedded `\0` ends it early; C must not
   keep or write through the pointer. Nothing checks that a declaration matches
   the C function. **C exports** (D-113) take numbers, `bool` and `Ptr<T>`; there are no

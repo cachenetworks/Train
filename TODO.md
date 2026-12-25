@@ -139,7 +139,8 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] The rest of the C interface, in this order, in both compilers and all back ends (requested 2026-12-25, after 2.4.0):
   - [x] Raw pointers: `Ptr<T>`; reading, writing and offsets only in `unsafe`
   - [x] C strings as results: `Ptr<u8>` and a copy into a `String`
-  - [ ] C structs and unions with the layout of C, through pointers and by value
+  - [x] C structs and unions with the layout of C, through pointers
+  - [ ] *Proposed* Structs by value: four calling conventions in three back ends (D-116)
   - [x] Callbacks: a `pub extern "C" fn` passed to C as a function pointer
   - [x] Variadic imports such as `printf`
   - [ ] Bindings written from a C header (`train bind`)

@@ -2263,6 +2263,13 @@ strings. Imports took numbers and literals only.
   `fn(A) -> R`. A closure has an environment that C cannot carry, and an ordinary
   function has no C entry point, so both are errors, not hidden trampolines.
 
+- **A union value holds every member, decoded.** Loading reads each member from
+  the same bytes, so a member is an ordinary field and reading one is safe. Only a
+  literal needs code of its own. The price is copies as wide as all members
+  together, and that one member cannot be assigned alone.
+- **Structs do not cross by value yet.** System V, Windows x64, AAPCS64 and Apple's
+  variant each split a struct over registers differently, and Cranelift leaves
+  that to the compiler. A one-line C function that takes a pointer does it today.
 - **A variadic call goes through the runtime in `trainc`.** Cranelift has no such
   calls. `train_variadic` gets the arguments as words and places them as the platform
   wants. The limits (8 named, 16 in all, no named floats) keep it one small function

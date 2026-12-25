@@ -712,10 +712,65 @@ impl Checker {
         self.c_scalar(ty)
     }
 
+    fn is_union(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => self.structs[i as u64].tmpl == ast.none_id() && self.tree.structs[self.structs[i as u64].node as u64].is_union,
+            _ => false,
+        }
+    }
+
+    // The type of a place that is made of a variable, fields and elements.
+    fn path_ty(&self, id: u32) -> Ty {
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(n) => {
+                let index = self.local(n);
+                if index != ast.none_id() { return self.locals[index as u64].ty; }
+            },
+            ast.EKind.Field(base, fname) => {
+                match self.path_ty(base) {
+                    Ty.Struct(si) => {
+                        let k = self.field_index(si, fname);
+                        if k != ast.none_id() { return self.structs[si as u64].field_types[k as u64]; }
+                    },
+                    _ => {},
+                }
+            },
+            ast.EKind.Index(base, _) => {
+                match self.path_ty(base) {
+                    Ty.Vec(code) => { return ty_from_code(code); },
+                    Ty.Array(ai) => { return self.array_elem(ai); },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        Ty.Error
+    }
+
+    // The members of a union share their bytes, so none changes on its own.
+    fn union_write(&mut self, target: u32) {
+        let mut cur = target;
+        loop {
+            match self.tree.exprs[cur as u64].kind {
+                ast.EKind.Field(base, _) => {
+                    let ty = self.path_ty(base);
+                    if self.is_union(ty) && self.path_ty(cur) != Ty.Error {
+                        self.diag(String.from("T0085"), "a member of the union `{self.tname(ty)}` cannot be changed on its own", self.tree.wide[target as u64]);
+                        self.help("Assign a whole value: `{self.tname(ty)} {{ member: value }}`.");
+                        return;
+                    }
+                    cur = base;
+                },
+                ast.EKind.Index(base, _) => { cur = base; },
+                _ => { return; },
+            }
+        }
+    }
+
     // An `extern "C" struct` holds types of C only and is not generic.
     fn c_fields(&mut self, decl: ast.StructDecl, types: Vec<Ty>) {
         if decl.generics.len() > 0 {
-            self.diag(String.from("T0085"), String.from("an `extern \"C\" struct` takes no type parameters"), self.tree.gen_span(self.cur_mod, ast.bare_name(decl.generics[0]), decl.span, 0));
+            self.diag(String.from("T0085"), String.from("a type of C takes no type parameters"), self.tree.gen_span(self.cur_mod, ast.bare_name(decl.generics[0]), decl.span, 0));
         }
         let mut k: u64 = 0;
         while k < types.len() {
@@ -2029,6 +2084,7 @@ impl Checker {
             ast.EKind.Index(_, _) => 1,
             _ => 2,
         };
+        self.union_write(target);
         self.note_write(target);
         let mut ty = Ty.Error;
         let mut slot = ast.none_id();
@@ -2266,6 +2322,10 @@ impl Checker {
                 missing.push_str(info.field_names[k]);
             }
             k += 1;
+        }
+        if self.is_union(Ty.Struct(idx)) {
+            if inits.len() != 1 { self.diag(String.from("T0038"), "a value of the union `{plain_name(sname)}` is made from exactly one member", name_at); }
+            return Ty.Struct(idx);
         }
         if missing.len() > 0 {
             self.diag(String.from("T0038"), "missing field(s) in `{plain_name(sname)}`: {missing}", name_at);
@@ -3530,6 +3590,7 @@ impl Checker {
     // A `&mut self` method needs a place rooted in a mutable local; a field
     // path (`a.b.m()`) is judged by its root, as trainc does.
     fn require_mut_place(&mut self, recv: u32, span: token.Span, method: String, user: bool) {
+        self.union_write(recv);
         let mut cur = recv;
         loop {
             let e = self.tree.exprs[cur as u64];

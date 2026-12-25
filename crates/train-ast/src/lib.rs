@@ -113,6 +113,8 @@ pub struct StructDecl {
     pub public: bool,
     /// `extern "C" struct`: in memory it has the layout of C.
     pub extern_c: bool,
+    /// `extern "C" union`; also `extern_c`.
+    pub union: bool,
     pub name: String,
     pub name_span: Span,
     /// Type parameters: `struct Name<T, U>`.

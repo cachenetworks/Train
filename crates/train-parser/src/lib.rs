@@ -322,7 +322,7 @@ impl Parser<'_> {
                             return self.advanced_error(self.span(), "only the C ABI is supported");
                         }
                         self.bump();
-                        if self.at_kw(Kw::Struct) {
+                        if self.at_c_type() {
                             return self.c_struct(true, pub_span);
                         }
                         if !self.at_kw(Kw::Fn) {
@@ -349,7 +349,7 @@ impl Parser<'_> {
                     return self.advanced_error(self.span(), "only the C ABI is supported");
                 }
                 self.bump();
-                if !self.at_kw(Kw::Struct) {
+                if !self.at_c_type() {
                     self.error_expected("`struct`", "in a C type");
                     return Err(Bail);
                 }
@@ -564,10 +564,16 @@ impl Parser<'_> {
         Ok(None)
     }
 
-    /// `struct` after `extern "C"`.
+    /// `struct` or `union`, which is a word only here.
+    fn at_c_type(&self) -> bool {
+        self.at_kw(Kw::Struct) || matches!(self.peek(), T::Ident(n) if n == "union")
+    }
+
+    /// `struct` or `union` after `extern "C"`.
     fn c_struct(&mut self, public: bool, start: Span) -> PResult<Option<Item>> {
+        let union = !self.at_kw(Kw::Struct);
         let s = self.struct_decl(public, start)?;
-        Ok(Some(Item::Struct(StructDecl { extern_c: true, ..s })))
+        Ok(Some(Item::Struct(StructDecl { extern_c: true, union, ..s })))
     }
 
     fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
@@ -587,7 +593,7 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(&T::RBrace, "to close the field list")?;
-        Ok(StructDecl { public, extern_c: false, name, name_span, generics, fields, span: start.to(end) })
+        Ok(StructDecl { public, extern_c: false, union: false, name, name_span, generics, fields, span: start.to(end) })
     }
 
     fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {

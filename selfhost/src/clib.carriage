@@ -56,7 +56,9 @@ fn c_type(tree: ast.Ast, id: u32) -> String {
     if name == String.from("u64") { return String.from("uint64_t"); }
     if name == String.from("f32") { return String.from("float"); }
     if name == String.from("f64") { return String.from("double"); }
-    name
+    if name == String.from("bool") { return name; }
+    // A struct of the carriage: the header has no definition of it.
+    String.from("void")
 }
 
 // The declarations of the exported functions, one line each, by name so that

@@ -376,7 +376,7 @@ impl Parser {
                 return;
             }
             self.bump();
-            if self.at(114) {
+            if self.at(114) || (self.at(1) && self.ident_at(self.pos) == String.from("union")) {
                 self.struct_decl(public, true, start);
                 return;
             }
@@ -530,6 +530,8 @@ impl Parser {
     }
 
     fn struct_decl(&mut self, public: bool, extern_c: bool, start: token.Span) {
+        // `union` is a word only after `extern "C"`.
+        let is_union = !self.at(114);
         self.bump();
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `struct`"));
@@ -562,6 +564,7 @@ impl Parser {
         let si = self.ast.add_struct(ast.StructDecl {
             public: public,
             extern_c: extern_c,
+            is_union: is_union,
             name: name,
             generics: generics,
             fields: fields,

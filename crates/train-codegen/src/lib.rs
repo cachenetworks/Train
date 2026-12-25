@@ -175,6 +175,7 @@ pub fn compile_object(
         || info.expr_types.iter().flatten().any(|&t| matches!(t, Ty::String | Ty::Vec(_) | Ty::Slice(_)))
         || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_) | Resolved::Raw(_)))
         || !info.closures.is_empty()
+        || info.structs.iter().any(|s| s.union)
         || !info.fn_values.is_empty()
     {
         let tir = train_tir::build_program(modules, info, locate);

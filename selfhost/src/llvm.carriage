@@ -2575,6 +2575,18 @@ impl Emitter {
             if !self.finish_infer(tidx, ast.none_id(), id) { return self.reject(self.tree.exprs[id as u64].span); }
             idx = self.inst_struct(tidx, self.umap);
         }
+        let shape = Value { code: String.new(), kind: 0, sidx: idx, eidx: ast.none_id(), ecode: ast.none_id() };
+        if self.c_union(shape) {
+            // The other members are what C reads from these bytes.
+            let bytes: String = "[{self.c_size(shape) / 8 + 1} x i64]";
+            let p = self.slot(bytes);
+            self.line("  store {bytes} zeroinitializer, ptr {p}");
+            self.c_move(vals[0], p, 0, 1);
+            self.c_move(vals[0], p, 0, 2);
+            let place = self.slot(self.ctype(idx, ast.none_id()));
+            self.c_move(Value { code: place, kind: 0, sidx: idx, eidx: ast.none_id(), ecode: ast.none_id() }, p, 0, 0);
+            return Value { code: place, kind: 0, sidx: idx, eidx: ast.none_id(), ecode: ast.none_id() };
+        }
         let mut cur = String.from("zeroinitializer");
         i = 0;
         while i < vals.len() {
@@ -2914,6 +2926,8 @@ impl Emitter {
     // Is it a struct of C, also one without fields?
     fn c_struct(&self, v: Value) -> bool { v.sidx != ast.none_id() && self.estructs[v.sidx as u64].tmpl == ast.none_id() }
 
+    fn c_union(&self, v: Value) -> bool { self.c_struct(v) && self.tree.structs[v.sidx as u64].is_union }
+
     // Alignment in C, in bytes.
     fn c_align(&self, v: Value) -> i64 {
         if !self.c_struct(v) { if v.sidx != ast.none_id() { return 8; } return c_bits(v.kind) / 8; }
@@ -2926,13 +2940,19 @@ impl Emitter {
     fn c_size(&self, v: Value) -> i64 {
         if !self.c_struct(v) { return self.c_align(v); }
         let mut at: i64 = 0;
-        for part in self.c_parts(v) { at = c_up(at, self.c_align(part)) + self.c_size(part); }
+        for part in self.c_parts(v) {
+            let size = self.c_size(part);
+            if !self.c_union(v) { at = c_up(at, self.c_align(part)) + size; }
+            else if size > at { at = size; }
+        }
         c_up(at, self.c_align(v))
     }
 
     // Move a value of this shape between its place `v.code` and the memory of
-    // C at the pointer `p` + `off`.
-    fn c_move(&mut self, v: Value, p: String, off: i64, store: bool) {
+    // C at the pointer `p` + `off`: load it (0), or store its `bool`s (1) and the
+    // rest (2). A `bool` in a union may stand for any nonzero byte, so the
+    // members that know the byte are stored after it.
+    fn c_move(&mut self, v: Value, p: String, off: i64, how: i64) {
         if self.c_struct(v) {
             let mut at = off;
             let mut k: u64 = 0;
@@ -2940,19 +2960,21 @@ impl Emitter {
                 self.serial += 1;
                 let f: String = "%r{self.serial}";
                 self.line("  {f} = getelementptr %St{v.sidx}, ptr {v.code}, i32 0, i32 {k}");
-                at = c_up(at, self.c_align(part));
-                self.c_move(Value { code: f, kind: part.kind, sidx: part.sidx, eidx: part.eidx, ecode: part.ecode }, p, at, store);
-                at += self.c_size(part);
+                if !self.c_union(v) { at = c_up(at, self.c_align(part)); }
+                self.c_move(Value { code: f, kind: part.kind, sidx: part.sidx, eidx: part.eidx, ecode: part.ecode }, p, at, how);
+                if !self.c_union(v) { at += self.c_size(part); }
                 k += 1;
             }
             return;
         }
+        let flag = v.kind == 1 && v.sidx == ast.none_id();
+        if how != 0 && flag != (how == 1) { return; }
         let bytes = self.c_align(v);
         let bits = bytes * 8;
         self.serial += 1;
         let r: String = "%r{self.serial}";
         self.line("  {r} = getelementptr i8, ptr {p}, i64 {off}");
-        if store {
+        if how != 0 {
             let mut x = self.ld(word_of(v));
             if bits != 64 {
                 self.line("  {r}n = trunc i64 {x} to i{bits}");
@@ -2963,7 +2985,7 @@ impl Emitter {
         }
         self.line("  {r}v = load i{bits}, ptr {r}, align {bytes}");
         let mut x: String = "{r}v";
-        if v.kind == 1 && v.sidx == ast.none_id() {
+        if flag {
             // Any nonzero byte is true.
             self.line("  {r}b = icmp ne i8 {x}, 0");
             self.line("  {r}w = zext i1 {r}b to i64");
@@ -2986,12 +3008,13 @@ impl Emitter {
         let p: String = "%r{self.serial}";
         self.line("  {p} = inttoptr i64 {addr} to ptr");
         if mname == String.from("store") {
-            self.c_move(vals[1], p, 0, true);
+            self.c_move(vals[1], p, 0, 1);
+            self.c_move(vals[1], p, 0, 2);
             return zero();
         }
         let place = self.slot(self.ctype(elem.sidx, elem.eidx));
         let made = Value { code: place, kind: elem.kind, sidx: elem.sidx, eidx: elem.eidx, ecode: elem.ecode };
-        self.c_move(made, p, 0, false);
+        self.c_move(made, p, 0, 0);
         made
     }
 

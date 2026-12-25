@@ -12,7 +12,8 @@ minor versions may contain breaking changes.
 - Pointers for C functions: `Ptr<T>`, in imports, exports and headers. Reading,
   writing and freeing need `unsafe`; `p.text()` copies a C string into a `String`,
   and `s.to_c()` makes one.
-- `extern "C" struct`: a struct with the memory layout of C, for use behind a `Ptr`.
+- `extern "C" struct` and `extern "C" union`: types with the memory layout of C, for use
+  behind a `Ptr`.
 - Callbacks: an import can take a C function pointer (`f: fn(i32) -> i32`), and the
   argument is the name of a `pub extern "C" fn`.
 - C functions with variable arguments: `fn printf(format: str, ...) -> i32`.

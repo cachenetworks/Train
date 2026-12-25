@@ -429,6 +429,33 @@ impl FnGen<'_, '_> {
         };
         Ok(vec![v])
     }
+    /// The value of the C type `ty` at `addr`.
+    fn c_load(&self, b: &mut FunctionBuilder, ty: Ty, addr: Value) -> R<Vals> {
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        let mut out = Vec::new();
+        for (at, leaf) in self.info().c_layout(ty).leaves {
+            let ty = *self.leaves(leaf).first().ok_or("load of no C type")?;
+            let v = b.ins().load(ty, flags, addr, at as i32);
+            // Any nonzero byte is true.
+            out.push(if leaf == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v });
+        }
+        Ok(out)
+    }
+
+    /// Write a value of the C type `ty` to `addr`. A `bool` in a union may stand
+    /// for any nonzero byte, so the members that know the byte come after it.
+    fn c_store(&self, b: &mut FunctionBuilder, ty: Ty, addr: Value, vals: &[Value]) {
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        let leaves = self.info().c_layout(ty).leaves;
+        for bools in [true, false] {
+            for ((at, leaf), v) in leaves.iter().zip(vals) {
+                if (*leaf == Ty::Bool) == bools {
+                    b.ins().store(flags, *v, addr, *at as i32);
+                }
+            }
+        }
+    }
+
     /// A C function with `...`. Cranelift has no variadic calls, so the
     /// runtime makes them: `train_variadic` takes the arguments as words.
     fn variadic_call(
@@ -745,20 +772,9 @@ impl FnGen<'_, '_> {
                     RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
                     RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
                     RawOp::Size => vec![b.ins().iconst(types::I64, self.info().c_layout(elem).size as i64)],
-                    RawOp::Load => {
-                        let mut out = Vec::new();
-                        for (at, leaf) in self.info().c_layout(elem).leaves {
-                            let ty = *self.leaves(leaf).first().ok_or("load of no C type")?;
-                            let v = b.ins().load(ty, flags, vals[0], at as i32);
-                            // Any nonzero byte is true.
-                            out.push(if leaf == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v });
-                        }
-                        out
-                    }
+                    RawOp::Load => self.c_load(b, elem, vals[0])?,
                     RawOp::Store => {
-                        for ((at, _), v) in self.info().c_layout(elem).leaves.into_iter().zip(&vals[1..]) {
-                            b.ins().store(flags, *v, vals[0], at as i32);
-                        }
+                        self.c_store(b, elem, vals[0], &vals[1..]);
                         Vec::new()
                     }
                 }
@@ -827,6 +843,18 @@ impl FnGen<'_, '_> {
                 AggKind::Struct(t) => {
                     let Ty::Struct(sid) = *t else { return Err("internal error: struct aggregate".into()) };
                     let fields: Vec<Ty> = self.info().structs[sid as usize].fields.iter().map(|f| f.1).collect();
+                    if self.info().structs[sid as usize].union {
+                        // The other members are what C reads from these bytes.
+                        let given = ops.iter().position(|o| !matches!(o, Operand::Const(Const::Undef))).unwrap_or(0);
+                        let vals = self.tir_operand(b, body, &ops[given], fields[given])?;
+                        let words = self.info().c_layout(*t).size.div_ceil(8) as usize;
+                        let slot = Self::new_slot(b, words);
+                        let at = b.ins().stack_addr(types::I64, slot, 0);
+                        let zero = b.ins().iconst(types::I64, 0);
+                        Self::store_cells(b, at, &vec![zero; words]);
+                        self.c_store(b, fields[given], at, &vals);
+                        return self.c_load(b, *t, at);
+                    }
                     let mut v = Vec::new();
                     for (o, f) in ops.iter().zip(fields) {
                         v.extend(self.tir_operand(b, body, o, f)?);

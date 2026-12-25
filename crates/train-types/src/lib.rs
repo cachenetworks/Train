@@ -226,6 +226,9 @@ pub struct StructDef {
     pub public: bool,
     /// `extern "C" struct`
     pub extern_c: bool,
+    /// `extern "C" union`: a value holds every member, each read from the same
+    /// bytes. They change together, so assigning one of them is an error.
+    pub union: bool,
     pub fields: Vec<(String, Ty)>,
     /// Whether each field is `pub`, parallel to `fields`.
     pub field_public: Vec<bool>,
@@ -546,11 +549,12 @@ impl TypeInfo {
     pub fn c_layout(&self, ty: Ty) -> CLayout {
         if let (Ty::Struct(i), None) = (ty, self.pointee(ty)) {
             let mut out = CLayout { size: 0, align: 1, leaves: Vec::new() };
-            for (_, field) in &self.structs[i as usize].fields {
+            let def = &self.structs[i as usize];
+            for (_, field) in &def.fields {
                 let part = self.c_layout(*field);
-                let at = out.size.next_multiple_of(part.align);
+                let at = if def.union { 0 } else { out.size.next_multiple_of(part.align) };
                 out.leaves.extend(part.leaves.into_iter().map(|(offset, leaf)| (at + offset, leaf)));
-                out.size = at + part.size;
+                out.size = out.size.max(at + part.size);
                 out.align = out.align.max(part.align);
             }
             out.size = out.size.next_multiple_of(out.align);
@@ -1311,6 +1315,7 @@ impl Checker {
                     module: m.name.clone(),
                     public,
                     extern_c: matches!(item, Item::Struct(s) if s.extern_c),
+                    union: matches!(item, Item::Struct(s) if s.union),
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics,
@@ -1584,7 +1589,7 @@ impl Checker {
     /// An `extern "C" struct` holds types of C only and is not generic.
     fn c_fields(&mut self, s: &StructDecl, id: u32) {
         if let Some((_, span)) = s.generics.first() {
-            self.err(Diagnostic::error("T0085", "an `extern \"C\" struct` takes no type parameters", *span));
+            self.err(Diagnostic::error("T0085", "a type of C takes no type parameters", *span));
         }
         for f in &s.fields {
             let found = self.info.structs[id as usize].fields.iter().find(|(n, _)| *n == f.name).map(|(_, t)| *t);
@@ -2616,7 +2621,32 @@ impl Checker {
             self.reservations.push(id);
         }
     }
+    /// The members of a union share their bytes, so none changes on its own.
+    fn union_member(&self, e: &Expr) -> Option<Ty> {
+        match &e.kind {
+            ExprKind::Field { base, .. } => match self.info.ty(base) {
+                t @ Ty::Struct(i)
+                    if self.info.structs[i as usize].union && self.info.field_index.contains_key(&e.id) =>
+                {
+                    Some(t)
+                }
+                _ => self.union_member(base),
+            },
+            ExprKind::Index { base, .. } => self.union_member(base),
+            _ => None,
+        }
+    }
     fn check_write_loan(&mut self, e: &Expr) {
+        if let Some(ty) = self.union_member(e) {
+            self.err(
+                Diagnostic::error(
+                    "T0085",
+                    format!("a member of the union `{ty}` cannot be changed on its own"),
+                    e.span,
+                )
+                .help(format!("Assign a whole value: `{ty} {{ member: value }}`.")),
+            );
+        }
         let Some((name, _)) = self.place_root(e) else { return };
         if self.lookup(name).is_some_and(|l| {
             self.reservations.contains(&l.id)
@@ -2940,6 +2970,16 @@ impl Checker {
                         Some(d) => self.expect_ty(&f.value, t, d),
                         None => {}
                     }
+                }
+                if self.info.structs[id as usize].union {
+                    if fields.len() != 1 {
+                        self.err(Diagnostic::error(
+                            "T0038",
+                            format!("a value of the union `{name}` is made from exactly one member"),
+                            *name_span,
+                        ));
+                    }
+                    return Ty::Struct(id);
                 }
                 let missing: Vec<&str> = defs.iter().map(|d| d.0.as_str()).filter(|n| !seen.contains(n)).collect();
                 if !missing.is_empty() {
@@ -4349,6 +4389,7 @@ impl Checker {
                     module: d.module.clone(),
                     public: d.public,
                     extern_c: false,
+                    union: false,
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics: Vec::new(),

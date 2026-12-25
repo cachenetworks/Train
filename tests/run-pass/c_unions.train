@@ -1,0 +1,49 @@
+// `extern "C" union`: every member is read from the same bytes.
+unsafe extern "C" fn memcpy(to: Ptr<u8>, from: Ptr<u8>, bytes: u64) -> Ptr<u8>;
+
+extern "C" struct Pair { low: u16, high: u16 }
+
+extern "C" union Value {
+    whole: i32,
+    parts: Pair,
+    real: f64,
+    flag: bool,
+    at: Ptr<u8>,
+}
+
+extern "C" union Small { byte: u8, flag: bool }
+
+extern "C" struct Event { kind: u8, value: Value, last: Small }
+
+impl Event {
+    fn pair(&self) -> Pair { self.value.parts }
+}
+
+depart {
+    let v = Value { whole: 65538 };
+    say("{v.whole} {v.parts.low} {v.parts.high} {v.flag}");
+    say(Value { real: 1.5 }.at.addr());
+
+    let p: Ptr<Event> = Ptr.alloc(2);
+    say(p.offset(1).addr() - p.addr());
+    let mut event = Event { kind: 7, value: Value { real: -0.25 }, last: Small { byte: 200 } };
+    say("{event.last.flag} {event.last.byte}");
+    unsafe("both blocks hold these events") {
+        p.write(event);
+        memcpy(p.offset(1).cast(), p.cast(), 24);
+        event = p.offset(1).read();
+    };
+    say("{event.kind} {event.value.real} {event.last.flag} {event.last.byte}");
+    event.value = Value { parts: Pair { low: 1, high: 2 } };
+    say("{event.value.whole} {event.pair().high}");
+    // A union alone in memory is also seen through a pointer to a member.
+    let one: Ptr<Value> = Ptr.alloc(1);
+    unsafe("one value fits") {
+        one.write(Value { flag: true });
+        let whole: Ptr<i32> = one.cast();
+        whole.write(whole.read() + 256);
+        say(one.read().parts.low);
+        one.free();
+        p.free();
+    };
+}

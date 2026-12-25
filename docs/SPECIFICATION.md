@@ -985,7 +985,7 @@ depart {
 ```
 
 `Ptr<T>` of the core library is an address: C's `T *`. `T` is a fixed-width
-number, `bool`, another `Ptr` or an `extern "C" struct` (below); anything else
+number, `bool`, another `Ptr` or an `extern "C"` struct or union (below); anything else
 is `T0085`. A pointer is a plain
 value. It owns nothing, nothing frees its memory, and nothing knows whether the
 memory is still there. `Ptr<u8>` serves as `char *` and as `void *`.
@@ -1020,6 +1020,21 @@ are types that a `Ptr` can point at, and the struct has no type parameters
 the padding is not written. One without fields stands for a type that a library
 keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
 export through a `Ptr`, not yet by value.
+
+#### Unions
+
+```train
+extern "C" union Data { number: i32, real: f64, at: Ptr<u8> }
+extern "C" struct Event { kind: u32, data: Data }
+```
+
+The members of an `extern "C" union` start at the same byte, and it is as large and
+as aligned as C makes it. `union` is a word only after `extern "C"`. A value is made from
+exactly one member, `Data { real: 1.5 }` (`T0038`); bytes outside that member are zero.
+Reading another member gives what C reads from the same bytes, and needs no
+`unsafe`: members are plain values, any nonzero byte is a true `bool`, and an address
+only matters when a `Ptr` is used. A member cannot be changed on its own
+(`T0085`); assign a whole value.
 
 #### Callbacks
 
