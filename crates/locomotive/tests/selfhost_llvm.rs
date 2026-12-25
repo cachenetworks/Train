@@ -727,6 +727,8 @@ fn build_ir(tools: &Tools, ir: &str, stem: &str) -> Result<PathBuf, String> {
         .args(["-O1", "-Wno-override-module"])
         .arg(&ll)
         .args(&tools.runtime)
+        // As trainself links a program that imports `printf` or a relative.
+        .args(cfg!(target_env = "msvc").then_some("-llegacy_stdio_definitions"))
         .arg("-o")
         .arg(&exe)
         .output()
