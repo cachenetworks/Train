@@ -14,12 +14,6 @@ minor versions may contain breaking changes.
   `trainself --shared [--header FILE]`. Numbers and `bool` can cross; text
   cannot yet.
 
-### Fixed
-
-- `trainself`: a `let` in a method no longer hides a function or a boarded
-  carriage of the same name in the later methods of its `impl` or trait. In a
-  carriage such a program was refused with "cannot find function".
-
 ## [2.3.0] - 2026-12-25
 
 Generic collections, a language server with completion and rename, an
@@ -85,8 +79,14 @@ optimising native back end, and single files that run without a project.
   takes them literally. A project path or a `train debug` argument with `$` or a
   backquote was expanded by the shell.
 
+- The Train-written `train` on Windows says that a missing file cannot be found,
+  not its path.
+
 The Train-written compiler (D-104):
 
+- A `let` in a method no longer hides a function or a boarded carriage of the
+  same name in the later methods of its `impl` or trait. In a carriage such a
+  program was refused with "cannot find function".
 - **A wrong function could be called.** Where a carriage had a function and a
   local closure of the same name, a call used the function.
 - Types, functions and private structs of the entry file were visible inside
