@@ -336,11 +336,15 @@ fn trainself_finds_checks_and_names_libraries() {
 
     // 10. The compiler's version constant is trainc's.
     let libs = std::fs::read_to_string(root.join("selfhost/src/libs.carriage")).unwrap();
-    let bytes: Vec<String> = version.bytes().map(|b| b.to_string()).collect();
     assert!(
-        libs.contains(&format!("fn compiler_version() -> Vec<i64> {{ Vec.from([{}]) }}", bytes.join(", "))),
-        "selfhost/src/libs.carriage `compiler_version` must be {version}"
+        libs.contains(&format!("pub fn version() -> String {{ String.from(\"{version}\") }}")),
+        "selfhost/src/libs.carriage `version` must be {version}"
     );
+    // The tools take theirs from there.
+    for tool in ["train", "trainlsp"] {
+        let source = std::fs::read_to_string(root.join(format!("selfhost/src/{tool}.train"))).unwrap();
+        assert!(source.contains("fn version() -> String { libs.version() }"), "{tool}.train has its own version");
+    }
     let manifest = std::fs::read_to_string(root.join("core/core.toml")).unwrap();
     assert!(manifest.contains(&format!("compiler = \"{}\"", version.split('.').next().unwrap())));
 

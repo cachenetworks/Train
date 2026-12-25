@@ -1,0 +1,7 @@
+carriage t7m;
+struct It { n: i64 }
+impl It { fn next(&mut self) -> Option<i64> { if self.n > 3 { return Option.None; } self.n += 1; Option.Some(self.n) } }
+fn half(x: i64) -> Result<i64, str> { if x % 2 == 0 { Result.Ok(x / 2) } else { Result.Err("odd") } }
+fn quarter(x: i64) -> Result<i64, str> { let h = half(x)?; half(h) }
+pub fn look(n: i64) -> Option<i64> { if n > 3 { Option.Some(n) } else { Option.None } }
+pub fn total() -> i64 { let mut t = 0; for v in iter(It { n: 0 }) { t += v; } match quarter(12) { Result.Ok(v) => t + v, Result.Err(_) => 0 - 1 } }

@@ -170,6 +170,8 @@ pub struct TraitDecl {
 pub struct ImplBlock {
     /// `impl<T> Name<T>`: the block's type parameters.
     pub generics: Vec<(String, Span)>,
+    /// `impl<T: Trait> Name<T>`: bounds every method of the block requires.
+    pub bounds: Vec<Bound>,
     /// `impl Trait for Type`: the trait being implemented.
     pub trait_: Option<TypeExpr>,
     pub ty: TypeExpr,

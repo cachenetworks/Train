@@ -1,4 +1,9 @@
-# Train
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/train-logo-dark.png">
+    <img src="docs/assets/train-logo-light.png" alt="Train" width="520">
+  </picture>
+</h1>
 
 The experimental [self-hosting compiler](bootstrap/README.md) rebuilds its own Train source on Linux x86-64, and the [Train-written compiler `trainself`](selfhost/README.md) bootstraps from LLVM IR seeds with clang alone. On Linux x86-64 and on macOS (arm64 and x86-64), `scripts/install.sh` installs the Train-written toolchain (`train`, `trainself`, `trainfmt`, `trainlint`, `trainlsp`) with no Rust toolchain (D-096); on Windows x86-64, `scripts\install.ps1` does the same with clang and Python 3 (D-098). The Rust compiler `trainc` remains in the repository as the reference the Train-written one is tested against.
 
@@ -9,11 +14,13 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status: v2.0.0 "Autonomous Locomotive"** is the self-hosting release: on Linux x86-64, macOS and Windows x86-64 the
+> **Status:** the latest release is v2.3.0 (see the
+> [changelog](CHANGELOG.md)). Since v2.0.0 "Autonomous Locomotive" the language is self-hosting: on Linux x86-64, macOS and Windows x86-64 the
 > toolchain is written in Train and installs with no Rust (other platforms: [PLATFORMS](docs/PLATFORMS.md)). It is a stable toolchain for a
 > growing language subset (integers, floats, booleans, characters, functions, control flow, modules,
 > structs, enums, methods, `match`, arrays, `for` loops, generics and traits). It compiles
-> to **native standalone executables** through Cranelift. See the [compatibility policy](docs/COMPATIBILITY.md) for the stable scope. See
+> to **native standalone executables**: `trainself` through LLVM IR and clang, or on Linux x86-64 with
+> its own backend; the reference compiler `trainc` through Cranelift. See the [compatibility policy](docs/COMPATIBILITY.md) for the stable scope. See
 > [PROGRESS.md](PROGRESS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ```train
@@ -105,12 +112,23 @@ Hello from Train!
 The answer is 42
 ```
 
+A single file runs without a project, and nothing is written next to it:
+
+```bash
+echo 'depart { say("Hello!"); }' > hello.train
+train hello.train
+```
+
+With `#!/usr/bin/env train` as its first line and `chmod +x`, it is a script on
+Linux and macOS: `./hello.train`.
+
 ## Commands
 
 | Command | Alias | What it does |
 |---|---|---|
 | `train new <name>` / `train init` | | Create a project |
-| `train depart` | `run` | Build and run |
+| `train depart [ARGS...]` | `run` | Build and run; arguments go to the program |
+| `train run FILE.train [ARGS...]` | `train FILE.train` | Run one source file: no project needed, no executable left behind |
 | `train assemble [--release]` | `build` | Build `build/<profile>/<name>` |
 | `train inspect [--strict]` | `check` | Type-check without building |
 | `train speedtest` | | Speedometer: compile-stage and run timings (`--runs <n>`) |

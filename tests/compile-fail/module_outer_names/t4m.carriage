@@ -1,0 +1,11 @@
+carriage t4m;
+struct Z { v: i64 }
+impl Hid for Z { fn h(&self) -> i64 { 1 } }
+fn u<T: Hid>(t: T) -> i64 { t.h() }
+fn c1() -> i64 { helper(3) }
+fn c2(c: Color) -> i64 { match c { Color.Red => 1, _ => 2 } }
+fn c3() -> i64 { let f = helper; f(1) }
+fn c4() { emit sig(4); }
+fn c5() -> i64 { let c = Color.Blue; 3 }
+fn c6() -> i64 { let c = helper.x; 3 }
+pub fn a() -> i64 { 1 }

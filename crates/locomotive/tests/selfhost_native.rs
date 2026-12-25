@@ -17,8 +17,7 @@
 //! - `native_backend_refuses_what_it_cannot_do`: `-g`, a `--link` argument
 //!   that needs a linker and an unknown back end are refused with a message
 //!   and nothing is written.
-//! - `native_backend_reaches_a_fixed_point` (ignored, takes many minutes:
-//!   native code is not optimised): `trainself` built by its own native back
+//! - `native_backend_reaches_a_fixed_point`: `trainself` built by its own native back
 //!   end builds itself again, natively, to the same bytes.
 //!
 //! The back end has one target. On any other platform, and without clang or
@@ -236,6 +235,40 @@ fn native_backend_matches_clang_on_every_run_case() {
     assert!(failures.is_empty(), "{} case(s) differ:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// The first `realpath` of glibc refuses a null buffer, and its first condition
+/// variables are a compatibility layer. A program that names no symbol version
+/// gets those, so the back end must name the current ones (D-111).
+#[test]
+fn native_programs_use_the_current_c_library_functions() {
+    let Some(tools) = tools("versions") else { return };
+    let source = tools.home.join("versions.train");
+    std::fs::write(
+        &source,
+        "unsafe extern \"C\" fn realpath(path: str, out: i64) -> i64;
+unsafe extern \"C\" fn free(p: i64);
+depart {
+    let p = unsafe(\"a null buffer asks for a new one\") { realpath(\"/usr/..\", 0) };
+    say(p != 0);
+    unsafe(\"from realpath\") { free(p); };
+}
+",
+    )
+    .unwrap();
+    compare(&tools, "versions", &source).unwrap();
+    let tasks = repo().join("tests/run-pass/tasks.train");
+    let exe = tools.home.join("tasks.native");
+    let built = natively(&tools, &tools.trainself, &[tasks.as_os_str(), os("-o"), exe.as_os_str()]);
+    assert!(built.status.success(), "{}{}", text(&built.stdout), text(&built.stderr));
+    let run = Command::new(&exe).env("LD_DEBUG", "bindings").output().unwrap();
+    let log = text(&run.stderr);
+    let ours = format!("binding file {} ", exe.display());
+    // musl has no such log and no old versions.
+    for line in log.lines().filter(|l| l.contains(&ours) && l.contains("`pthread_cond_")) {
+        assert!(line.ends_with("[GLIBC_2.3.2]"), "{line}");
+    }
+    let _ = std::fs::remove_dir_all(&tools.home);
+}
+
 #[test]
 fn native_backend_refuses_what_it_cannot_do() {
     let Some(tools) = tools("refuse") else { return };
@@ -295,7 +328,6 @@ fn native_backend_refuses_what_it_cannot_do() {
 }
 
 #[test]
-#[ignore = "takes many minutes; see module docs"]
 fn native_backend_reaches_a_fixed_point() {
     let Some(tools) = tools("fixed") else { return };
     let entry = repo().join("selfhost/src/trainself.train");

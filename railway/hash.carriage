@@ -1,0 +1,58 @@
+carriage railway.hash;
+
+// What a type needs to be a key of `railway.map` and `railway.set`: a hash,
+// and equality that agrees with it (equal keys have equal hashes). Implemented
+// here for the built-in key types; implement it for your own with
+// `impl hash.Key for Name`.
+
+pub trait Key {
+    fn hash(&self) -> u64;
+    fn same(&self, other: Self) -> bool;
+}
+
+// Spread the bits of `x` over the whole word. Arithmetic in Train is checked,
+// so the product is taken modulo the prime 4294967291 on each half, which
+// never overflows a `u64`.
+pub fn mix(x: u64) -> u64 {
+    let p: u64 = 4294967291;
+    let low = x % 4294967296;
+    let high = x / 4294967296;
+    let a = (low * 2654435761 + high % p * 1540483477 % p + 97) % p;
+    (a * 3266489917 + low / 65536 + 13) % p
+}
+
+// Combine the hash `h` of what came before with the hash `next`, for keys
+// made of several parts.
+pub fn join(h: u64, next: u64) -> u64 {
+    mix(h % 4294967296 * 31 + next % 4294967296)
+}
+
+pub fn of_string(s: String) -> u64 {
+    // Polynomial hash modulo a prime below 2^32, so no step can overflow.
+    let mut h: u64 = 5381;
+    let mut i: u64 = 0;
+    let n = s.len();
+    while i < n {
+        h = (h * 257 + s.byte(i) as u64 + 1) % 4294967291;
+        i += 1;
+    }
+    mix(h)
+}
+
+impl Key for String {
+    fn hash(&self) -> u64 { of_string(self) }
+    fn same(&self, other: Self) -> bool { self == other }
+}
+impl Key for u8 { fn hash(&self) -> u64 { mix(self as u64) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for u16 { fn hash(&self) -> u64 { mix(self as u64) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for u32 { fn hash(&self) -> u64 { mix(self as u64) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for u64 { fn hash(&self) -> u64 { mix(self) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for i64 {
+    fn hash(&self) -> u64 {
+        if self >= 0 { mix(self as u64) } else { mix(-(self + 1) as u64 + 9223372036854775808) }
+    }
+    fn same(&self, other: Self) -> bool { self == other }
+}
+impl Key for i32 { fn hash(&self) -> u64 { mix((self as i64 + 2147483648) as u64) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for char { fn hash(&self) -> u64 { mix(self as u32 as u64) } fn same(&self, other: Self) -> bool { self == other } }
+impl Key for bool { fn hash(&self) -> u64 { if self { mix(1) } else { mix(0) } } fn same(&self, other: Self) -> bool { self == other } }

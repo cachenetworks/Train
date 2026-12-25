@@ -190,7 +190,7 @@ impl Printer {
 
     // End of the comment starting at `i` (a `//` or `/*`), within `..to`.
     fn comment_end(&self, i: u64, to: u64) -> u64 {
-        if self.at(i + 1) == 47 {
+        if self.at(i) == 35 || self.at(i + 1) == 47 {
             let mut e = i;
             while e < to && self.at(e) != 10 { e += 1; }
             return e;
@@ -212,7 +212,9 @@ impl Printer {
         p
     }
 
+    // A `#` between tokens can only be the file's `#!` line.
     fn is_comment_start(&self, i: u64, to: u64) -> bool {
+        if self.at(i) == 35 { return true; }
         self.at(i) == 47 && i + 1 < to && (self.at(i + 1) == 47 || self.at(i + 1) == 42)
     }
 
@@ -235,7 +237,7 @@ impl Printer {
             self.out.push(self.at(k));
             k += 1;
         }
-        self.need_break = self.at(from + 1) == 47;
+        self.need_break = self.at(from) == 35 || self.at(from + 1) == 47;
         self.beside = true;
         self.trailing = 0;
     }

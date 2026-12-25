@@ -1,0 +1,4 @@
+carriage a_b;
+pub struct S { pub w: i64 }
+pub fn f() -> i64 { 2 }
+pub fn mk() -> S { S { w: 20 } }

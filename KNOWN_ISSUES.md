@@ -63,8 +63,7 @@
   places, not flags. A custom core library can add or change public types in
   the prelude but the checker still requires `Option` and `Result` for `?` and
   built-in features; `--no-core` compiles without the prelude (`T0091` for the
-  names it leaves out); the project tools and the language server do not
-  offer it.
+  names it leaves out); the language server does not offer it.
 - `String`, `Vec`, `Slice`, `say`, `assert` and interpolation remain compiler
   built-ins backed by the C runtime; see [docs/INTRINSICS.md](docs/INTRINSICS.md).
   The raw storage primitives exist (D-093) but nothing in `core/` uses them:
@@ -77,11 +76,10 @@
   rather than a clearer message. `--unstable-raw` paths are not covered by the
   sanitizer, memcheck or race scripts, and no automated test covers them with
   `--backend native`.
-- Two differences between the compilers found on 2026-12-21 and not fixed:
-  `T0080` on a field of a moved struct passed as an argument (`f(c.addr)`)
-  underlines `c.addr` in trainc but only `c` in trainself; and with an empty
-  custom prelude trainc reports an extra `cannot find @err` for `?` that
-  trainself does not.
+- Differences between the compilers that are known and not fixed: with an
+  empty custom prelude trainc reports an extra `cannot find @err` for `?` that
+  trainself does not; and the panic for a `Vec` index out of bounds names the
+  length in programs built by trainself but not in those built by trainc.
 
 - The self-hosting bootstrap/self compiler targets Linux x86-64 via cc.
   It supports one explicit carriage, fixed scalar arrays, functions over
@@ -105,8 +103,9 @@
   generic functions (`<T: Trait>`) are supported (D-057); explicit type
   arguments and bounds on struct or enum parameters stay
   rejected (T0099). The backend infers type arguments from argument values and
-  the expected type of a `let` annotation, function result or `return`; a type
-  argument only a later use would determine is rejected.
+  the expected type of a `let` annotation, function result, `return` or the
+  variable, field or element assigned to; a type argument only a later use
+  would determine is rejected.
 - Self-hosted owned values are freed at scope end, on early exit and on
   overwrite (D-058). A panic exits without freeing. Reads of an owned value
   that is stored copy it, so a copy costs time proportional to its size. A
@@ -201,7 +200,7 @@
   servers use the platform they run on. The Windows `link.exe` line with
   `ws2_32.lib` (D-102) has not been run.
 - **Array copies are eager.** Passing, returning or iterating over an array copies every element.
-- **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or `impl` blocks. Trait methods share the type's method namespace.
+- **Traits have no associated types, static trait functions or generic trait methods**, and no bounds on type parameters of structs, enums or trait implementations (inherent `impl` blocks can have them, D-105). Trait methods share the type's method namespace.
 - **No specialised `impl Name<i32>` blocks**, and no explicit type arguments in expressions (`f::<T>()`).
 - **Standard library breadth is limited.** `Option` and `Result` are now
   prelude enums; Railway provides a subset of standard library functions.
@@ -232,6 +231,12 @@
   returned strings. Objects, archives and system libraries by name
   (`trainc --link-lib m`, `native { m: "lib:m" }`) can be linked. The toolchain cannot verify the ABI of a linked file. Cross-linking task objects
   requires the target build of `tasks.c` and POSIX thread support where applicable.
+- **`train run FILE.train` builds the file every time** and needs a temporary
+  directory (`TMPDIR`, `TEMP` on Windows) from which programs may run. On Windows
+  the Train-written `train` refuses arguments that hold `"`, `%` or a line break,
+  because cmd.exe would change them (D-112).
+- **Train builds executables only.** `trainc --emit obj` writes the object file of
+  a program; libraries for other languages are *Proposed* (D-112).
 - **Generic copies are not shared.** Each instantiation is compiled separately, which can grow binary size.
 - **Large values are passed in registers and implicit return areas**, not by reference: fine for now, but slow for very large structs.
 - **Cross-linking needs a target linker.** `trainc --target T` emits objects for any supported target; producing an executable for a foreign target requires `TRAIN_LINKER`. Only x86_64 Linux (via WSL) and the Windows host have been run; aarch64 and macOS objects are generated but untested, and macOS lacks `strfromd` (floats).
@@ -282,9 +287,9 @@
   delete a version, only yank it; the operator can take one down. The README
   is sent in a second request after the archive and is not covered by any
   checksum. Website sessions are kept in memory, so a restart of the server
-  signs everyone out. Download counts are raw request counts. Dependencies
-  cannot declare native inputs (on Windows the socket library is linked
-  always, D-102). One version of each package name per build.
+  signs everyone out. Download counts are raw request counts. A
+  dependency can name system libraries but not bring object files (D-110),
+  and trainlang.xyz refuses such packages until its server is updated. One version of each package name per build.
   The reference server has no TLS of its own. On Windows it must run as one
   process per data directory, and the credentials file is not restricted to
   the owner. A package that uses `description`, `repository`, `homepage` or
@@ -302,14 +307,22 @@
 - **Speedometer measures whole runs, not functions.** It reports wall-clock
   time for compile stages and complete program runs, including process
   start-up. It does not sample stacks or attribute time to functions.
-- **Signal re-checks the whole program on every change** and has no completion,
-  rename, references or workspace symbols. It does not load Freight
+- **`signal`, the Rust server, re-checks the whole program on every change** and
+  has no completion, rename, references, signature help, semantic tokens or
+  workspace symbols; `trainlsp` has them (D-109). It does not load Freight
   dependencies, so `board` of a package reports T0032 in the editor. Go to
   definition covers functions, methods and `let` locals, not types or fields.
+- **Limits of `trainlsp`'s navigation (D-109).** Completion, signature help
+  and rename analyse the program again for each request. Completion inside a
+  file with another syntax error offers nothing. A method call on a value whose
+  type name is declared in several carriages is not resolved; a rename that
+  would miss such a use is refused. Comments and text in documentation are not
+  renamed. Workspace symbols cover the programs of the open documents, not
+  every file in the folder.
 - **`trainlsp` (the language server written in Train, D-077)** matches Signal
   on diagnostics, hover, definition and outline in `selfhost_lsp`, which
   compares the two servers message for message. It differs in
-  `serverInfo.name`, in the OS wording of the missing-manifest error, in
+  `serverInfo.name`, in having more capabilities, in definitions where Signal has none, in the OS wording of the missing-manifest error, in
   definition of names used inside closures that take over a task handle
   (trainlsp answers another range, Signal null) and in the hover range of the
   `if` of an `else if`. It answers definition of locals inside
@@ -320,8 +333,8 @@
   library and Railway are found through `TRAIN_CORE`/`TRAIN_RAILWAY`, beside
   the executable, or in `../lib/train`.
 - **The VS Code extension is not published to the Marketplace.** Build the
-  `.vsix` locally. It does not download `signal`; install it with
-  `cargo install --path crates/train-lsp`.
+  `.vsix` locally. It does not download a language server: it uses the
+  `trainlsp` of an installed toolchain.
 - **Conductor has not been exercised in a live debugging session here.** (Scripted gdb batch sessions do run in the tests on Linux, for both tools' builds.) The
   launch path and generated configurations are tested, and debug builds emit
   PDB/DWARF line tables and scalar locals, but no debugger was installed on
@@ -338,9 +351,7 @@
   trainc with an empty allow-list (D-088). A mutation fuzzer over `tests/`
   (not checked in) found no further difference in its last rounds. Known
   differences: self-hosted T0087 for trait default copies in generic impls
-  and default methods on built-in types is not covered by tests;
-  `tests/bootstrap/self/vectors.train` is rejected with
-  T0099 (`Vec.from` of a non-array).
+  and default methods on built-in types is not covered by tests.
 - **Self-hosted floats print through the C library.** `tr_fmt_g` calls
   `snprintf` (`__stdio_common_vsprintf` on Windows) and `strtod` is called from
   `mem.ll`, as `trainc` does; run on Windows and Linux x86-64 (`selfhost_llvm`
@@ -369,14 +380,16 @@
   stack; only macOS 15 (x86-64) and 26 (arm64) runner images were tested. Windows: run natively on a `windows-latest` runner with
   both clang flavours and under Wine with a Windows clang (D-098).
   Linux arm64 was run under qemu-user, not on hardware.
-- **`trainself --backend native` (D-091, D-094) optimises little.** Values
-  live in registers and small functions are generated in place, but
-  executables are about 1.4 to 1.5 times larger than clang's and, measured
-  2026-12-21 in CPU cycles, 3.4 to 4.5 times slower than clang -O1 (the
-  compiler's self-build and a `Vec` loop; docs/PLATFORMS.md). Checked
-  arithmetic results, floats and aggregates still go through memory, and the
-  larger runtime functions are real calls. The back end itself takes about
-  1.5 times as long as before D-094 (2 to 2.5 times on small programs). It writes no debug
+- **Arrays and Vecs are slow to index in `trainself` programs, with either
+  back end.** An array is a handle into a table of heap blocks with one word
+  per element, and each access looks the handle up and checks it. `sieve`
+  takes about four times the cycles of `trainc --release` with clang and 6.5
+  times natively (BENCHMARKS.md). Arrays of fixed size on the stack would
+  remove that; this is not started.
+- **`trainself --backend native` (D-091, D-094, D-108) is behind clang.**
+  On the benchmarks of 2026-12-24 it takes 1.4 to 2.9 times the CPU cycles of
+  clang -O1 ([BENCHMARKS.md](BENCHMARKS.md)). Floats and aggregates still go
+  through memory, and the larger runtime functions are real calls. It writes no debug
   information, links only `.ll` inputs, assumes glibc at
   `/lib64/ld-linux-x86-64.so.2` (musl is not detected), and reports a C symbol
   missing from libc/libm only when the program starts. An `alloca` inside a
@@ -392,14 +405,15 @@
   the Train-written `train` use `-O0 -g`). Instance names are built from value
   shapes: `str` prints as `String` and a function type as `fn`. gdb looks
   C-language functions up by their linkage (IR) names, so `break NAME` and
-  frames use e.g. `fn_railway_math__gcd`; the DWARF names are trainc's.
+  frames use e.g. `fn_railway.math.gcd`; the DWARF names are trainc's.
 - **Core library code (D-095) covers `String` only.** `impl` for `Vec` or
   `Slice` in core is rejected (T0013), and core free functions are private to
   core. Core `String.slice` is about 1.6 to 1.8 times slower than the old
   built-in on the Cranelift path (slice-only microbenchmark, debug-profile
   runtime); there is no measurable difference on the clang path.
-- **`trainself`: entry-module types leak into boarded carriages.** Another
-  carriage's `Option` can resolve to the entry module's.
+- **`railway.map` and `railway.set` hash without a secret seed**, so whoever
+  chooses the keys can make every operation take time proportional to the size.
+  Do not use them for untrusted keys in a service.
 - **`tests/runtime_tasks.c` does not compile against `collections.c`**, so
   `scripts/check_ownership.py` covers `runtime_ownership` only.
 - **Windows (D-098).** Train-written tools end their output lines with CRLF
@@ -412,8 +426,8 @@
 - **The Rust-free install (D-096) was first run only on Linux x86-64.**
   It now also runs on macOS (D-097) and Windows (D-098). The install has no `trainc`
   and no `junction` (no Train port). It takes about 15 minutes. Programs built
-  natively have no debug information, `train debug` needs clang, and manifest
-  native inputs need clang. The
+  natively have no debug information, `train debug` needs clang, and so do
+  native inputs, the program's own or a dependency's. The
   launchers raise the stack limit to unlimited, and programs started by
   `train depart` inherit that limit.
 - **The Train-written `train` tool** (D-072, D-078, D-081):

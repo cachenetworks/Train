@@ -1,0 +1,57 @@
+// Vecs and arrays of words that own nothing are filled, copied and freed in
+// one step; those of Strings, structs and Vecs element by element. Both must
+// give independent copies and grow correctly afterwards.
+struct Pair { name: String, n: i64 }
+
+fn sum(v: Vec<i64>) -> i64 {
+    let mut s = 0;
+    for x in v { s += x; }
+    s
+}
+
+depart {
+    let mut a = [7; 100];
+    let b = a;
+    a[0] = 1;
+    a[99] = 2;
+    say("{a[0]} {a[1]} {a[99]} {b[0]} {b[99]}");
+
+    let mut v = Vec.from([3; 9]);
+    let w = v;
+    let mut i = 0;
+    while i < 40 {
+        v.push(i);
+        i += 1;
+    }
+    v[8] = 100;
+    say("{v.len()} {v[8]} {v[9]} {v[48]} {sum(v)}");
+    say("{w.len()} {sum(w)}");
+
+    let part = v.slice(7, 12);
+    let nothing = v.slice(5, 5);
+    say("{part.len()} {part[0]} {part[1]} {part[4]} {nothing.len()}");
+
+    let mut names = [String.from("coal"); 5];
+    names[2] = String.from("steam");
+    names[2] = String.from("diesel");
+    let kept = names;
+    names[0].push_str(String.from("-fired"));
+    say("{names[0]} {names[1]} {names[2]} {kept[0]}");
+
+    let mut pairs: Vec<Pair> = Vec.new();
+    pairs.push(Pair { name: String.from("a"), n: 1 });
+    pairs[0] = Pair { name: String.from("b"), n: 2 };
+    let copy = pairs;
+    pairs[0].name = String.from("c");
+    say("{copy[0].name} {pairs[0].name} {copy[0].n}");
+
+    let mut grid = [[0; 4]; 3];
+    grid[1][2] = 5;
+    let other = grid;
+    grid[1][2] = 6;
+    say("{grid[0][2]} {grid[1][2]} {other[1][2]}");
+
+    let flags = [true; 3];
+    let one = [2.5; 1];
+    say("{flags[2]} {one[0]} {one.len()}");
+}

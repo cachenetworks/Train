@@ -1,0 +1,6 @@
+// A local closure hides a function of the same name in any carriage.
+fn dbl(x: i64) -> i64 { x * 2 }
+enum Mode { A, B }
+struct S { x: i64 }
+board t5m;
+depart { let dbl = |x: i64| x + 1; say(dbl(5)); say(t5m.go()); let id = 3; say(id); }

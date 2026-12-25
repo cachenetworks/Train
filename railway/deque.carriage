@@ -1,0 +1,84 @@
+carriage railway.deque;
+
+// `Deque<T>`: a double-ended queue in a ring buffer. Used with `push_back`
+// and `pop_front` it is a first-in, first-out queue.
+
+pub struct Deque<T> {
+    // Slots outside the queue hold `None`, so a removed value is dropped at
+    // once and `T` needs no default.
+    ring: Vec<Option<T>>,
+    first: u64,
+    count: u64,
+}
+
+pub fn new<T>() -> Deque<T> { Deque { ring: Vec.new(), first: 0, count: 0 } }
+
+impl<T> Deque<T> {
+    pub fn len(&self) -> u64 { self.count }
+
+    pub fn is_empty(&self) -> bool { self.count == 0 }
+
+    // Value `i` counted from the front, or `None` past the end.
+    pub fn get(&self, i: u64) -> Option<T> {
+        if i >= self.count { return Option.None; }
+        self.ring[(self.first + i) % self.ring.len()]
+    }
+
+    pub fn front(&self) -> Option<T> { self.get(0) }
+
+    pub fn back(&self) -> Option<T> {
+        if self.count == 0 { return Option.None; }
+        self.get(self.count - 1)
+    }
+
+    pub fn push_back(&mut self, value: T) {
+        self.grow();
+        let at = (self.first + self.count) % self.ring.len();
+        self.ring[at] = Option.Some(value);
+        self.count += 1;
+    }
+
+    pub fn push_front(&mut self, value: T) {
+        self.grow();
+        self.first = (self.first + self.ring.len() - 1) % self.ring.len();
+        self.ring[self.first] = Option.Some(value);
+        self.count += 1;
+    }
+
+    pub fn pop_front(&mut self) -> Option<T> {
+        if self.count == 0 { return Option.None; }
+        let value = self.ring[self.first];
+        self.ring[self.first] = Option.None;
+        self.first = (self.first + 1) % self.ring.len();
+        self.count -= 1;
+        value
+    }
+
+    pub fn pop_back(&mut self) -> Option<T> {
+        if self.count == 0 { return Option.None; }
+        self.count -= 1;
+        let at = (self.first + self.count) % self.ring.len();
+        let value = self.ring[at];
+        self.ring[at] = Option.None;
+        value
+    }
+
+    pub fn clear(&mut self) {
+        self.ring = Vec.new();
+        self.first = 0;
+        self.count = 0;
+    }
+
+    // Make room for one more value.
+    fn grow(&mut self) {
+        if self.count < self.ring.len() { return; }
+        let mut size = self.count * 2;
+        if size == 0 { size = 8; }
+        let mut ring: Vec<Option<T>> = Vec.new();
+        let mut i: u64 = 0;
+        while i < self.count { ring.push(self.get(i)); i += 1; }
+        while i < size { ring.push(Option.None); i += 1; }
+        self.ring = ring;
+        self.first = 0;
+    }
+}

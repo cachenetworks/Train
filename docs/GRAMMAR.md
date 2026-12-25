@@ -23,7 +23,7 @@ async_fn    = "async" "fn" IDENT "(" param ")" "->" type block ;
 foreign_fn  = "unsafe" "extern" '"C"' "fn" IDENT "(" [ params ] ")" [ "->" type ] ";" ;
 signal_decl = "signal" IDENT ":" type ";" ;
 generics    = "<" [ generic { "," generic } [ "," ] ] ">" ;
-generic     = IDENT [ ":" path { "+" path } ] ;     (* bounds: functions and methods only *)
+generic     = IDENT [ ":" path { "+" path } ] ;     (* bounds: functions, methods and inherent impl blocks only *)
 path        = IDENT [ "." IDENT ] ;
 params      = ( receiver [ "," param { "," param } ] | param { "," param } ) [ "," ] ;
 receiver    = "self" | "&" "self" | "&" "mut" "self" ;
@@ -96,6 +96,8 @@ literals in this version).
 **Struct literal restriction:** in the condition of `if`/`while`, the
 iterator of `for` and the scrutinee of `match`, `Name {` is not parsed as a struct literal (the `{`
 starts the body). Parenthesise to use one there: `if (P { a: 1 }).a == 1 { }`.
+The restriction does not reach into parentheses, brackets or the braces of a
+block: `if { let p = P { a: 1 }; p.a == 1 } { }`.
 Elsewhere, `Name {` starts a struct literal only when followed by `}` or `field:`.
 
 ## Collection syntax

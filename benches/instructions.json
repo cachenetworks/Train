@@ -1,0 +1,14 @@
+{
+  "clang": "Debian clang version 19.1.7 (3+b1)",
+  "instructions": {
+    "fib, clang": 1471460,
+    "fib, native": 2453222,
+    "sieve, clang": 41678432,
+    "sieve, native": 70125315,
+    "collatz, clang": 5913946,
+    "collatz, native": 11119739,
+    "particles, clang": 7450326,
+    "particles, native": 14635548,
+    "compiler, clang": 2154837427
+  }
+}

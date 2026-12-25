@@ -22,9 +22,20 @@ unsafe extern "C" fn loco_dir_clear();
 unsafe extern "C" fn loco_dir_push(byte: i32);
 unsafe extern "C" fn loco_dir_is() -> i32;
 
-// The trainc version this compiler matches; a test keeps it equal to
-// `locomotive::VERSION`.
-pub fn compiler_version() -> Vec<i64> { Vec.from([50, 46, 50, 46, 48]) }
+// The version of every tool written in Train, which is the trainc version
+// this compiler matches; a test keeps it equal to `locomotive::VERSION`.
+pub fn version() -> String { String.from("2.3.0") }
+
+pub fn compiler_version() -> Vec<i64> {
+    let text = version();
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < text.len() {
+        out.push(text.byte(i) as i64);
+        i += 1;
+    }
+    out
+}
 
 // "core.toml", "railway.toml"
 fn k_core_toml() -> Vec<i64> { Vec.from([99, 111, 114, 101, 46, 116, 111, 109, 108]) }

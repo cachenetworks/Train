@@ -76,16 +76,18 @@ fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
     true
 }
 
-// The C-safe prefix of a module: dots become `_`, then `__`.
+// The prefix of a module's resolved names: the module's name and a dot. No
+// identifier holds a dot, so no two modules and no item of the entry file
+// can produce the same name (with `_` for dots, `a.b` and `a_b` did).
 pub fn prefix_of(bytes: Vec<i64>) -> String {
     let mut s = String.new();
     let mut i: u64 = 0;
     while i < bytes.len() {
         let c = bytes[i];
-        if c == 46 { s.push('_'); } else if c >= 32 && c < 127 { s.push(c as u8 as char); } else { s.push('?'); }
+        if c >= 32 && c < 127 { s.push(c as u8 as char); } else { s.push('?'); }
         i += 1;
     }
-    s.push_str("__");
+    s.push('.');
     s
 }
 

@@ -1,0 +1,19 @@
+// A struct literal inside a block that is part of a condition (found by
+// scripts/differential_fuzz.py: the parser took its brace for the body).
+struct P { a: i64 }
+enum E { Full(P), Empty }
+
+depart {
+    if { let p = P { a: 1 }; p.a == 1 } { say("if"); }
+    let mut n: i64 = 0;
+    while { let p = P { a: n }; p.a < 2 } { n += 1; }
+    say(n);
+    match { let e: E = E.Full(P { a: 7 }); e } {
+        E.Full(p) => say(p.a),
+        E.Empty => say("empty"),
+    }
+    for i in [{ let p = P { a: 5 }; p.a }, 6] { say(i); }
+    // After the block the restriction holds again: this brace is the body.
+    let q = true;
+    if { let p = P { a: 1 }; p.a == 1 } && q { say("body"); }
+}

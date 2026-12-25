@@ -280,11 +280,26 @@ fn json_str(s: &str) -> String {
 fn parity_full() {
     let work = locomotive::private_temp_dir("train-parity").unwrap();
     let tools = tools(&work);
-    let mut results = Vec::new();
-    for (id, file) in cases() {
-        let class = classify(&id, &file, &work, tools.as_ref());
-        results.push((id, class));
-    }
+    // Cases are independent (each builds its own executable), so they run on
+    // several threads; the report keeps the order of `cases`.
+    let cases = cases();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((id, file)) = cases.get(i) else { break };
+                let class = classify(id, file, &work, tools.as_ref());
+                done.lock().unwrap().push((i, class));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|(i, _)| *i);
+    assert_eq!(done.len(), cases.len(), "every case is classified");
+    let results: Vec<(String, Class)> = done.into_iter().map(|(i, c)| (cases[i].0.clone(), c)).collect();
     let count = |n: &str| results.iter().filter(|(_, c)| c.name() == n).count();
     let (m, x, u) = (count("MATCH"), count("MISMATCH"), count("UNSUPPORTED"));
     println!("{:<14} {:>5}", "class", "cases");

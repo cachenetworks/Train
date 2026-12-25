@@ -1,0 +1,12 @@
+// panic: attempt to add with overflow
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let mut a: u64 = 18446744073709551615;
+    a += two() as u64;
+    say(a);
+    say(keep);
+}

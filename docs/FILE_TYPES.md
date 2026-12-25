@@ -6,7 +6,7 @@ language. Configuration formats use small, restricted declarative grammars.
 
 | Extension | Role | Status in v0.1 |
 |---|---|---|
-| `.train` | Application entry point (`src/main.train`) | **Implemented.** Compiled by `train`/`trainc` |
+| `.train` | Application entry point (`src/main.train`), or a program of one file | **Implemented.** Compiled by `train`/`trainc`; `train run FILE.train` runs one file |
 | `.ticket` | Tests. Each free `fn test_*()` (no parameters, no result) runs as its own program; a ticket without one runs its `depart` block. A test passes if it exits with status 0 within the time limit | **Implemented.** Discovered recursively under `tests/` by `train test` |
 | `.freight` | Package manifest (`manifest.freight`) | **Implemented** (name, version, edition, license, native inputs, local path dependencies; see [FREIGHT.md](FREIGHT.md)) |
 | `freight.lock` | Resolved dependency versions, paths and checksums | **Implemented.** Written by `train` when dependencies change; `--locked` fails instead |

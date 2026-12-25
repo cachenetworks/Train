@@ -58,6 +58,23 @@ pub fn starts_with(a: Vec<i64>, prefix: Vec<i64>) -> bool {
     true
 }
 
+// Whether `part` stands anywhere in `a`, without regard to ASCII case.
+pub fn contains(a: Vec<i64>, part: Vec<i64>) -> bool {
+    let mut i: u64 = 0;
+    while i + part.len() <= a.len() {
+        let mut k: u64 = 0;
+        while k < part.len() && small(a[i + k]) == small(part[k]) { k += 1; }
+        if k == part.len() { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn small(c: i64) -> i64 {
+    if c >= 65 && c <= 90 { return c + 32; }
+    c
+}
+
 pub fn from(a: Vec<i64>, start: u64) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
     let mut i = start;

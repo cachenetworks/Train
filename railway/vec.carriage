@@ -1,5 +1,7 @@
 carriage railway.vec;
 
+board railway.order;
+
 // Helpers for `Vec<i64>`. Vectors are values: functions return new vectors
 // and never change their arguments.
 
@@ -98,19 +100,7 @@ pub fn range(start: i64, end: i64) -> Vec<i64> {
     out
 }
 
-// Ascending order. Insertion sort: stable, O(n^2) comparisons.
+// Ascending order (`order.sorted`: stable, O(n log n) comparisons).
 pub fn sorted(v: Vec<i64>) -> Vec<i64> {
-    let mut out = v;
-    let mut i: u64 = 1;
-    while i < out.len() {
-        let key = out[i];
-        let mut j = i;
-        while j > 0 && out[j - 1] > key {
-            out[j] = out[j - 1];
-            j -= 1;
-        }
-        out[j] = key;
-        i += 1;
-    }
-    out
+    order.sorted(v)
 }

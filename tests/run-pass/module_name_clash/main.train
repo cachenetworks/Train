@@ -1,0 +1,4 @@
+// `a.b` and `a_b` are different carriages.
+board a.b;
+board a_b;
+depart { say(b.f()); say(a_b.f()); let x = b.mk(); let y = a_b.mk(); say(x.v); say(y.w); }

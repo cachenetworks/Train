@@ -52,7 +52,7 @@ unsafe extern "C" fn loco_arg_count() -> i32;
 unsafe extern "C" fn loco_arg_byte(arg: i32, index: i32) -> i32;
 unsafe extern "C" fn loco_self_byte(index: i32) -> i32;
 
-fn version() -> String { String.from("2.2.0") }
+fn version() -> String { libs.version() }
 
 // ---- command line ----
 
@@ -140,6 +140,8 @@ struct Opts {
     railway: Vec<i64>,
     core: Vec<i64>,
     no_railway: bool,
+    no_core: bool,
+    unstable_raw: bool,
     target: Vec<i64>,
     has_target: bool,
     registry: Vec<i64>,
@@ -154,6 +156,8 @@ struct Opts {
     // when that was chosen because clang is missing.
     native: bool,
     auto_native: bool,
+    // `train run FILE.train`: the source file to run instead of a project.
+    file: Vec<i64>,
 }
 
 struct OptsOut {
@@ -180,6 +184,8 @@ fn new_opts() -> Opts {
         railway: Vec.new(),
         core: Vec.new(),
         no_railway: false,
+        no_core: false,
+        unstable_raw: false,
         target: Vec.new(),
         has_target: false,
         registry: Vec.new(),
@@ -191,6 +197,7 @@ fn new_opts() -> Opts {
         debug_info: false,
         native: false,
         auto_native: false,
+        file: Vec.new(),
     }
 }
 
@@ -215,17 +222,33 @@ fn is(a: Vec<i64>, flag: String) -> bool {
     sys.eq(a, sys.b(flag))
 }
 
-fn parse_opts(count: i32) -> OptsOut {
+// How the name of a program's source file ends.
+fn is_source(name: Vec<i64>) -> bool {
+    sys.ends_with(name, sys.b(String.from(".train")))
+}
+
+// The options of `cmd`, from the argument `first` on.
+fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
     let mut o = new_opts();
+    let runs_program = is(cmd, String.from("depart")) || is(cmd, String.from("run"));
+    let mut program_args = false;
     let mut backend: Vec<i64> = Vec.new();
     // Whether `--color always` or `--color never` was given.
     let mut color_chosen = false;
-    let mut n: i32 = 2;
+    let mut n: i32 = first;
     while n < count {
         let a = argument(n);
         n += 1;
         let more = n < count;
-        if is(a, String.from("--railway")) {
+        // What follows `--`, or the first word after `run`, is for the
+        // program, whatever it looks like.
+        if program_args {
+            o.positional.push(a);
+            continue;
+        }
+        if is(a, String.from("--")) && (runs_program || is(cmd, String.from("debug"))) {
+            program_args = true;
+        } else if is(a, String.from("--railway")) {
             if !more { return opts_fail(String.from("--railway needs a directory")); }
             o.railway = argument(n);
             n += 1;
@@ -234,6 +257,8 @@ fn parse_opts(count: i32) -> OptsOut {
             o.core = argument(n);
             n += 1;
         } else if is(a, String.from("--no-railway")) { o.no_railway = true; }
+        else if is(a, String.from("--no-core")) { o.no_core = true; }
+        else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
         else if is(a, String.from("--verbose")) || is(a, String.from("-v")) { o.verbose = true; }
         else if is(a, String.from("--quiet")) || is(a, String.from("-q")) { o.quiet = true; }
@@ -298,6 +323,9 @@ fn parse_opts(count: i32) -> OptsOut {
         } else if a.len() > 0 && a[0] == 45 {
             let shown = sys.t(a);
             return opts_fail("unknown option `{shown}`");
+        } else if runs_program {
+            program_args = true;
+            if is_source(a) { o.file = a; } else { o.positional.push(a); }
         } else {
             o.positional.push(a);
         }
@@ -367,7 +395,10 @@ fn no_project(msg: String) -> Proj {
 }
 
 fn find_project(locked_only: bool) -> Proj {
-    let f = project.find(locked_only);
+    of_found(project.find(locked_only))
+}
+
+fn of_found(f: project.Found) -> Proj {
     if !f.ok { return no_project(f.err); }
     let mut pkgs = f.pkgs;
     // A library is a package to its own project too, so its tickets and
@@ -381,7 +412,7 @@ fn find_project(locked_only: bool) -> Proj {
             i += 1;
         }
         if !taken {
-            pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false });
+            pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false, native: Vec.new() });
         }
     }
     Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: pkgs, libs: driver.no_libs() }
@@ -390,10 +421,32 @@ fn find_project(locked_only: bool) -> Proj {
 // The project of the working directory, with the libraries the options name;
 // a tool error when there is none.
 fn project(o: Opts) -> Proj {
-    let mut p = find_project(o.locked);
+    with_libs(o, find_project(o.locked))
+}
+
+fn with_libs(o: Opts, found: Proj) -> Proj {
+    let mut p = found;
     if !p.ok { tool_error(p.err); }
-    p.libs = driver.find_libs(o.core, o.railway, o.no_railway, own_dir());
+    p.libs = driver.with_switches(driver.find_libs(o.core, o.railway, o.no_railway, own_dir()), o.unstable_raw, o.no_core);
     p
+}
+
+// What a source file run on its own can board: everything its project can,
+// when it lies in one, else the carriages beside it and Railway. The root is
+// empty for a file that belongs to no project.
+fn file_project(o: Opts, file: Vec<i64>) -> Proj {
+    let absolute = file.len() > 0 && (file[0] == 47 || file[0] == 92 || (windows() && file.len() > 1 && file[1] == 58));
+    let mut full = file;
+    if !absolute {
+        let here = sys.cwd();
+        if !here.ok { tool_error(String.from("cannot find the working directory")); }
+        full = sys.join_native(here.text, file);
+    }
+    let dir = project.parent_dir(full);
+    if dir.ok && project.has_manifest(dir.dir) { return with_libs(o, of_found(project.find_from(dir.dir, o.locked))); }
+    let mut p = no_project(String.new());
+    p.ok = true;
+    with_libs(o, p)
 }
 
 // ---- progress output ----
@@ -540,7 +593,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
     }
     // One front-end pass: with debug information when the IR is wanted.
     let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
-    show_diags(o, p, built, true);
+    show_diags(o, p, built, p.root.len() > 0);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
         built.ok = false;
@@ -566,9 +619,21 @@ fn compile_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> String {
 
 // ---- linking ----
 
+// `command` with one more word, quoted for the shell. Between single quotes
+// a Unix shell takes every byte but the quote as it is; cmd.exe has no such
+// quotes, so what it would not pass on is refused by `safe_for_cmd`.
 fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     let mut out = command;
     out.push(32);
+    if !windows() {
+        out.push(39);
+        for c in bytes {
+            if c == 39 { out = sys.cat(out, Vec.from([39, 92, 39])); }
+            out.push(c);
+        }
+        out.push(39);
+        return out;
+    }
     out.push(34);
     out = sys.cat(out, bytes);
     out.push(34);
@@ -617,24 +682,35 @@ fn lower(s: Vec<i64>) -> Vec<i64> {
 }
 
 // Linker inputs for the manifest's native inputs: files must be target
-// objects or static libraries; `lib:NAME` is a system library.
+// objects or static libraries; `lib:NAME` is a system library. The system
+// libraries of the dependencies follow, each name once.
 fn native_inputs(p: Proj) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
+    let mut values: Vec<Vec<i64>> = Vec.new();
     let mut i: u64 = 0;
     while i < p.m.native.len() {
-        let v = p.m.native[i].value;
+        values.push(p.m.native[i].value);
         i += 1;
-        if sys.starts_with(v, sys.b(String.from("lib:"))) {
-            let name = sys.sub(v, 4, v.len());
-            let mut valid = name.len() > 0 && name[0] != 45;
-            let mut k: u64 = 0;
-            while k < name.len() {
-                let c = name[k];
-                let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45 || c == 46 || c == 43;
-                if !ok { valid = false; }
-                k += 1;
-            }
-            if !valid {
+    }
+    i = 0;
+    while i < p.pkgs.len() {
+        let asked = p.pkgs[i].native;
+        for v in asked { values.push(v); }
+        i += 1;
+    }
+    let mut named: Vec<Vec<i64>> = Vec.new();
+    i = 0;
+    while i < values.len() {
+        let v = values[i];
+        i += 1;
+        let library = freight.system_library(v);
+        if library.ok {
+            let name = library.name;
+            let mut again = !library.here;
+            for n in named { if sys.eq(n, name) { again = true; } }
+            if again { continue; }
+            named.push(name);
+            if !freight.valid_library(name) {
                 let shown = sys.t(name);
                 tool_error("invalid system library name `{shown}`");
             }
@@ -753,9 +829,9 @@ fn link_native(o: Opts, p: Proj, ir_path: Vec<i64>, rt: Vec<i64>, exe: Vec<i64>)
         sys.remove(ir_path);
         return String.from("`--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang`");
     }
-    if p.m.native.len() > 0 {
+    if native_inputs(p).len() > 0 {
         sys.remove(ir_path);
-        return String.from("the manifest's native inputs need a linker, which `--backend native` does not use; use `--backend clang`");
+        return String.from("the native inputs of the manifest or of a dependency need a linker, which `--backend native` does not use; use `--backend clang`");
     }
     let mut parts = loader.new_table();
     parts.add(ir_path);
@@ -837,14 +913,49 @@ fn cmd_inspect(o: Opts) {
     stage(o, String.from("All signals green"), String.from("No problems found"));
 }
 
-// Run `exe` and exit with its status.
-fn run_exe(exe: Vec<i64>) {
+// An argument for a program started through cmd.exe, which would expand `%`
+// and end the quoting at a `"`: such an argument is refused, not changed.
+fn check_argument(arg: Vec<i64>) {
+    if !windows() { return; }
+    for c in arg {
+        if c == 34 || c == 37 || c == 10 || c == 13 {
+            let shown = sys.t(arg);
+            tool_error("cannot pass the argument `{shown}` through cmd.exe: it holds a double quote, a `%` or a line break");
+        }
+    }
+}
+
+// `arg` as a word for a program: before the closing quote a `\` counts as an
+// escape on Windows, so the ones at the end are doubled.
+fn argument_word(command: Vec<i64>, arg: Vec<i64>) -> Vec<i64> {
+    let mut text = arg;
+    if windows() {
+        let mut end = arg.len();
+        while end > 0 && arg[end - 1] == 92 {
+            text.push(92);
+            end -= 1;
+        }
+    }
+    quoted(command, text)
+}
+
+// Run `exe` with `args`; its status as `sys.run` gives it.
+fn start(exe: Vec<i64>, args: Vec<Vec<i64>>) -> i32 {
     let mut command: Vec<i64> = Vec.new();
     if windows() { command.push(34); }
     command = quoted(command, exe);
+    for a in args { command = argument_word(command, a); }
     if windows() { command.push(34); }
     sys.flush();
-    let status = sys.run(command);
+    sys.run(command)
+}
+
+// Run `exe` and exit with its status.
+fn run_exe(exe: Vec<i64>, args: Vec<Vec<i64>>) {
+    exit_as(start(exe, args), exe);
+}
+
+fn exit_as(status: i32, exe: Vec<i64>) {
     if status < 0 {
         let shown = sys.t(exe);
         tool_error("could not start `{shown}`");
@@ -1037,8 +1148,38 @@ fn cmd_debug(o: Opts) {
 fn cmd_depart(o: Opts) {
     let mut quiet = o;
     quiet.quiet = o.quiet || !o.verbose;
+    for a in o.positional { check_argument(a); }
+    if o.file.len() > 0 {
+        run_file(quiet, o.file);
+        return;
+    }
     let exe = assemble(quiet);
-    run_exe(exe);
+    run_exe(exe, o.positional);
+}
+
+// Run one source file without leaving an executable behind (D-112): it is
+// built in a private temporary directory that is removed again.
+fn run_file(o: Opts, file: Vec<i64>) {
+    backend_notice(o);
+    check_target(o);
+    let p = file_project(o, file);
+    header(o);
+    let ir = compile_entry(o, p, file, true);
+    // What can still end this tool comes before the directory exists.
+    find_rt();
+    native_inputs(p);
+    let work = private_dir(String.from("train-run-"));
+    let name = base_name(file);
+    let exe = sys.join_native(work, exe_name(sys.sub(name, 0, name.len() - 6)));
+    let failure = link_program(o, p, ir, work, exe);
+    if failure.len() > 0 {
+        remove_tree(work);
+        tool_error(failure);
+    }
+    stage(o, String.from("All signals green"), String.from("Done"));
+    let status = start(exe, o.positional);
+    remove_tree(work);
+    exit_as(status, exe);
 }
 
 fn remove_tree(dir: Vec<i64>) {
@@ -2457,8 +2598,8 @@ fn depth(s: Vec<i64>) -> i64 {
     d
 }
 
-// The private work directory of a session.
-fn platform_dir() -> Vec<i64> {
+// A new directory for temporary files, which only this user can open.
+fn private_dir(prefix: String) -> Vec<i64> {
     let mut base = sys.b(String.from("/tmp"));
     let mut var = sys.b(String.from("TMPDIR"));
     if windows() { var = sys.b(String.from("TEMP")); }
@@ -2476,7 +2617,7 @@ fn platform_dir() -> Vec<i64> {
     let mut tries: u64 = 0;
     while tries < 10 {
         tries += 1;
-        let dir = sys.join_native(base, sys.cat(sys.b(String.from("train-platform-")), sys.number(sys.clock())));
+        let dir = sys.join_native(base, sys.cat(sys.b(prefix), sys.number(sys.clock())));
         if sys.mkdir_private(dir) { return dir; }
     }
     let shown = sys.t(base);
@@ -2485,11 +2626,11 @@ fn platform_dir() -> Vec<i64> {
 }
 
 fn cmd_repl(o: Opts) {
-    let work = platform_dir();
+    let work = private_dir(String.from("train-platform-"));
     let mut p = no_project(String.new());
     p.ok = true;
     p.root = work;
-    p.libs = driver.find_libs(o.core, o.railway, o.no_railway, own_dir());
+    p.libs = driver.with_switches(driver.find_libs(o.core, o.railway, o.no_railway, own_dir()), o.unstable_raw, o.no_core);
     let interactive = sys.stdin_is_tty();
     if interactive {
         let mut head = sys.b(String.from("Platform "));
@@ -2576,7 +2717,8 @@ fn help() {
     say("    new <name>           Create a new project in a new directory");
     say("    repl                 Platform: evaluate Train interactively");
     say("    init                 Create a project in the current directory");
-    say("    depart  (run)        Build and run the project");
+    say("    depart  (run)        Build and run the project; arguments go to the program");
+    say("    run <FILE.train> [ARGS...]  Run one source file without leaving an executable (also `train <FILE.train>`)");
     say("    assemble (build)     Build a standalone executable");
     say("    inspect (check)      Check the project for errors without building");
     say("    test [FILTER...]     Run tickets under tests/; each `fn test_*()` runs separately");
@@ -2605,6 +2747,8 @@ fn help() {
     say("    --railway <dir>            Use this Railway standard library (else $TRAIN_RAILWAY, else next to the executable)");
     say("    --core <dir>               Use this core library, which holds the prelude (else $TRAIN_CORE, else next to the executable)");
     say("    --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual");
+    say("    --no-core                  Compile without the core library: no `Option`, `Result` or `?`");
+    say("    --unstable-raw             Allow the raw storage primitives (`Raw.*`) outside the core library");
     say("    --professional             Plain diagnostic headings, no railway theme");
     say("    --message-format <fmt>     human (default) or json");
     say("    --color <when>             auto (default: colour on a terminal unless NO_COLOR is set; never on Windows), always or never");
@@ -2629,8 +2773,15 @@ depart {
         help();
         return;
     }
-    let cmd = argument(1);
-    let parsed = parse_opts(count);
+    let mut cmd = argument(1);
+    let mut first: i32 = 2;
+    // `train FILE.train` is short for `train run FILE.train`, which also makes
+    // `#!/usr/bin/env train` work as the first line of a file.
+    if is_source(cmd) {
+        cmd = sys.b(String.from("run"));
+        first = 1;
+    }
+    let parsed = parse_opts(cmd, first, count);
     if !parsed.ok {
         let e = parsed.err;
         usage_error("train: {e}\nRun `train help` for usage.");

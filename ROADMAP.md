@@ -9,15 +9,15 @@ reflects the code in this repository.
 | v0.0.2 | Starting Engine | Lexer and parser | **Done** |
 | v0.0.3 | First Carriage | AST and module system | **Done** (shipped in v0.1.1) |
 | v0.1.0 | First Departure | Executable core language | **Done** (scalar subset, native executables) |
-| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **In progress**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5; generic types in v0.1.6, collections unreleased |
-| v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | Implemented for explicit moves and lexical loans, unreleased ([scope](docs/rfcs/0001-ownership.md)) |
-| v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | In progress (DWARF and CodeView scalar debug info) |
-| v0.5.0 | Freight Service | Package manager | Manifest reader only |
-| v0.6.0 | Switching Tracks | `track` structured concurrency, async | Initial scalar worker subset implemented, unreleased ([RFC 0002](docs/rfcs/0002-advanced-language.md)) |
-| v0.7.0 | Green Signals | Signal LSP, Rail formatter, Inspector linter, VS Code | Not started |
+| v0.2.0 | Building Steam | Structs, enums, `match`, `String`, arrays, generics | **Done**: structs, enums, `impl`, `match` shipped in v0.1.2; arrays and `for` in v0.1.3; `as` and aggregate `==` in v0.1.4; generic functions in v0.1.5; generic types in v0.1.6; collections since |
+| v0.3.0 | Safety Inspection | Ownership and borrow checker on TIR | **Done** for explicit moves and lexical loans ([scope](docs/rfcs/0001-ownership.md)) |
+| v0.4.0 | Full Steam | Better native compilation, optimisation, debug info | In progress: DWARF and CodeView debug info; the Train-written native back end optimises since 2.3.0 (D-108) |
+| v0.5.0 | Freight Service | Package manager | **Done**: resolution, lockfiles and the Depot registry (2.1.0); signing, organisations and password reset are not |
+| v0.6.0 | Switching Tracks | `track` structured concurrency, async | **Done** for workers with scalar parameters ([RFC 0002](docs/rfcs/0002-advanced-language.md)) |
+| v0.7.0 | Green Signals | Signal LSP, Rail formatter, Inspector linter, VS Code | **Done**; the VS Code extension is not on the Marketplace |
 | v0.8.0 | Connecting Stations | C FFI, standard library breadth | Unsafe numeric imports and explicit object/archive linking implemented; broader interoperability and library pending |
 | v0.9.0 | Final Inspection | Security, performance, stabilisation | Implemented in 1.0.0 (internal review) |
-| v1.0.0 | All Aboard | Stable release | Local archives verified, public upload pending |
+| v1.0.0 | All Aboard | Stable release | **Done** |
 | v1.1.0 | Express Service | Compiler and tooling improvements | — |
 | v1.5.0 | Transcontinental | Expanded platform support | — |
 | v2.0.0 | Autonomous Locomotive | Self-hosting compiler | On Linux x86-64 the complete toolchain (`train`, `trainself`, `trainfmt`, `trainlint`, `trainlsp`/`signal`) installs and runs with no Rust (D-096). Stage 0 is clang plus the IR seeds, or a previous `trainself` with no clang (`--backend native`, D-091, D-094). `trainself` matches `trainc` on 352 of 352 test cases with byte-identical diagnostics (2026-12-21); `trainc` remains the test reference. Linux arm64 passes under qemu-user and Windows GNU under Wine (D-092). **Released 2026-12-22** for Linux x86-64, Windows x86-64 and macOS. macOS arm64 and x86-64 run the Train-written toolchain (D-097, CI runners). Known limits: the Rust tools are unsupported on macOS, Windows x86-64 runs the Train-written toolchain with no Rust (D-098, CI runner), no real debugger was run on Windows, `junction` has no Train port, debugging needs clang, and `String`/`Vec`/`Slice` are still compiler built-ins except `String.slice`, which is core library code (D-093, D-095) |

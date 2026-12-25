@@ -93,7 +93,8 @@ not an independent review.
 - **Malicious archive from the registry or the network.** The client accepts
   only regular files with safe paths, checks the archive SHA-256 from the index
   before unpacking, verifies the manifest name and version, and refuses path
-  dependencies and native inputs. Tests cover traversal, absolute paths,
+  dependencies and native inputs other than system library names, which
+  cannot be paths or linker options (D-110). Tests cover traversal, absolute paths,
   symlinks and directories. Unpacking never writes outside
   `<depot>/<name>/.<version>.partial`.
 - **Upload of a hostile archive.** The server applies the same path, type,

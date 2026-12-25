@@ -1,0 +1,154 @@
+name: Linux toolchain
+
+# The Train-written toolchain on Linux x86-64: the main check of the compiler.
+# Everything but `parity` runs in containers that have no Rust, and
+# `native` in one that has no C compiler either. release.yml calls this
+# workflow, so no archive is built unless all of it passes.
+
+on:
+  push:
+    branches: [main, ci/linux]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Seeds + clang -> the compiler -> itself, to the same IR as the seeds; and
+  # again in another directory, to the same bytes.
+  bootstrap:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 45
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates
+      - uses: actions/checkout@v4
+      - name: No Rust here
+        run: "! command -v cargo && ! command -v rustc && ! command -v trainc"
+      - run: python3 scripts/trainself_bootstrap.py --install "$PWD/target/inst"
+      - name: The same bytes from another directory
+        run: |
+          mkdir -p /tmp/elsewhere
+          cp -r core railway scripts selfhost /tmp/elsewhere/
+          python3 /tmp/elsewhere/scripts/trainself_bootstrap.py --install /tmp/elsewhere/inst
+          for tool in trainself train trainfmt trainlint trainlsp rt/rt.ll; do
+            cmp "target/inst/$tool" "/tmp/elsewhere/inst/$tool"
+          done
+      - run: tar -czf toolchain.tar.gz -C target inst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-toolchain
+          path: toolchain.tar.gz
+
+  # Each back end on its own, plain and under Valgrind.
+  cases:
+    needs: bootstrap
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [clang, native]
+        tool: [none, memcheck, helgrind, drd]
+    name: Cases (${{ matrix.backend }}, ${{ matrix.tool }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 45
+    steps:
+      # libc6-dbg: Valgrind needs the symbols of the dynamic linker.
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev libc6-dbg valgrind python3 ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - name: Run
+        run: |
+          tool="--tool ${{ matrix.tool }}"
+          if [ "${{ matrix.tool }}" = none ]; then tool=""; fi
+          python3 scripts/trainself_suite.py inst/trainself --backend ${{ matrix.backend }} $tool
+
+  # The project tool, formatter, linter and language server as installed.
+  tools:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 45
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - run: python3 scripts/trainself_tool_check.py inst
+
+  # Random programs, the two back ends against each other. Each run takes new
+  # ones; the seed in the log repeats them.
+  fuzz:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 30
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - run: python3 scripts/differential_fuzz.py inst/trainself --count 600 --seed "$GITHUB_RUN_NUMBER" --keep fuzz-failures
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: fuzz-failures
+
+  # Instructions executed, against the recorded counts (scripts/perf_check.py).
+  performance:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 30
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev libc6-dbg valgrind python3 ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - run: python3 scripts/perf_check.py inst/trainself
+
+  # The compiler rebuilds itself with its own back end: no clang, no
+  # assembler, no linker, no C headers.
+  native:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 45
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - name: No compiler, assembler or linker here
+        run: "! command -v clang && ! command -v cc && ! command -v gcc && ! command -v as && ! command -v ld && ! command -v cargo"
+      - run: python3 scripts/trainself_bootstrap.py --from-trainself "$PWD/inst/trainself" --install "$PWD/native-inst"
+      - run: python3 scripts/trainself_suite.py native-inst/trainself --backend native
+
+  # Every case of tests/ behaves as with the Rust reference compiler.
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked -p locomotive --test parity -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-report
+          path: target/parity-report.json
+          if-no-files-found: ignore

@@ -149,7 +149,7 @@ struct Run {
     err: String,
 }
 
-fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&str]) -> Run {
+fn command_in(which: Which, tool: &Tool, dir: &Path, args: &[&str]) -> Command {
     let exe = match which {
         Which::Rust => PathBuf::from(env!("CARGO_BIN_EXE_train")),
         Which::Train => tool.train.clone(),
@@ -163,9 +163,18 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
         .env("TRAIN_REGISTRY", "http://127.0.0.1:1")
         .env_remove("TRAIN_CORE")
         .env("NO_COLOR", "1");
+    command
+}
+
+fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&str]) -> Run {
+    let mut command = command_in(which, tool, dir, args);
     if let Some(depot) = depot {
         command.env("TRAIN_DEPOT", depot);
     }
+    finish(command)
+}
+
+fn finish(mut command: Command) -> Run {
     let out: Output = command.output().unwrap();
     // Line endings are compared as LF: on Windows the Train-written tool and
     // the programs both tools build write through C text streams (CRLF),
@@ -403,7 +412,7 @@ fn resolution_errors_have_the_rust_tools_messages() {
                     "freight { name: \"units\", version: \"0.3.1\", native { a: \"x.lib\" } }",
                 )
             }),
-            "native inputs in dependencies are not supported yet",
+            "dependency `units`: native input `x.lib` is not a system library (`lib:NAME`), the only kind a package may have",
         ),
         (
             "a string where a key belongs",
@@ -703,6 +712,142 @@ fn tickets_run_like_the_rust_tool() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// `train run FILE.train` (D-112): no project, no executable left behind, the
+/// arguments and the exit status passed through.
+#[test]
+fn a_source_file_runs_without_a_project() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("run-file");
+    workspace(&base);
+    let temp = base.join("temp dir");
+    std::fs::create_dir_all(&temp).unwrap();
+    let lone = base.join("lone dir");
+    write(&lone.join("help.carriage"), "carriage help;\n\npub fn two() -> i64 {\n    2\n}\n");
+    write(&lone.join("it's.train"), "#!/usr/bin/env train\nboard help;\n\ndepart {\n    say(help.two());\n}\n");
+    write(&lone.join("bad.train"), "depart {\n    let x: i64 = \"a\";\n}\n");
+    write(&lone.join("trap.train"), "depart {\n    let v: Vec<i64> = Vec.new();\n    say(v[3]);\n}\n");
+    // Reads its own arguments, one per line.
+    write(
+        &lone.join("args.train"),
+        r#"unsafe extern "C" fn fopen(path: str, mode: str) -> i64;
+unsafe extern "C" fn fgetc(file: i64) -> i32;
+
+depart {
+    let file = unsafe("opens a file that exists") { fopen("/proc/self/cmdline", "r") };
+    let mut line = String.new();
+    loop {
+        let c = unsafe("reads the open file") { fgetc(file) };
+        if c < 0 { break; }
+        if c == 0 {
+            say("[{line}]");
+            line = String.new();
+        } else {
+            line.push(c as u8 as char);
+        }
+    }
+}
+"#,
+    );
+    // A file in a project boards what the project can, wherever it is run.
+    write(&base.join("app/scripts/area.train"), "board geo.shapes;\n\ndepart {\n    say(shapes.square(7));\n}\n");
+    let run = |which: Which, dir: &Path, args: &[&str]| {
+        let mut c = command_in(which, tool, dir, args);
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            c.env(name, &temp);
+        }
+        let r = finish(c);
+        let left: Vec<_> = std::fs::read_dir(&temp).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(left.is_empty(), "{which:?} {args:?} left {left:?}");
+        r
+    };
+    let absolute = lone.join("bad.train").to_string_lossy().into_owned();
+    let cases: &[(&Path, &[&str], i32, &str)] = &[
+        (&lone, &["run", "it's.train"], 0, "2\n"),
+        (&lone, &["it's.train", "--release"], 0, "2\n"),
+        (&lone, &["depart", "--release", "-v", "it's.train"], 0, "2\n"),
+        (&base, &["run", "lone dir/it's.train"], 0, "2\n"),
+        (&base, &["run", "app/scripts/area.train"], 0, "49\n"),
+        (&lone, &["run", "bad.train"], 1, ""),
+        (&lone, &["run", "--professional", &absolute], 1, ""),
+        (&lone, &["run", "missing.train"], 2, ""),
+        (&lone, &["run", "--target", "foo-bar", "it's.train"], 2, ""),
+        (&lone, &["run", "--nope", "it's.train"], 64, ""),
+    ];
+    for (dir, args, code, out) in cases {
+        let (a, b) = (run(Which::Rust, dir, args), run(Which::Train, dir, args));
+        assert_eq!((a.code, a.out.as_str()), (*code, *out), "{args:?}: {}", a.err);
+        assert_eq!((b.code, b.out.as_str()), (*code, *out), "{args:?}: {}", b.err);
+        assert_eq!(norm(&a.err, &[&base]), norm(&b.err, &[&base]), "{args:?}");
+    }
+    for which in [Which::Rust, Which::Train] {
+        let r = run(which, &lone, &["run", "trap.train"]);
+        assert_eq!(r.code, 101, "{}", r.err);
+        assert!(r.err.contains("index out of bounds"), "{}", r.err);
+        if cfg!(target_os = "linux") {
+            let odd = [
+                "--release",
+                "--",
+                "a b",
+                "",
+                "$HOME",
+                "`id`",
+                "it's",
+                "say \"x\"",
+                "back\\",
+                "*",
+                "%PATH%",
+                "two\nlines",
+            ];
+            let shown: String = odd.iter().map(|a| format!("[{a}]\n")).collect();
+            let mut args = vec!["run", "args.train"];
+            args.extend(odd);
+            let r = run(which, &lone, &args);
+            assert_eq!(r.code, 0, "{}", r.err);
+            assert_eq!(r.out.split_once('\n').unwrap().1, shown, "{which:?}");
+            // A project's program gets its arguments too; `--` lets the first
+            // one look like an option or a source file.
+            std::fs::copy(lone.join("args.train"), base.join("app/src/main.train")).unwrap();
+            for args in [&["run", "x", "-q"][..], &["run", "-q", "--", "x", "-q"], &["run", "--", "x", "-q"]] {
+                let r = run(which, &base.join("app"), args);
+                assert_eq!((r.code, r.out.split_once('\n').unwrap().1), (0, "[x]\n[-q]\n"), "{}", r.err);
+            }
+            let r = run(which, &base.join("app"), &["run", "--", "y.train"]);
+            assert_eq!((r.code, r.out.split_once('\n').unwrap().1), (0, "[y.train]\n"), "{}", r.err);
+        }
+    }
+    let mut names: Vec<_> = std::fs::read_dir(&lone).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["args.train", "bad.train", "help.carriage", "it's.train", "trap.train"]);
+    // What cmd.exe would change is refused, not passed on changed.
+    if cfg!(windows) {
+        for arg in ["%PATH%", "a\"b"] {
+            let r = run(Which::Train, &lone, &["run", "it's.train", arg]);
+            assert_eq!(r.code, 2, "{}", r.out);
+            assert!(r.err.contains("through cmd.exe"), "{}", r.err);
+        }
+    }
+    // The `#!` line starts the tool that is on PATH.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = lone.join("it's.train");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for exe in [Path::new(env!("CARGO_BIN_EXE_train")), &tool.train] {
+            let mut path = std::ffi::OsString::from(exe.parent().unwrap());
+            path.push(":");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            let mut c = Command::new(&script);
+            c.current_dir(&base)
+                .env("PATH", path)
+                .env("TRAIN_CLANG", &tool.clang)
+                .env("TRAIN_RAILWAY", repo().join("railway"));
+            let r = finish(c);
+            assert_eq!((r.code, r.out.as_str()), (0, "2\n"), "{}", r.err);
+        }
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn native_inputs_in_the_manifest_reach_the_linker() {
     let Some(tool) = tool() else { return };
@@ -770,6 +915,44 @@ fn native_inputs_in_the_manifest_reach_the_linker() {
     let r = run_in(Which::Train, tool, &project, None, &["assemble", "-q"]);
     assert_eq!(r.code, 2, "{}", r.err);
     assert!(r.err.contains("invalid system library name `-bad`"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A dependency may name system libraries (D-110), for all platforms or one.
+#[test]
+fn system_libraries_of_dependencies_reach_the_linker() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("libraries");
+    let kit = |native: &str| {
+        write(
+            &base.join("kit/manifest.freight"),
+            &format!("freight {{ name: \"kit\", version: \"1.0.0\", native {{ {native} }} }}"),
+        )
+    };
+    write(
+        &base.join("app/manifest.freight"),
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { kit { path: \"../kit\" } } }",
+    );
+    write(&base.join("app/src/main.train"), "board kit;\ndepart { say(kit.root(49.0)); }\n");
+    write(
+        &base.join("kit/src/lib.carriage"),
+        "carriage kit;\nunsafe extern \"C\" fn cbrt(x: f64) -> f64;\npub fn root(x: f64) -> f64 { unsafe(\"cbrt takes any number\") { cbrt(x * 7.0) } }\n",
+    );
+    let elsewhere = if cfg!(windows) { "linux" } else { "windows" };
+    let here = locomotive::host_platform();
+    let math = if cfg!(windows) { String::new() } else { "math: \"lib:m\", again: \"lib:m\", ".to_string() };
+    for which in [Which::Rust, Which::Train] {
+        // The library of another platform is not asked for.
+        kit(&format!("{math}other: \"lib.{elsewhere}:train_no_such_library\""));
+        let r = run_in(which, tool, &base.join("app"), None, &["depart", "-q"]);
+        assert_eq!((r.code, r.out.replace("\r\n", "\n").as_str()), (0, "7\n"), "{}", r.err);
+        // One that is asked for does reach the linker.
+        for value in ["lib:train_no_such_library".to_string(), format!("lib.{here}:train_no_such_library")] {
+            kit(&format!("gone: \"{value}\""));
+            let r = run_in(which, tool, &base.join("app"), None, &["depart", "-q"]);
+            assert!(r.code != 0 && r.err.contains("train_no_such_library"), "{value}: {} {}", r.code, r.err);
+        }
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -1604,7 +1787,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.2.0",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.3.0",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1622,7 +1805,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.2.0",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.3.0",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {
@@ -1672,6 +1855,55 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
         let (ra, rb) = run(false, args, &[]);
         assert_eq!((ra.code, rb.code), (64, 64));
         assert_eq!(ra.err.replace('\r', ""), rb.err.replace('\r', ""));
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// `--unstable-raw` and `--no-core` reach the compiler in both tools: a
+/// program that needs one is refused without it and runs with it.
+#[test]
+fn compiler_switches_work_in_projects() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("switches");
+    for (name, switch, code) in [
+        ("unstable-raw/run-pass/raw_buffer", "--unstable-raw", "T0090"),
+        // Its `Option` replaces the prelude's, so it runs either way.
+        ("no-core/run-pass/nocore_own_types", "--no-core", ""),
+        // Uses `Option`, which is gone with the switch.
+        ("no-core/needs-core", "--no-core", "T0091"),
+    ] {
+        let case = repo().join("tests/modes").join(name);
+        let (source, expected) = if name.ends_with("needs-core") {
+            (String::from("depart { let a: Option<i64> = Option.Some(1); say(1); }\n"), String::from("1\n"))
+        } else {
+            let read = |e: &str| std::fs::read_to_string(case.with_extension(e)).unwrap().replace("\r\n", "\n");
+            (read("train"), read("out"))
+        };
+        for which in [Which::Rust, Which::Train] {
+            let dir = base.join(if which == Which::Rust { "rust" } else { "train" });
+            let _ = std::fs::remove_dir_all(&dir);
+            write(&dir.join("manifest.freight"), "freight { name: \"switches\", version: \"0.1.0\" }");
+            write(&dir.join("src/main.train"), &source);
+            // Which of the two runs must fail, if any.
+            let (without, with) = match code {
+                "T0090" => (false, true),
+                "T0091" => (true, false),
+                _ => (true, true),
+            };
+            for (args, fine) in [(vec!["depart", "-q"], without), (vec!["depart", "-q", switch], with)] {
+                let r = run_in(which, tool, &dir, None, &args);
+                if fine {
+                    assert_eq!(
+                        (r.code, r.out.replace("\r\n", "\n")),
+                        (0, expected.clone()),
+                        "{name} {args:?}: {}",
+                        r.err
+                    );
+                } else {
+                    assert!(r.code == 1 && r.err.contains(code), "{name} {args:?}: {} {}", r.code, r.err);
+                }
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(base);
 }
@@ -2666,6 +2898,7 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
         &["debug", "--debugger", "./missing/dbg"],
         &["debug", "--debugger", "   "],
         &["debug", "--debugger"],
+        &["debug", "--debugger", echo, "--", "-x", "--", "y"],
     ];
     for args in runs {
         let (ra, rb, a, b) = both(tool, "debug", &|_| {}, args);

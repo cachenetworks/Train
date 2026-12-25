@@ -172,10 +172,18 @@ class Packages(Case):
             'dependencies { units { path: "../units" } }',
             'dependencies { units: "latest" }',
             'native { c: "x.c" }',
+            'native { c: "lib:-Wl,x" }',
+            'native { c: "lib.other:m" }',
             'name: "other"',
         ]:
             status, reply = self.publish(token, "geo", "1.0.1", bad)
             self.assertEqual(status, 400, (bad, reply))
+
+    def test_system_libraries_may_be_named(self):
+        token = self.account("alice")
+        native = 'native { m: "lib:m", s: "lib.windows:ws2_32" }'
+        status, reply = self.publish(token, "geo", "1.0.0", native)
+        self.assertEqual(status, 201, reply)
 
     def test_names_cannot_collide_or_be_reserved(self):
         token = self.account("alice")

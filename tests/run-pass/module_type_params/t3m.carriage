@@ -1,0 +1,7 @@
+carriage t3m;
+struct T { x: i64 }
+struct Box<T> { v: T }
+impl<T> Box<T> { fn get(&self) -> T { self.v } fn pair<U>(&self, u: U) -> U { u } }
+pub fn id<T>(x: T) -> T { let y: T = x; y }
+pub fn wrap<T>(x: T) -> T { let b: Box<T> = Box { v: x }; b.get() }
+pub fn g() -> i64 { let t = T { x: 9 }; let b = Box { v: 1 }; t.x + b.pair(5) }

@@ -1,0 +1,6 @@
+carriage trb;
+trait Show { fn show(&self) -> bool; }
+struct A { v: i64 }
+impl Show for A { fn show(&self) -> bool { self.v > 0 } }
+fn via<T: Show>(v: T) -> bool { v.show() }
+pub fn go() -> bool { via(A { v: 1 }) }

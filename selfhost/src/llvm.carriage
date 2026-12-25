@@ -88,7 +88,7 @@ impl Loc {
 }
 
 // An item's name as written in source: a module item's resolved name
-// `<module>__<name>` loses its module, and an instance of a generic type its
+// `<module>.<name>` loses its module, and an instance of a generic type its
 // `#N` suffix. (Identifiers are ASCII.)
 fn bare_name(name: String) -> String {
     let mut cut: u64 = 0;
@@ -96,7 +96,7 @@ fn bare_name(name: String) -> String {
     let mut end = name.len();
     let mut i: u64 = 0;
     while i < name.len() {
-        if i + 2 <= name.len() && name.slice(i, i + 2) == String.from("__") && i > 0 { cut = i + 2; found = true; }
+        if name.slice(i, i + 1) == String.from(".") { cut = i + 1; found = true; }
         if name.slice(i, i + 1) == String.from("#") { end = i; }
         i += 1;
     }
@@ -1076,20 +1076,12 @@ impl Emitter {
         out
     }
 
-    // Function `name` with body block `body` without its module's `<module>__`.
+    // Function `name` with body block `body` without its module's `<module>.`.
     fn dstrip(&self, body: u32, name: String) -> String {
         let cid = self.dblock_expr(body);
         if cid == ast.none_id() { return name; }
         let m = self.dmodule(cid);
-        let mut pre = String.new();
-        let modname = self.dmnames[m];
-        let mut i: u64 = 0;
-        while i < modname.len() {
-            let c = modname.slice(i, i + 1);
-            if c == String.from(".") { pre.push('_'); } else { pre.push_str(c); }
-            i += 1;
-        }
-        pre.push_str("__");
+        let pre: String = "{self.dmnames[m]}.";
         if name.len() > pre.len() && name.slice(0, pre.len()) == pre { return name.slice(pre.len(), name.len()); }
         // The core library's own names carry its prefix instead.
         let core = ast.core_prefix();
@@ -1536,6 +1528,16 @@ impl Emitter {
                 let pt = self.tree.params[f.params[i] as u64].ty;
                 if ng == 0 {
                     if self.tree.types[pt as u64].name == String.from("fn") { self.want = self.fn_desc(pt); }
+                    let saved_self = self.cur_self;
+                    let saved_selfv = self.cur_selfv;
+                    if rsh.sidx != ast.none_id() || rsh.eidx != ast.none_id() {
+                        self.cur_self = rsh.sidx;
+                        self.cur_selfv = shape(rsh);
+                    }
+                    let ps = self.type_value(pt, false);
+                    self.cur_self = saved_self;
+                    self.cur_selfv = saved_selfv;
+                    if self.wants_hint(ps) { self.set_hint(margs[i], ps); }
                 } else {
                     // The parameter's shape under the callee's type arguments,
                     // when all it mentions are known (from the receiver, the
@@ -1566,8 +1568,8 @@ impl Emitter {
                         self.cur_selfv = saved_selfv;
                         if ps.kind == 5 && ps.ecode != ast.none_id() {
                             self.want = ps.ecode;
-                            self.set_hint(margs[i], ps);
                         }
+                        if self.wants_hint(ps) { self.set_hint(margs[i], ps); }
                     }
                 }
             }
@@ -2801,6 +2803,7 @@ impl Emitter {
         let hint = self.find_hint(id);
         let x = self.rt(String.from("vec_new"), String.new());
         let mut h = self.emit_temp(x, 4, ast.none_id(), ast.none_id());
+        if hint.kind == 4 && items.len() == 0 { h.ecode = hint.ecode; }
         self.pend(h);
         let mut j: u64 = 0;
         while j < items.len() {
@@ -2808,7 +2811,7 @@ impl Emitter {
                 let es = self.ecode_shape(hint.ecode);
                 if self.wants_hint(es) { self.set_hint(items[j], es); }
             }
-            if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
+            if j > 0 { self.shape_hint_from(self.ecode_shape(h.ecode), items[j]); }
             // Without an annotation, the first element's shape types the rest
             // (`[Option.Some(1), Option.None]`).
             if j > 0 && hint.kind != 4 {
@@ -2922,40 +2925,21 @@ impl Emitter {
     }
 
     fn vec_ctor(&mut self, mname: String, margs: Vec<u32>, span: token.Span, id: u32) -> Value {
-        // `Vec.new()` yields an empty handle; its element kind is unknown here
-        // and is filled in by a `let` annotation.
+        // `Vec.new()` yields an empty handle. Its element kind comes from what
+        // is expected here, or is filled in by a `let` annotation.
         if mname == String.from("new") {
             let x = self.rt(String.from("vec_new"), String.new());
-            let nv = self.emit_temp(x, 4, ast.none_id(), ast.none_id());
+            let mut nv = self.emit_temp(x, 4, ast.none_id(), ast.none_id());
+            let hint = self.find_hint(id);
+            if hint.kind == 4 { nv.ecode = hint.ecode; }
             return self.pend(nv);
         }
-        // `Vec.from([e0, e1, ...])` builds a handle and pushes each element.
+        // `Vec.from([e0, e1, ...])` is built as the array is: a new handle with
+        // each element pushed.
         if mname == String.from("from") && margs.len() == 1 {
             let arr = self.tree.exprs[margs[0] as u64];
             match arr.kind {
-                ast.EKind.ArrayLit(items) => {
-                    let x = self.rt(String.from("vec_new"), String.new());
-                    let mut h = self.emit_temp(x, 4, ast.none_id(), ast.none_id());
-                    self.pend(h);
-                    let hint = self.find_hint(id);
-                    let mut j: u64 = 0;
-                    while j < items.len() {
-                        if hint.kind == 4 {
-                            let es = self.ecode_shape(hint.ecode);
-                            if es.kind == 5 { self.set_hint(items[j], es); }
-                        }
-                        if j > 0 { self.fn_hint_from(self.ecode_shape(h.ecode), items[j]); }
-                        let ov = self.expr(items[j]);
-                        let v = self.own(ov);
-                        if j == 0 { h.ecode = self.value_ecode(v); }
-                        let w = self.store_word(v);
-                        let ek = self.value_ecode(v);
-                        let hh = self.ld(h);
-                        self.rt(String.from("vec_pushk"), "i64 {hh}, i64 {w}, i64 {ek}");
-                        j += 1;
-                    }
-                    return h;
-                },
+                ast.EKind.ArrayLit(items) => { return self.array_lit(items, id); },
                 _ => {
                     // Any other array value: a deep copy of its handle.
                     let av = self.expr(margs[0]);
@@ -3349,16 +3333,18 @@ impl Emitter {
             self.line("{lbody}:");
             self.line("  store i64 1, ptr {done.code}");
             self.inherit_hint(id, arm.body);
-            if have_shape { self.fn_hint_from(result, arm.body); }
+            if have_shape { self.shape_hint_from(result, arm.body); }
             let mark = self.pending.len();
             let ov = self.expr(arm.body);
             let b = self.own(ov);
             let bty = self.ctype(b.sidx, b.eidx);
             let bx = self.ld(b);
             self.line("  store {bty} {bx}, ptr {rname}");
-            kind = b.kind;
+            // An arm that returns yields nothing and says nothing about the kind.
+            if !have_shape && b.kind != 0 { kind = b.kind; }
             if !have_shape && (b.sidx != ast.none_id() || b.eidx != ast.none_id() || b.ecode != ast.none_id()) {
                 result = b;
+                kind = b.kind;
                 have_shape = true;
             }
             self.flush_to(mark);
@@ -3549,6 +3535,7 @@ impl Emitter {
         let mut kind: i64 = 0;
         let mut vals: Vec<Value> = Vec.new();
         let builtin = name == String.from("say") || name == String.from("assert");
+        let foreign = self.native_node(name) != ast.none_id();
         let mut callee = ast.none_id();
         let mut ci: u64 = 0;
         while ci < self.tree.fns.len() {
@@ -3572,7 +3559,10 @@ impl Emitter {
             }
             ai += 1;
             let mut v = self.expr(id);
-            if !builtin { v = self.own(v); }
+            // A Train function drops its parameters, so it gets values of its
+            // own. A C function drops nothing: it borrows a `str` until it
+            // returns, and what was made for the call goes with the statement.
+            if !builtin && !foreign { v = self.own(v); }
             let ta = self.targ(v);
             if list.len() > 0 { list.push(','); }
             list.push_str(ta);
@@ -3718,7 +3708,7 @@ impl Emitter {
         }
         let f = self.tree.fns[fi];
         let at = self.ginst.len();
-        let cname: String = "{self.fpre}{f.name}__g{at}";
+        let cname: String = "{self.fpre}{f.name}.{at}";
         let saved_names = self.tnames;
         let saved_vals = self.tvals;
         let saved_locals = self.locals;
@@ -3795,7 +3785,7 @@ impl Emitter {
             self.line("  br label %{le}");
             self.line("{ln}:");
             self.inherit_hint(id, no);
-            self.fn_hint_from(y, no);
+            self.shape_hint_from(y, no);
             let mark = self.pending.len();
             let no_v = self.expr(no);
             let n = self.own(no_v);
@@ -3803,9 +3793,9 @@ impl Emitter {
             let nx = self.ld(n);
             self.line("  store {nty} {nx}, ptr {rname}");
             let y_plain = y.sidx == ast.none_id() && y.eidx == ast.none_id() && y.ecode == ast.none_id();
-            if y_plain { result = n; }
-            result.kind = n.kind;
-            result.ecode = n.ecode;
+            // A branch that returns yields nothing (kind 0) and has no say.
+            let n_says = n.kind != 0 || n.sidx != ast.none_id() || n.eidx != ast.none_id();
+            if y_plain && n_says { result = n; }
             self.flush_to(mark);
         }
         self.line("  br label %{le}");
@@ -3847,6 +3837,11 @@ impl Emitter {
                 let finfo = self.estructs[dst.sidx as u64];
                 let fv = Value { code: target, kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: ast.none_id() };
                 if finfo.fkinds[k as u64] == 5 { self.want = finfo.fecode[k as u64]; }
+                else if !compound {
+                    let mut fs = shape(fv);
+                    fs.ecode = finfo.fecode[k as u64];
+                    if self.wants_hint(fs) { self.set_hint(rhs, fs); }
+                }
                 let mut v = self.expr(rhs);
                 if compound { v = self.operation(op, fv, v); } else { v = self.own(v); }
                 if self.owning(fv) { let dl = self.drop_line(fv); self.line(dl); }
@@ -3860,6 +3855,10 @@ impl Emitter {
                 if b.kind != 4 { return self.reject(t.span); }
                 let iv = self.expr(idx);
                 if is_fcode(b.ecode) { self.want = b.ecode - fbase(); }
+                else if !compound {
+                    let es = self.ecode_shape(b.ecode);
+                    if self.wants_hint(es) { self.set_hint(rhs, es); }
+                }
                 let mut v = self.expr(rhs);
                 if compound {
                     let bh0 = self.targ(b);
@@ -4695,8 +4694,9 @@ impl Emitter {
 
     // A function value fixes the type expected of the expression `id` that
     // must agree with it (a later branch, arm or element), unless it has one.
-    fn fn_hint_from(&mut self, v: Value, id: u32) {
-        if id == ast.none_id() || v.kind != 5 || v.ecode == ast.none_id() { return; }
+    fn shape_hint_from(&mut self, v: Value, id: u32) {
+        if id == ast.none_id() || !self.wants_hint(v) { return; }
+        if v.kind == 4 && v.ecode == ast.none_id() { return; }
         if self.find_hint(id).kind >= 0 { return; }
         self.set_hint(id, shape(v));
     }

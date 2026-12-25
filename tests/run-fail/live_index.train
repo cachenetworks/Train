@@ -1,0 +1,11 @@
+// panic: index out of bounds: the length is 3
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let x: [i64; 3] = [1, 2, 3];
+    say(x[(two() + 1) as u64]);
+    say(keep);
+}

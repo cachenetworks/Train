@@ -57,3 +57,253 @@ pub fn join(parts: Vec<String>, sep: String) -> String {
 pub fn from_i64(x: i64) -> String {
     "{x}"
 }
+
+// ---- searching. Positions are byte offsets, as `String.slice` takes them. ----
+
+// Whether the bytes of `part` stand at byte `at` of `s`.
+fn stands_at(s: String, part: String, at: u64) -> bool {
+    if part.len() > s.len() || at > s.len() - part.len() {
+        return false;
+    }
+    let mut i: u64 = 0;
+    while i < part.len() {
+        if s.byte(at + i) != part.byte(i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Where `part` first stands in `s` at byte `from` or later.
+pub fn find_from(s: String, part: String, from: u64) -> Option<u64> {
+    let mut at = from;
+    while at <= s.len() && part.len() <= s.len() - at {
+        if stands_at(s, part, at) {
+            return Option.Some(at);
+        }
+        at += 1;
+    }
+    Option.None
+}
+
+pub fn find(s: String, part: String) -> Option<u64> {
+    find_from(s, part, 0)
+}
+
+pub fn contains(s: String, part: String) -> bool {
+    match find(s, part) {
+        Option.Some(_) => true,
+        Option.None => false,
+    }
+}
+
+pub fn starts_with(s: String, part: String) -> bool {
+    stands_at(s, part, 0)
+}
+
+pub fn ends_with(s: String, part: String) -> bool {
+    part.len() <= s.len() && stands_at(s, part, s.len() - part.len())
+}
+
+// The texts between the occurrences of `sep`: always one more than there are
+// occurrences. An empty `sep` splits nothing.
+pub fn split(s: String, sep: String) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut from: u64 = 0;
+    let mut at: u64 = 0;
+    while sep.len() > 0 && at < s.len() {
+        if stands_at(s, sep, at) {
+            out.push(s.slice(from, at));
+            at += sep.len();
+            from = at;
+        } else {
+            at += 1;
+        }
+    }
+    out.push(s.slice(from, s.len()));
+    out
+}
+
+// The lines of `s` without their `\n` or `\r\n`. A final line end does not
+// start another line.
+pub fn lines(s: String) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut from: u64 = 0;
+    let mut at: u64 = 0;
+    while at < s.len() {
+        if s.byte(at) == 10 {
+            let mut end = at;
+            if end > from && s.byte(end - 1) == 13 {
+                end -= 1;
+            }
+            out.push(s.slice(from, end));
+            from = at + 1;
+        }
+        at += 1;
+    }
+    if from < s.len() {
+        out.push(s.slice(from, s.len()));
+    }
+    out
+}
+
+// `s` with every occurrence of `part` replaced by `with`, left to right. An
+// empty `part` replaces nothing.
+pub fn replace(s: String, part: String, with: String) -> String {
+    join(split(s, part), with)
+}
+
+fn is_blank(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+// `s` without the ASCII white space at its ends.
+pub fn trim(s: String) -> String {
+    let mut from: u64 = 0;
+    let mut end = s.len();
+    while from < end && is_blank(s.byte(from)) {
+        from += 1;
+    }
+    while end > from && is_blank(s.byte(end - 1)) {
+        end -= 1;
+    }
+    s.slice(from, end)
+}
+
+// ---- characters ----
+
+// How many bytes the UTF-8 character that starts with byte `b` takes.
+fn width_of(b: u8) -> u64 {
+    if b < 128 {
+        1
+    } else if b < 224 {
+        2
+    } else if b < 240 {
+        3
+    } else {
+        4
+    }
+}
+
+// The characters (Unicode scalar values) of `s`.
+pub fn chars(s: String) -> Vec<char> {
+    let mut out: Vec<char> = Vec.new();
+    let mut at: u64 = 0;
+    while at < s.len() {
+        let first = s.byte(at) as u32;
+        let width = width_of(s.byte(at));
+        let mut code = first;
+        if width == 2 {
+            code = first - 192;
+        }
+        if width == 3 {
+            code = first - 224;
+        }
+        if width == 4 {
+            code = first - 240;
+        }
+        let mut i: u64 = 1;
+        while i < width {
+            code = code * 64 + (s.byte(at + i) as u32 - 128);
+            i += 1;
+        }
+        out.push(code as char);
+        at += width;
+    }
+    out
+}
+
+pub fn from_chars(cs: Vec<char>) -> String {
+    let mut out = String.new();
+    for c in cs {
+        out.push(c);
+    }
+    out
+}
+
+// How many characters `s` has (`len()` counts bytes).
+pub fn char_count(s: String) -> u64 {
+    let mut n: u64 = 0;
+    let mut at: u64 = 0;
+    while at < s.len() {
+        at += width_of(s.byte(at));
+        n += 1;
+    }
+    n
+}
+
+// The characters of `s` in reverse order.
+pub fn reverse(s: String) -> String {
+    let cs = chars(s);
+    let mut out = String.new();
+    let mut i = cs.len();
+    while i > 0 {
+        i -= 1;
+        out.push(cs[i]);
+    }
+    out
+}
+
+// `s` with the letters `A` to `Z` made small. Other characters stay.
+pub fn lower_ascii(s: String) -> String {
+    let mut out = String.new();
+    for c in chars(s) {
+        if c >= 'A' && c <= 'Z' {
+            out.push((c as u32 + 32) as char);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// `s` with the letters `a` to `z` made capital. Other characters stay.
+pub fn upper_ascii(s: String) -> String {
+    let mut out = String.new();
+    for c in chars(s) {
+        if c >= 'a' && c <= 'z' {
+            out.push((c as u32 - 32) as char);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ---- numbers ----
+
+// The value of decimal digits after an optional `-` or `+`. `None` for
+// anything else and for a value outside `i64`.
+pub fn to_i64(s: String) -> Option<i64> {
+    let mut at: u64 = 0;
+    let negative = s.len() > 0 && s.byte(0) == 45;
+    if negative || (s.len() > 0 && s.byte(0) == 43) {
+        at = 1;
+    }
+    if at == s.len() {
+        return Option.None;
+    }
+    // Counted downwards, because the least `i64` has no positive twin.
+    let least: i64 = -9223372036854775808;
+    let mut total: i64 = 0;
+    while at < s.len() {
+        let b = s.byte(at);
+        if b < 48 || b > 57 {
+            return Option.None;
+        }
+        let digit = (b - 48) as i64;
+        if total < (least + digit) / 10 {
+            return Option.None;
+        }
+        total = total * 10 - digit;
+        at += 1;
+    }
+    if negative {
+        return Option.Some(total);
+    }
+    if total == least {
+        return Option.None;
+    }
+    Option.Some(-total)
+}

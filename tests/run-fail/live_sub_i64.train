@@ -1,0 +1,12 @@
+// panic: attempt to subtract with overflow
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let mut a: i64 = -9223372036854775807;
+    a -= two();
+    say(a);
+    say(keep);
+}

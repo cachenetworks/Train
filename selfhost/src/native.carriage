@@ -41,7 +41,8 @@ carriage native;
 // The executable is an ELF64 `ET_EXEC` at a fixed address, dynamically
 // linked: `PT_INTERP`, `DT_NEEDED` for libc.so.6 and libm.so.6, one
 // `R_X86_64_GLOB_DAT` relocation per imported symbol that is used, and calls
-// through that table. The entry point calls `__libc_start_main`, so the C
+// through that table. A symbol version is asked for where glibc's first one is
+// outdated (`versioned_text`). The entry point calls `__libc_start_main`, so the C
 // library is initialised as for any other program. A thread-local variable
 // is addressed from `fs` (`PT_TLS`, local-exec model).
 
@@ -68,7 +69,53 @@ pub struct Built { pub ok: bool, pub why: String, pub image: Vec<i64> }
 // then the names "@__libc_start_main", "@main", "@llvm.", "@atexit" and
 // "@__cxa_atexit".
 fn keyword_text() -> Vec<i64> {
-    Vec.from([100, 101, 102, 105, 110, 101, 32, 100, 101, 99, 108, 97, 114, 101, 32, 116, 121, 112, 101, 32, 103, 108, 111, 98, 97, 108, 32, 99, 111, 110, 115, 116, 97, 110, 116, 32, 105, 110, 116, 101, 114, 110, 97, 108, 32, 112, 114, 105, 118, 97, 116, 101, 32, 101, 120, 116, 101, 114, 110, 97, 108, 32, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 116, 104, 114, 101, 97, 100, 95, 108, 111, 99, 97, 108, 32, 122, 101, 114, 111, 105, 110, 105, 116, 105, 97, 108, 105, 122, 101, 114, 32, 110, 117, 108, 108, 32, 116, 114, 117, 101, 32, 102, 97, 108, 115, 101, 32, 117, 110, 100, 101, 102, 32, 112, 111, 105, 115, 111, 110, 32, 118, 111, 105, 100, 32, 112, 116, 114, 32, 102, 108, 111, 97, 116, 32, 100, 111, 117, 98, 108, 101, 32, 108, 97, 98, 101, 108, 32, 116, 111, 32, 97, 108, 105, 103, 110, 32, 120, 32, 97, 112, 112, 101, 110, 100, 105, 110, 103, 32, 108, 111, 99, 97, 108, 95, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 100, 115, 111, 95, 108, 111, 99, 97, 108, 32, 110, 111, 105, 110, 108, 105, 110, 101, 32, 110, 111, 117, 110, 119, 105, 110, 100, 32, 116, 97, 105, 108, 32, 97, 108, 108, 111, 99, 97, 32, 108, 111, 97, 100, 32, 115, 116, 111, 114, 101, 32, 103, 101, 116, 101, 108, 101, 109, 101, 110, 116, 112, 116, 114, 32, 99, 97, 108, 108, 32, 114, 101, 116, 32, 98, 114, 32, 115, 119, 105, 116, 99, 104, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 112, 104, 105, 32, 115, 101, 108, 101, 99, 116, 32, 105, 99, 109, 112, 32, 102, 99, 109, 112, 32, 101, 120, 116, 114, 97, 99, 116, 118, 97, 108, 117, 101, 32, 105, 110, 115, 101, 114, 116, 118, 97, 108, 117, 101, 32, 99, 109, 112, 120, 99, 104, 103, 32, 105, 110, 98, 111, 117, 110, 100, 115, 32, 110, 115, 119, 32, 110, 117, 119, 32, 101, 120, 97, 99, 116, 32, 97, 100, 100, 32, 115, 117, 98, 32, 109, 117, 108, 32, 117, 100, 105, 118, 32, 115, 100, 105, 118, 32, 117, 114, 101, 109, 32, 115, 114, 101, 109, 32, 115, 104, 108, 32, 108, 115, 104, 114, 32, 97, 115, 104, 114, 32, 97, 110, 100, 32, 111, 114, 32, 120, 111, 114, 32, 102, 97, 100, 100, 32, 102, 115, 117, 98, 32, 102, 109, 117, 108, 32, 102, 100, 105, 118, 32, 102, 110, 101, 103, 32, 115, 101, 113, 95, 99, 115, 116, 32, 116, 97, 114, 103, 101, 116, 32, 122, 101, 120, 116, 32, 115, 101, 120, 116, 32, 116, 114, 117, 110, 99, 32, 98, 105, 116, 99, 97, 115, 116, 32, 105, 110, 116, 116, 111, 112, 116, 114, 32, 112, 116, 114, 116, 111, 105, 110, 116, 32, 115, 105, 116, 111, 102, 112, 32, 117, 105, 116, 111, 102, 112, 32, 102, 112, 116, 111, 115, 105, 32, 102, 112, 116, 111, 117, 105, 32, 102, 112, 101, 120, 116, 32, 102, 112, 116, 114, 117, 110, 99, 32, 115, 111, 117, 114, 99, 101, 95, 102, 105, 108, 101, 110, 97, 109, 101, 32, 97, 116, 116, 114, 105, 98, 117, 116, 101, 115, 32, 110, 111, 117, 110, 100, 101, 102, 32, 110, 111, 110, 110, 117, 108, 108, 32, 95, 56, 54, 32, 95, 56, 55, 32, 95, 56, 56, 32, 95, 56, 57, 32, 101, 113, 32, 110, 101, 32, 115, 108, 116, 32, 115, 108, 101, 32, 115, 103, 116, 32, 115, 103, 101, 32, 117, 108, 116, 32, 117, 108, 101, 32, 117, 103, 116, 32, 117, 103, 101, 32, 111, 101, 113, 32, 111, 110, 101, 32, 111, 108, 116, 32, 111, 108, 101, 32, 111, 103, 116, 32, 111, 103, 101, 32, 117, 110, 111, 32, 111, 114, 100, 32, 117, 110, 101, 32, 117, 101, 113, 32, 64, 95, 95, 108, 105, 98, 99, 95, 115, 116, 97, 114, 116, 95, 109, 97, 105, 110, 32, 64, 109, 97, 105, 110, 32, 64, 108, 108, 118, 109, 46, 32, 64, 97, 116, 101, 120, 105, 116, 32, 64, 95, 95, 99, 120, 97, 95, 97, 116, 101, 120, 105, 116, 32, 10])
+    Vec.from([100, 101, 102, 105, 110, 101, 32, 100, 101, 99, 108, 97, 114, 101, 32, 116, 121, 112, 101, 32, 103, 108, 111, 98, 97, 108, 32, 99, 111, 110, 115, 116, 97, 110, 116, 32, 105, 110, 116, 101, 114, 110, 97, 108, 32, 112, 114, 105, 118, 97, 116, 101, 32, 101, 120, 116, 101, 114, 110, 97, 108, 32, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 116, 104, 114, 101, 97, 100, 95, 108, 111, 99, 97, 108, 32, 122, 101, 114, 111, 105, 110, 105, 116, 105, 97, 108, 105, 122, 101, 114, 32, 110, 117, 108, 108, 32, 116, 114, 117, 101, 32, 102, 97, 108, 115, 101, 32, 117, 110, 100, 101, 102, 32, 112, 111, 105, 115, 111, 110, 32, 118, 111, 105, 100, 32, 112, 116, 114, 32, 102, 108, 111, 97, 116, 32, 100, 111, 117, 98, 108, 101, 32, 108, 97, 98, 101, 108, 32, 116, 111, 32, 97, 108, 105, 103, 110, 32, 120, 32, 97, 112, 112, 101, 110, 100, 105, 110, 103, 32, 108, 111, 99, 97, 108, 95, 117, 110, 110, 97, 109, 101, 100, 95, 97, 100, 100, 114, 32, 100, 115, 111, 95, 108, 111, 99, 97, 108, 32, 110, 111, 105, 110, 108, 105, 110, 101, 32, 110, 111, 117, 110, 119, 105, 110, 100, 32, 116, 97, 105, 108, 32, 97, 108, 108, 111, 99, 97, 32, 108, 111, 97, 100, 32, 115, 116, 111, 114, 101, 32, 103, 101, 116, 101, 108, 101, 109, 101, 110, 116, 112, 116, 114, 32, 99, 97, 108, 108, 32, 114, 101, 116, 32, 98, 114, 32, 115, 119, 105, 116, 99, 104, 32, 117, 110, 114, 101, 97, 99, 104, 97, 98, 108, 101, 32, 112, 104, 105, 32, 115, 101, 108, 101, 99, 116, 32, 105, 99, 109, 112, 32, 102, 99, 109, 112, 32, 101, 120, 116, 114, 97, 99, 116, 118, 97, 108, 117, 101, 32, 105, 110, 115, 101, 114, 116, 118, 97, 108, 117, 101, 32, 99, 109, 112, 120, 99, 104, 103, 32, 105, 110, 98, 111, 117, 110, 100, 115, 32, 110, 115, 119, 32, 110, 117, 119, 32, 101, 120, 97, 99, 116, 32, 97, 100, 100, 32, 115, 117, 98, 32, 109, 117, 108, 32, 117, 100, 105, 118, 32, 115, 100, 105, 118, 32, 117, 114, 101, 109, 32, 115, 114, 101, 109, 32, 115, 104, 108, 32, 108, 115, 104, 114, 32, 97, 115, 104, 114, 32, 97, 110, 100, 32, 111, 114, 32, 120, 111, 114, 32, 102, 97, 100, 100, 32, 102, 115, 117, 98, 32, 102, 109, 117, 108, 32, 102, 100, 105, 118, 32, 102, 110, 101, 103, 32, 115, 101, 113, 95, 99, 115, 116, 32, 116, 97, 114, 103, 101, 116, 32, 122, 101, 120, 116, 32, 115, 101, 120, 116, 32, 116, 114, 117, 110, 99, 32, 98, 105, 116, 99, 97, 115, 116, 32, 105, 110, 116, 116, 111, 112, 116, 114, 32, 112, 116, 114, 116, 111, 105, 110, 116, 32, 115, 105, 116, 111, 102, 112, 32, 117, 105, 116, 111, 102, 112, 32, 102, 112, 116, 111, 115, 105, 32, 102, 112, 116, 111, 117, 105, 32, 102, 112, 101, 120, 116, 32, 102, 112, 116, 114, 117, 110, 99, 32, 115, 111, 117, 114, 99, 101, 95, 102, 105, 108, 101, 110, 97, 109, 101, 32, 97, 116, 116, 114, 105, 98, 117, 116, 101, 115, 32, 110, 111, 117, 110, 100, 101, 102, 32, 110, 111, 110, 110, 117, 108, 108, 32, 110, 111, 114, 101, 116, 117, 114, 110, 32, 95, 56, 55, 32, 95, 56, 56, 32, 95, 56, 57, 32, 101, 113, 32, 110, 101, 32, 115, 108, 116, 32, 115, 108, 101, 32, 115, 103, 116, 32, 115, 103, 101, 32, 117, 108, 116, 32, 117, 108, 101, 32, 117, 103, 116, 32, 117, 103, 101, 32, 111, 101, 113, 32, 111, 110, 101, 32, 111, 108, 116, 32, 111, 108, 101, 32, 111, 103, 116, 32, 111, 103, 101, 32, 117, 110, 111, 32, 111, 114, 100, 32, 117, 110, 101, 32, 117, 101, 113, 32, 64, 95, 95, 108, 105, 98, 99, 95, 115, 116, 97, 114, 116, 95, 109, 97, 105, 110, 32, 64, 109, 97, 105, 110, 32, 64, 108, 108, 118, 109, 46, 32, 64, 97, 116, 101, 120, 105, 116, 32, 64, 95, 95, 99, 120, 97, 95, 97, 116, 101, 120, 105, 116, 32, 10])
+}
+
+// The functions whose first version in glibc for x86-64 is an outdated one kept
+// for old programs, with the version that replaced it. The dynamic linker
+// takes the first version of a symbol that names none, and so would give a
+// program a `realpath` that refuses a null buffer and condition variables from
+// before NPTL. Later versions that only report errors in another way (`exp`,
+// `log`, `pow`), or that need glibc 2.34, are left out, and so is `memcpy`,
+// whose first version is a `memmove`.
+//
+//   2.3    realpath
+//   2.3.2  pthread_cond_broadcast pthread_cond_destroy pthread_cond_init
+//          pthread_cond_signal pthread_cond_timedwait pthread_cond_wait
+//   2.3.3  nftw nftw64 timer_create timer_delete timer_getoverrun
+//          timer_gettime timer_settime
+//   2.3.4  pthread_attr_getaffinity_np pthread_attr_setaffinity_np
+//          pthread_getaffinity_np pthread_setaffinity_np regexec
+//          sched_getaffinity sched_setaffinity
+//   2.4    lio_listio lio_listio64
+//   2.15   posix_spawn posix_spawnp
+//   2.22   fmemopen
+//   2.24   quick_exit
+//   2.27   glob glob64
+//
+// Here each version comes before its functions, every word ends in a space.
+fn versioned_text() -> Vec<i64> {
+    Vec.from([50, 46, 51, 32, 114, 101, 97, 108, 112, 97, 116, 104, 32, 50, 46, 51, 46, 50, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 98, 114, 111, 97, 100, 99, 97, 115, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 100, 101, 115, 116, 114, 111, 121, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 105, 110, 105, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 115, 105, 103, 110, 97, 108, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 116, 105, 109, 101, 100, 119, 97, 105, 116, 32, 112, 116, 104, 114, 101, 97, 100, 95, 99, 111, 110, 100, 95, 119, 97, 105, 116, 32, 50, 46, 51, 46, 51, 32, 110, 102, 116, 119, 32, 110, 102, 116, 119, 54, 52, 32, 116, 105, 109, 101, 114, 95, 99, 114, 101, 97, 116, 101, 32, 116, 105, 109, 101, 114, 95, 100, 101, 108, 101, 116, 101, 32, 116, 105, 109, 101, 114, 95, 103, 101, 116, 111, 118, 101, 114, 114, 117, 110, 32, 116, 105, 109, 101, 114, 95, 103, 101, 116, 116, 105, 109, 101, 32, 116, 105, 109, 101, 114, 95, 115, 101, 116, 116, 105, 109, 101, 32, 50, 46, 51, 46, 52, 32, 112, 116, 104, 114, 101, 97, 100, 95, 97, 116, 116, 114, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 97, 116, 116, 114, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 112, 116, 104, 114, 101, 97, 100, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 95, 110, 112, 32, 114, 101, 103, 101, 120, 101, 99, 32, 115, 99, 104, 101, 100, 95, 103, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 32, 115, 99, 104, 101, 100, 95, 115, 101, 116, 97, 102, 102, 105, 110, 105, 116, 121, 32, 50, 46, 52, 32, 108, 105, 111, 95, 108, 105, 115, 116, 105, 111, 32, 108, 105, 111, 95, 108, 105, 115, 116, 105, 111, 54, 52, 32, 50, 46, 49, 53, 32, 112, 111, 115, 105, 120, 95, 115, 112, 97, 119, 110, 32, 112, 111, 115, 105, 120, 95, 115, 112, 97, 119, 110, 112, 32, 50, 46, 50, 50, 32, 102, 109, 101, 109, 111, 112, 101, 110, 32, 50, 46, 50, 52, 32, 113, 117, 105, 99, 107, 95, 101, 120, 105, 116, 32, 50, 46, 50, 55, 32, 103, 108, 111, 98, 32, 103, 108, 111, 98, 54, 52, 32])
+}
+
+// The ELF hash of "GLIBC_" and each version, in the order of that text.
+fn version_hashes() -> Vec<i64> {
+    Vec.from([225011987, 157882738, 157882739, 157882740, 225011988, 110530965, 110530946, 110530948, 110530951])
+}
+
+// The place in the text of the `n`th version (from 0).
+fn version_at(words: Vec<i64>, n: i64) -> i64 {
+    let mut left = n;
+    let mut i: i64 = 0;
+    loop {
+        if words[i] >= 48 && words[i] <= 57 {
+            if left == 0 { return i; }
+            left -= 1;
+        }
+        while words[i] != 32 { i += 1; }
+        i += 1;
+    }
 }
 
 // An operand: `k` 0 an integer constant (`v` its bits, zero-extended from
@@ -180,6 +227,8 @@ struct Gen {
     sdef: Vec<i64>,
     sbody: Vec<i64>,
     sinl: Vec<i64>,
+    // Whether it is marked `noreturn`.
+    snr: Vec<i64>,
     // Functions to generate: symbol and where the `define` line starts.
     fsym: Vec<i64>,
     fpos: Vec<i64>,
@@ -273,6 +322,49 @@ struct Gen {
     lind: Vec<i64>,
     lof: Vec<i64>,
     luc: Vec<i64>,
+    // Copies (D-108). `lsts`: how many `store`s to an `alloca` the scan met.
+    // `lcpy` 1 once the rehearsal met the only one: the variable then holds
+    // the operand `lck`/`lcv`, stored in block `lcb` (-1: in a block every
+    // read comes after), and a load of it is another name for that operand.
+    // `lrep` 1 when a load was replaced so. `lpure` 1 for the result of an
+    // instruction that does nothing else, which is left out when nothing
+    // reads it. `lnd`: how often the local is written.
+    // `lcp`: for a comparison, where its line's text is (0 for others), and
+    // `lsink` 1 when a branch in the same block tests it: with no other
+    // reader the comparison is made at the branch.
+    // `lfu`: for the result of a checked operation whose overflow flag the
+    // next two lines branch on (`flag_lines`), a million less the uses
+    // of it that do not read a field; the local is the 64-bit result alone.
+    lsts: Vec<i64>,
+    lcpy: Vec<i64>,
+    lck: Vec<i64>,
+    lcv: Vec<i64>,
+    lcb: Vec<i64>,
+    lrep: Vec<i64>,
+    lpure: Vec<i64>,
+    lnd: Vec<i64>,
+    lcp: Vec<i64>,
+    lsink: Vec<i64>,
+    lfu: Vec<i64>,
+    // The variable whose value a load gave the local, or -1, and which
+    // entry of `evl` wrote the local.
+    lcof: Vec<i64>,
+    ldef: Vec<i64>,
+    // The checked operations treated so (`lfu`), and the flags' locals, in
+    // pairs; and the point of the last one.
+    ovs: Vec<i64>,
+    ovp: i64,
+    // `nocopy`: a function is generated without the copies, after `redoc`
+    // was set because the address of a variable was used after all.
+    nocopy: bool,
+    redoc: bool,
+    // While rehearsing: whether a jump to the current block was seen.
+    met: bool,
+    lmet: Vec<i64>,
+    // Calls that do not return, at the end of the function: the positions
+    // of the jumps to them and the functions called.
+    cop: Vec<i64>,
+    cos: Vec<i64>,
     lfb: Vec<i64>,
     lfe: Vec<i64>,
     // The field reads the scan shortened: for each the value, the
@@ -736,6 +828,7 @@ impl Gen {
         self.sdef.push(0);
         self.sbody.push(0);
         self.sinl.push(0);
+        self.snr.push(0);
         self.ek[id] = 2;
         self.ev[id] = sym;
         sym
@@ -1027,6 +1120,9 @@ impl Gen {
         while self.cur() != 10 {
             if self.cur() == 110 && self.src[self.p + 1] == 111 && self.src[self.p + 2] == 105 && self.src[self.p + 3] == 110 && self.src[self.p + 4] == 108 && self.src[self.p + 5] == 105 && self.src[self.p + 6] == 110 && self.src[self.p + 7] == 101 {
                 marked = true;
+            }
+            if self.cur() == 110 && self.src[self.p + 1] == 111 && self.src[self.p + 2] == 114 && self.src[self.p + 3] == 101 && self.src[self.p + 4] == 116 && self.src[self.p + 5] == 117 && self.src[self.p + 6] == 114 && self.src[self.p + 7] == 110 {
+                self.snr[sym] = 1;
             }
             self.p += 1;
         }
@@ -1693,7 +1789,8 @@ impl Gen {
             if id < 0 && known { self.fail(String.from("a value is used that the function does not define")); }
             if id >= 0 {
                 // A parameter of a body generated in place: its argument.
-                if self.lal[id] >= 0 { id = self.lal[id]; }
+                if self.dry && self.lfu[id] > 0 { self.lfu[id] -= 1; }
+                while self.lal[id] >= 0 { id = self.lal[id]; }
                 if self.dry { self.luc[id] += 1; }
                 if self.lk[id] == 4 { return Opnd { k: self.lx[id], v: self.lo[id] }; }
                 if self.lk[id] == 5 {
@@ -1907,6 +2004,7 @@ impl Gen {
         let state = self.lpro[r];
         if state == 1 || state == 5 || state == 6 { self.lpro[r] = 2; }
         if self.lel[r] == 1 { self.redo = true; }
+        if self.lrep[r] == 1 { self.redoc = true; }
     }
 
     // Set `ab`/`ad` to where the aggregate value `id` is: its slot in the
@@ -2078,7 +2176,7 @@ impl Gen {
 
     // Is scalar `d` written but never read? Then the write is left out.
     fn unread(&self, d: i64) -> bool {
-        !self.dry && self.lfirst[d] >= 0 && self.lnr[d] == 0
+        !self.dry && self.lnr[d] == 0 && !self.aggregate(self.lt[d])
     }
 
     // Is the pointer operand `o` of a load or store of type `t` an `alloca`
@@ -2095,9 +2193,31 @@ impl Gen {
         if t == 6 || t == 8 { class = 5; }
         if self.aggregate(t) || t == 0 || (self.lat[id] != 0 && self.lat[id] != class) {
             self.lpro[id] = 2;
+            if self.lrep[id] == 1 { self.redoc = true; }
             return false;
         }
         self.lat[id] = class;
+        true
+    }
+
+    // Is `d` the result of an instruction to leave out: a copy of another
+    // value or a constant, or never read?
+    fn gone(&self, d: i64) -> bool {
+        self.lk[d] == 4 || self.lal[d] >= 0 || (self.lpure[d] == 1 && self.lnr[d] == 0)
+    }
+
+    // While rehearsing: scalar `d`, just computed, is the operand `o`. From
+    // now on it is another name for it. False when it cannot be.
+    fn alias(&mut self, d: i64, o: Opnd) -> bool {
+        if !self.dry || self.nocopy || self.luc[d] != 0 || self.lk[d] != 1 { return false; }
+        if o.k == 1 {
+            if self.lk[o.v] != 1 || o.v == d || self.aggregate(self.lt[o.v]) { return false; }
+            self.lal[d] = o.v;
+        } else {
+            self.lk[d] = 4;
+            self.lx[d] = o.k;
+            self.lo[d] = o.v;
+        }
         true
     }
 
@@ -2240,6 +2360,19 @@ impl Gen {
         self.lind.push(0);
         self.lof.push(0);
         self.luc.push(0);
+        self.lsts.push(0);
+        self.lcpy.push(0);
+        self.lck.push(0);
+        self.lcv.push(0);
+        self.lcb.push(-1);
+        self.lrep.push(0);
+        self.lpure.push(0);
+        self.lnd.push(0);
+        self.lcp.push(0);
+        self.lsink.push(0);
+        self.lfu.push(0);
+        self.lcof.push(-1);
+        self.ldef.push(-1);
         self.lfb.push(-1);
         self.lfe.push(0);
         if (id - self.lbase + 1) * 2 > self.lcap {
@@ -2539,6 +2672,73 @@ impl Gen {
         true
     }
 
+    // The scan met `%s..e = call { i64, i1 } @llvm...(...)`. Are the next lines
+    //
+    //     %o = extractvalue { i64, i1 } %s..e, 1
+    //     br i1 %o, ...
+    //
+    // so that the branch can use the operation's own flag?
+    fn flag_lines(&mut self, s: i64, e: i64) -> bool {
+        if self.plain || self.nocopy { return false; }
+        let back = self.p;
+        self.eol();
+        self.p += 1;
+        self.skip();
+        let mut hit = false;
+        if self.cur() == 37 && self.name() {
+            let os = self.ws;
+            let oe = self.we;
+            self.skip();
+            if self.cur() == 61 {
+                self.p += 1;
+                if self.word() == 43 {
+                    self.ty();
+                    self.skip();
+                    if self.ok && self.cur() == 37 && self.name() && self.same(self.ws + 1, self.we, s, e) && self.src[self.p] == 44 && self.src[self.p + 1] == 32 && self.src[self.p + 2] == 49 && self.src[self.p + 3] == 10 {
+                        self.eol();
+                        self.p += 1;
+                        if self.word() == 36 {
+                            self.skip();
+                            if self.cur() == 105 && self.ty() == 1 {
+                                self.skip();
+                                hit = self.cur() == 37 && self.name() && self.same(self.ws, self.we, os, oe);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.p = back;
+        hit
+    }
+
+    // Is the block at label `l` a call of a function that never returns,
+    // without arguments? Then that function's symbol, else -1.
+    fn cold(&mut self, l: i64) -> i64 {
+        if self.nocopy || self.lo[l] == 0 { return -1; }
+        let back = self.p;
+        self.p = self.lo[l];
+        self.eol();
+        self.p += 1;
+        self.skip();
+        let mut sym: i64 = -1;
+        if self.cur() == 37 && self.name() {
+            self.skip();
+            if self.cur() == 61 {
+                self.p += 1;
+                if self.word() == 34 && self.ty() > 0 {
+                    self.skip();
+                    if self.cur() == 64 && self.name() && self.src[self.p] == 40 && self.src[self.p + 1] == 41 {
+                        let id = self.find(self.ws, self.we);
+                        if id >= 0 && self.ek[id] == 2 && self.sk[self.ev[id]] == 1 && self.snr[self.ev[id]] == 1 { sym = self.ev[id]; }
+                    }
+                }
+            }
+        }
+        self.p = back;
+        sym
+    }
+
     // Give the line's result, if any, its place. The cursor is at the line's
     // first character and is left somewhere in the line.
     fn scan_line(&mut self) {
@@ -2571,6 +2771,25 @@ impl Gen {
                 // A call without a result may still be generated in place.
                 self.call_head(false);
                 if self.ok && self.inlined() { self.inline(self.c_callee.v, -1, false); }
+            } else if op == 32 {
+                // store ..., ptr %x
+                self.eol();
+                let mut e = self.p;
+                let mut q = e;
+                while ident(self.src[q - 1]) { q -= 1; }
+                if self.src[q - 1] == 32 && self.src[q - 2] == 110 {
+                    // , align N
+                    while self.src[q] != 44 && q > line { q -= 1; }
+                    e = q;
+                    while ident(self.src[q - 1]) { q -= 1; }
+                }
+                if self.src[q - 1] == 37 {
+                    let mut id = self.lfind(q, e);
+                    while id >= 0 && self.lal[id] >= 0 { id = self.lal[id]; }
+                    if id >= 0 { self.lsts[id] += 1; }
+                } else if self.src[q - 1] != 64 {
+                    self.nocopy = true;
+                }
             } else if self.depth == 0 {
                 self.p = line;
                 self.note_branches();
@@ -2653,6 +2872,11 @@ impl Gen {
         } else if op == 34 {
             self.call_head(false);
             if !self.ok { return; }
+            if self.c_callee.k == 2 && self.is_intrinsic(self.c_ns, self.c_ne) && self.flag_lines(s, e) {
+                let id = self.value(s, e, 5);
+                if id >= 0 { self.lfu[id] = 1000000; }
+                return;
+            }
             let id = self.value(s, e, self.c_rt);
             if id >= 0 && self.inlined() { self.inline(self.c_callee.v, id, false); }
         } else if op == 39 {
@@ -2735,6 +2959,7 @@ impl Gen {
         if self.dry {
             self.ef.push(self.cblk);
             self.et.push(self.lx[l]);
+            if self.met { self.lmet[self.lx[l] - self.lab0] = 1; }
         }
         if cc < 0 {
             self.term = true;
@@ -2806,7 +3031,9 @@ impl Gen {
             if !self.term {
                 self.ef.push(self.cblk);
                 self.et.push(self.lx[l]);
+                if self.met { self.lmet[self.lx[l] - self.lab0] = 1; }
             }
+            self.met = self.lmet[self.lx[l] - self.lab0] == 1;
         } else {
             let blk = self.bblk[self.lx[l] - self.lab0];
             self.nscope = self.bns[blk];
@@ -2877,7 +3104,10 @@ impl Gen {
         if self.label_line() {
             if self.depth > 0 && self.ws == self.inl_b { return; }
             let l = self.lfind(self.ws, self.we);
+            let first = self.depth == 0 && self.pos == 0;
             self.enter(l);
+            // Nothing jumps to the first block: it comes before all others.
+            if first { self.eblk = self.cblk; }
             return;
         }
         if self.off { return; }
@@ -2900,6 +3130,14 @@ impl Gen {
         }
         let mut op = self.word();
         if op == 29 { op = self.word(); }
+        if d >= 0 && op != 34 && op != 30 {
+            if self.dry {
+                // Everything but a division, a `phi` and `cmpxchg`.
+                if op != 39 && op != 45 && (op < 53 || op > 56) && self.lk[d] == 1 && !self.aggregate(self.lt[d]) { self.lpure[d] = 1; }
+            } else if self.lk[d] != 2 && self.gone(d) {
+                return;
+            }
+        }
         if op == 30 {
             return;
         } else if op == 31 {
@@ -2983,7 +3221,14 @@ impl Gen {
         if self.var(ptr, t) {
             // A copy of the variable.
             if self.dry {
+                if self.lcpy[ptr.v] == 1 && (self.lcb[ptr.v] < 0 || self.lcb[ptr.v] == self.cblk) {
+                    if self.alias(d, Opnd { k: self.lck[ptr.v], v: self.lcv[ptr.v] }) {
+                        self.lrep[ptr.v] = 1;
+                        return;
+                    }
+                }
                 self.event(ptr.v, 0);
+                self.lcof[d] = ptr.v;
                 if self.lhint[d] < 0 { self.lhint[d] = ptr.v; }
                 self.write(d);
             } else {
@@ -3096,6 +3341,13 @@ impl Gen {
                 if self.lhint[ptr.v] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[ptr.v] = v.v; }
             }
             if self.dry {
+                // The only store, before any load: a copy (see `lcpy`).
+                if self.lsts[ptr.v] == 1 && self.luc[ptr.v] == 1 && !self.nocopy && (v.k != 1 || (self.lk[v.v] == 1 && !self.aggregate(self.lt[v.v]))) {
+                    self.lcpy[ptr.v] = 1;
+                    self.lck[ptr.v] = v.k;
+                    self.lcv[ptr.v] = v.v;
+                    if v.k == 1 && (self.cblk != self.eblk || self.lsc[ptr.v] != self.scope) { self.lcb[ptr.v] = self.cblk; }
+                }
                 self.load(0, v);
                 self.event(ptr.v, 1);
             } else {
@@ -3172,7 +3424,33 @@ impl Gen {
             self.fail(String.from("integer arithmetic on another type"));
             return;
         }
+        if self.dry {
+            if self.fold(op, t, a, o, d) { return; }
+            if self.lhint[d] < 0 && a.k == 1 && self.lk[a.v] == 1 { self.lhint[d] = a.v; }
+        }
         let bits = self.bits(t);
+        if t == 5 && (op == 53 || op == 55) && o.k == 0 && o.v > 0 && o.v <= 1073741824 {
+            // Unsigned division by a power of two.
+            let mut k: i64 = 0;
+            let mut two: i64 = 1;
+            while two < o.v {
+                two = two * 2;
+                k += 1;
+            }
+            if two == o.v {
+                let w = self.target(d);
+                self.load(w, a);
+                if op == 55 {
+                    self.opr(4, w, Opnd { k: 0, v: two - 1 });
+                } else {
+                    // shr w, k
+                    self.ir(0, 1, 193, 5, w);
+                    self.b(k);
+                }
+                self.done(d, w);
+                return;
+            }
+        }
         let mut code: i64 = -1;
         if op == 50 { code = 0; }
         if op == 51 { code = 5; }
@@ -3197,20 +3475,8 @@ impl Gen {
             self.load(w, x);
             if op != 52 {
                 self.opr(code, w, y);
-            } else if y.k == 0 && fits32(y.v) {
-                // imul w, w, constant
-                self.ir(0, 1, 105, w, w);
-                self.d32(y.v);
-            } else if y.k == 1 && self.lk[y.v] == 1 {
-                self.read(y.v);
-                if self.lreg[y.v] >= 0 {
-                    self.ir(0, 1, 3840 + 175, w, self.lreg[y.v]);
-                } else {
-                    self.im(0, 1, 3840 + 175, w, 5, 0 - self.lo[y.v]);
-                }
             } else {
-                self.load(1, y);
-                self.ir(0, 1, 3840 + 175, w, 1);
+                self.times(w, y);
             }
             self.canon_reg(w, bits);
             self.done(d, w);
@@ -3249,6 +3515,70 @@ impl Gen {
         self.keep(d);
     }
 
+    // w <- w * y (signed; the overflow flag is set).
+    fn times(&mut self, w: i64, y: Opnd) {
+        if y.k == 0 && fits32(y.v) {
+            // imul w, w, constant
+            self.ir(0, 1, 105, w, w);
+            self.d32(y.v);
+        } else if y.k == 1 && self.lk[y.v] == 1 {
+            self.read(y.v);
+            if self.lreg[y.v] >= 0 {
+                self.ir(0, 1, 3840 + 175, w, self.lreg[y.v]);
+            } else {
+                self.im(0, 1, 3840 + 175, w, 5, 0 - self.lo[y.v]);
+            }
+        } else {
+            self.load(1, y);
+            self.ir(0, 1, 3840 + 175, w, 1);
+        }
+    }
+
+    // The value of a constant operand; `known` says whether it is one.
+    fn fixed(&self, o: Opnd) -> bool { o.k == 0 || o.k == 3 }
+
+    fn fval(&self, o: Opnd) -> i64 {
+        if o.k == 0 { return o.v; }
+        0
+    }
+
+    // While rehearsing, the result of `a op b` when it is known: then local
+    // `d` is another name for it.
+    fn fold(&mut self, op: i64, t: i64, a: Opnd, o: Opnd, d: i64) -> bool {
+        if self.fixed(a) && self.fixed(o) {
+            let x = self.fval(a);
+            let y = self.fval(o);
+            if t == 1 && (op == 60 || op == 61) {
+                let mut r = x * y;
+                if op == 61 && x + y > 0 { r = 1; }
+                return self.alias(d, Opnd { k: 0, v: r });
+            }
+            let small = x > -1000000000 && x < 1000000000 && y > -1000000000 && y < 1000000000;
+            if t == 5 && small && op >= 50 && op <= 52 {
+                let mut r = x + y;
+                if op == 51 { r = x - y; }
+                if op == 52 { r = x * y; }
+                return self.alias(d, Opnd { k: 0, v: r });
+            }
+            return false;
+        }
+        if t == 1 && (op == 60 || op == 61) {
+            // and with true, or with false: the other operand; and with
+            // false, or with true: that.
+            let mut c = a;
+            let mut other = o;
+            if self.fixed(o) {
+                c = o;
+                other = a;
+            }
+            if self.fixed(c) {
+                if (op == 60) == (self.fval(c) != 0) { return self.alias(d, other); }
+                return self.alias(d, c);
+            }
+        }
+        false
+    }
+
     fn do_float(&mut self, op: i64, d: i64) {
         let t = self.ty();
         let a = self.opnd(t, true);
@@ -3279,18 +3609,56 @@ impl Gen {
     }
 
     fn do_icmp(&mut self, d: i64) {
+        let line = self.p;
+        if !self.dry && self.lsink[d] == 1 && self.lnr[d] == 1 { return; }
+        let cc = self.compare(d);
+        if !self.ok || cc < 0 { return; }
+        if self.dry {
+            self.lcp[d] = line;
+            self.lfb[d] = self.cblk;
+        }
+        self.keep_flag(cc, d);
+    }
+
+    // The comparison whose text after `icmp` is at the cursor: sets the
+    // flags; the condition code that means "true". For local `d`, or -1
+    // when the branch on it is being generated. While rehearsing the result
+    // may be known, or be that of another comparison: then -1.
+    fn compare(&mut self, d: i64) -> i64 {
         let pred = self.word();
         let t = self.ty();
         let a = self.opnd(t, true);
-        if !self.expect(44) { return; }
+        if !self.expect(44) { return -1; }
         let o = self.opnd(t, true);
-        if !self.ok { return; }
+        if !self.ok { return -1; }
         if t < 1 || t > 6 || pred < 90 || pred > 99 {
             self.fail(String.from("an integer comparison this back end does not know"));
-            return;
+            return -1;
         }
         let bits = self.bits(t);
         let is_signed = pred >= 92 && pred <= 95;
+        if self.dry && d >= 0 {
+            if pred == 91 && a.k == 1 && self.fixed(o) && self.fval(o) == 0 && self.lk[a.v] == 1 && self.lt[a.v] == 1 {
+                // `x != 0` of a truth value: that value.
+                if self.alias(d, a) { return -1; }
+            }
+            if self.fixed(a) && self.fixed(o) {
+                let x = self.fval(a);
+                let y = self.fval(o);
+                let mut less = self.signed(x, t) < self.signed(y, t);
+                if !is_signed && (x < 0) != (y < 0) { less = y < 0; }
+                else if !is_signed { less = x < y; }
+                let mut r = x == y;
+                if pred == 91 { r = x != y; }
+                if pred == 92 || pred == 96 { r = less; }
+                if pred == 93 || pred == 97 { r = less || x == y; }
+                if pred == 94 || pred == 98 { r = !less && x != y; }
+                if pred == 95 || pred == 99 { r = !less; }
+                let mut v: i64 = 0;
+                if r { v = 1; }
+                if self.alias(d, Opnd { k: 0, v: v }) { return -1; }
+            }
+        }
         if is_signed && bits < 64 {
             // Narrow values are kept zero-extended: extend the signs first.
             self.load(0, a);
@@ -3319,31 +3687,7 @@ impl Gen {
         if pred == 97 { cc = 6; }
         if pred == 98 { cc = 7; }
         if pred == 99 { cc = 3; }
-        if !self.dry && self.lw[d] == 2 && self.next_br(d) {
-            // Its one reader is the branch on the next line: that jumps on
-            // the flags, and the value is never made.
-            self.fz_d = d;
-            self.fz_cc = cc;
-            return;
-        }
-        self.keep_flag(cc, d);
-    }
-
-    // Is the next line `br i1 %d, ...` for local `d`?
-    fn next_br(&mut self, d: i64) -> bool {
-        let back = self.p;
-        self.eol();
-        self.p += 1;
-        self.skip();
-        let mut hit = false;
-        let q = self.p;
-        if self.src[q] == 98 && self.src[q + 1] == 114 && self.src[q + 2] == 32 && self.src[q + 3] == 105 && self.src[q + 4] == 49 && self.src[q + 5] == 32 && self.src[q + 6] == 37 {
-            let mut e = q + 7;
-            while ident(self.src[e]) { e += 1; }
-            hit = self.lfind(q + 7, e) == d;
-        }
-        self.p = back;
-        hit
+        cc
     }
 
     fn do_fcmp(&mut self, d: i64) {
@@ -3419,6 +3763,11 @@ impl Gen {
             self.fail(String.from("a `select` this back end does not know"));
             return;
         }
+        if self.dry && self.fixed(c) {
+            let mut pick = o;
+            if self.fval(c) != 0 { pick = a; }
+            if self.alias(d, pick) { return; }
+        }
         self.load(0, a);
         self.load(1, o);
         self.load(2, c);
@@ -3442,8 +3791,6 @@ impl Gen {
             // zext, bitcast, inttoptr, ptrtoint, trunc: the same bits, cut
             // to the target's width.
             if self.dry && self.lhint[d] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[d] = v.v; }
-            let w = self.target(d);
-            self.load(w, v);
             // A wider or equal target changes nothing: the value is
             // already zero-extended from its own width.
             let mut cut: i64 = 64;
@@ -3451,6 +3798,9 @@ impl Gen {
             if to == 7 { cut = 32; }
             let mut have: i64 = 64;
             if from >= 1 && from <= 4 { have = self.bits(from); }
+            if self.dry && cut >= have && self.alias(d, v) { return; }
+            let w = self.target(d);
+            self.load(w, v);
             if cut < have { self.canon_reg(w, cut); }
             self.done(d, w);
         } else if op == 71 {
@@ -3546,6 +3896,29 @@ impl Gen {
         if !self.ok { return; }
         let et = self.w_ty;
         let off = self.w_off;
+        if v.k == 0 && self.dry {
+            // A checked operation on constants: its result, and no overflow.
+            let mut part = v;
+            if off != 0 { part = Opnd { k: 0, v: 0 }; }
+            if self.alias(d, part) { return; }
+        }
+        if v.k == 1 && v.v >= 0 && self.lfu[v.v] > 0 {
+            if self.dry { self.lfu[v.v] += 1; }
+            if off == 0 {
+                if self.dry && self.alias(d, v) { return; }
+                self.mv(d, v);
+                return;
+            }
+            // The flag: the branch on the next line uses it.
+            if self.dry {
+                if self.pos != self.ovp + 1 { self.redoc = true; }
+                self.ovs.push(v.v);
+                self.ovs.push(d);
+                self.lpure[d] = 0;
+            }
+            self.fz_d = d;
+            return;
+        }
         if v.k == 3 {
             if self.aggregate(et) {
                 self.zero(5, 0 - self.lo[d], self.tsz[et]);
@@ -3665,7 +4038,10 @@ impl Gen {
                         self.fail(String.from("an aggregate constant"));
                     }
                 } else {
-                    if self.dry && self.lhint[d] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[d] = v.v; }
+                    // Without branches it is the only `ret`.
+                    if self.dry && self.inl_j < 0 && self.alias(d, v) { return; }
+                    if !self.dry && (self.lk[d] == 4 || self.lal[d] >= 0) { return; }
+                    if self.dry && self.met && self.lhint[d] < 0 && v.k == 1 && self.lk[v.v] == 1 { self.lhint[d] = v.v; }
                     self.mv(d, v);
                 }
             }
@@ -3725,9 +4101,23 @@ impl Gen {
         // The condition code that means "true": from the comparison on the
         // line before (`do_icmp`), or after a test of the value.
         let mut cc: i64 = 5;
-        if c.k == 1 && c.v == self.fz_d && !self.dry {
+        if c.k == 1 && c.v == self.fz_d {
             cc = self.fz_cc;
             self.fz_d = -1;
+        } else if c.k == 1 && self.lcp[c.v] > 0 && ((self.dry && self.lfb[c.v] == self.cblk && !self.nocopy) || (!self.dry && self.lsink[c.v] == 1 && self.lnr[c.v] == 1)) {
+            // The comparison is made here (`lsink`).
+            if self.dry {
+                self.lsink[c.v] = 1;
+                self.read(c.v);
+            }
+            let at = self.p;
+            let outer = self.scope;
+            self.scope = self.lsc[c.v];
+            self.p = self.lcp[c.v];
+            cc = self.compare(-1);
+            self.scope = outer;
+            self.p = at;
+            if !self.ok { return; }
         } else {
             let mut w = self.oreg(c.k, c.v);
             if w >= 0 {
@@ -3741,6 +4131,29 @@ impl Gen {
         }
         let mut opposite = cc + 1;
         if cc % 2 == 1 { opposite = cc - 1; }
+        // A failure that never returns is called at the end of the function.
+        let mut fail = self.cold(yes);
+        if fail >= 0 {
+            self.b(15);
+            self.b(128 + cc);
+            self.cop.push(self.here());
+            self.cos.push(fail);
+            self.d32(0);
+            self.edge(no);
+            self.jump(-1, no);
+            return;
+        }
+        fail = self.cold(no);
+        if fail >= 0 {
+            self.b(15);
+            self.b(128 + opposite);
+            self.cop.push(self.here());
+            self.cos.push(fail);
+            self.d32(0);
+            self.edge(yes);
+            self.jump(-1, yes);
+            return;
+        }
         if !self.has_phi(yes) && !self.has_phi(no) {
             if self.next_label(yes) {
                 // The "true" block follows: jump only when false.
@@ -3831,6 +4244,77 @@ impl Gen {
         let what = self.src[s + 7];
         if (sign != 115 && sign != 117) || (what != 97 && what != 115 && what != 109) { return false; }
         if self.an != 2 || d < 0 { return false; }
+        if self.lk[d] == 4 { return true; }
+        if self.lfu[d] > 0 {
+            if self.dry && self.fixed(Opnd { k: self.ak[0], v: self.av[0] }) && self.fixed(Opnd { k: self.ak[1], v: self.av[1] }) {
+                // Small constants whose result is not negative: known, and
+                // without overflow, signed or not.
+                let x = self.fval(Opnd { k: self.ak[0], v: self.av[0] });
+                let y = self.fval(Opnd { k: self.ak[1], v: self.av[1] });
+                if x >= 0 && y >= 0 && x < 1000000000 && y < 1000000000 && (what != 115 || x >= y) {
+                    let mut r = x + y;
+                    if what == 115 { r = x - y; }
+                    if what == 109 { r = x * y; }
+                    if self.alias(d, Opnd { k: 0, v: r }) { return true; }
+                }
+            }
+            let mut x = Opnd { k: self.ak[0], v: self.av[0] };
+            let mut y = Opnd { k: self.ak[1], v: self.av[1] };
+            self.ovp = self.pos;
+            self.fz_cc = 0;
+            if sign == 117 && what != 109 { self.fz_cc = 2; }
+            if self.dry && self.lhint[d] < 0 && x.k == 1 && self.lk[x.v] == 1 { self.lhint[d] = x.v; }
+            if sign == 117 && what == 109 {
+                // mul: rdx:rax <- rax * y
+                if self.oreg(x.k, x.v) < 0 && self.oreg(y.k, y.v) < 0 && x.k == 0 {
+                    let z = x;
+                    x = y;
+                    y = z;
+                }
+                self.load(0, x);
+                let mut r = self.oreg(y.k, y.v);
+                if r >= 0 { self.read(y.v); } else {
+                    self.load(1, y);
+                    r = 1;
+                }
+                self.ir(0, 1, 247, 4, r);
+                self.done(d, 0);
+                return true;
+            }
+            let mut w = self.target(d);
+            if x.k != 1 && y.k == 1 && what != 115 {
+                let z = x;
+                x = y;
+                y = z;
+            }
+            if w != 0 && self.oreg(y.k, y.v) == w {
+                if what == 115 {
+                    w = 0;
+                } else {
+                    let z = x;
+                    x = y;
+                    y = z;
+                }
+            }
+            if what == 109 && y.k == 0 && fits32(y.v) && self.oreg(x.k, x.v) >= 0 {
+                // imul w, x, constant
+                self.read(x.v);
+                self.ir(0, 1, 105, w, self.oreg(x.k, x.v));
+                self.d32(y.v);
+                self.done(d, w);
+                return true;
+            }
+            self.load(w, x);
+            if what == 97 {
+                self.opr(0, w, y);
+            } else if what == 115 {
+                self.opr(5, w, y);
+            } else {
+                self.times(w, y);
+            }
+            self.done(d, w);
+            return true;
+        }
         self.load(0, Opnd { k: self.ak[0], v: self.av[0] });
         self.load(1, Opnd { k: self.ak[1], v: self.av[1] });
         // Signed overflow sets OF; unsigned sets CF.
@@ -3915,7 +4399,7 @@ impl Gen {
     // Is the call just parsed one whose callee's body is generated in place?
     fn inlined(&self) -> bool {
         let c = self.c_callee;
-        if c.k != 2 || self.sk[c.v] != 1 || self.depth >= 3 || self.c_var { return false; }
+        if c.k != 2 || self.sk[c.v] != 1 || self.depth >= 5 || self.c_var { return false; }
         // A body with branches is not generated inside itself.
         self.sinl[c.v] == 1 || (self.sinl[c.v] == 2 && c.v != self.fn_sym)
     }
@@ -3974,6 +4458,7 @@ impl Gen {
                     let id = self.ladd(ps, pe, 1, t, 0);
                     if id >= 0 {
                         self.lal[id] = a.v;
+                        if self.lfu[a.v] > 0 && self.aggregate(t) { self.redoc = true; }
                         if self.lk[a.v] == 2 { self.spoil(a.v); }
                     }
                 } else if a.k != 1 && !self.aggregate(t) {
@@ -4001,6 +4486,7 @@ impl Gen {
                         self.agg(a.v);
                         self.copy(5, 0 - self.lo[id], self.ab, self.ad, self.tsz[t]);
                     } else {
+                        if self.dry { self.lpure[id] = 1; }
                         self.mv(id, a);
                     }
                 }
@@ -4201,16 +4687,30 @@ impl Gen {
     // not hold, the function is generated again without them.
     fn function(&mut self, f: i64) {
         self.plain = false;
+        self.nocopy = false;
+        let mut tries: i64 = 0;
         self.attempt(f);
-        if self.ok && self.redo {
-            self.plain = true;
+        while self.ok && (self.redo || self.redoc) {
+            if self.redo { self.plain = true; }
+            if self.redoc { self.nocopy = true; }
+            tries += 1;
+            if tries > 4 {
+                self.fail(String.from("a function is started again and again (an error in the native back end)"));
+                return;
+            }
             self.attempt(f);
         }
     }
 
     fn attempt(&mut self, f: i64) {
         self.redo = false;
+        self.redoc = false;
         self.pats = Vec.new();
+        self.ovs = Vec.new();
+        self.cop = Vec.new();
+        self.cos = Vec.new();
+        self.lmet = Vec.new();
+        self.met = true;
         self.eblk = 0;
         self.late = Vec.new();
         self.bet = Vec.new();
@@ -4290,7 +4790,7 @@ impl Gen {
             self.skip();
             if self.cur() == 123 { break; }
             let w = self.word();
-            if w != 27 && w != 28 && w != 8 && w != 25 {
+            if w != 27 && w != 28 && w != 8 && w != 25 && w != 86 {
                 self.fail(String.from("a function attribute this back end does not know"));
                 return;
             }
@@ -4304,7 +4804,7 @@ impl Gen {
             self.eol();
             self.p += 1;
         }
-        if !self.ok || self.redo { return; }
+        if !self.ok || self.redo || self.redoc { return; }
         // Every `alloca` is one fixed place in the frame. That is what LLVM
         // means in the entry block; elsewhere it is the same only if the
         // instruction cannot run twice in one call, so one that lies between
@@ -4352,6 +4852,7 @@ impl Gen {
         let mut k = self.lab0;
         while k < self.bpos.len() as i64 {
             self.bblk.push(0);
+            self.lmet.push(0);
             k += 1;
         }
         let mut r: i64 = 0;
@@ -4410,7 +4911,20 @@ impl Gen {
             if self.luc[self.pats[k]] != 0 || self.luc[self.pats[k + 1]] != 0 || self.luc[self.pats[k + 2]] != 1 { self.redo = true; }
             k += 3;
         }
-        if self.redo { return; }
+        // Were the result and the flag of every checked operation read only
+        // as `flag_lines` saw?
+        k = 0;
+        while k < self.ovs.len() as i64 {
+            let v = self.ovs[k];
+            if self.lfu[v] != 1000000 || self.luc[self.ovs[k + 1]] != 1 { self.redoc = true; }
+            k += 2;
+        }
+        self.fz_d = -1;
+        while self.cop.len() > 0 {
+            self.cop.pop();
+            self.cos.pop();
+        }
+        if self.redo || self.redoc { return; }
         self.allocate();
         if !self.ok { return; }
         // The prologue: push rbp; mov rbp, rsp; sub rsp, frame.
@@ -4474,7 +4988,7 @@ impl Gen {
         i = 0;
         while i < params {
             let id = first + i;
-            if !self.aggregate(self.lt[id]) && self.lreg[id] < 0 {
+            if !self.aggregate(self.lt[id]) && self.lreg[id] < 0 && self.lnr[id] > 0 {
                 if from[i] < 100 {
                     self.im(0, 1, 137, arg_reg(from[i]), 5, 0 - self.lo[id]);
                 } else if from[i] < 200 {
@@ -4515,7 +5029,7 @@ impl Gen {
         while i < params {
             let id = first + i;
             let t = self.lt[id];
-            if t >= 1 && t <= 4 {
+            if t >= 1 && t <= 4 && self.lnr[id] > 0 {
                 self.load(0, Opnd { k: 1, v: id });
                 self.canon(self.bits(t));
                 self.keep(id);
@@ -4532,6 +5046,27 @@ impl Gen {
             self.p += 1;
         }
         if !self.ok { return; }
+        // The failures that never return: one call each.
+        i = 0;
+        while i < self.cop.len() as i64 {
+            let target = self.cos[i];
+            if target >= 0 {
+                let at = self.here();
+                self.b(232);
+                self.cfp.push(self.here());
+                self.cfs.push(target);
+                self.d32(0);
+                let mut j = i;
+                while j < self.cop.len() as i64 {
+                    if self.cos[j] == target {
+                        self.patch32(self.cop[j], at - self.cop[j] - 4);
+                        self.cos[j] = -1;
+                    }
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
         while self.jfp.len() > 0 {
             let at = self.jfp.pop();
             let l = self.jfl.pop();
@@ -4632,6 +5167,69 @@ impl Gen {
                 q += 1;
             }
         }
+        // How deep in loops each block is: a jump back to block `a` from
+        // block `z` makes a loop of the blocks from `a` to `z`.
+        let mut deep: Vec<i64> = Vec.new();
+        b = 0;
+        while b <= nb {
+            deep.push(0);
+            b += 1;
+        }
+        k = 0;
+        while k < edges {
+            let to = self.bblk[self.et[k] - self.lab0];
+            if self.brch[self.ef[k]] == 1 && to <= self.ef[k] {
+                deep[to] += 1;
+                deep[self.ef[k] + 1] -= 1;
+            }
+            k += 1;
+        }
+        b = 0;
+        while b < nb {
+            deep[b + 1] += deep[b];
+            b += 1;
+        }
+        // How often each value is read there. Then, from the end: what an
+        // instruction reads only to compute a value that is never read is
+        // not read (its entries become -1).
+        b = 0;
+        while b < nb {
+            if self.brch[b] == 1 {
+                let mut e = self.bev[b];
+                let mut stop = ne;
+                if b + 1 < nb { stop = self.bev[b + 1]; }
+                while e < stop {
+                    if self.evl[e] % 2 == 0 { self.lnr[self.evl[e] / 2] += 1; }
+                    e += 1;
+                }
+            }
+            b += 1;
+        }
+        b = nb - 1;
+        while b >= 0 {
+            if self.brch[b] == 1 {
+                let mut e = ne - 1;
+                if b + 1 < nb { e = self.bev[b + 1] - 1; }
+                while e >= self.bev[b] {
+                    if self.evl[e] >= 0 && self.evl[e] % 2 == 1 {
+                        let v = self.evl[e] / 2;
+                        let idle = self.lnr[v] == 0 && (self.lpure[v] == 1 || (self.lk[v] == 2 && self.lpro[v] == 1));
+                        if idle || (self.lsink[v] == 1 && self.lnr[v] == 1) {
+                            let mut q = e - 1;
+                            while q >= self.bev[b] && self.evp[q] == self.evp[e] {
+                                if self.evl[q] >= 0 && self.evl[q] % 2 == 0 {
+                                    self.lnr[self.evl[q] / 2] -= 1;
+                                    self.evl[q] = -1;
+                                }
+                                q -= 1;
+                            }
+                        }
+                    }
+                    e -= 1;
+                }
+            }
+            b -= 1;
+        }
         // What the rehearsal noted in those blocks, per value: the first
         // and last point, how often, and whether one block has it all
         // (writing first).
@@ -4641,7 +5239,18 @@ impl Gen {
                 let mut e = self.bev[b];
                 let mut stop = ne;
                 if b + 1 < nb { stop = self.bev[b + 1]; }
+                // A use in a loop counts eight times as much per level.
+                let mut weight: i64 = 1;
+                let mut level: i64 = 0;
+                while level < deep[b] && level < 5 {
+                    weight = weight * 8;
+                    level += 1;
+                }
                 while e < stop {
+                    if self.evl[e] < 0 {
+                        e += 1;
+                        continue;
+                    }
                     let v = self.evl[e] / 2;
                     let def = self.evl[e] % 2;
                     let point = 2 * self.evp[e] + def;
@@ -4653,8 +5262,11 @@ impl Gen {
                         self.lglob[v] = 1;
                     }
                     self.llast[v] = point;
-                    self.lw[v] += 1;
-                    if def == 0 { self.lnr[v] += 1; }
+                    self.lw[v] += weight;
+                    if def == 1 {
+                        self.lnd[v] += 1;
+                        self.ldef[v] = e;
+                    }
                     e += 1;
                 }
             }
@@ -4726,6 +5338,10 @@ impl Gen {
                     k = ne - 1;
                     if b + 1 < nb { k = self.bev[b + 1] - 1; }
                     while k >= self.bev[b] {
+                        if self.evl[k] < 0 {
+                            k -= 1;
+                            continue;
+                        }
                         let v = self.evl[k] / 2;
                         if self.lglob[v] == 1 && self.placed(v) {
                             evn[k] = lhd[v - lb];
@@ -4802,7 +5418,7 @@ impl Gen {
         }
         id = nl - 1;
         while id >= lb {
-            if self.placed(id) {
+            if self.placed(id) && self.lnr[id] > 0 {
                 next[id - lb] = head[self.lfirst[id]];
                 head[self.lfirst[id]] = id;
             }
@@ -4819,18 +5435,55 @@ impl Gen {
             used.push(0);
             r += 1;
         }
-        let nc = self.callp.len() as i64;
+        // Until when a copy shares each register (see below).
+        let mut rshr: Vec<i64> = Vec.new();
+        r = 0;
+        while r < 16 {
+            rshr.push(-1);
+            r += 1;
+        }
+        // The calls in blocks that can be reached.
+        let mut calls: Vec<i64> = Vec.new();
+        b = 0;
+        k = 0;
+        while k < self.callp.len() as i64 {
+            while b + 1 < nb && self.bs[b + 1] <= self.callp[k] { b += 1; }
+            if self.brch[b] == 1 { calls.push(self.callp[k]); }
+            k += 1;
+        }
+        let nc = calls.len() as i64;
         let mut ci: i64 = 0;
         pt = 0;
         while pt < npt {
             id = head[pt];
             while id >= 0 {
                 let end = self.llast[id];
-                while ci < nc && 2 * self.callp[ci] < pt { ci += 1; }
-                let spans = ci < nc && 2 * self.callp[ci] + 1 <= end;
+                while ci < nc && 2 * calls[ci] < pt { ci += 1; }
+                let spans = ci < nc && 2 * calls[ci] + 1 <= end;
                 let mut k0: i64 = 0;
                 if spans { k0 = 5; }
                 let mut got: i64 = -1;
+                // A copy of a variable that is not written while the copy is
+                // in use shares its register, and costs nothing.
+                let of = self.lcof[id];
+                if of >= 0 && self.lglob[id] == 0 && self.lnd[id] == 1 && self.lk[of] == 1 && self.lreg[of] >= 0 {
+                    let hr = self.lreg[of];
+                    if rown[hr] == of && rend[hr] >= pt - 1 && (!spans || preserved(hr)) {
+                        let mut e = self.ldef[id] + 1;
+                        let mut same = true;
+                        while e < ne && 2 * self.evp[e] <= end {
+                            if self.evl[e] == 2 * of + 1 && 2 * self.evp[e] + 1 <= end { same = false; }
+                            e += 1;
+                        }
+                        if same {
+                            self.lreg[id] = hr;
+                            if end > rend[hr] { rend[hr] = end; }
+                            if end > rshr[hr] { rshr[hr] = end; }
+                            id = next[id - lb];
+                            continue;
+                        }
+                    }
+                }
                 let hint = self.lhint[id];
                 if hint >= 0 && self.lk[hint] == 1 {
                     let hr = self.lreg[hint];
@@ -4850,7 +5503,7 @@ impl Gen {
                     k = k0;
                     while k < 10 {
                         let reg = nth_reg(k);
-                        if self.lw[rown[reg]] < least {
+                        if self.lw[rown[reg]] < least && rshr[reg] < pt {
                             least = self.lw[rown[reg]];
                             got = reg;
                         }
@@ -5103,6 +5756,23 @@ impl Gen {
         self.out.push(0);
     }
 
+    // Which version (from 0) the import named by `src[s..e]` needs; -1 for any.
+    fn version_of(&self, words: Vec<i64>, s: i64, e: i64) -> i64 {
+        let mut version: i64 = -1;
+        let mut i: i64 = 0;
+        while i < words.len() as i64 {
+            if words[i] >= 48 && words[i] <= 57 { version += 1; }
+            let mut k = s;
+            while words[i] != 32 {
+                if k < e && self.src[k] == words[i] { k += 1; } else { k = e + 1; }
+                i += 1;
+            }
+            if k == e { return version; }
+            i += 1;
+        }
+        return -1;
+    }
+
     fn image(&mut self) {
         let text_size = self.here();
         let y0 = up(self.t0 + text_size, 4096);
@@ -5110,25 +5780,57 @@ impl Gen {
         // The imports that are used, in symbol order.
         let mut imports: Vec<i64> = Vec.new();
         let mut names: i64 = 0;
+        // The version each needs, and the needed ones in order of first use.
+        let words = versioned_text();
+        let mut versions: Vec<i64> = Vec.new();
+        let mut needed: Vec<i64> = Vec.new();
         let mut s: i64 = 0;
         while s < self.sk.len() as i64 {
             if (self.sk[s] == 2 || self.sk[s] == 4) && self.sused[s] == 1 {
                 imports.push(s);
                 let id = self.sent[s];
                 names += self.ee[id] - self.es[id];
+                let version = self.version_of(words, self.es[id] + 1, self.ee[id]);
+                versions.push(version);
+                let mut new = version >= 0;
+                for n in needed { if n == version { new = false; } }
+                if new { needed.push(version); }
             }
             s += 1;
         }
+        // "GLIBC_2.x" and a NUL for each.
+        let mut version_names: Vec<i64> = Vec.new();
+        let mut version_offs: Vec<i64> = Vec.new();
+        for n in needed {
+            version_offs.push(21 + names + version_names.len() as i64);
+            for c in [71, 76, 73, 66, 67, 95] { version_names.push(c); }
+            let mut k = version_at(words, n);
+            while words[k] != 32 {
+                version_names.push(words[k]);
+                k += 1;
+            }
+            version_names.push(0);
+        }
+        let nneed = needed.len() as i64;
         let nsym = imports.len() as i64 + 1;
         // Offsets within the last segment.
         let symtab: i64 = 0;
         let strtab = symtab + 24 * nsym;
         // "\0libc.so.6\0libm.so.6\0" and each name without its `@`, with a NUL.
-        let strsz = 21 + names;
+        // Then the names of the versions.
+        let strsz = 21 + names + version_names.len() as i64;
         let hash = up(strtab + strsz, 8);
-        let rela = up(hash + 4 * (3 + nsym), 8);
+        // The version of each symbol, and the versions needed of libc.so.6.
+        let versym = hash + 4 * (3 + nsym);
+        let mut verneed = versym;
+        let mut rela = up(versym, 8);
+        let mut dyn_count: i64 = 13;
+        if nneed > 0 {
+            verneed = up(versym + 2 * nsym, 8);
+            rela = verneed + 16 + 16 * nneed;
+            dyn_count = 16;
+        }
         let dynamic = rela + 24 * (nsym - 1);
-        let dyn_count: i64 = 13;
         let dyn_size = dynamic + 16 * dyn_count;
         // After the loaded part: a symbol table naming every function (for
         // debuggers and profilers), its strings, the section names and seven
@@ -5234,6 +5936,7 @@ impl Gen {
             self.out.push(0);
             i += 1;
         }
+        for c in version_names { self.out.push(c); }
         // The hash table: one empty bucket. Nothing is looked up here, since
         // this file defines no dynamic symbol.
         self.pad_to(y0 + hash);
@@ -5244,6 +5947,35 @@ impl Gen {
         while i < nsym {
             self.o32(0);
             i += 1;
+        }
+        if nneed > 0 {
+            // 0 for the null symbol, 1 for any version, 2 and up for `needed`.
+            self.o16(0);
+            for version in versions {
+                let mut index: i64 = 1;
+                let mut n: i64 = 0;
+                while n < nneed {
+                    if needed[n] == version { index = n + 2; }
+                    n += 1;
+                }
+                self.o16(index);
+            }
+            self.pad_to(y0 + verneed);
+            self.o16(1);
+            self.o16(nneed);
+            self.o32(1);
+            self.o32(16);
+            self.o32(0);
+            let hashes = version_hashes();
+            let mut n: i64 = 0;
+            while n < nneed {
+                self.o32(hashes[needed[n]]);
+                self.o16(0);
+                self.o16(n + 2);
+                self.o32(version_offs[n]);
+                if n + 1 < nneed { self.o32(16); } else { self.o32(0); }
+                n += 1;
+            }
         }
         // One R_X86_64_GLOB_DAT relocation per import.
         self.pad_to(y0 + rela);
@@ -5266,6 +5998,12 @@ impl Gen {
         self.dyn(7, dyn_base + rela);
         self.dyn(8, 24 * (nsym - 1));
         self.dyn(9, 24);
+        if nneed > 0 {
+            // DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM
+            self.dyn(1879048176, dyn_base + versym);
+            self.dyn(1879048190, dyn_base + verneed);
+            self.dyn(1879048191, 1);
+        }
         // DT_FLAGS: DF_BIND_NOW. DT_DEBUG, for debuggers.
         self.dyn(30, 8);
         self.dyn(21, 0);
@@ -5352,7 +6090,7 @@ pub fn build(ir: Vec<i64>) -> Built {
         ls: Vec.new(), le: Vec.new(), lh: Vec.new(), lsc: Vec.new(), lk: Vec.new(), lt: Vec.new(), lo: Vec.new(), lx: Vec.new(),
         lal: Vec.new(), lreg: Vec.new(), lpro: Vec.new(), lat: Vec.new(), lder: Vec.new(), lfirst: Vec.new(), llast: Vec.new(),
         lblk: Vec.new(), lglob: Vec.new(), lw: Vec.new(), lhint: Vec.new(), lpref: Vec.new(), lnr: Vec.new(), fz_d: -1, fz_cc: 0,
-        lag: Vec.new(), lel: Vec.new(), lind: Vec.new(), lof: Vec.new(), luc: Vec.new(), lfb: Vec.new(), lfe: Vec.new(),
+        lag: Vec.new(), lel: Vec.new(), lind: Vec.new(), lof: Vec.new(), luc: Vec.new(), lsts: Vec.new(), lcpy: Vec.new(), lck: Vec.new(), lcv: Vec.new(), lcb: Vec.new(), lrep: Vec.new(), lpure: Vec.new(), lnd: Vec.new(), lcp: Vec.new(), lsink: Vec.new(), lfu: Vec.new(), lcof: Vec.new(), ldef: Vec.new(), ovs: Vec.new(), ovp: -1, nocopy: false, redoc: false, met: true, lmet: Vec.new(), cop: Vec.new(), cos: Vec.new(), snr: Vec.new(), lfb: Vec.new(), lfe: Vec.new(),
         pats: Vec.new(), plain: false, redo: false, eblk: 0, ab: 0, ad: 0,
         evp: Vec.new(), bns: Vec.new(), brch: Vec.new(), off: false, term: false, inl_b: -1, inl_j: -1, fn_sym: -1,
         dry: false, pos: 0, cblk: 0, evl: Vec.new(), bs: Vec.new(), bev: Vec.new(), ef: Vec.new(), et: Vec.new(), bblk: Vec.new(), lab0: 0,

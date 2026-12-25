@@ -1,0 +1,11 @@
+Train:
+  type: programming
+  color: "#e55c1a"
+  extensions:
+  - ".train"
+  - ".carriage"
+  - ".ticket"
+  tm_scope: source.train
+  ace_mode: rust
+  codemirror_mode: rust
+  codemirror_mime_type: text/x-rustsrc

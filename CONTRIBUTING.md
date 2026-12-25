@@ -4,6 +4,7 @@
 
     cargo build
     cargo test            # unit tests + end-to-end suite (needs a system linker)
+    scripts/test_parallel.sh   # the same test binaries, several at a time; logs in target/test-parallel
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
 
@@ -11,6 +12,19 @@ Property-based tests (proptest) live in `crates/*/tests/props.rs`. They use a
 fixed number of cases; the end-to-end property links one executable per case,
 so keep its case count small. A failing case prints a minimal counterexample:
 turn it into an ordinary regression test before fixing the bug.
+
+Without Rust, with an installed Train-written toolchain (what the Linux CI
+workflow `toolchain-linux.yml` does first):
+
+    python3 scripts/trainself_bootstrap.py --install DIR      # after a change to selfhost/: --update too
+    python3 scripts/trainself_suite.py DIR/trainself          # every program of tests/, via clang
+    python3 scripts/trainself_suite.py DIR/trainself --backend native --tool memcheck
+
+The last form runs the produced programs under Valgrind (`memcheck`,
+`helgrind` or `drd`). A program that ends with live heap objects fails.
+`scripts/perf_check.py DIR/trainself` compares instruction counts with
+`benches/instructions.json`; after a deliberate change record new ones with
+`--update`, using the clang version named in that file.
 
 ## Adding a language test
 
@@ -28,6 +42,14 @@ turn it into an ordinary regression test before fixing the bug.
 - Commits: imperative mood, with a short summary line.
 
 ## Fuzzing
+
+`scripts/differential_fuzz.py` writes random valid programs and compares what
+every compiler makes of them. No Rust is needed without `--trainc`:
+
+    python3 scripts/differential_fuzz.py DIR/trainself --trainc target/release/trainc --count 300 --seed 7 --minimise
+
+Use a new `--seed` each time. A failing program is kept in
+`target/differential-fuzz/`; add the shortened one to `tests/run-pass/` with the fix.
 
 `fuzz/` is a [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) crate. It is excluded from the main workspace, so `cargo build`/`cargo test` at the root ignore it. Targets:
 

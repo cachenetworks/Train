@@ -163,11 +163,20 @@ def check_basics(c):
     code, out, err = c.run("train", ["version"], work)
     c.same("train version", (code, out), (0, "train %s\nLocomotive compiler %s\n" % (c.version, c.version)))
     code, out, err = c.run("train", ["help"], work)
-    c.ok("train help", code == 0 and "USAGE:\n    train <COMMAND> [OPTIONS]\n" in out and "    depart  (run)        Build and run the project\n" in out, out)
+    c.ok("train help", code == 0 and "USAGE:\n    train <COMMAND> [OPTIONS]\n" in out and "    depart  (run)        Build and run the project; " in out, out)
     code, out, err = c.run("train", ["frobnicate"], work)
     c.same("train: unknown command", (code, out, err), (64, "", "train: unknown command `frobnicate`\nRun `train help` for usage.\n"))
     code, out, err = c.run("train", ["depart"], work)
     c.ok("train depart outside a project", code == 2 and "no `manifest.freight` found in this directory or any parent" in err, (code, err))
+
+    # One source file, outside any project (D-112).
+    alone = fresh(os.path.join(c.work, "one file"))
+    write(alone + "/hi.train", "#!/usr/bin/env train\nboard help;\ndepart { say(help.two()); }\n")
+    write(alone + "/help.carriage", "carriage help;\npub fn two() -> i64 { 2 }\n")
+    for args in (["run", "hi.train", "a b", "--release"], ["hi.train"], ["run", "-q", "--release", "hi.train"]):
+        code, out, err = c.run("train", args, alone)
+        c.same("train %s" % " ".join(args), (code, out, err), (0, "2\n", ""))
+    c.same("train run FILE leaves nothing behind", sorted(os.listdir(alone)), ["help.carriage", "hi.train"])
 
     code, out, err = c.run("train", ["new", "demo"], work)
     c.same("train new", (code, out, err), (0, "Laid new track: `demo`\n\n    cd demo\n    train depart\n", ""))

@@ -1,0 +1,6 @@
+carriage tra;
+pub trait Show { fn show(&self) -> i64; fn twice(&self) -> i64 { self.show() * 2 } }
+pub struct A { pub v: i64 }
+impl Show for A { fn show(&self) -> i64 { self.v + 100 } }
+pub fn via<T: Show>(v: T) -> i64 { v.twice() }
+pub fn go() -> i64 { via(A { v: 1 }) }

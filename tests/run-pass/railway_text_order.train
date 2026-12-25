@@ -1,0 +1,75 @@
+// Railway text search, characters and numbers, ordering and random numbers.
+board railway.text;
+board railway.order;
+board railway.random;
+
+struct Job { rank: i64, name: String }
+impl order.Order for Job { fn before(&self, other: Self) -> bool { self.rank < other.rank } }
+
+fn at(v: Option<u64>) -> i64 { match v { Option.Some(n) => n as i64, Option.None => -1 } }
+fn num(s: str) -> String { match text.to_i64(String.from(s)) { Option.Some(n) => text.from_i64(n), Option.None => String.from("none") } }
+fn list(v: Vec<String>) -> String { text.join(v, String.from("|")) }
+
+depart {
+    let s = String.from("the night train, the day train");
+    say(at(text.find(s, String.from("train"))));
+    say(at(text.find_from(s, String.from("train"), 11)));
+    say(at(text.find(s, String.from("tram"))));
+    say(at(text.find(s, String.new())));
+    say(text.contains(s, String.from("day")));
+    say(text.starts_with(s, String.from("the ")));
+    say(text.ends_with(s, String.from("train")));
+    say(text.ends_with(String.from("n"), s));
+    say(list(text.split(String.from(",a,,b,"), String.from(","))));
+    say(text.split(String.new(), String.from(",")).len());
+    say(list(text.split(String.from("abc"), String.new())));
+    say(list(text.lines(String.from("one\r\ntwo\n\nfour"))));
+    say(text.lines(String.from("one\n")).len());
+    say(text.replace(s, String.from("train"), String.from("bus")));
+    say(text.replace(String.from("aaa"), String.from("aa"), String.from("b")));
+    let trimmed = text.trim(String.from("  \t a b\n"));
+    say("[{trimmed}]");
+    say(text.trim(String.from("  \t")).len());
+
+    let wide = String.from("aé€🚂");
+    say(wide.len());
+    say(text.char_count(wide));
+    say(text.reverse(wide));
+    say(text.from_chars(text.chars(wide)) == wide);
+    say(text.chars(wide)[3] as u32);
+    say(text.upper_ascii(String.from("Größe 1z")));
+    say(text.lower_ascii(String.from("GRÖSSE 1Z")));
+
+    for t in ["0", "-0", "+7", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "", "-", "12a", "99999999999999999999"] { say(num(t)); }
+
+    let words = order.sorted(text.split(String.from("pear fig apple figs pea"), String.from(" ")));
+    say(list(words));
+    say(order.position(words, String.from("fig")));
+    say(order.position(words, String.from("zoo")));
+    let jobs = order.sorted(Vec.from([
+        Job { rank: 2, name: String.from("b1") }, Job { rank: 1, name: String.from("a1") },
+        Job { rank: 2, name: String.from("b2") }, Job { rank: 1, name: String.from("a2") }, Job { rank: 0, name: String.from("z") },
+    ]));
+    for j in jobs { say(j.name); }
+
+    let mut r = random.seeded(42);
+    let mut v: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < 2000 { v.push(r.between(-500, 500)); i += 1; }
+    say(order.is_sorted(v));
+    let sorted = order.sorted(v);
+    say(order.is_sorted(sorted));
+    say(sorted.len());
+    match order.least(v) { Option.Some(x) => say(x == sorted[0] && x < -450), Option.None => say("none") }
+    match order.greatest(v) { Option.Some(x) => say(x == sorted[1999] && x > 450), Option.None => say("none") }
+    let mut again = random.seeded(42);
+    say(again.between(-500, 500) == v[0]);
+    let mut counts: Vec<u64> = Vec.from([0, 0, 0, 0, 0, 0]);
+    i = 0;
+    while i < 6000 { let k = r.below(6); counts[k] += 1; i += 1; }
+    for c in counts { assert(c > 850 && c < 1150); }
+    let u = r.unit();
+    say(u >= 0.0 && u < 1.0);
+    say(order.sorted(r.order(50))[49]);
+    say(r.below(4000000000000) < 4000000000000);
+}

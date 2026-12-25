@@ -1,0 +1,5 @@
+// `?`, `iter` and `Option` in a carriage while the entry declares an `Option`.
+board t7m;
+struct Option { x: i64 }
+fn f(r: i64) -> i64 { r }
+depart { let o = Option { x: 3 }; say(o.x); match t7m.look(5) { _ => say("ok") } say(t7m.total()); }

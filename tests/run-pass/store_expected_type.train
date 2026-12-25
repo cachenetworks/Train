@@ -1,0 +1,29 @@
+// A value stored into a field or an element takes the place's type.
+struct Box<T> { items: Vec<Option<T>>, last: Option<T>, all: Vec<Vec<T>>, one: Vec<T> }
+impl<T> Box<T> {
+    fn wipe(&mut self) {
+        self.items[0] = Option.None;
+        self.last = Option.None;
+        self.all[0] = Vec.new();
+        self.one = Vec.new();
+    }
+    fn count(&self) -> u64 {
+        let mut n = self.all[0].len() + self.one.len();
+        for o in self.items { match o { Option.Some(_) => { n += 100; }, Option.None => {} } }
+        match self.last { Option.Some(_) => n + 1000, Option.None => n }
+    }
+}
+fn try_it<T>(v: T) -> u64 {
+    let mut b = Box { items: Vec.from([Option.Some(v)]), last: Option.Some(v), all: Vec.from([Vec.from([v, v])]), one: Vec.from([v]) };
+    let before = b.count();
+    b.wipe();
+    before * 10 + b.count()
+}
+depart {
+    say(try_it(true));
+    say(try_it(5));
+    say(try_it(String.from("x")));
+    let mut a: [Option<i64>; 2] = [Option.Some(1), Option.Some(2)];
+    a[1] = Option.None;
+    match a[1] { Option.Some(v) => say(v), Option.None => say("none") }
+}

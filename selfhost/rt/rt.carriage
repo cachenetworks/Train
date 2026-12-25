@@ -13,6 +13,7 @@ carriage rt;
 // supplies allocation and standard output.
 
 unsafe extern "C" fn tr_state() -> i64;
+unsafe extern "C" fn tr_at(base: i64, index: i64, size: i64) -> i64;
 unsafe extern "C" fn tr_peek8(addr: i64) -> i64;
 unsafe extern "C" fn tr_poke8(addr: i64, value: i64);
 unsafe extern "C" fn tr_peek64(addr: i64) -> i64;
@@ -52,6 +53,10 @@ fn peek8(a: i64) -> i64 { unsafe("reads a byte the runtime allocated") { tr_peek
 fn poke8(a: i64, v: i64) { unsafe("writes a byte the runtime allocated") { tr_poke8(a, v); }; }
 fn peek(a: i64) -> i64 { unsafe("reads a word the runtime allocated") { tr_peek64(a) } }
 fn poke(a: i64, v: i64) { unsafe("writes a word the runtime allocated") { tr_poke64(a, v); }; }
+// The address of word `k`, or of record `k` of `size` bytes, of the block at
+// `base`. `k` is a constant or has been checked against the block's length.
+fn at(base: i64, k: i64) -> i64 { unsafe("an address inside a block the runtime allocated") { tr_at(base, k, 8) } }
+fn slot(base: i64, k: i64, size: i64) -> i64 { unsafe("an address inside a table the runtime allocated") { tr_at(base, k, size) } }
 fn err(c: i64) { unsafe("writes one byte to standard error") { tr_err(c); }; }
 fn quit(status: i32) { unsafe("ends the process") { exit(status); }; }
 
@@ -70,12 +75,12 @@ fn out(c: i64) {
 // The state block is per thread (mem.ll): see "Tasks and signals" below.
 fn st(k: i64) -> i64 {
     let base = unsafe("address of the runtime state block") { tr_state() };
-    peek(base + k * 8)
+    peek(at(base, k))
 }
 
 fn set_st(k: i64, v: i64) {
     let base = unsafe("address of the runtime state block") { tr_state() };
-    poke(base + k * 8, v);
+    poke(at(base, k), v);
 }
 
 // "allocation failed"
@@ -194,7 +199,7 @@ fn resize(block: i64, bytes: i64) -> i64 {
 }
 
 // String slots are three words: len, cap, bytes.
-fn s_slot(h: i64) -> i64 { st(0) + h * 24 }
+fn s_slot(h: i64) -> i64 { slot(st(0), h, 24) }
 
 fn sv_handle() -> i64 {
     set_st(4, st(4) + 1);
@@ -203,8 +208,8 @@ fn sv_handle() -> i64 {
         let r = s_slot(head);
         set_st(3, peek(r) + 1);
         poke(r, 0);
-        poke(r + 8, 0);
-        poke(r + 16, 0);
+        poke(at(r, 1), 0);
+        poke(at(r, 2), 0);
         return head;
     }
     if st(1) == st(2) {
@@ -217,34 +222,37 @@ fn sv_handle() -> i64 {
     let h = st(1);
     let o = s_slot(h);
     poke(o, 0);
-    poke(o + 8, 0);
-    poke(o + 16, 0);
+    poke(at(o, 1), 0);
+    poke(at(o, 2), 0);
     set_st(1, h + 1);
     h
 }
 
+fn str_range() { m_prefix(); m_str_range(); die(); }
+fn str_freed() { m_prefix(); m_str_freed(); die(); }
+
 fn sv_obj(h: i64) -> i64 {
-    if h < 0 || h >= st(1) { m_prefix(); m_str_range(); die(); }
+    if h < 0 || h >= st(1) { str_range(); }
     let o = s_slot(h);
-    if peek(o + 8) == -1 { m_prefix(); m_str_freed(); die(); }
+    if peek(at(o, 1)) == -1 { str_freed(); }
     o
 }
 
 // Make room for `need` bytes in string slot `o`.
 fn s_reserve(o: i64, need: i64) {
-    if need > peek(o + 8) {
-        let cap = grown_cap(peek(o + 8), need, 16);
-        poke(o + 16, resize(peek(o + 16), cap));
-        poke(o + 8, cap);
+    if need > peek(at(o, 1)) {
+        let cap = grown_cap(peek(at(o, 1)), need, 16);
+        poke(at(o, 2), resize(peek(at(o, 2)), cap));
+        poke(at(o, 1), cap);
     }
 }
 
 pub fn str_free(h: i64) -> i64 {
     if h == -1 { return 0; }
     let o = sv_obj(h);
-    unsafe("frees the bytes of a live string") { free(peek(o + 16)); };
-    poke(o + 16, 0);
-    poke(o + 8, -1);
+    unsafe("frees the bytes of a live string") { free(peek(at(o, 2))); };
+    poke(at(o, 2), 0);
+    poke(at(o, 1), -1);
     poke(o, st(3) - 1);
     set_st(3, h + 1);
     set_st(4, st(4) - 1);
@@ -259,7 +267,7 @@ pub fn str_copy(h: i64) -> i64 {
     if n > 0 {
         let dst = sv_obj(r);
         s_reserve(dst, n);
-        unsafe("copies n live bytes into a buffer of at least n bytes") { memcpy(peek(dst + 16), peek(sv_obj(h) + 16), n); };
+        unsafe("copies n live bytes into a buffer of at least n bytes") { memcpy(peek(at(dst, 2)), peek(at(sv_obj(h), 2)), n); };
         poke(dst, n);
     }
     r
@@ -269,7 +277,7 @@ pub fn str_push_byte(h: i64, c: i64) -> i64 {
     let o = sv_obj(h);
     let n = peek(o);
     s_reserve(o, n + 1);
-    poke8(peek(o + 16) + n, c);
+    poke8(peek(at(o, 2)) + n, c);
     poke(o, n + 1);
     0
 }
@@ -301,8 +309,8 @@ pub fn str_len(h: i64) -> i64 { peek(sv_obj(h)) }
 pub fn str_cstr(h: i64) -> i64 {
     let o = sv_obj(h);
     s_reserve(o, peek(o) + 1);
-    poke8(peek(o + 16) + peek(o), 0);
-    peek(o + 16)
+    poke8(peek(at(o, 2)) + peek(o), 0);
+    peek(at(o, 2))
 }
 
 // Append `n` bytes at address `from`.
@@ -311,7 +319,7 @@ fn s_append(h: i64, from: i64, n: i64) {
     let len = peek(o);
     if n > 0 {
         s_reserve(o, len + n);
-        unsafe("copies n readable bytes into reserved space") { memcpy(peek(o + 16) + len, from, n); };
+        unsafe("copies n readable bytes into reserved space") { memcpy(peek(at(o, 2)) + len, from, n); };
     }
     poke(o, len + n);
 }
@@ -324,7 +332,7 @@ pub fn str_push_handle(h: i64, src: i64) -> i64 {
     let len = peek(o);
     if n > 0 {
         s_reserve(o, len + n);
-        unsafe("copies n live bytes into reserved space") { memcpy(peek(o + 16) + len, peek(sv_obj(src) + 16), n); };
+        unsafe("copies n live bytes into reserved space") { memcpy(peek(at(o, 2)) + len, peek(at(sv_obj(src), 2)), n); };
     }
     poke(o, len + n);
     0
@@ -421,7 +429,7 @@ pub fn str_equal(a: i64, b: i64) -> i64 {
 pub fn str_say(h: i64) -> i64 {
     let o = sv_obj(h);
     let n = peek(o);
-    let bytes = peek(o + 16);
+    let bytes = peek(at(o, 2));
     let mut i = 0;
     while i < n {
         out(peek8(bytes + i));
@@ -441,7 +449,7 @@ pub fn display(a: i64, kind: i64) -> i64 {
 }
 
 // Vec slots are four words: len, cap, data, element kind.
-fn v_slot(h: i64) -> i64 { st(5) + h * 32 }
+fn v_slot(h: i64) -> i64 { slot(st(5), h, 32) }
 
 pub fn vec_new() -> i64 {
     set_st(9, st(9) + 1);
@@ -450,9 +458,9 @@ pub fn vec_new() -> i64 {
         let r = v_slot(head);
         set_st(8, peek(r) + 1);
         poke(r, 0);
-        poke(r + 8, 0);
-        poke(r + 16, 0);
-        poke(r + 24, 0);
+        poke(at(r, 1), 0);
+        poke(at(r, 2), 0);
+        poke(at(r, 3), 0);
         return head;
     }
     if st(6) == st(7) {
@@ -465,22 +473,27 @@ pub fn vec_new() -> i64 {
     let h = st(6);
     let o = v_slot(h);
     poke(o, 0);
-    poke(o + 8, 0);
-    poke(o + 16, 0);
-    poke(o + 24, 0);
+    poke(at(o, 1), 0);
+    poke(at(o, 2), 0);
+    poke(at(o, 3), 0);
     set_st(6, h + 1);
     h
 }
 
+fn vec_range() { m_prefix(); m_vec_range(); die(); }
+fn vec_freed() { m_prefix(); m_vec_freed(); die(); }
+
 fn vec_obj(h: i64) -> i64 {
-    if h < 0 || h >= st(6) { m_prefix(); m_vec_range(); die(); }
+    if h < 0 || h >= st(6) { vec_range(); }
     let o = v_slot(h);
-    if peek(o + 8) == -1 { m_prefix(); m_vec_freed(); die(); }
+    if peek(at(o, 1)) == -1 { vec_freed(); }
     o
 }
 
 // Element kind `ek`: 3 a String handle, 1000 and up a boxed struct or enum,
 // 1000000 and up a nested Vec handle, anything else a plain word.
+fn plain(ek: i64) -> bool { ek != 3 && ek < 1000 }
+
 fn vec_drop_elem(ek: i64, w: i64) {
     if ek == 3 {
         str_free(w);
@@ -506,17 +519,19 @@ pub fn vec_free(h: i64) -> i64 {
     if h == -1 { return 0; }
     let first = vec_obj(h);
     let n = peek(first);
-    let ek = peek(first + 24);
+    let ek = peek(at(first, 3));
     let mut i = 0;
+    // Plain words own nothing.
+    if plain(ek) { i = n; }
     while i < n {
         // Dropping an element can move the table, so the slot is found again.
-        vec_drop_elem(ek, peek(peek(v_slot(h) + 16) + i * 8));
+        vec_drop_elem(ek, peek(at(peek(at(v_slot(h), 2)), i)));
         i += 1;
     }
     let o = v_slot(h);
-    unsafe("frees the element words of a live vec") { free(peek(o + 16)); };
-    poke(o + 16, 0);
-    poke(o + 8, -1);
+    unsafe("frees the element words of a live vec") { free(peek(at(o, 2))); };
+    poke(at(o, 2), 0);
+    poke(at(o, 1), -1);
     poke(o, st(8) - 1);
     set_st(8, h + 1);
     set_st(9, st(9) - 1);
@@ -525,16 +540,21 @@ pub fn vec_free(h: i64) -> i64 {
 
 pub fn vec_len(h: i64) -> i64 { peek(vec_obj(h)) }
 
+// Make room for `need` words in vec slot `o`.
+fn vec_room(o: i64, need: i64) {
+    if need > peek(at(o, 1)) {
+        let cap = grown_cap(peek(at(o, 1)), need, 8);
+        if cap > max_word() / 8 { sv_fail(); }
+        poke(at(o, 2), resize(peek(at(o, 2)), cap * 8));
+        poke(at(o, 1), cap);
+    }
+}
+
 pub fn vec_push(h: i64, x: i64) -> i64 {
     let o = vec_obj(h);
     let n = peek(o);
-    if n + 1 > peek(o + 8) {
-        let cap = grown_cap(peek(o + 8), n + 1, 8);
-        if cap > max_word() / 8 { sv_fail(); }
-        poke(o + 16, resize(peek(o + 16), cap * 8));
-        poke(o + 8, cap);
-    }
-    poke(peek(o + 16) + n * 8, x);
+    vec_room(o, n + 1);
+    poke(at(peek(at(o, 2)), n), x);
     poke(o, n + 1);
     0
 }
@@ -549,19 +569,19 @@ fn oob(len: i64) -> i64 {
 pub fn vec_get(h: i64, i: i64) -> i64 {
     let o = vec_obj(h);
     if i < 0 || i >= peek(o) { oob(peek(o)); }
-    peek(peek(o + 16) + i * 8)
+    peek(at(peek(at(o, 2)), i))
 }
 
 pub fn vec_set(h: i64, i: i64, x: i64) -> i64 {
     let o = vec_obj(h);
     if i < 0 || i >= peek(o) { oob(peek(o)); }
-    poke(peek(o + 16) + i * 8, x);
+    poke(at(peek(at(o, 2)), i), x);
     0
 }
 
 // `vec_push` that also records the element kind.
 pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
-    poke(vec_obj(h) + 24, ek);
+    poke(at(vec_obj(h), 3), ek);
     vec_push(h, x)
 }
 
@@ -569,12 +589,16 @@ pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
 pub fn vec_set_own(h: i64, i: i64, x: i64, ek: i64) -> i64 {
     let o = vec_obj(h);
     if i < 0 || i >= peek(o) { oob(peek(o)); }
-    poke(o + 24, ek);
-    let at = peek(o + 16) + i * 8;
-    let old = peek(at);
-    poke(at, x);
-    vec_drop_elem(ek, old);
+    poke(at(o, 3), ek);
+    let place = at(peek(at(o, 2)), i);
+    if plain(ek) { poke(place, x); } else { vec_replace(place, x, ek); }
     0
+}
+
+fn vec_replace(place: i64, x: i64, ek: i64) {
+    let old = peek(place);
+    poke(place, x);
+    vec_drop_elem(ek, old);
 }
 
 // `[x; n]`: store the owned word `x` once and `n - 1` deep copies after it.
@@ -584,6 +608,22 @@ pub fn vec_repeat(h: i64, x: i64, ek: i64, n: i64) -> i64 {
         return 0;
     }
     vec_pushk(h, x, ek);
+    if plain(ek) && n > 1 {
+        let o = vec_obj(h);
+        let len = peek(o);
+        // Not negative, so neither sum below is too large.
+        if n - 1 > max_word() / 8 - len { sv_fail(); }
+        let need = len + n - 1;
+        vec_room(o, need);
+        let data = peek(at(o, 2));
+        let mut k = len;
+        while k < need {
+            poke(at(data, k), x);
+            k += 1;
+        }
+        poke(o, need);
+        return 0;
+    }
     let mut i = 1;
     while i < n {
         vec_push(h, vec_copy_elem(ek, x));
@@ -599,11 +639,11 @@ pub fn vec_equal(a: i64, b: i64) -> i64 {
     let ob = vec_obj(b);
     let n = peek(oa);
     if n != peek(ob) { return 0; }
-    let ek = peek(oa + 24);
+    let ek = peek(at(oa, 3));
     let mut i = 0;
     while i < n {
-        let x = peek(peek(v_slot(a) + 16) + i * 8);
-        let y = peek(peek(v_slot(b) + 16) + i * 8);
+        let x = peek(at(peek(at(v_slot(a), 2)), i));
+        let y = peek(at(peek(at(v_slot(b), 2)), i));
         if ek >= 1000000 {
             if vec_equal(x, y) == 0 { return 0; }
         } else if x != y {
@@ -619,27 +659,32 @@ pub fn vec_pop(h: i64) -> i64 {
     let n = peek(o);
     if n <= 0 { m_prefix(); m_pop(); die(); }
     poke(o, n - 1);
-    peek(peek(o + 16) + (n - 1) * 8)
+    peek(at(peek(at(o, 2)), n - 1))
 }
 
 // `v.slice(a, b)`: a fresh Vec holding deep copies of elements a..b.
 pub fn vec_slice(h: i64, a: i64, b: i64) -> i64 {
     let n = peek(vec_obj(h));
     if a < 0 || b < a || b > n { m_prefix(); m_slice(); die(); }
-    let ek = peek(v_slot(h) + 24);
+    let ek = peek(at(v_slot(h), 3));
     let r = vec_new();
-    poke(v_slot(r) + 24, ek);
+    poke(at(v_slot(r), 3), ek);
     if b > a {
         if b - a > max_word() / 8 { sv_fail(); }
         let data = unsafe("allocates the element words of the new vec") { malloc((b - a) * 8) };
         if data == 0 { sv_fail(); }
-        poke(v_slot(r) + 16, data);
-        poke(v_slot(r) + 8, b - a);
+        poke(at(v_slot(r), 2), data);
+        poke(at(v_slot(r), 1), b - a);
         let mut i = a;
+        if plain(ek) {
+            unsafe("copies b - a live words into the new block") { memcpy(data, at(peek(at(v_slot(h), 2)), a), (b - a) * 8); };
+            poke(v_slot(r), b - a);
+            i = b;
+        }
         while i < b {
             // Copying an element can move the table, so slots are found again.
-            let w = vec_copy_elem(ek, peek(peek(v_slot(h) + 16) + i * 8));
-            poke(data + (i - a) * 8, w);
+            let w = vec_copy_elem(ek, peek(at(peek(at(v_slot(h), 2)), i)));
+            poke(at(data, i - a), w);
             poke(v_slot(r), i - a + 1);
             i += 1;
         }
@@ -672,6 +717,8 @@ pub fn box_free(w: i64) -> i64 {
 pub fn raw_alloc(n: i64) -> i64 {
     let mut size = n;
     if size == 0 { size = 1; }
+    // A `u64` size above the largest `i64` arrives here negative.
+    if size < 0 { sv_fail(); }
     let m = unsafe("allocates a zeroed block of raw storage") { calloc(1, size) };
     if m == 0 { sv_fail(); }
     set_st(10, st(10) + 1);
@@ -698,7 +745,7 @@ pub fn raw_copy(to: i64, from: i64, n: i64) -> i64 {
 // `Raw.string_addr(s)`: where the bytes of string `h` are (0 for a string
 // that never held any). `Raw.string_from(a, n)`: a new string holding a copy
 // of the `n` bytes at `a`.
-pub fn raw_string_addr(h: i64) -> i64 { peek(sv_obj(h) + 16) }
+pub fn raw_string_addr(h: i64) -> i64 { peek(at(sv_obj(h), 2)) }
 
 pub fn raw_string_from(a: i64, n: i64) -> i64 {
     // A count past the signed range cannot be allocated.
@@ -707,7 +754,7 @@ pub fn raw_string_from(a: i64, n: i64) -> i64 {
     if n != 0 {
         let dst = sv_obj(r);
         s_reserve(dst, n);
-        unsafe("copies n bytes the caller vouches for into reserved space") { memcpy(peek(dst + 16), a, n); };
+        unsafe("copies n bytes the caller vouches for into reserved space") { memcpy(peek(at(dst, 2)), a, n); };
         poke(dst, n);
     }
     r
@@ -810,12 +857,12 @@ fn task_fail() -> i64 {
 
 fn shared(k: i64) -> i64 {
     let base = unsafe("address of the words shared by every thread") { tr_shared() };
-    peek(base + k * 8)
+    peek(at(base, k))
 }
 
 fn set_shared(k: i64, v: i64) {
     let base = unsafe("address of the words shared by every thread") { tr_shared() };
-    poke(base + k * 8, v);
+    poke(at(base, k), v);
 }
 
 fn lock() { unsafe("takes the task runtime's lock") { tr_lock(); }; }

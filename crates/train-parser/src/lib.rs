@@ -458,18 +458,22 @@ impl Parser<'_> {
         Ok(generics)
     }
 
-    /// Type parameters of a type or `impl` block, which take no bounds yet.
+    /// Type parameters of a type, which take no bounds yet.
     fn unbounded_generic_params(&mut self) -> PResult<Vec<(String, Span)>> {
         let g = self.generic_params()?;
-        if let Some(b) = self.bounds.first() {
+        let bounds = std::mem::take(&mut self.bounds);
+        self.reject_bounds(&bounds);
+        Ok(g)
+    }
+
+    fn reject_bounds(&mut self, bounds: &[Bound]) {
+        if let Some(b) = bounds.first() {
             self.diags.push(
                 Diagnostic::error("T0013", "trait bounds here are not implemented yet", b.span)
                     .label("bound on a type's parameter")
                     .help("Put the bound on the functions or methods that need it."),
             );
         }
-        self.bounds.clear();
-        Ok(g)
     }
 
     /// `<A, B>` after a type name.
@@ -571,10 +575,16 @@ impl Parser<'_> {
 
     fn impl_block(&mut self) -> PResult<ImplBlock> {
         let start = self.bump().span;
-        let generics = self.unbounded_generic_params()?;
+        let generics = self.generic_params()?;
+        let mut bounds = std::mem::take(&mut self.bounds);
         let first = self.type_expr()?;
         let (trait_, ty) =
             if self.eat(&T::Keyword(Kw::For)) { (Some(first), self.type_expr()?) } else { (None, first) };
+        if trait_.is_some() {
+            // It would make the trait implemented for some instances only.
+            self.reject_bounds(&bounds);
+            bounds.clear();
+        }
         self.expect(&T::LBrace, "to start the `impl` block")?;
         let mut methods = Vec::new();
         while !matches!(self.peek(), T::RBrace | T::Eof) {
@@ -589,7 +599,7 @@ impl Parser<'_> {
             methods.push(f);
         }
         let end = self.expect(&T::RBrace, "to close the `impl` block")?;
-        Ok(ImplBlock { generics, trait_, ty, methods, span: start.to(end) })
+        Ok(ImplBlock { generics, bounds, trait_, ty, methods, span: start.to(end) })
     }
 
     fn trait_decl(&mut self, public: bool, start: Span) -> PResult<TraitDecl> {
@@ -708,6 +718,8 @@ impl Parser<'_> {
             return Err(Bail);
         }
         let saved_closures = self.closures.len();
+        // Inside the braces a struct literal cannot be mistaken for a body.
+        let saved_no_struct = std::mem::replace(&mut self.no_struct, false);
         let mut stmts = Vec::new();
         let mut tail = None;
         while !matches!(self.peek(), T::RBrace | T::Eof) {
@@ -730,6 +742,7 @@ impl Parser<'_> {
             }
         }
         self.depth -= 1;
+        self.no_struct = saved_no_struct;
         self.closures.truncate(saved_closures);
         let end = self.expect(&T::RBrace, "to close the block")?;
         Ok(Block { unsafe_reason: None, stmts, tail, span: start.to(end) })

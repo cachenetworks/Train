@@ -19,6 +19,8 @@ use train_diagnostics::Style;
 const MANIFEST: &str = "manifest.freight";
 const ENTRY: &str = "src/main.train";
 const BUILD_DIR: &str = "build";
+/// How the name of a program's source file ends.
+const SOURCE: &str = ".train";
 
 /// Exit codes shared by every command.
 mod exit {
@@ -36,7 +38,8 @@ USAGE:
 COMMANDS:
     new <name>           Create a new project in a new directory
     init                 Create a project in the current directory
-    depart  (run)        Build and run the project
+    depart  (run)        Build and run the project; arguments go to the program
+    run <FILE.train> [ARGS...]  Run one source file without leaving an executable (also `train <FILE.train>`)
     assemble (build)     Build a standalone executable
     inspect (check)      Check the project for errors without building
     test [FILTER...]     Run tickets under tests/; each `fn test_*()` runs separately
@@ -66,6 +69,8 @@ OPTIONS:
     --railway <dir>            Use this Railway standard library (else $TRAIN_RAILWAY, else next to the executable)
     --core <dir>               Use this core library, which holds the prelude (else $TRAIN_CORE, else next to the executable)
     --no-railway               Reject `board railway.*`; programs that do not board Railway compile as usual
+    --no-core                  Compile without the core library: no `Option`, `Result` or `?`
+    --unstable-raw             Allow the raw storage primitives (`Raw.*`) outside the core library
     --professional             Plain diagnostic headings, no railway theme
     --message-format <fmt>     human (default) or json
     --color <when>             auto (default), always or never
@@ -101,6 +106,8 @@ struct Opts {
     local: bool,
     undo: bool,
     positional: Vec<String>,
+    /// `train run FILE.train`: the source file to run instead of a project.
+    file: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -113,7 +120,10 @@ fn run() -> ExitCode {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     };
-    let opts = match parse_opts(&args[1..]) {
+    // `train FILE.train` is short for `train run FILE.train`, which also makes
+    // `#!/usr/bin/env train` work as the first line of a file.
+    let (cmd, rest) = if cmd.ends_with(SOURCE) { ("run".to_string(), &args[..]) } else { (cmd, &args[1..]) };
+    let opts = match parse_opts(&cmd, rest) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("train: {e}\nRun `train help` for usage.");
@@ -157,7 +167,7 @@ fn run() -> ExitCode {
     }
 }
 
-fn parse_opts(args: &[String]) -> Result<Opts, String> {
+fn parse_opts(cmd: &str, args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         release: false,
         verbose: false,
@@ -178,7 +188,9 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         local: false,
         undo: false,
         positional: Vec::new(),
+        file: None,
     };
+    let runs_program = matches!(cmd, "depart" | "run");
     let mut libs = locomotive::LibraryOptions::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -186,6 +198,8 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--railway" => libs.railway = Some(it.next().ok_or("--railway needs a directory")?.into()),
             "--core" => libs.core = Some(it.next().ok_or("--core needs a directory")?.into()),
             "--no-railway" => libs.no_railway = true,
+            "--no-core" => libs.no_core = true,
+            "--unstable-raw" => libs.unstable_raw = true,
             "--release" => o.release = true,
             "--verbose" | "-v" => o.verbose = true,
             "--quiet" | "-q" => o.quiet = true,
@@ -221,7 +235,17 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 Some("auto") => {}
                 _ => return Err("--color must be `auto`, `always` or `never`".into()),
             },
+            // What follows is for the program, whatever it looks like.
+            "--" if runs_program || cmd == "debug" => o.positional.extend(it.by_ref().cloned()),
             s if s.starts_with('-') => return Err(format!("unknown option `{s}`")),
+            s if runs_program => {
+                if s.ends_with(SOURCE) {
+                    o.file = Some(s.to_string());
+                } else {
+                    o.positional.push(s.to_string());
+                }
+                o.positional.extend(it.by_ref().cloned());
+            }
             s => o.positional.push(s.to_string()),
         }
     }
@@ -322,21 +346,38 @@ fn cmd_init() -> ExitCode {
 // ---- building ---------------------------------------------------------------
 
 struct Project {
+    /// Empty for a source file that belongs to no project.
     root: PathBuf,
     manifest: manifest::Manifest,
     packages: Vec<locomotive::Package>,
+    /// The system libraries the dependencies ask for.
+    libraries: Vec<String>,
 }
 
 impl Project {
-    fn native_inputs(&self) -> Vec<PathBuf> {
-        let lib = |v: &String| v.starts_with(locomotive::SYSTEM_LIBRARY);
-        self.manifest.native.values().map(|v| if lib(v) { PathBuf::from(v) } else { self.root.join(v) }).collect()
+    /// The manifest's native inputs and the dependencies' system libraries
+    /// for the platform being built for, each once.
+    fn native_inputs(&self, target: Option<&str>) -> Vec<PathBuf> {
+        let platform = target.map_or_else(locomotive::host_platform, locomotive::platform_of_target);
+        let mut out: Vec<PathBuf> = Vec::new();
+        for value in self.manifest.native.values().chain(&self.libraries) {
+            let input = match freight::system_library(value) {
+                Some((Some(only), _)) if only != platform => continue,
+                Some((_, name)) => PathBuf::from(format!("{}{name}", locomotive::SYSTEM_LIBRARY)),
+                None => self.root.join(value),
+            };
+            if !out.contains(&input) {
+                out.push(input);
+            }
+        }
+        out
     }
 
     /// Check `path` (whose text is `text`) with the project's `src/` and
     /// dependency packages available to `board`.
     fn check(&self, path: &Path, text: String, read: &mut dyn FnMut(&Path) -> Option<String>) -> Checked {
-        locomotive::check_program_with(path, text, &[self.root.join("src")], &self.packages, read)
+        let sources = if self.root.as_os_str().is_empty() { vec![] } else { vec![self.root.join("src")] };
+        locomotive::check_program_with(path, text, &sources, &self.packages, read)
     }
 }
 
@@ -346,10 +387,16 @@ static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// The project's directory, the text of its manifest and the manifest,
 /// without resolving dependencies.
 fn find_manifest() -> Result<(PathBuf, String, manifest::Manifest), String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let root = cwd
-        .ancestors()
-        .find(|d| d.join(MANIFEST).is_file())
+    find_manifest_from(&std::env::current_dir().map_err(|e| e.to_string())?)
+}
+
+/// The nearest directory at or above `dir` that holds a manifest.
+fn project_root(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|d| d.join(MANIFEST).is_file())
+}
+
+fn find_manifest_from(dir: &Path) -> Result<(PathBuf, String, manifest::Manifest), String> {
+    let root = project_root(dir)
         .ok_or_else(|| {
             format!("no `{MANIFEST}` found in this directory or any parent. Create a project with `train new <name>`.")
         })?
@@ -360,7 +407,24 @@ fn find_manifest() -> Result<(PathBuf, String, manifest::Manifest), String> {
 }
 
 fn find_project() -> Result<Project, String> {
-    let (root, _, manifest) = find_manifest()?;
+    find_project_from(&std::env::current_dir().map_err(|e| e.to_string())?)
+}
+
+/// What a source file run on its own can board: everything its project can,
+/// when it lies in one, else the carriages beside it and Railway.
+fn file_project(file: &Path) -> Result<Project, String> {
+    let full = std::path::absolute(file).map_err(|e| e.to_string())?;
+    match full.parent() {
+        Some(dir) if project_root(dir).is_some() => find_project_from(dir),
+        _ => {
+            let manifest = manifest::parse(&manifest::template("file"))?;
+            Ok(Project { root: PathBuf::new(), manifest, packages: Vec::new(), libraries: Vec::new() })
+        }
+    }
+}
+
+fn find_project_from(dir: &Path) -> Result<Project, String> {
+    let (root, _, manifest) = find_manifest_from(dir)?;
     let lock_path = root.join(freight::LOCKFILE);
     let current = std::fs::read_to_string(&lock_path).ok().map(|t| t.replace("\r\n", "\n"));
     let locked = freight::locked_versions(current.as_deref().unwrap_or(""));
@@ -383,7 +447,8 @@ fn find_project() -> Result<Project, String> {
     if root.join("src/lib.carriage").is_file() && packages.iter().all(|p| p.name != own) {
         packages.push(locomotive::Package { name: own, src: root.join("src") });
     }
-    Ok(Project { root, manifest, packages })
+    let libraries = resolved.iter().flat_map(|r| r.native.iter().cloned()).collect();
+    Ok(Project { root, manifest, packages, libraries })
 }
 
 /// Progress output in the railway theme (or plain in professional mode).
@@ -432,7 +497,8 @@ fn check_entry(o: &Opts, p: &Project, progress: &Progress, path: &Path) -> Resul
     };
     let checked = p.check(path, text, &mut |f| std::fs::read_to_string(f).ok());
     let rendered = checked.render(o.report);
-    let rendered = rendered.replace(&p.root.to_string_lossy().replace('\\', "/"), ".");
+    let root = p.root.to_string_lossy().replace('\\', "/");
+    let rendered = if root.is_empty() { rendered } else { rendered.replace(&root, ".") };
     eprint!("{rendered}");
     if checked.error_count() > 0 || (o.strict && checked.warning_count() > 0) {
         progress.failed(&checked);
@@ -477,7 +543,7 @@ fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
         locomotive::BuildOptions {
             opt,
             debug_info: !o.release,
-            native_inputs: &p.native_inputs(),
+            native_inputs: &p.native_inputs(o.target.as_deref()),
             ..Default::default()
         },
         &out_dir.join("obj"),
@@ -499,16 +565,80 @@ fn cmd_assemble(o: &Opts) -> Result<PathBuf, ExitCode> {
 
 fn cmd_depart(o: &Opts) -> ExitCode {
     let quiet_build = Opts { quiet: o.quiet || !o.verbose, ..clone_opts(o) };
+    if let Some(file) = &o.file {
+        return run_file(&quiet_build, Path::new(file));
+    }
     let exe = match cmd_assemble(&quiet_build) {
         Ok(e) => e,
         Err(code) => return code,
     };
-    match Command::new(&exe).status() {
-        Ok(s) => match s.code() {
-            Some(c) => ExitCode::from(c.clamp(0, 255) as u8),
-            None => tool_error("the program was terminated by a signal"),
-        },
+    match Command::new(&exe).args(&o.positional).status() {
+        Ok(s) => program_exit(s),
         Err(e) => tool_error(format!("could not start `{}`: {e}", exe.display())),
+    }
+}
+
+fn program_exit(status: std::process::ExitStatus) -> ExitCode {
+    match status.code() {
+        Some(c) => ExitCode::from(c.clamp(0, 255) as u8),
+        None => tool_error("the program was terminated by a signal"),
+    }
+}
+
+/// Run one source file without leaving an executable behind (D-112): it is
+/// built in a private temporary directory that is removed again.
+fn run_file(o: &Opts, file: &Path) -> ExitCode {
+    if let Err(code) = check_target(o) {
+        return code;
+    }
+    let p = match file_project(file) {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
+    let progress = Progress { o };
+    progress.header();
+    let checked = match check_entry(o, &p, &progress, file) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let work = match locomotive::private_temp_dir("train-run") {
+        Ok(w) => w,
+        Err(e) => return tool_error(format!("cannot create a work directory: {e}")),
+    };
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = work.join(locomotive::exe_name(&stem));
+    let started = locomotive::build_executable_configured(
+        &checked,
+        locomotive::BuildOptions {
+            opt: profile(o).0,
+            native_inputs: &p.native_inputs(o.target.as_deref()),
+            ..Default::default()
+        },
+        &work.join("obj"),
+        &exe,
+    )
+    .map_err(|e| e.to_string())
+    .and_then(|()| {
+        progress.stage("Generating machine code", "Generated code");
+        progress.stage("Coupling carriages (linking)", "Linked");
+        progress.stage("All signals green", "Done");
+        Command::new(&exe).args(&o.positional).spawn().map_err(|e| format!("could not start the program: {e}"))
+    });
+    // On Unix a running program does not need its file, so nothing stays
+    // behind even when both are killed. Windows locks the file until the end.
+    let clean = || {
+        let _ = std::fs::remove_dir_all(&work);
+    };
+    if cfg!(unix) || started.is_err() {
+        clean();
+    }
+    let status = started.and_then(|mut child| child.wait().map_err(|e| e.to_string()));
+    if cfg!(not(unix)) {
+        clean();
+    }
+    match status {
+        Ok(s) => program_exit(s),
+        Err(e) => tool_error(e),
     }
 }
 
@@ -518,6 +648,7 @@ fn clone_opts(o: &Opts) -> Opts {
         target: o.target.clone(),
         debugger: o.debugger.clone(),
         registry: o.registry.clone(),
+        file: o.file.clone(),
         ..*o
     }
 }
@@ -691,7 +822,7 @@ fn cmd_test(o: &Opts) -> ExitCode {
             let exe = work.join(locomotive::exe_name(&stem));
             locomotive::build_executable_configured(
                 &checked,
-                locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(), ..Default::default() },
+                locomotive::BuildOptions { opt, native_inputs: &p.native_inputs(None), ..Default::default() },
                 &work.join("obj"),
                 &exe,
             )
@@ -995,7 +1126,11 @@ fn cmd_speedtest(o: &Opts) -> ExitCode {
     let t1 = Instant::now();
     if let Err(e) = locomotive::build_executable_configured(
         &checked,
-        locomotive::BuildOptions { opt: OptLevel::Release, native_inputs: &p.native_inputs(), ..Default::default() },
+        locomotive::BuildOptions {
+            opt: OptLevel::Release,
+            native_inputs: &p.native_inputs(None),
+            ..Default::default()
+        },
         &out_dir.join("obj"),
         &exe,
     ) {

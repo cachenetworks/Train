@@ -67,7 +67,23 @@ fn not_located(msg: String) -> Located {
 pub fn locate() -> Located {
     let here = sys.cwd();
     if !here.ok { return not_located(String.from("cannot find the working directory")); }
-    let mut root = here.text;
+    locate_from(here.text)
+}
+
+// Whether the absolute path `dir` or a directory above it holds a manifest.
+pub fn has_manifest(dir: Vec<i64>) -> bool {
+    let mut at = dir;
+    loop {
+        if sys.is_file(sys.join_native(at, manifest_file())) { return true; }
+        let up = parent_dir(at);
+        if !up.ok { return false; }
+        at = up.dir;
+    }
+    false
+}
+
+fn locate_from(dir: Vec<i64>) -> Located {
+    let mut root = dir;
     loop {
         if sys.is_file(sys.join_native(root, manifest_file())) { break; }
         let up = parent_dir(root);
@@ -91,7 +107,15 @@ pub fn locate() -> Located {
 }
 
 pub fn find(locked_only: bool) -> Found {
-    let at = locate();
+    resolve(locate(), locked_only)
+}
+
+// `find` for the project that holds the absolute path `dir`.
+pub fn find_from(dir: Vec<i64>, locked_only: bool) -> Found {
+    resolve(locate_from(dir), locked_only)
+}
+
+fn resolve(at: Located, locked_only: bool) -> Found {
     if !at.ok { return failed(at.err); }
     let root = at.root;
     let parsed = at;

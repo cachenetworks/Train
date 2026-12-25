@@ -109,8 +109,11 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] `train` CLI: new, init, depart/run, assemble/build, inspect/check, test, clean, version, help
 - [x] `manifest.freight` reader
 - [x] Freight dependency resolution and lockfiles (local path dependencies; registry needs Depot)
-- [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`; see [docs/RAILWAY.md](docs/RAILWAY.md))
+- [x] Railway standard library (`railway.math`, `railway.text`, `railway.vec`, and since 2.3.0 `hash`, `map`, `set`, `deque`, `order`, `random`; see [docs/RAILWAY.md](docs/RAILWAY.md))
 - [x] Railway and the core prelude are external, discoverable libraries with manifests, `--railway`/`--core`/`--no-railway`, and no embedded sources in the compiler (D-064)
+- [x] One namespace per carriage in both compilers: types, functions, traits and symbol names of the entry file no longer leak into carriages or clash with them (D-104)
+- [x] Trait bounds on `impl` type parameters and `impl Trait for String` in both compilers (D-105, D-106)
+- [ ] Railway: files, time, networking, JSON, processes and synchronisation are Depot packages today, not part of Railway; decide per module whether it belongs in the toolchain
 - [ ] Move `String`/`Vec` runtime operations out of the compiler (partly done: raw storage primitives exist, D-093; core library code compiles in both compilers and `String.slice` is Train code in core, D-095. Remaining: a grow-in-place intrinsic for `push`/`push_str`; `impl` for `Vec`/`Slice` in core; `pub` core free functions; see docs/INTRINSICS.md)
 - [x] Rail formatter
 - [x] Inspector linter
@@ -129,8 +132,12 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Platform variants of a carriage (`NAME.windows.carriage`), the same C import in several carriages, `ws2_32` on Windows links (D-101 to D-103, 2.2.0)
 - [x] The Depot's system packages on Windows (`libc` variant; tickets pass under Wine)
 - [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)
-- [ ] Let a dependency name system libraries to link (*Proposed*; today Windows links `ws2_32` always, D-102)
+- [x] Run a source file without a project or a lasting executable: `train run FILE.train`, `#!` lines, program arguments (D-112)
+- [ ] *Proposed* Libraries for other languages: functions exported with the C ABI, static and shared library output (D-112)
+- [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110). trainlang.xyz refuses such packages until `scripts/depot_server.py` is deployed there
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
+- [x] The repository on GitHub: Train files highlighted, generated seeds out of the language bar (`.gitattributes`)
+- [ ] Train in GitHub's Linguist: entry, colour, grammar, heuristic and samples are ready ([editors/linguist](editors/linguist/README.md)); it needs 2000 indexed files per extension across many users
 - [ ] Password reset by the account holder (needs email) and organisation accounts for the registry (*Proposed*)
 - [x] Trainyard playground (hosted at https://trainlang.xyz; site code kept outside this repository)
 - [x] Platform REPL
@@ -231,14 +238,14 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Inline checked arithmetic and runtime calls (done by merging the runtime IR into the program's module, `selfhost/src/irlink.carriage`, D-087)
   - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
   - [x] Native back end: register allocation (D-094): values in registers by a linear scan, scalar allocas promoted, small functions with branches generated in place, aggregates read in place. Measured 2026-12-21 in CPU cycles: 4.5 times clang -O1 on a Vec loop (was 61), 3.4 times on the compiler's self-build (was 29)
-  - [ ] Native back end: checked-arithmetic results in registers with `jo`, constant folding, floats in registers, interval splitting; make the back end itself faster (it is about 1.5 times slower than before D-094)
+  - [ ] Native back end: (done in 2.3.0, D-108: checked arithmetic in registers with `jo`, constant folding) floats in registers, interval splitting; make the back end itself faster (it is about 1.5 times slower than before D-094)
   - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)
   - [x] Retire the Rust compiler `trainc` as the shipped toolchain and stage 0, on Linux x86-64: the default `scripts/install.sh` installs the Train-written toolchain with no Rust; `trainc` stays in the repository as the test reference (D-096; `selfhost_install`)
   - [x] Windows Rust-free installer (`install.ps1`, D-098; verified on `windows-latest` with MSVC-target clang and llvm-mingw)
   - [ ] Windows: run `train debug` with a real debugger; emit a PDB with llvm-mingw (`-Wl,--pdb=`)
   - [ ] Windows arm64, MSYS2 clang: untested
-  - [ ] Run `scripts/trainself_tool_check.py` in Linux and macOS CI
+  - [ ] Run `scripts/trainself_tool_check.py` in Linux and macOS CI (Linux: in `toolchain-linux.yml`, tried in a Debian container, not yet run on GitHub; macOS has its own `trainself_macos_check.sh`)
   - [ ] `train help` listing `--backend` (the text is compared byte for byte with the Rust tool's)
   - [ ] A Train port of `junction`, or a decision that it is not needed
   - [x] Retire the C emitter and its seed (D-089): removed `selfhost/src/emit.carriage`, `compile.train`, `compile_paths.train`, `selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `selfhost/runtime/checked.h`, `strvec.h` and `selfhost_fixed_point.rs`; the tests that used the C backend as a vehicle run through the LLVM drivers (`support/llvm_backend.rs`). `selfhost/src/prelude.carriage` and the C input shims `runtime/input.c` and `files.c` stay for the front-end test drivers
@@ -250,6 +257,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] `trainlint` on files with tasks, `track` and signals; fixes are applied by `train repair` of the Train-written tool (D-078)
   - [x] `trainlsp`: diagnostics published for the file they belong to, the core prelude and Railway from disk, hover and definition answers swept against Signal (D-077 addendum)
   - [x] `trainlsp`: hover ties inside a `track` group, definition of task handles declared in loops, a request cache (D-077 addendum 2)
+  - [x] `trainlsp`: completion, references, highlights, rename, signature help, semantic tokens, workspace symbols, definition of types, fields and carriages (D-109)
+  - [ ] `trainlsp`: load Freight dependencies; analyse only what changed
 
 ## Architecture: separate compiler, core, Railway and runtime
 
@@ -263,7 +272,7 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 - [x] Core library code: compile functions and `impl` blocks of `core/` into every program and find `impl String` methods there, in both compilers (D-095; `core_library`)
 - [ ] `impl` for `Vec`/`Slice` in core (rejected with T0013 today)
 - [ ] One ownership model for heap values in both compilers and user-defined copy/drop hooks (*Proposed*), before collection storage can move to core
-- [ ] `--no-core` and `--unstable-raw` in the project tools; sanitizer and memcheck runs with `--unstable-raw`; a native-back-end test for the raw cases
+- [x] `--no-core` and `--unstable-raw` in the project tools; memcheck and native-back-end runs of the raw cases (`scripts/trainself_suite.py`)
 - [x] A mode that skips the core prelude: `--no-core` in trainc and trainself, T0091 for the names it leaves out (D-093)
 - [x] Rebuild the self-hosted compiler from its own C output without Rust (`selfhost/seed/compile_paths.c`, `scripts/selfhost_bootstrap.py`, `seed_rebuilds_the_compiler_without_trainc` test; since retired, D-089, replaced by the IR seeds and `scripts/trainself_bootstrap.py`)
 

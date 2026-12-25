@@ -9,16 +9,26 @@ Signal language server:
 - document outline
 - Format Document (Rail)
 
+With `trainlsp`, the server written in Train, also:
+
+- completion and signature help
+- find references, highlights and rename
+- go to definition for types, fields, variants, parameters and carriages
+- semantic highlighting and workspace symbols
+
 ## Setup
 
-1. Build and install the language server from the Train repository:
+1. Install the Train toolchain from the Train repository (Linux x86-64 and
+   macOS; needs python3 and clang, no Rust; on Windows `scripts\install.ps1`):
 
    ```sh
-   cargo install --path crates/train-lsp
+   scripts/install.sh
    ```
 
-   This installs `signal` into Cargo's bin directory. If that directory is not
-   on `PATH`, set **Train › Signal: Path** (`train.signal.path`) to the full
+   Its `signal` launcher in `~/.train/bin` starts `trainlsp`. The older Rust
+   server is installed with `cargo install --path crates/train-lsp`. The
+   extension looks for `signal` on `PATH` and then in `~/.train`. If it is
+   elsewhere, set **Train › Signal: Path** (`train.signal.path`) to the full
    path of the `signal` executable.
 
 2. Install the extension: run `npm install` and then `npx @vscode/vsce package`
@@ -35,3 +45,9 @@ when the entry file boards it.
 and checks that every keyword the Train lexer knows is highlighted.
 
 Run **Train: Restart Signal Language Server** after rebuilding `signal`.
+
+## Publishing
+
+The extension is not on the Marketplace. `npx @vscode/vsce package` builds the
+`.vsix`; `npx @vscode/vsce publish` needs an access token of the
+`cachenetworks` publisher and is a step for its owner.

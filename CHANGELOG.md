@@ -5,6 +5,113 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-25
+
+Generic collections, a language server with completion and rename, an
+optimising native back end, and single files that run without a project.
+
+### Added
+
+- **Run a source file directly** (D-112): `train run FILE.train [ARGS...]`, or
+  `train FILE.train`, needs no project and leaves no executable behind. A file
+  may start with `#!/usr/bin/env train`.
+- `train run` passes arguments to the program: `train run a b`, or
+  `train run -- --flag`. They were ignored before. `train debug` accepts `--`.
+- **Bounds on the parameters of an inherent `impl` block** (D-105):
+  `impl<K: Key, V> Map<K, V> { ... }`. A type may have several blocks with
+  different bounds.
+- **Traits for `String`** (D-106): `impl Trait for String`.
+- **Railway collections** (D-107): `railway.map` (hash map), `railway.set`,
+  `railway.deque`, `railway.order` (stable merge sort, search, least and
+  greatest for any ordered type), `railway.hash` and `railway.random`
+  (repeatable numbers, not for secrets).
+- `railway.text`: `find`, `find_from`, `contains`, `starts_with`, `ends_with`,
+  `split`, `lines`, `replace`, `trim`, `chars`, `from_chars`, `char_count`,
+  `reverse`, `lower_ascii`, `upper_ascii` and `to_i64`.
+- **Language server** (`trainlsp`, D-109): completion, find references,
+  document highlights, rename, signature help, semantic tokens and workspace
+  symbols, and go to definition for types, fields, variants, parameters and
+  carriages. A rename is refused unless the renamed program checks and every
+  name still means the same.
+- **A package can name the system libraries it needs** (D-110):
+  `native { m: "lib:m" }`, or `lib.windows:NAME`, `lib.macos:NAME` and
+  `lib.linux:NAME` for one platform.
+- `--no-core` and `--unstable-raw` in `train` (both tools), as in the compilers.
+- `scripts/trainself_suite.py` runs the programs of `tests/` with an installed
+  `trainself`, per back end, also under Valgrind, without Rust.
+- `scripts/differential_fuzz.py` writes random valid programs and compares both
+  back ends of the Train-written compiler with each other and with `trainc`.
+- `scripts/perf_check.py` counts the instructions that shortened benchmarks and
+  the compiler execute, and fails when one grows by more than 5%.
+- CI: the Linux workflow of the Train-written toolchain (`toolchain-linux.yml`):
+  bootstrap without Rust, reproducibility, both back ends plain and under
+  Valgrind, a rebuild without clang, parity and performance. A release needs
+  all of it.
+- `scripts/test_parallel.sh` runs the test programs of the workspace side by
+  side, and the parity test runs its cases on several threads.
+
+### Changed
+
+- **The native back end optimises** (D-108): constant and copy propagation,
+  removal of unread results, checked arithmetic in registers, panics out of
+  the main path and deeper in-place generation of small functions. All
+  overflow, bounds and division checks stay.
+- The Train-written runtime indexes, fills, copies and frees arrays and Vecs of
+  plain words faster.
+- `benches/run.py --trainself EXE` also measures the Train-written compiler, and
+  reports CPU cycles and executable sizes.
+- `railway.vec.sorted` is a merge sort instead of an insertion sort.
+- The Train-written compiler names functions and types `module.name` in LLVM
+  IR and in debugger frames, where it used `module__name` (D-104).
+
+### Fixed
+
+- The Train-written `train` quotes paths and arguments so that a Unix shell
+  takes them literally. A project path or a `train debug` argument with `$` or a
+  backquote was expanded by the shell.
+
+- The Train-written `train` on Windows says that a missing file cannot be found,
+  not its path.
+
+The Train-written compiler (D-104):
+
+- A `let` in a method no longer hides a function or a boarded carriage of the
+  same name in the later methods of its `impl` or trait. In a carriage such a
+  program was refused with "cannot find function".
+- **A wrong function could be called.** Where a carriage had a function and a
+  local closure of the same name, a call used the function.
+- Types, functions and private structs of the entry file were visible inside
+  boarded carriages, and could replace the prelude's `Option` there.
+- Names in different modules could collide (`a.b` with `a_b`, a generic
+  instance with a function named like it), and so could traits of one name in
+  two modules: valid programs were refused and some invalid ones accepted.
+- `T: module.Trait` was not parsed.
+- A type parameter was taken for a type of the same name in a carriage.
+- `x.field = Option.None` and `v[i] = Vec.new()` were refused with T0099.
+- **Valid programs were refused with T0099, or crashed the compiler**, where
+  `Option.None`, `Vec.new()` or a list took its type from a method's parameter,
+  a returning branch or arm, `?` on a `Result` holding a Vec or array, or
+  `Vec.from([Option.None, ...])`. In some of them two instances of one generic
+  type were mixed up; clang refused the result, the native back end did not
+  notice.
+- A later `match` arm takes its expected type from the first, as in `trainc`.
+- **Programs of the native back end used outdated C library functions**: glibc's
+  first `realpath`, `posix_spawn`, `regexec` and condition variables instead
+  of the current ones (D-111).
+- **A `str` passed to a C function was never freed.** C functions now borrow it.
+- `Vec.from` was refused (T0099) for an array that is not written as a literal.
+- T0080 now marks the whole moved place, and T0025 and the order of
+  diagnostics match `trainc`.
+
+Both compilers: a struct literal inside a block in the head of an `if`, `while`,
+`for` or `match` was taken for the start of the body.
+
+The Rust compiler: a float in a stored String (`let s: String = "{x}"`) had six
+digits at most and showed NaN as `-nan`; it now reads as `say` prints it.
+
+The Rust compiler: a call `module.f()` ignored the expected type when
+inferring type arguments, so `let m: map.Map<u8, u8> = map.new();` was T0070.
+
 ## [2.2.0] - 2026-12-22
 
 Packages that call the system can now be written for Windows as well as Linux

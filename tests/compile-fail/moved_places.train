@@ -1,0 +1,18 @@
+// error: T0080 T0080 T0080 T0080 T0080 T0080 T0080 T0080
+struct In { v: Vec<i64>, n: i64 }
+struct C { addr: String, inner: In }
+fn f(s: i64, t: i64) -> i64 { s + t }
+fn g(s: In) -> i64 { s.n }
+depart {
+    let c = C { addr: String.from("x"), inner: In { v: Vec.new(), n: 3 } };
+    let i: u64 = 0;
+    let d = move c;
+    say(f(c.inner.n, c.inner.v[i]) + g(c.inner));
+    say(c.addr.len());
+    say(c.inner.v.len());
+    let mut arr = Vec.from([1, 2]);
+    let e = move arr;
+    say(arr[arr[i] as u64]);
+    arr.push(3);
+    say(g(d.inner));
+}

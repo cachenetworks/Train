@@ -64,7 +64,7 @@ which both back ends already lower; what was recorded for the unreached ones
 is erased. The self-hosted front end parses the core source into the
 program's arena after the program (`prelude.add_from`), renames the core
 library's own names with a prefix no identifier can have (`scopes.resolve_core`,
-`0core__`), and the emitter emits a core function when a call first needs it.
+`0core.`), and the emitter emits a core function when a call first needs it.
 `selfhost/src/scopes.carriage` is the name resolver; `modules.carriage` is its
 entry point for a loaded program and the only part that knows the loader.
 

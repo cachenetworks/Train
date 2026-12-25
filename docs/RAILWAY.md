@@ -101,7 +101,8 @@ program the same way it does in user code.
 
 ## `railway.text`
 
-Lengths and widths count UTF-8 bytes, like `String.len()`.
+Lengths, widths and positions count UTF-8 bytes, like `String.len()` and
+`String.slice()`.
 
 | Function | Result |
 |----------|--------|
@@ -110,7 +111,21 @@ Lengths and widths count UTF-8 bytes, like `String.len()`.
 | `pad_left(s: String, width: u64, fill: char) -> String` | `fill` before `s` until at least `width` bytes |
 | `pad_right(s: String, width: u64, fill: char) -> String` | `fill` after `s` until at least `width` bytes |
 | `join(parts: Vec<String>, sep: String) -> String` | Parts separated by `sep` |
+| `find(s, part) -> Option<u64>`, `find_from(s, part, from: u64)` | Where `part` first stands (at `from` or later) |
+| `contains(s, part)`, `starts_with(s, part)`, `ends_with(s, part)` | `bool` |
+| `split(s: String, sep: String) -> Vec<String>` | The texts between the separators; an empty `sep` splits nothing |
+| `lines(s: String) -> Vec<String>` | Lines without `\n` or `\r\n` |
+| `replace(s, part, with) -> String` | Every occurrence replaced, left to right |
+| `trim(s: String) -> String` | Without ASCII white space at the ends |
+| `chars(s: String) -> Vec<char>`, `from_chars(cs) -> String` | Unicode scalar values and back |
+| `char_count(s: String) -> u64` | Number of characters |
+| `reverse(s: String) -> String` | Characters in reverse order |
+| `lower_ascii(s)`, `upper_ascii(s)` | Changes `A`-`Z` / `a`-`z` only |
 | `from_i64(x: i64) -> String` | Decimal text of `x` |
+| `to_i64(s: String) -> Option<i64>` | Decimal digits after an optional sign; `None` for anything else or out of range |
+
+Characters are Unicode scalar values. Case mapping beyond ASCII, normalisation
+and grapheme clusters are not provided.
 
 ## `railway.vec`
 
@@ -123,14 +138,79 @@ Functions over `Vec<i64>`. Vectors are values, so arguments are never changed.
 | `contains(v, value) -> bool` | Whether any element equals `value` |
 | `index_of(v, value) -> Option<u64>` | Position of the first match |
 | `reverse(v) -> Vec<i64>` | Elements in reverse order |
-| `sorted(v) -> Vec<i64>` | Ascending order (insertion sort, O(n²)) |
+| `sorted(v) -> Vec<i64>` | Ascending order (`railway.order`) |
 | `filled(n: u64, value: i64) -> Vec<i64>` | `n` copies of `value` |
 | `range(start: i64, end: i64) -> Vec<i64>` | `start` up to but not including `end` |
 
+## `railway.map`
+
+`Map<K, V>` is a hash map whose keys implement `hash.Key`.
+
+```train
+board railway.map;
+
+depart {
+    let mut ages: map.Map<String, u32> = map.new();
+    ages.insert(String.from("Ada"), 36);
+    say(ages.get_or(String.from("Ada"), 0));
+}
+```
+
+| Function or method | Result |
+|--------------------|--------|
+| `map.new()` | An empty map |
+| `insert(key, value) -> Option<V>` | The value `key` had before |
+| `get(key) -> Option<V>`, `get_or(key, other) -> V` | The value of `key` |
+| `contains(key) -> bool` | Whether `key` is present |
+| `remove(key) -> Option<V>` | The value removed |
+| `len()`, `is_empty()`, `clear()` | |
+| `keys() -> Vec<K>`, `values() -> Vec<V>`, `key_at(i)`, `value_at(i)` | Entries by position |
+
+Entries keep the order they were inserted in until one is removed: the last
+entry then takes the removed one's place. Hashing uses no secret seed, so an
+attacker who chooses the keys can make operations slow.
+
+## `railway.set`
+
+`Set<T>`, with the same key types: `set.new()`, `insert(v) -> bool` (whether it
+was new), `remove(v) -> bool`, `contains`, `len`, `is_empty`, `clear`, `at(i)`,
+`values() -> Vec<T>`, `union`, `intersection`, `difference` and `is_subset`.
+
+## `railway.deque`
+
+`Deque<T>`, a double-ended queue in a ring buffer: `deque.new()`, `push_back`,
+`push_front`, `pop_front`, `pop_back`, `front`, `back` and `get(i)` (each an
+`Option<T>`), `len`, `is_empty` and `clear`. `push_back` with `pop_front` is a
+first-in, first-out queue.
+
+## `railway.hash`
+
+The trait `Key` (`hash(&self) -> u64` and `same(&self, other: Self) -> bool`),
+implemented for `String`, `char`, `bool`, `u8` to `u64`, `i32` and `i64`. For a
+type of your own, write `impl hash.Key for Name`; `mix(x: u64)`, `join(h, next)`
+and `of_string(s)` help to build the hash. The hash is not cryptographic.
+
+## `railway.order`
+
+The trait `Order` (`before(&self, other: Self) -> bool`), implemented for the
+integer types, `char` and `String` (by bytes).
+
+| Function | Result |
+|----------|--------|
+| `sorted(v: Vec<T>) -> Vec<T>` | In order; a stable merge sort |
+| `is_sorted(v) -> bool` | |
+| `least(v)`, `greatest(v)` | `Option<T>`, the first such value |
+| `position(v, value) -> u64` | Where `value` belongs in the sorted `v` |
+
+## `railway.random`
+
+`random.seeded(seed: u64) -> Random` gives repeatable numbers, the same on every
+platform: `next()`, `below(n)`, `between(low, high)`, `unit()` (an `f64`),
+`flip()` and `order(n)` (a shuffled `0..n`). **Not for secrets, tokens or keys**:
+the numbers can be predicted. Use the Depot package `random` for those.
+
 ## Limits
 
-Railway can only offer what the language supports today. There is no
-generic `Vec<T>` helper, because Train has no comparison or arithmetic traits
-for bounds. There is no I/O beyond `say`, no string search, and no
-character-level text API, because `String` cannot be iterated or indexed by
-character. See [KNOWN_ISSUES](../KNOWN_ISSUES.md).
+Railway holds what needs nothing from the operating system. Files, environment,
+arguments, time, processes, sockets, HTTPS and JSON are packages on the Depot
+([FREIGHT](FREIGHT.md)). See [KNOWN_ISSUES](../KNOWN_ISSUES.md).

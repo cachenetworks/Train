@@ -23,6 +23,15 @@ define i64 @tr_shared() {
   ret i64 %a
 }
 
+; `base + index * size`, for addresses inside a block. Not checked for overflow:
+; the runtime has checked `index` against the block's length before, and the
+; block exists, so the sum is an address in it.
+define i64 @tr_at(i64 %base, i64 %index, i64 %size) {
+  %o = mul i64 %index, %size
+  %a = add i64 %base, %o
+  ret i64 %a
+}
+
 define i64 @tr_peek8(i64 %addr) {
   %p = inttoptr i64 %addr to ptr
   %b = load i8, ptr %p, align 1

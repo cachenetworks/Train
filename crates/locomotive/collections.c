@@ -388,7 +388,15 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
     case 13: {
         double value;
         memcpy(&value,&a,8);
-        count=snprintf(text,sizeof text,"%g",value); src=text; break;
+        // As `say` prints it: the shortest %g form that reads back as the same
+        // value, as a float when `b` is set.
+        if (value!=value) {src="NaN"; count=3; break;}
+        for (int digits=1;digits<=17;digits++) {
+            count=snprintf(text,sizeof text,"%.*g",digits,value);
+            double back=strtod(text,0);
+            if (b ? (float)back==(float)value : back==value) break;
+        }
+        src=text; break;
     }
     default: fail("invalid collection operation");
     }

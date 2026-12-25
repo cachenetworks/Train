@@ -1638,14 +1638,14 @@ impl Checker {
                 );
                 None
             }
-            _ if b.trait_.is_some() && !builtin_name(ty).is_empty() => Some(ty),
+            _ if b.trait_.is_some() && (ty == Ty::String || !builtin_name(ty).is_empty()) => Some(ty),
             // The core library declares the methods of `String` that are not
             // built into the compiler.
             Ty::String if self.module == PRELUDE_MODULE && b.trait_.is_none() => Some(ty),
             _ => {
                 self.err(
                     Diagnostic::error("T0062", format!("cannot add methods to built-in type `{ty}`"), b.ty.span)
-                        .help("Built-in scalar types can implement traits: `impl Trait for i32 { ... }`."),
+                        .help("Built-in scalar types and `String` can implement traits: `impl Trait for i32 { ... }`."),
                 );
                 None
             }
@@ -1799,7 +1799,7 @@ impl Checker {
                     let sig = self.fn_sig(f, None);
                     self.type_params.clear();
                     let names: Vec<String> = f.generics.iter().map(|g| g.0.clone()).collect();
-                    let bounds = self.bounds(f, &names, &params);
+                    let bounds = self.bounds(&f.bounds, &names, &params);
                     if !self.info.fns.contains_key(&key) {
                         let g =
                             GenericFn { decl: f.clone(), module: p.name.clone(), params, names, bounds, self_ty: None };
@@ -1815,6 +1815,13 @@ impl Checker {
                         if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
                     let impl_names: Vec<String> = b.generics.iter().map(|g| g.0.clone()).collect();
                     self.impl_types.insert((b.span.file.0, b.span.start), ty);
+                    // The type's parameters are shared by all its `impl`
+                    // blocks, so a block's bounds hold only while its own
+                    // methods are checked (`bodies`).
+                    let impl_bounds = self.bounds(&b.bounds, &impl_names, &tparams);
+                    for p in &tparams {
+                        self.param_bounds.remove(p);
+                    }
                     self.self_ty = Some(self_ty);
                     for f in &b.methods {
                         if let Ty::Enum(e) = ty {
@@ -1856,7 +1863,8 @@ impl Checker {
                         let sig = self.fn_sig(f, Some(self_ty));
                         self.type_params.clear();
                         let key = self.method_key(ty, &f.name);
-                        let bounds = self.bounds(f, &names, &params);
+                        let mut bounds = impl_bounds.clone();
+                        bounds.extend(self.bounds(&f.bounds, &names, &params));
                         if !params.is_empty() && !self.info.fns.contains_key(&key) {
                             let g = GenericFn {
                                 decl: f.clone(),
@@ -1918,17 +1926,24 @@ impl Checker {
                     let self_ty =
                         if tparams.is_empty() { ty } else { self.instantiate(ty, tparams.clone(), b.ty.span) };
                     self.self_ty = Some(self_ty);
-                    let builtin = !builtin_name(ty).is_empty();
+                    let builtin = !builtin_name(ty).is_empty() || (ty == Ty::String && self.module != PRELUDE_MODULE);
                     for f in &b.methods {
                         let key = self.method_key(ty, &f.name);
-                        let generic = self.generics.get(&key).map(|g| (g.names.clone(), g.params.clone()));
-                        if let Some((names, params)) = &generic {
+                        let generic =
+                            self.generics.get(&key).map(|g| (g.names.clone(), g.params.clone(), g.bounds.clone()));
+                        if let Some((names, params, bounds)) = &generic {
                             self.type_params = names.iter().cloned().zip(params.iter().copied()).collect();
+                            for (i, key) in bounds.iter().filter(|b| b.0 < tparams.len()) {
+                                self.param_bounds.entry(params[*i]).or_default().push(key.clone());
+                            }
                         }
                         let before = self.diags.len();
                         self.core_fn(&key, f, generic.is_some());
                         self.fn_body(key.clone(), f);
                         self.type_params.clear();
+                        for p in &tparams {
+                            self.param_bounds.remove(p);
+                        }
                         if generic.is_some() && self.diags.len() > before {
                             self.failed_generics.insert(key.clone());
                         }
@@ -3212,7 +3227,7 @@ impl Checker {
             if self.lookup(m).is_none() {
                 if let Some(full) = self.resolve_module(m) {
                     let m = (full, receiver.span);
-                    return self.call(e, Some(&m), method, method_span, args, e.span, None);
+                    return self.call(e, Some(&m), method, method_span, args, e.span, expected);
                 }
                 if m == "Raw" {
                     return self.raw_call(e, receiver.span, method, method_span, args);
@@ -3917,10 +3932,10 @@ impl Checker {
         Some(key)
     }
 
-    /// Resolve a function's `<T: Trait>` bounds and record them on the parameters.
-    fn bounds(&mut self, f: &FnDecl, names: &[String], params: &[Ty]) -> Vec<(usize, String)> {
+    /// Resolve `<T: Trait>` bounds and record them on the parameters.
+    fn bounds(&mut self, bounds: &[Bound], names: &[String], params: &[Ty]) -> Vec<(usize, String)> {
         let mut out = Vec::new();
-        for b in &f.bounds {
+        for b in bounds {
             let Some(i) = names.iter().position(|n| *n == b.param) else { continue };
             let Some(key) = self.lookup_trait(b.trait_module.as_ref(), &b.trait_name, b.span) else { continue };
             self.param_bounds.entry(params[i]).or_default().push(key.clone());

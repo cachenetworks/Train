@@ -1,0 +1,20 @@
+carriage dial;
+
+fn fits(n: i64) -> bool { n > 2 }
+
+struct Dial { n: i64 }
+
+impl Dial {
+    fn small(&self) -> bool {
+        let mut fits = self.n < 5;
+        if self.n == 0 { fits = false; }
+        fits
+    }
+
+    fn large(&self) -> bool { fits(self.n) }
+}
+
+pub fn check(n: i64) -> bool {
+    let d = Dial { n: n };
+    d.small() && d.large()
+}

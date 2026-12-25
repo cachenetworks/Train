@@ -1,0 +1,5 @@
+// A type parameter hides a type of the same name in any carriage.
+board t3m;
+trait Hid { fn h(&self) -> i64; }
+struct T { q: i64 }
+depart { let t = T { q: 1 }; say(t.q); say(t3m.id(4)); say(t3m.wrap(true)); say(t3m.g()); }

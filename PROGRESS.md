@@ -1,8 +1,14 @@
 # Progress
 
-**Current version:** 2.2.0 (2026-12-22, not yet released: committed locally),
-which adds platform variants of a carriage so that packages can support
-Windows (D-101 to D-103). Before it: 2.1.0 (2026-12-22), the Depot release,
+**Current version:** 2.3.0 (released 2026-12-25; see the
+[changelog](CHANGELOG.md)), which adds separate module namespaces in the Train-written
+compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`
+(D-106), generic collections in Railway (D-107), an optimising native back
+end (D-108), completion, references and rename in `trainlsp` (D-109),
+system libraries named by packages (D-110), and running a source file without a
+project (D-112). Before it: 2.2.0
+(2026-12-22), platform variants of a carriage (D-101 to D-103), 2.1.0
+(2026-12-22), the Depot release,
 and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
@@ -112,7 +118,7 @@ clang-free installs); `scripts/memcheck.sh` clean on 145 programs (Valgrind
 in an Ubuntu 24.04 container). macOS and Windows results come from GitHub
 runners (D-097, D-098).
 
-## Native back end (D-091, D-094)
+## Native back end (D-091, D-094, D-108)
 
 `trainself --backend native` writes Linux x86-64 ELF executables with no
 clang, assembler or linker (`selfhost/src/native.carriage`). Measured
@@ -121,8 +127,13 @@ clang, assembler or linker (`selfhost/src/native.carriage`). Measured
 the same bytes (ignored test); the natively built `train` tool passes its
 tests (`TRAIN_TOOL_BACKEND=native`). Since D-094 values live in registers
 (linear scan) and small functions are generated in place: in CPU cycles the
-code is 3.4 to 4.5 times slower than clang -O1 (29 to 61 times before), and
-`trainself` is 3.5 MB instead of 10.2 MB. clang stays the default.
+code was 3.4 to 4.5 times slower than clang -O1 (29 to 61 times before), and
+`trainself` was 3.5 MB instead of 10.2 MB. Since D-108 (2026-12-24) it folds
+constants, removes unread results, does checked arithmetic in registers and
+keeps panics out of the main path: 1.4 to 2.9 times the cycles of clang -O1 on
+the benchmarks, `trainself` 3.1 MB, all 181 run-pass and run-fail cases as with
+clang, and the native fixed point is now an ordinary test. clang stays the
+default.
 
 ## Other platforms, cross-checked (D-092)
 

@@ -1,0 +1,11 @@
+// panic: attempt to divide by zero
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let z = two() - 2;
+    say(5 / z);
+    say(keep);
+}

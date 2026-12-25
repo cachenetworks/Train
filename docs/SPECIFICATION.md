@@ -64,6 +64,12 @@ Each module has its own function namespace. Inside a module, `f(...)` calls
 that module's `f`. Another module's function is called as `NAME.f(...)`, which
 requires `board NAME;` in the calling file (`T0032`) and that `f` is declared
 `pub fn` (`T0033`). Built-ins (`say`, `assert`) are only reachable unqualified.
+Types and traits follow the same rule: what the entry file or another carriage
+declares is not visible in a carriage under its bare name, and a declaration
+in one module never changes the meaning of a name in another. The prelude's
+`Option` and `Result` are visible everywhere; a module that declares a type of
+the same name hides them in that module only. A local variable or a type
+parameter hides a module's function or type of the same name.
 
 
 ### Standard library modules
@@ -84,6 +90,8 @@ from the core library's prelude, which is loaded the same way (`--core`,
 - Source text is UTF-8. Files larger than 64 MiB are rejected (`T0006`).
 - Whitespace separates tokens and is otherwise insignificant.
 - Comments: `// line` and `/* block */`. Block comments nest.
+- A file may start with a `#!` line, such as `#!/usr/bin/env train`, which is
+  skipped. It must be the first bytes of the file; elsewhere `#` is `T0001`.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`, excluding reserved keywords.
 - Integer literals: decimal digits with optional `_` separators. A literal has
   no type of its own. Its type is inferred from context, and is `i64` when the
@@ -199,7 +207,12 @@ type's parameters once each, in order. Specialised blocks such as
 `impl Name<i32>` are not supported yet (`T0013`). Inside the block, `self` has
 type `Name<T>`. Calling a method on a `Name<u8>` value instantiates it with
 `T = u8`, and associated functions (`Name.new(x)`) infer `T` from their
-arguments or the expected type. The prelude provides `Option<T>` and `Result<T, E>`; a module may declare
+arguments or the expected type.
+
+The parameters of an inherent block may be bounded, `impl<K: Key, V> Map<K, V>`
+(§5.0a). The bounds hold inside that block only. Its methods are called on
+instances whose arguments implement the bounds (`T0074` otherwise), and a type
+may have several blocks with different bounds. The prelude provides `Option<T>` and `Result<T, E>`; a module may declare
 its own types with these names.
 
 ### 3.3 Type paths and visibility
@@ -356,8 +369,8 @@ own copy, specialised to the implementing type.
 the target type inside an `impl` block (`fn new() -> Self`, `Self { .. }`,
 `Self.new()`). Outside those it is `T0024`. `impl Trait for Type` must provide every method without a default, with
 the same signatures after replacing `Self` (`T0073`), and no others. Built-in
-scalar types (`i32`, `f64`, `bool`, `char`, `str` and so on) may implement
-traits (`impl Describe for u8`), although they still cannot have inherent
+scalar types (`i32`, `f64`, `bool`, `char`, `str` and so on) and `String` may
+implement traits (`impl Describe for u8`), although they still cannot have inherent
 `impl` blocks (`T0062`). A type implements a trait at most
 once (`T0025`). Generic types implement traits with
 `impl<T> Trait for Name<T>`, which covers every instance. Trait methods also
@@ -367,11 +380,16 @@ A function or method type parameter may be bounded: `<T: A + B>`, where each
 bound names a trait (`m.Trait` for another module's `pub trait`). Inside the
 body, a value of type `T` can call the methods its bounds declare (`T0039`
 otherwise). At each call, the inferred type must implement every bound
-(`T0074`).
+(`T0074`). The parameters of an inherent `impl` block may be bounded the same
+way (§3.2a).
+
+Traits belong to the module that declares them. Two modules may each declare a
+trait of one name; they are different traits.
 
 Not implemented yet (`T0013`): trait functions without `self`, generic trait
 methods, associated types, and bounds on the parameters of structs, enums and
-`impl` blocks. Trait impls for arrays are not supported.
+trait implementations (`impl<T: A> Trait for Name<T>`). Trait impls for arrays
+are not supported.
 
 ### 5.1 Methods and associated functions
 
@@ -633,10 +651,10 @@ depart {
 }
 ```
 
-The compiler switch `--unstable-raw` (`trainc` and `trainself`) lifts that
+The switch `--unstable-raw` (`trainc`, `trainself` and `train`) lifts that
 restriction for every carriage of the program. It is unstable: it exists for
 experiments and for the compiler's own tests, cannot be requested from source
-text or a manifest, and is not passed by the project tool. With or without the
+text or a manifest. With or without the
 switch, a call must be inside an `unsafe("reason") { ... }` block (T0083
 otherwise), and a closure body cannot contain one. `Raw.panic` is the
 exception: it touches no memory and needs no `unsafe` block.
@@ -677,7 +695,7 @@ readable and are valid UTF-8.
 
 ### 9.6 Compiling without the core prelude
 
-`--no-core` (`trainc` and `trainself`) compiles a program without the core
+`--no-core` (`trainc`, `trainself` and `train`) compiles a program without the core
 library: its directory is not looked for and `prelude.carriage` is not read,
 so `Option` and `Result` are not declared. Everything else in this
 specification is unchanged; no check is relaxed.
@@ -701,8 +719,6 @@ depart {
     say(s.slice(0, 3));
 }
 ```
-
-The project tool has no such switch; it always builds with the core library.
 
 ### 9.7 The core library
 

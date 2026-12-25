@@ -178,32 +178,34 @@ fn name(ty: Ty) -> String {
     }
 }
 
-// A declared name without the prefix the module resolver gave it
-// (`depot__Engine` is shown as `Engine`).
-fn plain_name(name: String) -> String {
-    let mut from: u64 = 0;
-    let mut i: u64 = 0;
-    while i + 2 <= name.len() {
-        if name.slice(i, i + 2) == String.from("__") { from = i + 2; }
-        i += 1;
+// Where the text after the last dot of `name` starts, 0 without a dot.
+fn after_dot(name: String) -> u64 {
+    let mut i = name.len();
+    while i > 0 {
+        if name.byte(i - 1) == 46 { return i; }
+        i -= 1;
     }
+    0
+}
+
+// A declared name without the prefix the module resolver gave it
+// (`depot.Engine` is shown as `Engine`).
+fn plain_name(name: String) -> String {
+    let from = after_dot(name);
     if from == 0 || from >= name.len() { return name; }
     name.slice(from, name.len())
 }
 
-// A function name as written at the call: `util__double` is `util.double`.
+// A function name as written at the call: a carriage is named by the last
+// part of its path, so `lib.util.double` is `util.double`.
 fn written_name(name: String) -> String {
     // The core library's own functions are called by their bare names.
     if ast.has_prefix(name, ast.core_prefix()) { return ast.after(name, ast.core_prefix().len()); }
-    let mut at: u64 = 0;
-    let mut found = false;
-    let mut i: u64 = 0;
-    while i + 2 <= name.len() {
-        if name.slice(i, i + 2) == String.from("__") { at = i; found = true; }
-        i += 1;
-    }
-    if !found || at == 0 || at + 2 >= name.len() { return name; }
-    "{name.slice(0, at)}.{name.slice(at + 2, name.len())}"
+    if ast.has_prefix(name, ast.outer_prefix()) { return ast.after(name, ast.outer_prefix().len()); }
+    let at = after_dot(name);
+    if at == 0 { return name; }
+    let from = after_dot(name.slice(0, at - 1));
+    name.slice(from, name.len())
 }
 
 fn operator_note(equality: bool) -> String {
@@ -537,6 +539,13 @@ fn table_slot(table: Vec<u64>, id: u32, m: u64) -> Vec<u64> {
     while (t.len() as u64) <= id as u64 { t.push(0); }
     t[id as u64] = m;
     t
+}
+
+// How often `name` is in `names`.
+fn seen_of(names: Vec<String>, name: String) -> u64 {
+    let mut n: u64 = 0;
+    for x in names { if x == name { n += 1; } }
+    n
 }
 
 fn lookup_mod(table: Vec<u64>, id: u32) -> u64 {
@@ -1056,7 +1065,7 @@ impl Checker {
                 while bj < bounds.len() {
                     let ti = self.trait_index(bounds[bj]);
                     if ti == ast.none_id() {
-                        self.diag(String.from("T0024"), "unknown trait `{bounds[bj]}`", self.tree.bound_span(bounds[bj], f.span));
+                        self.diag(String.from("T0024"), "unknown trait `{plain_name(bounds[bj])}`", self.tree.bound_span(self.cur_mod, bounds[bj], f.span));
                         self.label(String.from("not a known trait"));
                     } else {
                         self.pb_param.push(gparams[gi]);
@@ -1268,6 +1277,20 @@ impl Checker {
         }
     }
 
+    // trainc reports a moved value (T0080) at the whole place read,
+    // `c.addr[0]` and not `c`: widen what was reported at `base`, a part of
+    // the place `whole`, among the diagnostics from number `from` on.
+    fn widen_moved(&mut self, from: u64, base: u32, whole: u32) {
+        let part = self.tree.wide[base as u64];
+        let mut i = from;
+        while i < self.diags.len() {
+            if self.diag_mods[i] == self.cur_mod && self.diags[i].start == part.start && self.diags[i].end == part.end && self.diags[i].code == String.from("T0080") {
+                self.diags[i].end = self.tree.wide[whole as u64].end;
+            }
+            i += 1;
+        }
+    }
+
     fn read(&mut self, index: u32, span: token.Span) -> Ty {
         let local = self.locals[index as u64];
         self.note_capture(index);
@@ -1406,7 +1429,15 @@ impl Checker {
         }
         let outer = self.at;
         self.at = id;
+        let known = self.diags.len();
         let result = self.expr_inner(e.kind, self.tree.wide[id as u64], hint);
+        if self.diags.len() > known && result != Ty.Error {
+            match e.kind {
+                ast.EKind.Field(base, _) => { self.widen_moved(known, base, id); },
+                ast.EKind.Index(base, _) => { self.widen_moved(known, base, id); },
+                _ => {},
+            }
+        }
         self.at = outer;
         self.depth -= 1;
         self.types[id as u64] = ty_code(result);
@@ -2117,7 +2148,7 @@ impl Checker {
         let params = info.generics;
         if params.len() > 0 {
             let map = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
-            return self.finish_inference(Ty.Enum(eidx), params, map, "{ename}.{vname}", span);
+            return self.finish_inference(Ty.Enum(eidx), params, map, "{plain_name(ename)}.{vname}", span);
         }
         Ty.Enum(eidx)
     }
@@ -2148,6 +2179,7 @@ impl Checker {
             },
             Ty.Bool => ty_code(ty),
             Ty.Char => ty_code(ty),
+            Ty.Str => ty_code(ty),
             Ty.I8 => ty_code(ty),
             Ty.I16 => ty_code(ty),
             Ty.I32 => ty_code(ty),
@@ -2183,7 +2215,8 @@ impl Checker {
         self.cur_mod = lookup_mod(self.tr_mod, id);
         let t = self.tree.traits[id as u64];
         if self.trait_index(t.name) != ast.none_id() {
-            self.diag(String.from("T0025"), "trait `{t.name}` is defined more than once", t.span);
+            self.diag(String.from("T0025"), "trait `{plain_name(t.name)}` is defined more than once", self.tree.trait_names[id as u64]);
+            self.label(String.from("redefined here"));
             return;
         }
         let selfp = self.new_param(String.from("Self"));
@@ -2207,7 +2240,7 @@ impl Checker {
                 continue;
             }
             if f.generics.len() > 0 {
-                self.diag(String.from("T0013"), String.from("generic trait methods are not implemented yet"), self.tree.gen_span(ast.bare_name(f.generics[0]), f.span, 0));
+                self.diag(String.from("T0013"), String.from("generic trait methods are not implemented yet"), self.tree.gen_span(self.cur_mod, ast.bare_name(f.generics[0]), f.span, 0));
                 continue;
             }
             let mut dup = false;
@@ -2294,6 +2327,8 @@ impl Checker {
         let tnode = self.tree.types[im.ty as u64];
         let mut gnames: Vec<String> = Vec.new();
         let mut gparams: Vec<Ty> = Vec.new();
+        let mut ibk: Vec<u64> = Vec.new();
+        let mut ibt: Vec<u32> = Vec.new();
         if im.generics.len() > 0 || tnode.args.len() > 0 {
             if tnode.module.len() > 0 || tnode.is_array {
                 self.unsupported(String.from("impl blocks on qualified or array types"), span);
@@ -2331,16 +2366,27 @@ impl Checker {
             }
             k = 0;
             while k < im.generics.len() {
-                if ast.bound_names(im.generics[k]).len() > 0 {
-                    self.diag(String.from("T0013"), String.from("trait bounds here are not implemented yet"), span);
-                    self.label(String.from("bound on a type's parameter"));
-                    self.help(String.from("Put the bound on the functions or methods that need it."));
-                    return;
-                }
                 gnames.push(ast.bare_name(im.generics[k]));
                 k += 1;
             }
             gparams = self.enter_generics(gnames, span);
+            // Every method of the block requires the bounds of its parameters.
+            k = 0;
+            while k < im.generics.len() {
+                for b in ast.bound_names(im.generics[k]) {
+                    let ti = self.trait_index(b);
+                    if ti == ast.none_id() {
+                        self.diag(String.from("T0024"), "unknown trait `{plain_name(b)}`", self.tree.bound_span(self.cur_mod, b, im.span));
+                        self.label(String.from("not a known trait"));
+                    } else {
+                        self.pb_param.push(gparams[k]);
+                        self.pb_trait.push(ti);
+                        ibk.push(k);
+                        ibt.push(ti);
+                    }
+                }
+                k += 1;
+            }
         }
         let ty = self.resolve(im.ty);
         if ty == Ty.Error {
@@ -2360,7 +2406,7 @@ impl Checker {
         if core_string { owner = ty_code(Ty.Str); }
         if !is_adt && !core_string && (owner == ast.none_id() || !im.has_trait) {
             self.diag(String.from("T0062"), "cannot add methods to built-in type `{self.tname(ty)}`", tnode.span);
-            self.help(String.from("Built-in scalar types can implement traits: `impl Trait for i32 {{ ... }}`."));
+            self.help(String.from("Built-in scalar types and `String` can implement traits: `impl Trait for i32 {{ ... }}`."));
             self.leave_generics();
             return;
         }
@@ -2370,10 +2416,10 @@ impl Checker {
             tn = self.tree.types[im.trait_ty as u64];
             tidx = self.trait_index(tn.name);
             if tidx == ast.none_id() {
-                self.diag(String.from("T0024"), "unknown trait `{tn.name}`", tn.span);
+                self.diag(String.from("T0024"), "unknown trait `{plain_name(tn.name)}`", tn.span);
                 self.label(String.from("not a known trait"));
             } else if self.impl_exists(tidx, owner) {
-                self.diag(String.from("T0025"), "`{tn.name}` is implemented twice for `{self.tname(ty)}`", tn.span);
+                self.diag(String.from("T0025"), "`{plain_name(tn.name)}` is implemented twice for `{self.tname(ty)}`", tn.span);
                 tidx = ast.none_id();
             } else {
                 self.impl_trait.push(tidx);
@@ -2382,7 +2428,7 @@ impl Checker {
         }
         let mut j: u64 = 0;
         while j < im.methods.len() {
-            self.register_method(owner, ty, gnames, gparams, im.methods[j], im.has_trait);
+            self.register_method(owner, ty, gnames, gparams, im.methods[j], im.has_trait, ibk, ibt);
             j += 1;
         }
         if tidx == ast.none_id() {
@@ -2411,7 +2457,7 @@ impl Checker {
                         self.methods.push(copy);
                     }
                 } else {
-                    self.diag(String.from("T0073"), "`impl {tinfo.name} for {self.tname(ty)}` is missing method `{tm.name}`", tn.span);
+                    self.diag(String.from("T0073"), "`impl {plain_name(tinfo.name)} for {self.tname(ty)}` is missing method `{tm.name}`", tn.span);
                     self.help(String.from("Implement every method the trait declares."));
                 }
                 continue;
@@ -2422,7 +2468,7 @@ impl Checker {
             let have = self.methods[mi as u64];
             if have.node != im.methods[at as u64] { continue; }
             if have.receiver != want.receiver || !self.same_args(have.params, want.params) || have.ret != want.ret || f.generics.len() > 0 {
-                self.diag(String.from("T0073"), "method `{tm.name}` does not match its declaration in trait `{tinfo.name}`", self.tree.fn_names[im.methods[at as u64] as u64]);
+                self.diag(String.from("T0073"), "method `{tm.name}` does not match its declaration in trait `{plain_name(tinfo.name)}`", self.tree.fn_names[im.methods[at as u64] as u64]);
                 self.label(String.from("different signature"));
                 let mut shown = String.from("self");
                 if want.receiver == 2 { shown = String.from("&self"); }
@@ -2441,14 +2487,14 @@ impl Checker {
             k = 0;
             while k < tinfo.methods.len() { if tinfo.methods[k].name == f.name { known = true; } k += 1; }
             if !known {
-                self.diag(String.from("T0073"), "method `{f.name}` is not part of trait `{tinfo.name}`", f_at);
+                self.diag(String.from("T0073"), "method `{f.name}` is not part of trait `{plain_name(tinfo.name)}`", f_at);
                 self.help(String.from("Move it to an inherent `impl` block."));
             }
         }
         self.leave_generics();
     }
 
-    fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32, in_trait: bool) {
+    fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32, in_trait: bool, ibk: Vec<u64>, ibt: Vec<u32>) {
         let f = self.tree.fns[node as u64];
         // The parser gives none of these (T0010, as in trainc); kept as a guard.
         if f.is_unsafe || f.is_foreign || f.is_async || f.body == ast.none_id() {
@@ -2462,7 +2508,8 @@ impl Checker {
             return;
         }
         if self.method_index(owner, f.name) != ast.none_id() {
-            self.diag(String.from("T0025"), "duplicate method `{f.name}`", f.span);
+            self.diag(String.from("T0025"), "function `{f.name}` is defined more than once", self.tree.fn_names[node as u64]);
+            self.label(String.from("redefined here"));
             return;
         }
         match selfty {
@@ -2480,8 +2527,9 @@ impl Checker {
         // is resolved; the impl's scope is restored for the next method.
         let mut mnames: Vec<String> = Vec.new();
         let mut mparams: Vec<Ty> = Vec.new();
-        let mut bk: Vec<u64> = Vec.new();
-        let mut bt: Vec<u32> = Vec.new();
+        // The impl's bounds come first, then the method's own.
+        let mut bk = ibk;
+        let mut bt = ibt;
         if f.generics.len() > 0 {
             let mut names = gnames;
             let mut tys = gparams;
@@ -2496,7 +2544,7 @@ impl Checker {
                 }
                 j = 0;
                 while j < names.len() {
-                    if names[j] == bn { self.diag(String.from("T0025"), "type parameter `{bn}` is declared twice", self.tree.gen_span(bn, f.span, earlier)); }
+                    if names[j] == bn { self.diag(String.from("T0025"), "type parameter `{bn}` is declared twice", self.tree.gen_span(self.cur_mod, bn, f.span, earlier)); }
                     j += 1;
                 }
                 let p = self.new_param(bn);
@@ -2509,7 +2557,7 @@ impl Checker {
                 while bj < bounds.len() {
                     let ti = self.trait_index(bounds[bj]);
                     if ti == ast.none_id() {
-                        self.diag(String.from("T0024"), "unknown trait `{bounds[bj]}`", self.tree.bound_span(bounds[bj], f.span));
+                        self.diag(String.from("T0024"), "unknown trait `{plain_name(bounds[bj])}`", self.tree.bound_span(self.cur_mod, bounds[bj], f.span));
                         self.label(String.from("not a known trait"));
                     } else {
                         self.pb_param.push(p);
@@ -3052,7 +3100,11 @@ impl Checker {
                 _ => {
                     let at = self.expr(margs[0], Ty.Infer);
                     match at {
-                        Ty.Array(_) => { return self.unsupported(String.from("`Vec.from` of a non-array"), span); },
+                        Ty.Array(ai) => {
+                            let code = ty_code(self.array_elem(ai));
+                            if code_depth(code) >= 5 { return self.unsupported(String.from("collections nested more than five deep"), span); }
+                            return Ty.Vec(code);
+                        },
                         _ => {},
                     }
                     if at != Ty.Error {
@@ -3290,6 +3342,8 @@ impl Checker {
             }
         }
         let whole = self.tree.wide[recv as u64];
+        // A moved receiver is reported at the whole call.
+        if self.diags.len() > 0 { self.widen_moved(0, recv, self.at); }
         let re = self.tree.exprs[cur as u64];
         match re.kind {
             ast.EKind.Ident(n) => {
@@ -3393,10 +3447,10 @@ impl Checker {
             }
             i += 1;
         }
-        if generic { return self.finish_inference(Ty.Enum(eidx), params, map, "{ename}.{vname}", span); }
+        if generic { return self.finish_inference(Ty.Enum(eidx), params, map, "{plain_name(ename)}.{vname}", span); }
         if params.len() > 0 {
             let none = self.map_from_hint(Ty.Enum(eidx), hint, params.len());
-            return self.finish_inference(Ty.Enum(eidx), params, none, "{ename}.{vname}", span);
+            return self.finish_inference(Ty.Enum(eidx), params, none, "{plain_name(ename)}.{vname}", span);
         }
         Ty.Enum(eidx)
     }
@@ -3512,10 +3566,10 @@ impl Checker {
             self.locals = before;
             let base = self.locals.len();
             covers.push(self.check_pattern(arm.pat, st));
-            // Later arms take the first arm's integer type as a hint, so a bare
-            // literal arm adopts it (as `if`/`else` does).
+            // Later arms are expected to have the first arm's type, so a
+            // literal there adopts it (as `if`/`else` does).
             let mut arm_hint = hint;
-            if have && (int_type(result) || self.is_fn(result)) { arm_hint = result; }
+            if have && result != Ty.Never { arm_hint = result; }
             let bty = self.expr(arm.body, arm_hint);
             while self.locals.len() > base { self.locals.pop(); }
             if bty != Ty.Never {
@@ -4104,11 +4158,6 @@ impl Checker {
         }
         let mut gparams: Vec<Ty> = Vec.new();
         if decl.generics.len() > 0 {
-            if self.tree.is_bounded(decl.span.start) {
-                self.diag(String.from("T0013"), String.from("trait bounds here are not implemented yet"), decl.span);
-                self.label(String.from("bound on a type's parameter"));
-                self.help(String.from("Put the bound on the functions or methods that need it."));
-            }
             let mut bare: Vec<String> = Vec.new();
             let mut bi: u64 = 0;
             while bi < decl.generics.len() { bare.push(ast.bare_name(decl.generics[bi])); bi += 1; }
@@ -4173,11 +4222,6 @@ impl Checker {
         }
         let mut gparams: Vec<Ty> = Vec.new();
         if decl.generics.len() > 0 {
-            if self.tree.is_bounded(decl.span.start) {
-                self.diag(String.from("T0013"), String.from("trait bounds here are not implemented yet"), decl.span);
-                self.label(String.from("bound on a type's parameter"));
-                self.help(String.from("Put the bound on the functions or methods that need it."));
-            }
             let mut bare: Vec<String> = Vec.new();
             let mut bi: u64 = 0;
             while bi < decl.generics.len() { bare.push(ast.bare_name(decl.generics[bi])); bi += 1; }
@@ -4244,7 +4288,7 @@ impl Checker {
             let mut j: u64 = 0;
             while j < seen.len() {
                 if seen[j] == names[i] {
-                    self.diag(String.from("T0025"), "type parameter `{names[i]}` is declared twice", span);
+                    self.diag(String.from("T0025"), "type parameter `{names[i]}` is declared twice", self.tree.gen_span(self.cur_mod, names[i], span, seen_of(seen, names[i])));
                 }
                 j += 1;
             }
@@ -4737,7 +4781,7 @@ impl Checker {
         let mut k: u64 = 0;
         while k < map.len() {
             if map[k] == Ty.Infer {
-                self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(params[k])}` of `{plain_name(what)}`", span);
+                self.diag(String.from("T0070"), "cannot infer type parameter `{self.tname(params[k])}` of `{what}`", span);
                 self.label(String.from("type unknown"));
                 self.help(String.from("Annotate the variable that receives the value, for example `let x: Option<i32> = ...`."));
                 return Ty.Error;
@@ -7059,20 +7103,7 @@ impl TB {
 // trainc's name for a function body: `module.name` or `module.Type.name`,
 // the entry file being module `main`.
 fn dotted(name: String) -> String {
-    let mut out = String.new();
-    let mut i: u64 = 0;
-    let mut any = false;
-    while i < name.len() {
-        if i + 2 <= name.len() && name.slice(i, i + 2) == String.from("__") {
-            out.push_str(".");
-            any = true;
-            i += 2;
-        } else {
-            out.push_str(name.slice(i, i + 1));
-            i += 1;
-        }
-    }
-    if any { return out; }
+    if after_dot(name) > 0 { return name; }
     "main.{name}"
 }
 

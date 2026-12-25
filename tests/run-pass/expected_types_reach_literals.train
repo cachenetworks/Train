@@ -1,0 +1,59 @@
+// Literals that show no type of their own (`Option.None`, `Vec.new()`, `[2]`)
+// take it from where they stand: a method's parameter, an earlier branch or
+// arm, the result of the function. Found by scripts/differential_fuzz.py; the
+// Train-written compiler refused these programs or mixed up two instances.
+struct Car { id: i64, tag: String }
+enum Never1 { Only }
+
+impl Car {
+    fn pick(&self, by: Option<u16>) -> i64 {
+        match by { Option.Some(x) => x as i64, Option.None => self.id }
+    }
+}
+
+fn empty(kind: Never1, other: Never1) -> Option<Vec<u8>> {
+    return { let pad: [i8; 5] = [1; 5]; Option.Some(Vec.new()) };
+}
+
+fn first(r: Result<[u8; 2], i64>) -> Result<u8, i64> {
+    let v = r?;
+    Result.Ok(v[1])
+}
+
+fn names(r: Result<Vec<String>, String>) -> Result<String, String> {
+    let v: Vec<String> = { let q = r; q }?;
+    Result.Ok(v[0])
+}
+
+fn or_two(q: Option<[u8; 1]>, go: bool) -> u8 {
+    let v = if go { match q { Option.Some(x) => x, Option.None => [2] } } else { return 9; };
+    v[0]
+}
+
+fn early(go: bool) -> String {
+    let v = if go { [String.from("x")] } else { return String.from("early"); };
+    v[0]
+}
+
+depart {
+    let car = Car { id: 4, tag: String.from("a") };
+    let cars = [car, car];
+    say(car.pick(Option.None));
+    say(cars[1].pick(Option.Some(8)));
+    match empty(Never1.Only, Never1.Only) {
+        Option.Some(v) => say(v.len()),
+        Option.None => say("none"),
+    }
+    match first(Result.Ok([7, 8])) { Result.Ok(x) => say(x), Result.Err(e) => say(e) }
+    match first(Result.Err(-1)) { Result.Ok(x) => say(x), Result.Err(e) => say(e) }
+    match names(Result.Ok(Vec.from([String.from("b")]))) { Result.Ok(x) => say(x), Result.Err(e) => say(e) }
+    say(or_two(Option.Some([7]), true));
+    say(or_two(Option.None, true));
+    say(or_two(Option.None, false));
+    say(early(true));
+    say(early(false));
+    let list = if car.id > 4 { Vec.from([car]) } else { Vec.new() };
+    say(list.len());
+    let half = match car.id { 1 => 1.5 as f32, _ => 0.1 };
+    say(half);
+}

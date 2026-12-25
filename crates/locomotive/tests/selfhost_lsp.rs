@@ -11,6 +11,12 @@
 //! order; the core prelude is published as a file as well; hover, definition and
 //! outline answers are equal at every identifier of several programs.
 //!
+//! `trainlsp` does more than `signal` (D-109): it has further capabilities, and
+//! its definition request also follows types, fields, variants, parameters and
+//! carriages. So `signal`'s capabilities must all be there with the same value,
+//! and where `signal` answers a definition with null `trainlsp` may give a
+//! location. `navigation` checks those answers against written expectations.
+//!
 //! `trainlsp` caches the analysis of a program until a document is opened,
 //! changed, saved or closed; a session counts its analyses through the
 //! `trainlsp/analyses` request and checks that answers after edits are fresh.
@@ -112,6 +118,22 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
         String::from_utf8_lossy(&built.stderr)
     );
     server
+}
+
+/// The server under test, built once for both tests. `TRAIN_TEST_LSP` names an
+/// installed one to use instead, for quick runs while working on it.
+fn server(clang: &Path) -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(named) = std::env::var_os("TRAIN_TEST_LSP") {
+        return PathBuf::from(named);
+    }
+    BUILT
+        .get_or_init(|| {
+            let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trainlsp-home");
+            let _ = std::fs::remove_dir_all(&home);
+            build_trainlsp(clang, &home)
+        })
+        .clone()
 }
 
 /// The `signal` binary next to the test executables, building it if needed.
@@ -319,9 +341,23 @@ fn compare_with(
     }
     assert_eq!(got.1.len(), want.1.len(), "{name}: number of responses");
     for (g, w) in got.1.iter().zip(&want.1) {
-        assert_eq!(g, w, "{name}: response differs (left trainlsp, right signal)");
+        if w["result"].is_null() && w["error"].is_null() && g["result"]["uri"].is_string() {
+            assert_eq!(g["id"], w["id"], "{name}");
+            assert!(g["result"]["range"]["start"]["line"].is_u64(), "{name}: not a location: {g}");
+            continue;
+        }
+        assert_eq!(&shared_capabilities(g, w), w, "{name}: response differs (left trainlsp, right signal)");
     }
     want
+}
+
+/// Response `g` with only the capabilities that `w` has too.
+fn shared_capabilities(g: &Value, w: &Value) -> Value {
+    let mut g = g.clone();
+    if let Some(wanted) = w["result"]["capabilities"].as_object() {
+        g["result"]["capabilities"].as_object_mut().unwrap().retain(|k, _| wanted.contains_key(k));
+    }
+    g
 }
 
 /// UTF-16 positions of the start of every word (identifier or number) of `text`
@@ -371,7 +407,7 @@ fn trainlsp_answers_like_signal() {
     };
     let work = std::env::temp_dir().join(format!("trainlsp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    let trainlsp = build_trainlsp(&clang, &work.join("home"));
+    let trainlsp = server(&clang);
     let signal = signal();
 
     // The version and capabilities of the Rust server are the server's own.
@@ -385,6 +421,8 @@ fn trainlsp_answers_like_signal() {
     let mut s = Session::new();
     s.open(&uri, "depart { let x: i32 = true; }");
     s.change(&uri, "fn half(x: i64) -> i64 {   x / 2 }\ndepart {   say(half(3)); }");
+    s.query("textDocument/formatting", &uri, None);
+    s.change(&uri, "#!/usr/bin/env train   \n\n\n\ndepart {   say(1); }");
     s.query("textDocument/formatting", &uri, None);
     s.change(&uri, clean);
     for (needle, skip) in [
@@ -409,7 +447,7 @@ fn trainlsp_answers_like_signal() {
     s.query("textDocument/hover", "file:///nowhere/unopened.train", Some(json!({"line": 0, "character": 0})));
     s.query("textDocument/documentSymbol", "file:///nowhere/unopened.train", None);
     s.query("textDocument/formatting", "file:///nowhere/unopened.train", None);
-    s.request("workspace/symbol", json!({}));
+    s.request("workspace/nothing", json!({}));
     s.notify("workspace/didChangeConfiguration", json!({}));
     s.notify("textDocument/didSave", json!({"textDocument": {"uri": uri}}));
     s.change(&uri, "depart { let a = 1 }");
@@ -741,7 +779,8 @@ fn trainlsp_answers_like_signal() {
         let reply = got.iter().find(|r| r["id"] == *id).expect("an answer to trainlsp/analyses");
         assert_eq!(reply["result"]["analyses"], json!(n), "analyses after request {id}");
     }
-    let got: Vec<Value> = got.into_iter().filter(|r| !is_count(r)).collect();
+    let mut got: Vec<Value> = got.into_iter().filter(|r| !is_count(r)).collect();
+    got[0] = shared_capabilities(&got[0], &want[0]);
     assert_eq!(got, want, "cache: answers differ from signal's (left trainlsp)");
     let hovers: Vec<String> = got
         .iter()
@@ -798,11 +837,314 @@ fn trainlsp_answers_like_signal() {
     let mut s = Session::new();
     s.open(&uri_of(&docs.join("beside.train")), "depart { let a: i32 = true; }\n");
     let out = drive_without_core(&trainlsp, s.finish());
-    let beside = uri_of(&work.join("home/core/prelude.carriage"));
+    let beside = uri_of(&trainlsp.with_file_name("core").join("prelude.carriage"));
     assert!(
         out.iter().any(|r| r["method"] == "textDocument/publishDiagnostics" && r["params"]["uri"] == beside.as_str()),
         "the prelude beside the executable was not used: {out:?}"
     );
 
     let _ = std::fs::remove_dir_all(&work);
+}
+
+const NAV_MAIN: &str = r#"board geo;
+board railway.text;
+
+enum Light { Red, Green(u8) }
+
+struct Train { speed: i64, name: String }
+
+impl Train {
+    fn new(name: String) -> Train { Train { speed: 0, name: name } }
+    fn faster(&mut self, by: i64) { self.speed += by; }
+}
+
+fn pick<T>(first: bool, a: T, b: T) -> T { if first { a } else { b } }
+
+depart {
+    let mut t = Train.new(String.from("express"));
+    t.faster(5);
+    let speed = t.speed;
+    let p = geo.Point { x: 1, y: 2 };
+    let q = geo.shift(p, speed);
+    let light = Light.Green(3);
+    match light {
+        Light.Red => say("red"),
+        Light.Green(n) => say("green {n}"),
+    }
+    say("{t.speed} {q.x} {q.len()} {speed}");
+    say(text.trim(t.name));
+    for i in 0..3 { say(pick(i > 1, i, speed)); }
+}
+"#;
+
+const NAV_GEO: &str = r#"carriage geo;
+
+pub struct Point { pub x: i64, pub y: i64 }
+
+impl Point {
+    pub fn len(&self) -> i64 { self.x + self.y }
+}
+
+pub fn shift(p: Point, by: i64) -> Point { Point { x: p.x + by, y: p.y } }
+"#;
+
+/// `text` with the edits of a rename answer applied to `uri`.
+fn renamed(text: &str, changes: &Value, uri: &str) -> String {
+    let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+    let mut edits: Vec<&Value> = changes[uri].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    // Last edit first, so that earlier columns stay right.
+    edits.sort_by_key(|e| {
+        let s = &e["range"]["start"];
+        std::cmp::Reverse((s["line"].as_u64().unwrap(), s["character"].as_u64().unwrap()))
+    });
+    for e in edits {
+        let place = |k: &str| {
+            (e["range"][k]["line"].as_u64().unwrap() as usize, e["range"][k]["character"].as_u64().unwrap() as usize)
+        };
+        let ((line, from), (_, to)) = (place("start"), place("end"));
+        lines[line].replace_range(from..to, e["newText"].as_str().unwrap());
+    }
+    lines.join("\n")
+}
+
+/// What only `trainlsp` answers: references, highlights, rename, completion,
+/// signature help, semantic tokens and workspace symbols.
+#[test]
+fn navigation() {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return;
+    };
+    let trainlsp = &server(&clang);
+    let work = &std::env::temp_dir().join(format!("trainlsp-navigation-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(work);
+    let dir = work.join("navigation");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("manifest.freight"), "freight { name: \"p\", version: \"0.1.0\" }").unwrap();
+    std::fs::write(dir.join("src/main.train"), NAV_MAIN).unwrap();
+    std::fs::write(dir.join("src/geo.carriage"), NAV_GEO).unwrap();
+    let main = uri_of(&dir.join("src/main.train"));
+    let geo = uri_of(&dir.join("src/geo.carriage"));
+    let run = |s: Session| normalise(&drive(trainlsp, s.finish(), None)).1;
+    let position = |text: &str, needle: &str, skip: usize| json!({"textDocument": {"uri": main}, "position": at(text, needle, skip)});
+
+    // References: (where asked, the lines of the uses in main and in geo).
+    #[allow(clippy::type_complexity)]
+    let references: &[(&str, usize, &[u64], &[u64])] = &[
+        ("Train {", 0, &[5, 7, 8, 8, 15], &[]),
+        ("speed: i64", 0, &[5, 8, 9, 17, 25], &[]),
+        ("t.faster", 2, &[9, 16], &[]),
+        ("q.x", 2, &[18, 25], &[2, 5, 8, 8]),
+        ("q.len", 2, &[25], &[5]),
+        ("geo.shift", 0, &[0, 18, 19], &[]),
+        ("shift(p", 0, &[19], &[8]),
+        ("Green(u8", 0, &[3, 20, 23], &[]),
+        ("n) =>", 0, &[23, 23], &[]),
+        ("T>(", 0, &[12, 12, 12, 12], &[]),
+        ("let speed", 4, &[17, 19, 25, 27], &[]),
+        ("i > 1", 0, &[27, 27, 27], &[]),
+    ];
+    let mut s = Session::new();
+    s.open(&main, NAV_MAIN);
+    for (needle, skip, _, _) in references {
+        let mut p = position(NAV_MAIN, needle, *skip);
+        p["context"] = json!({"includeDeclaration": true});
+        s.request("textDocument/references", p);
+    }
+    let mut p = position(NAV_MAIN, "t.faster", 2);
+    p["context"] = json!({"includeDeclaration": false});
+    s.request("textDocument/references", p);
+    s.request("textDocument/documentHighlight", position(NAV_MAIN, "q.x", 2));
+    s.request("textDocument/definition", position(NAV_MAIN, "q.x", 2));
+    s.request("textDocument/prepareRename", position(NAV_MAIN, "t.faster", 2));
+    s.request("textDocument/prepareRename", position(NAV_MAIN, "geo.shift", 0));
+    s.request("workspace/symbol", json!({"query": "SHI"}));
+    s.request("textDocument/semanticTokens/full", json!({"textDocument": {"uri": geo}}));
+    s.open(&geo, NAV_GEO);
+    s.request("textDocument/semanticTokens/full", json!({"textDocument": {"uri": geo}}));
+    let got = run(s);
+    let lines = |r: &Value, uri: &str| -> Vec<u64> {
+        let all = r["result"].as_array().unwrap().iter();
+        all.filter(|l| l["uri"] == uri).map(|l| l["range"]["start"]["line"].as_u64().unwrap()).collect()
+    };
+    for (i, (needle, _, in_main, in_geo)) in references.iter().enumerate() {
+        let r = &got[i + 1];
+        assert_eq!((&lines(r, &main)[..], &lines(r, &geo)[..]), (*in_main, *in_geo), "references of {needle}");
+        assert_eq!(r["result"].as_array().unwrap().len(), in_main.len() + in_geo.len(), "references of {needle}");
+    }
+    let rest = &got[references.len() + 1..];
+    assert_eq!(lines(&rest[0], &main), [16], "without the declaration");
+    assert_eq!(rest[1]["result"].as_array().unwrap().len(), 2, "highlights stay in the document: {}", rest[1]);
+    assert_eq!(rest[2]["result"]["uri"], geo.as_str());
+    assert_eq!(rest[2]["result"]["range"]["start"], json!({"line": 2, "character": 23}));
+    assert_eq!(rest[3]["result"]["start"], json!({"line": 16, "character": 6}));
+    assert!(rest[4]["result"].is_null(), "a carriage cannot be renamed: {}", rest[4]);
+    let names: Vec<&str> = rest[5]["result"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["shift"]);
+    // Tokens are given for open documents only, five numbers each.
+    assert_eq!(rest[6]["result"]["data"], json!([]));
+    let data: Vec<u64> = rest[7]["result"]["data"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+    assert!(data.len() == 100, "{data:?}");
+    let legend = &got[0]["result"]["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"];
+    let (mut line, mut column) = (0, 0);
+    let mut spelled = Vec::new();
+    for t in data.chunks(5) {
+        column = if t[0] > 0 { t[1] } else { column + t[1] };
+        line += t[0];
+        let text = NAV_GEO.lines().nth(line as usize).unwrap();
+        let word = &text[column as usize..(column + t[2]) as usize];
+        spelled.push(format!("{word}:{}:{}", legend[t[3] as usize].as_str().unwrap(), t[4]));
+    }
+    for must in
+        ["Point:struct:1", "x:property:1", "len:method:1", "shift:function:1", "by:parameter:0", "Point:struct:0"]
+    {
+        assert!(spelled.iter().any(|s| s == must), "no {must} in {spelled:?}");
+    }
+
+    // Rename: the edited program must check and print what it printed before
+    // (`same` below); what cannot be renamed safely is refused.
+    let renames: &[(&str, usize, &str, bool)] = &[
+        ("t.faster", 2, "quicker", true),
+        ("speed: i64", 0, "rate", true),
+        ("let speed", 4, "v", true),
+        ("shift(p", 0, "move_by", true),
+        ("q.x", 2, "left", true),
+        ("q.len", 2, "norm", true),
+        ("Light {", 0, "Lamp", true),
+        ("Green(u8", 0, "Go", true),
+        ("T>(", 0, "U", true),
+        // Another local, a built-in, a keyword, no identifier, a library.
+        ("let speed", 4, "t", false),
+        ("n) =>", 0, "say", false),
+        ("n) =>", 0, "let", false),
+        ("n) =>", 0, "a b", false),
+        ("n) =>", 0, "", false),
+        ("text.trim", 5, "cut", false),
+        ("geo.shift", 0, "map", false),
+    ];
+    let mut s = Session::new();
+    s.open(&main, NAV_MAIN);
+    for (needle, skip, name, _) in renames {
+        let mut p = position(NAV_MAIN, needle, *skip);
+        p["newName"] = json!(name);
+        s.request("textDocument/rename", p);
+    }
+    let got = run(s);
+    for ((needle, _, name, fine), r) in renames.iter().zip(&got[1..]) {
+        if !fine {
+            assert!(r["error"]["message"].is_string() && r["result"].is_null(), "{needle} -> {name}: {r}");
+            continue;
+        }
+        let changes = &r["result"]["changes"];
+        let texts =
+            [("main.train", renamed(NAV_MAIN, changes, &main)), ("geo.carriage", renamed(NAV_GEO, changes, &geo))];
+        let out = work.join(format!("renamed_{name}"));
+        std::fs::create_dir_all(&out).unwrap();
+        for (file, text) in &texts {
+            std::fs::write(out.join(file), text).unwrap();
+        }
+        assert!(texts.iter().any(|(_, t)| t.contains(name)), "{needle} -> {name}: {r}");
+        let exe = out.join(locomotive::exe_name("p"));
+        let built = Command::new(env!("CARGO_BIN_EXE_trainc"))
+            .arg(out.join("main.train"))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{needle} -> {name}: {}", String::from_utf8_lossy(&built.stderr));
+        let printed = String::from_utf8(Command::new(&exe).output().unwrap().stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(printed, "green 3\n5 6 8 5\nexpress\n5\n5\n2\n", "{needle} -> {name}");
+    }
+
+    // A method a trait asks for is not renamed on one side only.
+    let shape = "trait Shape { fn area(&self) -> i64; }\nstruct Box2 { w: i64 }\nimpl Shape for Box2 { fn area(&self) -> i64 { self.w } }\ndepart { let b = Box2 { w: 2 }; say(b.area()); }\n";
+    let single = uri_of(&work.join("shape.train"));
+    let mut s = Session::new();
+    s.open(&single, shape);
+    for needle in ["area(&self) -> i64;", "area(&self) -> i64 {", "area());"] {
+        s.request(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": single}, "position": at(shape, needle, 0), "newName": "size"}),
+        );
+    }
+    for r in &run(s)[1..4] {
+        assert!(r["error"]["message"].is_string(), "a trait's method was renamed: {r}");
+    }
+
+    // Completion while typing: (text replaced, typed instead, the cursor
+    // stands after, labels offered, labels not offered).
+    #[allow(clippy::type_complexity)]
+    let completions: &[(&str, &str, &str, &[&str], &[&str])] = &[
+        ("t.faster(5);", "t.", "    t.", &["speed", "name", "faster"], &["new", "let", "x"]),
+        ("t.faster(5);", "t.fa", "    t.fa", &["faster"], &["let"]),
+        ("geo.shift(p, speed)", "geo.", "let q = geo.", &["Point", "shift"], &["pick", "let"]),
+        ("text.trim(t.name)", "text.", "say(text.", &["trim", "split"], &["pick"]),
+        ("Light.Green(3)", "Light.", "= Light.", &["Red", "Green"], &["speed"]),
+        ("Train.new(String", "Train.(String", "= Train.", &["new"], &["faster", "speed"]),
+        ("text.trim(t.name)", "t.name.", "say(t.name.", &["len", "push_str"], &["trim"]),
+        (
+            "let speed = t.speed;",
+            "let speed = t.speed; let z = sp",
+            "let z = sp",
+            &["speed", "t", "pick", "geo", "if"],
+            &["q", "n"],
+        ),
+        ("say(pick(i", "sa(pick(i", "{ sa", &["say", "i", "q", "while"], &["n"]),
+        ("(first: bool", "(first: b", "(first: b", &["bool", "T", "Train", "String"], &["speed"]),
+    ];
+    let mut s = Session::new();
+    s.open(&main, NAV_MAIN);
+    for (old, new, cursor, _, _) in completions {
+        let text = NAV_MAIN.replacen(old, new, 1);
+        s.change(&main, &text);
+        s.request("textDocument/completion", position(&text, cursor, cursor.len()));
+    }
+    let got = run(s);
+    for ((_, new, _, offered, not), r) in completions.iter().zip(&got[1..]) {
+        let labels: Vec<&str> = r["result"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+        assert!(offered.iter().all(|l| labels.contains(l)), "after {new}: {labels:?}");
+        assert!(!not.iter().any(|l| labels.contains(l)), "after {new}: {labels:?}");
+    }
+
+    // Signature help: the heading, the parameter's text and its index.
+    let calls: &[(&str, &str, &str, &str, u64, &str)] = &[
+        ("t.faster(5)", "t.faster(", "t.faster(", "fn faster(&mut self, by: i64)", 0, "by: i64"),
+        (
+            "pick(i > 1, i, speed)",
+            "pick(i > 1, )",
+            "pick(i > 1, ",
+            "fn pick<T>(first: bool, a: T, b: T) -> T",
+            1,
+            "a: T",
+        ),
+        (
+            "geo.shift(p, speed)",
+            "geo.shift(p, )",
+            "geo.shift(p, ",
+            "fn shift(p: Point, by: i64) -> Point",
+            1,
+            "by: i64",
+        ),
+        ("Train.new(String", "Train.new(", "Train.new(", "fn new(name: String) -> Train", 0, "name: String"),
+    ];
+    let mut s = Session::new();
+    s.open(&main, NAV_MAIN);
+    for (old, new, cursor, ..) in calls {
+        let text = NAV_MAIN.replacen(old, new, 1);
+        s.change(&main, &text);
+        s.request("textDocument/signatureHelp", position(&text, cursor, cursor.len()));
+    }
+    s.change(&main, NAV_MAIN);
+    s.request("textDocument/signatureHelp", position(NAV_MAIN, "enum Light", 0));
+    let got = run(s);
+    for ((_, new, _, heading, index, parameter), r) in calls.iter().zip(&got[1..]) {
+        let shown = &r["result"]["signatures"][0];
+        assert_eq!(shown["label"], *heading, "in {new}: {r}");
+        assert_eq!(r["result"]["activeParameter"], json!(index), "in {new}");
+        let range = &shown["parameters"][*index as usize]["label"];
+        let (from, to) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+        assert_eq!(&heading[from..to], *parameter, "in {new}");
+    }
+    assert!(got[calls.len() + 1]["result"].is_null());
+    let _ = std::fs::remove_dir_all(work);
 }

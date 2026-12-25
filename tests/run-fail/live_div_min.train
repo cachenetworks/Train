@@ -1,0 +1,11 @@
+// panic: attempt to divide with overflow
+fn two() -> i64 { 2 }
+
+depart {
+    let mut keep = two() + 40;
+    keep += 1;
+    say(keep);
+    let a: i64 = -9223372036854775807 - 1;
+    say(a / (two() - 3));
+    say(keep);
+}

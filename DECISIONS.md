@@ -1980,3 +1980,193 @@ the carriage in the rest of its `impl`, because the resolver gave parameters
 the scope of their enclosing item, which for a method is the `impl`. A
 parameter's scope now ends with its own function. (`trainc` was right.)
 `tests/run-pass/module_shared_import` and `module_param_scope` cover both.
+
+## D-104: Module names in symbols, and what a carriage can see (2026-12-24)
+
+The Train-written resolver rewrites names to one flat namespace before
+checking. It joined module and name with `__` and left the entry file's names
+bare. Both were wrong: `a.b` and `a_b` could give one symbol, and a carriage
+that used an undeclared name found the entry's declaration of it.
+
+Names are now `module.name`; a dot cannot occur in an identifier, so nothing
+written in a program can collide. Core's own names start with `0core.`. A name a
+carriage uses but only the entry declares becomes `0lib.name`, which stands for
+the prelude's type of that name or for nothing. Generic instances end in `.N`.
+Traits have their own namespace per module, as in `trainc`. Diagnostics remove
+the prefixes.
+
+Rejected: escaping `_` in module names (unreadable symbols and still a
+convention to keep), and a check for collisions (refuses valid programs).
+
+This changes symbol names seen in `--emit-ir` and in gdb. They were never a
+stable interface.
+
+## D-105: Bounds on inherent `impl` parameters (2026-12-24)
+
+A hash map needs `K: Key` for some methods. Writing the bound on every method
+is not possible, since a method cannot bound its type's parameters. So an
+inherent `impl` block may bound them, in both compilers. The bounds are part of
+each method of that block and are checked where the method is called.
+
+Bounds on struct and enum parameters stay T0013: they would have to be checked
+wherever the type is named. Bounds on `impl<T: A> Trait for Name<T>` stay T0013
+too: whether a type implements a trait would then depend on its arguments,
+which neither compiler's trait lookup handles.
+
+## D-106: `String` implements traits (2026-12-24)
+
+Built-in scalars could implement traits and `String` could not, which made it
+useless as a key or in a sort. `impl Trait for String` is now accepted by both
+compilers under the same rules. Inherent `impl String` stays reserved for core.
+
+## D-107: What goes into Railway and what stays on the Depot (2026-12-24)
+
+Railway gets what is pure Train and the same on every platform: collections,
+ordering, hashing, text, repeatable random numbers. Files, environment, time,
+processes, sockets, HTTPS and JSON are already published Depot packages, some
+with a variant per platform and C libraries to link. Copying them into Railway
+would give two versions of each to maintain and tie their fixes to compiler
+releases.
+
+The hash has no secret seed, because Railway cannot read the system's random
+source. That is recorded as a limit in KNOWN_ISSUES.
+
+## D-108: The native back end optimises what it can prove, in its own two passes (2026-12-24)
+
+`--backend native` generated code directly from LLVM IR meant for clang's
+optimiser: every variable in memory, every checked operation a call that
+returns a pair. There were two ways to improve that: a separate optimiser on
+an own intermediate form, or more knowledge in the passes the back end already
+makes over a function. The second was chosen. It keeps the back end one file
+and one IR, and it does not slow small programs down.
+
+What it does now, per function:
+
+- Constants and copies are followed through variables that are written once,
+  and comparisons, selects, casts and small arithmetic on constants are
+  computed at compile time. A checked operation is folded only when its result
+  is known not to overflow; otherwise the check and its panic stay.
+- A pure result that is never read generates nothing. An operation that can
+  panic is never removed for being unread.
+- Checked `+`, `-` and `*` compute in a register and test the processor's
+  overflow or carry flag, in place of a pair in memory.
+- A comparison used only by the next branch becomes part of the branch.
+- Panicking calls are generated once per function, after its last block. The
+  runtime marks them with a `noreturn` comment, which compilers up to 2.2.0
+  ignore, so they can still build this version.
+- A copy of a variable that does not change while the copy lives shares its
+  register. Which value goes to memory is decided by its use weighted by loop
+  depth.
+- Small functions are generated in place up to five levels deep (three
+  before). Five was both faster and smaller on the programs measured.
+
+No check is dropped: an index check disappears only if both the index and the
+length are constants and the index is inside. The tests are the evidence:
+every run-pass and run-fail program behaves as when built with clang,
+`optimiser_edges` and the `live_*` cases aim at the new code, and the compiler
+rebuilds itself natively to the same bytes.
+
+Floats in registers and removing copies of structs are not done.
+
+The runtime (`rt.carriage`) was the other half of the cost. It computed
+addresses inside its own tables with checked arithmetic; it now uses `tr_at`,
+which is not checked, after the handle and the index have been. Handle, freed
+and bounds checks are unchanged. Letting clang inline larger runtime functions
+(`irlink`'s limit of 40 lines raised to 110 or more) made the compiler about a
+tenth faster and its executable 44% larger, so the limit stays.
+
+The panic functions in `arith.ll` now end in `unreachable`. clang concludes that
+they do not return and drops the code it generated for after a panic.
+
+## D-109: One name index behind the new language server requests (2026-12-24)
+
+References, highlights, rename, completion, semantic tokens and definitions of
+types, fields and carriages need the same thing: which declaration each name
+in the program means. `lsp_names.carriage` walks the checked tree once and
+records that for every name it can resolve. It repeats the scope rules, but
+takes the types of expressions from the checker.
+
+A name it cannot resolve is left out. For most requests that means a missing
+answer. For a rename it could mean a broken program, so rename is strict:
+
+- it refuses if any identifier spelled like the old name in the program's own
+  files (for a local: in the enclosing declaration) is not in the index;
+- it refuses to touch a file outside the directory of the entry file, and to
+  rename a carriage;
+- it checks the edited program before answering. It must have no errors, and
+  the same names must refer to the renamed declaration as before. (So a method
+  that a trait asks for is refused: the program would no longer check.)
+
+Completion and signature help are asked for in text that does not parse. The
+server repairs a copy: it takes out the unfinished member access or call, or
+puts a placeholder where a name is being typed, and analyses that. No answer
+is given if no repair parses.
+
+`signal`, the Rust server, does not get these requests. It stays the reference
+for what both servers answer.
+
+## D-110: A dependency may name system libraries, nothing else (2026-12-24)
+
+A package that wraps a C library could not be used: every program that
+depended on it had to repeat the library in its own manifest, and could not
+say so for one platform. Both tools and the registry server now accept
+`lib:NAME` in the `native` table of a dependency and of a published package,
+and `lib.windows:NAME`, `lib.macos:NAME`, `lib.linux:NAME` for one platform
+(the names of D-101; `trainc` takes the platform from `--target`). Each
+library is passed to the linker once.
+
+Object files and archives stay refused outside the program's own manifest.
+They are machine code that nobody can review, they fit one platform, and the
+package checksum does not cover them. A name may hold letters, digits and
+`_ - . +` and may not start with `-`, so a package cannot smuggle in a path or
+a linker option. What it can do is load a library that is installed on the
+machine, which an `extern` declaration already lets it call.
+
+The native back end does not link other libraries, so it refuses such a
+program, as it does for the program's own native inputs. `ws2_32` stays linked
+on Windows (D-102): published packages rely on it.
+
+## D-111: Native executables name symbol versions, from a fixed table (2026-12-24)
+
+glibc keeps old versions of functions whose behaviour changed, and gives a
+program that names no version the oldest. Executables of the native back end
+named none. So they got a `realpath` that fails on a null buffer, a
+`posix_spawn` that runs a script without `#!` through the shell, and the
+condition variables from before NPTL, which Helgrind reported as a wait with a
+mutex that is not held. Programs linked by clang got the current functions.
+
+The back end now writes `DT_VERSYM` and `DT_VERNEED` for the functions in a
+table in `native.carriage`: those in libc.so.6 whose first x86-64 version is
+outdated and whose replacement is not newer than glibc 2.27. Every other
+symbol is bound as before.
+
+Rejected: reading the versions from the C library of the building machine, as a
+linker does. The back end would need that file, the executable would depend on
+the machine, and a program built on a new system would not start on an older
+one.
+
+## D-112: A source file runs without a project or a lasting executable (2026-12-25)
+
+`train run FILE.train [ARGS...]` builds the file in a new private temporary
+directory, runs it and removes the directory. `train FILE.train` is the same,
+so `#!/usr/bin/env train` works without `env -S`. Train stays a compiled
+language: there is an executable for as long as the program needs one.
+
+- Options of `train` come before the file. Everything after it, or after `--`,
+  belongs to the program, so a script can have its own `--release`.
+- A file inside a project can board what the project can, wherever the command
+  is run. Another file can board the carriages beside it and Railway.
+- The Rust tool removes the directory as soon as the program runs on Unix. The
+  Train-written tool, and both on Windows, remove it when the program ends, so
+  killing the tool itself leaves the directory behind.
+- The Train-written tool starts programs through the system shell. On Unix every
+  argument is quoted literally. cmd.exe cannot pass on `"`, `%` and line breaks
+  safely, so there such an argument is refused.
+
+Rejected: keeping built programs in a cache. It would save the build (measured
+on one small file: 0.02 s in total with the Rust tool, 0.3 s with the
+Train-written one) at the price of deciding when an entry is stale and who may
+write to it.
+
+*Proposed*, not implemented: libraries for other languages. They need functions
+exported with the C ABI and a rule for starting the runtime from foreign code.
