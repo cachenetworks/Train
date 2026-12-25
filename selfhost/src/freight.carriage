@@ -216,6 +216,38 @@ pub fn locked_versions(lock: Vec<i64>) -> Vec<Locked> {
     out
 }
 
+// A `name=directory` line (see `loader.load`), a line break first, for every
+// package of the lockfile `lock` of the project at `root`. Nothing is
+// fetched, checked or written: this is for an editor, not for a build.
+pub fn locked_lines(root: Vec<i64>, lock: Vec<i64>) -> Vec<i64> {
+    let cache = depot();
+    let mut out: Vec<i64> = Vec.new();
+    let mut name: Vec<i64> = Vec.new();
+    let mut version: Vec<i64> = Vec.new();
+    let all = lines(lock);
+    let mut i: u64 = 0;
+    while i < all.len() {
+        let n = field(all[i], String.from("name"));
+        let v = field(all[i], String.from("version"));
+        let path = field(all[i], String.from("path"));
+        let source = field(all[i], String.from("source"));
+        if n.ok { name = n.text; }
+        if v.ok { version = v.text; }
+        if path.ok || (source.ok && cache.ok) {
+            let mut dir = sys.join_native(root, path.text);
+            if source.ok { dir = sys.join_native(sys.join_native(cache.dir, name), version); }
+            let real = sys.canonicalize(dir);
+            if real.ok { dir = real.text; }
+            out.push(10);
+            out = sys.cat(out, name);
+            out.push(61);
+            out = sys.cat(out, dir);
+        }
+        i += 1;
+    }
+    out
+}
+
 fn locked_find(locked: Vec<Locked>, name: Vec<i64>) -> i64 {
     let mut i: u64 = 0;
     while i < locked.len() {

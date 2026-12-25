@@ -82,7 +82,8 @@ pub fn has_manifest(dir: Vec<i64>) -> bool {
     false
 }
 
-fn locate_from(dir: Vec<i64>) -> Located {
+// `locate` for the absolute path `dir`.
+pub fn locate_from(dir: Vec<i64>) -> Located {
     let mut root = dir;
     loop {
         if sys.is_file(sys.join_native(root, manifest_file())) { break; }

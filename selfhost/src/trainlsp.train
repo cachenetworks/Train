@@ -6,6 +6,9 @@ board lsp_names;
 board lsp_complete;
 board loader;
 board libs;
+board sys;
+board freight;
+board project;
 
 // Signal's counterpart written in Train: the language server over standard
 // input and output (JSON-RPC with `Content-Length` framing), a port of
@@ -172,6 +175,10 @@ fn in_dir(dir: Vec<i64>, name: String) -> Vec<i64> {
     lsp_text.join(out, lsp_text.lit(name))
 }
 
+// The file name of the program that stands for a library project: it boards
+// the library, as `train assemble --lib` does.
+fn library_entry() -> String { String.from("library.train") }
+
 struct Server {
     // Open buffers: URI, path and text of each.
     uris: Vec<Vec<i64>>,
@@ -254,13 +261,17 @@ impl Server {
     }
 
     // The entry file for a document: the project's `src/main.train` when the
-    // document is inside a project, else the document itself.
+    // document is inside a project, else the document itself. A project that is
+    // only a library has an entry that is not on disk (see `analyse`).
     fn entry_for(&self, path: Vec<i64>) -> Vec<i64> {
         let mut at = parent_of(path);
         while at.found {
             if loader.exists(in_dir(at.dir, String.from("manifest.freight"))) {
                 let main = in_dir(in_dir(at.dir, String.from("src")), String.from("main.train"));
                 if loader.exists(main) { return main; }
+                if sys.ends_with(path, lsp_text.lit(String.from(".carriage"))) && loader.exists(in_dir(in_dir(at.dir, String.from("src")), String.from("lib.carriage"))) {
+                    return in_dir(in_dir(at.dir, String.from("src")), library_entry());
+                }
             }
             at = parent_of(at.dir);
         }
@@ -308,7 +319,28 @@ impl Server {
             srcs.add(self.texts[i]);
             i += 1;
         }
-        if !self.readable(entry) { return Prog { ok: false, a: lsp_front.empty() }; }
+        // The packages of its project: those of `freight.lock`, which `train`
+        // writes, and the project's own library.
+        let mut packages: Vec<i64> = Vec.new();
+        let here = project.locate_from(parent_of(entry).dir);
+        let mut is_library = false;
+        if here.ok {
+            packages = freight.locked_lines(here.root, sys.read(sys.join_native(here.root, freight.lock_name())).bytes);
+            let src = in_dir(here.root, String.from("src"));
+            if loader.exists(in_dir(src, String.from("lib.carriage"))) {
+                packages.push(10);
+                packages = lsp_text.join(packages, here.m.name);
+                packages.push(61);
+                packages = lsp_text.join(packages, here.root);
+                if lsp_text.same(entry, in_dir(src, library_entry())) && !self.readable(entry) {
+                    is_library = true;
+                    packages = lsp_text.join(packages, lsp_text.lit(String.from("\n!library")));
+                    keys.add(self.key(entry));
+                    srcs.add(sys.b("board {sys.t(sys.replace(here.m.name, 45, 95))};\n"));
+                }
+            }
+        }
+        if !is_library && !self.readable(entry) { return Prog { ok: false, a: lsp_front.empty() }; }
         // The libraries are found on every check, as `trainself` finds them
         // (`--core` is not available: TRAIN_CORE, then beside the executable).
         let found = lsp_front.find_libs(Vec.new(), Vec.new(), false, own_dir());
@@ -320,6 +352,7 @@ impl Server {
         if windows() { request = lsp_text.join(request, Vec.from([119, 105, 110, 100, 111, 119, 115])); }
         else if unsafe("asks which platform this is") { loco_is_macos() } == 1 { request = lsp_text.join(request, Vec.from([109, 97, 99, 111, 115])); }
         else { request = lsp_text.join(request, Vec.from([108, 105, 110, 117, 120])); }
+        request = lsp_text.join(request, packages);
         request = lsp_text.join(request, found.tail);
         Prog { ok: true, a: lsp_front.analyze(request, keys, srcs, self.fold, found, depth) }
     }
@@ -385,6 +418,8 @@ impl Server {
         }
         self.published = Vec.new();
         m = 0;
+        // The entry made up for a library is no file to report on.
+        if !self.readable(a.paths.get(0)) { m = 1; }
         while m < files.len() {
             let mut text = a.core_src;
             if m < a.srcs.size() { text = a.srcs.get(m); }
