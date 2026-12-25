@@ -968,10 +968,16 @@ fn endless_recursion_ends_with_a_panic() {
         &base.join("deep.train"),
         "fn f(n: i64) -> i64 { f(n + 1) + f(n + 2) }\ndepart { say(\"start\"); say(f(0)); }\n",
     );
+    write(
+        &base.join("task.train"),
+        "fn f(n: i64) -> i64 { f(n + 1) + f(n + 2) }\nasync fn deep(n: i64) -> i64 { f(n) }\ndepart { say(\"start\"); let a = spawn deep(1); say(await a); }\n",
+    );
     for which in [Which::Rust, Which::Train] {
-        let r = run_in(which, tool, &base, None, &["run", "deep.train"]);
-        assert_eq!((r.code, r.out.trim()), (101, "start"), "{which:?}: {}", r.err);
-        assert!(r.err.contains("train: panic: stack overflow"), "{which:?}: {}", r.err);
+        for file in ["deep.train", "task.train"] {
+            let r = run_in(which, tool, &base, None, &["run", file]);
+            assert_eq!((r.code, r.out.trim()), (101, "start"), "{which:?} {file}: {}", r.err);
+            assert!(r.err.contains("train: panic: stack overflow"), "{which:?} {file}: {}", r.err);
+        }
     }
 }
 

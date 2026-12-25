@@ -20,8 +20,8 @@ minor versions may contain breaking changes.
 - The Train-written tools report the system's reason for a failed read or
   write (a full disk was "Permission denied", a long name "No such file").
 - `train add` keeps a `dependencies` table that is written on one line on one line.
-- A stack overflow is a panic: what was printed appears, then `stack overflow`, and
-  the exit status is 101. It was a segmentation fault that lost the output.
+- A stack overflow is a panic, also in a task: what was printed appears, then
+  `stack overflow`, and the exit status is 101. It was a segmentation fault that lost the output.
 - A program that recurses without end no longer takes all memory when an installed
   `train` starts it. The launchers lift the stack limit for the tools, and
   programs inherited that; they get 1 GiB now.

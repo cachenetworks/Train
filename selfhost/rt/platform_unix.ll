@@ -223,10 +223,10 @@ define i32 @tr_make_exec(ptr %path) {
   ret i32 %v
 }
 
-; A stack overflow of the first thread ends as a panic does: what was printed
-; is written out, a message follows, and the status is 101. `main` calls
-; tr_guard, so a library leaves the handlers of its host alone. A task's
-; overflow still ends with the system's signal.
+; A stack overflow ends as a panic does: what was printed is written out, a
+; message follows, and the status is 101. `main` calls tr_guard and a task
+; tr_guard_task; neither is called in a library, which leaves the handlers of
+; its host alone.
 declare ptr @memset(ptr, i32, i64)
 declare i32 @getrlimit(i32, ptr)
 declare i32 @sigaltstack(ptr, ptr)
@@ -236,8 +236,8 @@ declare i32 @fflush(ptr)
 declare void @_exit(i32)
 declare i32 @raise(i32)
 
-@tr_guard_top = internal global i64 0
-@tr_guard_room = internal global [65536 x i8] zeroinitializer
+@tr_guard_top = internal thread_local global i64 zeroinitializer
+@tr_guard_room = internal thread_local global [65536 x i8] zeroinitializer
 @tr_guard_text = private unnamed_addr constant [29 x i8] c"train: panic: stack overflow\0A"
 
 define void @tr_guard() {
@@ -264,6 +264,11 @@ set:
   %b = call i32 @sigaction(i32 7, ptr %act, ptr null)
   br label %done
 done:
+  ret void
+}
+
+define void @tr_guard_task() {
+  call void @tr_guard()
   ret void
 }
 

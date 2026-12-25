@@ -2235,7 +2235,7 @@ took all memory.
   `train: panic: stack overflow` and exits with 101. It acts only when the fault lies in
   the range of the stack; every other fault ends the process as before.
 - **Executables only.** A library must not replace the handlers of its host.
-- **The first thread only.** A task would need a stack for the handler of its own.
+- **Every thread has its own handler stack**, a thread-local 64 KiB, set when `main` or a task starts.
 - **The tools lower an unlimited stack to 1 GiB for the programs they start.** A finite
   limit is left as it is. 1 GiB leaves room for programs that recurse deeply, such as the compiler.
 

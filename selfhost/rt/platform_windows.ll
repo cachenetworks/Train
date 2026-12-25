@@ -219,8 +219,8 @@ define i32 @tr_make_exec(ptr %path) {
 }
 
 ; A stack overflow ends as a panic does: what was printed is written out, a
-; message follows, and the status is 101. `main` calls tr_guard, so a library
-; leaves its host alone.
+; message follows, and the status is 101. `main` calls tr_guard and a task
+; tr_guard_task; neither is called in a library, which leaves its host alone.
 declare ptr @AddVectoredExceptionHandler(i32, ptr)
 declare i32 @SetThreadStackGuarantee(ptr)
 declare ptr @GetCurrentProcess()
@@ -228,10 +228,15 @@ declare i32 @TerminateProcess(ptr, i32)
 declare i32 @fflush(ptr)
 @tr_guard_text = private unnamed_addr constant [29 x i8] c"train: panic: stack overflow\0A"
 
-define void @tr_guard() {
+define void @tr_guard_task() {
   %room = alloca i32, align 4
   store i32 65536, ptr %room, align 4
   %s = call i32 @SetThreadStackGuarantee(ptr %room)
+  ret void
+}
+
+define void @tr_guard() {
+  call void @tr_guard_task()
   %h = call ptr @AddVectoredExceptionHandler(i32 1, ptr @tr_overflowed)
   ret void
 }

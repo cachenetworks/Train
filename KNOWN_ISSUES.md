@@ -11,9 +11,6 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   the keys can make every operation take time proportional to the size. Do not
   use them for untrusted keys in a service. A seed needs a source of
   random numbers in both runtimes.
-- **A stack overflow inside a task** ends the program with the system's own signal, not
-  with a panic, and loses output that was not written yet. (On the first thread it is a panic,
-  without the place.)
 - **After a closure syntax error (T0084)** `trainc` can report one more code than
   `trainself`.
 - **On Windows the credentials file and curl's request files have no
@@ -124,8 +121,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
 - **The VS Code extension is not in the Marketplace.** Build the `.vsix`. It uses the
   `trainlsp` of an installed toolchain.
 - **The Rust-free install** takes about 15 minutes, has no `trainc` and no `junction`,
-  and on Unix its launchers raise the stack limit, which programs started by
-  `train` inherit. Programs with C inputs and `train debug` need clang.
+  and on Unix its launchers raise the stack limit; programs started by `train`
+  get 1 GiB of it. Programs with C inputs and `train debug` need clang.
 - **Depot.** Archives are not signed, and the first fetch of a version is trusted
   (D-099). A lost password is reset by the operator; there are no organisations.
   Owners can yank a version, not delete it. No checksum covers the README. A restart signs

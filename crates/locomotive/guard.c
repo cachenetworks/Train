@@ -1,7 +1,6 @@
-// Turns a stack overflow of the first thread into a Train panic. Linked into
-// executables only: a library must not change its host's handlers.
-// shortcut: tasks still end with the system's signal on Unix; to cover them,
-// give every task an alternate stack in tasks.c.
+// Turns a stack overflow into a Train panic. Linked into executables only: a
+// library must not change its host's handlers. tasks.c calls
+// train_guard_thread in every task.
 void train_flush_stdout(void);
 static const char text[] = "train: panic: stack overflow\n";
 
@@ -17,9 +16,13 @@ static LONG WINAPI overflowed(EXCEPTION_POINTERS *e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-static int install(void) {
+void train_guard_thread(void) {
     ULONG room = 65536; // left for the handler
     SetThreadStackGuarantee(&room);
+}
+
+static int install(void) {
+    train_guard_thread();
     AddVectoredExceptionHandler(1, overflowed);
     return 0;
 }
@@ -33,8 +36,8 @@ __declspec(allocate(".CRT$XCU")) int (*train_guard)(void) = install;
 #include <sys/resource.h>
 #include <unistd.h>
 
-static char room[65536]; // the stack of the handler
-static uintptr_t top;
+static _Thread_local char room[65536]; // the stack of the handler
+static _Thread_local uintptr_t top;
 
 static void overflowed(int sig, siginfo_t *info, void *context) {
     (void)context;
@@ -51,14 +54,18 @@ static void overflowed(int sig, siginfo_t *info, void *context) {
     raise(sig);
 }
 
-__attribute__((constructor)) static void install(void) {
+void train_guard_thread(void) {
     int here;
     stack_t stack = {.ss_sp = room, .ss_size = sizeof room};
-    struct sigaction action = {0};
     top = (uintptr_t)&here;
+    sigaltstack(&stack, NULL);
+}
+
+__attribute__((constructor)) static void install(void) {
+    struct sigaction action = {0};
     action.sa_sigaction = overflowed;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    if (sigaltstack(&stack, NULL) != 0) return;
+    train_guard_thread();
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL); // macOS
 }

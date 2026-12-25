@@ -929,6 +929,7 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @tr_guard()"));
+        self.line(String.from("declare void @tr_guard_task()"));
         self.line(String.from("declare void @rt_runtime_init()"));
         for f in self.tree.fns {
             if f.exported {
@@ -3538,6 +3539,7 @@ impl Emitter {
                 self.line("define i64 @th_{self.fpre}{f.name}(ptr %task) {{");
                 self.line(String.from("entry:"));
                 self.line(String.from("  %tid = ptrtoint ptr %task to i64"));
+                if !self.loc.library { self.line(String.from("  call void @tr_guard_task()")); }
                 self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
                 self.line(String.from("  %enter = call i64 @rt_task_enter(i64 %tid)"));
                 self.line(String.from("  %cells = call i64 @rt_task_cells(i64 %tid)"));

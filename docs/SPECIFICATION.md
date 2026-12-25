@@ -569,8 +569,8 @@ process with exit status **101**. Panics do not unwind and run no cleanup.
 Termination uses C `_Exit` so concurrent worker panics cannot run process-exit
 handlers simultaneously. Generated panic diagnostics use a single write.
 
-A stack overflow on the first thread is the panic `stack overflow`. In a task, or in a
-program cross-linked for another target, it ends the process with the system's own signal.
+A stack overflow is the panic `stack overflow`. In a library, or in a program
+cross-linked for another target, it ends the process with the system's own signal.
 
 ## 9. Ownership and memory safety
 
@@ -772,8 +772,7 @@ The stock core library declares `Option<T>`, `Result<T, E>`,
   values. An `f32` uses `f32` precision (`0.33333334`). Formatting uses the C
   library (`__stdio_common_vsprintf` on Windows, `strfromd` elsewhere, which
   needs glibc 2.25 or later).
-- Stack overflow from deep recursion is not detected by Train. The operating
-  system terminates the process.
+- Stack overflow from deep recursion is a panic (section 8).
 
 ## 11. Advanced language
 
