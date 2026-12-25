@@ -46,6 +46,7 @@ On macOS (arm64 and x86-64) the platform files are platform_macos.ll and
 fs_macos.ll, and the compiler and tools are linked with a 256 MB stack.
 """
 import argparse
+import functools
 import os
 import re
 import shutil
@@ -75,6 +76,9 @@ SUFFIX = ".exe" if WINDOWS else ""
 SH = "/bin/sh"
 # What starts a program built here.
 RUNNER = ["wine"] if WINE else []
+MANIFEST = os.path.join(SELF, "utf8.manifest")
+# Removed when the script ends.
+SCRATCH = tempfile.TemporaryDirectory(prefix="trainself-link-")
 MACOS_STACK = "-Wl,-stack_size,0x10000000"
 # The runtime's hand-written IR, installed beside the compiler in rt/.
 RT_FILES = ("arith.ll", "mem.ll", "exit.ll", "io.ll", "cli.ll", "fs.ll", "fs_windows.ll", "fs_unix.ll", "fs_macos.ll", "platform_windows.ll", "platform_unix.ll", "platform_macos.ll")
@@ -178,18 +182,34 @@ def merge_ir(paths):
     return b"\n".join(out) + b"\n"
 
 
-def stack_option(clang):
-    """The linker option that gives a Windows executable a 256 MiB stack (the
-    compiler recurses deeply on its own source): link.exe's spelling for a
-    clang that targets MSVC, GNU ld's for one that targets MinGW."""
+def mingw_manifest(clang):
+    """The manifest as an object file, from the `windres` of the same MinGW."""
+    beside = os.path.dirname(shutil.which(clang) or clang)
+    windres = shutil.which("windres", path=beside) or shutil.which("windres")
+    if windres is None:
+        print("trainself_bootstrap: no windres: the tools will not take arguments outside the system's code page")
+        return ()
+    source, built = (os.path.join(SCRATCH.name, name) for name in ("utf8.rc", "utf8.o"))
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write('1 24 "%s"\n' % MANIFEST.replace("\\", "/"))
+    subprocess.run([windres, source, built], check=True)
+    return (built,)
+
+
+@functools.lru_cache(None)
+def windows_options(clang):
+    """The linker options of a Windows executable, in link.exe's spelling for a
+    clang that targets MSVC and GNU ld's for one that targets MinGW: a 256 MiB
+    stack (the compiler recurses deeply on its own source), and the manifest
+    with which Windows passes arguments and paths as UTF-8."""
     done = subprocess.run(RUNNER + [clang, "-dumpmachine"], capture_output=True, text=True)
     if done.returncode != 0:
         sys.exit("trainself_bootstrap: cannot run clang (%s)\n%s%s" % (clang, done.stdout[-2000:], done.stderr[-2000:]))
     triple = done.stdout.strip()
     if "msvc" in triple:
-        return "-Wl,/STACK:268435456"
+        return ("-Wl,/STACK:268435456", "-Wl,/MANIFEST:EMBED", "-Wl,/MANIFESTINPUT:" + MANIFEST)
     if "mingw" in triple or "windows-gnu" in triple:
-        return "-Wl,--stack,268435456"
+        return ("-Wl,--stack,268435456",) + mingw_manifest(clang)
     sys.exit("trainself_bootstrap: clang targets `%s`, not Windows (MSVC or MinGW); set TRAIN_CLANG" % triple)
 
 
@@ -205,7 +225,7 @@ def link(clang, compiler_ir, runtime_ir, exe):
         parts = [whole]
     command = RUNNER + [clang, "-O1", "-Wno-override-module"] + parts + ["-o", exe]
     if WINDOWS:
-        command.append(stack_option(clang))
+        command += windows_options(clang)
     elif MACOS:
         # The same, for ld64: macOS caps `ulimit -s` at about 64 MB, so the
         # size of the first thread's stack is recorded in the executable.
@@ -285,7 +305,9 @@ def install_tools(final, target, clang):
     env = tool_env(clang)
     rt = os.path.join(target, "rt")
     backend = ["--backend", "native"] if clang is None else ["--clang", clang]
-    stack = ["--link", stack_option(clang)] if WINDOWS else ["--link", MACOS_STACK] if MACOS else []
+    stack = []
+    for option in windows_options(clang) if WINDOWS else [MACOS_STACK] if MACOS else []:
+        stack += ["--link", option]
     fs_platform = FS_PLATFORM
     tools = (
         # The formatter, the project tool and the language server need the file

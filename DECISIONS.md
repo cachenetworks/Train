@@ -2305,3 +2305,14 @@ prepare thousands that share one place.
 Rejected: SipHash, which needs wrapping arithmetic on 64 bits that Train does not
 have. These hashes stop prepared keys, not someone who can measure single
 lookups for a long time.
+
+## D-118: the Windows tools ask for UTF-8 and set access lists (2026-12-25)
+
+- **A manifest makes the process code page UTF-8** (`selfhost/utf8.manifest`), so the
+  runtime keeps the functions with narrow strings. Before Windows 10 1903 the
+  manifest is ignored and everything works as before.
+- **A private file gets one access entry, for the current user**, while it is still
+  empty. "Owner rights" would be shorter, but files made from an elevated
+  prompt belong to the Administrators group. If the list cannot be set, the tool
+  reports that it cannot write the file.
+- **`advapi32` is loaded by name**, so that nobody who links the runtime needs another library.

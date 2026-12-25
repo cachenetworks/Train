@@ -28,9 +28,12 @@ minor versions may contain breaking changes.
 - Every hash of `railway.hash`, and so `railway.map` and `railway.set`, depends on a
   number chosen when the program runs. Before, whoever chose the keys could make them all
   collide. Hash values now differ from run to run; the order of a map does not.
+- On Windows the file with registry tokens and the files that `train` passes to curl can
+  be opened by the current user only.
 
 ### Fixed
 
+- On Windows the tools take arguments and paths in any script, such as `größe` or `日本`.
 - `?` on a value that is no `Result`, or in a function that returns none, is one
   clear error (T0021) instead of up to five that named `@ok` and `@err`.
 - The names in a pattern that does not fit are not reported as unknown too.
