@@ -928,6 +928,7 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
+        self.line(String.from("declare void @tr_guard()"));
         self.line(String.from("declare void @rt_runtime_init()"));
         for f in self.tree.fns {
             if f.exported {
@@ -5347,6 +5348,7 @@ impl Emitter {
                 }
             }
         }
+        self.line(String.from("  call void @tr_guard()"));
         self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
         self.line(String.from("  call void @rt_runtime_init()"));
         self.cur_ret = String.from("i32");

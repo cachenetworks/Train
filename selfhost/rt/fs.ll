@@ -17,6 +17,7 @@ declare i32 @rename(ptr, ptr)
 declare i32 @fflush(ptr)
 declare void @exit(i32)
 declare ptr @tr_stdout()
+declare void @tr_child_stack(i32)
 
 declare i32 @tr_fs_kind(ptr)
 declare i32 @tr_fs_canon(ptr, ptr, i64)
@@ -751,7 +752,9 @@ entry:
   %ok = and i1 %a, %b
   br i1 %ok, label %go, label %no
 go:
+  call void @tr_child_stack(i32 1)
   %r = call i32 @tr_fs_spawn(ptr @fs.p0, ptr @fs.p1, i32 %seconds)
+  call void @tr_child_stack(i32 0)
   ret i32 %r
 no:
   ret i32 -1
