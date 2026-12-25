@@ -1,3 +1,3 @@
-// error: T0070 T0020 T0020
+// error: T0070
 fn tr(n: i64) -> Result<i64, String> { let v = Result.Ok(n)?; Result.Ok(v + 1) }
 depart { say(1); }

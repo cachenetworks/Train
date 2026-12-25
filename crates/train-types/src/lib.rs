@@ -4456,8 +4456,51 @@ impl Checker {
 
     // ---- match -------------------------------------------------------------
 
+    /// Whether `x?` can work, `x` being a `st`: both `x` and the result of the
+    /// function must be a `Result`. The errors would else be about the `match`
+    /// that `?` stands for.
+    fn can_propagate(&mut self, st: Ty, span: Span) -> bool {
+        let named = self.lookup_type(None, "Result", span);
+        if named.is_none() && self.options.no_core {
+            return true; // The patterns report the missing core library.
+        }
+        let is_result = |c: &Self, ty: Ty| {
+            ty == Ty::Error || named.is_some_and(|n| n == ty || c.instance_of(ty).is_some_and(|(t, _)| t == n))
+        };
+        if !is_result(self, st) {
+            self.err(
+                Diagnostic::error("T0021", format!("`?` needs a `Result`, found `{st}`"), span)
+                    .label("not a `Result`")
+                    .help("Use `match` to take the value out, or remove the `?`."),
+            );
+        } else if !is_result(self, self.ret) {
+            let ret = self.ret;
+            self.err(
+                Diagnostic::error("T0021", format!("`?` returns the error, but the result here is `{ret}`"), span)
+                    .label("cannot return an error")
+                    .help("Return a `Result` from the function, or use `match` to handle the error here."),
+            );
+        } else {
+            return st != Ty::Error;
+        }
+        false
+    }
+
+    /// The names in a pattern that cannot be checked exist, with no known type,
+    /// so their uses are not reported as well.
+    fn failed_pattern(&mut self, args: &Option<Vec<Pattern>>) -> Cover {
+        for p in args.iter().flatten() {
+            self.pattern(p, Ty::Error);
+        }
+        Cover::Partial
+    }
+
     fn match_expr(&mut self, e: &Expr, scrutinee: &Expr, arms: &[Arm], expected: Option<Ty>) -> Ty {
         let st = self.expr(scrutinee, None);
+        let propagates = matches!(arms, [ok, _] if matches!(&ok.body.kind, ExprKind::Ident(n) if n == "@ok"));
+        if propagates && !self.can_propagate(st, e.span) {
+            return Ty::Error;
+        }
         let mut result: Option<Ty> = None;
         let mut covers = Vec::new();
         for arm in arms {
@@ -4578,15 +4621,15 @@ impl Checker {
                     if !self.types.contains_key(&qualified(&self.module, tname))
                         && self.core_name_missing(tname, *tspan)
                     {
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                 }
                 if ty == Ty::Error {
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 }
                 let Ty::Enum(id) = ty else {
                     self.err(Diagnostic::error("T0061", format!("a variant pattern cannot match `{ty}`"), p.span));
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 };
                 let (vname, vspan) = path.last().unwrap();
                 if path.len() > 1 {
@@ -4594,7 +4637,7 @@ impl Checker {
                     let module = if path.len() == 3 { Some(path[0].clone()) } else { None };
                     if path.len() > 3 {
                         self.err(Diagnostic::error("T0061", "pattern path is too long", p.span));
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                     let named = self.lookup_type(module.as_ref(), tname, *tspan);
                     let template = self.instance_of(ty).map(|(t, _)| t);
@@ -4603,12 +4646,12 @@ impl Checker {
                             Diagnostic::error("T0061", format!("expected a `{ty}` pattern, found `{tname}`"), *tspan)
                                 .label("wrong type"),
                         );
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                 }
                 let Some(index) = self.variant_index(id, vname) else {
                     self.err(Diagnostic::error("T0039", format!("enum `{ty}` has no variant `{vname}`"), *vspan));
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 };
                 self.info.pattern_variants.insert(p.id, (id, index));
                 let fields = self.info.enums[id as usize].variants[index as usize].1.clone();

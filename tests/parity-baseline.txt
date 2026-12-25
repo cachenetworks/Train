@@ -63,7 +63,9 @@ compile-fail/depart_value
 compile-fail/duplicate_items
 compile-fail/duplicate_type_params
 compile-fail/enum_variant_args
+compile-fail/failed_pattern_names
 compile-fail/float_errors
+compile-fail/float_f32_edge
 compile-fail/float_lexer_errors
 compile-fail/float_more_errors
 compile-fail/fn_body_result

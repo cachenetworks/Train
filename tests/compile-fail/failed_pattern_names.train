@@ -1,0 +1,7 @@
+// error: T0039 T0061 T0061
+// The names of a pattern that does not fit are not reported as unknown too.
+depart {
+    for x in iter(5) { say(x); }
+    match 1 { Option.Some(a) => say(a), _ => {} }
+    match Option.Some(1) { Result.Ok(b) => say(b), _ => {} }
+}

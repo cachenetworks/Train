@@ -372,3 +372,12 @@ done:
 fail:
   ret i32 -1
 }
+
+declare ptr @__error()
+
+; The error number of the last system call that failed on this thread.
+define i32 @loco_fs_errno() {
+  %p = call ptr @__error()
+  %n = load i32, ptr %p, align 4
+  ret i32 %n
+}

@@ -1,0 +1,8 @@
+// error: T0027
+// The first literal is the largest that fits. The second rounds up to 2^128 -
+// 2^103 as an `f64`, and from there to infinity as an `f32`.
+depart {
+    let a: f32 = 340282356779733642748073463979561713663.0;
+    let b: f32 = 340282356779733642748073463979561713664.0;
+    say(a); say(b);
+}

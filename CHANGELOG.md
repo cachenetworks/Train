@@ -5,6 +5,17 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `?` on a value that is no `Result`, or in a function that returns none, is one
+  clear error (T0021) instead of up to five that named `@ok` and `@err`.
+- The names in a pattern that does not fit are not reported as unknown too.
+- `trainself` accepted `f32` literals that round to infinity, at the exact edge of the
+  range, and took a literal just above half the smallest `f64` for one above it.
+- The Train-written tools report the system's reason for a failed read or
+  write (a full disk was "Permission denied", a long name "No such file").
+- `train add` keeps a `dependencies` table that is written on one line on one line.
+
 ## [2.4.0] - 2026-12-25
 
 Libraries that other languages can load, and the list of known issues worked

@@ -3638,8 +3638,53 @@ impl Checker {
         out
     }
 
+    // The names in a pattern that cannot be checked exist, with no known type,
+    // so their uses are not reported as well.
+    fn failed_pattern(&mut self, args: Vec<u32>) -> u32 {
+        for a in args { self.check_pattern(a, Ty.Error); }
+        self.cover_partial()
+    }
+
+    // Whether `ty` is the type `named` or an instance of it (or in error).
+    fn is_of(&self, ty: Ty, named: Ty) -> bool {
+        ty == Ty.Error || (named != Ty.Error && (named == ty || named == self.instance_template(ty)))
+    }
+
+    // Whether `x?` can work, `x` being a `st`: both `x` and the result of the
+    // function must be a `Result`. The errors would else be about the `match`
+    // that `?` stands for.
+    fn can_propagate(&mut self, st: Ty, arm: u32, span: token.Span) -> bool {
+        let mut named = Ty.Error;
+        match self.tree.pats[self.tree.arms[arm as u64].pat as u64].kind {
+            ast.PatKind.Variant(path, _, _) => { named = self.named_type(path[0]); },
+            _ => {},
+        }
+        if named == Ty.Error && self.no_core { return true; }
+        // The `return` reports a closure whose result is not known.
+        let open = self.clos_ret.len() > 0 && !self.clos_ret[self.clos_ret.len() - 1];
+        if !self.is_of(st, named) {
+            self.diag(String.from("T0021"), "`?` needs a `Result`, found `{self.tname(st)}`", span);
+            self.label(String.from("not a `Result`"));
+            self.help(String.from("Use `match` to take the value out, or remove the `?`."));
+            return false;
+        }
+        if !open && !self.is_of(self.ret, named) {
+            self.diag(String.from("T0021"), "`?` returns the error, but the result here is `{self.tname(self.ret)}`", span);
+            self.label(String.from("cannot return an error"));
+            self.help(String.from("Return a `Result` from the function, or use `match` to handle the error here."));
+            return false;
+        }
+        st != Ty.Error
+    }
+
     fn match_expr(&mut self, scrut: u32, arms: Vec<u32>, span: token.Span, hint: Ty) -> Ty {
         let st = self.expr(scrut, Ty.Infer);
+        if arms.len() == 2 {
+            match self.tree.exprs[self.tree.arms[arms[0] as u64].body as u64].kind {
+                ast.EKind.Ident(n) => { if n == String.from("@ok") && !self.can_propagate(st, arms[0], span) { return Ty.Error; } },
+                _ => {},
+            }
+        }
         let before = self.locals;
         let mut covers: Vec<u32> = Vec.new();
         let mut result = Ty.Error;
@@ -3833,9 +3878,9 @@ impl Checker {
                 // `Option.Some(x)` without the core library (also the arms
                 // that `?` and `iter(...)` expand to).
                 if path.len() == 2 && self.no_core && self.named_type(path[0]) == Ty.Error {
-                    if self.core_name_missing(plain_name(path[0]), self.tree.pat_types[pid as u64]) { return self.cover_partial(); }
+                    if self.core_name_missing(plain_name(path[0]), self.tree.pat_types[pid as u64]) { return self.failed_pattern(args); }
                 }
-                if ty == Ty.Error { return self.cover_partial(); }
+                if ty == Ty.Error { return self.failed_pattern(args); }
                 let mut eidx = ast.none_id();
                 match ty {
                     Ty.Enum(e) => { eidx = e; },
@@ -3843,12 +3888,12 @@ impl Checker {
                 }
                 if eidx == ast.none_id() {
                     self.diag(String.from("T0061"), "a variant pattern cannot match `{self.tname(ty)}`", p.span);
-                    return self.cover_partial();
+                    return self.failed_pattern(args);
                 }
                 let vname = path[path.len() - 1];
                 if path.len() > 3 {
                     self.diag(String.from("T0061"), String.from("pattern path is too long"), p.span);
-                    return self.cover_partial();
+                    return self.failed_pattern(args);
                 }
                 if path.len() == 2 {
                     let tname = path[0];
@@ -3858,13 +3903,13 @@ impl Checker {
                     if !fits_named {
                         self.diag(String.from("T0061"), "expected a `{self.tname(ty)}` pattern, found `{plain_name(tname)}`", self.tree.pat_types[pid as u64]);
                         self.label(String.from("wrong type"));
-                        return self.cover_partial();
+                        return self.failed_pattern(args);
                     }
                 }
                 let vidx = self.variant_index(eidx, vname);
                 if vidx == ast.none_id() {
                     self.diag(String.from("T0039"), "enum `{self.tname(ty)}` has no variant `{vname}`", self.tree.pat_names[pid as u64]);
-                    return self.cover_partial();
+                    return self.failed_pattern(args);
                 }
                 let payload = self.enums[eidx as u64].variants[vidx as u64].payload;
                 let mut argc: u64 = 0;

@@ -118,13 +118,14 @@ fn fail(prefix: String, msg: String) {
 
 // The reason `path` cannot be read, in the operating system's words.
 fn read_error(path: Vec<i64>) -> String {
+    let why = sys.last_error(String.from("Permission denied (os error 13)"));
     if sys.is_dir(path) {
         if sys.sep() == 92 { return String.from("Access is denied. (os error 5)"); }
         return String.from("Is a directory (os error 21)");
     }
     if sys.kind(path) != 0 {
         if sys.sep() == 92 { return String.from("Access is denied. (os error 5)"); }
-        return String.from("Permission denied (os error 13)");
+        return why;
     }
     sys.open_error(path)
 }

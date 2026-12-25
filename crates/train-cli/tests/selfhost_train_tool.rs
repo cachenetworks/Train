@@ -1024,6 +1024,11 @@ int main(int argc, char **argv) {
         let name = run_in(which, tool, &project, None, &["new", "m\u{fc}nchen \u{2192} \u{1b}[1m"]);
         assert_eq!(name.code, 64, "{}", name.err);
         assert!(name.err.contains("invalid project name `m\u{fc}nchen \u{2192} "), "{}", name.err);
+        // A failure is reported with the system's reason, not a guess.
+        if cfg!(target_os = "linux") {
+            let long = run_in(which, tool, &project, None, &["new", &"a".repeat(300)]);
+            assert_eq!((long.code, long.err.trim()), (2, "train: File name too long (os error 36)"));
+        }
         write(
             &project.join("src/inner.carriage"),
             "carriage inner;\npub extern \"C\" fn inner_half(x: f64) -> f64 { x / 2.0 }\n",
@@ -2525,6 +2530,11 @@ fn depot_commands_like_the_rust_tool() {
         step("bare", &home_a, &["add", "units@^0.3.1"]);
         log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("bare/manifest.freight")).unwrap());
         step("bare", &home_a, &["inspect", "-q"]);
+        // A table written on one line stays on one line.
+        write(&ws.join("line/manifest.freight"), "freight { name: \"line\", version: \"0.1.0\", dependencies {} }\n");
+        step("line", &home_a, &["add", "units@^0.3.1"]);
+        let line = std::fs::read_to_string(ws.join("line/manifest.freight")).unwrap();
+        assert!(line.contains("dependencies { units: \"^0.3.1\",} }"), "{line}");
         // Undo the yank: the newest version is chosen again.
         step("units", &home_a, &["yank", "0.4.0", "--undo"]);
         assert!(!api("units/index").contains("\"yanked\": true"));
