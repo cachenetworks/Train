@@ -544,7 +544,9 @@ fn library_entry(p: &Project, name: &str, dir: &Path) -> Result<PathBuf, String>
         return Err("`assemble --lib` builds the library in src/lib.carriage, which this project does not have".into());
     }
     if name.starts_with(|c: char| c.is_ascii_digit()) {
-        return Err(format!("`assemble --lib` cannot use the package name `{name}`: `board` needs a name that starts with a letter"));
+        return Err(format!(
+            "`assemble --lib` cannot use the package name `{name}`: `board` needs a name that starts with a letter"
+        ));
     }
     let entry = dir.join("library.train");
     std::fs::create_dir_all(dir)

@@ -1022,7 +1022,7 @@ int main(int argc, char **argv) {
         assert!(refused.err.contains("cannot use the package name `3d`"), "{}", refused.err);
         // Text outside ASCII reads the same in both tools' messages.
         let name = run_in(which, tool, &project, None, &["new", "m\u{fc}nchen \u{2192} \u{1b}[1m"]);
-        assert_eq!(name.code, 2, "{}", name.err);
+        assert_eq!(name.code, 64, "{}", name.err);
         assert!(name.err.contains("invalid project name `m\u{fc}nchen \u{2192} "), "{}", name.err);
         write(
             &project.join("src/inner.carriage"),
