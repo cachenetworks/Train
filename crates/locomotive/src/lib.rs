@@ -787,6 +787,8 @@ fn link_debug(
         }
         cmd.arg("/NOLOGO")
             .arg("/SUBSYSTEM:CONSOLE")
+            // Reserve what Linux gives a program; the default is 1 MiB.
+            .arg("/STACK:8388608")
             .arg(format!("/OUT:{}", output.display()))
             .arg(object)
             // Static CRT so the executable has no runtime DLL dependencies.

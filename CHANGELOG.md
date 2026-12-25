@@ -34,6 +34,7 @@ through. Two results change: see "Changed" before upgrading.
 
 ### Fixed
 
+- Programs built by `trainc` on Windows have a stack of 8 MiB, as on Linux, not 1 MiB.
 - **Use of freed memory in programs built by `trainself`**, when one part of an
   expression replaced a `String` or `Vec` that an earlier part had read, or that an
   assignment was about to write to. Reads ended in a panic; a write could be lost.
