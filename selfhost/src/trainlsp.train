@@ -179,6 +179,15 @@ fn in_dir(dir: Vec<i64>, name: String) -> Vec<i64> {
 // the library, as `train assemble --lib` does.
 fn library_entry() -> String { String.from("library.train") }
 
+// Ask the editor to report the files a program is made of when they change on disk.
+fn watch() {
+    let mut o = lsp_text.new_out();
+    o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":\"watch\",\"method\":\"client/registerCapability\",\"params\":{{\"registrations\":[{{"));
+    o.lit(String.from("\"id\":\"watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{{\"watchers\":[{{"));
+    o.lit(String.from("\"globPattern\":\"**/*.{{train,carriage,freight,lock}}\"}}]}}}}]}}}}"));
+    send(o);
+}
+
 struct Server {
     // Open buffers: URI, path and text of each.
     uris: Vec<Vec<i64>>,
@@ -194,6 +203,8 @@ struct Server {
     // How many programs were analysed (answered by `trainlsp/analyses`).
     analyses: u64,
     fold: bool,
+    // Whether the editor can be asked to report files that change on disk.
+    watches: bool,
     exit: bool,
     shutdown: bool,
 }
@@ -350,7 +361,8 @@ impl Server {
         // Which carriage variants to load (D-101): "\n!platform=NAME".
         request = lsp_text.join(request, Vec.from([10, 33, 112, 108, 97, 116, 102, 111, 114, 109, 61]));
         if windows() { request = lsp_text.join(request, Vec.from([119, 105, 110, 100, 111, 119, 115])); }
-        else if unsafe("asks which platform this is") { loco_is_macos() } == 1 { request = lsp_text.join(request, Vec.from([109, 97, 99, 111, 115])); }
+        else if unsafe("asks which platform this is") { loco_is_macos() }
+        == 1 { request = lsp_text.join(request, Vec.from([109, 97, 99, 111, 115])); }
         else { request = lsp_text.join(request, Vec.from([108, 105, 110, 117, 120])); }
         request = lsp_text.join(request, packages);
         request = lsp_text.join(request, found.tail);
@@ -1143,6 +1155,10 @@ impl Server {
         let uri = d.string(d.get(doc, String.from("uri")));
         if lsp_text.same(method, lsp_text.lit(String.from("initialize"))) {
             self.initialize(d, id);
+            let workspace = d.get(d.get(params, String.from("capabilities")), String.from("workspace"));
+            self.watches = d.is_true(d.get(d.get(workspace, String.from("didChangeWatchedFiles")), String.from("dynamicRegistration")));
+        } else if lsp_text.same(method, lsp_text.lit(String.from("initialized"))) {
+            if self.watches { watch(); }
         } else if lsp_text.same(method, lsp_text.lit(String.from("shutdown"))) {
             self.shutdown = true;
             self.reply_null(d, id);
@@ -1167,6 +1183,7 @@ impl Server {
             self.invalidate();
         } else if lsp_text.same(method, lsp_text.lit(String.from("workspace/didChangeWatchedFiles"))) {
             self.invalidate();
+            for open in self.uris { self.diagnose(open); }
         } else if lsp_text.same(method, lsp_text.lit(String.from("trainlsp/analyses"))) {
             // Not part of the protocol: how many analyses ran, for the tests of the cache.
             let mut o = lsp_text.new_out();
@@ -1198,7 +1215,8 @@ impl Server {
             self.semantic(d, id, params);
         } else if lsp_text.same(method, lsp_text.lit(String.from("workspace/symbol"))) {
             self.workspace(d, id, params);
-        } else if id >= 0 {
+        } else if id >= 0 && method.len() > 0 {
+            // Without a method it is the editor's answer to `watch`.
             let mut o = lsp_text.new_out();
             o.lit(String.from("{{\"jsonrpc\":\"2.0\",\"id\":"));
             o = d.write(id, o);
@@ -1225,7 +1243,7 @@ depart {
     let mut s = Server {
         uris: Vec.new(), paths: Vec.new(), texts: Vec.new(), published: Vec.new(),
         cache_keys: Vec.new(), cache_progs: Vec.new(), analyses: 0,
-        fold: windows(), exit: false, shutdown: false,
+        fold: windows(), watches: false, exit: false, shutdown: false,
     };
     loop {
         let m = read_message();

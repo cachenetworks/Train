@@ -406,6 +406,7 @@ run-pass/optimiser_edges
 run-pass/output_buffer
 run-pass/ownership
 run-pass/pointers
+run-pass/process_secret
 run-pass/railway
 run-pass/railway_collections
 run-pass/railway_text_order

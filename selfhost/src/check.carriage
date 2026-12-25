@@ -71,7 +71,7 @@ pub fn native_import_ok(name: String, plain: bool) -> bool {
 
 // C functions that the runtimes call themselves. Defining one of these names
 // would send the runtime to the program's function.
-fn runtime_symbols() -> String { String.from("AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write") }
+fn runtime_symbols() -> String { String.from("AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA GetProcAddress LoadLibraryA LocalFree QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access arc4random_buf atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrandom getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise rand_s read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write") }
 
 // Words of C and C++ that are ordinary names in Train; a header could not
 // declare a function called so.
@@ -3268,7 +3268,9 @@ impl Checker {
         else if mname == String.from("string_from") { ps.push(Ty.U64); ps.push(Ty.U64); ret = Ty.Str; }
         // These take a `Ptr<T>` first; the rest of the types depends on `T`.
         let typed = mname == String.from("size") || mname == String.from("load") || mname == String.from("store");
-        if ps.len() == 0 { known = typed; }
+        let secret = mname == String.from("secret");
+        if secret { ret = Ty.U64; }
+        if ps.len() == 0 { known = typed || secret; }
         if !self.raw_ok && !self.in_core() {
             self.diag(String.from("T0090"), "raw storage primitive `Raw.{mname}` is reserved for the core library", self.tree.wide[recv as u64]);
             self.label(String.from("not available in this carriage"));

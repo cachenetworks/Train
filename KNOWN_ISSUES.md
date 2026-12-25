@@ -7,16 +7,13 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
 
 ## Open defects
 
-- **`railway.map` and `railway.set` hash without a secret seed.** Whoever chooses
-  the keys can make every operation take time proportional to the size. Do not
-  use them for untrusted keys in a service. A seed needs a source of
-  random numbers in both runtimes.
-- **On Windows the credentials file and curl's request files have no
-  owner-only access list.** They rely on the user profile and `%TEMP%` being private.
-- **On Windows the Train-written tools cannot use names outside ASCII** in
-  arguments and paths: they receive them in the system's code page and show `?`.
-- **`trainlsp` sees a file changed on disk only at the next notification** from
-  the editor, and offers no completion in a file with another syntax error.
+- **On Windows the credentials file and curl's request files of the Rust `train`,**
+  which is not released, have no owner-only access list. They rely on the user profile
+  and `%TEMP%` being private.
+- **Before Windows 10 version 1903 the Train-written tools cannot use names outside
+  the system's code page** in arguments and paths, and show `?`.
+- **`trainlsp` offers no completion in a file with another syntax error.** In an editor that
+  cannot report files that change on disk, it sees such a change at the next edit.
 - **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
   files: POSIX shells must call `train.cmd` or the `.exe` under
   `toolchains\selfhost\bin`. The Train-written `train run` refuses arguments with

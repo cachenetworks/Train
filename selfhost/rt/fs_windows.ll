@@ -318,8 +318,56 @@ fail:
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
-; A directory or an empty file; see `loco_fs_private`. Windows keeps a
-; user's profile private already, as the Rust tool assumes. 1 on success.
+declare ptr @LoadLibraryA(ptr)
+declare ptr @GetProcAddress(ptr, ptr)
+declare ptr @LocalFree(ptr)
+
+@fsw.advapi = private unnamed_addr constant [13 x i8] c"advapi32.dll\00"
+@fsw.build = private unnamed_addr constant [29 x i8] c"BuildExplicitAccessWithNameA\00"
+@fsw.entries = private unnamed_addr constant [17 x i8] c"SetEntriesInAclA\00"
+@fsw.apply = private unnamed_addr constant [22 x i8] c"SetNamedSecurityInfoA\00"
+@fsw.user = private unnamed_addr constant [13 x i8] c"CURRENT_USER\00"
+
+; Replace the access list of `path` by one that names only the current user and
+; inherits nothing. A directory hands it on to what is made inside. True on success.
+; Loaded by name, so that no link line needs advapi32.
+define internal i1 @fsw.restrict(ptr %path) {
+entry:
+  %access = alloca [48 x i8], align 8
+  %acl = alloca ptr, align 8
+  store ptr null, ptr %acl, align 8
+  %dll = call ptr @LoadLibraryA(ptr @fsw.advapi)
+  %nodll = icmp eq ptr %dll, null
+  br i1 %nodll, label %no, label %find
+find:
+  %build = call ptr @GetProcAddress(ptr %dll, ptr @fsw.build)
+  %entries = call ptr @GetProcAddress(ptr %dll, ptr @fsw.entries)
+  %apply = call ptr @GetProcAddress(ptr %dll, ptr @fsw.apply)
+  %b0 = icmp eq ptr %build, null
+  %b1 = icmp eq ptr %entries, null
+  %b2 = icmp eq ptr %apply, null
+  %b3 = or i1 %b0, %b1
+  %b4 = or i1 %b3, %b2
+  br i1 %b4, label %no, label %make
+make:
+  ; GENERIC_ALL, SET_ACCESS, inherited by files and directories inside.
+  call void %build(ptr %access, ptr @fsw.user, i32 268435456, i32 2, i32 3)
+  %e = call i32 %entries(i32 1, ptr %access, ptr null, ptr %acl)
+  %ebad = icmp ne i32 %e, 0
+  br i1 %ebad, label %no, label %set
+set:
+  %list = load ptr, ptr %acl, align 8
+  ; SE_FILE_OBJECT; DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
+  %a = call i32 %apply(ptr %path, i32 1, i32 -2147483644, ptr null, ptr null, ptr %list, ptr null)
+  %f = call ptr @LocalFree(ptr %list)
+  %ok = icmp eq i32 %a, 0
+  ret i1 %ok
+no:
+  ret i1 false
+}
+
+; A directory or an empty file that only this user can use; see
+; `loco_fs_private`. 1 on success.
 ; Untested: written without a Windows machine.
 define i32 @tr_fs_private(ptr %path, i32 %dir) {
 entry:
@@ -328,8 +376,11 @@ entry:
 mk:
   %m = call i32 @_mkdir(ptr %path)
   %mok = icmp eq i32 %m, 0
-  %mv = zext i1 %mok to i32
-  ret i32 %mv
+  br i1 %mok, label %limit, label %no
+limit:
+  %lok = call i1 @fsw.restrict(ptr %path)
+  %lv = zext i1 %lok to i32
+  ret i32 %lv
 file:
   ; _O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY, _S_IREAD|_S_IWRITE.
   %fd = call i32 @_open(ptr %path, i32 33537, i32 384)
@@ -337,7 +388,7 @@ file:
   br i1 %bad, label %no, label %opened
 opened:
   %c = call i32 @_close(i32 %fd)
-  ret i32 1
+  br label %limit
 no:
   ret i32 0
 }
@@ -346,9 +397,8 @@ declare ptr @_fdopen(i32, ptr)
 declare i64 @_lseeki64(i32, i64, i32)
 
 ; Create (or empty) the file at `path` for writing and return a stream over
-; the same descriptor (`mode` is "wb"), so nothing is reopened by path. No
-; owner-only ACL is set (see tr_fs_private). Null on failure. Untested:
-; written without a Windows machine.
+; the same descriptor (`mode` is "wb"), so nothing is reopened by path. It is
+; restricted while it is still empty. Null on failure.
 define ptr @tr_fs_private_open(ptr %path, ptr %mode) {
 entry:
   ; _O_WRONLY|_O_CREAT|_O_TRUNC|_O_BINARY, _S_IREAD|_S_IWRITE.
@@ -356,6 +406,9 @@ entry:
   %bad = icmp slt i32 %fd, 0
   br i1 %bad, label %no, label %opened
 opened:
+  %lok = call i1 @fsw.restrict(ptr %path)
+  br i1 %lok, label %stream, label %close
+stream:
   %f = call ptr @_fdopen(i32 %fd, ptr %mode)
   %fbad = icmp eq ptr %f, null
   br i1 %fbad, label %close, label %yes

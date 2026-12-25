@@ -10,7 +10,11 @@ declare i64 @rt_wneg(i64, i64)
 declare i64 @rt_ftoi(i64, i64, i64)
 define internal i64 @cp_elem(i64 %ek, i64 %w) {
 entry:
-  switch i64 %ek, label %cdef [ ]
+  switch i64 %ek, label %cdef [ i64 1001, label %cs1 ]
+cs1:
+  %cp1 = inttoptr i64 %w to ptr
+  %cr1 = call i64 @rt_box_mem(ptr %cp1, i64 0)
+  ret i64 %cr1
 cdef:
   %cisf = icmp uge i64 %ek, 500000
   br i1 %cisf, label %cfn, label %cword
@@ -22,7 +26,10 @@ cword:
 }
 define internal void @dr_elem(i64 %ek, i64 %w) {
 entry:
-  switch i64 %ek, label %ddef [ ]
+  switch i64 %ek, label %ddef [ i64 1001, label %ds1 ]
+ds1:
+  call i64 @rt_box_free(i64 %w)
+  ret void
 ddef:
   %disf = icmp uge i64 %ek, 500000
   br i1 %disf, label %dfn, label %dword
