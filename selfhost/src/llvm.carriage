@@ -4698,7 +4698,8 @@ impl Emitter {
     // since instances of generic structs can be appended after their users.
     fn emit_struct_def(&mut self, i: u64) {
         let info = self.estructs[i];
-        if info.ntp > 0 { return; }
+        // The runtime has no structs, and the core library's are in the program.
+        if info.ntp > 0 || self.lib { return; }
         let mut body = String.new();
         let mut k: u64 = 0;
         while k < info.fnames.len() {
@@ -4868,7 +4869,7 @@ impl Emitter {
         i = 0;
         while i < self.estructs.len() {
             let info = self.estructs[i];
-            if info.ntp > 0 { i += 1; continue; }
+            if info.ntp > 0 || self.lib { i += 1; continue; }
             self.struct_equality(i);
             i += 1;
         }
