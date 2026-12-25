@@ -543,7 +543,8 @@ pub fn open_error(path: Vec<i64>) -> String {
         if path[i] == 47 || path[i] == 92 { cut = i; }
         i += 1;
     }
-    if cut > 0 && kind(sub(path, 0, cut)) == 2 { return String.from("The system cannot find the file specified. (os error 2)"); }
+    // A bare name lies in the working directory, which exists.
+    if cut == 0 || kind(sub(path, 0, cut)) == 2 { return String.from("The system cannot find the file specified. (os error 2)"); }
     String.from("The system cannot find the path specified. (os error 3)")
 }
 

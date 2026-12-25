@@ -352,6 +352,7 @@ run-pass/large_frame
 run-pass/lifetimes
 run-pass/module_entry_core
 run-pass/module_entry_types
+run-pass/module_let_scope
 run-pass/module_local_closure
 run-pass/module_local_name
 run-pass/module_local_scope
