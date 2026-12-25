@@ -12,8 +12,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   and `%TEMP%` being private.
 - **Before Windows 10 version 1903 the Train-written tools cannot use names outside
   the system's code page** in arguments and paths, and show `?`.
-- **`trainlsp` sees a file changed on disk only at the next notification** from
-  the editor, and offers no completion in a file with another syntax error.
+- **`trainlsp` offers no completion in a file with another syntax error.** In an editor that
+  cannot report files that change on disk, it sees such a change at the next edit.
 - **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
   files: POSIX shells must call `train.cmd` or the `.exe` under
   `toolchains\selfhost\bin`. The Train-written `train run` refuses arguments with
