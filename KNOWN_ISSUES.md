@@ -23,6 +23,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   syntax error (T0084) `trainc` can report one more code than `trainself`.
 - **On Windows the credentials file and curl's request files have no
   owner-only access list.** They rely on the user profile and `%TEMP%` being private.
+- **On Windows the Train-written tools cannot use names outside ASCII** in
+  arguments and paths: they receive them in the system's code page and show `?`.
 - **`trainlsp` sees a file changed on disk only at the next notification** from
   the editor, and offers no completion in a file with another syntax error.
 - **`trainfmt` guesses the reason of a failed read or write.** The runtime has no

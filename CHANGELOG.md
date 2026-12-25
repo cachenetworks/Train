@@ -42,7 +42,8 @@ through. Two results change: see "Changed" before upgrading.
   programs checked by `trainself`. It is T0033 now, as in `trainc`.
 - Lines that two tasks print with `say` no longer mix, and short writes are finished.
 - `trainself`: comments inside a `board` path; the message for `::`.
-- The Train-written `train` shows names and paths that are not ASCII.
+- The Train-written `train` shows names and paths that are not ASCII (not yet on
+  Windows).
 - The panic for a `Vec` index out of bounds names the length in programs built by
   `trainc` too.
 - `train assemble --lib` explains that a package name cannot start with a digit.
