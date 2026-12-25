@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -792,6 +793,53 @@ def check_trainlsp(c):
     c.ok("trainlsp formatting", isinstance(edits, list) and len(edits) == 1 and edits[0].get("newText") == 'depart {\n    let x: i64 = "a";\n    say("x");\n}\n', by_id.get(2))
     c.ok("trainlsp documentSymbol", isinstance(by_id.get(3, {}).get("result"), list), by_id.get(3))
     c.ok("trainlsp shutdown", 4 in by_id and by_id[4].get("result", 0) is None, by_id.get(4))
+    if not c.wine:
+        check_watch(c, work, uri)
+
+
+def check_watch(c, work, uri):
+    """The editor is asked to report files that change on disk, and a report brings new diagnostics."""
+    write(work + "/part.carriage", "carriage part;\npub fn f() -> i32 { 1 }\n")
+    server = subprocess.Popen(c.command(c.tool("trainlsp"), []), cwd=work, env=c.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    stop = threading.Timer(60, server.kill)
+    stop.start()
+
+    def tell(method, params, **more):
+        server.stdin.write(frame({"jsonrpc": "2.0", "method": method, "params": params, **more}))
+        server.stdin.flush()
+
+    def wait(wanted):
+        while True:
+            head = server.stdout.readline()
+            if not head:
+                return None
+            server.stdout.readline()
+            message = json.loads(server.stdout.read(int(head.split(b":")[1])))
+            if wanted(message):
+                return message
+
+    def codes():
+        found = wait(lambda m: m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri)
+        return found and [d["code"] for d in found["params"]["diagnostics"]]
+
+    tell("initialize", {"capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}}, id=1)
+    tell("initialized", {})
+    asked = wait(lambda m: m.get("method") == "client/registerCapability")
+    c.ok("trainlsp asks for changes on disk", asked and asked["params"]["registrations"][0]["method"] == "workspace/didChangeWatchedFiles", asked)
+    server.stdin.write(frame({"jsonrpc": "2.0", "id": "watch", "result": None}))
+    tell("textDocument/didOpen", {"textDocument": {"uri": uri, "text": "board part;\ndepart { say(part.f()); }\n"}})
+    before = codes()
+    write(work + "/part.carriage", "carriage part;\npub fn g() -> i32 { 1 }\n")
+    tell("workspace/didChangeWatchedFiles", {"changes": []})
+    after = codes()
+    c.ok("trainlsp: a file changed on disk", before == [] and bool(after), (before, after))
+    tell("shutdown", None, id=2)
+    last = wait(lambda m: "id" in m)
+    c.ok("trainlsp: the editor's answer is not answered", last and last["id"] == 2, last)
+    tell("exit", None)
+    server.stdin.close()
+    server.wait()
+    stop.cancel()
 
 
 # ---------------------------------------------------------------- cases

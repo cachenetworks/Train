@@ -33,6 +33,8 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- `trainlsp` asks the editor to report files that change on disk, and checks the open
+  files again when one does.
 - On Windows the tools take arguments and paths in any script, such as `größe` or `日本`.
 - `?` on a value that is no `Result`, or in a function that returns none, is one
   clear error (T0021) instead of up to five that named `@ok` and `@err`.
