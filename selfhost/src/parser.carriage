@@ -425,7 +425,7 @@ impl Parser {
         let mut foreign = false;
         let mut is_async = false;
         if self.at(121) {
-            let import = !public && self.peek_tag_at(1) == 1 && self.ident_at(self.pos + 1) == String.from("extern");
+            let import = self.peek_tag_at(1) == 1 && self.ident_at(self.pos + 1) == String.from("extern");
             if import {
                 // unsafe extern "C" fn name(..) -> T;
                 self.bump();

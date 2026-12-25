@@ -1851,7 +1851,7 @@ impl Emitter {
             ret = self.native_ret(f.ret);
         }
         if f.variadic { params.push_str(", ..."); }
-        self.line("declare {ret} @{f.name}({params})");
+        self.line("declare {ret} @{ast.symbol(f.name)}({params})");
     }
 
     // The import node called `name`, or `none_id()` for an ordinary function.
@@ -3980,7 +3980,7 @@ impl Emitter {
                 }
             }
             if !f.has_ret {
-                self.line("  call void {ctype}@{name}({nlist})");
+                self.line("  call void {ctype}@{ast.symbol(name)}({nlist})");
                 return zero();
             }
             let shape = self.type_value(f.ret, true);
@@ -3989,7 +3989,7 @@ impl Emitter {
             let rtext = self.native_ret(f.ret);
             self.serial += 1;
             let nr: String = "%r{self.serial}";
-            self.line("  {nr} = call {rtext} {ctype}@{name}({nlist})");
+            self.line("  {nr} = call {rtext} {ctype}@{ast.symbol(name)}({nlist})");
             if rbare == String.from("float") || rbare == String.from("double") {
                 let fw = self.fl_from(nr, rbare == String.from("float"));
                 return self.temp(fw, nkind);
@@ -5572,7 +5572,13 @@ impl Emitter {
             while fi < self.tree.fns.len() {
                 let f = self.tree.fns[fi];
                 // A C symbol imported by several carriages is declared once.
-                let repeated = f.is_foreign && self.native_node(f.name) != fi as u32;
+                let mut repeated = false;
+                let mut other: u64 = 0;
+                while f.is_foreign && pass == 0 && other < fi {
+                    let o = self.tree.fns[other];
+                    if o.is_foreign && ast.symbol(o.name) == ast.symbol(f.name) { repeated = true; }
+                    other += 1;
+                }
                 if !repeated && !self.is_method_node(fi as u32) && f.generics.len() == 0 && fi < self.tree.core_fn {
                     self.function_c(f, "{self.fpre}{f.name}", pass == 0, no_hint());
                 }

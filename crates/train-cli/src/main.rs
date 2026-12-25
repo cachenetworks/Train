@@ -153,6 +153,10 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         "repl" => cmd_repl(),
+        "bind" => {
+            eprintln!("train: `train bind` is in the released toolchain only, whose `train` is written in Train");
+            ExitCode::from(exit::TOOL_ERROR)
+        }
         "doc" => cmd_doc(&opts),
         "speedtest" => cmd_speedtest(&opts),
         "debug" => cmd_debug(&opts),

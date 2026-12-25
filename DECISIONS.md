@@ -2275,5 +2275,11 @@ strings. Imports took numbers and literals only.
   wants. The limits (8 named, 16 in all, no named floats) keep it one small function
   without assembly. LLVM makes the call itself; `trainself` keeps the same limits.
 
+- **`train bind` reads clang's printed syntax tree.** clang is already needed to link,
+  and it knows every detail of C that a parser of our own would get wrong. The JSON
+  form is ten times as large and says nothing more. The command exists in the Train-written
+  `train` only, the one that is released. What it cannot express is left out with a comment,
+  never approximated: a wrong layout would corrupt memory.
+
 Rejected: `str` results, which would need a rule for who frees them and would
 trust C to return UTF-8.

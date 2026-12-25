@@ -59,7 +59,7 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
 }
 
 // `plain` says that every parameter and the result, if any, is a type of C.
-fn native_import_ok(name: String, plain: bool) -> bool {
+pub fn native_import_ok(name: String, plain: bool) -> bool {
     let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
         || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
         || name == String.from("__stdio_common_vsprintf");
@@ -636,7 +636,7 @@ impl Checker {
             problem = String.from("the same C symbol is exported more than once");
         } else {
             for sig in self.functions {
-                if sig.foreign && sig.name == symbol { problem = String.from("the same C symbol is both imported and exported"); }
+                if sig.foreign && plain_name(sig.name) == symbol { problem = String.from("the same C symbol is both imported and exported"); }
             }
         }
         if problem.len() > 0 {
@@ -1324,7 +1324,7 @@ impl Checker {
         if f.is_foreign {
             let mut plain = ret == Ty.Unit || self.c_scalar(ret);
             for p in params { if p != Ty.Text && !self.c_scalar(p) && !self.c_callback(p) { plain = false; } }
-            if !native_import_ok(f.name, plain) {
+            if !native_import_ok(plain_name(f.name), plain) {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result"), f.span);
                 return;
             }
@@ -1336,19 +1336,20 @@ impl Checker {
                 self.diag(String.from("T0085"), String.from("a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function"), f.span);
                 return;
             }
-            if existing != ast.none_id() && self.functions[existing as u64].foreign
-                && (!same_signature(self.functions[existing as u64], params, ret) || self.tree.fns[self.functions[existing as u64].node as u64].variadic != f.variadic) {
+            // Each carriage has its own name for a symbol; the signatures agree.
+            let mut other = ast.none_id();
+            let mut oi: u64 = 0;
+            while oi < self.functions.len() && other == ast.none_id() {
+                if self.functions[oi].foreign && plain_name(self.functions[oi].name) == plain_name(f.name) { other = oi as u32; }
+                oi += 1;
+            }
+            if other != ast.none_id()
+                && (!same_signature(self.functions[other as u64], params, ret) || self.tree.fns[self.functions[other as u64].node as u64].variadic != f.variadic) {
                 self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
                 return;
             }
-            if self.exports_symbol(f.name) {
+            if self.exports_symbol(plain_name(f.name)) {
                 self.diag(String.from("T0085"), String.from("the same C symbol is both imported and exported"), f.span);
-                return;
-            }
-            // Another carriage may import the same symbol with the same
-            // signature, as in train-types, where each carriage has its own
-            // name for it. The first declaration serves both.
-            if existing != ast.none_id() && self.functions[existing as u64].foreign && lookup_mod(self.fn_mod, self.functions[existing as u64].node) != self.cur_mod {
                 return;
             }
         }

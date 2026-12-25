@@ -24,6 +24,7 @@ compile-fail/c_export_not_a_function
 compile-fail/c_export_private
 compile-fail/c_export_rules
 compile-fail/c_export_twice
+compile-fail/c_import_private
 compile-fail/c_struct_errors
 compile-fail/c_struct_syntax
 compile-fail/c_union_errors
@@ -347,6 +348,7 @@ run-pass/arrays
 run-pass/c_arrays
 run-pass/c_callbacks
 run-pass/c_export
+run-pass/c_import_pub
 run-pass/c_structs
 run-pass/c_unions
 run-pass/c_variadic

@@ -946,8 +946,8 @@ depart {
 }
 ```
 
-Imports are concrete module-local free-function declarations ending in a
-semicolon. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+Imports are concrete free-function declarations ending in a semicolon, private to
+their carriage unless marked `pub`. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
 `i64`, `u64`, `f32`, `f64`, `bool` (C `_Bool`) and `Ptr<T>` arguments and results, or no
 result. A `str` argument is passed as a NUL-terminated `const char*` to the
 literal's bytes; an embedded `\0` ends the C string early, and the callee must
@@ -1065,6 +1065,24 @@ names, and an `f32` as a `double`. There is at least one named parameter and at
 most 8; neither they nor the result are floats or functions; a call has at most 16
 arguments (`T0085`). Nothing compares the arguments with the format: `%s` with a
 number is undefined behaviour, as in C.
+
+#### Bindings from a header
+
+`pub unsafe extern "C" fn` lets other carriages call the import; the call needs its
+`unsafe` block there too. `train bind zlib.h > src/zlib.carriage` writes such a
+carriage from a C header, which clang reads; what follows `--` goes to clang
+(`-- -Iinclude`). It holds what the header itself declares, not what other headers
+it includes declare, and the types these functions need from anywhere.
+
+- `char *` and `void *` are `Ptr<u8>`; an enum is `i32`, and its constants are functions
+  (`RED()`). A name that is a word of Train gets a `_`.
+- A struct with bit fields, packing or its own alignment is written without fields, so
+  only a `Ptr` to it can be used.
+- A comment names each function that has no import, and why: a struct passed by
+  value, `long double`, a function pointer as the result, or a function that the header
+  itself defines. Macros are not translated.
+- The sizes are those of the platform where it ran: `long` has 32 bits on Windows. Use
+  platform variants of the carriage (`zlib.windows.carriage`) when that matters.
 
 Projects and tickets can supply the same inputs in `manifest.freight`:
 

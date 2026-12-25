@@ -1,0 +1,18 @@
+// A carriage of public C imports; the program has its own `labs`.
+board csrc;
+unsafe extern "C" fn abs(x: i32) -> i32;
+
+fn labs(x: i64) -> i64 { unsafe("small") { csrc.labs(x) } * 10 }
+
+depart {
+    say(labs(-4));
+    say(unsafe("small") { abs(-5) } + csrc.plain(-6));
+    let p: Ptr<u8> = Ptr.alloc(20);
+    unsafe("fits") { csrc.snprintf(p, 20, "%d", 12) };
+    match unsafe("a C string") { p.text() } {
+        Option.Some(s) => say(s),
+        Option.None => {}
+    }
+    let d: Ptr<csrc.Div> = Ptr.alloc(1);
+    say(unsafe("zeroed") { d.read() }.rem);
+}

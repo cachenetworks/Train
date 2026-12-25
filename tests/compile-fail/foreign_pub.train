@@ -1,3 +1,4 @@
-// error: T0010 T0010
-pub unsafe extern "C" fn abs(x: i32) -> i32;
+// error: T0084
+// A public import has no body, as a private one.
+pub unsafe extern "C" fn abs(x: i32) -> i32 { x }
 depart {}

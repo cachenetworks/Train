@@ -497,6 +497,18 @@ pub fn core_prefix() -> String { String.from("0core.") }
 // hides, or nothing at all. The entry's own item is never meant.
 pub fn outer_prefix() -> String { String.from("0lib.") }
 
+// The C symbol of an import or export: its resolved name `module.name` without
+// the module.
+pub fn symbol(name: String) -> String {
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name.byte(i) == 46 { cut = i + 1; }
+        i += 1;
+    }
+    name.slice(cut, name.len())
+}
+
 pub fn new_ast() -> Ast {
     Ast {
         exprs: Vec.new(),

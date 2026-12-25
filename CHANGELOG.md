@@ -17,6 +17,9 @@ minor versions may contain breaking changes.
 - Callbacks: an import can take a C function pointer (`f: fn(i32) -> i32`), and the
   argument is the name of a `pub extern "C" fn`.
 - C functions with variable arguments: `fn printf(format: str, ...) -> i32`.
+- `train bind FILE.h` writes a carriage with the imports, structs, unions and enum constants of a
+  C header.
+- `pub unsafe extern "C" fn`: an import that other carriages can call.
 - `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed
