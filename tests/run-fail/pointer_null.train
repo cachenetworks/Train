@@ -1,0 +1,5 @@
+// panic: null pointer
+depart {
+    let p: Ptr<i32> = Ptr.null();
+    say(unsafe("wrong") { p.read() });
+}

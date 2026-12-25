@@ -404,6 +404,7 @@ impl Gen<'_> {
     fn foreign_sig(&self, key: &str) -> Signature {
         let sig = &self.info.fns[key];
         let param = |ty| {
+            let ty = if self.info.pointee(ty).is_some() { Ty::U64 } else { ty };
             let abi = AbiParam::new(scalar_ty(ty).expect("checked foreign scalar"));
             match ty {
                 Ty::I8 | Ty::I16 => abi.sext(),

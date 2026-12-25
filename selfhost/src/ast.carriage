@@ -471,6 +471,7 @@ pub struct Ast {
     // at or past these marks is core code.
     pub core_expr: u64,
     pub core_fn: u64,
+    pub core_struct: u64,
     pub core_item: u64,
     // What name resolution found wrong inside the core library; the checker
     // reports these with its own diagnostics.
@@ -530,6 +531,7 @@ pub fn new_ast() -> Ast {
         next_eid: 0,
         core_expr: no_core(),
         core_fn: no_core(),
+        core_struct: no_core(),
         core_item: no_core(),
         core_diags: Vec.new(),
     }

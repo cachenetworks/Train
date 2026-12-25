@@ -607,8 +607,11 @@ pub fn library_name(stem: &str, target: Option<&str>) -> String {
 /// keyword included.
 pub fn c_header(checked: &Checked, name: &str) -> String {
     let Some((program, info)) = &checked.program else { return String::new() };
-    let c_type = |ty: train_types::Ty| {
+    fn c_type(info: &train_types::TypeInfo, ty: train_types::Ty) -> String {
         use train_types::Ty;
+        if let Some(elem) = info.pointee(ty) {
+            return format!("{} *", c_type(info, elem));
+        }
         match ty {
             Ty::I8 => "int8_t",
             Ty::U8 => "uint8_t",
@@ -623,7 +626,8 @@ pub fn c_header(checked: &Checked, name: &str) -> String {
             Ty::Bool => "bool",
             _ => "void",
         }
-    };
+        .to_string()
+    }
     let guard: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
     let mut out = format!(
@@ -640,10 +644,14 @@ pub fn c_header(checked: &Checked, name: &str) -> String {
                 continue;
             };
             let sig = &info.fns[key];
-            let params: Vec<String> =
-                f.params.iter().zip(&sig.params).map(|(p, &ty)| format!("{} /* {} */", c_type(ty), p.name)).collect();
+            let params: Vec<String> = f
+                .params
+                .iter()
+                .zip(&sig.params)
+                .map(|(p, &ty)| format!("{} /* {} */", c_type(info, ty), p.name))
+                .collect();
             let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-            declared.insert(symbol, format!("{} {symbol}({params});\n", c_type(sig.ret)));
+            declared.insert(symbol, format!("{} {symbol}({params});\n", c_type(info, sig.ret)));
         }
     }
     out.extend(declared.into_values());

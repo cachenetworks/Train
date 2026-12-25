@@ -289,6 +289,12 @@ pub enum RawOp {
     /// `Raw.string_from(addr, bytes)`: a new `String` holding a copy of the
     /// bytes at `addr`.
     StringFrom,
+    /// `Raw.size(p)`: the bytes a C `T` takes, for a `p: Ptr<T>`.
+    Size,
+    /// `Raw.load(p)`: the C `T` at `p`.
+    Load,
+    /// `Raw.store(p, value)`
+    Store,
 }
 
 impl RawOp {
@@ -304,11 +310,15 @@ impl RawOp {
             "panic" => RawOp::Panic,
             "string_addr" => RawOp::StringAddr,
             "string_from" => RawOp::StringFrom,
+            "size" => RawOp::Size,
+            "load" => RawOp::Load,
+            "store" => RawOp::Store,
             _ => return None,
         })
     }
 
-    /// Parameter types and result type.
+    /// Parameter types and result type. Those of the operations on a `Ptr<T>`
+    /// depend on `T`: `raw_call` knows them.
     pub fn signature(self) -> (&'static [Ty], Ty) {
         match self {
             RawOp::Alloc => (&[Ty::U64], Ty::U64),
@@ -321,6 +331,7 @@ impl RawOp {
             RawOp::Panic => (&[Ty::Str], Ty::Never),
             RawOp::StringAddr => (&[Ty::String], Ty::U64),
             RawOp::StringFrom => (&[Ty::U64, Ty::U64], Ty::String),
+            RawOp::Size | RawOp::Load | RawOp::Store => (&[], Ty::Error),
         }
     }
 }
@@ -507,6 +518,26 @@ impl TypeInfo {
         match ty {
             Ty::Vec(i) | Ty::Slice(i) if (i as usize) < self.elems.len() => Some(self.elems[i as usize]),
             _ => None,
+        }
+    }
+
+    /// The `T` of a `Ptr<T>`, the core library's pointer type.
+    pub fn pointee(&self, ty: Ty) -> Option<Ty> {
+        let Ty::Struct(i) = ty else { return None };
+        let d = &self.structs[i as usize];
+        let (_, args) = d.instance.as_ref()?;
+        (d.module == PRELUDE_MODULE && d.name.starts_with("Ptr<")).then(|| args[0])
+    }
+
+    /// Size in bytes of a type that C has too: a number, `bool` or `Ptr`. Its
+    /// alignment is the same.
+    pub fn c_size(&self, ty: Ty) -> Option<u64> {
+        match ty {
+            Ty::Bool => Some(1),
+            Ty::F32 => Some(4),
+            Ty::F64 => Some(8),
+            _ if self.pointee(ty).is_some() => Some(8),
+            _ => ty.int_bits().map(|b| u64::from(b / 8)),
         }
     }
 
@@ -1722,15 +1753,12 @@ impl Checker {
     /// Check a `pub extern "C" fn` with a body and record its C symbol.
     fn export_ok(&mut self, f: &FnDecl, key: &str) -> bool {
         let sig = f.generics.is_empty().then(|| self.fn_sig(f, None));
-        let numeric = |t: &Ty| {
-            matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64)
-                || matches!(t, Ty::F32 | Ty::F64 | Ty::Bool)
-        };
+        let numeric = |t: &Ty| self.info.c_size(*t).is_some();
         let fits = sig.is_some_and(|s| {
             s.receiver.is_none() && s.params.iter().all(numeric) && (s.ret == Ty::Unit || numeric(&s.ret))
         });
         let problem = if !fits || reserved_export(&f.name) {
-            "C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric or bool parameters, and a numeric, bool or no result"
+            "C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric, bool or Ptr parameters, and a numeric, bool, Ptr or no result"
         } else if self.info.exports.iter().any(|(symbol, _)| symbol == &f.name) {
             "the same C symbol is exported more than once"
         } else if self.info.native.values().any(|n| matches!(n, Native::Import(symbol) if symbol == &f.name)) {
@@ -1796,17 +1824,16 @@ impl Checker {
                 self.add_fn(listen, sig, &f.name, f.span);
             }
             FunctionKind::Foreign => {
-                let numeric = |t| scalar(t) || matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16);
                 if matches!(
                     f.name.as_str(),
                     "main" | "_Exit" | "write" | "_write" | "strtod" | "strfromd" | "__stdio_common_vsprintf"
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().all(|&t| numeric(t) || matches!(t, Ty::Bool | Ty::Str))
-                    || !(numeric(sig.ret) || matches!(sig.ret, Ty::Unit | Ty::Bool))
+                    || !sig.params.iter().all(|&t| t == Ty::Str || self.info.c_size(t).is_some())
+                    || !(sig.ret == Ty::Unit || self.info.c_size(sig.ret).is_some())
                 {
-                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result",f.span));
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr or str (const char*) arguments, and a numeric, bool, Ptr or void result",f.span));
                     return;
                 }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {
@@ -3610,6 +3637,26 @@ impl Checker {
                 method_span,
             ));
         }
+        if matches!(op, RawOp::Size | RawOp::Load | RawOp::Store) {
+            let Some(elem) = args.first().and_then(|p| {
+                let ty = self.expr(p, None);
+                self.info.pointee(ty)
+            }) else {
+                let what = format!("`Raw.{method}` takes a `Ptr` first");
+                self.err(Diagnostic::error("T0021", what, e.span));
+                self.skip_args(args.get(1..).unwrap_or_default());
+                return Ty::Error;
+            };
+            let value = [elem];
+            let params = if op == RawOp::Store { &value[..] } else { &[] };
+            self.check_args(&args[1..], params, &format!("`Raw.{method}` after the pointer"), e.span);
+            self.info.resolved.insert(e.id, Resolved::Raw(op));
+            return match op {
+                RawOp::Size => Ty::U64,
+                RawOp::Load => elem,
+                _ => Ty::Unit,
+            };
+        }
         let (params, result) = op.signature();
         match (op, args) {
             // The message is part of the program text, as a built-in check's is.
@@ -4167,6 +4214,21 @@ impl Checker {
                     .note(format!("the limit is {MAX_INSTANCES}; a generic type that contains itself with larger arguments never stops")),
             );
             return Ty::Error;
+        }
+        if let (Ty::Struct(t), [elem]) = (template, &args[..]) {
+            let d = &self.info.structs[t as usize];
+            let pointer = d.module == PRELUDE_MODULE && d.name == "Ptr";
+            if pointer && self.info.c_size(*elem).is_none() && !matches!(elem, Ty::Param(_)) {
+                self.err(
+                    Diagnostic::error(
+                        "T0085",
+                        format!("`{elem}` is not a type of C, so `Ptr<{elem}>` cannot exist"),
+                        span,
+                    )
+                    .help("A `Ptr` points at fixed-width numbers, `bool` or other pointers."),
+                );
+                return Ty::Error;
+            }
         }
         let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let ty = match template {

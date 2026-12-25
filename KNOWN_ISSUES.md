@@ -46,10 +46,11 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   literals, and passing, returning or iterating copies every element.
 - **`iter(value)` is reserved** in the iterable of a `for`. Errors are not
   converted by `?`.
-- **C imports** take numbers, `bool` and `str` arguments. `str` becomes a
+- **C imports** take numbers, `bool`, `Ptr<T>` and `str` arguments. Structs, unions,
+  callbacks and variadic functions are not supported yet ([TODO](TODO.md)). `str` becomes a
   NUL-terminated `const char*`, so an embedded `\0` ends it early; C must not
   keep or write through the pointer. Nothing checks that a declaration matches
-  the C function. **C exports** (D-113) take numbers and `bool`; there are no
+  the C function. **C exports** (D-113) take numbers, `bool` and `Ptr<T>`; there are no
   static libraries, and the native back end makes no libraries. A panic ends the
   host process, and what a library built by `trainc` prints can appear before
   what the host has buffered.

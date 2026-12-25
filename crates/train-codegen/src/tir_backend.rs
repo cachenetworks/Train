@@ -656,8 +656,10 @@ impl FnGen<'_, '_> {
             Rvalue::Intrinsic(Intrinsic::PushDisplay, _) => return Err("display requires a receiver".into()),
             Rvalue::Intrinsic(Intrinsic::Raw(op), args) => {
                 let mut vals = Vec::new();
+                let mut elem = Ty::Error; // of a `Ptr` argument
                 for o in args {
                     let at = body.operand_ty(self.info(), o);
+                    elem = self.info().pointee(at).filter(|_| vals.is_empty()).unwrap_or(elem);
                     vals.push(*self.tir_operand(b, body, o, at)?.first().ok_or("missing raw operand")?);
                 }
                 let z = b.ins().iconst(types::I64, 0);
@@ -684,6 +686,20 @@ impl FnGen<'_, '_> {
                     RawOp::StringAddr => vec![b.ins().iadd_imm_u(vals[0], 8)],
                     RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
                     RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
+                    RawOp::Size => {
+                        let size = self.info().c_size(elem).ok_or("size of no C type")?;
+                        vec![b.ins().iconst(types::I64, size as i64)]
+                    }
+                    RawOp::Load => {
+                        let leaf = *self.leaves(elem).first().ok_or("load of no C type")?;
+                        let v = b.ins().load(leaf, flags, vals[0], 0);
+                        // C may store any nonzero byte in a `_Bool` it did not write itself.
+                        vec![if elem == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v }]
+                    }
+                    RawOp::Store => {
+                        b.ins().store(flags, vals[1], vals[0], 0);
+                        Vec::new()
+                    }
                 }
             }
             Rvalue::Intrinsic(Intrinsic::Op(op), args) => {

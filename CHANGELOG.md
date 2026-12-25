@@ -9,6 +9,10 @@ minor versions may contain breaking changes.
 
 - A function value that is an element or a result can be called without a `let`:
   `fs[0](1)`, `pick(3)(4)`.
+- Pointers for C functions: `Ptr<T>`, in imports, exports and headers. Reading,
+  writing and freeing need `unsafe`; `p.text()` copies a C string into a `String`,
+  and `s.to_c()` makes one.
+- `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed
 

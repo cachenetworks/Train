@@ -42,7 +42,10 @@ pub fn exports(tree: ast.Ast) -> Vec<String> {
     out
 }
 
-fn c_type(name: String) -> String {
+fn c_type(tree: ast.Ast, id: u32) -> String {
+    let ty = tree.types[id as u64];
+    let name = ty.name;
+    if ty.args.len() == 1 { return "{c_type(tree, ty.args[0])} *"; }
     if name == String.from("i8") { return String.from("int8_t"); }
     if name == String.from("u8") { return String.from("uint8_t"); }
     if name == String.from("i16") { return String.from("int16_t"); }
@@ -68,12 +71,12 @@ pub fn declarations(tree: ast.Ast) -> String {
         for id in f.params {
             let p = tree.params[id as u64];
             if params.len() > 0 { params.push_str(", "); }
-            let one: String = "{c_type(tree.types[p.ty as u64].name)} /* {p.name} */";
+            let one: String = "{c_type(tree, p.ty)} /* {p.name} */";
             params.push_str(one);
         }
         if params.len() == 0 { params = String.from("void"); }
         let mut ret = String.from("void");
-        if f.has_ret { ret = c_type(tree.types[f.ret as u64].name); }
+        if f.has_ret { ret = c_type(tree, f.ret); }
         let line: String = "{ret} {bare(f.name)}({params});\n";
         // Insertion sort: a library exports few functions.
         names.push(bare(f.name));

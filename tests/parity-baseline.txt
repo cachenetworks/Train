@@ -148,6 +148,7 @@ compile-fail/parse_item_keywords
 compile-fail/parse_missing_semicolon
 compile-fail/parse_recovery
 compile-fail/pattern_type
+compile-fail/pointer_errors
 compile-fail/private_field
 compile-fail/private_type
 compile-fail/railway_unknown
@@ -263,6 +264,7 @@ run-fail/live_sub_u8
 run-fail/min_div_neg_one
 run-fail/negate_overflow
 run-fail/negative_index
+run-fail/pointer_null
 run-fail/slice_string_bounds
 run-fail/slice_vec_bounds
 run-fail/slice_vec_reversed
@@ -390,6 +392,7 @@ run-pass/nested_patterns
 run-pass/optimiser_edges
 run-pass/output_buffer
 run-pass/ownership
+run-pass/pointers
 run-pass/railway
 run-pass/railway_collections
 run-pass/railway_text_order

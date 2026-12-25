@@ -2241,3 +2241,23 @@ took all memory.
 
 Rejected: removing `ulimit -s unlimited` from the launchers. The compiler recurses
 over the program it compiles.
+
+## D-116: C pointers are a core library type (2026-12-25)
+
+C libraries return pointers, fill in memory that the caller passes and hand out
+strings. Imports took numbers and literals only.
+
+- **`Ptr<T>` is a struct of the core library with one `u64`.** Every target passes a
+  pointer and a 64-bit integer the same way, so both compilers needed no new
+  type, only three primitives (`Raw.size`, `Raw.load`, `Raw.store`) and the rule that an
+  import or export may name it. A program's own type called `Ptr` still wins.
+- **Making a pointer is safe, using the memory is not.** Arithmetic only yields an
+  address. `read`, `write`, `text` and `free` are `unsafe fn`, which `impl` blocks now
+  allow. Not in a trait: a call through a bound could not show the obligation.
+- **`T` must be a type of C**, checked where `Ptr<T>` is written or inferred, so the
+  error is at the program's own line and never inside the core library.
+- **`text` returns an `Option`.** A `String` is UTF-8, and C promises no such thing.
+- **Nothing is freed automatically.** Only the C library knows who owns its memory.
+
+Rejected: `str` results, which would need a rule for who frees them and would
+trust C to return UTF-8.

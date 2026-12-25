@@ -21,6 +21,21 @@ struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
 // ends; reference bindings and pattern bindings alias another owner.
 struct Local { name: String, value: Value, owned: bool }
 
+// Is it the core library's pointer type? Only for the types of C functions,
+// where the checker lets no other type of this name through.
+fn is_ptr(name: String) -> bool { name == String.from("Ptr") || name == "{ast.core_prefix()}Ptr" }
+
+// The first word of a value: all of a scalar or a `Ptr`.
+fn word_of(v: Value) -> Value { Value { code: v.code, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
+
+// The size in C of a value of this display kind.
+fn c_bits(kind: i64) -> i64 {
+    if kind == 1 || kind == 104 || kind == 108 { return 8; }
+    if kind == 105 || kind == 109 { return 16; }
+    if kind == 106 || kind == 110 || kind == 112 { return 32; }
+    64
+}
+
 // A struct's generated layout: field names with their display kinds and struct
 // or enum indices (`none_id()` for a scalar field), in declaration order.
 //
@@ -1795,6 +1810,7 @@ impl Emitter {
         if n == String.from("str") { return String.from("i64"); }
         if n == String.from("f32") { return String.from("float"); }
         if n == String.from("f64") { return String.from("double"); }
+        if is_ptr(n) { return String.from("i64"); }
         self.reject(self.tree.types[id as u64].span);
         String.from("i64")
     }
@@ -2870,6 +2886,45 @@ impl Emitter {
         h
     }
 
+    // A word as a value of this shape: a `Ptr` is a struct of one word.
+    fn word_as(&mut self, x: String, shape: Value) -> Value {
+        let name = self.slot(self.ctype(shape.sidx, shape.eidx));
+        self.line("  store i64 {x}, ptr {name}");
+        Value { code: name, kind: shape.kind, sidx: shape.sidx, eidx: shape.eidx, ecode: shape.ecode }
+    }
+
+    // `Raw.size(p)`, `Raw.load(p)` and `Raw.store(p, value)` for `p: Ptr<T>`.
+    fn raw_typed(&mut self, mname: String, vals: Vec<Value>) -> Value {
+        let elem = self.estructs[vals[0].sidx as u64].targs[0];
+        let bits = c_bits(elem.kind);
+        if mname == String.from("size") { return self.temp("{bits / 8}", 111); }
+        let addr = self.ld(word_of(vals[0]));
+        self.serial += 1;
+        let p: String = "%r{self.serial}";
+        self.line("  {p} = inttoptr i64 {addr} to ptr");
+        if mname == String.from("store") {
+            let mut x = self.ld(word_of(vals[1]));
+            if bits != 64 {
+                self.line("  {p}n = trunc i64 {x} to i{bits}");
+                x = "{p}n";
+            }
+            self.line("  store i{bits} {x}, ptr {p}, align {bits / 8}");
+            return zero();
+        }
+        self.line("  {p}v = load i{bits}, ptr {p}, align {bits / 8}");
+        if bits == 64 { return self.word_as("{p}v", elem); }
+        if elem.kind == 1 {
+            // Any nonzero byte is true.
+            self.line("  {p}b = icmp ne i8 {p}v, 0");
+            self.line("  {p}w = zext i1 {p}b to i64");
+        } else {
+            let mut widen = String.from("zext");
+            if elem.kind >= 104 && elem.kind <= 106 { widen = String.from("sext"); }
+            self.line("  {p}w = {widen} i{bits} {p}v to i64");
+        }
+        self.word_as("{p}w", elem)
+    }
+
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
     // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
     fn raw_emit(&mut self, mname: String, margs: Vec<u32>) -> Value {
@@ -2923,6 +2978,9 @@ impl Emitter {
         while i < margs.len() {
             vals.push(self.expr(margs[i]));
             i += 1;
+        }
+        if mname == String.from("size") || mname == String.from("load") || mname == String.from("store") {
+            return self.raw_typed(mname, vals);
         }
         let mut args = String.new();
         i = 0;
@@ -3600,17 +3658,30 @@ impl Emitter {
                         x = "%w{k}";
                     }
                     if k > 0 { list.push_str(", "); }
-                    list.push_str("i64 ");
-                    list.push_str(x);
+                    let shape = self.type_value(ty, true);
+                    let ct = self.ctype(shape.sidx, shape.eidx);
+                    if shape.sidx != ast.none_id() {
+                        self.line("  %w{k} = insertvalue {ct} zeroinitializer, i64 {x}, 0");
+                        x = "%w{k}";
+                    }
+                    let one: String = "{ct} {x}";
+                    list.push_str(one);
                     k += 1;
                 }
-                self.line("  %result = call i64 @{self.fpre}{f.name}({list})");
+                let mut rshape = zero();
+                if f.has_ret { rshape = self.type_value(f.ret, true); }
+                let rct = self.ctype(rshape.sidx, rshape.eidx);
+                self.line("  %result = call {rct} @{self.fpre}{f.name}({list})");
                 self.line(String.from("  call void @rt_export_leave(i64 %outer)"));
                 if !f.has_ret {
                     self.line(String.from("  ret void"));
                 } else {
                     let bare = self.native_bare(f.ret);
                     let mut x = String.from("%result");
+                    if rshape.sidx != ast.none_id() {
+                        self.line("  %word = extractvalue {rct} %result, 0");
+                        x = String.from("%word");
+                    }
                     if bare == String.from("float") || bare == String.from("double") {
                         x = self.fl_to(x, bare == String.from("float"));
                     } else if bare != String.from("i64") {
@@ -3698,7 +3769,7 @@ impl Emitter {
                 let pty = self.tree.params[f.params[nj] as u64].ty;
                 let full = self.native_ctype(pty);
                 let bare = self.native_bare(pty);
-                let mut x = self.ld(vals[nj]);
+                let mut x = self.ld(word_of(vals[nj]));
                 // A `str` argument is passed as `const char*`: the runtime
                 // NUL-terminates the string's bytes and gives their address.
                 if self.tree.types[pty as u64].name == String.from("str") { x = self.rt(String.from("str_cstr"), "i64 {x}"); }
@@ -3721,7 +3792,8 @@ impl Emitter {
                 self.line("  call void @{name}({nlist})");
                 return zero();
             }
-            let nkind = self.type_value(f.ret, false).kind;
+            let shape = self.type_value(f.ret, true);
+            let nkind = shape.kind;
             let rbare = self.native_bare(f.ret);
             let rtext = self.native_ret(f.ret);
             self.serial += 1;
@@ -3738,7 +3810,7 @@ impl Emitter {
                 self.line("  {nw} = {wd} {rbare} {nr} to i64");
                 return self.temp(nw, nkind);
             }
-            return self.temp(nr, nkind);
+            return self.word_as(nr, shape);
         }
         let mut fi: u64 = 0;
         while fi < self.tree.fns.len() {
