@@ -30,7 +30,7 @@ depart {
         second.write(Mixed { small: 9, flag: false, wide: 0.5, inner: a.inner, byte: 1, next: Ptr.null() });
     };
     let bytes: Ptr<u8> = p.cast();
-    say(unsafe("inside the block") { bytes.offset(32).read() });
+    say(unsafe("inside the block") { bytes.offset(28).read() });
     let quot: Ptr<i32> = bytes.offset(20).cast();
     say(unsafe("inside the block") { quot.read() });
     unsafe("inside the block") { quot.write(40) };
