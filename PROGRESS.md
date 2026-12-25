@@ -1,15 +1,15 @@
 # Progress
 
-**Unreleased:** shared libraries for other languages (D-113): `pub extern "C"
-fn`, `train assemble --lib`, `trainc --emit lib` and `trainself --shared`.
-
-**Current version:** 2.3.0 (released 2026-12-25; see the
-[changelog](CHANGELOG.md)), which adds separate module namespaces in the Train-written
+**Current version:** 2.4.0 (released 2026-12-25; see the
+[changelog](CHANGELOG.md)), which adds shared libraries for other languages
+(D-113) and works through the defects of [KNOWN_ISSUES](KNOWN_ISSUES.md):
+evaluation order, float payloads and whole output lines (D-114). Before it: 2.3.0
+(2026-12-25), separate module namespaces in the Train-written
 compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`
 (D-106), generic collections in Railway (D-107), an optimising native back
 end (D-108), completion, references and rename in `trainlsp` (D-109),
 system libraries named by packages (D-110), and running a source file without a
-project (D-112). Before it: 2.2.0
+project (D-112); 2.2.0
 (2026-12-22), platform variants of a carriage (D-101 to D-103), 2.1.0
 (2026-12-22), the Depot release,
 and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for

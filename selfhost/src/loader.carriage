@@ -91,12 +91,53 @@ pub fn prefix_of(bytes: Vec<i64>) -> String {
     s
 }
 
-pub fn text(bytes: Vec<i64>) -> String {
-    let mut s = String.new();
+// The bytes of `s`.
+pub fn bytes(s: String) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
     let mut i: u64 = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c >= 32 && c < 127 { s.push(c as u8 as char); } else { s.push('?'); }
+    while i < s.len() {
+        out.push(s.byte(i) as i64);
+        i += 1;
+    }
+    out
+}
+
+// `bytes` as text for a message: UTF-8 decoded, with `?` for a malformed
+// byte and for a control character, which could drive the terminal.
+pub fn text(bytes: Vec<i64>) -> String {
+    let mut plain = bytes;
+    let mut i: u64 = 0;
+    while i < plain.len() {
+        let c = plain[i];
+        if c < 32 || c == 127 { plain[i] = 63; }
+        // U+0080 to U+009F are controls too.
+        if c == 194 && i + 1 < plain.len() && plain[i + 1] < 160 { plain[i] = 63; }
+        i += 1;
+    }
+    text_between(plain, 0, plain.len())
+}
+
+// The characters of `src[from..to]` as text (UTF-8 decoded; a malformed byte
+// shows as `?`).
+pub fn text_between(src: Vec<i64>, from: u64, to: u64) -> String {
+    let mut s = String.new();
+    let mut i = from;
+    while i < to && i < src.len() {
+        let c = src[i];
+        let mut extra: u64 = 0;
+        let mut v: i64 = c;
+        if c >= 240 { extra = 3; v = c - 240; }
+        else if c >= 224 { extra = 2; v = c - 224; }
+        else if c >= 192 { extra = 1; v = c - 192; }
+        else if c >= 128 { v = 63; }
+        let mut k: u64 = 0;
+        while k < extra && i + 1 < to && i + 1 < src.len() && src[i + 1] >= 128 && src[i + 1] < 192 {
+            i += 1;
+            v = v * 64 + (src[i] - 128);
+            k += 1;
+        }
+        if k < extra || v > 1114111 || (v >= 55296 && v < 57344) { v = 63; }
+        s.push(v as u32 as char);
         i += 1;
     }
     s
@@ -395,6 +436,15 @@ fn kind_code(k: ast.IKind) -> i64 {
     }
 }
 
+// The dotted name of a `board` or `carriage` item.
+fn item_name(k: ast.IKind) -> Vec<i64> {
+    match k {
+        ast.IKind.BoardItem(n) => bytes(n),
+        ast.IKind.CarriageItem(n) => bytes(n),
+        _ => Vec.new(),
+    }
+}
+
 impl Loader {
     fn diag(&mut self, code: String, msg: String, file: u64, start: u64, end: u64) {
         self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: String.new(), label: String.new(), notes: Vec.new() });
@@ -424,21 +474,6 @@ impl Loader {
 
     fn diag_help(&mut self, code: String, msg: String, help: String, file: u64, start: u64, end: u64) {
         self.diags.push(LDiag { code: code, msg: msg, file: file, start: start, end: end, help: help, label: String.new(), notes: Vec.new() });
-    }
-
-    // The dotted name after the leading keyword of the item spanning
-    // `start..end` of module `file` (e.g. `board a.b;` gives `a.b`).
-    fn item_name(&self, file: u64, start: u64, end: u64, keyword: u64) -> Vec<i64> {
-        let src = self.srcs.get(file);
-        let mut out: Vec<i64> = Vec.new();
-        let mut i = start + keyword;
-        while i < end && i < src.len() {
-            let c = src[i];
-            if c == 59 { return out; }
-            if !is_space(c) { out.push(c); }
-            i += 1;
-        }
-        out
     }
 
     // Process module `m`: parse it, validate its `carriage` declaration, and
@@ -512,7 +547,7 @@ impl Loader {
                 self.dress(String.from("expected at the top of the file"), "Start the file with:\n\ncarriage {shown};");
             } else {
                 let item = a.items[first_carriage_at];
-                let declared = self.item_name(m, item.span.start, item.span.end, 8);
+                let declared = item_name(item.kind);
                 if !same(declared, self.names.get(m)) {
                     self.diag(String.from("T0034"), "carriage name `{text(declared)}` does not match its file name `{shown}.carriage`", m, item.span.start, item.span.end);
                     self.dress(String.new(), "Rename the declaration to `carriage {shown};` or rename the file.");
@@ -531,23 +566,23 @@ impl Loader {
             }
         }
 
-        // Boards: each is `board a.b;`, keyword length 5. A module is referred
+        // Boards: each is `board a.b;`. A module is referred
         // to by its last segment, so two boards sharing it collide.
         let mut seen = new_table();
         i = first_item;
         while i < n {
             let item = a.items[i];
             if kind_code(item.kind) == 1 {
-                let target = self.item_name(m, item.span.start, item.span.end, 5);
-                let alias = last_segment(self.item_name(m, item.span.start, item.span.end, 5));
+                let target = item_name(item.kind);
+                let alias = last_segment(item_name(item.kind));
                 if seen.find(alias) >= 0 {
-                    let shown = text(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
+                    let shown = text(last_segment(item_name(item.kind)));
                     self.diag(String.from("T0025"), "a module named `{shown}` is boarded more than once", m, item.span.start, item.span.end);
                     self.dress(String.from("duplicate import"), String.new());
                 } else {
-                    seen.add(last_segment(self.item_name(m, item.span.start, item.span.end, 5)));
+                    seen.add(last_segment(item_name(item.kind)));
                     self.queue(m, target, item.span.start, item.span.end);
-                    let loaded = self.names.find(self.item_name(m, item.span.start, item.span.end, 5));
+                    let loaded = self.names.find(item_name(item.kind));
                     if loaded >= 0 { self.deps.push(loaded as u64); }
                 }
             }

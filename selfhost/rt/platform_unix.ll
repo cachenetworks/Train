@@ -63,6 +63,27 @@ define ptr @tr_stdout() {
   ret ptr %f
 }
 
+; Write the `n` bytes at `text` and a newline to standard output as one unit:
+; the lines of two tasks do not mix. 0 when all was written.
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare i32 @putchar(i32)
+declare void @flockfile(ptr)
+declare void @funlockfile(ptr)
+
+define i32 @tr_say(i64 %text, i64 %n) {
+  %out = call ptr @tr_stdout()
+  %bytes = inttoptr i64 %text to ptr
+  call void @flockfile(ptr %out)
+  %wrote = call i64 @fwrite(ptr %bytes, i64 1, i64 %n, ptr %out)
+  %end = call i32 @putchar(i32 10)
+  call void @funlockfile(ptr %out)
+  %short = icmp ne i64 %wrote, %n
+  %error = icmp slt i32 %end, 0
+  %failed = or i1 %short, %error
+  %r = zext i1 %failed to i32
+  ret i32 %r
+}
+
 define i32 @tr_is_windows() {
   ret i32 0
 }

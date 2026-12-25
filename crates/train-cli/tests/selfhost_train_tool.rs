@@ -1013,6 +1013,21 @@ int main(int argc, char **argv) {
         let empty = run_in(which, tool, &project, None, &["assemble", "--lib", "-q"]);
         assert_eq!(empty.code, 2, "{}", empty.err);
         assert!(empty.err.contains("the library exports nothing"), "{}", empty.err);
+        // `board 3d;` is not Train.
+        let digit = base.join(format!("{which:?}-digit"));
+        write(&digit.join("manifest.freight"), "freight { name: \"3d\", version: \"0.1.0\" }\n");
+        write(&digit.join("src/lib.carriage"), "carriage lib;\n");
+        let refused = run_in(which, tool, &digit, None, &["assemble", "--lib", "-q"]);
+        assert_eq!(refused.code, 2, "{}", refused.err);
+        assert!(refused.err.contains("cannot use the package name `3d`"), "{}", refused.err);
+        // Text outside ASCII reads the same in both tools' messages.
+        let name = run_in(which, tool, &project, None, &["new", "m\u{fc}nchen \u{2192} \u{1b}[1m"]);
+        assert_eq!(name.code, 64, "{}", name.err);
+        // On Windows the Train-written tool receives its arguments in the
+        // system's code page (KNOWN_ISSUES).
+        if which == Which::Rust || cfg!(not(windows)) {
+            assert!(name.err.contains("invalid project name `m\u{fc}nchen \u{2192} "), "{}", name.err);
+        }
         write(
             &project.join("src/inner.carriage"),
             "carriage inner;\npub extern \"C\" fn inner_half(x: f64) -> f64 { x / 2.0 }\n",
@@ -1884,7 +1899,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.3.0",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.4.0",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1902,7 +1917,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.3.0",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.4.0",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {

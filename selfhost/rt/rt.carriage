@@ -46,7 +46,7 @@ unsafe extern "C" fn realloc(block: i64, size: i64) -> i64;
 unsafe extern "C" fn free(block: i64);
 unsafe extern "C" fn memcpy(to: i64, from: i64, size: i64) -> i64;
 unsafe extern "C" fn memcmp(a: i64, b: i64, size: i64) -> i32;
-unsafe extern "C" fn putchar(byte: i32) -> i32;
+unsafe extern "C" fn tr_say(bytes: i64, count: i64) -> i32;
 unsafe extern "C" fn exit(status: i32);
 
 fn peek8(a: i64) -> i64 { unsafe("reads a byte the runtime allocated") { tr_peek8(a) } }
@@ -59,11 +59,6 @@ fn at(base: i64, k: i64) -> i64 { unsafe("an address inside a block the runtime 
 fn slot(base: i64, k: i64, size: i64) -> i64 { unsafe("an address inside a table the runtime allocated") { tr_at(base, k, size) } }
 fn err(c: i64) { unsafe("writes one byte to standard error") { tr_err(c); }; }
 fn quit(status: i32) { unsafe("ends the process") { exit(status); }; }
-
-fn out(c: i64) {
-    let r = unsafe("writes one byte to standard output") { putchar(c as i32) };
-    if r < 0 { quit(102); }
-}
 
 // Runtime state: word `k` of the block in mem.ll.
 //  0 string table   1 string count   2 string capacity   3 string free head + 1
@@ -428,14 +423,8 @@ pub fn str_equal(a: i64, b: i64) -> i64 {
 // Print the string and a newline.
 pub fn str_say(h: i64) -> i64 {
     let o = sv_obj(h);
-    let n = peek(o);
-    let bytes = peek(at(o, 2));
-    let mut i = 0;
-    while i < n {
-        out(peek8(bytes + i));
-        i += 1;
-    }
-    out(10);
+    let failed = unsafe("writes the bytes of a live string") { tr_say(peek(at(o, 2)), peek(o)) };
+    if failed != 0 { quit(102); }
     0
 }
 

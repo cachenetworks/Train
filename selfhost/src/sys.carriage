@@ -2,9 +2,8 @@ carriage sys;
 
 // Operating-system services for the project tool (`train.train`): byte-vector
 // text helpers, files, directories, environment, output redirection, SHA-256
-// and process exit. Text is a `Vec<i64>` of bytes (Train strings have no byte
-// access); `b("...")` makes one from a literal and `t(bytes)` turns one back
-// into a `String` for messages (bytes outside ASCII show as `?`). The `loco_fs_*`
+// and process exit. Text is a `Vec<i64>` of bytes: `b("...")` makes one
+// from a `String` and `t(bytes)` turns one back into a `String` for messages. The `loco_fs_*`
 // functions are in selfhost/rt/fs.ll, `loco_run` in cli.ll and the file reader
 // in io.ll.
 board loader;
@@ -51,36 +50,12 @@ unsafe extern "C" fn loco_text_push(byte: i32);
 unsafe extern "C" fn loco_run() -> i32;
 unsafe extern "C" fn loco_text_exec() -> i32;
 
-fn alphabet() -> String {
-    String.from(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{{|}}~")
-}
-
-// The bytes of a printable-ASCII literal (`\n` and `\t` too).
+// The bytes of `s`.
 pub fn b(s: String) -> Vec<i64> {
-    let table = alphabet();
-    let mut out: Vec<i64> = Vec.new();
-    let mut i: u64 = 0;
-    while i < s.len() {
-        let c = s.slice(i, i + 1);
-        let mut found: i64 = 63;
-        let mut k: u64 = 0;
-        while k < table.len() {
-            if table.slice(k, k + 1) == c {
-                found = (k as i64) + 32;
-                break;
-            }
-            k += 1;
-        }
-        if found == 63 && c == String.from("\n") { found = 10; }
-        if found == 63 && c == String.from("\t") { found = 9; }
-        if found == 63 && c == String.from("\r") { found = 13; }
-        out.push(found);
-        i += 1;
-    }
-    out
+    loader.bytes(s)
 }
 
-// A message form of `bytes`: every byte outside printable ASCII shows as `?`.
+// `bytes` as text for a message (see `loader.text`).
 pub fn t(bytes: Vec<i64>) -> String {
     loader.text(bytes)
 }

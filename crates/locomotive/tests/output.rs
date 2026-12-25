@@ -56,3 +56,33 @@ fn programs_with_workers_still_print() {
     let (code, out, _) = run("workers", src);
     assert_eq!((code, out.as_str()), (Some(0), "main\nworker\n16\n"));
 }
+
+/// A `write` may take only a part of what it is given.
+#[test]
+#[cfg(target_os = "linux")]
+fn short_writes_lose_nothing() {
+    let work = locomotive::private_temp_dir("train-short-write").unwrap();
+    let source = work.join("short.c");
+    std::fs::write(
+        &source,
+        "#include <unistd.h>\n#include <sys/syscall.h>\n\
+         ssize_t write(int fd, const void *p, size_t n) { return syscall(SYS_write, fd, p, n > 7 ? 7 : n); }\n",
+    )
+    .unwrap();
+    let library = work.join("short.so");
+    let built = Command::new("cc").args(["-shared", "-fPIC", "-o"]).args([&library, &source]).status().unwrap();
+    assert!(built.success());
+    // With a worker the program writes unbuffered, without one through the buffer.
+    for (name, extra) in [("buffered", ""), ("direct", "async fn one() -> i64 { 1 }\n")] {
+        let path = work.join(format!("{name}.train"));
+        let src = format!("{extra}depart {{ for i in 0..2000 {{ say(\"line {{i}} of two thousand\"); }} }}");
+        let checked = locomotive::check_source(&path, src);
+        assert_eq!(checked.error_count(), 0);
+        let exe = work.join(name);
+        locomotive::build_executable(&checked, locomotive::OptLevel::Release, &work.join("obj"), &exe).unwrap();
+        let out = Command::new(&exe).env("LD_PRELOAD", &library).output().unwrap();
+        let expected: String = (0..2000).map(|i| format!("line {i} of two thousand\n")).collect();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

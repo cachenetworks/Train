@@ -121,7 +121,7 @@ fn task_handles_must_be_joined_once_and_cannot_escape() {
     let main = p.bodies.iter_mut().find(|b| b.is_main).unwrap();
     main.blocks[joins[1]].term = original;
     let span = main.span;
-    main.blocks[joins[0]].stmts.push(Statement { kind: StmtKind::Print(first_args[0].clone()), span });
+    main.blocks[joins[0]].stmts.push(Statement { kind: StmtKind::Print(vec![first_args[0].clone()]), span });
     assert!(validate(&p, &info).unwrap_err().contains("ordinary value"));
 }
 

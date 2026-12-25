@@ -46,6 +46,9 @@ struct GInst { fidx: u64, args: Vec<Value>, cname: String, ret: Value }
 // the method's own type parameters, after the impl's `nimpl`.
 struct EMeth { key: u32, name: String, node: u32, gnames: Vec<String>, ity: u32, nimpl: u64 }
 
+// A collection and an index into it.
+struct Element { base: Value, index: Value }
+
 // One instantiation of a method of a generic impl.
 struct MInst { mi: u32, args: Vec<Value>, cname: String, ret: Value, selfv: Value, done: bool }
 
@@ -220,10 +223,11 @@ struct Emitter {
     // expression, a block's tail and `return` values.
     efns: Vec<EFn>,
     lifted: String,
-    // Array equality helpers requested so far: `2 * element code`, plus one
-    // for the bitwise variant an enum payload uses.
+    // Element codes of the array equality helpers requested so far.
     eqar: Vec<u32>,
     free: Vec<String>,
+    // The variables the same walk saw written, whole or in part.
+    written: Vec<String>,
     want: u32,
     tail_want: u32,
     ret_want: u32,
@@ -1410,11 +1414,14 @@ impl Emitter {
             // A struct or enum element lives in a heap box the Vec owns, so
             // the box itself is the lvalue. Scalar elements are not places.
             ast.EKind.Index(base, idx) => {
+                let first = self.writes(base, Vec.from([idx]));
+                let mut iv = zero();
+                if first { iv = self.expr(idx); }
                 let b = self.lvalue(base);
                 if b.kind != 4 || b.ecode == ast.none_id() { return self.reject(e.span); }
                 let es = self.ecode_sidx(b.ecode);
                 let ee = self.ecode_eidx(b.ecode);
-                let iv = self.expr(idx);
+                if !first { iv = self.expr(idx); }
                 if es != ast.none_id() || ee != ast.none_id() {
                     let bh = self.targ(b);
                     let ix = self.targ(iv);
@@ -1494,7 +1501,7 @@ impl Emitter {
             let mut rv = self.expr(recv);
             // A `&self` receiver is lent: the caller keeps ownership and the
             // callee neither copies nor frees it. Only by-value `self` is owned.
-            if f.receiver == 1 { rv = self.own(rv); }
+            if f.receiver == 1 { rv = self.own(rv); } else { rv = self.hold(rv, recv, margs); }
             let ta = self.targ(rv);
             list.push_str(ta);
         }
@@ -2424,7 +2431,7 @@ impl Emitter {
             }
         }
         if l.kind == 4 && (op == ast.BinOp.Eq || op == ast.BinOp.Ne) {
-            let callee = self.array_eq(l.ecode, false);
+            let callee = self.array_eq(l.ecode);
             self.serial += 1;
             let x: String = "%r{self.serial}";
             self.line("  {x} = call i64 @{callee}(i64 {a}, i64 {b})");
@@ -2468,7 +2475,8 @@ impl Emitter {
     }
 
     fn binary(&mut self, op: ast.BinOp, left: u32, right: u32) -> Value {
-        let l = self.expr(left);
+        let mut l = self.expr(left);
+        l = self.hold(l, left, Vec.from([right]));
         if op == ast.BinOp.And || op == ast.BinOp.Or {
             let lx = self.ld(l);
             let dst = self.temp(lx, 1);
@@ -2738,7 +2746,8 @@ impl Emitter {
                 _ => {},
             }
         }
-        let rv = self.expr(recv);
+        let mut rv = self.expr(recv);
+        rv = self.hold(rv, recv, margs);
         if rv.kind == 3 {
             if smi != ast.none_id() {
                 let rf = self.tree.fns[self.emeths[smi as u64].node as u64];
@@ -2764,7 +2773,11 @@ impl Emitter {
 
     // The shape of an lvalue path (a local or a field chain), evaluated
     // without emitting; `kind` is -1 when `recv` is not one.
-    fn receiver_shape(&mut self, recv: u32) -> Value {
+    fn receiver_shape(&mut self, recv: u32) -> Value { self.path_shape(recv, false) }
+
+    // `receiver_shape`, with `any` also for elements that are no struct or
+    // enum, which are not lvalues.
+    fn path_shape(&mut self, recv: u32, any: bool) -> Value {
         let e = self.tree.exprs[recv as u64];
         match e.kind {
             ast.EKind.Ident(n) => {
@@ -2773,7 +2786,7 @@ impl Emitter {
                 return shape(self.locals[i as u64].value);
             },
             ast.EKind.Field(base, fname) => {
-                let bs = self.receiver_shape(base);
+                let bs = self.path_shape(base, any);
                 if bs.sidx == ast.none_id() { return no_hint(); }
                 let k = self.efield_index(bs.sidx, fname);
                 if k == ast.none_id() { return no_hint(); }
@@ -2782,10 +2795,10 @@ impl Emitter {
             },
             // A struct or enum element of a Vec or array.
             ast.EKind.Index(base, _) => {
-                let bs = self.receiver_shape(base);
+                let bs = self.path_shape(base, any);
                 if bs.kind != 4 || bs.ecode == ast.none_id() { return no_hint(); }
                 let es = self.ecode_shape(bs.ecode);
-                if es.sidx == ast.none_id() && es.eidx == ast.none_id() { return no_hint(); }
+                if !any && es.sidx == ast.none_id() && es.eidx == ast.none_id() { return no_hint(); }
                 return es;
             },
             _ => { return no_hint(); },
@@ -3149,9 +3162,21 @@ impl Emitter {
         zero()
     }
 
-    fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
+    // `base[idx]`, evaluated. An index that writes the variable comes first, so
+    // the element is one of the new value.
+    fn element(&mut self, base: u32, idx: u32) -> Element {
+        if self.writes(base, Vec.from([idx])) {
+            let iv = self.expr(idx);
+            return Element { base: self.expr(base), index: iv };
+        }
         let b = self.expr(base);
-        let iv = self.expr(idx);
+        Element { base: b, index: self.expr(idx) }
+    }
+
+    fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
+        let at = self.element(base, idx);
+        let b = at.base;
+        let iv = at.index;
         if b.kind != 4 { return self.reject(span); }
         let bh = self.targ(b);
         let ix = self.targ(iv);
@@ -3310,7 +3335,10 @@ impl Emitter {
     }
 
     fn match_emit(&mut self, scrut: u32, arms: Vec<u32>, span: token.Span, id: u32) -> Value {
-        let sv = self.expr(scrut);
+        let mut bodies: Vec<u32> = Vec.new();
+        for aid in arms { bodies.push(self.tree.arms[aid as u64].body); }
+        let mut sv = self.expr(scrut);
+        sv = self.hold(sv, scrut, bodies);
         let done = self.temp(String.from("0"), 0);
         // The result's type is only known once an arm has been emitted, so the
         // arms are collected first and the slot is declared afterwards.
@@ -3902,22 +3930,24 @@ impl Emitter {
                 self.line("  store {ty} {x}, ptr {dst.code}");
                 zero()
             }
+            // The value comes before the target's place: it may replace what
+            // the target is a part of.
             ast.EKind.Field(base, fname) => {
+                let ds = self.path_shape(base, true);
+                if ds.sidx == ast.none_id() { return self.reject(t.span); }
+                let k = self.efield_index(ds.sidx, fname);
+                if k == ast.none_id() { return self.reject(t.span); }
+                let finfo = self.estructs[ds.sidx as u64];
+                let mut fv = Value { code: String.new(), kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: finfo.fecode[k as u64] };
+                if fv.kind == 5 { self.want = fv.ecode; }
+                else if !compound && self.wants_hint(fv) { self.set_hint(rhs, fv); }
+                fv.ecode = ast.none_id();
+                let mut v = self.expr(rhs);
+                if !compound { v = self.own(v); }
                 let dst = self.lvalue(base);
                 if dst.sidx == ast.none_id() { return self.reject(t.span); }
-                let k = self.efield_index(dst.sidx, fname);
-                if k == ast.none_id() { return self.reject(t.span); }
-                let target = self.gep(dst.code, "%St{dst.sidx}", k as u64);
-                let finfo = self.estructs[dst.sidx as u64];
-                let fv = Value { code: target, kind: finfo.fkinds[k as u64], sidx: finfo.fsidx[k as u64], eidx: finfo.feidx[k as u64], ecode: ast.none_id() };
-                if finfo.fkinds[k as u64] == 5 { self.want = finfo.fecode[k as u64]; }
-                else if !compound {
-                    let mut fs = shape(fv);
-                    fs.ecode = finfo.fecode[k as u64];
-                    if self.wants_hint(fs) { self.set_hint(rhs, fs); }
-                }
-                let mut v = self.expr(rhs);
-                if compound { v = self.operation(op, fv, v); } else { v = self.own(v); }
+                fv.code = self.gep(dst.code, "%St{dst.sidx}", k as u64);
+                if compound { v = self.operation(op, fv, v); }
                 if self.owning(fv) { let dl = self.drop_line(fv); self.line(dl); }
                 let ty = self.ctype(fv.sidx, fv.eidx);
                 let x = self.ld(v);
@@ -3925,26 +3955,25 @@ impl Emitter {
                 zero()
             }
             ast.EKind.Index(base, idx) => {
-                let b = self.expr(base);
-                if b.kind != 4 { return self.reject(t.span); }
-                let iv = self.expr(idx);
-                if is_fcode(b.ecode) { self.want = b.ecode - fbase(); }
+                let bs = self.path_shape(base, true);
+                if bs.kind != 4 { return self.reject(t.span); }
+                if is_fcode(bs.ecode) { self.want = bs.ecode - fbase(); }
                 else if !compound {
-                    let es = self.ecode_shape(b.ecode);
+                    let es = self.ecode_shape(bs.ecode);
                     if self.wants_hint(es) { self.set_hint(rhs, es); }
                 }
                 let mut v = self.expr(rhs);
+                if !compound { v = self.own(v); }
+                let at = self.element(base, idx);
+                let bh = self.targ(at.base);
+                let ix = self.targ(at.index);
                 if compound {
-                    let bh0 = self.targ(b);
-                    let ix0 = self.targ(iv);
-                    let raw = self.rt(String.from("vec_get"), "{bh0}, {ix0}");
-                    let cur = self.elem_value(raw, b.ecode);
+                    let raw = self.rt(String.from("vec_get"), "{bh}, {ix}");
+                    let cur = self.elem_value(raw, bs.ecode);
                     v = self.operation(op, cur, v);
-                } else { v = self.own(v); }
+                }
                 let w = self.store_word(v);
                 let ek = self.value_ecode(v);
-                let bh = self.targ(b);
-                let ix = self.targ(iv);
                 self.rt(String.from("vec_set_own"), "{bh}, {ix}, i64 {w}, i64 {ek}");
                 zero()
             }
@@ -4539,7 +4568,6 @@ impl Emitter {
                         let be = self.ecode_eidx(pe);
                         let mut ty: String = "%St{bs}";
                         let mut helper: String = "eq_St{bs}";
-                        if bs != ast.none_id() && self.st_has_float(bs as u64) { helper = "eqb_St{bs}"; }
                         if be != ast.none_id() { ty = "%En{be}"; helper = "eq_En{be}"; }
                         self.line("  %pa{z} = inttoptr i64 %xa{z} to ptr");
                         self.line("  %pb{z} = inttoptr i64 %xb{z} to ptr");
@@ -4548,13 +4576,12 @@ impl Emitter {
                         self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
                     } else if info.vpkinds[v][k] == 4 {
-                        let callee = self.array_eq(pe, true);
+                        let callee = self.array_eq(pe);
                         self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
                         self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
+                    } else if is_float_kind(info.vpkinds[v][k]) {
+                        self.float_eq_line(z, info.vpkinds[v][k]);
                     } else {
-                        // trainc compares enum payload cells as integers, so a
-                        // float payload is equal when its bits are (NaN equals
-                        // NaN, 0.0 differs from -0.0): see D-068.
                         self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
                     }
                     self.line("  %ac{z} = and i1 {acc}, %cd{z}");
@@ -4575,47 +4602,38 @@ impl Emitter {
         while i < self.estructs.len() {
             let info = self.estructs[i];
             if info.ntp > 0 { i += 1; continue; }
-            self.struct_equality(i, false);
-            if self.st_has_float(i) { self.struct_equality(i, true); }
+            self.struct_equality(i);
             i += 1;
         }
         // A helper may ask for the helper of the arrays nested in it.
         let mut ai: u64 = 0;
         while ai < self.eqar.len() {
-            let code = self.eqar[ai];
-            self.array_equality(code / 2, code % 2 == 1);
+            self.array_equality(self.eqar[ai]);
             ai += 1;
         }
     }
 
     // The function that compares two arrays of element code `ecode`:
     // `rt_vec_equal` compares plain words (and arrays of them), `eq_Ar<code>`
-    // compares boxed structs and enums member by member and floats as numbers,
-    // and `eqb_Ar<code>` is the variant under an enum, where trainc compares
-    // floats by their bits (D-068).
-    fn array_eq(&mut self, ecode: u32, bitwise: bool) -> String {
+    // compares boxed structs and enums member by member and floats as numbers.
+    fn array_eq(&mut self, ecode: u32) -> String {
         let mut c = ecode;
         while c != ast.none_id() && c >= vbase() { c = c - vbase(); }
-        if c == ast.none_id() || (c < 1000 && (bitwise || !is_float_kind(c as i64))) { return String.from("rt_vec_equal"); }
-        let mut key = ecode * 2;
-        if bitwise { key += 1; }
+        if c == ast.none_id() || (c < 1000 && !is_float_kind(c as i64)) { return String.from("rt_vec_equal"); }
         let mut found = false;
         let mut i: u64 = 0;
         while i < self.eqar.len() {
-            if self.eqar[i] == key { found = true; }
+            if self.eqar[i] == ecode { found = true; }
             i += 1;
         }
-        if !found { self.eqar.push(key); }
-        if bitwise { return "eqb_Ar{ecode}"; }
+        if !found { self.eqar.push(ecode); }
         "eq_Ar{ecode}"
     }
 
-    fn array_equality(&mut self, ecode: u32, bitwise: bool) {
-        let mut name: String = "eq_Ar{ecode}";
-        if bitwise { name = "eqb_Ar{ecode}"; }
+    fn array_equality(&mut self, ecode: u32) {
         self.serial += 1;
         let z = self.serial;
-        self.line("define i64 @{name}(i64 %a, i64 %b) {{");
+        self.line("define i64 @eq_Ar{ecode}(i64 %a, i64 %b) {{");
         self.line(String.from("entry:"));
         self.line("  %na{z} = call i64 @rt_vec_len(i64 %a)");
         self.line("  %nb{z} = call i64 @rt_vec_len(i64 %b)");
@@ -4631,13 +4649,12 @@ impl Emitter {
         let bs = self.ecode_sidx(ecode);
         let be = self.ecode_eidx(ecode);
         if ecode >= vbase() {
-            let callee = self.array_eq(ecode - vbase(), bitwise);
+            let callee = self.array_eq(ecode - vbase());
             self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
             self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
         } else if bs != ast.none_id() || be != ast.none_id() {
             let mut ty: String = "%St{bs}";
             let mut helper: String = "eq_St{bs}";
-            if bs != ast.none_id() && bitwise && self.st_has_float(bs as u64) { helper = "eqb_St{bs}"; }
             if be != ast.none_id() { ty = "%En{be}"; helper = "eq_En{be}"; }
             self.line("  %pa{z} = inttoptr i64 %xa{z} to ptr");
             self.line("  %pb{z} = inttoptr i64 %xb{z} to ptr");
@@ -4645,7 +4662,7 @@ impl Emitter {
             self.line("  %lb{z} = load {ty}, ptr %pb{z}");
             self.line("  %cc{z} = call i64 @{helper}({ty} %la{z}, {ty} %lb{z})");
             self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
-        } else if is_float_kind(ecode as i64) && !bitwise {
+        } else if is_float_kind(ecode as i64) {
             self.float_eq_line(z, ecode as i64);
         } else {
             self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
@@ -4661,42 +4678,9 @@ impl Emitter {
         self.line(String.from("}}"));
     }
 
-    // Does a struct hold a float, directly or through struct fields? (Enum
-    // fields compare their payload cells as integers either way.)
-    fn st_has_float(&self, i: u64) -> bool {
-        self.st_float_in(i, Vec.new())
-    }
-
-    // `seen` stops at a struct that contains itself through a `Vec`.
-    fn st_float_in(&self, i: u64, seen: Vec<u64>) -> bool {
-        for s in seen.slice(0, seen.len()) { if s == i { return false; } }
-        let mut inner = seen;
-        inner.push(i);
+    fn struct_equality(&mut self, i: u64) {
         let info = self.estructs[i];
-        let mut k: u64 = 0;
-        while k < info.fnames.len() {
-            if is_float_kind(info.fkinds[k]) { return true; }
-            if info.fsidx[k] != ast.none_id() && self.st_float_in(info.fsidx[k] as u64, inner) { return true; }
-            if info.fkinds[k] == 4 {
-                // An array of floats, or of structs that hold one.
-                let mut c = info.fecode[k];
-                while c != ast.none_id() && c >= vbase() { c = c - vbase(); }
-                if c != ast.none_id() && c < 1000 && is_float_kind(c as i64) { return true; }
-                if c != ast.none_id() && c >= 1000 && c < 2000 && self.st_float_in((c - 1000) as u64, inner) { return true; }
-            }
-            k += 1;
-        }
-        false
-    }
-
-    // `eq_St<i>`, or with `bitwise` the `eqb_St<i>` an enum payload uses:
-    // trainc compares everything under an enum as integer cells, so there a
-    // float is equal when its bits are.
-    fn struct_equality(&mut self, i: u64, bitwise: bool) {
-        let info = self.estructs[i];
-        let mut name = String.from("eq_St");
-        if bitwise { name = String.from("eqb_St"); }
-        self.line("define i64 @{name}{i}(%St{i} %a, %St{i} %b) {{");
+        self.line("define i64 @eq_St{i}(%St{i} %a, %St{i} %b) {{");
         self.line(String.from("entry:"));
         let mut acc = String.from("true");
         let mut k: u64 = 0;
@@ -4709,18 +4693,16 @@ impl Emitter {
             self.line("  %xa{z} = extractvalue %St{i} %a, {k}");
             self.line("  %xb{z} = extractvalue %St{i} %b, {k}");
             if fs != ast.none_id() {
-                let mut helper = String.from("eq_St");
-                if bitwise && self.st_has_float(fs as u64) { helper = String.from("eqb_St"); }
-                self.line("  %cc{z} = call i64 @{helper}{fs}({ty} %xa{z}, {ty} %xb{z})");
+                self.line("  %cc{z} = call i64 @eq_St{fs}({ty} %xa{z}, {ty} %xb{z})");
                 self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
             } else if fe != ast.none_id() {
                 self.line("  %cc{z} = call i64 @eq_En{fe}({ty} %xa{z}, {ty} %xb{z})");
                 self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
             } else if info.fkinds[k] == 4 {
-                let callee = self.array_eq(info.fecode[k], bitwise);
+                let callee = self.array_eq(info.fecode[k]);
                 self.line("  %cc{z} = call i64 @{callee}(i64 %xa{z}, i64 %xb{z})");
                 self.line("  %cd{z} = icmp ne i64 %cc{z}, 0");
-            } else if is_float_kind(info.fkinds[k]) && !bitwise {
+            } else if is_float_kind(info.fkinds[k]) {
                 self.float_eq_line(z, info.fkinds[k]);
             } else {
                 self.line("  %cd{z} = icmp eq i64 %xa{z}, %xb{z}");
@@ -4944,6 +4926,47 @@ impl Emitter {
         self.pend(r)
     }
 
+    // The variable the place `id` belongs to; empty when it is no place.
+    fn root_name(&self, id: u32) -> String {
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(n) => n,
+            ast.EKind.Field(base, _) => self.root_name(base),
+            ast.EKind.Index(base, _) => self.root_name(base),
+            _ => String.new(),
+        }
+    }
+
+    // Whether some method called `name` changes its receiver.
+    fn may_mutate(&self, name: String) -> bool {
+        if name == String.from("push") || name == String.from("push_str") || name == String.from("pop") { return true; }
+        let mut i: u64 = 0;
+        while i < self.emeths.len() {
+            if self.emeths[i].name == name && self.tree.fns[self.emeths[i].node as u64].receiver == 3 { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // Whether evaluating `later` can write the variable of the place `place`.
+    fn writes(&mut self, place: u32, later: Vec<u32>) -> bool {
+        let root = self.root_name(place);
+        if root.len() == 0 { return false; }
+        let kept = self.free;
+        self.written = Vec.new();
+        self.free_list(later);
+        self.free = kept;
+        for name in self.written { if name == root { return true; } }
+        false
+    }
+
+    // `v`, read from `place`, is used after `later` is evaluated: a copy when
+    // that can write the variable, whose storage `v` only borrows.
+    fn hold(&mut self, v: Value, place: u32, later: Vec<u32>) -> Value {
+        if !self.owning(v) || !self.writes(place, later) { return v; }
+        let copy = self.own(v);
+        self.pend(copy)
+    }
+
     // Record every name a closure body mentions, nested closures included.
     fn free_expr(&mut self, id: u32) {
         if id == ast.none_id() { return; }
@@ -4955,10 +4978,14 @@ impl Emitter {
             ast.EKind.Cast(x, _) => { self.free_expr(x); },
             ast.EKind.Field(x, _) => { self.free_expr(x); },
             ast.EKind.Binary(_, a, b) => { self.free_expr(a); self.free_expr(b); },
-            ast.EKind.Assign(a, b) => { self.free_expr(a); self.free_expr(b); },
-            ast.EKind.AssignOp(_, a, b) => { self.free_expr(a); self.free_expr(b); },
+            ast.EKind.Assign(a, b) => { self.written.push(self.root_name(a)); self.free_expr(a); self.free_expr(b); },
+            ast.EKind.AssignOp(_, a, b) => { self.written.push(self.root_name(a)); self.free_expr(a); self.free_expr(b); },
             ast.EKind.Index(a, b) => { self.free_expr(a); self.free_expr(b); },
-            ast.EKind.MethodCall(r, _, args) => { self.free_expr(r); self.free_list(args); },
+            ast.EKind.MethodCall(r, m, args) => {
+                if self.may_mutate(m) { self.written.push(self.root_name(r)); }
+                self.free_expr(r);
+                self.free_list(args);
+            },
             ast.EKind.If(c, y, n) => { self.free_expr(c); self.free_block(y); self.free_expr(n); },
             ast.EKind.While(c, b) => { self.free_expr(c); self.free_block(b); },
             ast.EKind.Loop(b) => { self.free_block(b); },
@@ -5392,7 +5419,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
-        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
         core_need: Vec.new(), core_done: 0,
     };
@@ -5411,7 +5438,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
         pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
-        efns: Vec.new(), lifted: String.new(), free: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
+        efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
         core_need: Vec.new(), core_done: 0,
     };

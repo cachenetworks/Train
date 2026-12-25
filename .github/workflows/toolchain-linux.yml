@@ -68,6 +68,18 @@ jobs:
           if [ "${{ matrix.tool }}" = none ]; then tool=""; fi
           python3 scripts/trainself_suite.py inst/trainself --backend ${{ matrix.backend }} $tool
 
+  # The same toolchain on an arm64 machine, from the same seeds.
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie-slim
+    timeout-minutes: 60
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates
+      - uses: actions/checkout@v4
+      - run: python3 scripts/trainself_bootstrap.py --install "$PWD/inst"
+      - run: python3 scripts/trainself_suite.py inst/trainself --backend clang
+      - run: python3 scripts/trainself_tool_check.py inst
+
   # The project tool, formatter, linter and language server as installed.
   tools:
     needs: bootstrap

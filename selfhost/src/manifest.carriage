@@ -8,7 +8,7 @@ carriage manifest;
 //
 // Dependencies are `name: "version"` (Depot) or
 // `name { path: "dir", version: "req" }` (local package). Text is byte vectors
-// (see sys.carriage); messages show non-ASCII bytes as `?`.
+// (see sys.carriage).
 board sys;
 
 pub struct Dep {

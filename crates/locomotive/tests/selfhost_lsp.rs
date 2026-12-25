@@ -91,14 +91,10 @@ fn build_trainlsp(clang: &Path, home: &Path) -> PathBuf {
     } else {
         Command::new(&trainself)
     };
-    command
-        .arg(root.join("selfhost/src/trainlsp.train"))
-        .arg("--clang")
-        .arg(clang)
-        .arg("--link")
-        .arg(home.join("rt/io.ll"))
-        .arg("--link")
-        .arg(home.join("rt/cli.ll"));
+    command.arg(root.join("selfhost/src/trainlsp.train")).arg("--clang").arg(clang);
+    for name in ["fs.ll", fs_platform, "io.ll", "cli.ll"] {
+        command.arg("--link").arg(home.join("rt").join(name));
+    }
     if cfg!(windows) {
         command.args(["--link", "-Wl,/STACK:268435456"]);
     }
@@ -1146,5 +1142,67 @@ fn navigation() {
         assert_eq!(&heading[from..to], *parameter, "in {new}");
     }
     assert!(got[calls.len() + 1]["result"].is_null());
+    let _ = std::fs::remove_dir_all(work);
+}
+
+/// Packages come from `freight.lock`, and a library without a program is
+/// checked too. Names a package declares cannot be renamed from outside it.
+#[test]
+fn packages_and_libraries() {
+    let Some(clang) = clang() else {
+        println!("skipped: clang not found (set TRAIN_CLANG)");
+        return;
+    };
+    let trainlsp = &server(&clang);
+    let work = &std::env::temp_dir().join(format!("trainlsp-packages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(work);
+    let write = |path: &str, text: &str| {
+        let path = work.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        uri_of(&path)
+    };
+    let program = "board geo_kit;\ndepart { say(geo_kit.area(2)); }\n";
+    write(
+        "app/manifest.freight",
+        "freight { name: \"app\", version: \"0.1.0\", dependencies { geo-kit { path: \"../kit\" } } }",
+    );
+    write(
+        "app/freight.lock",
+        "lock-version = 2\n\n[[package]]\nname = \"geo-kit\"\nversion = \"0.1.0\"\npath = \"../kit\"\nchecksum = \"x\"\n",
+    );
+    let main = write("app/src/main.train", program);
+    write("kit/manifest.freight", "freight { name: \"geo-kit\", version: \"0.1.0\" }");
+    let lib = "carriage geo_kit;\nboard deep;\npub fn area(n: i64) -> i64 { n * deep.one() }\n";
+    let deep = "carriage deep;\npub fn one() -> i64 { true }\n";
+    let lib_uri = write("kit/src/lib.carriage", lib);
+    let deep_uri = write("kit/src/deep.carriage", &deep.replace("true", "1"));
+
+    let mut s = Session::new();
+    s.open(&main, program);
+    s.request("textDocument/definition", json!({"textDocument": {"uri": main}, "position": at(program, "area", 1)}));
+    s.request(
+        "textDocument/rename",
+        json!({"textDocument": {"uri": main}, "position": at(program, "area", 1), "newName": "size"}),
+    );
+    let (diagnostics, replies) = normalise(&drive(trainlsp, s.finish(), None));
+    assert!(diagnostics.iter().all(|(_, list)| *list == json!([])), "{diagnostics:?}");
+    let target = replies[1]["result"]["uri"].as_str().unwrap();
+    assert!(target.ends_with("/kit/src/lib.carriage"), "{target}");
+    assert!(replies[2]["error"]["message"].as_str().unwrap().contains("in a library"), "{}", replies[2]);
+
+    // The library on its own: its carriages are checked, whichever is open.
+    let mut s = Session::new();
+    s.open(&lib_uri, lib);
+    s.open(&deep_uri, deep);
+    s.request("textDocument/definition", json!({"textDocument": {"uri": lib_uri}, "position": at(lib, "deep.one", 6)}));
+    let (diagnostics, replies) = normalise(&drive(trainlsp, s.finish(), None));
+    for (uri, list) in &diagnostics {
+        for d in list.as_array().unwrap() {
+            assert_eq!((d["code"].as_str(), uri.as_str()), (Some("T0021"), deep_uri.as_str()), "{d}");
+        }
+    }
+    assert!(diagnostics.iter().any(|(_, list)| *list != json!([])), "the edited carriage is wrong");
+    assert_eq!(replies[1]["result"]["uri"], deep_uri.as_str());
     let _ = std::fs::remove_dir_all(work);
 }

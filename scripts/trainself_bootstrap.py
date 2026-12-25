@@ -288,12 +288,13 @@ def install_tools(final, target, clang):
     stack = ["--link", stack_option(clang)] if WINDOWS else ["--link", MACOS_STACK] if MACOS else []
     fs_platform = FS_PLATFORM
     tools = (
-        # The formatter and the project tool need the file system, io and cli shims.
+        # The formatter, the project tool and the language server need the file
+        # system, io and cli shims.
         ("trainfmt", FMT_ENTRY, ("fs.ll", fs_platform, "io.ll", "cli.ll")),
         # trainlint reads files itself: the io and command-line shims.
         ("trainlint", LINT_ENTRY, ("io.ll", "cli.ll")),
         ("train", TOOL, ("fs.ll", fs_platform, "io.ll", "cli.ll")),
-        ("trainlsp", os.path.join(SELF, "src", "trainlsp.train"), ("io.ll", "cli.ll")),
+        ("trainlsp", os.path.join(SELF, "src", "trainlsp.train"), ("fs.ll", fs_platform, "io.ll", "cli.ll")),
     )
     for name, entry, shims in tools:
         out = os.path.join(target, name + SUFFIX)

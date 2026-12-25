@@ -1,0 +1,42 @@
+// Parts are evaluated from left to right, and each keeps the value it had
+// then. An assignment evaluates its value before the indexes of its target.
+fn g(a: i64, b: i64) -> i64 { a * 10 + b }
+struct P { a: i64, b: i64 }
+enum E { V(i64, i64) }
+fn len2(s: String, n: u64) -> u64 { s.len() * 10 + n }
+struct C { n: i64 }
+struct R { v: Vec<i64> }
+enum F { A(String), B }
+impl C { fn up(&mut self) -> i64 { self.n += 1; self.n } fn mix(&self, k: i64) -> i64 { self.n * 10 + k } }
+depart {
+    let mut n = 1;
+    say(g(n, { n = 5; 1 }));
+    n = 1; say(n + { n = 5; 1 });
+    n = 1; let p = P { a: n, b: { n = 5; 1 } }; say(p.a);
+    n = 1; let q = [n, { n = 5; 1 }]; say(q[0]);
+    n = 1; let e = E.V(n, { n = 5; 1 }); match e { E.V(x, y) => say(x) }
+    n = 1; let v = Vec.from([n, { n = 5; 1 }]); say(v[0]);
+    n = 1; say(n < { n = 5; 3 });
+    let mut c = C { n: 1 }; say(g(c.n, c.up()));
+    c = C { n: 1 }; say(c.mix(c.up()));
+    c = C { n: 1 }; say(c.n + c.up());
+    let mut i: u64 = 0; let a = [7, 8, 9]; say(g(a[i], { i = 2; 1 }));
+    let mut s = String.from("ab"); say(len2(s, { s.push('c'); s.len() }));
+    let mut w = Vec.from([1, 2]); w[0] = { w = Vec.from([5, 6]); 9 }; say(w[0] + w[1]);
+    n = 1; let t: String = "{n} {({ n = 5; 1 })}"; say(t);
+    n = 1; let add: fn(i64, i64) -> i64 = |x, y| x * 10 + y; say(add(n, { n = 5; 1 }));
+    let mut k: u64 = 0; let b = Vec.from([7, 8, 9]); say(b[k] + { k = 2; 1 });
+    let mut z = [1, 2]; let y = z; z[0] = 5; say(y[0]);
+    n = 3; for j in n..{ n = 5; 6 } { say(j); break; }
+    n = 1; n += { n = 5; 1 }; say(n);
+    let mut d = [1, 2]; let mut h: u64 = 0; d[h] = { h = 1; 9 }; say(d[0]); say(d[1]);
+    // What a later part replaces is not read through storage already freed.
+    let mut v2 = Vec.from([1, 2]); say(v2[{ v2 = Vec.from([5, 6]); 0 }]);
+    let mut r = R { v: Vec.from([1, 2]) }; r.v[0] = { r.v.push(3); 9 }; say(r.v[0] + r.v[2]);
+    let mut t2: Vec<Vec<i64>> = Vec.from([Vec.from([1])]);
+    t2[0][0] = { t2 = Vec.from([Vec.from([4]), Vec.from([5])]); 9 }; say(t2[0][0] + t2[1][0]);
+    let mut ps = Vec.from([C { n: 1 }]); ps[0].n = { ps = Vec.from([C { n: 7 }, C { n: 8 }]); 5 }; say(ps[0].n + ps[1].n);
+    let mut u = String.from("abc"); say(u.slice(0, { u = String.from("xy"); 1 }));
+    let mut e2 = F.A(String.from("x"));
+    match e2 { F.A(text) => { e2 = F.B; say(text); } F.B => {} }
+}

@@ -84,6 +84,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import tarfile
 import threading
@@ -1327,6 +1328,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+        if self.headers.get("Content-Length", "0") != "0":
+            self._linger()
+
+    def _linger(self):
+        """Read and drop what is left of a refused upload, for two seconds at
+        most: closing on unread data resets the connection, and the client may
+        lose the answer."""
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 2
+            while (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                if not self.connection.recv(65536):
+                    break
+        except OSError:
+            pass  # the client is gone
 
     do_GET = _serve
     do_PUT = _serve

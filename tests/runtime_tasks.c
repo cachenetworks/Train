@@ -2,6 +2,10 @@
 #include <assert.h>
 #include "../crates/locomotive/collections.c"
 
+// A frame, as a compiled function opens and closes one.
+static U enter(void) { return train_collection(14, NULL, 0, 0, 0); }
+static void leave(U frame) { train_collection(16, (Buffer *)frame, 0, 0, 0); }
+
 typedef struct Task Task;
 typedef uint64_t (*Worker)(const uint64_t *);
 extern Task *train_spawn(Worker fn, const uint64_t *input, uint64_t count);
@@ -16,14 +20,15 @@ extern uint64_t train_listen(uint64_t channel);
 static uint64_t producer(const uint64_t *args) {
     uint64_t n = args[0];
     assert(!head);
-    Buffer *local = allocate(8, 1);
+    U frame = enter();
+    Buffer *local = allocate(8, 1, 8, 0)->buffer;
     local->data[0] = 42;
     for (int i = 0; i < 100; ++i) {
         train_emit(1, (uint64_t)(n + i));
         train_emit(2, (uint64_t)i);
     }
     assert(local->data[0] == 42);
-    leave_frame(NULL, NULL, 0);
+    leave(frame);
     assert(!head);
     return n;
 }
@@ -31,12 +36,13 @@ static uint64_t producer(const uint64_t *args) {
 static uint64_t consumer(const uint64_t *args) {
     uint64_t n = args[0];
     assert(!head);
-    allocate(16, 8);
+    U frame = enter();
+    allocate(16, 8, 16, 0);
     for (int i = 0; i < 100; ++i) {
         assert(train_listen(2) == (uint64_t)i);
         assert(train_listen(1) == (uint64_t)(n + i));
     }
-    leave_frame(NULL, NULL, 0);
+    leave(frame);
     assert(!head);
     return n;
 }
@@ -86,7 +92,8 @@ int main(int argc, char **argv) {
         train_join(b);
         return 1; // A panic must terminate the process before either join returns.
     }
-    Buffer *parent = allocate(4, 1);
+    U frame = enter();
+    Buffer *parent = allocate(4, 1, 4, 0)->buffer;
     parent->data[0] = 17;
     Allocation *base = head;
     for (int i = 0; i < 100; ++i) {
@@ -109,7 +116,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < 200; ++j) assert(received[0][j] + received[1][j] == 1);
         assert(head == base && parent->data[0] == 17);
     }
-    leave_frame(NULL, NULL, 0);
+    leave(frame);
     assert(!head);
     // Process-exit cleanup also releases messages that were never received.
     train_emit(3, 1);

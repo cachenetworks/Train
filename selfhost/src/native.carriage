@@ -45,6 +45,7 @@ carriage native;
 // outdated (`versioned_text`). The entry point calls `__libc_start_main`, so the C
 // library is initialised as for any other program. A thread-local variable
 // is addressed from `fs` (`PT_TLS`, local-exec model).
+board loader;
 
 // From selfhost/rt/cli.ll: a buffer for a number's text, and the double it spells.
 unsafe extern "C" fn loco_num_clear();
@@ -175,6 +176,20 @@ fn arg_reg(i: i64) -> i64 {
     if i == 3 { return 1; }
     if i == 4 { return 8; }
     9
+}
+
+// The program loader the executables name: glibc's.
+fn interpreter() -> Vec<i64> { loader.bytes(String.from("/lib64/ld-linux-x86-64.so.2")) }
+
+// Whether the executables written here run on this machine: `own`, the running
+// tool, is an ELF64 little-endian x86-64 executable for System V or Linux (the
+// header of its file says so), and glibc's program loader is there (musl
+// systems have none).
+pub fn runs_here(own: Vec<i64>) -> bool {
+    let head = loader.read_head(own, 20);
+    head.len() == 20 && head[0] == 127 && head[1] == 69 && head[2] == 76 && head[3] == 70
+        && head[4] == 2 && head[5] == 1 && (head[7] == 0 || head[7] == 3)
+        && head[18] == 62 && head[19] == 0 && loader.exists(interpreter())
 }
 
 struct Gen {
@@ -5885,8 +5900,7 @@ impl Gen {
         } else {
             self.phdr(0, 0, 0, 0, 0, 0, 0);
         }
-        // "/lib64/ld-linux-x86-64.so.2"
-        self.ostr(Vec.from([47, 108, 105, 98, 54, 52, 47, 108, 100, 45, 108, 105, 110, 117, 120, 45, 120, 56, 54, 45, 54, 52, 46, 115, 111, 46, 50]));
+        self.ostr(interpreter());
         self.pad_to(ro_start());
         let mut i: i64 = 0;
         while i < self.ro.len() as i64 {

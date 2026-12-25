@@ -96,8 +96,8 @@ pub struct Statement {
 #[derive(Debug, Clone)]
 pub enum StmtKind {
     Assign(Place, Rvalue),
-    /// Write a value of a displayable type to standard output.
-    Print(Operand),
+    /// Write values of displayable types to standard output, as one unit.
+    Print(Vec<Operand>),
     /// An intrinsic that modifies the `String`/`Vec` at `place` (making its
     /// buffer unique first), optionally producing a value into `dest`.
     MutIntrinsic {
@@ -333,7 +333,7 @@ pub fn validate(program: &Program, info: &TypeInfo) -> Result<(), String> {
                         Rvalue::Capture(_) => Ok(()),
                         Rvalue::Discriminant(p) => check_place(p, false),
                     }),
-                    StmtKind::Print(o) => check_op(o),
+                    StmtKind::Print(ops) => ops.iter().try_for_each(check_op),
                     StmtKind::MutIntrinsic { place, args, dest, .. } => check_place(place, true)
                         .and_then(|_| args.iter().try_for_each(check_op))
                         .and_then(|_| dest.as_ref().map_or(Ok(()), |d| check_place(d, true))),
@@ -434,7 +434,9 @@ pub fn print(program: &Program) -> String {
             for s in &b.stmts {
                 let text = match &s.kind {
                     StmtKind::Assign(p, rv) => format!("{} = {};", show_place(p), show_rvalue(rv)),
-                    StmtKind::Print(o) => format!("print({o});"),
+                    StmtKind::Print(ops) => {
+                        format!("print({});", ops.iter().map(|o| o.to_string()).collect::<Vec<_>>().join(", "))
+                    }
                     StmtKind::MutIntrinsic { op, place, args, dest } => {
                         let a: Vec<String> = args.iter().map(|a| a.to_string()).collect();
                         let d = dest.as_ref().map(|d| format!("{} = ", show_place(d))).unwrap_or_default();
