@@ -74165,7 +74165,7 @@ entry:
   %r45578 = load i64, ptr %t45575
   %r45579 = call i64 @rt_str_push_char(i64 %r45578, i64 46)
   %r45580 = load i64, ptr %t45575
-  %r45581 = call i64 @rt_str_push_char(i64 %r45580, i64 51)
+  %r45581 = call i64 @rt_str_push_char(i64 %r45580, i64 52)
   %r45582 = load i64, ptr %t45575
   %r45583 = call i64 @rt_str_push_char(i64 %r45582, i64 46)
   %r45584 = load i64, ptr %t45575

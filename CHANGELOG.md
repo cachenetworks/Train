@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
+Libraries that other languages can load, and the list of known issues worked
+through. Two results change: see "Changed" before upgrading.
+
 ### Added
 
 - **Libraries for other languages** (D-113): `pub extern "C" fn` exports a
