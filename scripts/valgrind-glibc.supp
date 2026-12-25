@@ -9,3 +9,13 @@
    fun:get_cached_stack
    fun:allocate_stack
 }
+# Two tasks print: fwrite fills the buffer of stdout under the lock of the
+# stream (tr_say also holds it, with flockfile). That lock is internal to glibc
+# and DRD cannot see it. Only accesses made inside fwrite are covered.
+{
+   glibc-fwrite-stream-lock
+   drd:ConflictingAccess
+   ...
+   fun:_IO_file_xsputn*
+   fun:fwrite
+}
