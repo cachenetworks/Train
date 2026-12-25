@@ -429,6 +429,42 @@ impl FnGen<'_, '_> {
         };
         Ok(vec![v])
     }
+    /// A C function with `...`. Cranelift has no variadic calls, so the
+    /// runtime makes them: `train_variadic` takes the arguments as words.
+    fn variadic_call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        key: &str,
+        args: &[Value],
+        types: &[Ty],
+        named: usize,
+        ret: Ty,
+    ) -> R<Vals> {
+        let words: Vec<Value> = args
+            .iter()
+            .zip(types)
+            .map(|(&v, &t)| if self.info().pointee(t).is_some() { v } else { Self::wide(b, v, t) })
+            .collect();
+        let floats = types.iter().enumerate().filter(|(_, t)| t.is_float()).fold(0i64, |m, (i, _)| m | 1 << i);
+        let slot = Self::new_slot(b, words.len());
+        let list = b.ins().stack_addr(types::I64, slot, 0);
+        Self::store_cells(b, list, &words);
+        let f = self.func_ref(b, self.g.fns[key]);
+        let mut params = vec![b.ins().func_addr(types::I64, f)];
+        params.extend([named, args.len()].map(|n| b.ins().iconst(types::I64, n as i64)));
+        params.push(list);
+        params.push(b.ins().iconst(types::I64, floats));
+        let sig = self.g.sig(&[types::I64; 5], &[types::I64]);
+        let id = self.g.module.declare_function("train_variadic", Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let f = self.func_ref(b, id);
+        let call = b.ins().call(f, &params);
+        let v = b.inst_results(call)[0];
+        Ok(match self.leaves(ret).first() {
+            None => vec![],
+            Some(&t) if t == types::I64 => vec![v],
+            Some(&t) => vec![b.ins().ireduce(t, v)],
+        })
+    }
     fn tir_term(
         &mut self,
         b: &mut FunctionBuilder,
@@ -486,6 +522,10 @@ impl FnGen<'_, '_> {
                 if let (Some(w), Some((Receiver::RefMut, _))) = (writeback, sig.receiver) {
                     self.tir_place(b, body, w)?;
                 }
+                // The rest of a variadic call; C gets these types too.
+                for a in args.iter().skip(wants.len()) {
+                    wants.push(body.operand_ty(self.info(), a));
+                }
                 let mut vals = Vec::new();
                 for (i, (a, &w)) in args.iter().zip(&wants).enumerate() {
                     let v = self.tir_operand(b, body, a, w)?;
@@ -499,7 +539,11 @@ impl FnGen<'_, '_> {
                         vals.extend(v);
                     }
                 }
-                let mut results = self.native_call(b, func, &vals, sig.ret)?;
+                let mut results = if self.info().variadic.contains(func) {
+                    self.variadic_call(b, func, &vals, &wants, sig.params.len(), sig.ret)?
+                } else {
+                    self.native_call(b, func, &vals, sig.ret)?
+                };
                 if foreign {
                     let fflush = self.g.module.declare_func_in_func(self.g.rt().fflush, b.func);
                     let all = b.ins().iconst(types::I64, 0);
@@ -650,7 +694,8 @@ impl FnGen<'_, '_> {
                     let exports = &self.info().exports;
                     let key = exports.iter().find(|(s, _)| s == symbol).map(|(_, k)| k.clone());
                     let sig = self.g.foreign_sig(&key.ok_or("a callback that is not exported")?);
-                    let id = self.g.module.declare_function(symbol, Linkage::Export, &sig).map_err(|e| e.to_string())?;
+                    let id =
+                        self.g.module.declare_function(symbol, Linkage::Export, &sig).map_err(|e| e.to_string())?;
                     let f = self.g.module.declare_func_in_func(id, b.func);
                     vec![b.ins().func_addr(types::I64, f)]
                 }

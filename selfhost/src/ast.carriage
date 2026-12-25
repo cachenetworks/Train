@@ -381,6 +381,8 @@ pub struct ParamNode {
 pub struct FnNode {
     pub public: bool,
     pub is_unsafe: bool,
+    // A C import that takes more arguments after its parameters: `...`.
+    pub variadic: bool,
     pub is_foreign: bool,
     pub is_async: bool,
     // `pub extern "C"`: also callable from C, by its bare name.

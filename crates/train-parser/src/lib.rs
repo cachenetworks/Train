@@ -416,7 +416,13 @@ impl Parser<'_> {
             self.expect(&T::Comma, "after the `self` parameter")?;
         }
         let mut params = Vec::new();
+        let mut variadic = false;
         while !self.at(&T::RParen) {
+            // C needs a named parameter to find the others.
+            if foreign && !params.is_empty() && self.eat(&T::Ellipsis) {
+                variadic = true;
+                break;
+            }
             let pstart = self.span();
             let mutable = self.eat(&T::Keyword(Kw::Mut));
             let (pname, _) = self.ident("for a parameter name")?;
@@ -444,6 +450,7 @@ impl Parser<'_> {
             unsafe_fn: false,
             public,
             exported: false,
+            variadic,
             name,
             name_span,
             generics,

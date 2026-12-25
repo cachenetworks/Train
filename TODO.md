@@ -141,7 +141,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
   - [x] C strings as results: `Ptr<u8>` and a copy into a `String`
   - [ ] C structs and unions with the layout of C, through pointers and by value
   - [x] Callbacks: a `pub extern "C" fn` passed to C as a function pointer
-  - [ ] Variadic imports such as `printf`
+  - [x] Variadic imports such as `printf`
   - [ ] Bindings written from a C header (`train bind`)
 - [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110)
 - [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)

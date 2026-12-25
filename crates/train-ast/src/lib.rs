@@ -80,6 +80,8 @@ pub enum FunctionKind {
 pub struct FnDecl {
     pub kind: FunctionKind,
     pub unsafe_fn: bool,
+    /// A C import that takes more arguments after its parameters: `...`.
+    pub variadic: bool,
     /// Declared `pub`: callable from other modules.
     pub public: bool,
     /// Declared `pub extern "C"`: also callable from C, by its bare name.

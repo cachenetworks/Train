@@ -457,6 +457,8 @@ pub struct TypeInfo {
     pub native: HashMap<String, Native>,
     /// `pub extern "C"` functions as (C symbol, function key), in source order.
     pub exports: Vec<(String, String)>,
+    /// Keys of the C imports that end in `...`.
+    pub variadic: std::collections::HashSet<String>,
     pub ownership_syntax: bool,
     pub explicit_moves: bool,
     /// Type of every expression, indexed by `ExprId`.
@@ -1898,13 +1900,18 @@ impl Checker {
                     self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result",f.span));
                     return;
                 }
+                let named = |t: &Ty| !t.is_float() && !matches!(t, Ty::Fn(_));
+                if f.variadic && (sig.params.len() > 8 || !sig.params.iter().all(named) || sig.ret.is_float()) {
+                    self.err(Diagnostic::error("T0085", "a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function", f.span));
+                    return;
+                }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {
                     matches!(kind, Native::Import(symbol) if symbol == &f.name)
-                        && self
-                            .info
-                            .fns
-                            .get(other)
-                            .is_some_and(|existing| existing.params != sig.params || existing.ret != sig.ret)
+                        && self.info.fns.get(other).is_some_and(|existing| {
+                            existing.params != sig.params
+                                || existing.ret != sig.ret
+                                || self.info.variadic.contains(other) != f.variadic
+                        })
                 });
                 if conflicting {
                     self.err(Diagnostic::error("T0085", "conflicting signatures for the same C symbol", f.span));
@@ -1915,6 +1922,9 @@ impl Checker {
                     return;
                 }
                 self.info.native.insert(key.clone(), Native::Import(f.name.clone()));
+                if f.variadic {
+                    self.info.variadic.insert(key.clone());
+                }
                 self.add_fn(key, sig, &f.name, f.span);
             }
             FunctionKind::Train => unreachable!(),
@@ -3936,6 +3946,24 @@ impl Checker {
         self.check_unsafe(sig, method, span);
     }
 
+    /// The arguments in the place of a `...`, after `named` others.
+    fn check_extra(&mut self, args: &[Expr], named: usize, span: Span) {
+        if named + args.len() > 16 && !args.is_empty() {
+            self.err(Diagnostic::error("T0085", "a call of a C function with `...` takes at most 16 arguments", span));
+        }
+        for a in args {
+            let ty = self.expr(a, None);
+            let plain = ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Str | Ty::Error | Ty::Never);
+            if !plain && self.info.pointee(ty).is_none() {
+                self.err(
+                    Diagnostic::error("T0085", format!("a `{ty}` cannot be passed for `...`"), a.span).help(
+                        "Pass a number, `bool`, `Ptr` or literal text. `s.to_c()` makes a C string of a `String`.",
+                    ),
+                );
+            }
+        }
+    }
+
     /// C can only call a function that has a C entry point.
     fn check_callbacks(&mut self, args: &[Expr], params: &[Ty]) {
         for (a, _) in args.iter().zip(params).filter(|(_, p)| matches!(p, Ty::Fn(_))) {
@@ -4089,7 +4117,9 @@ impl Checker {
             let init = vec![None; g.params.len()];
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
         }
-        self.check_args(args, &sig.params, &format!("`{callee}`"), span);
+        let extra = if self.info.variadic.contains(&target) { sig.params.len().min(args.len()) } else { args.len() };
+        self.check_args(&args[..extra], &sig.params, &format!("`{callee}`"), span);
+        self.check_extra(&args[extra..], extra, span);
         if matches!(self.info.native.get(&target), Some(Native::Import(_))) {
             self.check_callbacks(args, &sig.params);
         }

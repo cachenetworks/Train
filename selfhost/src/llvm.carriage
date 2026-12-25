@@ -1850,6 +1850,7 @@ impl Emitter {
         if f.has_ret {
             ret = self.native_ret(f.ret);
         }
+        if f.variadic { params.push_str(", ..."); }
         self.line("declare {ret} @{f.name}({params})");
     }
 
@@ -3871,8 +3872,35 @@ impl Emitter {
                 nlist.push_str(part);
                 nj += 1;
             }
+            let mut ctype = String.new();
+            if f.variadic {
+                // A variadic call names the types of the parameters. The other
+                // arguments are words, and doubles.
+                for pid in f.params {
+                    if ctype.len() > 0 { ctype.push_str(", "); }
+                    ctype.push_str(self.native_bare(self.tree.params[pid as u64].ty));
+                }
+                ctype = "({ctype}, ...) ";
+                while nj < vals.len() {
+                    let v = vals[nj];
+                    let x = self.ld(word_of(v));
+                    let mut part: String = ", i64 {x}";
+                    if v.kind == 3 && v.sidx == ast.none_id() && v.eidx == ast.none_id() {
+                        let text = self.rt(String.from("str_cstr"), "i64 {x}");
+                        part = ", i64 {text}";
+                    }
+                    if v.kind == 113 { let d = self.fl_to(x, false); part = ", double {d}"; }
+                    if v.kind == 112 {
+                        let d = self.fl_to(x, true);
+                        self.line("  {d}d = fpext float {d} to double");
+                        part = ", double {d}d";
+                    }
+                    nlist.push_str(part);
+                    nj += 1;
+                }
+            }
             if !f.has_ret {
-                self.line("  call void @{name}({nlist})");
+                self.line("  call void {ctype}@{name}({nlist})");
                 return zero();
             }
             let shape = self.type_value(f.ret, true);
@@ -3881,7 +3909,7 @@ impl Emitter {
             let rtext = self.native_ret(f.ret);
             self.serial += 1;
             let nr: String = "%r{self.serial}";
-            self.line("  {nr} = call {rtext} @{name}({nlist})");
+            self.line("  {nr} = call {rtext} {ctype}@{name}({nlist})");
             if rbare == String.from("float") || rbare == String.from("double") {
                 let fw = self.fl_from(nr, rbare == String.from("float"));
                 return self.temp(fw, nkind);

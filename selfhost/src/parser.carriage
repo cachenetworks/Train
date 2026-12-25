@@ -67,8 +67,8 @@ struct Parser {
 // The spelling of the punctuation or keyword token with tag `t`.
 fn symbol(t: u32) -> String {
     // Space-separated, in tag order from 10.
-    let names = String.from("( ) {{ }} [ ] , ; : :: . .. ..= -> => + - * / % = == != < <= > >= && || ! & += -= *= /= %= | ? ");
-    if t >= 10 && t <= 47 {
+    let names = String.from("( ) {{ }} [ ] , ; : :: . .. ..= -> => + - * / % = == != < <= > >= && || ! & += -= *= /= %= | ? ... ");
+    if t >= 10 && t <= 48 {
         let mut skip = t - 10;
         let mut from: u64 = 0;
         let mut i: u64 = 0;
@@ -654,6 +654,7 @@ impl Parser {
         let generics = self.generics();
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
+        let mut variadic = false;
         let mut params: Vec<u32> = Vec.new();
         let recv_start = self.cur_span();
         if self.at(1) && self.is_self(self.pos) {
@@ -676,6 +677,11 @@ impl Parser {
         }
         loop {
             if self.at(11) || self.peek_tag() == 0 {
+                break;
+            }
+            // C needs a named parameter to find the others.
+            if foreign && params.len() > 0 && self.eat(48) {
+                variadic = true;
                 break;
             }
             let p = self.param();
@@ -709,6 +715,7 @@ impl Parser {
             is_foreign: foreign,
             is_async: is_async,
             exported: false,
+            variadic: variadic,
             name: name,
             generics: generics,
             receiver: receiver,

@@ -59,6 +59,7 @@ fn kc(k: token.TokKind) -> i64 {
         token.TokKind.Pipe => 42,
         token.TokKind.Question => 43,
         token.TokKind.Eof => 44,
+        token.TokKind.Ellipsis => 45,
         token.TokKind.Keyword(w) => {
             match w {
                 token.Kw.Fn => 100,

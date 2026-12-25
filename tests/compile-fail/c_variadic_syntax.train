@@ -1,0 +1,5 @@
+// error: T0010 T0010
+unsafe extern "C" fn none(...) -> i32;
+fn ordinary(x: i32, ...) -> i32 { x }
+
+depart {}

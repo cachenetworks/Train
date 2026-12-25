@@ -1037,6 +1037,20 @@ types. The argument is the name of a `pub extern "C" fn` (11.7) of the same
 carriage: nothing else has a C entry point, so a closure, a variable or another
 function is `T0085`. State reaches the callback through a `Ptr` that C hands on.
 
+#### Variable arguments
+
+```train
+unsafe extern "C" fn snprintf(to: Ptr<u8>, size: u64, format: str, ...) -> i32;
+```
+
+An import whose last parameter is `...` takes more arguments after the named ones: numbers,
+`bool`, `Ptr` and literal text (a `String` goes through `to_c()`). C receives
+an integer or `bool` as a 64-bit value extended from its type, of which it reads the part that its format
+names, and an `f32` as a `double`. There is at least one named parameter and at
+most 8; neither they nor the result are floats or functions; a call has at most 16
+arguments (`T0085`). Nothing compares the arguments with the format: `%s` with a
+number is undefined behaviour, as in C.
+
 Projects and tickets can supply the same inputs in `manifest.freight`:
 
 ```text
@@ -1048,9 +1062,8 @@ freight {
 ```
 
 Relative paths resolve from the project root, and aliases determine link order
-lexicographically. Absolute paths are also allowed. Structs by value,
-variadics, aggregate layouts and automatic library discovery remain
-*Proposed*.
+lexicographically. Absolute paths are also allowed. Structs by value
+and automatic library discovery remain *Proposed*.
 
 ### 11.7 C exports and shared libraries
 

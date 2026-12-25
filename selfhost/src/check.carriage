@@ -1266,7 +1266,16 @@ impl Checker {
                 self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result"), f.span);
                 return;
             }
-            if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
+            let mut unnamed = params.len() > 8 || float_type(ret);
+            for p in params {
+                if float_type(p) || self.c_callback(p) { unnamed = true; }
+            }
+            if f.variadic && unnamed {
+                self.diag(String.from("T0085"), String.from("a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function"), f.span);
+                return;
+            }
+            if existing != ast.none_id() && self.functions[existing as u64].foreign
+                && (!same_signature(self.functions[existing as u64], params, ret) || self.tree.fns[self.functions[existing as u64].node as u64].variadic != f.variadic) {
                 self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
                 return;
             }
@@ -4267,6 +4276,7 @@ impl Checker {
         let assert_call = id == String.from("assert");
         let mut parameters: Vec<Ty> = Vec.new();
         let mut foreign = false;
+        let mut variadic = false;
         let mut ret = Ty.Unit;
         if say {
             if args.len() == 1 { self.say_arg = args[0]; }
@@ -4298,6 +4308,7 @@ impl Checker {
             parameters = f.params;
             ret = f.ret;
             foreign = f.foreign;
+            variadic = self.tree.fns[f.node as u64].variadic;
             if f.is_async {
                 self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), callee_at);
             }
@@ -4313,7 +4324,7 @@ impl Checker {
             for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
             return Ty.Unit;
         }
-        if args.len() != count {
+        if args.len() != count && !(variadic && args.len() > count) {
             self.diag(String.from("T0023"), "`{plain_name(id)}` takes {count} argument(s) but {args.len()} were supplied", span);
             self.label(String.from("wrong number of arguments"));
         }
@@ -4323,6 +4334,10 @@ impl Checker {
             let mut want = Ty.Infer;
             if i < count { want = parameters[i]; }
             let actual = self.check_expr(args[i], want);
+            if variadic && i >= count && actual != Ty.Error && actual != Ty.Never && actual != Ty.Text && !self.c_scalar(actual) {
+                self.diag(String.from("T0085"), "a `{self.tname(actual)}` cannot be passed for `...`", self.tree.wide[args[i] as u64]);
+                self.help(String.from("Pass a number, `bool`, `Ptr` or literal text. `s.to_c()` makes a C string of a `String`."));
+            }
             if foreign && actual != Ty.Error {
                 match want { Ty.Fn(_) => { callbacks.push(args[i]); }, _ => {} }
             }
@@ -4330,6 +4345,9 @@ impl Checker {
                 self.diag(String.from("T0021"), "cannot display a value of type `{self.tname(actual)}`", self.tree.wide[args[i] as u64]);
             }
             i += 1;
+        }
+        if variadic && args.len() > count && args.len() > 16 {
+            self.diag(String.from("T0085"), String.from("a call of a C function with `...` takes at most 16 arguments"), span);
         }
         self.check_callbacks(callbacks);
         ret

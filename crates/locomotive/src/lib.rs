@@ -751,8 +751,10 @@ fn link_debug(
     use object::{Object, ObjectSymbol};
     let bytes = std::fs::read(object).map_err(|e| CompileError::Io(object.to_owned(), e))?;
     let file = object::File::parse(&bytes[..]).map_err(|e| CompileError::Link(e.to_string()))?;
-    let needs_runtime =
-        file.symbols().any(|s| s.is_undefined() && matches!(s.name(), Ok("train_collection" | "_train_collection")));
+    let needs_runtime = file.symbols().any(|s| {
+        s.is_undefined()
+            && matches!(s.name().map(|n| n.trim_start_matches('_')), Ok("train_collection" | "train_variadic"))
+    });
     let tasks = object.with_extension("tasks.o");
     let needs_tasks = file.symbols().filter(|s| s.is_undefined()).filter_map(|s| s.name().ok()).any(|s| {
         matches!(

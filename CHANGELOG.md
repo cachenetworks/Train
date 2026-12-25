@@ -15,6 +15,7 @@ minor versions may contain breaking changes.
 - `extern "C" struct`: a struct with the memory layout of C, for use behind a `Ptr`.
 - Callbacks: an import can take a C function pointer (`f: fn(i32) -> i32`), and the
   argument is the name of a `pub extern "C" fn`.
+- C functions with variable arguments: `fn printf(format: str, ...) -> i32`.
 - `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed

@@ -2263,5 +2263,10 @@ strings. Imports took numbers and literals only.
   `fn(A) -> R`. A closure has an environment that C cannot carry, and an ordinary
   function has no C entry point, so both are errors, not hidden trampolines.
 
+- **A variadic call goes through the runtime in `trainc`.** Cranelift has no such
+  calls. `train_variadic` gets the arguments as words and places them as the platform
+  wants. The limits (8 named, 16 in all, no named floats) keep it one small function
+  without assembly. LLVM makes the call itself; `trainself` keeps the same limits.
+
 Rejected: `str` results, which would need a rule for who frees them and would
 trust C to return UTF-8.
