@@ -1,0 +1,87 @@
+// `Ptr<T>`: C memory, C results that are pointers, and C strings.
+unsafe extern "C" fn strchr(s: Ptr<u8>, c: i32) -> Ptr<u8>;
+unsafe extern "C" fn strtol(s: Ptr<u8>, end: Ptr<Ptr<u8>>, base: i32) -> Ptr<u8>;
+unsafe extern "C" fn frexp(x: f64, exponent: Ptr<i32>) -> f64;
+
+fn sum(p: Ptr<i16>, n: i64) -> i64 {
+    let mut total: i64 = 0;
+    for i in 0..n {
+        total += unsafe("the caller filled `n` values") { p.offset(i).read() } as i64;
+    }
+    total
+}
+
+fn show(t: Option<String>) {
+    match t {
+        Option.Some(s) => say("[{s}]"),
+        Option.None => say("none"),
+    }
+}
+
+fn bytes(list: Vec<u8>) -> Option<String> {
+    let p: Ptr<u8> = Ptr.alloc(list.len() + 1);
+    let mut i: i64 = 0;
+    for b in list {
+        unsafe("inside the block") { p.offset(i).write(b) };
+        i += 1;
+    }
+    let t = unsafe("the block ends with a zero") { p.text() };
+    unsafe("not used again") { p.free() };
+    t
+}
+
+depart {
+    let nothing: Ptr<u8> = Ptr.null();
+    say(nothing.is_null());
+    say(nothing == Ptr.from_addr(0));
+    show(unsafe("null is allowed") { nothing.text() });
+
+    let p: Ptr<i16> = Ptr.alloc(4);
+    say(sum(p, 4));
+    unsafe("four values") {
+        p.write(-5);
+        p.offset(3).write(300);
+        p.offset(3).offset(-1).write(7);
+    };
+    say(sum(p, 4));
+    say(p.offset(3).addr() - p.addr());
+    let raw: Ptr<u8> = p.cast();
+    say(unsafe("the low byte of -5 on a little-endian machine") { raw.read() });
+    unsafe("not used again") { p.free() };
+
+    let e: Ptr<i32> = Ptr.alloc(1);
+    say(unsafe("frexp writes one int") { frexp(48.0, e) });
+    say(unsafe("written by frexp") { e.read() });
+    let f: Ptr<f32> = e.cast();
+    unsafe("the same four bytes") { f.write(1.5) };
+    say(unsafe("written above") { f.read() });
+    say(unsafe("written above") { e.read() });
+    let b: Ptr<bool> = e.cast();
+    unsafe("one byte") { b.write(true) };
+    say(unsafe("written above") { b.read() });
+    unsafe("not used again") { e.free() };
+
+    let name = "grüße, train";
+    let line = String.from(name).to_c();
+    let comma = unsafe("a C string") { strchr(line, 44) };
+    say(comma.addr() - line.addr());
+    show(unsafe("a C string") { comma.text() });
+    show(unsafe("a C string") { line.text() });
+    let absent = unsafe("a C string") { strchr(line, 33) };
+    say(absent.is_null());
+    unsafe("not used again") { line.free() };
+
+    let digits = String.from("ff rest").to_c();
+    let end: Ptr<Ptr<u8>> = Ptr.alloc(1);
+    say(unsafe("a C string and room for one pointer") { strtol(digits, end, 16) }.addr() % 256);
+    show(unsafe("strtol stored an address inside `digits`") { end.read().text() });
+    unsafe("not used again") {
+        end.free();
+        digits.free();
+    };
+
+    show(bytes(Vec.from([240, 159, 154, 134])));
+    show(bytes(Vec.from([237, 160, 128])));
+    show(bytes(Vec.from([195])));
+    show(bytes(Vec.from([192, 128])));
+}

@@ -270,6 +270,8 @@ impl Linter {
                             _ => {}
                         }
                     }
+                    // `extern "C" union`
+                    token.TokKind.Ident(n) => { seen = which == 1 && n == String.from("union"); }
                     _ => {}
                 }
                 i += 1;

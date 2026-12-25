@@ -61,6 +61,7 @@ pub enum TokKind {
     Dot,
     DotDot,
     DotDotEq,
+    Ellipsis,
     Arrow,
     FatArrow,
     Plus,
@@ -158,7 +159,7 @@ pub fn kw_str(k: Kw) -> String {
 }
 
 // A numeric tag for a token kind, so the parser can test the current token
-// without `==` on an aggregate. Literals and punctuation use 0..47; keywords
+// without `==` on an aggregate. Literals and punctuation use 0..48; keywords
 // use 100 + the keyword's index.
 pub fn tag(k: TokKind) -> u32 {
     match k {
@@ -206,6 +207,7 @@ pub fn tag(k: TokKind) -> u32 {
         TokKind.PercentEq => 45,
         TokKind.Pipe => 46,
         TokKind.Question => 47,
+        TokKind.Ellipsis => 48,
         TokKind.Keyword(kw) => 100 + kw_id(kw),
     }
 }
@@ -266,6 +268,7 @@ pub fn describe(k: TokKind) -> String {
         TokKind.Dot => String.from("`.`"),
         TokKind.DotDot => String.from("`..`"),
         TokKind.DotDotEq => String.from("`..=`"),
+        TokKind.Ellipsis => String.from("`...`"),
         TokKind.Arrow => String.from("`->`"),
         TokKind.FatArrow => String.from("`=>`"),
         TokKind.Plus => String.from("`+`"),

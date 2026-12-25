@@ -1,0 +1,6 @@
+// error: T0083 T0033
+board csrc;
+depart {
+    csrc.labs(-4);
+    unsafe("small") { csrc.abs(-4) };
+}

@@ -420,3 +420,54 @@ U train_collection(U op, Buffer *p, U a, U b, U width) {
     }
     return (U)q;
 }
+
+// Calls the C function `f` that is declared with `...`. `w` holds the `n`
+// arguments (16 at most), each as one word; the first `named` have parameters
+// and are no floats. Bit i of `floats` says that w[i] is a double.
+// Words after the last argument are zeros that `f` never reads.
+U train_variadic(void *f, U named, U n, const U *w, U floats) {
+    typedef U (*Call)(U, ...);
+    U s[16]={0};
+#ifdef _WIN32
+    // Each argument has one place, whatever its type. The compiler puts a
+    // double in the float and in the integer register of its place.
+    double d[4]={0};
+    (void)named; (void)floats;
+    for (U i=1;i<n && i<4;i++) memcpy(&d[i],&w[i],8);
+    for (U i=4;i<n;i++) s[i]=w[i];
+    return ((Call)f)(w[0],d[1],d[2],d[3],s[4],s[5],s[6],s[7],s[8],s[9],s[10],s[11],s[12],s[13],s[14],s[15]);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    // What has no parameter is on the stack.
+    typedef U (*Named)(U,U,U,U,U,U,U,U,...);
+    U a[8]={0};
+    (void)floats;
+    for (U i=0;i<n;i++) *(i<named ? &a[i] : &s[i-named])=w[i];
+    return ((Named)f)(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],
+        s[0],s[1],s[2],s[3],s[4],s[5],s[6],s[7],s[8],s[9],s[10],s[11],s[12],s[13],s[14],s[15]);
+#else
+    // Integers and doubles have registers of their own; what does not fit
+    // is on the stack in its order.
+#ifdef __aarch64__
+    enum { INTS=8 };
+#else
+    enum { INTS=6 };
+#endif
+    U a[8]={0}, na=0, nd=0, ns=0;
+    double d[8]={0};
+    (void)named;
+    for (U i=0;i<n;i++) {
+        if (floats>>i&1 && nd<8) memcpy(&d[nd++],&w[i],8);
+        else if (!(floats>>i&1) && na<INTS) a[na++]=w[i];
+        else s[ns++]=w[i];
+    }
+#ifdef __aarch64__
+    return ((Call)f)(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],
+        d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],
+        s[0],s[1],s[2],s[3],s[4],s[5],s[6],s[7],s[8],s[9],s[10],s[11],s[12],s[13],s[14],s[15]);
+#else
+    return ((Call)f)(a[0],a[1],a[2],a[3],a[4],a[5],
+        d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7],
+        s[0],s[1],s[2],s[3],s[4],s[5],s[6],s[7],s[8],s[9],s[10],s[11],s[12],s[13],s[14],s[15]);
+#endif
+#endif
+}

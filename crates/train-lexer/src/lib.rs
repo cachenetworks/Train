@@ -139,6 +139,8 @@ pub enum TokenKind {
     DotDot,
     /// `..=` (inclusive range)
     DotDotEq,
+    /// `...` (more arguments of a C import)
+    Ellipsis,
     Arrow,
     FatArrow,
     Plus,
@@ -196,6 +198,7 @@ impl TokenKind {
             TokenKind::Dot => ".",
             TokenKind::DotDot => "..",
             TokenKind::DotDotEq => "..=",
+            TokenKind::Ellipsis => "...",
             TokenKind::Arrow => "->",
             TokenKind::FatArrow => "=>",
             TokenKind::Plus => "+",
@@ -488,6 +491,7 @@ impl Lexer<'_> {
         let two = (self.peek(0), self.peek(1));
         let (kind, len) = match two {
             (b'.', b'.') if self.peek(2) == b'=' => (DotDotEq, 3),
+            (b'.', b'.') if self.peek(2) == b'.' => (Ellipsis, 3),
             (b'.', b'.') => (DotDot, 2),
             (b':', b':') => (ColonColon, 2),
             (b'-', b'>') => (Arrow, 2),

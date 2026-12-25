@@ -607,8 +607,11 @@ pub fn library_name(stem: &str, target: Option<&str>) -> String {
 /// keyword included.
 pub fn c_header(checked: &Checked, name: &str) -> String {
     let Some((program, info)) = &checked.program else { return String::new() };
-    let c_type = |ty: train_types::Ty| {
+    fn c_type(info: &train_types::TypeInfo, ty: train_types::Ty) -> String {
         use train_types::Ty;
+        if let Some(elem) = info.pointee(ty) {
+            return format!("{} *", c_type(info, elem));
+        }
         match ty {
             Ty::I8 => "int8_t",
             Ty::U8 => "uint8_t",
@@ -623,7 +626,8 @@ pub fn c_header(checked: &Checked, name: &str) -> String {
             Ty::Bool => "bool",
             _ => "void",
         }
-    };
+        .to_string()
+    }
     let guard: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
     let mut out = format!(
@@ -640,10 +644,14 @@ pub fn c_header(checked: &Checked, name: &str) -> String {
                 continue;
             };
             let sig = &info.fns[key];
-            let params: Vec<String> =
-                f.params.iter().zip(&sig.params).map(|(p, &ty)| format!("{} /* {} */", c_type(ty), p.name)).collect();
+            let params: Vec<String> = f
+                .params
+                .iter()
+                .zip(&sig.params)
+                .map(|(p, &ty)| format!("{} /* {} */", c_type(info, ty), p.name))
+                .collect();
             let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-            declared.insert(symbol, format!("{} {symbol}({params});\n", c_type(sig.ret)));
+            declared.insert(symbol, format!("{} {symbol}({params});\n", c_type(info, sig.ret)));
         }
     }
     out.extend(declared.into_values());
@@ -743,8 +751,10 @@ fn link_debug(
     use object::{Object, ObjectSymbol};
     let bytes = std::fs::read(object).map_err(|e| CompileError::Io(object.to_owned(), e))?;
     let file = object::File::parse(&bytes[..]).map_err(|e| CompileError::Link(e.to_string()))?;
-    let needs_runtime =
-        file.symbols().any(|s| s.is_undefined() && matches!(s.name(), Ok("train_collection" | "_train_collection")));
+    let needs_runtime = file.symbols().any(|s| {
+        s.is_undefined()
+            && matches!(s.name().map(|n| n.trim_start_matches('_')), Ok("train_collection" | "train_variadic"))
+    });
     let tasks = object.with_extension("tasks.o");
     let needs_tasks = file.symbols().filter(|s| s.is_undefined()).filter_map(|s| s.name().ok()).any(|s| {
         matches!(
@@ -794,7 +804,10 @@ fn link_debug(
             // Static CRT so the executable has no runtime DLL dependencies.
             // Sockets have their own system library, which a package cannot
             // ask for; an unused import library costs nothing (D-102).
-            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "kernel32.lib", "ws2_32.lib"]);
+            // `printf` and its relatives are inline in Microsoft's C headers;
+            // imports find them in the "legacy" library.
+            .args(["libcmt.lib", "libucrt.lib", "libvcruntime.lib", "legacy_stdio_definitions.lib"])
+            .args(["kernel32.lib", "ws2_32.lib"]);
         if let Some(symbols) = exports {
             cmd.arg("/DLL").args(symbols.iter().map(|s| format!("/EXPORT:{s}")));
         }

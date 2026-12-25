@@ -429,6 +429,69 @@ impl FnGen<'_, '_> {
         };
         Ok(vec![v])
     }
+    /// The value of the C type `ty` at `addr`.
+    fn c_load(&self, b: &mut FunctionBuilder, ty: Ty, addr: Value) -> R<Vals> {
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        let mut out = Vec::new();
+        for (at, leaf) in self.info().c_layout(ty).leaves {
+            let ty = *self.leaves(leaf).first().ok_or("load of no C type")?;
+            let v = b.ins().load(ty, flags, addr, at as i32);
+            // Any nonzero byte is true.
+            out.push(if leaf == Ty::Bool { b.ins().icmp_imm_s(IntCC::NotEqual, v, 0) } else { v });
+        }
+        Ok(out)
+    }
+
+    /// Write a value of the C type `ty` to `addr`. A `bool` in a union may stand
+    /// for any nonzero byte, so the members that know the byte come after it.
+    fn c_store(&self, b: &mut FunctionBuilder, ty: Ty, addr: Value, vals: &[Value]) {
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        let leaves = self.info().c_layout(ty).leaves;
+        for bools in [true, false] {
+            for ((at, leaf), v) in leaves.iter().zip(vals) {
+                if (*leaf == Ty::Bool) == bools {
+                    b.ins().store(flags, *v, addr, *at as i32);
+                }
+            }
+        }
+    }
+
+    /// A C function with `...`. Cranelift has no variadic calls, so the
+    /// runtime makes them: `train_variadic` takes the arguments as words.
+    fn variadic_call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        key: &str,
+        args: &[Value],
+        types: &[Ty],
+        named: usize,
+        ret: Ty,
+    ) -> R<Vals> {
+        let words: Vec<Value> = args
+            .iter()
+            .zip(types)
+            .map(|(&v, &t)| if self.info().pointee(t).is_some() { v } else { Self::wide(b, v, t) })
+            .collect();
+        let floats = types.iter().enumerate().filter(|(_, t)| t.is_float()).fold(0i64, |m, (i, _)| m | 1 << i);
+        let slot = Self::new_slot(b, words.len());
+        let list = b.ins().stack_addr(types::I64, slot, 0);
+        Self::store_cells(b, list, &words);
+        let f = self.func_ref(b, self.g.fns[key]);
+        let mut params = vec![b.ins().func_addr(types::I64, f)];
+        params.extend([named, args.len()].map(|n| b.ins().iconst(types::I64, n as i64)));
+        params.push(list);
+        params.push(b.ins().iconst(types::I64, floats));
+        let sig = self.g.sig(&[types::I64; 5], &[types::I64]);
+        let id = self.g.module.declare_function("train_variadic", Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let f = self.func_ref(b, id);
+        let call = b.ins().call(f, &params);
+        let v = b.inst_results(call)[0];
+        Ok(match self.leaves(ret).first() {
+            None => vec![],
+            Some(&t) if t == types::I64 => vec![v],
+            Some(&t) => vec![b.ins().ireduce(t, v)],
+        })
+    }
     fn tir_term(
         &mut self,
         b: &mut FunctionBuilder,
@@ -486,6 +549,10 @@ impl FnGen<'_, '_> {
                 if let (Some(w), Some((Receiver::RefMut, _))) = (writeback, sig.receiver) {
                     self.tir_place(b, body, w)?;
                 }
+                // The rest of a variadic call; C gets these types too.
+                for a in args.iter().skip(wants.len()) {
+                    wants.push(body.operand_ty(self.info(), a));
+                }
                 let mut vals = Vec::new();
                 for (i, (a, &w)) in args.iter().zip(&wants).enumerate() {
                     let v = self.tir_operand(b, body, a, w)?;
@@ -499,7 +566,11 @@ impl FnGen<'_, '_> {
                         vals.extend(v);
                     }
                 }
-                let mut results = self.native_call(b, func, &vals, sig.ret)?;
+                let mut results = if self.info().variadic.contains(func) {
+                    self.variadic_call(b, func, &vals, &wants, sig.params.len(), sig.ret)?
+                } else {
+                    self.native_call(b, func, &vals, sig.ret)?
+                };
                 if foreign {
                     let fflush = self.g.module.declare_func_in_func(self.g.rt().fflush, b.func);
                     let all = b.ins().iconst(types::I64, 0);
@@ -646,6 +717,15 @@ impl FnGen<'_, '_> {
                 Const::Str(s) => vec![self.str_ptr(b, s)?],
                 Const::Unit => Vec::new(),
                 Const::Undef => self.dummy(b, want),
+                Const::CFn(symbol, _) => {
+                    let exports = &self.info().exports;
+                    let key = exports.iter().find(|(s, _)| s == symbol).map(|(_, k)| k.clone());
+                    let sig = self.g.foreign_sig(&key.ok_or("a callback that is not exported")?);
+                    let id =
+                        self.g.module.declare_function(symbol, Linkage::Export, &sig).map_err(|e| e.to_string())?;
+                    let f = self.g.module.declare_func_in_func(id, b.func);
+                    vec![b.ins().func_addr(types::I64, f)]
+                }
             },
         })
     }
@@ -656,9 +736,16 @@ impl FnGen<'_, '_> {
             Rvalue::Intrinsic(Intrinsic::PushDisplay, _) => return Err("display requires a receiver".into()),
             Rvalue::Intrinsic(Intrinsic::Raw(op), args) => {
                 let mut vals = Vec::new();
+                let mut elem = Ty::Error; // of a `Ptr` argument
                 for o in args {
                     let at = body.operand_ty(self.info(), o);
-                    vals.push(*self.tir_operand(b, body, o, at)?.first().ok_or("missing raw operand")?);
+                    elem = self.info().pointee(at).filter(|_| vals.is_empty()).unwrap_or(elem);
+                    let v = self.tir_operand(b, body, o, at)?;
+                    if vals.is_empty() || *op != RawOp::Store {
+                        vals.push(*v.first().ok_or("missing raw operand")?);
+                    } else {
+                        vals.extend(v);
+                    }
                 }
                 let z = b.ins().iconst(types::I64, 0);
                 // Raw addresses are unchecked: the caller's `unsafe` block vouches for them.
@@ -684,6 +771,12 @@ impl FnGen<'_, '_> {
                     RawOp::StringAddr => vec![b.ins().iadd_imm_u(vals[0], 8)],
                     RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
                     RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
+                    RawOp::Size => vec![b.ins().iconst(types::I64, self.info().c_layout(elem).size as i64)],
+                    RawOp::Load => self.c_load(b, elem, vals[0])?,
+                    RawOp::Store => {
+                        self.c_store(b, elem, vals[0], &vals[1..]);
+                        Vec::new()
+                    }
                 }
             }
             Rvalue::Intrinsic(Intrinsic::Op(op), args) => {
@@ -750,6 +843,18 @@ impl FnGen<'_, '_> {
                 AggKind::Struct(t) => {
                     let Ty::Struct(sid) = *t else { return Err("internal error: struct aggregate".into()) };
                     let fields: Vec<Ty> = self.info().structs[sid as usize].fields.iter().map(|f| f.1).collect();
+                    if self.info().structs[sid as usize].union {
+                        // The other members are what C reads from these bytes.
+                        let given = ops.iter().position(|o| !matches!(o, Operand::Const(Const::Undef))).unwrap_or(0);
+                        let vals = self.tir_operand(b, body, &ops[given], fields[given])?;
+                        let words = self.info().c_layout(*t).size.div_ceil(8) as usize;
+                        let slot = Self::new_slot(b, words);
+                        let at = b.ins().stack_addr(types::I64, slot, 0);
+                        let zero = b.ins().iconst(types::I64, 0);
+                        Self::store_cells(b, at, &vec![zero; words]);
+                        self.c_store(b, fields[given], at, &vals);
+                        return self.c_load(b, *t, at);
+                    }
                     let mut v = Vec::new();
                     for (o, f) in ops.iter().zip(fields) {
                         v.extend(self.tir_operand(b, body, o, f)?);

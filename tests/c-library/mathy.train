@@ -38,3 +38,18 @@ pub extern "C" fn at(i: u64) -> i64 {
     let v = [10, 20, 30];
     v[i]
 }
+
+// Adds the `n` numbers at `list`, writes how many were negative, and returns
+// where the largest is (null for none).
+pub extern "C" fn survey(list: Ptr<i32>, n: i64, below: Ptr<u16>) -> Ptr<i32> {
+    let mut best: Ptr<i32> = Ptr.null();
+    let mut count: u16 = 0;
+    for i in 0..n {
+        let at = list.offset(i);
+        let x = unsafe("the host passes `n` numbers") { at.read() };
+        if x < 0 { count += 1; }
+        if best.is_null() || x > unsafe("one of the numbers") { best.read() } { best = at; }
+    }
+    unsafe("the host passes room for one count") { below.write(count) };
+    best
+}

@@ -175,6 +175,7 @@ pub fn compile_object(
         || info.expr_types.iter().flatten().any(|&t| matches!(t, Ty::String | Ty::Vec(_) | Ty::Slice(_)))
         || info.resolved.values().any(|r| matches!(r, Resolved::Builtin(_) | Resolved::Raw(_)))
         || !info.closures.is_empty()
+        || info.structs.iter().any(|s| s.union)
         || !info.fn_values.is_empty()
     {
         let tir = train_tir::build_program(modules, info, locate);
@@ -404,6 +405,8 @@ impl Gen<'_> {
     fn foreign_sig(&self, key: &str) -> Signature {
         let sig = &self.info.fns[key];
         let param = |ty| {
+            let address = matches!(ty, Ty::Fn(_)) || self.info.pointee(ty).is_some();
+            let ty = if address { Ty::U64 } else { ty };
             let abi = AbiParam::new(scalar_ty(ty).expect("checked foreign scalar"));
             match ty {
                 Ty::I8 | Ty::I16 => abi.sext(),

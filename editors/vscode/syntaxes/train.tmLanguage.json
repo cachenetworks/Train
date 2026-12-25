@@ -205,7 +205,7 @@
         },
         {
           "name": "keyword.operator.range.train",
-          "match": "\\.\\.=?"
+          "match": "\\.\\.[.=]?"
         },
         {
           "name": "keyword.operator.comparison.train",

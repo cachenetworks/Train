@@ -224,6 +224,11 @@ pub struct StructDef {
     pub name: String,
     pub module: String,
     pub public: bool,
+    /// `extern "C" struct`
+    pub extern_c: bool,
+    /// `extern "C" union`: a value holds every member, each read from the same
+    /// bytes. They change together, so assigning one of them is an error.
+    pub union: bool,
     pub fields: Vec<(String, Ty)>,
     /// Whether each field is `pub`, parallel to `fields`.
     pub field_public: Vec<bool>,
@@ -289,6 +294,12 @@ pub enum RawOp {
     /// `Raw.string_from(addr, bytes)`: a new `String` holding a copy of the
     /// bytes at `addr`.
     StringFrom,
+    /// `Raw.size(p)`: the bytes a C `T` takes, for a `p: Ptr<T>`.
+    Size,
+    /// `Raw.load(p)`: the C `T` at `p`.
+    Load,
+    /// `Raw.store(p, value)`
+    Store,
 }
 
 impl RawOp {
@@ -304,11 +315,15 @@ impl RawOp {
             "panic" => RawOp::Panic,
             "string_addr" => RawOp::StringAddr,
             "string_from" => RawOp::StringFrom,
+            "size" => RawOp::Size,
+            "load" => RawOp::Load,
+            "store" => RawOp::Store,
             _ => return None,
         })
     }
 
-    /// Parameter types and result type.
+    /// Parameter types and result type. Those of the operations on a `Ptr<T>`
+    /// depend on `T`: `raw_call` knows them.
     pub fn signature(self) -> (&'static [Ty], Ty) {
         match self {
             RawOp::Alloc => (&[Ty::U64], Ty::U64),
@@ -321,6 +336,7 @@ impl RawOp {
             RawOp::Panic => (&[Ty::Str], Ty::Never),
             RawOp::StringAddr => (&[Ty::String], Ty::U64),
             RawOp::StringFrom => (&[Ty::U64, Ty::U64], Ty::String),
+            RawOp::Size | RawOp::Load | RawOp::Store => (&[], Ty::Error),
         }
     }
 }
@@ -444,6 +460,8 @@ pub struct TypeInfo {
     pub native: HashMap<String, Native>,
     /// `pub extern "C"` functions as (C symbol, function key), in source order.
     pub exports: Vec<(String, String)>,
+    /// Keys of the C imports that end in `...`.
+    pub variadic: std::collections::HashSet<String>,
     pub ownership_syntax: bool,
     pub explicit_moves: bool,
     /// Type of every expression, indexed by `ExprId`.
@@ -510,6 +528,51 @@ impl TypeInfo {
         }
     }
 
+    /// The `T` of a `Ptr<T>`, the core library's pointer type.
+    pub fn pointee(&self, ty: Ty) -> Option<Ty> {
+        let Ty::Struct(i) = ty else { return None };
+        let d = &self.structs[i as usize];
+        let (_, args) = d.instance.as_ref()?;
+        (d.module == PRELUDE_MODULE && d.name.starts_with("Ptr<")).then(|| args[0])
+    }
+
+    /// Is it a type that C has too: a number, `bool`, `Ptr` or an
+    /// `extern "C" struct`?
+    pub fn c_type(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Struct(i) if self.structs[i as usize].extern_c => true,
+            _ => ty.is_numeric() || ty == Ty::Bool || self.pointee(ty).is_some(),
+        }
+    }
+
+    /// Where C keeps the parts of a [`Self::c_type`].
+    pub fn c_layout(&self, ty: Ty) -> CLayout {
+        if let (Ty::Struct(i), None) = (ty, self.pointee(ty)) {
+            let mut out = CLayout { size: 0, align: 1, leaves: Vec::new() };
+            let def = &self.structs[i as usize];
+            for (_, field) in &def.fields {
+                let part = self.c_layout(*field);
+                let at = if def.union { 0 } else { out.size.next_multiple_of(part.align) };
+                out.leaves.extend(part.leaves.into_iter().map(|(offset, leaf)| (at + offset, leaf)));
+                out.size = out.size.max(at + part.size);
+                out.align = out.align.max(part.align);
+            }
+            out.size = out.size.next_multiple_of(out.align);
+            return out;
+        }
+        if let Some((elem, len)) = self.array(ty) {
+            let part = self.c_layout(elem);
+            let leaves = (0..len).flat_map(|k| part.leaves.iter().map(move |&(at, leaf)| (k * part.size + at, leaf)));
+            return CLayout { size: len * part.size, align: part.align, leaves: leaves.collect() };
+        }
+        let size = match ty {
+            Ty::Bool => 1,
+            Ty::F32 => 4,
+            _ => ty.int_bits().map_or(8, |b| u64::from(b / 8)),
+        };
+        CLayout { size, align: size, leaves: vec![(0, ty)] }
+    }
+
     /// Does a value of `ty` own heap memory (a `String`, `Vec` or `Slice`
     /// anywhere inside it)?
     pub fn needs_drop(&self, ty: Ty) -> bool {
@@ -573,6 +636,15 @@ impl TypeInfo {
         }
         go(self, ty, &mut Vec::new())
     }
+}
+
+/// A C type in memory: size and alignment in bytes, and the offset of each
+/// scalar, in the order of a value's leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CLayout {
+    pub size: u64,
+    pub align: u64,
+    pub leaves: Vec<(u64, Ty)>,
 }
 
 /// One instantiation of a generic function: a renumbered copy of its
@@ -1247,6 +1319,8 @@ impl Checker {
                     name: name.clone(),
                     module: m.name.clone(),
                     public,
+                    extern_c: matches!(item, Item::Struct(s) if s.extern_c),
+                    union: matches!(item, Item::Struct(s) if s.union),
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics,
@@ -1340,6 +1414,9 @@ impl Checker {
                     }
                     self.info.structs[id as usize].fields = fields;
                     self.type_params.clear();
+                    if s.extern_c {
+                        self.c_fields(s, id);
+                    }
                 }
                 Item::Enum(e) => {
                     let Some(&Ty::Enum(id)) = self.types.get(&qualified(&m.name, &e.name)) else { continue };
@@ -1512,6 +1589,32 @@ impl Checker {
         self.info.arrays.push(key);
         ARRAY_TYPES.with(|a| *a.borrow_mut() = self.info.arrays.clone());
         Ty::Array(self.info.arrays.len() as u32 - 1)
+    }
+
+    /// An `extern "C" struct` holds types of C only and is not generic.
+    fn c_fields(&mut self, s: &StructDecl, id: u32) {
+        if let Some((_, span)) = s.generics.first() {
+            self.err(Diagnostic::error("T0085", "a type of C takes no type parameters", *span));
+        }
+        for f in &s.fields {
+            let found = self.info.structs[id as usize].fields.iter().find(|(n, _)| *n == f.name).map(|(_, t)| *t);
+            let Some(ty) = found else { continue };
+            let mut part = ty;
+            while let Some((elem, _)) = self.info.array(part) {
+                part = elem;
+            }
+            if part == Ty::Error || self.info.c_type(part) {
+                continue;
+            }
+            self.err(
+                Diagnostic::error(
+                    "T0085",
+                    format!("`{ty}` is not a type of C, so field `{}` has no place", f.name),
+                    f.span,
+                )
+                .help("Use fixed-width numbers, `bool`, `Ptr<T>`, another `extern \"C\" struct`, or arrays of these."),
+            );
+        }
     }
 
     /// The id of element type `elem` for `Vec`/`Slice`, interning it.
@@ -1722,15 +1825,13 @@ impl Checker {
     /// Check a `pub extern "C" fn` with a body and record its C symbol.
     fn export_ok(&mut self, f: &FnDecl, key: &str) -> bool {
         let sig = f.generics.is_empty().then(|| self.fn_sig(f, None));
-        let numeric = |t: &Ty| {
-            matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64)
-                || matches!(t, Ty::F32 | Ty::F64 | Ty::Bool)
-        };
+        let numeric =
+            |t: &Ty| !matches!(t, Ty::Struct(i) if self.info.structs[*i as usize].extern_c) && self.info.c_type(*t);
         let fits = sig.is_some_and(|s| {
             s.receiver.is_none() && s.params.iter().all(numeric) && (s.ret == Ty::Unit || numeric(&s.ret))
         });
         let problem = if !fits || reserved_export(&f.name) {
-            "C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric or bool parameters, and a numeric, bool or no result"
+            "C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric, bool or Ptr parameters, and a numeric, bool, Ptr or no result"
         } else if self.info.exports.iter().any(|(symbol, _)| symbol == &f.name) {
             "the same C symbol is exported more than once"
         } else if self.info.native.values().any(|n| matches!(n, Native::Import(symbol) if symbol == &f.name)) {
@@ -1796,26 +1897,38 @@ impl Checker {
                 self.add_fn(listen, sig, &f.name, f.span);
             }
             FunctionKind::Foreign => {
-                let numeric = |t| scalar(t) || matches!(t, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16);
+                let numeric = |t: Ty| {
+                    !matches!(t, Ty::Struct(i) if self.info.structs[i as usize].extern_c) && self.info.c_type(t)
+                };
+                let callback = |t: Ty| {
+                    let Ty::Fn(i) = t else { return false };
+                    let (params, ret) = &self.info.fn_types[i as usize];
+                    params.iter().all(|&p| numeric(p)) && (*ret == Ty::Unit || numeric(*ret))
+                };
                 if matches!(
                     f.name.as_str(),
                     "main" | "_Exit" | "write" | "_write" | "strtod" | "strfromd" | "__stdio_common_vsprintf"
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().all(|&t| numeric(t) || matches!(t, Ty::Bool | Ty::Str))
-                    || !(numeric(sig.ret) || matches!(sig.ret, Ty::Unit | Ty::Bool))
+                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t) || callback(t))
+                    || !(sig.ret == Ty::Unit || numeric(sig.ret))
                 {
-                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result",f.span));
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result",f.span));
+                    return;
+                }
+                let named = |t: &Ty| !t.is_float() && !matches!(t, Ty::Fn(_));
+                if f.variadic && (sig.params.len() > 8 || !sig.params.iter().all(named) || sig.ret.is_float()) {
+                    self.err(Diagnostic::error("T0085", "a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function", f.span));
                     return;
                 }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {
                     matches!(kind, Native::Import(symbol) if symbol == &f.name)
-                        && self
-                            .info
-                            .fns
-                            .get(other)
-                            .is_some_and(|existing| existing.params != sig.params || existing.ret != sig.ret)
+                        && self.info.fns.get(other).is_some_and(|existing| {
+                            existing.params != sig.params
+                                || existing.ret != sig.ret
+                                || self.info.variadic.contains(other) != f.variadic
+                        })
                 });
                 if conflicting {
                     self.err(Diagnostic::error("T0085", "conflicting signatures for the same C symbol", f.span));
@@ -1826,6 +1939,9 @@ impl Checker {
                     return;
                 }
                 self.info.native.insert(key.clone(), Native::Import(f.name.clone()));
+                if f.variadic {
+                    self.info.variadic.insert(key.clone());
+                }
                 self.add_fn(key, sig, &f.name, f.span);
             }
             FunctionKind::Train => unreachable!(),
@@ -2517,7 +2633,32 @@ impl Checker {
             self.reservations.push(id);
         }
     }
+    /// The members of a union share their bytes, so none changes on its own.
+    fn union_member(&self, e: &Expr) -> Option<Ty> {
+        match &e.kind {
+            ExprKind::Field { base, .. } => match self.info.ty(base) {
+                t @ Ty::Struct(i)
+                    if self.info.structs[i as usize].union && self.info.field_index.contains_key(&e.id) =>
+                {
+                    Some(t)
+                }
+                _ => self.union_member(base),
+            },
+            ExprKind::Index { base, .. } => self.union_member(base),
+            _ => None,
+        }
+    }
     fn check_write_loan(&mut self, e: &Expr) {
+        if let Some(ty) = self.union_member(e) {
+            self.err(
+                Diagnostic::error(
+                    "T0085",
+                    format!("a member of the union `{ty}` cannot be changed on its own"),
+                    e.span,
+                )
+                .help(format!("Assign a whole value: `{ty} {{ member: value }}`.")),
+            );
+        }
         let Some((name, _)) = self.place_root(e) else { return };
         if self.lookup(name).is_some_and(|l| {
             self.reservations.contains(&l.id)
@@ -2841,6 +2982,16 @@ impl Checker {
                         Some(d) => self.expect_ty(&f.value, t, d),
                         None => {}
                     }
+                }
+                if self.info.structs[id as usize].union {
+                    if fields.len() != 1 {
+                        self.err(Diagnostic::error(
+                            "T0038",
+                            format!("a value of the union `{name}` is made from exactly one member"),
+                            *name_span,
+                        ));
+                    }
+                    return Ty::Struct(id);
                 }
                 let missing: Vec<&str> = defs.iter().map(|d| d.0.as_str()).filter(|n| !seen.contains(n)).collect();
                 if !missing.is_empty() {
@@ -3610,6 +3761,26 @@ impl Checker {
                 method_span,
             ));
         }
+        if matches!(op, RawOp::Size | RawOp::Load | RawOp::Store) {
+            let Some(elem) = args.first().and_then(|p| {
+                let ty = self.expr(p, None);
+                self.info.pointee(ty)
+            }) else {
+                let what = format!("`Raw.{method}` takes a `Ptr` first");
+                self.err(Diagnostic::error("T0021", what, e.span));
+                self.skip_args(args.get(1..).unwrap_or_default());
+                return Ty::Error;
+            };
+            let value = [elem];
+            let params = if op == RawOp::Store { &value[..] } else { &[] };
+            self.check_args(&args[1..], params, &format!("`Raw.{method}` after the pointer"), e.span);
+            self.info.resolved.insert(e.id, Resolved::Raw(op));
+            return match op {
+                RawOp::Size => Ty::U64,
+                RawOp::Load => elem,
+                _ => Ty::Unit,
+            };
+        }
         let (params, result) = op.signature();
         match (op, args) {
             // The message is part of the program text, as a built-in check's is.
@@ -3824,6 +3995,50 @@ impl Checker {
                     .help(format!("Mark it public in {place}: `pub fn {method}(...)`.")),
             );
         }
+        self.check_unsafe(sig, method, span);
+    }
+
+    /// The arguments in the place of a `...`, after `named` others.
+    fn check_extra(&mut self, args: &[Expr], named: usize, span: Span) {
+        if named + args.len() > 16 && !args.is_empty() {
+            self.err(Diagnostic::error("T0085", "a call of a C function with `...` takes at most 16 arguments", span));
+        }
+        for a in args {
+            let ty = self.expr(a, None);
+            let plain = ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Str | Ty::Error | Ty::Never);
+            if !plain && self.info.pointee(ty).is_none() {
+                self.err(
+                    Diagnostic::error("T0085", format!("a `{ty}` cannot be passed for `...`"), a.span).help(
+                        "Pass a number, `bool`, `Ptr` or literal text. `s.to_c()` makes a C string of a `String`.",
+                    ),
+                );
+            }
+        }
+    }
+
+    /// C can only call a function that has a C entry point.
+    fn check_callbacks(&mut self, args: &[Expr], params: &[Ty]) {
+        for (a, _) in args.iter().zip(params).filter(|(_, p)| matches!(p, Ty::Fn(_))) {
+            let key = self.info.fn_values.get(&a.id).filter(|_| matches!(a.kind, ExprKind::Ident(_)));
+            let exported = key.is_some_and(|key| self.info.exports.iter().any(|(_, k)| k == key));
+            if !exported && self.info.ty(a) != Ty::Error {
+                self.err(
+                    Diagnostic::error("T0085", "C cannot call this value", a.span)
+                        .label("not a `pub extern \"C\" fn`")
+                        .help("Pass the name of a `pub extern \"C\" fn` of this carriage. State goes through a `Ptr` argument."),
+                );
+            }
+        }
+    }
+
+    fn check_unsafe(&mut self, sig: &FnSig, name: &str, span: Span) {
+        if sig.unsafe_fn && self.unsafe_depth == 0 {
+            self.err(Diagnostic::error(
+                "T0083",
+                format!("call to unsafe function `{name}` requires an unsafe block with a reason"),
+                span,
+            ));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3949,18 +4164,17 @@ impl Checker {
                 );
             }
         }
-        if sig.unsafe_fn && self.unsafe_depth == 0 {
-            self.err(Diagnostic::error(
-                "T0083",
-                format!("call to unsafe function `{callee}` requires an unsafe block with a reason"),
-                callee_span,
-            ));
-        }
+        self.check_unsafe(&sig, callee, callee_span);
         if let Some(g) = self.generics.get(&target).cloned() {
             let init = vec![None; g.params.len()];
             return self.generic_call(call, &target, callee, &g, &sig, args, expected, span, init);
         }
-        self.check_args(args, &sig.params, &format!("`{callee}`"), span);
+        let extra = if self.info.variadic.contains(&target) { sig.params.len().min(args.len()) } else { args.len() };
+        self.check_args(&args[..extra], &sig.params, &format!("`{callee}`"), span);
+        self.check_extra(&args[extra..], extra, span);
+        if matches!(self.info.native.get(&target), Some(Native::Import(_))) {
+            self.check_callbacks(args, &sig.params);
+        }
         self.uses(&target);
         self.info.resolved.insert(call.id, Resolved::Fn(target));
         sig.ret
@@ -4163,6 +4377,21 @@ impl Checker {
             );
             return Ty::Error;
         }
+        if let (Ty::Struct(t), [elem]) = (template, &args[..]) {
+            let d = &self.info.structs[t as usize];
+            let pointer = d.module == PRELUDE_MODULE && d.name == "Ptr";
+            if pointer && !self.info.c_type(*elem) && !matches!(elem, Ty::Param(_)) {
+                self.err(
+                    Diagnostic::error(
+                        "T0085",
+                        format!("`{elem}` is not a type of C, so `Ptr<{elem}>` cannot exist"),
+                        span,
+                    )
+                    .help("A `Ptr` points at fixed-width numbers, `bool`, other pointers or an `extern \"C\" struct`."),
+                );
+                return Ty::Error;
+            }
+        }
         let shown: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let ty = match template {
             Ty::Struct(t) => {
@@ -4171,6 +4400,8 @@ impl Checker {
                     name: format!("{}<{}>", d.name, shown.join(", ")),
                     module: d.module.clone(),
                     public: d.public,
+                    extern_c: false,
+                    union: false,
                     fields: Vec::new(),
                     field_public: Vec::new(),
                     generics: Vec::new(),

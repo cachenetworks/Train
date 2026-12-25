@@ -168,6 +168,7 @@ impl Parser<'_> {
             kind: FunctionKind::Signal,
             public: false,
             exported: false,
+            variadic: false,
             unsafe_fn: false,
             name,
             name_span,

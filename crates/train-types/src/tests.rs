@@ -321,6 +321,12 @@ fn raw_primitives_are_reserved_and_unsafe() {
         assert_eq!(op.signature().0[0], Ty::U64, "{name} takes an address or a size first");
     }
     assert_eq!(RawOp::from_name("read16"), None);
+    // Those on a `Ptr` take their types from it.
+    let load = r#"depart { let p: Ptr<i16> = Ptr.null(); let x: u8 = unsafe("x") { Raw.load(p) }; }"#;
+    assert_eq!(codes_with(load, raw), vec!["T0021"]);
+    assert_eq!(codes_with(r#"depart { unsafe("x") { Raw.load(8) }; }"#, raw), vec!["T0021"]);
+    let store = r#"depart { let p: Ptr<i16> = Ptr.null(); unsafe("x") { Raw.store(p, 40000) }; }"#;
+    assert_eq!(codes_with(store, raw), vec!["T0027"]);
 }
 
 #[test]
@@ -331,7 +337,9 @@ fn raw_calls_resolve_to_their_primitive() {
     let options = CheckOptions { unstable_raw: true, no_core: false };
     let (info, diags) = check_modules_with(std::slice::from_ref(&module), p.expr_count, Some(&core_prelude()), options);
     assert!(diags.is_empty(), "{diags:#?}");
-    assert_eq!(info.resolved.values().filter(|r| **r == Resolved::Raw(RawOp::Alloc)).count(), 1);
+    // The core library calls the primitive too: count the program's calls.
+    let program = info.resolved.iter().filter(|(id, _)| id.0 < p.expr_count);
+    assert_eq!(program.filter(|(_, r)| **r == Resolved::Raw(RawOp::Alloc)).count(), 1);
 }
 
 #[test]

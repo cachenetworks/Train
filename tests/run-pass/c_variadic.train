@@ -1,0 +1,40 @@
+// C imports with `...`.
+unsafe extern "C" fn snprintf(to: Ptr<u8>, size: u64, format: str, ...) -> i32;
+unsafe extern "C" fn sscanf(text: str, format: str, ...) -> i32;
+
+fn show(p: Ptr<u8>, n: i32) {
+    match unsafe("snprintf ends with a zero") { p.text() } {
+        Option.Some(s) => say("{n} {s}"),
+        Option.None => say("not UTF-8"),
+    }
+}
+
+depart {
+    let p: Ptr<u8> = Ptr.alloc(400);
+    show(p, unsafe("no arguments") { snprintf(p, 400, "100%%") });
+    let small: i8 = -5;
+    let half: f32 = 0.5;
+    let n = unsafe("the arguments fit the format") {
+        snprintf(p, 400, "%s %d %d %.2f %.3f %c", "text", small as i32, true, half, -1.25, 'x' as u32)
+    };
+    show(p, n);
+    let name = String.from("grün").to_c();
+    // More of both kinds than there are registers for them.
+    let many = unsafe("the arguments fit the format") {
+        snprintf(
+            p, 400, "%lld %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %lld %s %lld",
+            9223372036854775807, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.5, -2, name, 3
+        )
+    };
+    show(p, many);
+    let a: Ptr<i32> = Ptr.alloc(1);
+    let b: Ptr<f64> = Ptr.alloc(1);
+    say(unsafe("two results of these types") { sscanf("12 apples 0.75", "%d apples %lf", a, b) });
+    say(unsafe("written by sscanf") { a.read() } as f64 + unsafe("written by sscanf") { b.read() });
+    unsafe("not used again") {
+        p.free();
+        name.free();
+        a.free();
+        b.free();
+    };
+}

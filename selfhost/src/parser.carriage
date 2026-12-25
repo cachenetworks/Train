@@ -67,8 +67,8 @@ struct Parser {
 // The spelling of the punctuation or keyword token with tag `t`.
 fn symbol(t: u32) -> String {
     // Space-separated, in tag order from 10.
-    let names = String.from("( ) {{ }} [ ] , ; : :: . .. ..= -> => + - * / % = == != < <= > >= && || ! & += -= *= /= %= | ? ");
-    if t >= 10 && t <= 47 {
+    let names = String.from("( ) {{ }} [ ] , ; : :: . .. ..= -> => + - * / % = == != < <= > >= && || ! & += -= *= /= %= | ? ... ");
+    if t >= 10 && t <= 48 {
         let mut skip = t - 10;
         let mut from: u64 = 0;
         let mut i: u64 = 0;
@@ -326,7 +326,8 @@ impl Parser {
         self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
-        let export = public && self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        let named = self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        let export = named && (public || self.peek_tag_at(1) == 6);
         if public && !export && !self.at(100) && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
             self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`"));
             return;
@@ -364,6 +365,7 @@ impl Parser {
         }
         if export {
             // pub extern "C" fn name(..) -> T { .. }
+            // extern "C" struct Name { .. }
             self.bump();
             let abi = match self.toks[self.pos].kind {
                 token.TokKind.Str(s, bytes) => s,
@@ -374,6 +376,14 @@ impl Parser {
                 return;
             }
             self.bump();
+            if self.at(114) || (self.at(1) && self.ident_at(self.pos) == String.from("union")) {
+                self.struct_decl(public, true, start);
+                return;
+            }
+            if !public {
+                self.expected(String.from("`struct`"), String.from("in a C type"));
+                return;
+            }
             if !self.at(100) {
                 self.expected(String.from("fn"), String.from("in a C export"));
                 return;
@@ -387,7 +397,7 @@ impl Parser {
             return;
         }
         if self.at(114) {
-            self.struct_decl(public, start);
+            self.struct_decl(public, false, start);
             return;
         }
         if self.at(115) {
@@ -415,7 +425,7 @@ impl Parser {
         let mut foreign = false;
         let mut is_async = false;
         if self.at(121) {
-            let import = !public && self.peek_tag_at(1) == 1 && self.ident_at(self.pos + 1) == String.from("extern");
+            let import = self.peek_tag_at(1) == 1 && self.ident_at(self.pos + 1) == String.from("extern");
             if import {
                 // unsafe extern "C" fn name(..) -> T;
                 self.bump();
@@ -519,7 +529,9 @@ impl Parser {
         g
     }
 
-    fn struct_decl(&mut self, public: bool, start: token.Span) {
+    fn struct_decl(&mut self, public: bool, extern_c: bool, start: token.Span) {
+        // `union` is a word only after `extern "C"`.
+        let is_union = !self.at(114);
         self.bump();
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `struct`"));
@@ -551,6 +563,8 @@ impl Parser {
         self.expect(13, String.from("to close the field list"));
         let si = self.ast.add_struct(ast.StructDecl {
             public: public,
+            extern_c: extern_c,
+            is_union: is_union,
             name: name,
             generics: generics,
             fields: fields,
@@ -643,6 +657,7 @@ impl Parser {
         let generics = self.generics();
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
+        let mut variadic = false;
         let mut params: Vec<u32> = Vec.new();
         let recv_start = self.cur_span();
         if self.at(1) && self.is_self(self.pos) {
@@ -665,6 +680,11 @@ impl Parser {
         }
         loop {
             if self.at(11) || self.peek_tag() == 0 {
+                break;
+            }
+            // C needs a named parameter to find the others.
+            if foreign && params.len() > 0 && self.eat(48) {
+                variadic = true;
                 break;
             }
             let p = self.param();
@@ -698,6 +718,7 @@ impl Parser {
             is_foreign: foreign,
             is_async: is_async,
             exported: false,
+            variadic: variadic,
             name: name,
             generics: generics,
             receiver: receiver,
@@ -770,13 +791,15 @@ impl Parser {
             if self.at(13) || self.peek_tag() == 0 {
                 break;
             }
-            // As in trainc, a method takes `pub` but no `unsafe` or `async`.
+            // As in trainc, a method is never `async`, and `unsafe` only
+            // outside a trait: a call through a bound could not see it.
             let fstart = self.cur_span();
             let mpub = self.eat(119);
+            let munsafe = !has_trait && self.eat(121);
             if !self.at(100) {
                 self.expected(String.from("`fn`"), String.from("inside an `impl` block"));
             } else {
-                let fid = self.parse_fn_decl(mpub, false, false, false, false);
+                let fid = self.parse_fn_decl(mpub, munsafe, false, false, false);
                 self.ast.fn_decls[fid as u64] = token.Span { start: fstart.start, end: self.ast.fns[fid as u64].span.end };
                 methods.push(fid);
             }

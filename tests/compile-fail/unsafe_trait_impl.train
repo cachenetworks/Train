@@ -1,0 +1,14 @@
+// error: T0010 T0010
+trait Poke {
+    fn poke(&self) -> i64;
+}
+
+struct C { n: i64 }
+
+impl Poke for C {
+    unsafe fn poke(&self) -> i64 { self.n }
+}
+
+depart {
+    say(1);
+}

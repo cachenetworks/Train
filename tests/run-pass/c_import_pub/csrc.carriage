@@ -1,0 +1,9 @@
+carriage csrc;
+
+pub extern "C" struct Div { pub quot: i32, pub rem: i32 }
+
+pub unsafe extern "C" fn labs(x: i64) -> i64;
+unsafe extern "C" fn abs(x: i32) -> i32;
+pub unsafe extern "C" fn snprintf(to: Ptr<u8>, size: u64, format: str, ...) -> i32;
+
+pub fn plain(x: i32) -> i32 { unsafe("abs of a small number") { abs(x) } }

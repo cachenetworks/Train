@@ -280,19 +280,7 @@ impl Parser<'_> {
             }
             T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1),T::Ident(n) if n=="extern") => {
                 self.bump();
-                self.bump();
-                if !matches!(self.peek(),T::Str(abi) if abi=="C") {
-                    return self.advanced_error(self.span(), "only the C ABI is supported");
-                }
-                self.bump();
-                if !self.at_kw(Kw::Fn) {
-                    self.error_expected("fn", "in a C import");
-                    return Err(Bail);
-                }
-                let mut f = self.parse_fn(false, true)?;
-                f.unsafe_fn = true;
-                f.kind = FunctionKind::Foreign;
-                Ok(Some(Item::Fn(f)))
+                self.c_import(false)
             }
             T::Ident(n) if n == "signal" => self.signal(),
             T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
@@ -307,6 +295,9 @@ impl Parser<'_> {
                 match self.peek() {
                     T::Keyword(Kw::Fn | Kw::Unsafe) => {
                         let unsafe_fn = self.eat(&T::Keyword(Kw::Unsafe));
+                        if unsafe_fn && matches!(self.peek(), T::Ident(n) if n == "extern") {
+                            return self.c_import(true);
+                        }
                         if !self.at_kw(Kw::Fn) {
                             self.error_expected("`fn`", "after `pub unsafe`");
                             return Err(Bail);
@@ -322,6 +313,9 @@ impl Parser<'_> {
                             return self.advanced_error(self.span(), "only the C ABI is supported");
                         }
                         self.bump();
+                        if self.at_c_type() {
+                            return self.c_struct(true, pub_span);
+                        }
                         if !self.at_kw(Kw::Fn) {
                             self.error_expected("fn", "in a C export");
                             return Err(Bail);
@@ -339,6 +333,18 @@ impl Parser<'_> {
                         Err(Bail)
                     }
                 }
+            }
+            T::Ident(n) if n == "extern" && matches!(self.peek_at(1), T::Str(_)) => {
+                let start = self.bump().span;
+                if !matches!(self.peek(),T::Str(abi) if abi=="C") {
+                    return self.advanced_error(self.span(), "only the C ABI is supported");
+                }
+                self.bump();
+                if !self.at_c_type() {
+                    self.error_expected("`struct`", "in a C type");
+                    return Err(Bail);
+                }
+                self.c_struct(false, start)
             }
             T::Keyword(Kw::Struct) => {
                 let s = self.span();
@@ -401,7 +407,13 @@ impl Parser<'_> {
             self.expect(&T::Comma, "after the `self` parameter")?;
         }
         let mut params = Vec::new();
+        let mut variadic = false;
         while !self.at(&T::RParen) {
+            // C needs a named parameter to find the others.
+            if foreign && !params.is_empty() && self.eat(&T::Ellipsis) {
+                variadic = true;
+                break;
+            }
             let pstart = self.span();
             let mutable = self.eat(&T::Keyword(Kw::Mut));
             let (pname, _) = self.ident("for a parameter name")?;
@@ -429,6 +441,7 @@ impl Parser<'_> {
             unsafe_fn: false,
             public,
             exported: false,
+            variadic,
             name,
             name_span,
             generics,
@@ -542,6 +555,35 @@ impl Parser<'_> {
         Ok(None)
     }
 
+    /// `extern "C" fn name(..) -> T;` after `unsafe`.
+    fn c_import(&mut self, public: bool) -> PResult<Option<Item>> {
+        self.bump();
+        if !matches!(self.peek(),T::Str(abi) if abi=="C") {
+            return self.advanced_error(self.span(), "only the C ABI is supported");
+        }
+        self.bump();
+        if !self.at_kw(Kw::Fn) {
+            self.error_expected("fn", "in a C import");
+            return Err(Bail);
+        }
+        let mut f = self.parse_fn(public, true)?;
+        f.unsafe_fn = true;
+        f.kind = FunctionKind::Foreign;
+        Ok(Some(Item::Fn(f)))
+    }
+
+    /// `struct` or `union`, which is a word only here.
+    fn at_c_type(&self) -> bool {
+        self.at_kw(Kw::Struct) || matches!(self.peek(), T::Ident(n) if n == "union")
+    }
+
+    /// `struct` or `union` after `extern "C"`.
+    fn c_struct(&mut self, public: bool, start: Span) -> PResult<Option<Item>> {
+        let union = !self.at_kw(Kw::Struct);
+        let s = self.struct_decl(public, start)?;
+        Ok(Some(Item::Struct(StructDecl { extern_c: true, union, ..s })))
+    }
+
     fn struct_decl(&mut self, public: bool, start: Span) -> PResult<StructDecl> {
         self.bump();
         let (name, name_span) = self.ident("after `struct`")?;
@@ -559,7 +601,7 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(&T::RBrace, "to close the field list")?;
-        Ok(StructDecl { public, name, name_span, generics, fields, span: start.to(end) })
+        Ok(StructDecl { public, extern_c: false, union: false, name, name_span, generics, fields, span: start.to(end) })
     }
 
     fn enum_decl(&mut self, public: bool, start: Span) -> PResult<EnumDecl> {
@@ -606,11 +648,14 @@ impl Parser<'_> {
         while !matches!(self.peek(), T::RBrace | T::Eof) {
             let fstart = self.span();
             let public = self.eat(&T::Keyword(Kw::Pub));
+            // A call through a trait bound could not see the obligation.
+            let unsafe_fn = trait_.is_none() && self.eat(&T::Keyword(Kw::Unsafe));
             if !self.at_kw(Kw::Fn) {
                 self.error_expected("`fn`", "inside an `impl` block");
                 return Err(Bail);
             }
             let mut f = self.fn_decl(public)?;
+            f.unsafe_fn = unsafe_fn;
             f.span = fstart.to(f.span);
             methods.push(f);
         }

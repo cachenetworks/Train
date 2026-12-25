@@ -17,12 +17,19 @@ compile-fail/async_unknown
 compile-fail/borrow_arithmetic
 compile-fail/builtin_method_arity
 compile-fail/builtin_type_receiver
+compile-fail/c_callback_errors
 compile-fail/c_export_abi
 compile-fail/c_export_imported
 compile-fail/c_export_not_a_function
 compile-fail/c_export_private
 compile-fail/c_export_rules
 compile-fail/c_export_twice
+compile-fail/c_import_private
+compile-fail/c_struct_errors
+compile-fail/c_struct_syntax
+compile-fail/c_union_errors
+compile-fail/c_variadic_errors
+compile-fail/c_variadic_syntax
 compile-fail/call_value_errors
 compile-fail/cast_errors
 compile-fail/char_errors
@@ -148,6 +155,7 @@ compile-fail/parse_item_keywords
 compile-fail/parse_missing_semicolon
 compile-fail/parse_recovery
 compile-fail/pattern_type
+compile-fail/pointer_errors
 compile-fail/private_field
 compile-fail/private_type
 compile-fail/railway_unknown
@@ -227,6 +235,7 @@ compile-fail/unsafe_call
 compile-fail/unsafe_method
 compile-fail/unsafe_move
 compile-fail/unsafe_reason
+compile-fail/unsafe_trait_impl
 compile-fail/unsafe_trait_method
 compile-fail/vec_string_assoc
 run-fail/add_overflow
@@ -262,6 +271,7 @@ run-fail/live_sub_u8
 run-fail/min_div_neg_one
 run-fail/negate_overflow
 run-fail/negative_index
+run-fail/pointer_null
 run-fail/slice_string_bounds
 run-fail/slice_vec_bounds
 run-fail/slice_vec_reversed
@@ -335,7 +345,13 @@ run-pass/advanced
 run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
+run-pass/c_arrays
+run-pass/c_callbacks
 run-pass/c_export
+run-pass/c_import_pub
+run-pass/c_structs
+run-pass/c_unions
+run-pass/c_variadic
 run-pass/call_value
 run-pass/cast_compare
 run-pass/chars
@@ -389,6 +405,7 @@ run-pass/nested_patterns
 run-pass/optimiser_edges
 run-pass/output_buffer
 run-pass/ownership
+run-pass/pointers
 run-pass/railway
 run-pass/railway_collections
 run-pass/railway_text_order
@@ -416,6 +433,7 @@ run-pass/tasks_stress
 run-pass/tasks_wide
 run-pass/trait_defaults
 run-pass/traits
+run-pass/unsafe_methods
 run-pass/value_semantics
 run-pass/vec_from_array_value
 run-pass/vector_plain_words

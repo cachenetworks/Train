@@ -2241,3 +2241,49 @@ took all memory.
 
 Rejected: removing `ulimit -s unlimited` from the launchers. The compiler recurses
 over the program it compiles.
+
+## D-116: C pointers are a core library type (2026-12-25)
+
+C libraries return pointers, fill in memory that the caller passes and hand out
+strings. Imports took numbers and literals only.
+
+- **`Ptr<T>` is a struct of the core library with one `u64`.** Every target passes a
+  pointer and a 64-bit integer the same way, so both compilers needed no new
+  type, only three primitives (`Raw.size`, `Raw.load`, `Raw.store`) and the rule that an
+  import or export may name it. A program's own type called `Ptr` still wins.
+- **Making a pointer is safe, using the memory is not.** Arithmetic only yields an
+  address. `read`, `write`, `text` and `free` are `unsafe fn`, which `impl` blocks now
+  allow. Not in a trait: a call through a bound could not show the obligation.
+- **`T` must be a type of C**, checked where `Ptr<T>` is written or inferred, so the
+  error is at the program's own line and never inside the core library.
+- **`text` returns an `Option`.** A `String` is UTF-8, and C promises no such thing.
+- **Nothing is freed automatically.** Only the C library knows who owns its memory.
+
+- **A callback is the name of a `pub extern "C" fn`.** The parameter reuses the type
+  `fn(A) -> R`. A closure has an environment that C cannot carry, and an ordinary
+  function has no C entry point, so both are errors, not hidden trampolines.
+
+- **A union value holds every member, decoded.** Loading reads each member from
+  the same bytes, so a member is an ordinary field and reading one is safe. Only a
+  literal needs code of its own. The price is copies as wide as all members
+  together, and that one member cannot be assigned alone.
+- **Structs do not cross by value yet.** System V, Windows x64, AAPCS64 and Apple's
+  variant each split a struct over registers differently, and Cranelift leaves
+  that to the compiler. A one-line C function that takes a pointer does it today.
+- **A variadic call goes through the runtime in `trainc`.** Cranelift has no such
+  calls. `train_variadic` gets the arguments as words and places them as the platform
+  wants. The limits (8 named, 16 in all, no named floats) keep it one small function
+  without assembly. LLVM makes the call itself; `trainself` keeps the same limits.
+
+- **`train bind` reads clang's printed syntax tree.** clang is already needed to link,
+  and it knows every detail of C that a parser of our own would get wrong. The JSON
+  form is ten times as large and says nothing more. The command exists in the Train-written
+  `train` only, the one that is released. What it cannot express is left out with a comment,
+  never approximated: a wrong layout would corrupt memory.
+- **`printf` and its relatives need one more library with MSVC**, whose headers have them only
+  as inline functions: `legacy_stdio_definitions`. `trainc` always names it. `trainself` cannot
+  tell which C library its clang uses, so for a program with a variadic import it adds
+  a C file of three lines in which `_MSC_VER` decides.
+
+Rejected: `str` results, which would need a rule for who frees them and would
+trust C to return UTF-8.

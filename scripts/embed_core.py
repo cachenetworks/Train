@@ -20,13 +20,19 @@ HOST = os.path.join(ROOT, "selfhost", "src", "prelude.carriage")
 OPEN = "fn embedded() -> Vec<i64> {\n"
 CLOSE = "\n}\n"
 PER_LINE = 24
+# `trainc` takes at most 4096 values in one array.
+PER_ARRAY = 170 * PER_LINE
 
 
 def body(data):
-    lines = []
-    for at in range(0, len(data), PER_LINE):
-        lines.append("        " + ", ".join(str(b) for b in data[at:at + PER_LINE]) + ",")
-    return "    Vec.from([\n" + "\n".join(lines) + "\n    ])"
+    lines = ["    let mut source: Vec<i64> = Vec.new();"]
+    for first in range(0, len(data), PER_ARRAY):
+        part = data[first:first + PER_ARRAY]
+        lines.append("    for byte in [")
+        for at in range(0, len(part), PER_LINE):
+            lines.append("        " + ", ".join(str(b) for b in part[at:at + PER_LINE]) + ",")
+        lines.append("    ] { source.push(byte); }")
+    return "\n".join(lines + ["    source"])
 
 
 def main():

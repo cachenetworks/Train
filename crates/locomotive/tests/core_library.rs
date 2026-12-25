@@ -365,9 +365,12 @@ fn the_embedded_core_is_the_core_library() {
     let start = host.find(open).expect("`embedded` is declared") + open.len();
     let end = start + host[start..].find("\n}\n").expect("`embedded` ends");
     let body = &host[start..end];
-    let list = &body[body.find('[').unwrap() + 1..body.rfind(']').unwrap()];
-    let embedded: Vec<u8> =
-        list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
+    let embedded: Vec<u8> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_digit()))
+        .flat_map(|line| line.split(',').map(str::trim).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()))
+        .collect();
     assert!(
         embedded == core.as_bytes(),
         "selfhost/src/prelude.carriage does not hold core/prelude.carriage: run scripts/embed_core.py, then scripts/trainself_bootstrap.py --update"
