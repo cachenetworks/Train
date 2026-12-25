@@ -569,6 +569,9 @@ process with exit status **101**. Panics do not unwind and run no cleanup.
 Termination uses C `_Exit` so concurrent worker panics cannot run process-exit
 handlers simultaneously. Generated panic diagnostics use a single write.
 
+A stack overflow on the first thread is the panic `stack overflow`. In a task, or in a
+program cross-linked for another target, it ends the process with the system's own signal.
+
 ## 9. Ownership and memory safety
 
 ### 9.1 Transfers
