@@ -35,6 +35,14 @@ impl Parser<'_> {
         let pattern = self.new_pattern(PatKind::Variant { path, args }, span);
         Arm { pattern, body, span }
     }
+    /// `f(args)` for a function value `f` that has no name:
+    /// `{ let @fn = f; @fn(args) }`.
+    pub(super) fn call_value(&mut self, f: Expr, args: Vec<Expr>, span: Span) -> Expr {
+        let callee_span = f.span;
+        let init = binding("@fn".into(), None, f, false, callee_span);
+        let call = self.new_expr(ExprKind::Call { callee: "@fn".into(), callee_span, args }, span);
+        self.new_expr(ExprKind::Block(block(vec![init], Some(call), span)), span)
+    }
     pub(super) fn propagate(&mut self, source: Expr, span: Span) -> Expr {
         let value = self.local("@ok", span);
         let ok = self.arm("Result", "Ok", Some("@ok".into()), value, span);

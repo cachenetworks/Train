@@ -23,6 +23,7 @@ compile-fail/c_export_not_a_function
 compile-fail/c_export_private
 compile-fail/c_export_rules
 compile-fail/c_export_twice
+compile-fail/call_value_errors
 compile-fail/cast_errors
 compile-fail/char_errors
 compile-fail/char_type_errors
@@ -44,6 +45,7 @@ compile-fail/closure_field_type
 compile-fail/closure_generic_value
 compile-fail/closure_infer_generic
 compile-fail/closure_loop_shadow
+compile-fail/closure_match_pattern
 compile-fail/closure_move
 compile-fail/closure_nested_call
 compile-fail/closure_not_value
@@ -63,7 +65,9 @@ compile-fail/depart_value
 compile-fail/duplicate_items
 compile-fail/duplicate_type_params
 compile-fail/enum_variant_args
+compile-fail/failed_pattern_names
 compile-fail/float_errors
+compile-fail/float_f32_edge
 compile-fail/float_lexer_errors
 compile-fail/float_more_errors
 compile-fail/fn_body_result
@@ -332,6 +336,7 @@ run-pass/array_eq_aggregates
 run-pass/array_generic_enum
 run-pass/arrays
 run-pass/c_export
+run-pass/call_value
 run-pass/cast_compare
 run-pass/chars
 run-pass/closures_contextual

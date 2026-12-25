@@ -11,27 +11,12 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   the keys can make every operation take time proportional to the size. Do not
   use them for untrusted keys in a service. A seed needs a source of
   random numbers in both runtimes.
-- **Stack overflow from deep recursion ends the program with the system's own
-  signal**, not with a Train panic that names the place.
-- **Float literals at the exact edge of a type's range.** `trainself` keeps the
-  text of a literal and never decodes it, so one within about 1e-20
-  (relative) of the overflow of `f32` or `f64`, or of the underflow of `f64`, can be
-  accepted where `trainc` rejects it, or the other way round.
-- **Extra diagnostics after another error.** An invalid operand of `?` can
-  report generated names and more than one error. With an empty custom prelude
-  `trainc` adds `cannot find @err`, which `trainself` does not. After a closure
-  syntax error (T0084) `trainc` can report one more code than `trainself`.
 - **On Windows the credentials file and curl's request files have no
   owner-only access list.** They rely on the user profile and `%TEMP%` being private.
 - **On Windows the Train-written tools cannot use names outside ASCII** in
   arguments and paths: they receive them in the system's code page and show `?`.
 - **`trainlsp` sees a file changed on disk only at the next notification** from
   the editor, and offers no completion in a file with another syntax error.
-- **`trainfmt` guesses the reason of a failed read or write.** The runtime has no
-  `errno`: a file that exists but cannot be opened is reported as
-  `Permission denied (os error 13)`, a directory as `Is a directory (os error 21)`.
-- **`train add` does not reformat a manifest written on one line**; it inserts
-  its line right after the `{` of `dependencies`.
 - **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
   files: POSIX shells must call `train.cmd` or the `.exe` under
   `toolchains\selfhost\bin`. The Train-written `train run` refuses arguments with
@@ -47,8 +32,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   (inherent `impl` blocks can have them, D-105). Trait methods share the
   type's method namespace. There are no `impl` blocks for `Vec` or `Slice`, no
   specialised `impl Name<i32>` and no explicit type arguments (`f::<T>()`).
-- **Closures** capture by copy only. Only a local can be called (`fs[0](1)` needs a
-  `let` first), and `math.add` cannot be used as a value. An unannotated
+- **Closures** capture by copy only. A function in a struct field needs a `let` before it
+  can be called (`s.f(1)` is a method call), and `math.add` cannot be used as a value. An unannotated
   `let f = |x| ...` is expanded where it is called, so a body that is never
   called is not fully type-checked.
 - **Tasks** are module-local workers with up to 64 scalar parameters and a scalar
@@ -134,8 +119,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
 - **The VS Code extension is not in the Marketplace.** Build the `.vsix`. It uses the
   `trainlsp` of an installed toolchain.
 - **The Rust-free install** takes about 15 minutes, has no `trainc` and no `junction`,
-  and on Unix its launchers raise the stack limit, which programs started by
-  `train` inherit. Programs with C inputs and `train debug` need clang.
+  and on Unix its launchers raise the stack limit; programs started by `train`
+  get 1 GiB of it. Programs with C inputs and `train debug` need clang.
 - **Depot.** Archives are not signed, and the first fetch of a version is trusted
   (D-099). A lost password is reset by the operator; there are no organisations.
   Owners can yank a version, not delete it. No checksum covers the README. A restart signs

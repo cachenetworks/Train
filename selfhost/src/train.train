@@ -1833,10 +1833,9 @@ fn scaffold(dir: Vec<i64>, name: Vec<i64>) {
             if path[k] == 47 || path[k] == 92 { cut = k; }
             k += 1;
         }
-        if cut > 0 { sys.mkdir_all(sys.sub(path, 0, cut)); }
-        if !sys.write(path, contents[i]) {
+        if (cut > 0 && !sys.mkdir_all(sys.sub(path, 0, cut))) || !sys.write(path, contents[i]) {
             let shown = sys.t(path);
-            tool_error("cannot write `{shown}`");
+            tool_error(sys.last_error("cannot write `{shown}`"));
         }
         i += 1;
     }
@@ -2087,7 +2086,12 @@ fn add_dependency(text: Vec<i64>, name: Vec<i64>, req: Vec<i64>) -> registry.Tex
     let mut added: Vec<i64> = Vec.new();
     if table >= 0 {
         at = table as u64;
-        added = sys.cat(sys.b(String.from("\n        ")), line);
+        // A table written on one line stays on one line.
+        let mut next = at;
+        while next < text.len() && (text[next] == 32 || text[next] == 9 || text[next] == 13) { next += 1; }
+        let mut before = String.from("\n        ");
+        if next >= text.len() || (text[next] != 10 && text[next] != 47) { before = String.from(" "); }
+        added = sys.cat(sys.b(before), line);
     } else if close >= 0 {
         at = close as u64;
         added = sys.cat(sys.b(String.from("\n    dependencies {{\n        ")), line);
@@ -2289,6 +2293,7 @@ fn cmd_owner(o: Opts) {
 // to be written refuses access, a file where a directory is to be created
 // already exists, and anything else is a missing path.
 fn write_error(path: Vec<i64>) -> String {
+    let why = sys.last_error(String.from("Permission denied (os error 13)"));
     if windows() {
         if sys.is_dir(path) { return String.from("Access is denied. (os error 5)"); }
         let mut above = project.parent_dir(path);
@@ -2308,7 +2313,7 @@ fn write_error(path: Vec<i64>) -> String {
         if k != 0 { return String.from("Not a directory (os error 20)"); }
         up = project.parent_dir(up.dir);
     }
-    String.from("Permission denied (os error 13)")
+    why
 }
 
 fn cmd_doc(o: Opts) {

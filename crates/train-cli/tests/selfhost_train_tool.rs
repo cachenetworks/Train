@@ -959,6 +959,28 @@ fn system_libraries_of_dependencies_reach_the_linker() {
 /// `assemble --lib` (D-113): the same messages, header and answers from both
 /// tools. The library uses a carriage of its own and a dependency, whose C
 /// functions it exports too.
+/// The tools may run with an unlimited stack; a program they start must not.
+#[test]
+fn endless_recursion_ends_with_a_panic() {
+    let Some(tool) = tool() else { return };
+    let base = scratch("endless");
+    write(
+        &base.join("deep.train"),
+        "fn f(n: i64) -> i64 { f(n + 1) + f(n + 2) }\ndepart { say(\"start\"); say(f(0)); }\n",
+    );
+    write(
+        &base.join("task.train"),
+        "fn f(n: i64) -> i64 { f(n + 1) + f(n + 2) }\nasync fn deep(n: i64) -> i64 { f(n) }\ndepart { say(\"start\"); let a = spawn deep(1); say(await a); }\n",
+    );
+    for which in [Which::Rust, Which::Train] {
+        for file in ["deep.train", "task.train"] {
+            let r = run_in(which, tool, &base, None, &["run", file]);
+            assert_eq!((r.code, r.out.trim()), (101, "start"), "{which:?} {file}: {}", r.err);
+            assert!(r.err.contains("train: panic: stack overflow"), "{which:?} {file}: {}", r.err);
+        }
+    }
+}
+
 #[test]
 fn a_library_for_other_languages_is_built_like_the_rust_tool() {
     let Some(tool) = tool() else { return };
@@ -1027,6 +1049,11 @@ int main(int argc, char **argv) {
         // system's code page (KNOWN_ISSUES).
         if which == Which::Rust || cfg!(not(windows)) {
             assert!(name.err.contains("invalid project name `m\u{fc}nchen \u{2192} "), "{}", name.err);
+        }
+        // A failure is reported with the system's reason, not a guess.
+        if cfg!(target_os = "linux") {
+            let long = run_in(which, tool, &project, None, &["new", &"a".repeat(300)]);
+            assert_eq!((long.code, long.err.trim()), (2, "train: File name too long (os error 36)"));
         }
         write(
             &project.join("src/inner.carriage"),
@@ -2529,6 +2556,11 @@ fn depot_commands_like_the_rust_tool() {
         step("bare", &home_a, &["add", "units@^0.3.1"]);
         log.borrow_mut().push_str(&std::fs::read_to_string(ws.join("bare/manifest.freight")).unwrap());
         step("bare", &home_a, &["inspect", "-q"]);
+        // A table written on one line stays on one line.
+        write(&ws.join("line/manifest.freight"), "freight { name: \"line\", version: \"0.1.0\", dependencies {} }\n");
+        step("line", &home_a, &["add", "units@^0.3.1"]);
+        let line = std::fs::read_to_string(ws.join("line/manifest.freight")).unwrap();
+        assert!(line.contains("dependencies { units: \"^0.3.1\",} }"), "{line}");
         // Undo the yank: the newest version is chosen again.
         step("units", &home_a, &["yank", "0.4.0", "--undo"]);
         assert!(!api("units/index").contains("\"yanked\": true"));

@@ -384,7 +384,7 @@ const IMPORTED_AND_EXPORTED: &str = "the same C symbol is both imported and expo
 
 /// C functions that the runtimes call themselves. Defining one of these names
 /// would send the runtime to the program's function.
-const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts read readdir readlink realloc realpath remove rename rewind rmdir snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
+const RUNTIME_SYMBOLS: &str = "AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write";
 
 /// Words of C and C++ that are ordinary names in Train; a header could not
 /// declare a function called so.
@@ -3843,9 +3843,10 @@ impl Checker {
                 if let Ty::Fn(i) = self.info.local_types[local.0 as usize] {
                     let (params, ret) = self.info.fn_types[i as usize].clone();
                     if params.len() != args.len() {
+                        let what = if callee == "@fn" { "this function".into() } else { format!("`{callee}`") };
                         self.err(Diagnostic::error(
                             "T0023",
-                            format!("`{callee}` takes {} argument(s) but {} were supplied", params.len(), args.len()),
+                            format!("{what} takes {} argument(s) but {} were supplied", params.len(), args.len()),
                             span,
                         ));
                         return Ty::Error;
@@ -3856,6 +3857,17 @@ impl Checker {
                     }
                     self.info.indirect_calls.insert(call.id, local);
                     return ret;
+                }
+                if callee == "@fn" {
+                    let ty = self.info.local_types[local.0 as usize];
+                    if ty != Ty::Error {
+                        self.err(
+                            Diagnostic::error("T0021", format!("a value of type `{ty}` cannot be called"), callee_span)
+                                .label("not a function"),
+                        );
+                    }
+                    self.skip_args(args);
+                    return Ty::Error;
                 }
             }
         }
@@ -4456,8 +4468,51 @@ impl Checker {
 
     // ---- match -------------------------------------------------------------
 
+    /// Whether `x?` can work, `x` being a `st`: both `x` and the result of the
+    /// function must be a `Result`. The errors would else be about the `match`
+    /// that `?` stands for.
+    fn can_propagate(&mut self, st: Ty, span: Span) -> bool {
+        let named = self.lookup_type(None, "Result", span);
+        if named.is_none() && self.options.no_core {
+            return true; // The patterns report the missing core library.
+        }
+        let is_result = |c: &Self, ty: Ty| {
+            ty == Ty::Error || named.is_some_and(|n| n == ty || c.instance_of(ty).is_some_and(|(t, _)| t == n))
+        };
+        if !is_result(self, st) {
+            self.err(
+                Diagnostic::error("T0021", format!("`?` needs a `Result`, found `{st}`"), span)
+                    .label("not a `Result`")
+                    .help("Use `match` to take the value out, or remove the `?`."),
+            );
+        } else if !is_result(self, self.ret) {
+            let ret = self.ret;
+            self.err(
+                Diagnostic::error("T0021", format!("`?` returns the error, but the result here is `{ret}`"), span)
+                    .label("cannot return an error")
+                    .help("Return a `Result` from the function, or use `match` to handle the error here."),
+            );
+        } else {
+            return st != Ty::Error;
+        }
+        false
+    }
+
+    /// The names in a pattern that cannot be checked exist, with no known type,
+    /// so their uses are not reported as well.
+    fn failed_pattern(&mut self, args: &Option<Vec<Pattern>>) -> Cover {
+        for p in args.iter().flatten() {
+            self.pattern(p, Ty::Error);
+        }
+        Cover::Partial
+    }
+
     fn match_expr(&mut self, e: &Expr, scrutinee: &Expr, arms: &[Arm], expected: Option<Ty>) -> Ty {
         let st = self.expr(scrutinee, None);
+        let propagates = matches!(arms, [ok, _] if matches!(&ok.body.kind, ExprKind::Ident(n) if n == "@ok"));
+        if propagates && !self.can_propagate(st, e.span) {
+            return Ty::Error;
+        }
         let mut result: Option<Ty> = None;
         let mut covers = Vec::new();
         for arm in arms {
@@ -4578,15 +4633,15 @@ impl Checker {
                     if !self.types.contains_key(&qualified(&self.module, tname))
                         && self.core_name_missing(tname, *tspan)
                     {
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                 }
                 if ty == Ty::Error {
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 }
                 let Ty::Enum(id) = ty else {
                     self.err(Diagnostic::error("T0061", format!("a variant pattern cannot match `{ty}`"), p.span));
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 };
                 let (vname, vspan) = path.last().unwrap();
                 if path.len() > 1 {
@@ -4594,7 +4649,7 @@ impl Checker {
                     let module = if path.len() == 3 { Some(path[0].clone()) } else { None };
                     if path.len() > 3 {
                         self.err(Diagnostic::error("T0061", "pattern path is too long", p.span));
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                     let named = self.lookup_type(module.as_ref(), tname, *tspan);
                     let template = self.instance_of(ty).map(|(t, _)| t);
@@ -4603,12 +4658,12 @@ impl Checker {
                             Diagnostic::error("T0061", format!("expected a `{ty}` pattern, found `{tname}`"), *tspan)
                                 .label("wrong type"),
                         );
-                        return Cover::Partial;
+                        return self.failed_pattern(args);
                     }
                 }
                 let Some(index) = self.variant_index(id, vname) else {
                     self.err(Diagnostic::error("T0039", format!("enum `{ty}` has no variant `{vname}`"), *vspan));
-                    return Cover::Partial;
+                    return self.failed_pattern(args);
                 };
                 self.info.pattern_variants.insert(p.id, (id, index));
                 let fields = self.info.enums[id as usize].variants[index as usize].1.clone();

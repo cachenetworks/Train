@@ -217,3 +217,48 @@ define ptr @tr_cwd() {
 define i32 @tr_make_exec(ptr %path) {
   ret i32 1
 }
+
+; A stack overflow ends as a panic does: what was printed is written out, a
+; message follows, and the status is 101. `main` calls tr_guard and a task
+; tr_guard_task; neither is called in a library, which leaves its host alone.
+declare ptr @AddVectoredExceptionHandler(i32, ptr)
+declare i32 @SetThreadStackGuarantee(ptr)
+declare ptr @GetCurrentProcess()
+declare i32 @TerminateProcess(ptr, i32)
+declare i32 @fflush(ptr)
+@tr_guard_text = private unnamed_addr constant [29 x i8] c"train: panic: stack overflow\0A"
+
+define void @tr_guard_task() {
+  %room = alloca i32, align 4
+  store i32 65536, ptr %room, align 4
+  %s = call i32 @SetThreadStackGuarantee(ptr %room)
+  ret void
+}
+
+define void @tr_guard() {
+  call void @tr_guard_task()
+  %h = call ptr @AddVectoredExceptionHandler(i32 1, ptr @tr_overflowed)
+  ret void
+}
+
+define internal i32 @tr_overflowed(ptr %e) {
+entry:
+  %record = load ptr, ptr %e, align 8
+  %code = load i32, ptr %record, align 4
+  %yes = icmp eq i32 %code, -1073741571
+  br i1 %yes, label %over, label %other
+over:
+  %fl = call i32 @fflush(ptr null)
+  %w = call i32 @_write(i32 2, ptr @tr_guard_text, i32 29)
+  %me = call ptr @GetCurrentProcess()
+  %t = call i32 @TerminateProcess(ptr %me, i32 101)
+  br label %other
+other:
+  ret i32 0
+}
+
+; The tools do not lift the stack limit here, so there is nothing to lower
+; for a program they start.
+define void @tr_child_stack(i32 %start) {
+  ret void
+}

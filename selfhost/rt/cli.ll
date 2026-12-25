@@ -12,6 +12,7 @@ declare ptr @freopen(ptr, ptr, ptr)
 declare i32 @fflush(ptr)
 declare i32 @fclose(ptr)
 declare i32 @system(ptr)
+declare void @tr_child_stack(i32)
 declare i32 @remove(ptr)
 declare ptr @fopen(ptr, ptr)
 declare i32 @fputc(i32, ptr)
@@ -212,7 +213,9 @@ entry:
   %ok = call i1 @cli.usable()
   br i1 %ok, label %run, label %no
 run:
+  call void @tr_child_stack(i32 1)
   %r = call i32 @system(ptr @cli.text)
+  call void @tr_child_stack(i32 0)
   %win = call i32 @tr_is_windows()
   %raw = icmp ne i32 %win, 0
   %failed = icmp eq i32 %r, -1

@@ -831,6 +831,13 @@ fn link_debug(
         }
         cmd
     };
+    // A foreign target would need its own build of guard.c; there an overflow
+    // ends with the system's signal.
+    if exports.is_none() && target.is_none_or(|t| t == env!("TRAIN_HOST")) {
+        let guard = object.with_extension("guard.o");
+        std::fs::write(&guard, include_bytes!(env!("TRAIN_GUARD"))).map_err(|e| CompileError::Io(guard.clone(), e))?;
+        cmd.arg(guard);
+    }
     if needs_tasks {
         cmd.arg(tasks);
         if !windows {

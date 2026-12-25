@@ -60,7 +60,7 @@ additive    = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative = cast { ( "*" | "/" | "%" ) cast } ;
 cast        = unary { "as" type } ;          (* no type_args after "as" *)
 unary       = ( "-" | "!" ) unary | postfix ;
-postfix     = primary { "." IDENT [ args ] | "[" expr "]" | "?" } ;  (* fields, methods, paths, indexing, propagation *)
+postfix     = primary { "." IDENT [ args ] | "[" expr "]" | "?" | args } ;  (* fields, methods, paths, indexing, propagation; `args` only after an index or a call *)
 primary     = INT | FLOAT | CHAR | STRING | "true" | "false"
             | IDENT [ args ]
             | struct_lit

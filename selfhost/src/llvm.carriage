@@ -928,6 +928,8 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
+        self.line(String.from("declare void @tr_guard()"));
+        self.line(String.from("declare void @tr_guard_task()"));
         self.line(String.from("declare void @rt_runtime_init()"));
         for f in self.tree.fns {
             if f.exported {
@@ -3537,6 +3539,7 @@ impl Emitter {
                 self.line("define i64 @th_{self.fpre}{f.name}(ptr %task) {{");
                 self.line(String.from("entry:"));
                 self.line(String.from("  %tid = ptrtoint ptr %task to i64"));
+                if !self.loc.library { self.line(String.from("  call void @tr_guard_task()")); }
                 self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
                 self.line(String.from("  %enter = call i64 @rt_task_enter(i64 %tid)"));
                 self.line(String.from("  %cells = call i64 @rt_task_cells(i64 %tid)"));
@@ -3632,7 +3635,7 @@ impl Emitter {
     }
 
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
-        if ast.has_prefix(name, String.from("@")) { return self.task_call(name, args, cid); }
+        if ast.has_prefix(name, String.from("@")) && name != String.from("@fn") { return self.task_call(name, args, cid); }
         let li = self.find_local(name);
         if li != ast.none_id() && self.locals[li as u64].value.kind == 5 { return self.indirect_call(self.locals[li as u64].value, args); }
         let mut list = String.new();
@@ -5347,6 +5350,7 @@ impl Emitter {
                 }
             }
         }
+        self.line(String.from("  call void @tr_guard()"));
         self.line(String.from("  call void @rt_set_hooks(ptr @cp_elem, ptr @dr_elem)"));
         self.line(String.from("  call void @rt_runtime_init()"));
         self.cur_ret = String.from("i32");

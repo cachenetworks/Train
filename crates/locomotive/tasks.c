@@ -59,6 +59,14 @@ void train_flush_stdout(void);
 #else
 __attribute__((weak)) void train_flush_stdout(void) {}
 #endif
+// Defined by guard.c in executables; a library has no guard.
+#ifdef _MSC_VER
+void train_guard_thread_none(void) {}
+#pragma comment(linker, "/alternatename:train_guard_thread=train_guard_thread_none")
+void train_guard_thread(void);
+#else
+__attribute__((weak)) void train_guard_thread(void) {}
+#endif
 static void fail_task(const char *message) {
     train_flush_stdout();
     fprintf(stderr, "train: panic: %s\n", message);
@@ -75,6 +83,7 @@ static void *execute(void *opaque)
 {
     Task *task = opaque;
     current = task;
+    train_guard_thread();
     task->result = task->run(task->input);
     return 0;
 }

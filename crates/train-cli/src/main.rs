@@ -1432,6 +1432,10 @@ fn add_dependency(manifest: &str, name: &str, req: &str) -> Result<String, Strin
     }
     let line = format!("{name}: \"{req}\",");
     let (at, text) = match (table, close) {
+        // A table written on one line stays on one line.
+        (Some(at), _) if !manifest[at..].trim_start_matches([' ', '\t', '\r']).starts_with(['\n', '/']) => {
+            (at, format!(" {line}"))
+        }
         (Some(at), _) => (at, format!("\n        {line}")),
         (None, Some(at)) => (at, format!("\n    dependencies {{\n        {line}\n    }}\n")),
         (None, None) => return Err(format!("{MANIFEST} has no closing `}}`")),

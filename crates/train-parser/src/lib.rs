@@ -1021,6 +1021,15 @@ impl Parser<'_> {
                 e = self.propagate(e, span);
                 continue;
             }
+            // Only after these: a block before `(` ends its statement.
+            if self.at(&T::LParen)
+                && matches!(e.kind, ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::MethodCall { .. })
+            {
+                let args = self.args()?;
+                let span = e.span.to(self.prev_span());
+                e = self.call_value(e, args, span);
+                continue;
+            }
             if !self.at(&T::Dot) {
                 break;
             }

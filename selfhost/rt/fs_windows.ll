@@ -424,3 +424,9 @@ define i64 @tr_fs_clock() {
   %t = add i64 %a, %c2
   ret i64 %t
 }
+
+; The error number of the last failure; not used on Windows, where the wording
+; follows from what the path names.
+define i32 @loco_fs_errno() {
+  ret i32 0
+}

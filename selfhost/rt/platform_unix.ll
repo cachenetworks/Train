@@ -222,3 +222,115 @@ define i32 @tr_make_exec(ptr %path) {
   %v = zext i1 %ok to i32
   ret i32 %v
 }
+
+; A stack overflow ends as a panic does: what was printed is written out, a
+; message follows, and the status is 101. `main` calls tr_guard and a task
+; tr_guard_task; neither is called in a library, which leaves the handlers of
+; its host alone.
+declare ptr @memset(ptr, i32, i64)
+declare i32 @getrlimit(i32, ptr)
+declare i32 @sigaltstack(ptr, ptr)
+declare i32 @sigaction(i32, ptr, ptr)
+declare ptr @signal(i32, ptr)
+declare i32 @fflush(ptr)
+declare void @_exit(i32)
+declare i32 @raise(i32)
+
+@tr_guard_top = internal thread_local global i64 zeroinitializer
+@tr_guard_room = internal thread_local global [65536 x i8] zeroinitializer
+@tr_guard_text = private unnamed_addr constant [29 x i8] c"train: panic: stack overflow\0A"
+
+define void @tr_guard() {
+entry:
+  %here = alloca i64, align 8
+  %stack = alloca [3 x i64], align 8
+  %act = alloca [19 x i64], align 8
+  %top = ptrtoint ptr %here to i64
+  store i64 %top, ptr @tr_guard_top, align 8
+  store ptr @tr_guard_room, ptr %stack, align 8
+  %fp = getelementptr i64, ptr %stack, i64 1
+  store i64 0, ptr %fp, align 8
+  %np = getelementptr i64, ptr %stack, i64 2
+  store i64 65536, ptr %np, align 8
+  %s = call i32 @sigaltstack(ptr %stack, ptr null)
+  %ok = icmp eq i32 %s, 0
+  br i1 %ok, label %set, label %done
+set:
+  %z = call ptr @memset(ptr %act, i32 0, i64 152)
+  store ptr @tr_overflowed, ptr %act, align 8
+  %f = getelementptr i8, ptr %act, i64 136
+  store i32 134217732, ptr %f, align 4
+  %a = call i32 @sigaction(i32 11, ptr %act, ptr null)
+  %b = call i32 @sigaction(i32 7, ptr %act, ptr null)
+  br label %done
+done:
+  ret void
+}
+
+define void @tr_guard_task() {
+  call void @tr_guard()
+  ret void
+}
+
+; Between the end of the stack, or up to a megabyte beyond it, and its top it
+; is an overflow. Any other fault ends the process as if there were no handler.
+define internal void @tr_overflowed(i32 %sig, ptr %info, ptr %context) {
+entry:
+  %lim = alloca [2 x i64], align 8
+  %ap = getelementptr i8, ptr %info, i64 16
+  %at = load i64, ptr %ap, align 8
+  %g = call i32 @getrlimit(i32 3, ptr %lim)
+  %known = icmp eq i32 %g, 0
+  %cur = load i64, ptr %lim, align 8
+  %finite = icmp ult i64 %cur, 9223372036854775807
+  %usable = and i1 %known, %finite
+  %top = load i64, ptr @tr_guard_top, align 8
+  %dist = sub i64 %top, %at
+  %reach = add i64 %cur, 1048576
+  %near = icmp ult i64 %dist, %reach
+  %yes = and i1 %usable, %near
+  br i1 %yes, label %over, label %other
+over:
+  %fl = call i32 @fflush(ptr null)
+  %w = call i64 @write(i32 2, ptr @tr_guard_text, i64 29)
+  call void @_exit(i32 101)
+  ret void
+other:
+  %d = call ptr @signal(i32 %sig, ptr null)
+  %k = call i32 @raise(i32 %sig)
+  ret void
+}
+
+; Around the start of another program (1 before, 0 after): the launchers of
+; the tools lift the stack limit, and a program that inherits that and
+; recurses without end would take all memory. It gets 1 GiB.
+declare i32 @setrlimit(i32, ptr)
+@tr_child_lifted = internal global i32 0
+
+define void @tr_child_stack(i32 %start) {
+entry:
+  %lim = alloca [2 x i64], align 8
+  %g = call i32 @getrlimit(i32 3, ptr %lim)
+  %first = icmp ne i32 %start, 0
+  br i1 %first, label %before, label %after
+before:
+  %cur = load i64, ptr %lim, align 8
+  %lifted = icmp eq i64 %cur, -1
+  %l = zext i1 %lifted to i32
+  store i32 %l, ptr @tr_child_lifted, align 4
+  br i1 %lifted, label %lower, label %done
+lower:
+  store i64 1073741824, ptr %lim, align 8
+  %s1 = call i32 @setrlimit(i32 3, ptr %lim)
+  br label %done
+after:
+  %was = load i32, ptr @tr_child_lifted, align 4
+  %again = icmp ne i32 %was, 0
+  br i1 %again, label %lift, label %done
+lift:
+  store i64 -1, ptr %lim, align 8
+  %s2 = call i32 @setrlimit(i32 3, ptr %lim)
+  br label %done
+done:
+  ret void
+}

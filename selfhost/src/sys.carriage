@@ -16,6 +16,7 @@ unsafe extern "C" fn loco_fs_clear();
 unsafe extern "C" fn loco_fs_push(byte: i32);
 unsafe extern "C" fn loco_fs_res(index: i32) -> i32;
 unsafe extern "C" fn loco_fs_kind() -> i32;
+unsafe extern "C" fn loco_fs_errno() -> i32;
 unsafe extern "C" fn loco_fs_canon() -> i32;
 unsafe extern "C" fn loco_fs_cwd() -> i32;
 unsafe extern "C" fn loco_fs_getenv() -> i32;
@@ -350,12 +351,18 @@ pub fn mkdir_all(path: Vec<i64>) -> bool {
     while i < path.len() {
         if path[i] == 47 || path[i] == 92 {
             let head = sub(path, 0, i);
-            if !is_dir(head) && !(head.len() == 2 && head[1] == 58) { mkdir(head); }
+            if !is_dir(head) && !(head.len() == 2 && head[1] == 58) && !mkdir(head) {
+                // Another process may have made it. Any other failure ends
+                // here, so that `last_error` has the reason.
+                let n = unsafe("reads the number of the last failure") { loco_fs_errno() };
+                if n != 0 && n != 17 { return false; }
+            }
         }
         i += 1;
     }
-    mkdir(path);
-    is_dir(path)
+    if mkdir(path) { return true; }
+    let n = unsafe("reads the number of the last failure") { loco_fs_errno() };
+    (n == 0 || n == 17) && is_dir(path)
 }
 
 // ---- files ----
@@ -507,10 +514,36 @@ pub fn join_native(dir: Vec<i64>, name: Vec<i64>) -> Vec<i64> {
     cat(out, name)
 }
 
+// The operating system's wording for its last failure, `otherwise` when that
+// is not known here (always on Windows). Ask before any other system call.
+pub fn last_error(otherwise: String) -> String {
+    let n = unsafe("reads the number of the last failure") { loco_fs_errno() };
+    let mut text = String.new();
+    if n == 5 { text = String.from("Input/output error"); }
+    if n == 13 { text = String.from("Permission denied"); }
+    if n == 20 { text = String.from("Not a directory"); }
+    if n == 21 { text = String.from("Is a directory"); }
+    if n == 24 { text = String.from("Too many open files"); }
+    if n == 27 { text = String.from("File too large"); }
+    if n == 28 { text = String.from("No space left on device"); }
+    if n == 30 { text = String.from("Read-only file system"); }
+    if macos() {
+        if n == 62 { text = String.from("Too many levels of symbolic links"); }
+        if n == 63 { text = String.from("File name too long"); }
+        if n == 69 { text = String.from("Disc quota exceeded"); }
+    } else {
+        if n == 36 { text = String.from("File name too long"); }
+        if n == 40 { text = String.from("Too many levels of symbolic links"); }
+        if n == 122 { text = String.from("Disk quota exceeded"); }
+    }
+    if text.len() == 0 { return otherwise; }
+    "{text} (os error {n})"
+}
+
 // The operating system's wording for a path that cannot be opened.
 pub fn open_error(path: Vec<i64>) -> String {
     let w = unsafe("asks which platform this is") { loco_is_windows() };
-    if w != 1 { return String.from("No such file or directory (os error 2)"); }
+    if w != 1 { return last_error(String.from("No such file or directory (os error 2)")); }
     // The parent decides between ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND.
     let mut cut: u64 = 0;
     let mut i: u64 = 0;
