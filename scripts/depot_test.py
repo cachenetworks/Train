@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the Depot registry server and website: python scripts/depot_test.py
 
-They call `handle` in process, so no port is opened. `cargo test` runs this
+They call `handle` in process, except `Network`, which opens a port. `cargo test` runs this
 file through crates/train-cli/tests/depot_server.rs.
 """
 
@@ -9,9 +9,11 @@ import io
 import json
 import os
 import re
+import socket
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 import urllib.parse
 
@@ -94,6 +96,22 @@ class Case(unittest.TestCase):
 
     def publish(self, token, name, version, extra="", files=None):
         return self.call("PUT", f"/{name}/{version}", archive(manifest(name, version, extra), files), token)
+
+
+class Network(Case):
+    def test_a_refused_upload_still_gets_its_answer(self):
+        server = depot_server.make_server("127.0.0.1", 0, self.depot)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for _ in range(5):
+                with socket.create_connection(server.server_address, timeout=20) as client:
+                    size = 8 << 20
+                    client.sendall(f"PUT {API}/x/1.0.0 HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n".encode())
+                    client.sendall(bytes(size))
+                    self.assertIn(b" 401 ", client.makefile("rb").readline())
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class Accounts(Case):
