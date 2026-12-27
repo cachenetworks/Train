@@ -33,6 +33,8 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- `trainself` accepted an enum that declares a variant twice. It is T0025 now, and so is a
+  field declared twice (it was T0038), as in `trainc`.
 - `trainlsp` asks the editor to report files that change on disk, and checks the open
   files again when one does.
 - On Windows the tools take arguments and paths in any script, such as `größe` or `日本`.
