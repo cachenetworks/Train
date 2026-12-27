@@ -5,6 +5,10 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-27
+
+Structs and unions cross to C by value, the last common gap in calling C libraries.
+
 ### Added
 
 - C functions that take or return structs and unions by value can be imported, and
