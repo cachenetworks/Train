@@ -21,6 +21,24 @@ struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
 // ends; reference bindings and pattern bindings alias another owner.
 struct Local { name: String, value: Value, owned: bool }
 
+// Is it the core library's pointer type? Only for the types of C functions,
+// where the checker lets no other type of this name through.
+fn is_ptr(name: String) -> bool { name == String.from("Ptr") || name == "{ast.core_prefix()}Ptr" }
+
+// The first word of a value: all of a scalar or a `Ptr`.
+fn word_of(v: Value) -> Value { Value { code: v.code, kind: 0, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() } }
+
+// The size in C of a value of this display kind.
+fn c_bits(kind: i64) -> i64 {
+    if kind == 1 || kind == 104 || kind == 108 { return 8; }
+    if kind == 105 || kind == 109 { return 16; }
+    if kind == 106 || kind == 110 || kind == 112 { return 32; }
+    64
+}
+
+// The next multiple of `align`.
+fn c_up(at: i64, align: i64) -> i64 { (at + align - 1) / align * align }
+
 // A struct's generated layout: field names with their display kinds and struct
 // or enum indices (`none_id()` for a scalar field), in declaration order.
 //
@@ -1795,6 +1813,7 @@ impl Emitter {
         if n == String.from("str") { return String.from("i64"); }
         if n == String.from("f32") { return String.from("float"); }
         if n == String.from("f64") { return String.from("double"); }
+        if is_ptr(n) || n == String.from("fn") { return String.from("i64"); }
         self.reject(self.tree.types[id as u64].span);
         String.from("i64")
     }
@@ -1831,7 +1850,8 @@ impl Emitter {
         if f.has_ret {
             ret = self.native_ret(f.ret);
         }
-        self.line("declare {ret} @{f.name}({params})");
+        if f.variadic { params.push_str(", ..."); }
+        self.line("declare {ret} @{ast.symbol(f.name)}({params})");
     }
 
     // The import node called `name`, or `none_id()` for an ordinary function.
@@ -2555,6 +2575,21 @@ impl Emitter {
             if !self.finish_infer(tidx, ast.none_id(), id) { return self.reject(self.tree.exprs[id as u64].span); }
             idx = self.inst_struct(tidx, self.umap);
         }
+        let shape = Value { code: String.new(), kind: 0, sidx: idx, eidx: ast.none_id(), ecode: ast.none_id() };
+        if self.c_union(shape) {
+            // The other members are what C reads from these bytes.
+            let bytes: String = "[{self.c_size(shape, ast.none_id()) / 8 + 1} x i64]";
+            let p = self.slot(bytes);
+            self.line("  store {bytes} zeroinitializer, ptr {p}");
+            let of = self.c_field_type(shape, ks[0] as u64);
+            self.c_move(vals[0], of, p, 0, 1);
+            self.c_move(vals[0], of, p, 0, 2);
+            let place = self.slot(self.ctype(idx, ast.none_id()));
+            let made = Value { code: place, kind: 0, sidx: idx, eidx: ast.none_id(), ecode: ast.none_id() };
+            self.c_move(made, ast.none_id(), p, 0, 0);
+            if self.owning(vals[0]) { let dl = self.drop_line(vals[0]); self.line(dl); }
+            return self.pend(made);
+        }
         let mut cur = String.from("zeroinitializer");
         i = 0;
         while i < vals.len() {
@@ -2870,6 +2905,176 @@ impl Emitter {
         h
     }
 
+    // A word as a value of this shape: a `Ptr` is a struct of one word.
+    fn word_as(&mut self, x: String, shape: Value) -> Value {
+        let name = self.slot(self.ctype(shape.sidx, shape.eidx));
+        self.line("  store i64 {x}, ptr {name}");
+        Value { code: name, kind: shape.kind, sidx: shape.sidx, eidx: shape.eidx, ecode: shape.ecode }
+    }
+
+    // The fields of a value that C keeps apart: an `extern "C" struct`, not
+    // the one word of a `Ptr`.
+    fn c_parts(&self, v: Value) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec.new();
+        if !self.c_struct(v) { return out; }
+        let s = self.estructs[v.sidx as u64];
+        let mut k: u64 = 0;
+        while k < s.fnames.len() {
+            out.push(Value { code: String.new(), kind: s.fkinds[k], sidx: s.fsidx[k], eidx: s.feidx[k], ecode: s.fecode[k] });
+            k += 1;
+        }
+        out
+    }
+
+    // The type expression of field `k`. An array's shape does not say how
+    // long it is, so the functions below take the type too; only fields are
+    // arrays, and anything else passes `none_id`.
+    fn c_field_type(&self, v: Value, k: u64) -> u32 {
+        self.tree.field_decls[self.tree.structs[v.sidx as u64].fields[k] as u64].ty
+    }
+
+    fn c_array(&self, ty: u32) -> bool { ty != ast.none_id() && self.tree.types[ty as u64].is_array }
+
+    // Is it a struct of C, also one without fields?
+    fn c_struct(&self, v: Value) -> bool { v.sidx != ast.none_id() && self.estructs[v.sidx as u64].tmpl == ast.none_id() }
+
+    fn c_union(&self, v: Value) -> bool { self.c_struct(v) && self.tree.structs[v.sidx as u64].is_union }
+
+    // Alignment in C, in bytes.
+    fn c_align(&self, v: Value, ty: u32) -> i64 {
+        if self.c_array(ty) { return self.c_align(self.ecode_shape(v.ecode), self.tree.types[ty as u64].elem); }
+        if !self.c_struct(v) { if v.sidx != ast.none_id() { return 8; } return c_bits(v.kind) / 8; }
+        let mut most: i64 = 1;
+        let mut k: u64 = 0;
+        for part in self.c_parts(v) {
+            let a = self.c_align(part, self.c_field_type(v, k));
+            if a > most { most = a; }
+            k += 1;
+        }
+        most
+    }
+
+    // Size in C, in bytes.
+    fn c_size(&self, v: Value, ty: u32) -> i64 {
+        if self.c_array(ty) {
+            let t = self.tree.types[ty as u64];
+            return t.arr_len as i64 * self.c_size(self.ecode_shape(v.ecode), t.elem);
+        }
+        if !self.c_struct(v) { return self.c_align(v, ty); }
+        let mut at: i64 = 0;
+        let mut k: u64 = 0;
+        for part in self.c_parts(v) {
+            let of = self.c_field_type(v, k);
+            let size = self.c_size(part, of);
+            if !self.c_union(v) { at = c_up(at, self.c_align(part, of)) + size; }
+            else if size > at { at = size; }
+            k += 1;
+        }
+        c_up(at, self.c_align(v, ty))
+    }
+
+    // Move a value of this shape between its place `v.code` and the memory of
+    // C at the pointer `p` + `off`: load it (0), or store its `bool`s (1) and the
+    // rest (2). A `bool` in a union may stand for any nonzero byte, so the
+    // members that know the byte are stored after it.
+    fn c_move(&mut self, v: Value, ty: u32, p: String, off: i64, how: i64) {
+        if self.c_array(ty) {
+            self.c_move_array(v, ty, p, off, how);
+            return;
+        }
+        if self.c_struct(v) {
+            let mut at = off;
+            let mut k: u64 = 0;
+            for part in self.c_parts(v) {
+                let of = self.c_field_type(v, k);
+                self.serial += 1;
+                let f: String = "%r{self.serial}";
+                self.line("  {f} = getelementptr %St{v.sidx}, ptr {v.code}, i32 0, i32 {k}");
+                if !self.c_union(v) { at = c_up(at, self.c_align(part, of)); }
+                self.c_move(Value { code: f, kind: part.kind, sidx: part.sidx, eidx: part.eidx, ecode: part.ecode }, of, p, at, how);
+                if !self.c_union(v) { at += self.c_size(part, of); }
+                k += 1;
+            }
+            return;
+        }
+        let flag = v.kind == 1 && v.sidx == ast.none_id();
+        if how != 0 && flag != (how == 1) { return; }
+        let bytes = self.c_align(v, ty);
+        let bits = bytes * 8;
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        self.line("  {r} = getelementptr i8, ptr {p}, i64 {off}");
+        if how != 0 {
+            let mut x = self.ld(word_of(v));
+            if bits != 64 {
+                self.line("  {r}n = trunc i64 {x} to i{bits}");
+                x = "{r}n";
+            }
+            self.line("  store i{bits} {x}, ptr {r}, align {bytes}");
+            return;
+        }
+        self.line("  {r}v = load i{bits}, ptr {r}, align {bytes}");
+        let mut x: String = "{r}v";
+        if flag {
+            // Any nonzero byte is true.
+            self.line("  {r}b = icmp ne i8 {x}, 0");
+            self.line("  {r}w = zext i1 {r}b to i64");
+            x = "{r}w";
+        } else if bits != 64 {
+            let mut widen = String.from("zext");
+            if v.kind >= 104 && v.kind <= 106 { widen = String.from("sext"); }
+            self.line("  {r}w = {widen} i{bits} {x} to i64");
+            x = "{r}w";
+        }
+        self.line("  store i64 {x}, ptr {v.code}");
+    }
+
+    // An array is a handle here and its elements in a row in C.
+    // shortcut: code for each element, a loop when large arrays cross often.
+    fn c_move_array(&mut self, v: Value, ty: u32, p: String, off: i64, how: i64) {
+        let t = self.tree.types[ty as u64];
+        let shape = self.ecode_shape(v.ecode);
+        let size = self.c_size(shape, t.elem);
+        let mut h = String.new();
+        if how == 0 { h = self.rt(String.from("vec_new"), String.new()); } else { h = self.ld(v); }
+        let mut i: u64 = 0;
+        while i < t.arr_len {
+            let at = off + i as i64 * size;
+            if how == 0 {
+                let place = self.slot(self.ctype(shape.sidx, shape.eidx));
+                let made = Value { code: place, kind: shape.kind, sidx: shape.sidx, eidx: shape.eidx, ecode: shape.ecode };
+                self.c_move(made, t.elem, p, at, 0);
+                let w = self.store_word(made);
+                self.rt(String.from("vec_pushk"), "i64 {h}, i64 {w}, i64 {v.ecode}");
+            } else {
+                let raw = self.rt(String.from("vec_get"), "i64 {h}, i64 {i}");
+                let part = self.elem_value(raw, v.ecode);
+                self.c_move(part, t.elem, p, at, how);
+            }
+            i += 1;
+        }
+        if how == 0 { self.line("  store i64 {h}, ptr {v.code}"); }
+    }
+
+    // `Raw.size(p)`, `Raw.load(p)` and `Raw.store(p, value)` for `p: Ptr<T>`.
+    fn raw_typed(&mut self, mname: String, vals: Vec<Value>) -> Value {
+        let elem = self.estructs[vals[0].sidx as u64].targs[0];
+        if mname == String.from("size") { return self.temp("{self.c_size(elem, ast.none_id())}", 111); }
+        let addr = self.ld(word_of(vals[0]));
+        self.serial += 1;
+        let p: String = "%r{self.serial}";
+        self.line("  {p} = inttoptr i64 {addr} to ptr");
+        if mname == String.from("store") {
+            self.c_move(vals[1], ast.none_id(), p, 0, 1);
+            self.c_move(vals[1], ast.none_id(), p, 0, 2);
+            return zero();
+        }
+        let place = self.slot(self.ctype(elem.sidx, elem.eidx));
+        let made = Value { code: place, kind: elem.kind, sidx: elem.sidx, eidx: elem.eidx, ecode: elem.ecode };
+        self.c_move(made, ast.none_id(), p, 0, 0);
+        self.pend(made)
+    }
+
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
     // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
     fn raw_emit(&mut self, mname: String, margs: Vec<u32>) -> Value {
@@ -2923,6 +3128,9 @@ impl Emitter {
         while i < margs.len() {
             vals.push(self.expr(margs[i]));
             i += 1;
+        }
+        if mname == String.from("size") || mname == String.from("load") || mname == String.from("store") {
+            return self.raw_typed(mname, vals);
         }
         let mut args = String.new();
         i = 0;
@@ -3600,17 +3808,30 @@ impl Emitter {
                         x = "%w{k}";
                     }
                     if k > 0 { list.push_str(", "); }
-                    list.push_str("i64 ");
-                    list.push_str(x);
+                    let shape = self.type_value(ty, true);
+                    let ct = self.ctype(shape.sidx, shape.eidx);
+                    if shape.sidx != ast.none_id() {
+                        self.line("  %w{k} = insertvalue {ct} zeroinitializer, i64 {x}, 0");
+                        x = "%w{k}";
+                    }
+                    let one: String = "{ct} {x}";
+                    list.push_str(one);
                     k += 1;
                 }
-                self.line("  %result = call i64 @{self.fpre}{f.name}({list})");
+                let mut rshape = zero();
+                if f.has_ret { rshape = self.type_value(f.ret, true); }
+                let rct = self.ctype(rshape.sidx, rshape.eidx);
+                self.line("  %result = call {rct} @{self.fpre}{f.name}({list})");
                 self.line(String.from("  call void @rt_export_leave(i64 %outer)"));
                 if !f.has_ret {
                     self.line(String.from("  ret void"));
                 } else {
                     let bare = self.native_bare(f.ret);
                     let mut x = String.from("%result");
+                    if rshape.sidx != ast.none_id() {
+                        self.line("  %word = extractvalue {rct} %result, 0");
+                        x = String.from("%word");
+                    }
                     if bare == String.from("float") || bare == String.from("double") {
                         x = self.fl_to(x, bare == String.from("float"));
                     } else if bare != String.from("i64") {
@@ -3665,6 +3886,20 @@ impl Emitter {
                 }
             }
             ai += 1;
+            if foreign && callee != ast.none_id() && ai <= self.tree.fns[callee as u64].params.len()
+                && self.tree.types[self.tree.params[self.tree.fns[callee as u64].params[ai - 1] as u64].ty as u64].name == String.from("fn") {
+                // The C entry point of an exported function.
+                match self.tree.exprs[id as u64].kind {
+                    ast.EKind.Ident(target) => {
+                        self.serial += 1;
+                        let entry: String = "%r{self.serial}";
+                        self.line("  {entry} = ptrtoint ptr @{bare_name(target)} to i64");
+                        vals.push(self.temp(entry, 0));
+                    },
+                    _ => { return self.reject(self.tree.exprs[id as u64].span); },
+                }
+                continue;
+            }
             let mut v = self.expr(id);
             // A Train function drops its parameters, so it gets values of its
             // own. A C function drops nothing: it borrows a `str` until it
@@ -3698,7 +3933,7 @@ impl Emitter {
                 let pty = self.tree.params[f.params[nj] as u64].ty;
                 let full = self.native_ctype(pty);
                 let bare = self.native_bare(pty);
-                let mut x = self.ld(vals[nj]);
+                let mut x = self.ld(word_of(vals[nj]));
                 // A `str` argument is passed as `const char*`: the runtime
                 // NUL-terminates the string's bytes and gives their address.
                 if self.tree.types[pty as u64].name == String.from("str") { x = self.rt(String.from("str_cstr"), "i64 {x}"); }
@@ -3717,16 +3952,44 @@ impl Emitter {
                 nlist.push_str(part);
                 nj += 1;
             }
+            let mut ctype = String.new();
+            if f.variadic {
+                // A variadic call names the types of the parameters. The other
+                // arguments are words, and doubles.
+                for pid in f.params {
+                    if ctype.len() > 0 { ctype.push_str(", "); }
+                    ctype.push_str(self.native_bare(self.tree.params[pid as u64].ty));
+                }
+                ctype = "({ctype}, ...) ";
+                while nj < vals.len() {
+                    let v = vals[nj];
+                    let x = self.ld(word_of(v));
+                    let mut part: String = ", i64 {x}";
+                    if v.kind == 3 && v.sidx == ast.none_id() && v.eidx == ast.none_id() {
+                        let text = self.rt(String.from("str_cstr"), "i64 {x}");
+                        part = ", i64 {text}";
+                    }
+                    if v.kind == 113 { let d = self.fl_to(x, false); part = ", double {d}"; }
+                    if v.kind == 112 {
+                        let d = self.fl_to(x, true);
+                        self.line("  {d}d = fpext float {d} to double");
+                        part = ", double {d}d";
+                    }
+                    nlist.push_str(part);
+                    nj += 1;
+                }
+            }
             if !f.has_ret {
-                self.line("  call void @{name}({nlist})");
+                self.line("  call void {ctype}@{ast.symbol(name)}({nlist})");
                 return zero();
             }
-            let nkind = self.type_value(f.ret, false).kind;
+            let shape = self.type_value(f.ret, true);
+            let nkind = shape.kind;
             let rbare = self.native_bare(f.ret);
             let rtext = self.native_ret(f.ret);
             self.serial += 1;
             let nr: String = "%r{self.serial}";
-            self.line("  {nr} = call {rtext} @{name}({nlist})");
+            self.line("  {nr} = call {rtext} {ctype}@{ast.symbol(name)}({nlist})");
             if rbare == String.from("float") || rbare == String.from("double") {
                 let fw = self.fl_from(nr, rbare == String.from("float"));
                 return self.temp(fw, nkind);
@@ -3738,7 +4001,7 @@ impl Emitter {
                 self.line("  {nw} = {wd} {rbare} {nr} to i64");
                 return self.temp(nw, nkind);
             }
-            return self.temp(nr, nkind);
+            return self.word_as(nr, shape);
         }
         let mut fi: u64 = 0;
         while fi < self.tree.fns.len() {
@@ -5309,7 +5572,13 @@ impl Emitter {
             while fi < self.tree.fns.len() {
                 let f = self.tree.fns[fi];
                 // A C symbol imported by several carriages is declared once.
-                let repeated = f.is_foreign && self.native_node(f.name) != fi as u32;
+                let mut repeated = false;
+                let mut other: u64 = 0;
+                while f.is_foreign && pass == 0 && other < fi {
+                    let o = self.tree.fns[other];
+                    if o.is_foreign && ast.symbol(o.name) == ast.symbol(f.name) { repeated = true; }
+                    other += 1;
+                }
                 if !repeated && !self.is_method_node(fi as u32) && f.generics.len() == 0 && fi < self.tree.core_fn {
                     self.function_c(f, "{self.fpre}{f.name}", pass == 0, no_hint());
                 }

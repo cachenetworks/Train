@@ -1,0 +1,6 @@
+// error: T0084 T0010
+extern "Rust" struct A { x: i32 }
+
+extern "C" enum B { One }
+
+depart {}

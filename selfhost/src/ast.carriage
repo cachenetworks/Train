@@ -296,6 +296,11 @@ pub struct FieldDecl {
 
 pub struct StructDecl {
     pub public: bool,
+    // `extern "C" struct`: in memory it has the layout of C.
+    pub extern_c: bool,
+    // `extern "C" union`; also `extern_c`. A value holds every member, each read
+    // from the same bytes, so assigning one of them is an error.
+    pub is_union: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<u32>,
@@ -379,6 +384,8 @@ pub struct ParamNode {
 pub struct FnNode {
     pub public: bool,
     pub is_unsafe: bool,
+    // A C import that takes more arguments after its parameters: `...`.
+    pub variadic: bool,
     pub is_foreign: bool,
     pub is_async: bool,
     // `pub extern "C"`: also callable from C, by its bare name.
@@ -471,6 +478,7 @@ pub struct Ast {
     // at or past these marks is core code.
     pub core_expr: u64,
     pub core_fn: u64,
+    pub core_struct: u64,
     pub core_item: u64,
     // What name resolution found wrong inside the core library; the checker
     // reports these with its own diagnostics.
@@ -488,6 +496,18 @@ pub fn core_prefix() -> String { String.from("0core.") }
 // the entry file declares that name: the core library's public type the entry
 // hides, or nothing at all. The entry's own item is never meant.
 pub fn outer_prefix() -> String { String.from("0lib.") }
+
+// The C symbol of an import or export: its resolved name `module.name` without
+// the module.
+pub fn symbol(name: String) -> String {
+    let mut cut: u64 = 0;
+    let mut i: u64 = 0;
+    while i < name.len() {
+        if name.byte(i) == 46 { cut = i + 1; }
+        i += 1;
+    }
+    name.slice(cut, name.len())
+}
 
 pub fn new_ast() -> Ast {
     Ast {
@@ -530,6 +550,7 @@ pub fn new_ast() -> Ast {
         next_eid: 0,
         core_expr: no_core(),
         core_fn: no_core(),
+        core_struct: no_core(),
         core_item: no_core(),
         core_diags: Vec.new(),
     }
@@ -1020,6 +1041,7 @@ impl Ast {
         if s.public {
             out.push_str("pub ");
         }
+        if s.extern_c { out.push_str("extern \"C\" "); }
         out.push_str(s.name);
         out.push_str(self.show_generics(s.generics));
         for f in s.fields.slice(0, s.fields.len()) {

@@ -466,10 +466,15 @@ impl Lexer {
         let a = self.peek(0);
         let b = self.peek(1);
         let c = self.peek(2);
-        // Three-byte operator.
+        // Three-byte operators.
         if a == 46 && b == 46 && c == 61 {
             self.pos += 3;
             self.emit(token.TokKind.DotDotEq, start);
+            return;
+        }
+        if a == 46 && b == 46 && c == 46 {
+            self.pos += 3;
+            self.emit(token.TokKind.Ellipsis, start);
             return;
         }
         // Two-byte operators.

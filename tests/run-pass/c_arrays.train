@@ -1,0 +1,51 @@
+// Arrays in the fields of a C struct are part of the struct.
+extern "C" struct Cell { at: u8, value: i32 }
+
+extern "C" struct Board {
+    name: [u8; 5],
+    cells: [Cell; 2],
+    grid: [[i16; 3]; 2],
+    flags: [bool; 2],
+}
+
+extern "C" union Word { whole: u32, bytes: [u8; 4] }
+
+fn copy(b: Board) -> Board {
+    let p: Ptr<Board> = Ptr.alloc(2);
+    let after = unsafe("room for two boards") {
+        p.offset(1).write(b);
+        p.offset(1).read()
+    };
+    say(p.offset(1).addr() - p.addr());
+    let bytes: Ptr<u8> = p.offset(1).cast();
+    say(unsafe("inside the board: name[4] and cells[1].at") { bytes.offset(4).read() + bytes.offset(16).read() });
+    unsafe("not used again") { p.free() };
+    after
+}
+
+depart {
+    let mut table = Board {
+        name: [1, 2, 3, 4, 5],
+        cells: [Cell { at: 6, value: -7 }, Cell { at: 8, value: 9 }],
+        grid: [[1, 2, 3], [-4, 5, 6]],
+        flags: [false, true],
+    };
+    table.grid[1][2] = 60;
+    let back = copy(table);
+    say("{back.name[4]} {back.cells[0].value} {back.cells[1].value} {back.grid[1][0]} {back.grid[1][2]} {back.flags[1]}");
+    let mut sum: i32 = 0;
+    for _i in 0..100 { sum += copy_quietly(back).cells[1].value; }
+    say(sum);
+    let w = Word { bytes: [1, 2, 0, 0] };
+    say("{w.whole} {Word { whole: 16909060 }.bytes[0]}");
+}
+
+fn copy_quietly(b: Board) -> Board {
+    let p: Ptr<Board> = Ptr.alloc(1);
+    unsafe("room for one board") {
+        p.write(b);
+        let after = p.read();
+        p.free();
+        after
+    }
+}

@@ -80,6 +80,8 @@ pub enum FunctionKind {
 pub struct FnDecl {
     pub kind: FunctionKind,
     pub unsafe_fn: bool,
+    /// A C import that takes more arguments after its parameters: `...`.
+    pub variadic: bool,
     /// Declared `pub`: callable from other modules.
     pub public: bool,
     /// Declared `pub extern "C"`: also callable from C, by its bare name.
@@ -109,6 +111,10 @@ pub struct Param {
 #[derive(Clone, Debug)]
 pub struct StructDecl {
     pub public: bool,
+    /// `extern "C" struct`: in memory it has the layout of C.
+    pub extern_c: bool,
+    /// `extern "C" union`; also `extern_c`.
+    pub union: bool,
     pub name: String,
     pub name_span: Span,
     /// Type parameters: `struct Name<T, U>`.

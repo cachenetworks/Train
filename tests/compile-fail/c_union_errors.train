@@ -1,0 +1,27 @@
+// error: T0085 T0085 T0038 T0038 T0038 T0085 T0085 T0085 T0022
+extern "C" union Bad<T> { x: i32 }
+extern "C" union Text { x: String }
+
+extern "C" struct Pair { a: i32, b: i32 }
+extern "C" union U { n: i32, pair: Pair }
+extern "C" struct Holder { u: U, n: i32 }
+
+impl Pair {
+    fn clear(&mut self) { self.a = 0; }
+}
+
+depart {
+    U {};
+    U { n: 1, pair: Pair { a: 1, b: 2 } };
+    U { other: 1 };
+    let mut h = Holder { u: U { n: 1 }, n: 2 };
+    h.u.n = 3;
+    h.u.pair.a += 1;
+    h.u.pair.clear();
+    h.u = U { n: 4 };
+    h.n = 5;
+    let fixed = U { n: 1 };
+    fixed.n;
+    let still = h;
+    still.n = 1;
+}

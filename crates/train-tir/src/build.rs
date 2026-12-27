@@ -534,6 +534,10 @@ impl<'a> Builder<'a> {
                 let Some(Resolved::Fn(key)) = self.info.resolved.get(&e.id).cloned() else {
                     return Operand::Const(Const::Undef);
                 };
+                if matches!(self.info.native.get(&key), Some(train_types::Native::Import(_))) {
+                    let ops = self.import_args(args);
+                    return self.call(key, ops, None, span);
+                }
                 let ops = self.exprs(args);
                 self.call(key, ops, None, span)
             }
@@ -745,6 +749,19 @@ impl<'a> Builder<'a> {
                 self.eval_temp(ty, Rvalue::Cast(x, ty), span)
             }
         }
+    }
+
+    /// The arguments of a C import. A function is passed as its C entry point.
+    fn import_args(&mut self, args: &[Expr]) -> Vec<Operand> {
+        let entry = |e: &Expr| {
+            let key = self.info.fn_values.get(&e.id).filter(|_| matches!(e.kind, ExprKind::Ident(_)))?;
+            let (symbol, _) = self.info.exports.iter().find(|(_, k)| k == key)?;
+            Some(Operand::Const(Const::CFn(symbol.clone(), self.info.ty(e))))
+        };
+        let entries: Vec<Option<Operand>> = args.iter().map(entry).collect();
+        let values = args.iter().zip(&entries).filter(|(_, c)| c.is_none()).map(|(a, _)| a);
+        let mut values = self.exprs(values).into_iter();
+        entries.into_iter().map(|c| c.unwrap_or_else(|| values.next().expect("one value per argument"))).collect()
     }
 
     fn call(&mut self, key: String, args: Vec<Operand>, writeback: Option<Place>, span: Span) -> Operand {

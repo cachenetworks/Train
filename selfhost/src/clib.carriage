@@ -24,25 +24,17 @@ pub fn file_name(stem: Vec<i64>) -> Vec<i64> {
     sys.cat(sys.cat(sys.b(String.from("lib")), stem), sys.b(ext))
 }
 
-// A resolved name `module.name` without its module.
-fn bare(name: String) -> String {
-    let mut cut: u64 = 0;
-    let mut i: u64 = 0;
-    while i < name.len() {
-        if name.byte(i) == 46 { cut = i + 1; }
-        i += 1;
-    }
-    name.slice(cut, name.len())
-}
-
 // The C symbols of the exported functions, in source order.
 pub fn exports(tree: ast.Ast) -> Vec<String> {
     let mut out: Vec<String> = Vec.new();
-    for f in tree.fns { if f.exported { out.push(bare(f.name)); } }
+    for f in tree.fns { if f.exported { out.push(ast.symbol(f.name)); } }
     out
 }
 
-fn c_type(name: String) -> String {
+fn c_type(tree: ast.Ast, id: u32) -> String {
+    let ty = tree.types[id as u64];
+    let name = ty.name;
+    if ty.args.len() == 1 { return "{c_type(tree, ty.args[0])} *"; }
     if name == String.from("i8") { return String.from("int8_t"); }
     if name == String.from("u8") { return String.from("uint8_t"); }
     if name == String.from("i16") { return String.from("int16_t"); }
@@ -53,7 +45,9 @@ fn c_type(name: String) -> String {
     if name == String.from("u64") { return String.from("uint64_t"); }
     if name == String.from("f32") { return String.from("float"); }
     if name == String.from("f64") { return String.from("double"); }
-    name
+    if name == String.from("bool") { return name; }
+    // A struct of the carriage: the header has no definition of it.
+    String.from("void")
 }
 
 // The declarations of the exported functions, one line each, by name so that
@@ -68,15 +62,15 @@ pub fn declarations(tree: ast.Ast) -> String {
         for id in f.params {
             let p = tree.params[id as u64];
             if params.len() > 0 { params.push_str(", "); }
-            let one: String = "{c_type(tree.types[p.ty as u64].name)} /* {p.name} */";
+            let one: String = "{c_type(tree, p.ty)} /* {p.name} */";
             params.push_str(one);
         }
         if params.len() == 0 { params = String.from("void"); }
         let mut ret = String.from("void");
-        if f.has_ret { ret = c_type(tree.types[f.ret as u64].name); }
-        let line: String = "{ret} {bare(f.name)}({params});\n";
+        if f.has_ret { ret = c_type(tree, f.ret); }
+        let line: String = "{ret} {ast.symbol(f.name)}({params});\n";
         // Insertion sort: a library exports few functions.
-        names.push(bare(f.name));
+        names.push(ast.symbol(f.name));
         lines.push(line);
         let mut j = names.len() - 1;
         while j > 0 && sys.less(sys.b(names[j]), sys.b(names[j - 1])) {

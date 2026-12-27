@@ -1,0 +1,16 @@
+// error: T0085 T0085 T0085 T0085 T0085
+extern "C" struct Bad {
+    name: String,
+    good: i32,
+    letter: char,
+}
+
+extern "C" struct Pair<T> { a: Ptr<i32> }
+
+struct Plain { x: i32 }
+
+extern "C" struct Holder { p: Plain }
+
+fn f(p: Ptr<Plain>) {}
+
+depart {}

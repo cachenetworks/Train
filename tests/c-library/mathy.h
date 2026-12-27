@@ -16,6 +16,7 @@ int8_t low(int32_t /* x */);
 double mix(int8_t /* a */, uint8_t /* b */, int16_t /* c */, bool /* d */, float /* e */, double /* f */);
 bool negative(int8_t /* x */);
 int64_t sum_squares(int64_t /* n */);
+int32_t * survey(int32_t * /* list */, int64_t /* n */, uint16_t * /* below */);
 uint64_t top(void);
 
 #ifdef __cplusplus

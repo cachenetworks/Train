@@ -134,6 +134,7 @@ Linux and macOS: `./hello.train`.
 | `train inspect [--strict]` | `check` | Type-check without building |
 | `train speedtest` | | Speedometer: compile-stage and run timings (`--runs <n>`) |
 | `train debug` | | Conductor: build with debug info and start a native debugger |
+| `train bind FILE.h [-- CLANG ARGS...]` | | Print a carriage of C imports for the functions and types of a C header (needs clang) |
 | `train doc` | | Manual: HTML documentation in `build/doc/` |
 | `train repl` | | Platform: evaluate Train interactively |
 | `train fmt` | | Rail: format sources in `src/` and `tests/` (`--check` to only report) |

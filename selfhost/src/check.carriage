@@ -58,19 +58,15 @@ fn same_signature(sig: Signature, params: Vec<Ty>, ret: Ty) -> bool {
     true
 }
 
-fn native_import_ok(name: String, params: Vec<Ty>, ret: Ty) -> bool {
+// `plain` says that every parameter and the result, if any, is a type of C.
+pub fn native_import_ok(name: String, plain: bool) -> bool {
     let reserved = name == String.from("main") || name == String.from("_Exit") || name == String.from("write")
         || name == String.from("_write") || name == String.from("strtod") || name == String.from("strfromd")
         || name == String.from("__stdio_common_vsprintf");
     if reserved { return false; }
     if name.len() >= 6 && name.slice(0, 6) == String.from("train_") { return false; }
     if name.len() >= 8 && name.slice(0, 8) == String.from("__train_") { return false; }
-    let mut i: u64 = 0;
-    while i < params.len() {
-        if !int_type(params[i]) && !float_type(params[i]) && params[i] != Ty.Bool && params[i] != Ty.Text { return false; }
-        i += 1;
-    }
-    int_type(ret) || float_type(ret) || ret == Ty.Bool || ret == Ty.Unit
+    plain
 }
 
 // C functions that the runtimes call themselves. Defining one of these names
@@ -631,16 +627,16 @@ impl Checker {
     // Check a `pub extern "C" fn` with a body and record its C symbol.
     fn export_ok(&mut self, f: ast.FnNode, params: Vec<Ty>, ret: Ty) -> bool {
         let symbol = plain_name(f.name);
-        let mut plain = f.receiver == 0 && f.generics.len() == 0 && (ret == Ty.Unit || numeric_or_bool(ret));
-        for p in params { if !numeric_or_bool(p) { plain = false; } }
+        let mut plain = f.receiver == 0 && f.generics.len() == 0 && (ret == Ty.Unit || self.c_scalar(ret));
+        for p in params { if !self.c_scalar(p) { plain = false; } }
         let mut problem = String.new();
         if !plain || reserved_export(symbol) {
-            problem = String.from("C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric or bool parameters, and a numeric, bool or no result");
+            problem = String.from("C exports require a non-reserved ASCII name, no type parameters, fixed-width numeric, bool or Ptr parameters, and a numeric, bool, Ptr or no result");
         } else if self.exports_symbol(symbol) {
             problem = String.from("the same C symbol is exported more than once");
         } else {
             for sig in self.functions {
-                if sig.foreign && sig.name == symbol { problem = String.from("the same C symbol is both imported and exported"); }
+                if sig.foreign && plain_name(sig.name) == symbol { problem = String.from("the same C symbol is both imported and exported"); }
             }
         }
         if problem.len() > 0 {
@@ -649,6 +645,149 @@ impl Checker {
         }
         self.exports.push(symbol);
         true
+    }
+
+    // Is this struct the core library's `Ptr`, not a type the program calls so?
+    fn pointer_template(&self, t: u32) -> bool {
+        let s = self.structs[t as u64];
+        s.node as u64 >= self.tree.core_struct && plain_name(s.name) == String.from("Ptr")
+    }
+
+    // The `T` of a `Ptr<T>`, the core library's pointer type, or `Ty.Error`.
+    fn pointee(&self, ty: Ty) -> Ty {
+        match ty {
+            Ty.Struct(i) => {
+                let s = self.structs[i as u64];
+                if s.tmpl == ast.none_id() || !self.pointer_template(s.tmpl) { return Ty.Error; }
+                s.targs[0]
+            },
+            _ => Ty.Error,
+        }
+    }
+
+    // Does C pass it in one register: a number, `bool` or `Ptr`?
+    fn c_scalar(&self, ty: Ty) -> bool { numeric_or_bool(ty) || self.pointee(ty) != Ty.Error }
+
+    // Is it a function type that C can call?
+    fn c_callback(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Fn(i) => {
+                let f = self.fn_types[i as u64];
+                let mut plain = f.ret == Ty.Unit || self.c_scalar(f.ret);
+                for p in f.params { if !self.c_scalar(p) { plain = false; } }
+                plain
+            },
+            _ => false,
+        }
+    }
+
+    // C can only call a function that has a C entry point.
+    fn check_callbacks(&mut self, callbacks: Vec<u32>) {
+        for a in callbacks {
+            if self.has_c_entry(a) { continue; }
+            self.diag(String.from("T0085"), String.from("C cannot call this value"), self.tree.wide[a as u64]);
+            self.label(String.from("not a `pub extern \"C\" fn`"));
+            self.help(String.from("Pass the name of a `pub extern \"C\" fn` of this carriage. State goes through a `Ptr` argument."));
+        }
+    }
+
+    fn has_c_entry(&self, e: u32) -> bool {
+        match self.tree.exprs[e as u64].kind {
+            ast.EKind.Ident(id) => {
+                let fi = self.function(id);
+                self.local(id) == ast.none_id() && fi != ast.none_id() && self.tree.fns[self.functions[fi as u64].node as u64].exported
+            },
+            _ => false,
+        }
+    }
+
+    // Is it a type that C has too: one of these, or an `extern "C" struct`?
+    fn c_ty(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => {
+                if self.structs[i as u64].tmpl == ast.none_id() && self.tree.structs[self.structs[i as u64].node as u64].extern_c { return true; }
+            },
+            _ => {},
+        }
+        self.c_scalar(ty)
+    }
+
+    fn is_union(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => self.structs[i as u64].tmpl == ast.none_id() && self.tree.structs[self.structs[i as u64].node as u64].is_union,
+            _ => false,
+        }
+    }
+
+    // The type of a place that is made of a variable, fields and elements.
+    fn path_ty(&self, id: u32) -> Ty {
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(n) => {
+                let index = self.local(n);
+                if index != ast.none_id() { return self.locals[index as u64].ty; }
+            },
+            ast.EKind.Field(base, fname) => {
+                match self.path_ty(base) {
+                    Ty.Struct(si) => {
+                        let k = self.field_index(si, fname);
+                        if k != ast.none_id() { return self.structs[si as u64].field_types[k as u64]; }
+                    },
+                    _ => {},
+                }
+            },
+            ast.EKind.Index(base, _) => {
+                match self.path_ty(base) {
+                    Ty.Vec(code) => { return ty_from_code(code); },
+                    Ty.Array(ai) => { return self.array_elem(ai); },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+        Ty.Error
+    }
+
+    // The members of a union share their bytes, so none changes on its own.
+    fn union_write(&mut self, target: u32) {
+        let mut cur = target;
+        loop {
+            match self.tree.exprs[cur as u64].kind {
+                ast.EKind.Field(base, _) => {
+                    let ty = self.path_ty(base);
+                    if self.is_union(ty) && self.path_ty(cur) != Ty.Error {
+                        self.diag(String.from("T0085"), "a member of the union `{self.tname(ty)}` cannot be changed on its own", self.tree.wide[target as u64]);
+                        self.help("Assign a whole value: `{self.tname(ty)} {{ member: value }}`.");
+                        return;
+                    }
+                    cur = base;
+                },
+                ast.EKind.Index(base, _) => { cur = base; },
+                _ => { return; },
+            }
+        }
+    }
+
+    // An `extern "C" struct` holds types of C only and is not generic.
+    fn c_fields(&mut self, decl: ast.StructDecl, types: Vec<Ty>) {
+        if decl.generics.len() > 0 {
+            self.diag(String.from("T0085"), String.from("a type of C takes no type parameters"), self.tree.gen_span(self.cur_mod, ast.bare_name(decl.generics[0]), decl.span, 0));
+        }
+        let mut k: u64 = 0;
+        while k < types.len() {
+            let mut part = types[k];
+            loop {
+                match part {
+                    Ty.Array(ai) => { part = self.array_elem(ai); },
+                    _ => { break; },
+                }
+            }
+            if part != Ty.Error && !self.c_ty(part) {
+                let fd = self.tree.field_decls[decl.fields[k] as u64];
+                self.diag(String.from("T0085"), "`{self.tname(types[k])}` is not a type of C, so field `{fd.name}` has no place", fd.span);
+                self.help(String.from("Use fixed-width numbers, `bool`, `Ptr<T>`, another `extern \"C\" struct`, or arrays of these."));
+            }
+            k += 1;
+        }
     }
 
     // Is the expression being checked part of the core library?
@@ -1183,22 +1322,34 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
-            if !native_import_ok(f.name, params, ret) {
-                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool or str (const char*) arguments, and a numeric, bool or void result"), f.span);
+            let mut plain = ret == Ty.Unit || self.c_scalar(ret);
+            for p in params { if p != Ty.Text && !self.c_scalar(p) && !self.c_callback(p) { plain = false; } }
+            if !native_import_ok(plain_name(f.name), plain) {
+                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result"), f.span);
                 return;
             }
-            if existing != ast.none_id() && self.functions[existing as u64].foreign && !same_signature(self.functions[existing as u64], params, ret) {
+            let mut unnamed = params.len() > 8 || float_type(ret);
+            for p in params {
+                if float_type(p) || self.c_callback(p) { unnamed = true; }
+            }
+            if f.variadic && unnamed {
+                self.diag(String.from("T0085"), String.from("a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function"), f.span);
+                return;
+            }
+            // Each carriage has its own name for a symbol; the signatures agree.
+            let mut other = ast.none_id();
+            let mut oi: u64 = 0;
+            while oi < self.functions.len() && other == ast.none_id() {
+                if self.functions[oi].foreign && plain_name(self.functions[oi].name) == plain_name(f.name) { other = oi as u32; }
+                oi += 1;
+            }
+            if other != ast.none_id()
+                && (!same_signature(self.functions[other as u64], params, ret) || self.tree.fns[self.functions[other as u64].node as u64].variadic != f.variadic) {
                 self.diag(String.from("T0085"), String.from("conflicting signatures for the same C symbol"), f.span);
                 return;
             }
-            if self.exports_symbol(f.name) {
+            if self.exports_symbol(plain_name(f.name)) {
                 self.diag(String.from("T0085"), String.from("the same C symbol is both imported and exported"), f.span);
-                return;
-            }
-            // Another carriage may import the same symbol with the same
-            // signature, as in train-types, where each carriage has its own
-            // name for it. The first declaration serves both.
-            if existing != ast.none_id() && self.functions[existing as u64].foreign && lookup_mod(self.fn_mod, self.functions[existing as u64].node) != self.cur_mod {
                 return;
             }
         }
@@ -1941,6 +2092,7 @@ impl Checker {
             ast.EKind.Index(_, _) => 1,
             _ => 2,
         };
+        self.union_write(target);
         self.note_write(target);
         let mut ty = Ty.Error;
         let mut slot = ast.none_id();
@@ -2178,6 +2330,10 @@ impl Checker {
                 missing.push_str(info.field_names[k]);
             }
             k += 1;
+        }
+        if self.is_union(Ty.Struct(idx)) {
+            if inits.len() != 1 { self.diag(String.from("T0038"), "a value of the union `{plain_name(sname)}` is made from exactly one member", name_at); }
+            return Ty.Struct(idx);
         }
         if missing.len() > 0 {
             self.diag(String.from("T0038"), "missing field(s) in `{plain_name(sname)}`: {missing}", name_at);
@@ -2585,8 +2741,8 @@ impl Checker {
     fn register_method(&mut self, owner: u32, selfty: Ty, gnames: Vec<String>, gparams: Vec<Ty>, node: u32, in_trait: bool, ibk: Vec<u64>, ibt: Vec<u32>) {
         let f = self.tree.fns[node as u64];
         // The parser gives none of these (T0010, as in trainc); kept as a guard.
-        if f.is_unsafe || f.is_foreign || f.is_async || f.body == ast.none_id() {
-            self.unsupported(String.from("unsafe, native, async or bodiless methods"), f.span);
+        if f.is_foreign || f.is_async || f.body == ast.none_id() {
+            self.unsupported(String.from("native, async or bodiless methods"), f.span);
             return;
         }
         if selfty == Ty.Str && string_builtin(f.name) {
@@ -2895,6 +3051,9 @@ impl Checker {
             if core_method { self.help("Mark it public in the core library: `pub fn {m.name}(...)`."); }
             else if home < self.mod_names.len() { self.help("Mark it public in `{self.mod_names[home]}.carriage`: `pub fn {m.name}(...)`."); }
         }
+        if self.tree.fns[m.node as u64].is_unsafe && self.unsafe_depth == 0 {
+            self.diag(String.from("T0083"), "call to unsafe function `{m.name}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
+        }
         if margs.len() != m.params.len() {
             let mut what: String = "method `{m.name}`";
             if recv == ast.none_id() { what = "`{self.tname(ty_from_code(m.owner))}.{m.name}`"; }
@@ -3107,7 +3266,9 @@ impl Checker {
         else if mname == String.from("panic") { ps.push(Ty.Text); ret = Ty.Never; }
         else if mname == String.from("string_addr") { ps.push(Ty.Str); ret = Ty.U64; }
         else if mname == String.from("string_from") { ps.push(Ty.U64); ps.push(Ty.U64); ret = Ty.Str; }
-        else { known = false; }
+        // These take a `Ptr<T>` first; the rest of the types depends on `T`.
+        let typed = mname == String.from("size") || mname == String.from("load") || mname == String.from("store");
+        if ps.len() == 0 { known = typed; }
         if !self.raw_ok && !self.in_core() {
             self.diag(String.from("T0090"), "raw storage primitive `Raw.{mname}` is reserved for the core library", self.tree.wide[recv as u64]);
             self.label(String.from("not available in this carriage"));
@@ -3130,6 +3291,23 @@ impl Checker {
         let panic = mname == String.from("panic");
         if self.unsafe_depth == 0 && !panic {
             self.diag(String.from("T0083"), "call to unsafe function `Raw.{mname}` requires an unsafe block with a reason", self.tree.named[self.at as u64]);
+        }
+        if typed {
+            let mut elem = Ty.Error;
+            if margs.len() > 0 { let pt = self.expr(margs[0], Ty.Infer); elem = self.pointee(pt); }
+            let mut rest: Vec<u32> = Vec.new();
+            let mut k: u64 = 1;
+            while k < margs.len() { rest.push(margs[k]); k += 1; }
+            if elem == Ty.Error {
+                self.diag(String.from("T0021"), "`Raw.{mname}` takes a `Ptr` first", span);
+                for a in rest { self.expr(a, Ty.Infer); }
+                return Ty.Error;
+            }
+            if mname == String.from("store") { ps.push(elem); }
+            self.builtin_args("`Raw.{mname}` after the pointer", rest, ps, span);
+            if mname == String.from("size") { return Ty.U64; }
+            if mname == String.from("load") { return elem; }
+            return Ty.Unit;
         }
         if panic && margs.len() == 1 {
             // The message is part of the program text, as a built-in check's is.
@@ -3420,6 +3598,7 @@ impl Checker {
     // A `&mut self` method needs a place rooted in a mutable local; a field
     // path (`a.b.m()`) is judged by its root, as trainc does.
     fn require_mut_place(&mut self, recv: u32, span: token.Span, method: String, user: bool) {
+        self.union_write(recv);
         let mut cur = recv;
         loop {
             let e = self.tree.exprs[cur as u64];
@@ -4165,6 +4344,8 @@ impl Checker {
         let say = id == String.from("say");
         let assert_call = id == String.from("assert");
         let mut parameters: Vec<Ty> = Vec.new();
+        let mut foreign = false;
+        let mut variadic = false;
         let mut ret = Ty.Unit;
         if say {
             if args.len() == 1 { self.say_arg = args[0]; }
@@ -4195,6 +4376,8 @@ impl Checker {
             let f = self.functions[index as u64];
             parameters = f.params;
             ret = f.ret;
+            foreign = f.foreign;
+            variadic = self.tree.fns[f.node as u64].variadic;
             if f.is_async {
                 self.diag(String.from("T0086"), String.from("an async function requires await or a track group"), callee_at);
             }
@@ -4210,20 +4393,32 @@ impl Checker {
             for a in args.slice(0, args.len()) { self.expr(a, Ty.Infer); }
             return Ty.Unit;
         }
-        if args.len() != count {
+        if args.len() != count && !(variadic && args.len() > count) {
             self.diag(String.from("T0023"), "`{plain_name(id)}` takes {count} argument(s) but {args.len()} were supplied", span);
             self.label(String.from("wrong number of arguments"));
         }
+        let mut callbacks: Vec<u32> = Vec.new();
         let mut i: u64 = 0;
         while i < args.len() {
             let mut want = Ty.Infer;
             if i < count { want = parameters[i]; }
             let actual = self.check_expr(args[i], want);
+            if variadic && i >= count && actual != Ty.Error && actual != Ty.Never && actual != Ty.Text && !self.c_scalar(actual) {
+                self.diag(String.from("T0085"), "a `{self.tname(actual)}` cannot be passed for `...`", self.tree.wide[args[i] as u64]);
+                self.help(String.from("Pass a number, `bool`, `Ptr` or literal text. `s.to_c()` makes a C string of a `String`."));
+            }
+            if foreign && actual != Ty.Error {
+                match want { Ty.Fn(_) => { callbacks.push(args[i]); }, _ => {} }
+            }
             if say && actual != Ty.Error && actual != Ty.Never && !displayable(actual) {
                 self.diag(String.from("T0021"), "cannot display a value of type `{self.tname(actual)}`", self.tree.wide[args[i] as u64]);
             }
             i += 1;
         }
+        if variadic && args.len() > count && args.len() > 16 {
+            self.diag(String.from("T0085"), String.from("a call of a C function with `...` takes at most 16 arguments"), span);
+        }
+        self.check_callbacks(callbacks);
         ret
     }
 
@@ -4342,6 +4537,7 @@ impl Checker {
         info.field_types = types;
         self.structs[i] = info;
         self.leave_generics();
+        if decl.extern_c { self.c_fields(decl, types); }
     }
 
     // A primitive type's name is taken too (trainc's `Ty::from_name`).
@@ -4653,6 +4849,16 @@ impl Checker {
                     self.diag(String.from("T0071"), "too many instantiations of generic type `{self.tname(template)}`", span);
             self.note(String.from("the limit is 1000; a generic type that contains itself with larger arguments never stops"));
                     return Ty.Error;
+                }
+                if self.pointer_template(t) && !self.c_ty(args[0]) {
+                    let mut param = false;
+                    match args[0] { Ty.Param(_) => { param = true; }, _ => {} }
+                    if !param {
+                        let shown = self.tname(args[0]);
+                        self.diag(String.from("T0085"), "`{shown}` is not a type of C, so `Ptr<{shown}>` cannot exist", span);
+                        self.help(String.from("A `Ptr` points at fixed-width numbers, `bool`, other pointers or an `extern \"C\" struct`."));
+                        return Ty.Error;
+                    }
                 }
                 let label = self.args_label(args);
                 let base = self.structs[t as u64].name;

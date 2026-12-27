@@ -62,6 +62,14 @@ int main(int argc, char **argv) {
     CHECK(((float (*)(float))find(lib, "half"))(3.0f) == 1.5f);
     CHECK(((uint64_t (*)(void))find(lib, "top"))() == UINT64_MAX);
     CHECK(((int64_t (*)(uint64_t))find(lib, "at"))(2) == 30);
+    {
+        int32_t list[4] = {-7, 40000, -2, 9};
+        uint16_t below = 99;
+        int32_t *(*survey)(int32_t *, int64_t, uint16_t *) =
+            (int32_t *(*)(int32_t *, int64_t, uint16_t *))find(lib, "survey");
+        CHECK(survey(list, 4, &below) == &list[1] && below == 2);
+        CHECK(survey(list, 0, &below) == NULL && below == 0);
+    }
     threads();
     ((void (*)(uint32_t))find(lib, "greet"))(2);
     if (argc > 2) ((int64_t (*)(uint64_t))find(lib, "at"))(9);

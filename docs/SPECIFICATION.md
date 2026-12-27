@@ -604,13 +604,14 @@ an alias is supported. `self` cannot be transferred.
 
 ### 9.3 Unsafe calls
 
-A top-level `unsafe fn` declares a caller obligation. Its calls require
+An `unsafe fn`, at the top level or in an `impl` block without a trait, declares a
+caller obligation. Its calls require
 an enclosing `unsafe("reason") { ... }` expression with a nonempty literal
 reason without braces. This applies inside unsafe functions too. A block
 authorizes calls only in that lexical region. Bounds, arithmetic, move and
-borrow checks remain active. There is no pointer type; the only unchecked
-operations are C imports (11.6) and the raw storage primitives (9.5). The
-compiler cannot verify the truth of the given reason.
+borrow checks remain active. The only unchecked operations are C imports
+(11.6), using the memory a `Ptr` points at (11.6) and the raw storage
+primitives (9.5). The compiler cannot verify the truth of the given reason.
 
 ### 9.4 Storage lifetime
 
@@ -945,12 +946,13 @@ depart {
 }
 ```
 
-Imports are concrete module-local free-function declarations ending in a
-semicolon. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
-`i64`, `u64`, `f32`, `f64` and `bool` (C `_Bool`) arguments and results, or no
+Imports are concrete free-function declarations ending in a semicolon, private to
+their carriage unless marked `pub`. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+`i64`, `u64`, `f32`, `f64`, `bool` (C `_Bool`) and `Ptr<T>` arguments and results, or no
 result. A `str` argument is passed as a NUL-terminated `const char*` to the
 literal's bytes; an embedded `\0` ends the C string early, and the callee must
-not write through or keep the pointer. `str` results are rejected. The narrow
+not write through or keep the pointer. `str` results are rejected: declare
+`Ptr<u8>` and copy the text (below). The narrow
 integer ABI uses signed or unsigned extension as appropriate. Calls require a reason-bearing
 unsafe block. Reserved runtime symbols are rejected. Several carriages of
 one program may import the same symbol when their declarations agree in
@@ -968,6 +970,120 @@ links a system library by name (`-lNAME` on Unix, `NAME.lib` with MSVC);
 names use letters, digits, `_`, `-`, `.` and `+`. The compiler cannot verify the
 foreign ABI. This option is incompatible with `--check` and object or TIR output.
 
+#### Pointers
+
+```train
+unsafe extern "C" fn getenv(name: str) -> Ptr<u8>;
+
+depart {
+    let home = unsafe("getenv returns null or a C string") { getenv("HOME").text() };
+    match home {
+        Option.Some(path) => say(path),
+        Option.None => say("not set"),
+    }
+}
+```
+
+`Ptr<T>` of the core library is an address: C's `T *`. `T` is a fixed-width
+number, `bool`, another `Ptr` or an `extern "C"` struct or union (below); anything else
+is `T0085`. A pointer is a plain
+value. It owns nothing, nothing frees its memory, and nothing knows whether the
+memory is still there. `Ptr<u8>` serves as `char *` and as `void *`.
+
+| Safe | |
+|---|---|
+| `Ptr.null()`, `Ptr.from_addr(n)` | The type comes from where the value goes |
+| `Ptr.alloc(n)` | A new block for `n` values, every byte zero |
+| `p.addr()`, `p.is_null()`, `p == q` | The address as a `u64`, and comparisons |
+| `p.offset(n)` | The address `n` values further on, or back |
+| `p.cast()` | The same address as another pointer type |
+| `s.to_c()` | A `Ptr<u8>` to a copy of the `String` with a NUL after it |
+
+| In an `unsafe` block | |
+|---|---|
+| `p.read()`, `p.write(v)` | The value at the address. Null is the panic `null pointer` |
+| `p.text()` | `Option<String>`: a copy of the C string at the address. `None` for null and for bytes that are not UTF-8 |
+| `p.free()` | Releases a block of `Ptr.alloc` or `to_c`; not memory from C |
+
+#### Structs
+
+```train
+extern "C" struct Point { x: i32, y: f64, next: Ptr<Point> }
+
+extern "C" struct Handle {}   // only C knows what is inside
+```
+
+An `extern "C" struct` is a Train struct whose layout in memory is the one C
+gives a `struct` with these fields in this order, padding included. The fields
+are types that a `Ptr` can point at, or arrays of them, which lie inside the struct as in
+C. The struct has no type parameters (`T0085`). `p.read()` copies a whole struct out of memory and `p.write(v)` a whole one in;
+the padding is not written. One without fields stands for a type that a library
+keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
+export through a `Ptr`, not yet by value.
+
+#### Unions
+
+```train
+extern "C" union Data { number: i32, real: f64, at: Ptr<u8> }
+extern "C" struct Event { kind: u32, data: Data }
+```
+
+The members of an `extern "C" union` start at the same byte, and it is as large and
+as aligned as C makes it. `union` is a word only after `extern "C"`. A value is made from
+exactly one member, `Data { real: 1.5 }` (`T0038`); bytes outside that member are zero.
+Reading another member gives what C reads from the same bytes, and needs no
+`unsafe`: members are plain values, any nonzero byte is a true `bool`, and an address
+only matters when a `Ptr` is used. A member cannot be changed on its own
+(`T0085`); assign a whole value.
+
+#### Callbacks
+
+```train
+unsafe extern "C" fn qsort(base: Ptr<i32>, n: u64, size: u64, order: fn(Ptr<i32>, Ptr<i32>) -> i32);
+
+pub extern "C" fn rising(a: Ptr<i32>, b: Ptr<i32>) -> i32 {
+    unsafe("qsort passes two elements") { if a.read() < b.read() { -1 } else { 1 } }
+}
+```
+
+A parameter of a function type in an import is a C function pointer. Its own
+parameters and result are types an import can have, other than `str` and function
+types. The argument is the name of a `pub extern "C" fn` (11.7) of the same
+carriage: nothing else has a C entry point, so a closure, a variable or another
+function is `T0085`. State reaches the callback through a `Ptr` that C hands on.
+
+#### Variable arguments
+
+```train
+unsafe extern "C" fn snprintf(to: Ptr<u8>, size: u64, format: str, ...) -> i32;
+```
+
+An import whose last parameter is `...` takes more arguments after the named ones: numbers,
+`bool`, `Ptr` and literal text (a `String` goes through `to_c()`). C receives
+an integer or `bool` as a 64-bit value extended from its type, of which it reads the part that its format
+names, and an `f32` as a `double`. There is at least one named parameter and at
+most 8; neither they nor the result are floats or functions; a call has at most 16
+arguments (`T0085`). Nothing compares the arguments with the format: `%s` with a
+number is undefined behaviour, as in C.
+
+#### Bindings from a header
+
+`pub unsafe extern "C" fn` lets other carriages call the import; the call needs its
+`unsafe` block there too. `train bind zlib.h > src/zlib.carriage` writes such a
+carriage from a C header, which clang reads; what follows `--` goes to clang
+(`-- -Iinclude`). It holds what the header itself declares, not what other headers
+it includes declare, and the types these functions need from anywhere.
+
+- `char *` and `void *` are `Ptr<u8>`; an enum is `i32`, and its constants are functions
+  (`RED()`). A name that is a word of Train gets a `_`.
+- A struct with bit fields, packing or its own alignment is written without fields, so
+  only a `Ptr` to it can be used.
+- A comment names each function that has no import, and why: a struct passed by
+  value, `long double`, a function pointer as the result, or a function that the header
+  itself defines. Macros are not translated.
+- The sizes are those of the platform where it ran: `long` has 32 bits on Windows. Use
+  platform variants of the carriage (`zlib.windows.carriage`) when that matters.
+
 Projects and tickets can supply the same inputs in `manifest.freight`:
 
 ```text
@@ -979,9 +1095,8 @@ freight {
 ```
 
 Relative paths resolve from the project root, and aliases determine link order
-lexicographically. Absolute paths are also allowed. Pointers, callbacks,
-variadics, aggregate layouts and automatic library discovery remain
-*Proposed*.
+lexicographically. Absolute paths are also allowed. Structs by value
+and automatic library discovery remain *Proposed*.
 
 ### 11.7 C exports and shared libraries
 
@@ -992,7 +1107,7 @@ pub extern "C" fn area(w: i32, h: i32) -> i32 { w * h }
 A `pub extern "C" fn` is an ordinary function, which other carriages can call,
 that C can call too. Its C symbol is its name without the carriage. It is a
 free function without type parameters; parameters are `i8` to `i64`, `u8` to
-`u64`, `f32`, `f64` or `bool`, and so is the result, if there is one. Text and
+`u64`, `f32`, `f64`, `bool` or `Ptr<T>` (11.6), and so is the result, if there is one. Text and
 other values that own memory cannot cross. The symbol is an ASCII name that is
 not a word of C or C++, `main`, a type or limit of `stdint.h` (no name ends in
 `_t`, or starts with `INT` or `UINT`), or a name the runtimes use (`malloc`,

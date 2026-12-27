@@ -1,0 +1,13 @@
+// error: T0085 T0085 T0085 T0083 T0083 T0083 T0021
+unsafe extern "C" fn take(p: Ptr<String>);
+
+fn wrap(p: Ptr<char>) {}
+
+depart {
+    let p: Ptr<i32> = Ptr.alloc(1);
+    p.write(3);
+    say(p.read());
+    p.free();
+    let q: Ptr<u8> = p;
+    say(q.is_null());
+}

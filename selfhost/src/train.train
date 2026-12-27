@@ -20,6 +20,7 @@ board project;
 board lint;
 board render;
 board manual;
+board bind;
 board tar;
 board registry;
 board irlink;
@@ -32,7 +33,7 @@ board native;
 //               --link rt/io.ll --link rt/cli.ll
 //
 // Commands: new, init, inspect (check), assemble (build), depart (run), test,
-// fmt, lint, repair, doc, speedtest, repl, debug, clean, publish, login, version,
+// fmt, lint, repair, bind, doc, speedtest, repl, debug, clean, publish, login, version,
 // help. Sources are
 // compiled in this process with the Train-written compiler (driver.carriage)
 // and linked with clang; `fmt` is Rail (fmt.carriage) and `lint` and `repair`
@@ -243,7 +244,7 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
             o.positional.push(a);
             continue;
         }
-        if is(a, String.from("--")) && (runs_program || is(cmd, String.from("debug"))) {
+        if is(a, String.from("--")) && (runs_program || is(cmd, String.from("debug")) || is(cmd, String.from("bind"))) {
             program_args = true;
         } else if is(a, String.from("--railway")) {
             if !more { return opts_fail(String.from("--railway needs a directory")); }
@@ -2351,6 +2352,48 @@ fn cmd_doc(o: Opts) {
     }
 }
 
+// ---- bind ----
+
+// Print the C declarations of a header as a carriage. clang reads the header.
+fn cmd_bind(o: Opts) {
+    if o.positional.len() == 0 { usage_error(String.from("train: `train bind` needs a C header, for example `train bind zlib.h > src/zlib.carriage`")); }
+    let header = o.positional[0];
+    let shown = sys.t(header);
+    if !sys.is_file(header) { tool_error("cannot read `{shown}`"); }
+    if !clang_available() { tool_error(String.from("`train bind` needs clang to read the header (install clang or set TRAIN_CLANG)")); }
+    let mut command = quoted(Vec.new(), find_clang());
+    command = sys.cat(command, sys.b(String.from(" -x c -w -fsyntax-only -Xclang -ast-dump -fno-color-diagnostics")));
+    let mut args = o.positional;
+    args.push(header);
+    let mut i: u64 = 1;
+    while i < args.len() {
+        check_argument(args[i]);
+        command = quoted(command, args[i]);
+        i += 1;
+    }
+    let work = private_dir(String.from("train-bind-"));
+    let out = sys.join_native(work, sys.b(String.from("tree.txt")));
+    command.push(32);
+    command.push(62);
+    command = quoted(command, out);
+    if windows() { command = sys.cat(Vec.from([34]), sys.cat(command, Vec.from([34]))); }
+    let status = sys.run(command);
+    let tree = sys.read(out);
+    remove_tree(work);
+    if status != 0 { tool_error("clang cannot read `{shown}`; pass what it needs after `--`, for example `-- -Iinclude`"); }
+    if !tree.found { tool_error(String.from("cannot read what clang wrote")); }
+    // The name of the header without `.h`, as a carriage can be called.
+    let mut name: Vec<i64> = Vec.new();
+    let mut base = base_name(header);
+    if sys.ends_with(base, sys.b(String.from(".h"))) { base = sys.sub(base, 0, base.len() - 2); }
+    for c in base {
+        let word = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+        if name.len() == 0 && c >= 48 && c <= 57 { name.push(95); }
+        if word { name.push(c); } else { name.push(95); }
+    }
+    sys.out_bytes(sys.b(bind.carriage_text(tree.bytes, header, sys.t(name), windows())));
+}
+
 // ---- speedtest (Speedometer) ----
 
 // Nanoseconds as milliseconds with three decimals.
@@ -2793,6 +2836,7 @@ fn help() {
     say("    search <words>       Depot: search the registry");
     say("    yank <version>       Depot: withdraw a published version of this package (--undo to restore it)");
     say("    owner [add|remove <account>]  Depot: list or change the accounts that own this package");
+    say("    bind <FILE.h> [-- CLANG ARGS...]  Print a carriage of C imports for the functions of a C header (needs clang)");
     say("    doc                  Manual: write HTML documentation to build/doc/");
     say("    speedtest            Speedometer: time compile stages and release runs");
     say("    debug [ARGS...]      Conductor: build with debug info and start a debugger");
@@ -2860,6 +2904,7 @@ depart {
     else if is(cmd, String.from("repair")) { cmd_repair(o); }
     else if is(cmd, String.from("clean")) { cmd_clean(o); }
     else if is(cmd, String.from("publish")) { cmd_publish(o); }
+    else if is(cmd, String.from("bind")) { cmd_bind(o); }
     else if is(cmd, String.from("doc")) { cmd_doc(o); }
     else if is(cmd, String.from("speedtest")) { cmd_speedtest(o); }
     else if is(cmd, String.from("login")) { cmd_login(o); }

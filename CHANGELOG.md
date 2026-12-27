@@ -9,6 +9,18 @@ minor versions may contain breaking changes.
 
 - A function value that is an element or a result can be called without a `let`:
   `fs[0](1)`, `pick(3)(4)`.
+- Pointers for C functions: `Ptr<T>`, in imports, exports and headers. Reading,
+  writing and freeing need `unsafe`; `p.text()` copies a C string into a `String`,
+  and `s.to_c()` makes one.
+- `extern "C" struct` and `extern "C" union`: types with the memory layout of C, for use
+  behind a `Ptr`.
+- Callbacks: an import can take a C function pointer (`f: fn(i32) -> i32`), and the
+  argument is the name of a `pub extern "C" fn`.
+- C functions with variable arguments: `fn printf(format: str, ...) -> i32`.
+- `train bind FILE.h` writes a carriage with the imports, structs, unions and enum constants of a
+  C header.
+- `pub unsafe extern "C" fn`: an import that other carriages can call.
+- `unsafe fn` in an `impl` block without a trait.
 
 ### Fixed
 

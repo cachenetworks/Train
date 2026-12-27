@@ -25,14 +25,15 @@ promise. Source of truth: `Builtin`, `BuiltinOp` and `Native` in
 The language has the memory operations a collection library needs:
 `Raw.alloc`, `Raw.free`, `Raw.read8`, `Raw.write8`, `Raw.read64`,
 `Raw.write64` and `Raw.copy`, over `u64` addresses
-([specification 9.5](SPECIFICATION.md#95-raw-storage-primitives)), and three
-operations added for the core library's own code (D-095):
+([specification 9.5](SPECIFICATION.md#95-raw-storage-primitives)), and those
+added for the core library's own code (D-095):
 
 | Call | What it is |
 |---|---|
 | `Raw.panic("message")` | Stops the program the way a failed built-in check does: `train: panic: message`, exit status 101, no source position. The message is a literal. Not an unsafe operation |
 | `Raw.string_addr(s)` | Address of the first byte of a `String`. The bytes stay there until the string is next changed or dropped |
 | `Raw.string_from(addr, bytes)` | A new `String` holding a copy of the bytes at `addr`. The caller vouches that they are UTF-8 |
+| `Raw.size(p)`, `Raw.load(p)`, `Raw.store(p, v)` | For `p: Ptr<T>` (D-116): the size of `T` in C, the `T` at `p`, and storing one. `Ptr` in `core/prelude.carriage` is written over them |
 
 They are compiler intrinsics by nature, in both compilers:
 

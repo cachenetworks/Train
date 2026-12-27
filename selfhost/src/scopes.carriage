@@ -75,9 +75,7 @@ impl Res {
 
     fn mangle(&self, m: u64, name: String) -> String {
         if m == 0 { return name; }
-        // A foreign function keeps its C symbol name in every carriage.
         let i = self.find_sym(m, name);
-        if i >= 0 && self.s_kind[i as u64] == 1 && self.a.fns[self.s_node[i as u64] as u64].is_foreign { return name; }
         if i >= 0 && self.s_kind[i as u64] != 1 {
             let mut k: u64 = 0;
             while k < self.keep.len() {

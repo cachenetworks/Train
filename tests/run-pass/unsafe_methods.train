@@ -1,0 +1,13 @@
+struct Cell<T> { value: T }
+
+impl<T> Cell<T> {
+    pub unsafe fn get(&self) -> T { self.value }
+    unsafe fn make(v: T) -> Cell<T> { Cell { value: v } }
+    unsafe fn set(&mut self, v: T) { self.value = v; }
+}
+
+depart {
+    let mut c = unsafe("any value will do") { Cell.make(3) };
+    unsafe("nothing else reads it") { c.set(5) };
+    say(unsafe("set above") { c.get() });
+}

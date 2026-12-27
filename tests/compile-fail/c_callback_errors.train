@@ -1,0 +1,18 @@
+// error: T0085 T0085 T0085 T0085 T0021
+unsafe extern "C" fn each(n: i32, f: fn(i32) -> i32);
+unsafe extern "C" fn text(f: fn(String));
+
+fn hidden(x: i32) -> i32 { x }
+pub extern "C" fn visible(x: i32) -> i32 { x }
+pub extern "C" fn wide(x: i64) -> i32 { 1 }
+
+depart {
+    let g: fn(i32) -> i32 = visible;
+    unsafe("wrong") {
+        each(1, hidden);
+        each(1, g);
+        each(1, |x| x + 1);
+        each(1, visible);
+        each(1, wide);
+    };
+}

@@ -1,0 +1,17 @@
+// error: T0085 T0085 T0085 T0023 T0085 T0085 T0085
+unsafe extern "C" fn print(format: str, ...) -> i32;
+unsafe extern "C" fn odd(x: f64, ...) -> i32;
+unsafe extern "C" fn float_result(x: i32, ...) -> f64;
+unsafe extern "C" fn many(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, i: i32, ...);
+
+struct P { x: i32 }
+
+depart {
+    unsafe("wrong") {
+        print();
+        print("%s", String.from("owned"));
+        print("%d", P { x: 1 });
+        print("", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        print("%d %f %s", 1, 2.5, "ok");
+    };
+}

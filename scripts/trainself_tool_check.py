@@ -525,6 +525,77 @@ def check_library(c):
     c.same("a library called from Python", (done.returncode, done.stdout, done.stderr), (0, "-42 2.5 True False False\n", ""))
 
 
+BIND_HEADER = r"""#include <stddef.h>
+typedef struct node { char tag; double weight; struct node *next; union { int whole; short half[2]; } in; } node;
+typedef struct { unsigned a : 3; } Bits;
+struct hidden;
+enum level { LOW = 3, HIGH };
+int abs(int value);
+int format(char *to, size_t size, const char *match, ...);
+void qsort(void *base, size_t n, size_t size, int (*order)(const void *, const void *));
+int uses(struct hidden *h, const node *const *list, const Bits *bits);
+node by_value(node n);
+static int here(void) { return 1; }
+"""
+
+BIND_TEXT = r"""pub extern "C" struct node {
+    pub tag: u8,
+    pub weight: f64,
+    pub next: Ptr<node>,
+    pub in_: node_in,
+}
+
+pub extern "C" struct Bits {}   // Train cannot repeat its layout
+
+pub extern "C" struct hidden {}
+
+pub extern "C" union node_in {
+    pub whole: i32,
+    pub half: [i16; 2],
+}
+
+pub fn LOW() -> i32 { 3 }
+pub fn HIGH() -> i32 { 4 }
+
+pub unsafe extern "C" fn abs(value: i32) -> i32;
+pub unsafe extern "C" fn format(to: Ptr<u8>, size: u64, match_: Ptr<u8>, ...) -> i32;
+pub unsafe extern "C" fn qsort(base: Ptr<u8>, n: u64, size: u64, order: fn(Ptr<u8>, Ptr<u8>) -> i32);
+pub unsafe extern "C" fn uses(h: Ptr<hidden>, list: Ptr<Ptr<node>>, bits: Ptr<Bits>) -> i32;
+// by_value: `node` is a struct passed by value
+// here: defined in the header, so no library has it
+"""
+
+BIND_MAIN = r"""board c_side;
+
+depart {
+    say(unsafe("abs of a small number") { c_side.abs(-4) } + c_side.HIGH());
+    let p: Ptr<c_side.node> = Ptr.alloc(2);
+    say(p.offset(1).addr() - p.addr());
+    say(unsafe("a zeroed node") { p.read() }.in_.half[1]);
+}
+"""
+
+
+def check_bind(c):
+    """`train bind`: the carriage it writes for a C header, and a program that uses it."""
+    if c.wine:
+        c.skip("train bind", "clang is not run under Wine")
+        return
+    work = fresh(os.path.join(c.work, "bind"))
+    write(work + "/c-side.h", BIND_HEADER)
+    code, out, err = c.run("train", ["bind", "c-side.h", "--", "-DUNUSED"], work)
+    c.same("train bind", (code, err, out.split("\n")[0]), (0, "", "carriage c_side;"))
+    c.same("train bind: declarations", out[out.find("pub "):], BIND_TEXT)
+    write(work + "/c_side.carriage", out)
+    write(work + "/main.train", BIND_MAIN)
+    c.same("train bind: a program that uses the carriage", c.run("train", ["run", "-q", "main.train"], work), (0, "8\n32\n0\n", ""))
+    write(work + "/broken.h", "int f(;\n")
+    code, out, err = c.run("train", ["bind", "broken.h"], work)
+    c.ok("train bind: a header with an error", code == 2 and out == "" and "clang cannot read `broken.h`" in err, (code, out, err))
+    c.same("train bind: no such file", c.run("train", ["bind", "none.h"], work), (2, "", "train: cannot read `none.h`\n"))
+    c.ok("train bind: usage", c.run("train", ["bind"], work)[0] == 64)
+
+
 def check_debug(c):
     work = os.path.join(c.work, "debug")
     workspace(work)
@@ -773,7 +844,7 @@ def main():
     for name in ("train", "trainself", "trainfmt", "trainlint", "trainlsp"):
         if not os.path.isfile(c.tool(name)):
             sys.exit("trainself_tool_check: no %s in %s" % (name + c.exe, c.bin))
-    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
+    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_bind, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
     if args.only_cases:
         groups = []
     try:

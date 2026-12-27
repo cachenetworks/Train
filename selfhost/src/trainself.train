@@ -1029,6 +1029,18 @@ depart {
         say("trainself: cannot write `{loader.text(list_path)}`");
         stop();
     }
+    // Microsoft's C library has `printf` and its relatives only as inline
+    // functions, and a library for whoever wants to link them. MinGW has no such
+    // library, and only clang knows for which of the two it compiles.
+    let stdio_path = join(out_path, sys.b(String.from(".stdio.c")));
+    let mut stdio = false;
+    if windows() {
+        for f in program.fns { if f.is_foreign && f.variadic { stdio = true; } }
+    }
+    if stdio && !write_bytes(stdio_path, sys.b(String.from("#ifdef _MSC_VER\n#pragma comment(lib, \"legacy_stdio_definitions\")\n#endif\n"))) {
+        say("trainself: cannot write `{loader.text(stdio_path)}`");
+        stop();
+    }
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
@@ -1042,6 +1054,7 @@ depart {
         for word in clib.link_words(file_name(out_path), list_path) { command = quoted(command, word); }
     }
     command = quoted(command, ir_path);
+    if stdio { command = quoted(command, stdio_path); }
     if !merged.ok {
         command = quoted(command, join(rt, k_rt_ll()));
         command = quoted(command, join(rt, k_arith()));
@@ -1069,6 +1082,10 @@ depart {
     if shared && !windows() {
         set_text(list_path);
         unsafe("deletes the list of exported names") { loco_remove(); };
+    }
+    if stdio {
+        set_text(stdio_path);
+        unsafe("deletes the temporary C file") { loco_remove(); };
     }
     if status != 0 { stop(); }
     if header.len() > 0 && !write_bytes(header, clib.header(file_name(without_kind(entry)), clib.declarations(program))) {

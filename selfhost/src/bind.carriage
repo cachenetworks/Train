@@ -1,0 +1,734 @@
+carriage bind;
+
+// `train bind`: the declarations of a C header as a carriage of C imports.
+// clang reads the header and prints its syntax tree as text, one node a line
+// (`-Xclang -ast-dump`); this file picks the functions, structs, unions and
+// enums out of it. What Train cannot express is named in a comment, and a
+// struct whose layout Train cannot repeat stays opaque: `{}` behind a `Ptr`.
+board ast;
+board check;
+board sys;
+board token;
+
+struct Field {
+    name: String,
+    ty: String,
+}
+
+struct Rec {
+    tag: String,
+    is_union: bool,
+    defined: bool,
+    // Declared by the header itself, not by one that it includes.
+    here: bool,
+    // Bit fields, packing or alignment: Train would lay it out differently.
+    odd: bool,
+    fields: Vec<Field>,
+    // For a struct without a tag inside another one: that one, and its field.
+    owner: i64,
+    via: String,
+}
+
+struct Func {
+    name: String,
+    // The type as C writes it: `int (const char *, ...)`.
+    ty: String,
+    params: Vec<Field>,
+    is_static: bool,
+}
+
+struct Known {
+    name: String,
+    ty: String,
+}
+
+struct Constant {
+    name: String,
+    value: i64,
+}
+
+// A node whose children may follow. `kind`: 1 record, 2 enum, 3 function,
+// 4 field, 5 enum constant.
+struct Open {
+    depth: u64,
+    kind: u64,
+    at: u64,
+}
+
+struct Binder {
+    header: String,
+    file: String,
+    long_bits: u64,
+    recs: Vec<Rec>,
+    funcs: Vec<Func>,
+    typedefs: Vec<Known>,
+    // The typedef that names a struct better than its tag does.
+    renamed: Vec<Known>,
+    constants: Vec<Constant>,
+    skipped: Vec<String>,
+    open: Vec<Open>,
+    // The record or enum without a tag that was read last: 0 none, 1 enum,
+    // 2 + index of a record.
+    unnamed: u64,
+    // The same for the last one outside of any other.
+    top_unnamed: u64,
+    next_value: i64,
+    // Records the output needs, in the order they came up.
+    wanted: Vec<u64>,
+}
+
+fn none() -> u64 { 18446744073709551615 }
+
+fn find(s: String, part: String, from: u64) -> u64 {
+    let mut i = from;
+    while i + part.len() <= s.len() {
+        let mut k: u64 = 0;
+        while k < part.len() && s.byte(i + k) == part.byte(k) { k += 1; }
+        if k == part.len() { return i; }
+        i += 1;
+    }
+    none()
+}
+
+fn has(s: String, part: String) -> bool { find(s, part, 0) != none() }
+
+fn starts(s: String, head: String) -> bool { ast.has_prefix(s, head) }
+
+fn ends(s: String, tail: String) -> bool {
+    s.len() >= tail.len() && s.slice(s.len() - tail.len(), s.len()) == tail
+}
+
+fn trim(s: String) -> String {
+    let mut a: u64 = 0;
+    let mut b = s.len();
+    while a < b && s.byte(a) == 32 { a += 1; }
+    while b > a && s.byte(b - 1) == 32 { b -= 1; }
+    s.slice(a, b)
+}
+
+fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+fn word_byte(c: u8) -> bool { digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
+
+fn words(s: String) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let start = i;
+        while i < s.len() && s.byte(i) != 32 { i += 1; }
+        if i > start { out.push(s.slice(start, i)); }
+        i += 1;
+    }
+    out
+}
+
+fn number(s: String) -> i64 {
+    let mut n: i64 = 0;
+    let mut i: u64 = 0;
+    let negative = s.len() > 0 && s.byte(0) == 45;
+    if negative { i = 1; }
+    while i < s.len() && i < 19 && digit(s.byte(i)) {
+        n = n * 10 + (s.byte(i) as i64 - 48);
+        i += 1;
+    }
+    if negative { -n } else { n }
+}
+
+// A C name as a Train name.
+fn safe(name: String) -> String {
+    let word = match token.kw_lookup(name) {
+        Option.Some(_) => true,
+        Option.None => false,
+    };
+    if word || name == String.from("self") || name == String.from("Self") { return "{name}_"; }
+    name
+}
+
+fn safe_type(name: String) -> String {
+    let taken = [
+        String.from("String"), String.from("Vec"), String.from("Slice"), String.from("Ptr"), String.from("Option"),
+        String.from("Result"), String.from("Raw"), String.from("bool"), String.from("char"), String.from("str"),
+        String.from("i8"), String.from("i16"), String.from("i32"), String.from("i64"),
+        String.from("u8"), String.from("u16"), String.from("u32"), String.from("u64"),
+        String.from("f32"), String.from("f64"),
+    ];
+    for t in taken { if t == name { return "{name}_"; } }
+    safe(name)
+}
+
+// The end of the quoted text that starts at `from`, or `none()`.
+fn quote_end(s: String, from: u64) -> u64 { find(s, String.from("'"), from + 1) }
+
+fn close_paren(s: String, from: u64) -> u64 {
+    let mut depth: u64 = 0;
+    let mut i = from;
+    while i < s.len() {
+        if s.byte(i) == 40 { depth += 1; }
+        if s.byte(i) == 41 {
+            depth -= 1;
+            if depth == 0 { return i; }
+        }
+        i += 1;
+    }
+    none()
+}
+
+// The parameters in `int, void (*)(int, int)`.
+fn split_params(s: String) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut depth: u64 = 0;
+    let mut start: u64 = 0;
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s.byte(i);
+        if c == 40 { depth += 1; }
+        if c == 41 && depth > 0 { depth -= 1; }
+        if c == 44 && depth == 0 {
+            out.push(trim(s.slice(start, i)));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let last = trim(s.slice(start, s.len()));
+    if last.len() > 0 && last != String.from("void") { out.push(last); }
+    out
+}
+
+// Without the words that say nothing about size or shape.
+fn plain(s: String) -> String {
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let start = i;
+        while i < s.len() && word_byte(s.byte(i)) { i += 1; }
+        if i > start {
+            let w = s.slice(start, i);
+            let drop = w == String.from("const") || w == String.from("volatile") || w == String.from("restrict")
+                || w == String.from("__restrict") || w == String.from("_Nonnull") || w == String.from("_Nullable")
+                || w == String.from("_Null_unspecified") || w == String.from("__unaligned");
+            if !drop { out.push_str(w); }
+            else if i < s.len() && s.byte(i) == 32 { i += 1; }
+            continue;
+        }
+        out.push_str(s.slice(i, i + 1));
+        i += 1;
+    }
+    trim(out)
+}
+
+impl Binder {
+    // ---- reading the tree ----
+
+    // Step over a source location at `i` and note the file it names. clang
+    // names a file only when it differs from that of the location before.
+    fn location(&mut self, s: String, i: u64) -> u64 {
+        let mut head = i;
+        if s.byte(i) == 60 {
+            head = find(s, String.from(">"), i);
+            if head == none() { return s.len(); }
+            head += 1;
+            if head >= s.len() || s.byte(head) != 58 { return head; }
+        } else {
+            // `C:\dir\a.h:3:8`: the name ends where `:line:column` starts.
+            while head < s.len() {
+                if s.byte(head) == 58 && head + 1 < s.len() && digit(s.byte(head + 1)) { break; }
+                head += 1;
+            }
+        }
+        let name = s.slice(i, head);
+        if name != String.from("line") && name != String.from("col") { self.file = name; }
+        let mut end = head;
+        while end < s.len() && (s.byte(end) == 58 || digit(s.byte(end))) { end += 1; }
+        end
+    }
+
+    // The record with this tag, made when it is new.
+    fn record(&mut self, tag: String, is_union: bool) -> u64 {
+        let mut i: u64 = 0;
+        while i < self.recs.len() {
+            if tag.len() > 0 && self.recs[i].tag == tag { return i; }
+            i += 1;
+        }
+        self.recs.push(Rec {
+            tag: tag, is_union: is_union, defined: false, here: false, odd: false, fields: Vec.new(), owner: -1, via: String.new(),
+        });
+        self.recs.len() - 1
+    }
+
+    // `text` with the name of a type that has none replaced: clang writes
+    // `struct (unnamed at a.h:3:1)`, or `S::(anonymous ...)`.
+    fn name_unnamed(&mut self, text: String) -> String {
+        let mut at = find(text, String.from("(unnamed"), 0);
+        if at == none() { at = find(text, String.from("(anonymous"), 0); }
+        if at == none() { return text; }
+        let end = close_paren(text, at);
+        if end == none() || self.unnamed == 0 { return text; }
+        let rest = text.slice(end + 1, text.len());
+        if self.unnamed == 1 { return "int{rest}"; }
+        "struct #{self.unnamed - 2}{rest}"
+    }
+
+    fn line(&mut self, s: String) {
+        let mut i: u64 = 0;
+        while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 124 || s.byte(i) == 96 || s.byte(i) == 45) { i += 1; }
+        let depth = i / 2;
+        while self.open.len() > 0 && self.open[self.open.len() - 1].depth >= depth { self.open.pop(); }
+        let mut parent = Open { depth: 0, kind: 0, at: 0 };
+        if self.open.len() > 0 { parent = self.open[self.open.len() - 1]; }
+        let direct = parent.kind != 0 && parent.depth + 1 == depth;
+        let start = i;
+        while i < s.len() && s.byte(i) != 32 { i += 1; }
+        let kind = s.slice(start, i);
+        if kind == String.from("value:") {
+            // The value an enum constant was given: `value: Int 5`.
+            let ws = words(s.slice(i, s.len()));
+            if parent.kind == 5 && ws.len() == 2 {
+                self.constants[parent.at].value = number(ws[1]);
+                self.next_value = number(ws[1]) + 1;
+                self.open.pop();
+            }
+            return;
+        }
+        // The node's address, and `parent` and `prev` with theirs.
+        loop {
+            while i < s.len() && s.byte(i) == 32 { i += 1; }
+            let rest = s.slice(i, s.len());
+            if starts(rest, String.from("parent ")) || starts(rest, String.from("prev ")) || starts(rest, String.from("0x")) {
+                while i < s.len() && s.byte(i) != 32 { i += 1; }
+            } else { break; }
+        }
+        let decl = ends(kind, String.from("Decl"));
+        if i < s.len() && s.byte(i) == 60 {
+            // `<from, to>`, then for a declaration the place of its name.
+            i = self.location(s, i + 1);
+            if i + 2 < s.len() && s.byte(i) == 44 { i = self.location(s, i + 2); }
+            i += 1;
+            if decl && i + 1 < s.len() { i = self.location(s, i + 1); }
+        }
+        if parent.kind == 4 && direct && !ends(kind, String.from("Attr")) && !ends(kind, String.from("Comment")) {
+            // Only a bit field has anything else below it: its width.
+            self.recs[parent.at].odd = true;
+        }
+        if (parent.kind == 1 || parent.kind == 4) && direct && ends(kind, String.from("Attr")) {
+            let changes = has(kind, String.from("Packed")) || has(kind, String.from("Align")) || has(kind, String.from("MSStruct"));
+            if changes { self.recs[parent.at].odd = true; }
+        }
+        if !decl { return; }
+        let here = self.file == self.header;
+        let mut rest = String.new();
+        if i < s.len() { rest = s.slice(i, s.len()); }
+        // `flags name 'type':'its meaning' flags`
+        let quote = find(rest, String.from("'"), 0);
+        let mut before = words(rest);
+        let mut ty = String.new();
+        let mut after = String.new();
+        if quote != none() {
+            before = words(rest.slice(0, quote));
+            let mut end = quote_end(rest, quote);
+            if end == none() { return; }
+            ty = rest.slice(quote + 1, end);
+            // A function declared through a typedef: its meaning says more.
+            if kind == String.from("FunctionDecl") && !has(ty, String.from("(")) && end + 2 < rest.len() && rest.byte(end + 1) == 58 {
+                let more = quote_end(rest, end + 2);
+                if more != none() { ty = rest.slice(end + 3, more); end = more; }
+            }
+            after = rest.slice(end + 1, rest.len());
+        }
+        let mut name = String.new();
+        let mut implicit = false;
+        for w in before {
+            if w == String.from("implicit") { implicit = true; }
+            name = w;
+        }
+        let flag = name == String.from("implicit") || name == String.from("referenced") || name == String.from("used") || name == String.from("invalid");
+        if flag && before.len() < 2 { name = String.new(); }
+
+        if kind == String.from("RecordDecl") { self.record_line(before, depth, here); }
+        else if kind == String.from("FieldDecl") && parent.kind == 1 && direct {
+            let mut field = name;
+            if implicit || field.len() == 0 { field = "anon{self.recs[parent.at].fields.len()}"; }
+            let shown = self.name_unnamed(ty);
+            if shown != ty && self.unnamed >= 2 {
+                self.recs[self.unnamed - 2].owner = parent.at as i64;
+                self.recs[self.unnamed - 2].via = field;
+            }
+            self.recs[parent.at].fields.push(Field { name: field, ty: shown });
+            self.open.push(Open { depth: depth, kind: 4, at: parent.at });
+        }
+        else if kind == String.from("EnumDecl") {
+            self.unnamed = 1;
+            if depth == 1 { self.top_unnamed = 1; }
+            self.next_value = 0;
+            if here { self.open.push(Open { depth: depth, kind: 2, at: 0 }); }
+        }
+        else if kind == String.from("EnumConstantDecl") && parent.kind == 2 {
+            self.constants.push(Constant { name: name, value: self.next_value });
+            self.next_value += 1;
+            self.open.push(Open { depth: depth, kind: 5, at: self.constants.len() - 1 });
+        }
+        else if kind == String.from("TypedefDecl") && depth == 1 { self.typedef_line(name, ty); }
+        else if kind == String.from("FunctionDecl") && depth == 1 && here && !implicit {
+            let mut k: u64 = 0;
+            while k < self.funcs.len() {
+                if self.funcs[k].name == name { return; }
+                k += 1;
+            }
+            self.funcs.push(Func { name: name, ty: ty, params: Vec.new(), is_static: has(" {after} ", String.from(" static ")) || has(" {after} ", String.from(" inline ")) });
+            self.open.push(Open { depth: depth, kind: 3, at: self.funcs.len() - 1 });
+        }
+        else if kind == String.from("ParmVarDecl") && parent.kind == 3 && direct {
+            self.funcs[parent.at].params.push(Field { name: name, ty: ty });
+        }
+        else if kind == String.from("VarDecl") && depth == 1 && here {
+            self.skipped.push("{name}: a variable, not a function");
+        }
+    }
+
+    // `struct Point definition`
+    fn record_line(&mut self, ws: Vec<String>, depth: u64, here: bool) {
+        let mut k: u64 = 0;
+        while k < ws.len() && ws[k] != String.from("struct") && ws[k] != String.from("union") { k += 1; }
+        if k >= ws.len() { return; }
+        let mut tag = String.new();
+        let mut defined = false;
+        let mut j = k + 1;
+        while j < ws.len() {
+            if ws[j] == String.from("definition") { defined = true; break; }
+            if has(ws[j], String.from("-")) { break; }
+            tag = ws[j];
+            j += 1;
+        }
+        let at = self.record(tag, ws[k] == String.from("union"));
+        if tag.len() == 0 {
+            self.unnamed = at + 2;
+            if depth == 1 { self.top_unnamed = at + 2; }
+        }
+        if !defined || self.recs[at].defined { return; }
+        self.recs[at].defined = true;
+        self.recs[at].here = here;
+        self.open.push(Open { depth: depth, kind: 1, at: at });
+    }
+
+    fn typedef_line(&mut self, name: String, ty: String) {
+        let last = self.top_unnamed;
+        self.unnamed = last;
+        // `typedef struct { .. } Name;`: newer versions of clang write the type
+        // as `struct Name`, older ones as unnamed.
+        let tagged = ty == "struct {name}" || ty == "union {name}";
+        let shown = self.name_unnamed(ty);
+        if last >= 2 && self.recs[last - 2].tag.len() == 0 && self.recs[last - 2].owner < 0 && (tagged || shown == "struct #{last - 2}") {
+            self.recs[last - 2].tag = name;
+            self.typedefs.push(Known { name: name, ty: "struct #{last - 2}" });
+            self.top_unnamed = 0;
+            return;
+        }
+        if last == 1 && ty == "enum {name}" { self.typedefs.push(Known { name: name, ty: String.from("int") }); return; }
+        self.typedefs.push(Known { name: name, ty: shown });
+        let tag = self.tag_of(plain(ty));
+        if tag.len() == 0 || tag == name { return; }
+        // `FILE` and `__FILE` both name `struct _IO_FILE`.
+        let mut i: u64 = 0;
+        while i < self.renamed.len() {
+            if self.renamed[i].name == tag {
+                if self.renamed[i].ty.byte(0) == 95 { self.renamed[i].ty = name; }
+                return;
+            }
+            i += 1;
+        }
+        self.renamed.push(Known { name: tag, ty: name });
+    }
+
+    // ---- types ----
+
+    fn look(&self, list: Vec<Known>, name: String) -> String {
+        for k in list { if k.name == name { return k.ty; } }
+        String.new()
+    }
+
+    // `X` of `struct X` or `union X`, else nothing.
+    fn tag_of(&self, ty: String) -> String {
+        let mut from: u64 = 0;
+        if starts(ty, String.from("struct ")) { from = 7; }
+        if starts(ty, String.from("union ")) { from = 6; }
+        if from == 0 { return String.new(); }
+        let mut i = from;
+        while i < ty.len() && word_byte(ty.byte(i)) { i += 1; }
+        if i < ty.len() { return String.new(); }
+        ty.slice(from, i)
+    }
+
+    fn record_of(&mut self, ty: String) -> u64 {
+        if starts(ty, String.from("struct #")) && !has(ty, String.from("*")) && !has(ty, String.from("[")) {
+            return number(ty.slice(8, ty.len())) as u64;
+        }
+        let tag = self.tag_of(ty);
+        if tag.len() == 0 { return none(); }
+        self.record(tag, starts(ty, String.from("union ")))
+    }
+
+    fn record_name(&self, at: u64) -> String {
+        let r = self.recs[at];
+        if r.tag.len() > 0 {
+            let better = self.look(self.renamed, r.tag);
+            if better.len() > 0 { return safe_type(better); }
+            return safe_type(r.tag);
+        }
+        if r.owner >= 0 { return "{self.record_name(r.owner as u64)}_{r.via}"; }
+        "Unnamed{at}"
+    }
+
+    // Does Train give this record the layout C gives it?
+    fn same_layout(&mut self, at: u64) -> bool {
+        if !self.recs[at].defined || self.recs[at].odd { return false; }
+        let fields = self.recs[at].fields;
+        let mut widest = false;
+        for f in fields {
+            if open_ended(f.ty) {
+                // Its elements count for the alignment. Bytes add nothing, and
+                // neither does anything after a field of eight bytes.
+                let elem = self.scalar(self.meaning(f.ty.slice(0, find(f.ty, String.from("["), 0))));
+                if !widest && elem != String.from("u8") && elem != String.from("i8") { return false; }
+                continue;
+            }
+            let t = self.field_type(f.ty, 0);
+            if t.len() == 0 { return false; }
+            if starts(t, String.from("Ptr<")) || ends(t, String.from("64")) { widest = true; }
+        }
+        true
+    }
+
+    fn need(&mut self, at: u64) {
+        for w in self.wanted { if w == at { return; } }
+        self.wanted.push(at);
+    }
+
+    fn scalar(&self, ty: String) -> String {
+        let long: String = "{self.long_bits}";
+        if ty == String.from("_Bool") || ty == String.from("bool") { return String.from("bool"); }
+        if ty == String.from("char") || ty == String.from("signed char") { return String.from("i8"); }
+        if ty == String.from("unsigned char") { return String.from("u8"); }
+        if ty == String.from("short") { return String.from("i16"); }
+        if ty == String.from("unsigned short") { return String.from("u16"); }
+        if ty == String.from("int") || starts(ty, String.from("enum ")) { return String.from("i32"); }
+        if ty == String.from("unsigned int") { return String.from("u32"); }
+        if ty == String.from("long") { return "i{long}"; }
+        if ty == String.from("unsigned long") { return "u{long}"; }
+        // What newer versions of clang write for the type of `sizeof` and of a
+        // difference of pointers.
+        if ty == String.from("__size_t") { return String.from("u64"); }
+        if ty == String.from("__ptrdiff_t") || ty == String.from("__signed_size_t") { return String.from("i64"); }
+        if ty == String.from("long long") { return String.from("i64"); }
+        if ty == String.from("unsigned long long") { return String.from("u64"); }
+        if ty == String.from("float") { return String.from("f32"); }
+        if ty == String.from("double") { return String.from("f64"); }
+        String.new()
+    }
+
+    // `ty` without the typedefs around it.
+    fn meaning(&self, ty: String) -> String {
+        let mut t = plain(ty);
+        let mut steps: u64 = 0;
+        while steps < 100 {
+            let next = self.look(self.typedefs, t);
+            if next.len() == 0 { break; }
+            t = plain(next);
+            steps += 1;
+        }
+        t
+    }
+
+    // `Ptr<..>` for a type that ends in `*`. What Train cannot point at is `u8`,
+    // as `void` and `char` are.
+    fn pointer(&mut self, ty: String) -> String {
+        let to = self.meaning(ty.slice(0, ty.len() - 1));
+        if ends(to, String.from("*")) { return "Ptr<{self.pointer(to)}>"; }
+        let at = self.record_of(to);
+        if at != none() {
+            self.need(at);
+            return "Ptr<{self.record_name(at)}>";
+        }
+        let s = self.scalar(to);
+        if s.len() == 0 || to == String.from("char") { return String.from("Ptr<u8>"); }
+        "Ptr<{s}>"
+    }
+
+    // The Train type of a field, or nothing when it has none.
+    fn field_type(&mut self, raw: String, depth: u64) -> String {
+        let ty = self.meaning(raw);
+        if depth > 20 { return String.new(); }
+        if has(ty, String.from("(*[")) { return String.new(); }
+        if has(ty, String.from("(*")) || has(ty, String.from("(^")) { return String.from("Ptr<u8>"); }
+        let bracket = find(ty, String.from("["), 0);
+        if bracket != none() {
+            // `int[2][3]` is 2 of `int[3]`.
+            let end = find(ty, String.from("]"), bracket);
+            if end == none() { return String.new(); }
+            let len = number(ty.slice(bracket + 1, end));
+            let mut elem = self.field_type("{ty.slice(0, bracket)}{ty.slice(end + 1, ty.len())}", depth + 1);
+            if elem.len() == 0 || len < 1 || len > 4096 { return String.new(); }
+            return "[{elem}; {len}]";
+        }
+        if ends(ty, String.from("*")) { return self.pointer(ty); }
+        let at = self.record_of(ty);
+        if at != none() {
+            if !self.same_layout(at) { return String.new(); }
+            self.need(at);
+            return self.record_name(at);
+        }
+        if ty == String.from("char") { return String.from("u8"); }
+        self.scalar(ty)
+    }
+
+    // The Train type of a parameter or result, or nothing.
+    fn value_type(&mut self, raw: String, callbacks: bool) -> String {
+        let ty = self.meaning(raw);
+        let star = find(ty, String.from("(*)("), 0);
+        if star != none() && callbacks {
+            let made = self.callback(ty, star);
+            if made.len() > 0 { return made; }
+        }
+        if has(ty, String.from("(*")) || has(ty, String.from("(^")) { return String.from("Ptr<u8>"); }
+        if ends(ty, String.from("*")) { return self.pointer(ty); }
+        self.scalar(ty)
+    }
+
+    // `int (*)(const void *)` as `fn(Ptr<u8>) -> i32`.
+    fn callback(&mut self, ty: String, star: u64) -> String {
+        let end = close_paren(ty, star + 3);
+        if end == none() || trim(ty.slice(end + 1, ty.len())).len() > 0 { return String.new(); }
+        let mut out = String.from("fn(");
+        let mut first = true;
+        let list = split_params(ty.slice(star + 4, end));
+        for p in list {
+            let t = self.value_type(p, false);
+            if t.len() == 0 || p == String.from("...") { return String.new(); }
+            if !first { out.push_str(", "); }
+            first = false;
+            out.push_str(t);
+        }
+        out.push_str(")");
+        let ret = trim(ty.slice(0, star));
+        if self.meaning(ret) != String.from("void") {
+            let t = self.value_type(ret, false);
+            if t.len() == 0 { return String.new(); }
+            out.push_str(" -> ");
+            out.push_str(t);
+        }
+        out
+    }
+
+    // ---- writing the carriage ----
+
+    fn why_not(&mut self, ty: String) -> String {
+        let m = self.meaning(ty);
+        if self.record_of(m) != none() { return "`{ty}` is a struct passed by value"; }
+        "Train has no type for `{ty}`"
+    }
+
+    // The import of `f`, or a comment that says why there is none.
+    fn import(&mut self, f: Func) -> String {
+        if f.is_static { return "// {f.name}: defined in the header, so no library has it\n"; }
+        if !check.native_import_ok(f.name, true) || safe(f.name) != f.name { return "// {f.name}: the name is reserved in Train\n"; }
+        let paren = find(f.ty, String.from("("), 0);
+        if paren == none() || (paren + 1 < f.ty.len() && f.ty.byte(paren + 1) == 42) { return "// {f.name}: it returns a function pointer\n"; }
+        let end = close_paren(f.ty, paren);
+        let variadic = end != none() && ends(f.ty.slice(0, end), String.from("..."));
+        let mut out: String = "pub unsafe extern \"C\" fn {f.name}(";
+        let mut unnamed = false;
+        let mut n: u64 = 0;
+        for p in f.params {
+            let t = self.value_type(p.ty, !variadic);
+            if t.len() == 0 { return "// {f.name}: {self.why_not(p.ty)}\n"; }
+            if t == String.from("f32") || t == String.from("f64") { unnamed = true; }
+            if n > 0 { out.push_str(", "); }
+            let mut name = safe(p.name);
+            if name.len() == 0 { name = "arg{n}"; }
+            let part: String = "{name}: {t}";
+            out.push_str(part);
+            n += 1;
+        }
+        let ret = trim(f.ty.slice(0, paren));
+        let mut result = String.new();
+        if self.meaning(ret) != String.from("void") {
+            result = self.value_type(ret, false);
+            if result.len() == 0 { return "// {f.name}: {self.why_not(ret)}\n"; }
+            if result == String.from("f32") || result == String.from("f64") { unnamed = true; }
+        }
+        if variadic {
+            if unnamed || n == 0 || n > 8 { return "// {f.name}: `...` with a float, or with more than 8 parameters\n"; }
+            out.push_str(", ...");
+        }
+        out.push_str(")");
+        if result.len() > 0 { let part: String = " -> {result}"; out.push_str(part); }
+        out.push_str(";\n");
+        out
+    }
+
+    fn record_text(&mut self, at: u64) -> String {
+        let mut word = String.from("struct");
+        if self.recs[at].is_union { word = String.from("union"); }
+        let name = self.record_name(at);
+        if !self.same_layout(at) {
+            let mut why = String.new();
+            if self.recs[at].defined { why = String.from("   // Train cannot repeat its layout"); }
+            return "pub extern \"C\" struct {name} {{}}{why}\n";
+        }
+        let mut out: String = "pub extern \"C\" {word} {name} {{\n";
+        let mut note = String.new();
+        let fields = self.recs[at].fields;
+        for f in fields {
+            if open_ended(f.ty) { note = "    // `{f.name}` starts here and has no fixed length\n"; continue; }
+            let part: String = "    pub {safe(f.name)}: {self.field_type(f.ty, 0)},\n";
+            out.push_str(part);
+        }
+        out.push_str(note);
+        out.push_str("}}\n");
+        out
+    }
+}
+
+// `int[]`, or the `int[0]` that older headers write for it.
+fn open_ended(ty: String) -> bool { ends(ty, String.from("[]")) || ends(ty, String.from("[0]")) }
+
+// The carriage `name` for `header`, from clang's tree of it.
+pub fn carriage_text(tree: Vec<i64>, header: Vec<i64>, name: String, windows: bool) -> String {
+    let mut long_bits: u64 = 64;
+    if windows { long_bits = 32; }
+    let mut b = Binder {
+        header: sys.t(header), file: String.new(), long_bits: long_bits, recs: Vec.new(), funcs: Vec.new(), typedefs: Vec.new(),
+        renamed: Vec.new(), constants: Vec.new(), skipped: Vec.new(), open: Vec.new(), unnamed: 0, top_unnamed: 0, next_value: 0, wanted: Vec.new(),
+    };
+    let mut line: Vec<i64> = Vec.new();
+    for c in tree {
+        if c == 10 {
+            b.line(sys.t(line));
+            line = Vec.new();
+        } else if c != 13 { line.push(c); }
+    }
+    let mut at: u64 = 0;
+    while at < b.recs.len() {
+        if b.recs[at].here && (b.recs[at].tag.len() > 0) { b.need(at); }
+        at += 1;
+    }
+    let mut imports = String.new();
+    let funcs = b.funcs;
+    for f in funcs { imports.push_str(b.import(f)); }
+    let mut types = String.new();
+    at = 0;
+    // Writing one may ask for more.
+    while at < b.wanted.len() {
+        types.push_str(b.record_text(b.wanted[at]));
+        types.push_str("\n");
+        at += 1;
+    }
+    let mut constants = String.new();
+    for c in b.constants {
+        let mut ty = String.from("i32");
+        if c.value > 2147483647 || c.value < -2147483648 { ty = String.from("i64"); }
+        let part: String = "pub fn {safe(c.name)}() -> {ty} {{ {c.value} }}\n";
+        constants.push_str(part);
+    }
+    if constants.len() > 0 { constants.push_str("\n"); }
+    for s in b.skipped { let part: String = "// {s}\n"; imports.push_str(part); }
+    "carriage {name};\n\n// Written by `train bind` from the C header of this name, for this platform:\n// C types such as `long` have other sizes elsewhere. A comment in the place of\n// a function says why Train cannot call it.\n\n{types}{constants}{imports}"
+}
