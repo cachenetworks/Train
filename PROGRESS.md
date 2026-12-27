@@ -1,9 +1,12 @@
 # Progress
 
-**Current version:** 2.4.0 (released 2026-12-25; see the
-[changelog](CHANGELOG.md)), which adds shared libraries for other languages
-(D-113) and works through the defects of [KNOWN_ISSUES](KNOWN_ISSUES.md):
-evaluation order, float payloads and whole output lines (D-114). Before it: 2.3.0
+**Current version:** 2.5.0 (released 2026-12-27; see the
+[changelog](CHANGELOG.md)), which completes the C interface but for structs by value:
+pointers, C structs and unions, callbacks, variable arguments and `train bind`
+(D-116). It also gives hashes a secret (D-117) and works through the Windows
+defects of [KNOWN_ISSUES](KNOWN_ISSUES.md) (D-118 to D-120). Before it: 2.4.0
+(2026-12-25), shared libraries for other languages (D-113), and evaluation
+order, float payloads and whole output lines (D-114); 2.3.0
 (2026-12-25), separate module namespaces in the Train-written
 compiler (D-104), bounds on `impl` parameters (D-105), traits for `String`
 (D-106), generic collections in Railway (D-107), an optimising native back

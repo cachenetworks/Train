@@ -5,6 +5,13 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-27
+
+C libraries can be used as they are: pointers, C structs and unions, callbacks, functions
+like `printf`, text from C, and `train bind` for whole headers. Three things
+can need a change in existing code: hash values differ from run to run ("Security"), Windows
+programs end lines with `\n` ("Changed"), and a parameter declared twice is an error ("Fixed").
+
 ### Added
 
 - A function value that is an element or a result can be called without a `let`:
