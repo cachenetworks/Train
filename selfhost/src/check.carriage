@@ -4528,8 +4528,8 @@ impl Checker {
                 if names[j] == fd.name { dup = true; }
                 j += 1;
             }
-            if dup { self.diag(String.from("T0038"), "field `{fd.name}` is declared more than once", fd.span); }
             let ty = self.resolve(fd.ty);
+            if dup { self.diag(String.from("T0025"), "field `{fd.name}` is declared twice", fd.span); }
             names.push(fd.name);
             types.push(ty);
             k += 1;
@@ -4593,6 +4593,9 @@ impl Checker {
                 payload.push(pty);
                 j += 1;
             }
+            let mut dup = false;
+            for v in variants { if v.name == vd.name { dup = true; } }
+            if dup { self.diag(String.from("T0025"), "variant `{vd.name}` is declared twice", vd.span); }
             variants.push(VariantInfo { name: vd.name, payload: payload });
             k += 1;
         }
