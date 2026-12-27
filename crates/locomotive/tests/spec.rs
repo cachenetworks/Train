@@ -51,9 +51,21 @@ fn documentation_examples_compile_and_run() {
         let expected_error = code.lines().next().and_then(|l| l.strip_prefix("// error: ")).map(str::trim);
         let mut src = code.clone();
         let item = |l: &str| {
-            ["fn ", "struct ", "enum ", "impl", "trait ", "pub ", "board ", "async ", "signal ", "unsafe extern"]
-                .iter()
-                .any(|k| l.starts_with(k))
+            [
+                "fn ",
+                "struct ",
+                "enum ",
+                "impl",
+                "trait ",
+                "pub ",
+                "board ",
+                "async ",
+                "signal ",
+                "unsafe extern",
+                "extern ",
+            ]
+            .iter()
+            .any(|k| l.starts_with(k))
         };
         if !src.contains("depart") && !src.contains("carriage ") {
             // Top-level declarations stay; top-level statements (and their
