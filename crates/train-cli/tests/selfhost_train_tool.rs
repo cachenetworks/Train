@@ -176,9 +176,8 @@ fn run_in(which: Which, tool: &Tool, dir: &Path, depot: Option<&Path>, args: &[&
 
 fn finish(mut command: Command) -> Run {
     let out: Output = command.output().unwrap();
-    // Line endings are compared as LF: on Windows the Train-written tool and
-    // the programs both tools build write through C text streams (CRLF),
-    // while the Rust tool writes LF.
+    // Line endings are compared as LF: on Windows cmd.exe and the C tools
+    // that are run write CRLF.
     Run {
         code: out.status.code().unwrap_or(-1),
         out: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),

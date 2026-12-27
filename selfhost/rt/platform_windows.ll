@@ -235,7 +235,11 @@ define void @tr_guard_task() {
   ret void
 }
 
+; `main` starts here. Standard output and error in binary mode, so the C
+; library does not turn `\n` into `\r\n` (D-120); 0x8000 is _O_BINARY.
 define void @tr_guard() {
+  %o = call i32 @_setmode(i32 1, i32 32768)
+  %e = call i32 @_setmode(i32 2, i32 32768)
   call void @tr_guard_task()
   %h = call ptr @AddVectoredExceptionHandler(i32 1, ptr @tr_overflowed)
   ret void

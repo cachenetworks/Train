@@ -114,6 +114,9 @@ impl Gen<'_> {
             if let Some(loc) = fg.g.srcloc(body.span) {
                 b.set_srcloc(loc);
             }
+            if body.is_main {
+                fg.g.binary_streams(&mut b)?;
+            }
             // The marker is this frame's depth in the runtime's buffer list.
             // A callee only updates a caller's buffer in place through a
             // `&mut self` receiver; buffers it stores there join the

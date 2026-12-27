@@ -2326,3 +2326,12 @@ the C runtime starts the program directly. The command line is quoted as Rust's
 standard library does it, so both tools send the same one. Commands that need the
 shell (clang, curl, redirected output) still use it; `train bind` hands clang its options
 in a response file. On Unix the shell stays: single quotes pass every byte on.
+
+## D-120: Programs write `\n` on Windows too (2026-12-27)
+
+Standard output and error were C text streams, so `say` wrote `\r\n` on Windows and any
+byte 10 in the output became two bytes. `main` now puts both into binary mode with
+`_setmode`, in both compilers. The same program then writes the same bytes everywhere,
+as with Rust and Go. A library changes nothing, because the streams belong to its host. This can
+break a script that expects `\r\n`; the alternative, a switch, would keep the damage
+as the default.

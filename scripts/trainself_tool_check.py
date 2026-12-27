@@ -687,12 +687,11 @@ def check_trainself(c):
     write(work + "/crlf.train", 'depart {\n    say("a\nb");\n    say("crlf");\n}\n'.replace('"a\nb"', '"a b"'), "\r\n")
     code, out, err = c.run("trainself", ["crlf.train", "-o", "crlf" + c.exe], work)
     c.same("trainself: a CRLF source", c.run(os.path.join(work, "crlf" + c.exe), [], work) if code == 0 else (code, out, err), (0, "a b\ncrlf\n", ""))
-    # A program's standard output is a C text stream: on Windows `say` ends
-    # a line with CRLF, as programs built by trainc do.
+    # `say` ends a line with LF on Windows too, as in programs built by trainc.
     write(work + "/lines.train", 'depart {\n    say("one");\n    say("two");\n}\n')
     code, out, err = c.run("trainself", ["lines.train", "-o", "lines" + c.exe], work)
     raw = c.run(os.path.join(work, "lines" + c.exe), [], work, raw=True) if code == 0 else (code, out, err)
-    c.same("a program's line endings", raw, (0, b"one\r\ntwo\r\n" if c.win else b"one\ntwo\n", b""))
+    c.same("a program's line endings", raw, (0, b"one\ntwo\n", b""))
 
 
 # ---------------------------------------------------------------- trainfmt, trainlint

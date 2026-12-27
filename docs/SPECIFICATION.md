@@ -769,7 +769,8 @@ The stock core library declares `Option<T>`, `Result<T, E>`,
 
 ## 10. Implementation-defined behaviour
 
-- On Windows, standard output is written in CRT text mode, so `\n` appears as `\r\n`.
+- `say` ends a line with `\n` on every system. On Windows a program puts standard output and
+  standard error into binary mode when it starts; a library leaves them as its host has them.
 - Floats display as the shortest C `%g` form that reads back as the same value
   (`0.1`, `3`, `1e+21`, `2.5e-08`), with `NaN`, `inf` and `-inf` for special
   values. An `f32` uses `f32` precision (`0.33333334`). Formatting uses the C
