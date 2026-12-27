@@ -204,6 +204,21 @@ define void @tr_fs_binary(i32 %fd) {
 
 ; ---------------------------------------------------------------- processes
 
+declare i64 @_spawnvp(i32, ptr, ptr)
+
+; Run `exe` (searched on PATH when it is a bare name) with the command line
+; `line` and wait for it. Its exit status, or -1 if it could not be started.
+; `_spawnvp` joins its arguments with spaces, so one can be the whole line.
+define i32 @tr_fs_exec(ptr %exe, ptr %line) {
+  %argv = alloca [2 x ptr], align 8
+  store ptr %line, ptr %argv, align 8
+  %end = getelementptr i8, ptr %argv, i64 8
+  store ptr null, ptr %end, align 8
+  %r = call i64 @_spawnvp(i32 0, ptr %exe, ptr %argv)
+  %v = trunc i64 %r to i32
+  ret i32 %v
+}
+
 declare ptr @CreateFileA(ptr, i32, i32, ptr, i32, i32, ptr)
 declare i32 @CreateProcessA(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)
 declare i32 @WaitForSingleObject(ptr, i32)

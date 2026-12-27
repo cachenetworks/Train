@@ -26,6 +26,7 @@ declare i32 @tr_fs_list_open(ptr)
 declare i32 @tr_fs_list_next(ptr, i64)
 declare void @tr_fs_list_close()
 declare i32 @tr_fs_spawn(ptr, ptr, i32)
+declare i32 @tr_fs_exec(ptr, ptr)
 declare i64 @tr_fs_clock()
 declare i32 @tr_fs_private(ptr, i32)
 declare ptr @tr_fs_private_open(ptr, ptr)
@@ -737,6 +738,21 @@ define i32 @loco_fs_stderr_tty() {
 define i64 @loco_fs_clock() {
   %t = call i64 @tr_fs_clock()
   ret i64 %t
+}
+
+; Windows: run the program named by path buffer 0 with the command line in
+; buffer 1, without a shell. Its exit status, or -1 if it did not start.
+define i32 @loco_fs_exec() {
+entry:
+  %a = call i1 @fs.usable(i32 0)
+  %b = call i1 @fs.usable(i32 1)
+  %ok = and i1 %a, %b
+  br i1 %ok, label %go, label %no
+go:
+  %r = call i32 @tr_fs_exec(ptr @fs.p0, ptr @fs.p1)
+  ret i32 %r
+no:
+  ret i32 -1
 }
 
 ; Run the program named by path buffer 0 with standard output discarded

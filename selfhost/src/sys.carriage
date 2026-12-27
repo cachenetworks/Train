@@ -34,6 +34,7 @@ unsafe extern "C" fn loco_fs_out_begin() -> i32;
 unsafe extern "C" fn loco_fs_out_end() -> i32;
 unsafe extern "C" fn loco_fs_exit(status: i32);
 unsafe extern "C" fn loco_fs_spawn(seconds: i32) -> i32;
+unsafe extern "C" fn loco_fs_exec() -> i32;
 unsafe extern "C" fn loco_fs_flush();
 unsafe extern "C" fn loco_fs_clock() -> i64;
 unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
@@ -630,4 +631,12 @@ pub fn spawn(exe: Vec<i64>, errfile: Vec<i64>, seconds: i32) -> i32 {
     set_path(0, exe);
     set_path(1, errfile);
     unsafe("runs a program with a time limit") { loco_fs_spawn(seconds) }
+}
+
+// Windows: run the program `exe` with the command line `line`, without a
+// shell; its exit status, or -1 if it could not start.
+pub fn exec(exe: Vec<i64>, line: Vec<i64>) -> i32 {
+    set_path(0, exe);
+    set_path(1, line);
+    unsafe("runs a program") { loco_fs_exec() }
 }

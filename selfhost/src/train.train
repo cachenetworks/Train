@@ -623,7 +623,7 @@ fn compile_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> String {
 
 // `command` with one more word, quoted for the shell. Between single quotes
 // a Unix shell takes every byte but the quote as it is; cmd.exe has no such
-// quotes, so what it would not pass on is refused by `safe_for_cmd`.
+// quotes, so what it would not pass on is refused by `check_argument`.
 fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     let mut out = command;
     out.push(32);
@@ -970,7 +970,7 @@ fn cmd_inspect(o: Opts) {
     stage(o, String.from("All signals green"), String.from("No problems found"));
 }
 
-// An argument for a program started through cmd.exe, which would expand `%`
+// An argument for clang started through cmd.exe, which would expand `%`
 // and end the quoting at a `"`: such an argument is refused, not changed.
 fn check_argument(arg: Vec<i64>) {
     if !windows() { return; }
@@ -982,28 +982,13 @@ fn check_argument(arg: Vec<i64>) {
     }
 }
 
-// `arg` as a word for a program: before the closing quote a `\` counts as an
-// escape on Windows, so the ones at the end are doubled.
-fn argument_word(command: Vec<i64>, arg: Vec<i64>) -> Vec<i64> {
-    let mut text = arg;
-    if windows() {
-        let mut end = arg.len();
-        while end > 0 && arg[end - 1] == 92 {
-            text.push(92);
-            end -= 1;
-        }
-    }
-    quoted(command, text)
-}
-
-// Run `exe` with `args`; its status as `sys.run` gives it.
+// Run `exe` with `args`; its status as `sys.run` gives it. No cmd.exe is
+// involved on Windows, so every argument arrives as it is.
 fn start(exe: Vec<i64>, args: Vec<Vec<i64>>) -> i32 {
-    let mut command: Vec<i64> = Vec.new();
-    if windows() { command.push(34); }
-    command = quoted(command, exe);
-    for a in args { command = argument_word(command, a); }
-    if windows() { command.push(34); }
+    let mut command = word(Vec.new(), exe);
+    for a in args { command = word(command, a); }
     sys.flush();
+    if windows() { return sys.exec(exe, sys.sub(command, 1, command.len())); }
     sys.run(command)
 }
 
@@ -1067,26 +1052,31 @@ fn on_path(name: Vec<i64>) -> Vec<i64> {
     Vec.new()
 }
 
-// One word of a debugger's command line. On Windows a word of plain
-// characters is passed as it is and only the others are quoted, which is the
-// command line the Rust tool builds: a program that reads its raw command
-// line (`cmd /c echo`) sees the same text from both. Elsewhere every word is
-// quoted for the shell.
+// `command` with one more word. On Windows it is quoted as the Rust tool's
+// process launcher does it, so that a program that reads its raw command line
+// (`cmd /c echo`) sees the same text from both: only an empty word and one
+// with a space or a tab stand between quotes, `\"` is a quote, and `\\` is one
+// `\` only before a quote. Elsewhere every word is quoted for the shell.
 fn word(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     if !windows() { return quoted(command, bytes); }
-    let mut plain = bytes.len() > 0;
-    let mut i: u64 = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        let safe = (c >= 48 && c <= 58) || (c >= 64 && c <= 90) || (c >= 97 && c <= 122)
-            || c == 95 || c == 45 || c == 46 || c == 47 || c == 92 || c == 61 || c == 43 || c == 44 || c == 126;
-        if !safe { plain = false; }
-        i += 1;
-    }
-    if !plain { return quoted(command, bytes); }
+    let quotes = bytes.len() == 0 || sys.has(bytes, 32) || sys.has(bytes, 9);
     let mut out = command;
     out.push(32);
-    sys.cat(out, bytes)
+    if quotes { out.push(34); }
+    let mut slashes: u64 = 0;
+    for c in bytes {
+        if c == 34 {
+            while slashes > 0 { out.push(92); slashes -= 1; }
+            out.push(92);
+        }
+        if c == 92 { slashes += 1; } else { slashes = 0; }
+        out.push(c);
+    }
+    if quotes {
+        while slashes > 0 { out.push(92); slashes -= 1; }
+        out.push(34);
+    }
+    out
 }
 
 // Whether `program` can be started: a path to a file, or a name on `PATH`.
@@ -1182,30 +1172,12 @@ fn cmd_debug(o: Opts) {
         if windows() && !has_separator(program) { why = String.from("program not found"); }
         tool_error("could not start `{shown}`: {why}");
     }
-    let mut command: Vec<i64> = Vec.new();
-    if windows() { command.push(34); }
-    command = word(command, program);
-    k = 0;
-    while k < args.len() {
-        command = word(command, args[k]);
-        k += 1;
-    }
-    if windows() { command.push(34); }
-    sys.flush();
-    let status = sys.run(command);
-    if status < 0 {
-        let shown = sys.t(program);
-        tool_error("could not start `{shown}`");
-    }
-    let mut code = status;
-    if code > 255 { code = 255; }
-    sys.exit(code);
+    run_exe(program, args);
 }
 
 fn cmd_depart(o: Opts) {
     let mut quiet = o;
     quiet.quiet = o.quiet || !o.verbose;
-    for a in o.positional { check_argument(a); }
     if o.file.len() > 0 {
         run_file(quiet, o.file);
         return;

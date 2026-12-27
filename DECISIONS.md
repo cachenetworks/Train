@@ -2317,3 +2317,12 @@ lookups for a long time.
   prompt belong to the Administrators group. If the list cannot be set, the tool
   reports that it cannot write the file.
 - **`advapi32` is loaded by name**, so that nobody who links the runtime needs another library.
+
+## D-119: On Windows `run` and `debug` start programs without cmd.exe (2026-12-27)
+
+The Train-written tool used the C function `system` for this, and so cmd.exe, which
+expands `%` and ends its quoting at a `"`. D-112 refused such arguments. `_spawnvp` of
+the C runtime starts the program directly. The command line is quoted as Rust's
+standard library does it, so both tools send the same one. Commands that need the
+shell (clang, curl, redirected output) still use it, and `train bind` still refuses
+what cmd.exe would change. On Unix the shell stays: single quotes pass every byte on.

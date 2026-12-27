@@ -729,7 +729,27 @@ fn a_source_file_runs_without_a_project() {
     // Reads its own arguments, one per line.
     write(
         &lone.join("args.train"),
-        r#"unsafe extern "C" fn fopen(path: str, mode: str) -> i64;
+        if cfg!(windows) {
+            r#"unsafe extern "C" fn __p___argc() -> Ptr<i32>;
+unsafe extern "C" fn __p___argv() -> Ptr<Ptr<Ptr<u8>>>;
+
+depart {
+    unsafe("reads the arguments the C runtime keeps") {
+        let n = __p___argc().read();
+        let all = __p___argv().read();
+        let mut i: i64 = 0;
+        while i < n as i64 {
+            match all.offset(i).read().text() {
+                Option.Some(text) => say("[{text}]"),
+                Option.None => say("not UTF-8"),
+            }
+            i += 1;
+        }
+    }
+}
+"#
+        } else {
+            r#"unsafe extern "C" fn fopen(path: str, mode: str) -> i64;
 unsafe extern "C" fn fgetc(file: i64) -> i32;
 
 depart {
@@ -746,7 +766,8 @@ depart {
         }
     }
 }
-"#,
+"#
+        },
     );
     // A file in a project boards what the project can, wherever it is run.
     write(&base.join("app/scripts/area.train"), "board geo.shapes;\n\ndepart {\n    say(shapes.square(7));\n}\n");
@@ -783,7 +804,7 @@ depart {
         let r = run(which, &lone, &["run", "trap.train"]);
         assert_eq!(r.code, 101, "{}", r.err);
         assert!(r.err.contains("index out of bounds"), "{}", r.err);
-        if cfg!(target_os = "linux") {
+        if cfg!(any(windows, target_os = "linux")) {
             let odd = [
                 "--release",
                 "--",
@@ -794,6 +815,8 @@ depart {
                 "it's",
                 "say \"x\"",
                 "back\\",
+                "back\\\\\"and \\on\\",
+                "a&b|c>d^e!f",
                 "*",
                 "%PATH%",
                 "two\nlines",
@@ -818,14 +841,6 @@ depart {
     let mut names: Vec<_> = std::fs::read_dir(&lone).unwrap().map(|e| e.unwrap().file_name()).collect();
     names.sort();
     assert_eq!(names, ["args.train", "bad.train", "help.carriage", "it's.train", "trap.train"]);
-    // What cmd.exe would change is refused, not passed on changed.
-    if cfg!(windows) {
-        for arg in ["%PATH%", "a\"b"] {
-            let r = run(Which::Train, &lone, &["run", "it's.train", arg]);
-            assert_eq!(r.code, 2, "{}", r.out);
-            assert!(r.err.contains("through cmd.exe"), "{}", r.err);
-        }
-    }
     // The `#!` line starts the tool that is on PATH.
     #[cfg(unix)]
     {
@@ -3043,6 +3058,7 @@ fn debug_launches_the_debugger_like_the_rust_tool() {
         &["debug", "--debugger", "   "],
         &["debug", "--debugger"],
         &["debug", "--debugger", echo, "--", "-x", "--", "y"],
+        &["debug", "--debugger", echo, "say \"x\"", "a b\\", "50%"],
     ];
     for args in runs {
         let (ra, rb, a, b) = both(tool, "debug", &|_| {}, args);

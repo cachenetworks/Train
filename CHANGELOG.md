@@ -33,6 +33,8 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- On Windows `train run` passes every argument on as it is; it refused those with `"`, `%` or
+  a line break. `train debug` no longer lets cmd.exe change the arguments.
 - A function that declares a parameter twice is an error (T0025). Both compilers used the last one.
 - `trainlsp` completes names in a file with syntax errors on other lines.
 - `trainself` accepted an enum that declares a variant twice. It is T0025 now, and so is a
