@@ -623,7 +623,7 @@ fn compile_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> String {
 
 // `command` with one more word, quoted for the shell. Between single quotes
 // a Unix shell takes every byte but the quote as it is; cmd.exe has no such
-// quotes, so what it would not pass on is refused by `check_argument`.
+// quotes and would still expand a `%NAME%`, so only paths and names go here.
 fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     let mut out = command;
     out.push(32);
@@ -968,18 +968,6 @@ fn cmd_inspect(o: Opts) {
     header(o);
     compile_entry(o, p, src_entry(p), false);
     stage(o, String.from("All signals green"), String.from("No problems found"));
-}
-
-// An argument for clang started through cmd.exe, which would expand `%`
-// and end the quoting at a `"`: such an argument is refused, not changed.
-fn check_argument(arg: Vec<i64>) {
-    if !windows() { return; }
-    for c in arg {
-        if c == 34 || c == 37 || c == 10 || c == 13 {
-            let shown = sys.t(arg);
-            tool_error("cannot pass the argument `{shown}` through cmd.exe: it holds a double quote, a `%` or a line break");
-        }
-    }
 }
 
 // Run `exe` with `args`; its status as `sys.run` gives it. No cmd.exe is
@@ -2337,13 +2325,27 @@ fn cmd_bind(o: Opts) {
     command = sys.cat(command, sys.b(String.from(" -x c -w -fsyntax-only -Xclang -ast-dump -fno-color-diagnostics")));
     let mut args = o.positional;
     args.push(header);
+    // In a file, because cmd.exe would change a `"`, a `%` or a line break.
+    let mut list: Vec<i64> = Vec.new();
     let mut i: u64 = 1;
     while i < args.len() {
-        check_argument(args[i]);
-        command = quoted(command, args[i]);
+        list.push(34);
+        for c in args[i] {
+            if c == 34 || c == 92 { list.push(92); }
+            list.push(c);
+        }
+        list.push(34);
+        list.push(10);
         i += 1;
     }
     let work = private_dir(String.from("train-bind-"));
+    let options = sys.join_native(work, sys.b(String.from("options.txt")));
+    if !sys.write(options, list) {
+        remove_tree(work);
+        tool_error(String.from("cannot write the options for clang"));
+    }
+    command = sys.cat(command, sys.b(String.from(" --rsp-quoting=posix")));
+    command = quoted(command, sys.cat(sys.b(String.from("@")), options));
     let out = sys.join_native(work, sys.b(String.from("tree.txt")));
     command.push(32);
     command.push(62);
