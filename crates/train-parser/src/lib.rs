@@ -419,7 +419,11 @@ impl Parser<'_> {
             let (pname, _) = self.ident("for a parameter name")?;
             self.expect(&T::Colon, "after the parameter name")?;
             let ty = self.type_expr()?;
-            params.push(Param { name: pname, mutable, ty, span: pstart.to(self.prev_span()) });
+            let span = pstart.to(self.prev_span());
+            if pname != "_" && params.iter().any(|p: &Param| p.name == pname) {
+                self.diags.push(Diagnostic::error("T0025", format!("parameter `{pname}` is declared twice"), span));
+            }
+            params.push(Param { name: pname, mutable, ty, span });
             if !self.eat(&T::Comma) {
                 break;
             }

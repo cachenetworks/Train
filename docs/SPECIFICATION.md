@@ -69,7 +69,8 @@ declares is not visible in a carriage under its bare name, and a declaration
 in one module never changes the meaning of a name in another. The prelude's
 `Option` and `Result` are visible everywhere; a module that declares a type of
 the same name hides them in that module only. A local variable or a type
-parameter hides a module's function or type of the same name.
+parameter hides a module's function or type of the same name. A function
+declares each parameter name once (`T0025`), apart from `_`.
 
 
 ### Standard library modules
