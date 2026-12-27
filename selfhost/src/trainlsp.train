@@ -885,10 +885,12 @@ impl Server {
                 let end = from - 1;
                 let before = lsp_text.part(w.text, 0, end);
                 let mut k: u64 = 0;
-                while k < 2 && items.len() == 0 {
+                while k < 4 && items.len() == 0 {
                     let mut text = before;
-                    if k == 1 { text.push(59); }
-                    let c = self.patched(w.path, lsp_text.join(text, after), 2);
+                    if k % 2 == 1 { text.push(59); }
+                    text = lsp_text.join(text, after);
+                    if k >= 2 { text = lsp_complete.mend(text, end); }
+                    let c = self.patched(w.path, text, 2);
                     if c.ok { items = lsp_complete.members(lsp_names.build(c.a, c.file, end), c.file, end); }
                     k += 1;
                 }
@@ -898,8 +900,9 @@ impl Server {
                 let before = lsp_text.part(w.text, 0, from);
                 let fill: Vec<String> = Vec.from([String.from("0"), String.from("0;"), String.from("i64"), String.from(" "), String.from("i64;")]);
                 let mut k: u64 = 0;
-                while k < fill.len() && items.len() == 0 {
-                    let text = lsp_text.join(lsp_text.join(before, lsp_text.lit(fill[k])), after);
+                while k < 2 * fill.len() && items.len() == 0 {
+                    let mut text = lsp_text.join(lsp_text.join(before, lsp_text.lit(fill[k % fill.len()])), after);
+                    if k >= fill.len() { text = lsp_complete.mend(text, from); }
                     let c = self.patched(w.path, text, 0);
                     if c.ok { items = lsp_complete.names(lsp_names.build(c.a, c.file, from), c.file); }
                     k += 1;
