@@ -1,6 +1,7 @@
-// error: T0025 T0025 T0025 T0025 T0025 T0024
+// error: T0025 T0025 T0025 T0025 T0025 T0024 T0060
 struct A { x: i32, x: i32, y: i32, x: f64 }
 extern "C" struct C { a: i32, a: i32 }
 extern "C" union U { a: i32, a: f64 }
 enum E { One(i32), Two, One(Missing) }
-depart { say(A { x: 1, y: 2 }.x); }
+fn f(e: E) -> i32 { match e { E.Two => 1 } }
+depart { say(A { x: 1, y: 2 }.x + f(E.Two)); }

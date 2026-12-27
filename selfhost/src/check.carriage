@@ -4519,19 +4519,21 @@ impl Checker {
         self.scope_tys = self.structs[i].generics;
         let mut names: Vec<String> = Vec.new();
         let mut types: Vec<Ty> = Vec.new();
+        // The type of each declared field; a repeated one has the type of the first.
+        let mut declared: Vec<Ty> = Vec.new();
         let mut k: u64 = 0;
         while k < decl.fields.len() {
             let fd = self.tree.field_decls[decl.fields[k] as u64];
             let mut j: u64 = 0;
-            let mut dup = false;
-            while j < names.len() {
-                if names[j] == fd.name { dup = true; }
-                j += 1;
-            }
+            while j < names.len() && names[j] != fd.name { j += 1; }
             let ty = self.resolve(fd.ty);
-            if dup { self.diag(String.from("T0025"), "field `{fd.name}` is declared twice", fd.span); }
-            names.push(fd.name);
-            types.push(ty);
+            if j < names.len() {
+                self.diag(String.from("T0025"), "field `{fd.name}` is declared twice", fd.span);
+            } else {
+                names.push(fd.name);
+                types.push(ty);
+            }
+            declared.push(types[j]);
             k += 1;
         }
         let mut info = self.structs[i];
@@ -4539,7 +4541,7 @@ impl Checker {
         info.field_types = types;
         self.structs[i] = info;
         self.leave_generics();
-        if decl.extern_c { self.c_fields(decl, types); }
+        if decl.extern_c { self.c_fields(decl, declared); }
     }
 
     // A primitive type's name is taken too (trainc's `Ty::from_name`).
@@ -4595,8 +4597,11 @@ impl Checker {
             }
             let mut dup = false;
             for v in variants { if v.name == vd.name { dup = true; } }
-            if dup { self.diag(String.from("T0025"), "variant `{vd.name}` is declared twice", vd.span); }
-            variants.push(VariantInfo { name: vd.name, payload: payload });
+            if dup {
+                self.diag(String.from("T0025"), "variant `{vd.name}` is declared twice", vd.span);
+            } else {
+                variants.push(VariantInfo { name: vd.name, payload: payload });
+            }
             k += 1;
         }
         let mut info = self.enums[i];
