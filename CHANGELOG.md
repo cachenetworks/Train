@@ -33,6 +33,7 @@ minor versions may contain breaking changes.
 
 ### Fixed
 
+- `trainlsp` completes names in a file with syntax errors on other lines.
 - `trainself` accepted an enum that declares a variant twice. It is T0025 now, and so is a
   field declared twice (it was T0038), as in `trainc`.
 - `trainlsp` asks the editor to report files that change on disk, and checks the open

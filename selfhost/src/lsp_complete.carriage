@@ -6,6 +6,7 @@ board lexer;
 board lsp_text;
 board lsp_front;
 board lsp_names;
+board prelude;
 
 // What an editor asks for while a name or a call is being written (D-109).
 // The text is then rarely a whole program, so the server repairs it first
@@ -31,6 +32,44 @@ fn item_kind(k: i64) -> i64 {
     if k == 9 { return 3; }
     if k == 10 { return 2; }
     6
+}
+
+fn blank(c: i64) -> bool { c == 32 || c == 9 || c == 13 }
+
+// `src` without the lines that do not parse, except the one at `keep`, where the
+// cursor is. Spaces take their place and braces stay, so every other offset and
+// block is what it was.
+pub fn mend(src: Vec<i64>, keep: u64) -> Vec<i64> {
+    let mut out = src;
+    let mut last = src.len() + 1;
+    let mut round = 0;
+    // shortcut: eight lines, more when somebody completes in a file that is worse.
+    while round < 8 {
+        let found = prelude.problems(out);
+        if found.len() == 0 { return out; }
+        let mut at = found[0].start;
+        if at > out.len() { at = out.len(); }
+        let mut from = at;
+        while from > 0 && blank(out[from - 1]) { from -= 1; }
+        // What starts a line is mostly right, and the line before is unfinished.
+        if at != last && (from == 0 || out[from - 1] == 10) {
+            while from > 0 && (blank(out[from - 1]) || out[from - 1] == 10) { from -= 1; }
+        } else {
+            from = at;
+        }
+        last = at;
+        while from > 0 && out[from - 1] != 10 { from -= 1; }
+        let mut to = from;
+        while to < out.len() && out[to] != 10 { to += 1; }
+        if keep < from || keep > to {
+            while from < to {
+                if out[from] != 123 && out[from] != 125 { out[from] = 32; }
+                from += 1;
+            }
+        }
+        round += 1;
+    }
+    out
 }
 
 pub fn is_name_byte(c: i64) -> bool {

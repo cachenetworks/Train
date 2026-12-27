@@ -1087,6 +1087,22 @@ fn navigation() {
         ),
         ("say(pick(i", "sa(pick(i", "{ sa", &["say", "i", "q", "while"], &["n"]),
         ("(first: bool", "(first: b", "(first: b", &["bool", "T", "Train", "String"], &["speed"]),
+        // With other lines that do not parse: a wrong one, an unfinished one, both.
+        (
+            "let speed = t.speed;",
+            "let speed = t.speed;\n    let bad = = 3;\n    let z = sp",
+            "let z = sp",
+            &["speed", "t", "pick"],
+            &["q", "bad"],
+        ),
+        (
+            "let speed = t.speed;",
+            "let speed = t.speed;\n    t.\n    let bad = 3\n    let z = 1;",
+            "    t.",
+            &["speed", "faster"],
+            &["let"],
+        ),
+        ("t.faster(5);", "let bad = = 3;\n    let worse = 4\n    t.fa", "    t.fa", &["faster"], &["let"]),
     ];
     let mut s = Session::new();
     s.open(&main, NAV_MAIN);
