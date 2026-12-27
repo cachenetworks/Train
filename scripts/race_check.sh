@@ -9,6 +9,9 @@ TRAINC=${1:-target/release/trainc}
 OUT=$(mktemp -d)
 status=0
 SUPP="$(dirname "$0")/valgrind-glibc.supp"
+# glibc gives the stack and thread-local storage of a finished thread to the next,
+# which the detectors take for a race. As in trainself_suite.py.
+export GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0
 
 # Positive control: both tools must flag a deliberately racy program.
 cat >"$OUT/race.c" <<'EOF'
