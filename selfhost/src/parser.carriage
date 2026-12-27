@@ -688,6 +688,13 @@ impl Parser {
                 break;
             }
             let p = self.param();
+            let made = self.ast.params[p as u64];
+            for other in params {
+                if made.name != String.from("_") && !self.bail && self.ast.params[other as u64].name == made.name {
+                    self.diags.push(token.diag(String.from("T0025"), "parameter `{made.name}` is declared twice", made.span.start, made.span.end));
+                    break;
+                }
+            }
             params.push(p);
             if !self.eat(16) {
                 break;
