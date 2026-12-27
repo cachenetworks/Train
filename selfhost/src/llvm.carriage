@@ -271,6 +271,11 @@ struct Emitter {
     // were first needed, and how many of them have been emitted. A function
     // of the core library that nothing reaches is never emitted.
     core_need: Vec<u32>,
+    // C functions that take or return structs by value go through a few lines of
+    // C, which clang compiles with the platform's calling convention (D-121).
+    // They travel at the top of the IR as `;C ` comments; `cdone` names them.
+    chead: String,
+    cdone: Vec<String>,
     core_done: u64,
 }
 
@@ -1841,6 +1846,20 @@ impl Emitter {
     // `unsafe extern "C" fn name(..) -> T;` becomes an `extern` prototype; the
     // checker has already enforced train-types' import rule (T0085).
     fn native_prototype(&mut self, f: ast.FnNode) {
+        if self.by_value(f) {
+            let mut list = String.new();
+            let mut ret = String.from("void");
+            if f.has_ret {
+                if self.c_whole(f.ret) { list = String.from("ptr"); } else { ret = self.native_ret(f.ret); }
+            }
+            for id in f.params {
+                let ty = self.tree.params[id as u64].ty;
+                if list.len() > 0 { list.push_str(", "); }
+                if self.c_whole(ty) { list.push_str("ptr"); } else { list.push_str(self.native_ctype(ty)); }
+            }
+            self.line("declare {ret} @train_c_{ast.symbol(f.name)}({list})");
+            return;
+        }
         let mut params = String.new();
         for id in f.params.slice(0, f.params.len()) {
             let p = self.tree.params[id as u64];
@@ -1853,6 +1872,96 @@ impl Emitter {
         }
         if f.variadic { params.push_str(", ..."); }
         self.line("declare {ret} @{ast.symbol(f.name)}({params})");
+    }
+
+    // Does C take or give this type as a whole struct?
+    fn c_whole(&mut self, id: u32) -> bool {
+        let t = self.tree.types[id as u64];
+        if t.is_array || is_ptr(t.name) || t.name == String.from("fn") || t.name == String.from("str") { return false; }
+        self.c_struct(self.type_value(id, false))
+    }
+
+    fn by_value(&mut self, f: ast.FnNode) -> bool {
+        if f.has_ret && self.c_whole(f.ret) { return true; }
+        for id in f.params { if self.c_whole(self.tree.params[id as u64].ty) { return true; } }
+        false
+    }
+
+    // `name` declared in C with the layout of a type.
+    fn c_decl(&mut self, id: u32, name: String) -> String {
+        let t = self.tree.types[id as u64];
+        if t.is_array { return self.c_decl(t.elem, "{name}[{t.arr_len}]"); }
+        let n = t.name;
+        if n == String.from("i8") { return "signed char {name}"; }
+        if n == String.from("u8") { return "unsigned char {name}"; }
+        if n == String.from("i16") { return "short {name}"; }
+        if n == String.from("u16") { return "unsigned short {name}"; }
+        if n == String.from("i32") { return "int {name}"; }
+        if n == String.from("u32") { return "unsigned {name}"; }
+        if n == String.from("i64") { return "long long {name}"; }
+        if n == String.from("u64") { return "unsigned long long {name}"; }
+        if n == String.from("bool") { return "_Bool {name}"; }
+        if n == String.from("f32") { return "float {name}"; }
+        if n == String.from("f64") { return "double {name}"; }
+        if !self.c_whole(id) { return "void *{name}"; }
+        let v = self.type_value(id, false);
+        let s = self.tree.structs[v.sidx as u64];
+        let mut out = String.from("struct {{ ");
+        if s.is_union { out = String.from("union {{ "); }
+        let mut k: u64 = 0;
+        for f in s.fields {
+            let field = self.c_decl(self.tree.field_decls[f as u64].ty, "f{k}");
+            out.push_str(field);
+            out.push_str("; ");
+            k += 1;
+        }
+        "{out}}} {name}"
+    }
+
+    // The C function `train_c_NAME`: NAME with every struct behind a pointer,
+    // the result first. Only functions that are called get one, so an import
+    // that no library has costs nothing until then.
+    fn c_bridge(&mut self, f: ast.FnNode) {
+        let name = ast.symbol(f.name);
+        for done in self.cdone { if done == name { return; } }
+        self.cdone.push(name);
+        let mut types = String.new();
+        let mut outer = String.new();
+        let mut inner = String.new();
+        let mut args = String.new();
+        let mut ret = String.from("void");
+        let mut lead = String.new();
+        let whole = f.has_ret && self.c_whole(f.ret);
+        if f.has_ret {
+            ret = "train_t_{name}_r";
+            let t = self.c_decl(f.ret, ret);
+            types = ";C typedef {t};\n";
+            if whole { outer = "{ret} *r"; lead = String.from("*r = "); } else { lead = String.from("return "); }
+        }
+        let mut k: u64 = 0;
+        for id in f.params {
+            let ty = self.tree.params[id as u64].ty;
+            let one: String = "train_t_{name}_{k}";
+            let t = self.c_decl(ty, one);
+            let line: String = ";C typedef {t};\n";
+            types.push_str(line);
+            if outer.len() > 0 { outer.push_str(", "); }
+            if k > 0 { inner.push_str(", "); args.push_str(", "); }
+            inner.push_str(one);
+            let mut star = String.new();
+            if self.c_whole(ty) { star = String.from("*"); }
+            let got: String = "{one} {star}a{k}";
+            outer.push_str(got);
+            let sent: String = "{star}a{k}";
+            args.push_str(sent);
+            k += 1;
+        }
+        if inner.len() == 0 { inner = String.from("void"); }
+        if outer.len() == 0 { outer = String.from("void"); }
+        let mut result = ret;
+        if whole { result = String.from("void"); }
+        let text: String = "{types};C extern {ret} {name}({inner});\n;C {result} train_c_{name}({outer}) {{ {lead}{name}({args}); }}\n";
+        self.chead.push_str(text);
     }
 
     // The import node called `name`, or `none_id()` for an ordinary function.
@@ -3070,11 +3179,19 @@ impl Emitter {
             self.c_move(vals[1], ast.none_id(), p, 0, 2);
             return zero();
         }
-        let place = self.slot(self.ctype(elem.sidx, elem.eidx));
-        let made = Value { code: place, kind: elem.kind, sidx: elem.sidx, eidx: elem.eidx, ecode: elem.ecode };
+        self.c_take(elem, p)
+    }
+
+    // The value of this shape in the memory of C at the pointer `p`.
+    fn c_take(&mut self, shape: Value, p: String) -> Value {
+        let place = self.slot(self.ctype(shape.sidx, shape.eidx));
+        let made = Value { code: place, kind: shape.kind, sidx: shape.sidx, eidx: shape.eidx, ecode: shape.ecode };
         self.c_move(made, ast.none_id(), p, 0, 0);
         self.pend(made)
     }
+
+    // Memory for a value of this shape as C keeps it.
+    fn c_room(&mut self, v: Value) -> String { self.slot("[{c_up(self.c_size(v, ast.none_id()), 8) / 8} x i64]") }
 
     // A raw storage primitive: a call of `rt_raw_<name>` in the runtime with
     // the arguments as words. Addresses and `read64` are `u64`, `read8` is `u8`.
@@ -3930,8 +4047,30 @@ impl Emitter {
             let f = self.tree.fns[native as u64];
             let mut nlist = String.new();
             let mut nj: u64 = 0;
+            // With structs: the C function that `c_bridge` writes.
+            let mut target = ast.symbol(name);
+            let mut back = String.new();
+            if self.by_value(f) {
+                self.c_bridge(f);
+                target = "train_c_{target}";
+                if f.has_ret && self.c_whole(f.ret) {
+                    let shape = self.type_value(f.ret, true);
+                    back = self.c_room(shape);
+                    nlist = "ptr {back}";
+                }
+            }
             while nj < vals.len() && nj < f.params.len() {
                 let pty = self.tree.params[f.params[nj] as u64].ty;
+                if self.c_whole(pty) {
+                    let room = self.c_room(vals[nj]);
+                    self.c_move(vals[nj], ast.none_id(), room, 0, 1);
+                    self.c_move(vals[nj], ast.none_id(), room, 0, 2);
+                    if nlist.len() > 0 { nlist.push_str(", "); }
+                    let part: String = "ptr {room}";
+                    nlist.push_str(part);
+                    nj += 1;
+                    continue;
+                }
                 let full = self.native_ctype(pty);
                 let bare = self.native_bare(pty);
                 let mut x = self.ld(word_of(vals[nj]));
@@ -3948,7 +4087,7 @@ impl Emitter {
                     cx = "%r{self.serial}";
                     self.line("  {cx} = trunc i64 {x} to {bare}");
                 }
-                if nj > 0 { nlist.push_str(String.from(", ")); }
+                if nlist.len() > 0 { nlist.push_str(String.from(", ")); }
                 let part: String = "{full} {cx}";
                 nlist.push_str(part);
                 nj += 1;
@@ -3981,8 +4120,13 @@ impl Emitter {
                 }
             }
             if !f.has_ret {
-                self.line("  call void {ctype}@{ast.symbol(name)}({nlist})");
+                self.line("  call void {ctype}@{target}({nlist})");
                 return zero();
+            }
+            if back.len() > 0 {
+                self.line("  call void @{target}({nlist})");
+                let shape = self.type_value(f.ret, true);
+                return self.c_take(shape, back);
             }
             let shape = self.type_value(f.ret, true);
             let nkind = shape.kind;
@@ -3990,7 +4134,7 @@ impl Emitter {
             let rtext = self.native_ret(f.ret);
             self.serial += 1;
             let nr: String = "%r{self.serial}";
-            self.line("  {nr} = call {rtext} {ctype}@{ast.symbol(name)}({nlist})");
+            self.line("  {nr} = call {rtext} {ctype}@{target}({nlist})");
             if rbare == String.from("float") || rbare == String.from("double") {
                 let fw = self.fl_from(nr, rbare == String.from("float"));
                 return self.temp(fw, nkind);
@@ -5696,9 +5840,14 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
-        core_need: Vec.new(), core_done: 0,
+        core_need: Vec.new(), core_done: 0, chead: String.new(), cdone: Vec.new(),
     };
     emitter.run();
+    if emitter.chead.len() > 0 {
+        let body = emitter.code;
+        emitter.code = emitter.chead;
+        emitter.code.push_str(body);
+    }
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
 }
 
@@ -5715,8 +5864,13 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
-        core_need: Vec.new(), core_done: 0,
+        core_need: Vec.new(), core_done: 0, chead: String.new(), cdone: Vec.new(),
     };
     emitter.run();
+    if emitter.chead.len() > 0 {
+        let body = emitter.code;
+        emitter.code = emitter.chead;
+        emitter.code.push_str(body);
+    }
     Output { code: emitter.code, diags: emitter.diags, mods: emitter.dmods }
 }

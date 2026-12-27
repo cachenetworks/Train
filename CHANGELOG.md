@@ -5,6 +5,11 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- C functions that take or return structs and unions by value can be imported, and
+  `train bind` no longer leaves them out. With `trainself` the call needs clang.
+
 ## [2.5.0] - 2026-12-27
 
 C libraries can be used as they are: pointers, C structs and unions, callbacks, functions

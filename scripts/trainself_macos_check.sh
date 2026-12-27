@@ -134,6 +134,16 @@ if trainself "$ROOT/tests/c-library/mathy.train" --shared -o "$WORK/library/libm
 else
     bad "a shared library called from C" "$WORK/library.log" "$WORK/library.out" "$WORK/library.err"
 fi
+# Structs by value to and from C (tests/c-by-value).
+mkdir -p "$WORK/by-value"
+if "$CLANG" -c "$ROOT/tests/c-by-value/shapes.c" -o "$WORK/by-value/shapes.o" >"$WORK/by-value.log" 2>&1 \
+    && trainself "$ROOT/tests/c-by-value/main.train" -o "$WORK/by-value/shapes" --link "$WORK/by-value/shapes.o" >>"$WORK/by-value.log" 2>&1 \
+    && "$WORK/by-value/shapes" >"$WORK/by-value.out" 2>"$WORK/by-value.err" \
+    && cmp -s "$WORK/by-value.out" "$ROOT/tests/c-by-value/main.out"; then
+    ok
+else
+    bad "structs by value" "$WORK/by-value.log" "$WORK/by-value.out" "$WORK/by-value.err"
+fi
 # A failing ticket and a program that panics are reported as such.
 printf 'depart {\n    let v: Vec<i64> = Vec.new();\n    say("{v[3]}");\n}\n' >"$WORK/panic.train"
 if trainself "$WORK/panic.train" -o "$WORK/panic" >"$WORK/panic.log" 2>&1; then

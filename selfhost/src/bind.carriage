@@ -580,7 +580,7 @@ impl Binder {
     }
 
     // The Train type of a parameter or result, or nothing.
-    fn value_type(&mut self, raw: String, callbacks: bool) -> String {
+    fn value_type(&mut self, raw: String, callbacks: bool, structs: bool) -> String {
         let ty = self.meaning(raw);
         let star = find(ty, String.from("(*)("), 0);
         if star != none() && callbacks {
@@ -589,6 +589,11 @@ impl Binder {
         }
         if has(ty, String.from("(*")) || has(ty, String.from("(^")) { return String.from("Ptr<u8>"); }
         if ends(ty, String.from("*")) { return self.pointer(ty); }
+        let at = self.record_of(ty);
+        if structs && at != none() && self.same_layout(at) {
+            self.need(at);
+            return self.record_name(at);
+        }
         self.scalar(ty)
     }
 
@@ -600,7 +605,7 @@ impl Binder {
         let mut first = true;
         let list = split_params(ty.slice(star + 4, end));
         for p in list {
-            let t = self.value_type(p, false);
+            let t = self.value_type(p, false, false);
             if t.len() == 0 || p == String.from("...") { return String.new(); }
             if !first { out.push_str(", "); }
             first = false;
@@ -609,7 +614,7 @@ impl Binder {
         out.push_str(")");
         let ret = trim(ty.slice(0, star));
         if self.meaning(ret) != String.from("void") {
-            let t = self.value_type(ret, false);
+            let t = self.value_type(ret, false, false);
             if t.len() == 0 { return String.new(); }
             out.push_str(" -> ");
             out.push_str(t);
@@ -621,7 +626,9 @@ impl Binder {
 
     fn why_not(&mut self, ty: String) -> String {
         let m = self.meaning(ty);
-        if self.record_of(m) != none() { return "`{ty}` is a struct passed by value"; }
+        let at = self.record_of(m);
+        if at != none() && self.same_layout(at) { return "`...` with the struct `{ty}`"; }
+        if at != none() { return "Train cannot repeat the layout of `{ty}`"; }
         "Train has no type for `{ty}`"
     }
 
@@ -637,7 +644,7 @@ impl Binder {
         let mut unnamed = false;
         let mut n: u64 = 0;
         for p in f.params {
-            let t = self.value_type(p.ty, !variadic);
+            let t = self.value_type(p.ty, !variadic, !variadic);
             if t.len() == 0 { return "// {f.name}: {self.why_not(p.ty)}\n"; }
             if t == String.from("f32") || t == String.from("f64") { unnamed = true; }
             if n > 0 { out.push_str(", "); }
@@ -650,7 +657,7 @@ impl Binder {
         let ret = trim(f.ty.slice(0, paren));
         let mut result = String.new();
         if self.meaning(ret) != String.from("void") {
-            result = self.value_type(ret, false);
+            result = self.value_type(ret, false, !variadic);
             if result.len() == 0 { return "// {f.name}: {self.why_not(ret)}\n"; }
             if result == String.from("f32") || result == String.from("f64") { unnamed = true; }
         }
