@@ -542,6 +542,23 @@ impl Gen<'_> {
         Ok(())
     }
 
+    /// The start of `main`: on Windows the C library turns `\n` into `\r\n` on
+    /// standard output and error unless told not to (D-120).
+    fn binary_streams(&mut self, b: &mut FunctionBuilder) -> Result<(), String> {
+        if !self.windows {
+            return Ok(());
+        }
+        let sig = self.sig(&[types::I32, types::I32], &[types::I32]);
+        let id = self.module.declare_function("_setmode", Linkage::Import, &sig).map_err(|e| e.to_string())?;
+        let setmode = self.module.declare_func_in_func(id, b.func);
+        let binary = b.ins().iconst(types::I32, 0x8000);
+        for fd in [1, 2] {
+            let fd = b.ins().iconst(types::I32, fd);
+            b.ins().call(setmode, &[fd, binary]);
+        }
+        Ok(())
+    }
+
     /// Flattened (params, returns) of a user function. A `&mut self` method
     /// also returns the updated receiver after its result.
     fn user_sig_types(&self, key: &str) -> (Vec<Type>, Vec<Type>) {
@@ -1073,6 +1090,7 @@ impl Gen<'_> {
                 scratch: HashMap::new(),
                 tir_types: Vec::new(),
             };
+            fg.g.binary_streams(&mut b)?;
             fg.block(&mut b, body)?;
             fg.emit_return(&mut b, Vec::new());
             b.seal_all_blocks();

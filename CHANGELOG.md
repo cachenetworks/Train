@@ -31,6 +31,11 @@ minor versions may contain breaking changes.
 - On Windows the file with registry tokens and the files that `train` passes to curl can
   be opened by the current user only.
 
+### Changed
+
+- On Windows `say`, panics and the Train-written tools end lines with `\n`, not `\r\n`, and a byte 10
+  in a program's output stays one byte. A script that expects `\r\n` must be changed.
+
 ### Fixed
 
 - On Windows `train run` passes every argument on as it is; it refused those with `"`, `%` or

@@ -194,8 +194,8 @@ What was not run on Windows, or does not work there:
   server, registry dependencies) run the system `curl`; on Windows they are
   exercised only by the Rust workspace's `selfhost_train_tool` test (below),
   not by the tool check.
-- A program's standard output is a C text stream: `say` ends lines with CRLF
-  on Windows (the same as programs built by `trainc`).
+- `say` ends lines with LF on Windows too, as in programs built by `trainc`. Releases
+  up to 2.4.0 wrote CRLF.
 - The launchers are `.cmd` files, as the Rust install's were: `cmd.exe` and
   PowerShell find `train`; a POSIX shell (Git Bash) or a program that starts
   executables without a shell must use `train.cmd` or the `.exe` in
@@ -229,9 +229,8 @@ tools' behaviour there (each covered by a test that ran in that job):
 - `train debug --debugger NAME` with a name that is not on `PATH` says
   `program not found`; with a path that does not exist it gives the system's
   message (`The system cannot find the path specified. (os error 3)`).
-- One difference remains: the Train-written tools write their own messages
-  through C text streams, so lines end with CRLF on Windows where the Rust
-  tools write LF. The tests compare after removing the carriage returns.
+- Both write lines that end with LF. Up to 2.4.0 the Train-written tools wrote
+  CRLF on Windows.
 
 Run on Linux x86-64 (Arch Linux, clang 23) by `cargo test -p locomotive
 --test selfhost_install -- --ignored`, with `PATH` holding only links to `sh`,
@@ -439,7 +438,7 @@ both. This is emulation; no arm64 hardware was used.
   byte-identical to the seeds.
 - All 140 baseline run-pass/run-fail cases and `check.train` (4 checks) built
   by `trainself.exe` give the expected results under Wine (output compared
-  with carriage returns removed: the program writes CRLF in text mode).
+  with carriage returns removed: programs wrote CRLF then).
 - `trainself.exe` builds `train.exe`, and `train new` creates a project.
 - `trainself.exe -g` emits the CodeView module flag; the program links with a
   PDB that names the source file (`llvm-pdbutil dump -l`) and runs. This is a

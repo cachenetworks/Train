@@ -15,8 +15,7 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
 - **`trainlsp`** leaves lines that do not parse out of account when it completes a name,
   up to eight of them; a name declared on such a line is not offered. In an editor that cannot
   report files that change on disk, it sees such a change at the next edit.
-- **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
-  files: POSIX shells must call `train.cmd` or the `.exe` under
+- **On Windows** the launchers are `.cmd` files: POSIX shells must call `train.cmd` or the `.exe` under
   `toolchains\selfhost\bin`. The Train-written tools start clang and curl through
   cmd.exe, so a build fails in a directory whose path holds the name of an environment
   variable between two `%`.

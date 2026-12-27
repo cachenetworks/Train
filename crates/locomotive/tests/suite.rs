@@ -69,7 +69,7 @@ fn plain() -> locomotive::ReportOptions {
 }
 
 fn normalize(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[test]
