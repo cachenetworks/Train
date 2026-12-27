@@ -70,6 +70,7 @@ compile-fail/comparison_result_type
 compile-fail/compound_expression_target
 compile-fail/depart_value
 compile-fail/duplicate_items
+compile-fail/duplicate_members
 compile-fail/duplicate_type_params
 compile-fail/enum_variant_args
 compile-fail/failed_pattern_names
@@ -406,6 +407,7 @@ run-pass/optimiser_edges
 run-pass/output_buffer
 run-pass/ownership
 run-pass/pointers
+run-pass/process_secret
 run-pass/railway
 run-pass/railway_collections
 run-pass/railway_text_order

@@ -943,6 +943,7 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_read64(i64)"));
         self.line(String.from("declare i64 @rt_raw_write64(i64, i64)"));
         self.line(String.from("declare i64 @rt_raw_copy(i64, i64, i64)"));
+        self.line(String.from("declare i64 @rt_raw_secret()"));
         self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
@@ -3142,7 +3143,7 @@ impl Emitter {
             i += 1;
         }
         let x = self.rt("raw_{mname}", args);
-        if mname == String.from("alloc") || mname == String.from("read64") || mname == String.from("string_addr") { return self.temp(x, 111); }
+        if mname == String.from("alloc") || mname == String.from("read64") || mname == String.from("string_addr") || mname == String.from("secret") { return self.temp(x, 111); }
         if mname == String.from("read8") { return self.temp(x, 108); }
         if mname == String.from("string_from") {
             let made = self.temp(x, 3);
@@ -4697,7 +4698,8 @@ impl Emitter {
     // since instances of generic structs can be appended after their users.
     fn emit_struct_def(&mut self, i: u64) {
         let info = self.estructs[i];
-        if info.ntp > 0 { return; }
+        // The runtime has no structs, and the core library's are in the program.
+        if info.ntp > 0 || self.lib { return; }
         let mut body = String.new();
         let mut k: u64 = 0;
         while k < info.fnames.len() {
@@ -4867,7 +4869,7 @@ impl Emitter {
         i = 0;
         while i < self.estructs.len() {
             let info = self.estructs[i];
-            if info.ntp > 0 { i += 1; continue; }
+            if info.ntp > 0 || self.lib { i += 1; continue; }
             self.struct_equality(i);
             i += 1;
         }

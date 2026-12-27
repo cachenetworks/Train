@@ -334,3 +334,17 @@ lift:
 done:
   ret void
 }
+
+; Random bits from the system; without them, at least where it put the stack.
+declare i64 @getrandom(ptr, i64, i32)
+
+define i64 @tr_random() {
+entry:
+  %word = alloca i64, align 8
+  store i64 0, ptr %word, align 8
+  %n = call i64 @getrandom(ptr %word, i64 8, i32 0)
+  %bits = load i64, ptr %word, align 8
+  %place = ptrtoint ptr %word to i64
+  %mixed = xor i64 %bits, %place
+  ret i64 %mixed
+}

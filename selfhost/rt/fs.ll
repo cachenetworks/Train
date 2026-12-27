@@ -263,8 +263,7 @@ no:
 
 ; Create the directory (`dir` 1) or the empty file (`dir` 0) named by path
 ; buffer 0, readable and writable by this user only (mode 0700 or 0600 on
-; Unix; an ordinary directory or file on Windows, which keeps the user's
-; profile private). A file that exists is emptied and restricted. 1 on
+; Unix, an access list with one entry on Windows). A file that exists is emptied and restricted. 1 on
 ; success, else 0.
 define i32 @loco_fs_private(i32 %dir) {
 entry:

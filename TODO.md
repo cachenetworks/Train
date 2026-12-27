@@ -134,7 +134,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)
 - [x] Run a source file without a project or a lasting executable: `train run FILE.train`, `#!` lines, program arguments (D-112)
 - [x] Shared libraries for other languages: `pub extern "C" fn`, `train assemble --lib`, C header (D-113)
-- [ ] *Proposed* A secret seed for `railway.hash`, from a random-number primitive in both runtimes
+- [x] A secret in every hash of `railway.hash`, from a random-number primitive in both runtimes (D-117)
 - [ ] *Proposed* Text and structs across the C ABI in exported functions; static libraries (D-113)
 - [ ] The rest of the C interface, in this order, in both compilers and all back ends (requested 2026-12-25, after 2.4.0):
   - [x] Raw pointers: `Ptr<T>`; reading, writing and offsets only in `unsafe`

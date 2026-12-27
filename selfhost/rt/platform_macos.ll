@@ -317,3 +317,15 @@ other:
 define void @tr_child_stack(i32 %start) {
   ret void
 }
+
+; Random bits from the system.
+declare void @arc4random_buf(ptr, i64)
+
+define i64 @tr_random() {
+entry:
+  %word = alloca i64, align 8
+  store i64 0, ptr %word, align 8
+  call void @arc4random_buf(ptr %word, i64 8)
+  %bits = load i64, ptr %word, align 8
+  ret i64 %bits
+}

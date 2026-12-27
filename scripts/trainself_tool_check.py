@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -389,6 +390,10 @@ def check_dependencies(c):
     code, out, err = c.run("train", ["login", "trn_secret-token_123", "--registry", "http://127.0.0.1:9"], work, {"TRAIN_HOME": home})
     saved = os.path.join(home, "credentials")
     c.ok("train login", code == 0 and os.path.isfile(saved) and b"trn_secret-token_123" in read(saved), (code, out, err))
+    if c.win and not c.wine:
+        # One entry, not inherited: this user.
+        listed = subprocess.run(["icacls", saved], capture_output=True, text=True).stdout
+        c.ok("train login: only this user may read the file", listed.count(":(") == 1 and "(I)" not in listed, listed)
 
     # Railway, the standard library, is found beside the tools.
     lib = fresh(os.path.join(work, "lib"))
@@ -596,6 +601,22 @@ def check_bind(c):
     c.ok("train bind: usage", c.run("train", ["bind"], work)[0] == 64)
 
 
+def check_names(c):
+    """Files, folders and arguments whose names are not ASCII."""
+    if c.wine:
+        c.skip("names outside ASCII", "clang is not run under Wine")
+        return
+    work = fresh(os.path.join(c.work, "größe 日本"))
+    write(work + "/übung.train", "board teile;\ndepart { say(teile.zahl()); }\n")
+    write(work + "/teile.carriage", "carriage teile;\npub fn zahl() -> i32 { 7 }\n")
+    c.same("names: train run", c.run("train", ["run", "-q", "übung.train"], work), (0, "7\n", ""))
+    c.same("names: trainfmt", c.run("trainfmt", ["--check", work + "/teile.carriage"], c.work)[0], 0)
+    c.same("names: trainlint", c.run("trainlint", [work + "/übung.train"], c.work)[0], 0)
+    out = c.native(work + "/fertig ü" + c.exe)
+    c.same("names: trainself", c.run("trainself", [work + "/übung.train", "-o", out], c.work)[0], 0)
+    c.ok("names: the executable", os.path.isfile(out))
+
+
 def check_debug(c):
     work = os.path.join(c.work, "debug")
     workspace(work)
@@ -772,6 +793,53 @@ def check_trainlsp(c):
     c.ok("trainlsp formatting", isinstance(edits, list) and len(edits) == 1 and edits[0].get("newText") == 'depart {\n    let x: i64 = "a";\n    say("x");\n}\n', by_id.get(2))
     c.ok("trainlsp documentSymbol", isinstance(by_id.get(3, {}).get("result"), list), by_id.get(3))
     c.ok("trainlsp shutdown", 4 in by_id and by_id[4].get("result", 0) is None, by_id.get(4))
+    if not c.wine:
+        check_watch(c, work, uri)
+
+
+def check_watch(c, work, uri):
+    """The editor is asked to report files that change on disk, and a report brings new diagnostics."""
+    write(work + "/part.carriage", "carriage part;\npub fn f() -> i32 { 1 }\n")
+    server = subprocess.Popen(c.command(c.tool("trainlsp"), []), cwd=work, env=c.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    stop = threading.Timer(60, server.kill)
+    stop.start()
+
+    def tell(method, params, **more):
+        server.stdin.write(frame({"jsonrpc": "2.0", "method": method, "params": params, **more}))
+        server.stdin.flush()
+
+    def wait(wanted):
+        while True:
+            head = server.stdout.readline()
+            if not head:
+                return None
+            server.stdout.readline()
+            message = json.loads(server.stdout.read(int(head.split(b":")[1])))
+            if wanted(message):
+                return message
+
+    def codes():
+        found = wait(lambda m: m.get("method") == "textDocument/publishDiagnostics" and m["params"]["uri"] == uri)
+        return found and [d["code"] for d in found["params"]["diagnostics"]]
+
+    tell("initialize", {"capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}}}, id=1)
+    tell("initialized", {})
+    asked = wait(lambda m: m.get("method") == "client/registerCapability")
+    c.ok("trainlsp asks for changes on disk", asked and asked["params"]["registrations"][0]["method"] == "workspace/didChangeWatchedFiles", asked)
+    server.stdin.write(frame({"jsonrpc": "2.0", "id": "watch", "result": None}))
+    tell("textDocument/didOpen", {"textDocument": {"uri": uri, "text": "board part;\ndepart { say(part.f()); }\n"}})
+    before = codes()
+    write(work + "/part.carriage", "carriage part;\npub fn g() -> i32 { 1 }\n")
+    tell("workspace/didChangeWatchedFiles", {"changes": []})
+    after = codes()
+    c.ok("trainlsp: a file changed on disk", before == [] and bool(after), (before, after))
+    tell("shutdown", None, id=2)
+    last = wait(lambda m: "id" in m)
+    c.ok("trainlsp: the editor's answer is not answered", last and last["id"] == 2, last)
+    tell("exit", None)
+    server.stdin.close()
+    server.wait()
+    stop.cancel()
 
 
 # ---------------------------------------------------------------- cases
@@ -844,7 +912,7 @@ def main():
     for name in ("train", "trainself", "trainfmt", "trainlint", "trainlsp"):
         if not os.path.isfile(c.tool(name)):
             sys.exit("trainself_tool_check: no %s in %s" % (name + c.exe, c.bin))
-    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_bind, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
+    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_bind, check_names, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
     if args.only_cases:
         groups = []
     try:
