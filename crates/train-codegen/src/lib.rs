@@ -180,7 +180,18 @@ pub fn compile_object(
     {
         let tir = train_tir::build_program(modules, info, locate);
         train_tir::validate(&tir, info)?;
-        for (key, kind) in &info.native {
+        // An import that is never called stays out of the object: Microsoft's
+        // linker wants every symbol named there to exist.
+        let called: std::collections::HashSet<&str> = tir
+            .bodies
+            .iter()
+            .flat_map(|b| &b.blocks)
+            .filter_map(|b| match &b.term {
+                train_tir::Terminator::Call { func, .. } => Some(func.as_str()),
+                _ => None,
+            })
+            .collect();
+        for (key, kind) in info.native.iter().filter(|(key, _)| called.contains(key.as_str())) {
             if let train_types::Native::Import(symbol) = kind {
                 let sig = g.foreign_sig(key);
                 let id = g.module.declare_function(symbol, Linkage::Import, &sig).map_err(|e| e.to_string())?;

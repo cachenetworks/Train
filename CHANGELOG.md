@@ -14,6 +14,11 @@ Structs and unions cross to C by value, the last common gap in calling C librari
 - C functions that take or return structs and unions by value can be imported, and
   `train bind` no longer leaves them out. With `trainself` the call needs clang.
 
+### Fixed
+
+- `trainc` on Windows failed to link a program with an import that no library has, even
+  when the program never calls it.
+
 ## [2.5.0] - 2026-12-27
 
 C libraries can be used as they are: pointers, C structs and unions, callbacks, functions
