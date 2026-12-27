@@ -12,7 +12,7 @@ use train_tir::Intrinsic;
 use train_tir::{AggKind, Body, Const, Operand, Place as TPlace, Proj, Rvalue, StmtKind, Terminator};
 use train_types::{BuiltinOp as Op, LocalId, RawOp, Ty};
 
-use crate::{field_range, scalar_ty, FnGen, Gen, Place, Vals, R};
+use crate::{field_range, scalar_ty, FnGen, Gen, Pieces, Place, Vals, R};
 
 /// Flag in a collection op's width: elements may hold buffer pointers.
 const SCAN: usize = 1 << 62;
@@ -459,6 +459,62 @@ impl FnGen<'_, '_> {
         }
     }
 
+    /// Call a C function that takes or returns structs by value.
+    fn by_value_call(&mut self, b: &mut FunctionBuilder, key: &str, args: &[Value]) -> R<Vals> {
+        if self.g.module.isa().triple().architecture != target_lexicon::Architecture::X86_64 {
+            return Err("trainc passes C structs by value on x86-64 only; use trainself, or a pointer".into());
+        }
+        let sig = self.info().fns[key].clone();
+        let pieces = self.g.c_pieces(key);
+        let flags = cranelift_codegen::ir::MemFlagsData::new();
+        // Whole words, because the registers are loaded eight bytes at a time.
+        let room = |fg: &Self, b: &mut FunctionBuilder, ty: Ty| {
+            let slot = Self::new_slot(b, fg.info().c_layout(ty).size.div_ceil(8) as usize);
+            b.ins().stack_addr(types::I64, slot, 0)
+        };
+        let ret = pieces.last().ok_or("no result")?;
+        let mut vals = Vec::new();
+        let mut back = None;
+        if matches!(ret, Pieces::Address) {
+            let at = room(self, b, sig.ret);
+            vals.push(at);
+            back = Some(at);
+        }
+        let mut rest = args;
+        for (&ty, piece) in sig.params.iter().zip(&pieces) {
+            // A callback is only its code address here.
+            let count = if matches!(ty, Ty::Fn(_)) { 1 } else { self.leaves(ty).len() };
+            let (mine, others) = rest.split_at(count);
+            rest = others;
+            if matches!(piece, Pieces::Plain) {
+                vals.extend(mine);
+                continue;
+            }
+            let at = room(self, b, ty);
+            self.c_store(b, ty, at, mine);
+            match piece {
+                Pieces::Words(words) => {
+                    for (i, &t) in words.iter().enumerate() {
+                        vals.push(b.ins().load(t, flags, at, i as i32 * 8));
+                    }
+                }
+                _ => vals.push(at),
+            }
+        }
+        let results = self.call_fn(b, key, &vals);
+        let Pieces::Words(_) = ret else {
+            return match back {
+                Some(at) => self.c_load(b, sig.ret, at),
+                None => Ok(results),
+            };
+        };
+        let at = room(self, b, sig.ret);
+        for (i, v) in results.iter().enumerate() {
+            b.ins().store(flags, *v, at, i as i32 * 8);
+        }
+        self.c_load(b, sig.ret, at)
+    }
+
     /// A C function with `...`. Cranelift has no variadic calls, so the
     /// runtime makes them: `train_variadic` takes the arguments as words.
     fn variadic_call(
@@ -571,6 +627,8 @@ impl FnGen<'_, '_> {
                 }
                 let mut results = if self.info().variadic.contains(func) {
                     self.variadic_call(b, func, &vals, &wants, sig.params.len(), sig.ret)?
+                } else if foreign && sig.params.iter().chain([&sig.ret]).any(|&t| self.info().c_by_value(t)) {
+                    self.by_value_call(b, func, &vals)?
                 } else {
                     self.native_call(b, func, &vals, sig.ret)?
                 };

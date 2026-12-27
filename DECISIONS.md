@@ -2335,3 +2335,24 @@ byte 10 in the output became two bytes. `main` now puts both into binary mode wi
 as with Rust and Go. A library changes nothing, because the streams belong to its host. This can
 break a script that expects `\r\n`; the alternative, a switch, would keep the damage
 as the default.
+
+## D-121: clang makes the calls that pass structs by value (2026-12-27)
+
+Every platform splits a struct over registers in its own way (D-116), and LLVM leaves that
+to the front end. `trainself` has clang at hand whenever C is linked. For each such
+import that a program calls it writes a C function, `train_c_NAME`, that takes the structs
+behind pointers and makes the real call. The text travels as `;C ` comments at the top of the
+IR, so nothing between the compiler and the linker step had to change, and `--emit-ir`
+still says everything. An import that is never called gets none, since its library may lack it.
+
+- **The native back end refuses such a call.** It has no C compiler, and it cannot link the
+  libraries that need one either.
+- **`trainc` has the rules for x86-64 itself** (System V and Windows), about 60 lines, because
+  Cranelift has no C compiler beside it. On other processors it refuses.
+- **Exports and callbacks wait.** They also need the struct's definition in the C header.
+
+`tests/c-by-value` compares both with the platform's C compiler: 17 shapes in both
+directions, and calls with more structs than the registers hold.
+
+Rejected: the same rules in the LLVM back end. Four more conventions by hand, where a
+mistake passes wrong numbers without a word.

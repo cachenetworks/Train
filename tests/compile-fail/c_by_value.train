@@ -1,0 +1,10 @@
+// error: T0085 T0085 T0085 T0085
+// Structs by value that C cannot be given.
+extern "C" struct Pair { a: i32, b: i32 }
+extern "C" struct Hidden {}
+struct Plain { a: i32 }
+unsafe extern "C" fn unknown(v: Hidden);
+unsafe extern "C" fn ours(v: Plain);
+unsafe extern "C" fn dots(v: Pair, ...) -> i32;
+unsafe extern "C" fn dots_too(n: i32, ...) -> Pair;
+depart {}

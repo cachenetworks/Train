@@ -773,7 +773,14 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     }
     stage(o, String.from("Generating machine code"), String.from("Generated code"));
     let rt = find_rt();
-    if o.native { return link_native(o, p, ir_path, rt, exe); }
+    let bridges = clib.bridges(ir);
+    if o.native {
+        if bridges.len() > 0 {
+            sys.remove(ir_path);
+            return clib.no_bridges();
+        }
+        return link_native(o, p, ir_path, rt, exe);
+    }
     if clang_missing() {
         sys.remove(ir_path);
         return String.from("clang not found: it turns the compiler's LLVM IR into an executable on this platform. Install LLVM so that `clang` is on PATH, or set TRAIN_CLANG to a clang");
@@ -809,6 +816,14 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
     command = sys.cat(command, words);
     command = quoted(command, ir_path);
+    let bridge_path = sys.cat(ir_path, sys.b(String.from(".c")));
+    if bridges.len() > 0 {
+        if !sys.write(bridge_path, bridges) {
+            let shown = sys.t(bridge_path);
+            return "cannot write `{shown}`";
+        }
+        command = quoted(command, bridge_path);
+    }
     if !merged.ok {
         command = quoted(command, sys.join_native(rt, sys.b(String.from("rt.ll"))));
         command = quoted(command, sys.join_native(rt, sys.b(String.from("arith.ll"))));
@@ -825,6 +840,7 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     if windows() { command.push(34); }
     let status = sys.run(command);
     sys.remove(ir_path);
+    if bridges.len() > 0 { sys.remove(bridge_path); }
     if status != 0 { return String.from("the linker failed"); }
     stage(o, String.from("Coupling carriages (linking)"), String.from("Linked"));
     String.new()

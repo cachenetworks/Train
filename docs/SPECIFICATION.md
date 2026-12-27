@@ -952,7 +952,7 @@ depart {
 Imports are concrete free-function declarations ending in a semicolon, private to
 their carriage unless marked `pub`. The scalar ABI supports `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
 `i64`, `u64`, `f32`, `f64`, `bool` (C `_Bool`) and `Ptr<T>` arguments and results, or no
-result. A `str` argument is passed as a NUL-terminated `const char*` to the
+result; C structs are described below. A `str` argument is passed as a NUL-terminated `const char*` to the
 literal's bytes; an embedded `\0` ends the C string early, and the callee must
 not write through or keep the pointer. `str` results are rejected: declare
 `Ptr<u8>` and copy the text (below). The narrow
@@ -1021,8 +1021,13 @@ gives a `struct` with these fields in this order, padding included. The fields
 are types that a `Ptr` can point at, or arrays of them, which lie inside the struct as in
 C. The struct has no type parameters (`T0085`). `p.read()` copies a whole struct out of memory and `p.write(v)` a whole one in;
 the padding is not written. One without fields stands for a type that a library
-keeps to itself: it is only of use behind a `Ptr`. A struct crosses in an import or
-export through a `Ptr`, not yet by value.
+keeps to itself: it is only of use behind a `Ptr`.
+
+An import takes and returns these structs, and unions, by value (D-121):
+`unsafe extern "C" fn scale(p: Point, by: f64) -> Point;`. The limits: not a struct
+without fields, not in an import with `...`, not in a callback, and not in an export; there a
+`Ptr` does it (`T0085`). With `trainself` such a call needs clang, so
+`--backend native` refuses it. `trainc` makes it on x86-64 only.
 
 #### Unions
 
@@ -1065,7 +1070,7 @@ An import whose last parameter is `...` takes more arguments after the named one
 `bool`, `Ptr` and literal text (a `String` goes through `to_c()`). C receives
 an integer or `bool` as a 64-bit value extended from its type, of which it reads the part that its format
 names, and an `f32` as a `double`. There is at least one named parameter and at
-most 8; neither they nor the result are floats or functions; a call has at most 16
+most 8; neither they nor the result are floats, structs or functions; a call has at most 16
 arguments (`T0085`). Nothing compares the arguments with the format: `%s` with a
 number is undefined behaviour, as in C.
 
@@ -1081,8 +1086,8 @@ it includes declare, and the types these functions need from anywhere.
   (`RED()`). A name that is a word of Train gets a `_`.
 - A struct with bit fields, packing or its own alignment is written without fields, so
   only a `Ptr` to it can be used.
-- A comment names each function that has no import, and why: a struct passed by
-  value, `long double`, a function pointer as the result, or a function that the header
+- A comment names each function that has no import, and why: a struct whose layout
+  Train cannot repeat passed by value, `long double`, a function pointer as the result, or a function that the header
   itself defines. Macros are not translated.
 - The sizes are those of the platform where it ran: `long` has 32 bits on Windows. Use
   platform variants of the carriage (`zlib.windows.carriage`) when that matters.
@@ -1098,8 +1103,8 @@ freight {
 ```
 
 Relative paths resolve from the project root, and aliases determine link order
-lexicographically. Absolute paths are also allowed. Structs by value
-and automatic library discovery remain *Proposed*.
+lexicographically. Absolute paths are also allowed. Automatic library
+discovery remains *Proposed*.
 
 ### 11.7 C exports and shared libraries
 

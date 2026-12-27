@@ -154,3 +154,18 @@ pub fn link_words(file: Vec<i64>, list: Vec<i64>) -> Vec<Vec<i64>> {
 pub fn no_exports() -> String {
     String.from("the library exports nothing: declare a function `pub extern \"C\" fn name(...)`")
 }
+
+// The C that `llvm.carriage` put at the top of the IR (`c_bridge`), or nothing.
+pub fn bridges(ir: String) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i + 2 < ir.len() && ir.byte(i) == 59 && ir.byte(i + 1) == 67 {
+        i += 3;
+        while i < ir.len() && ir.byte(i) != 10 { out.push(ir.byte(i) as i64); i += 1; }
+        out.push(10);
+        i += 1;
+    }
+    out
+}
+
+pub fn no_bridges() -> String { String.from("a C function that takes or returns a struct needs clang, which `--backend native` does not use; use `--backend clang`") }

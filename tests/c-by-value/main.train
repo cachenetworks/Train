@@ -1,0 +1,93 @@
+// Structs by value: `shapes.c` is compiled by the C compiler of the platform, and
+// each function changes every field.
+extern "C" struct Pair { a: i32, b: i32 }
+unsafe extern "C" fn next_Pair(v: Pair) -> Pair;
+extern "C" struct Vec2 { a: f32, b: f32 }
+unsafe extern "C" fn next_Vec2(v: Vec2) -> Vec2;
+extern "C" struct Vec3 { a: f32, b: f32, c: f32 }
+unsafe extern "C" fn next_Vec3(v: Vec3) -> Vec3;
+extern "C" struct Vec4 { a: f32, b: f32, c: f32, d: f32 }
+unsafe extern "C" fn next_Vec4(v: Vec4) -> Vec4;
+extern "C" struct Point { a: f64, b: f64 }
+unsafe extern "C" fn next_Point(v: Point) -> Point;
+extern "C" struct Mixed { a: i64, b: f64 }
+unsafe extern "C" fn next_Mixed(v: Mixed) -> Mixed;
+extern "C" struct Mixed2 { a: f64, b: u32 }
+unsafe extern "C" fn next_Mixed2(v: Mixed2) -> Mixed2;
+extern "C" struct Half { a: i32, b: f32 }
+unsafe extern "C" fn next_Half(v: Half) -> Half;
+extern "C" struct Color { a: u8, b: u8, c: u8 }
+unsafe extern "C" fn next_Color(v: Color) -> Color;
+extern "C" struct Rgba { a: u8, b: u8, c: u8, d: u8 }
+unsafe extern "C" fn next_Rgba(v: Rgba) -> Rgba;
+extern "C" struct One { a: i16 }
+unsafe extern "C" fn next_One(v: One) -> One;
+extern "C" struct Small { a: i8, b: i16, c: f32, d: i64 }
+unsafe extern "C" fn next_Small(v: Small) -> Small;
+extern "C" struct Large { a: i64, b: f64, c: i32 }
+unsafe extern "C" fn next_Large(v: Large) -> Large;
+extern "C" struct Matrix { a: f64, b: f64, c: f64, d: f64 }
+unsafe extern "C" fn next_Matrix(v: Matrix) -> Matrix;
+extern "C" struct Nested { at: Vec2, row: [i32; 3], on: bool }
+unsafe extern "C" fn turn(v: Nested) -> Nested;
+extern "C" union Number { whole: i32, part: f32 }
+unsafe extern "C" fn half(v: Number) -> Number;
+extern "C" struct Two { a: i64, b: i64 }
+unsafe extern "C" fn many(a: i64, b: i64, c: i64, d: i64, e: i64, f: Mixed, g: Pair, h: i64, i: Pair) -> i64;
+unsafe extern "C" fn split(a: i64, b: i64, c: i64, d: i64, e: i64, f: Two, g: i64, h: Two) -> i64;
+unsafe extern "C" fn floats(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: Vec4, i: f64, j: Vec2, k: Large) -> f64;
+unsafe extern "C" fn build(a: i32, p: Point, text: str) -> Large;
+unsafe extern "C" fn keep(v: Pair, twice: bool);
+unsafe extern "C" fn kept() -> Pair;
+// Nothing has this one: an import costs nothing until it is called.
+unsafe extern "C" fn no_such_function(v: Pair) -> Pair;
+
+depart {
+    unsafe("shapes.c has these functions with these types") {
+        let v = next_Pair(Pair { a: 7, b: -2 });
+        say("Pair {v.a} {v.b}");
+        let v = next_Vec2(Vec2 { a: 1.5, b: 2.5 });
+        say("Vec2 {v.a} {v.b}");
+        let v = next_Vec3(Vec3 { a: 1.5, b: 2.5, c: 3.5 });
+        say("Vec3 {v.a} {v.b} {v.c}");
+        let v = next_Vec4(Vec4 { a: 1.5, b: 2.5, c: 3.5, d: 4.5 });
+        say("Vec4 {v.a} {v.b} {v.c} {v.d}");
+        let v = next_Point(Point { a: 0.5, b: 9.25 });
+        say("Point {v.a} {v.b}");
+        let v = next_Mixed(Mixed { a: -5, b: 6.5 });
+        say("Mixed {v.a} {v.b}");
+        let v = next_Mixed2(Mixed2 { a: 6.5, b: 8 });
+        say("Mixed2 {v.a} {v.b}");
+        let v = next_Half(Half { a: -11, b: 0.25 });
+        say("Half {v.a} {v.b}");
+        let v = next_Color(Color { a: 1, b: 2, c: 3 });
+        say("Color {v.a} {v.b} {v.c}");
+        let v = next_Rgba(Rgba { a: 1, b: 2, c: 3, d: 4 });
+        say("Rgba {v.a} {v.b} {v.c} {v.d}");
+        let v = next_One(One { a: -300 });
+        say("One {v.a}");
+        let v = next_Small(Small { a: -3, b: -300, c: 2.5, d: 77 });
+        say("Small {v.a} {v.b} {v.c} {v.d}");
+        let v = next_Large(Large { a: 1, b: 2.5, c: -3 });
+        say("Large {v.a} {v.b} {v.c}");
+        let v = next_Matrix(Matrix { a: 1.5, b: 1.5, c: 1.5, d: 1.5 });
+        say("Matrix {v.a} {v.b} {v.c} {v.d}");
+        let n = turn(Nested { at: Vec2 { a: 1.5, b: 2.5 }, row: [1, 2, 3], on: false });
+        say("Nested {n.at.a} {n.at.b} {n.row[0]} {n.row[1]} {n.row[2]} {n.on}");
+        let half_of = half(Number { part: 5.0 });
+        say("Number {half_of.part}");
+        let p = Pair { a: 1, b: 2 };
+        say(many(1, 2, 3, 4, 5, Mixed { a: 6, b: 7.0 }, p, 8, p));
+        let two = Two { a: 100, b: 1000 };
+        say(split(1, 2, 3, 4, 5, two, 6, two));
+        let vec = Vec4 { a: 1.0, b: 2.0, c: 3.0, d: 4.0 };
+        say(floats(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, vec, 8.0, Vec2 { a: 0.5, b: 1.5 }, Large { a: 1, b: 2.0, c: 3 }));
+        let made = build(-4, Point { a: 0.5, b: 0.25 }, "A");
+        say("Large {made.a} {made.b} {made.c}");
+        for i in 0..3 {
+            keep(Pair { a: i as i32, b: 5 }, i == 2);
+        }
+        let k = kept();
+        say("kept {k.a} {k.b}");
+    }
+}

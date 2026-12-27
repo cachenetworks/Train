@@ -45,3 +45,32 @@ fn native_object_and_archive_linking() {
     assert_eq!(out.status.code(), Some(64));
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Structs by value, against the platform's C compiler (D-121).
+#[test]
+fn structs_cross_by_value() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/c-by-value");
+    let dir = std::env::temp_dir().join(format!("train by value {}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let expected = fs::read_to_string(fixture.join("main.out")).unwrap().replace("\r\n", "\n");
+    for level in [0, 2] {
+        let mut cc = cc::Build::new();
+        cc.host(env!("TRAIN_HOST")).target(env!("TRAIN_HOST")).opt_level(level).debug(false).static_crt(true);
+        cc.cargo_metadata(false).out_dir(&dir).file(fixture.join("shapes.c"));
+        let objects = cc.compile_intermediates();
+        for release in [false, true] {
+            let exe = dir.join(locomotive::exe_name("shapes"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_trainc"));
+            command.arg(fixture.join("main.train")).arg("-o").arg(&exe).arg("--link").arg(&objects[0]);
+            if release {
+                command.arg("--release");
+            }
+            let out = command.output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let out = Command::new(&exe).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "C at -O{level}, release: {release}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

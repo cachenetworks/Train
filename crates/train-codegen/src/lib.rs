@@ -28,8 +28,8 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData, StackSlotKind,
-    Type, Value,
+    types, AbiParam, ArgumentPurpose, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlot, StackSlotData,
+    StackSlotKind, Type, Value,
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
@@ -180,7 +180,18 @@ pub fn compile_object(
     {
         let tir = train_tir::build_program(modules, info, locate);
         train_tir::validate(&tir, info)?;
-        for (key, kind) in &info.native {
+        // An import that is never called stays out of the object: Microsoft's
+        // linker wants every symbol named there to exist.
+        let called: std::collections::HashSet<&str> = tir
+            .bodies
+            .iter()
+            .flat_map(|b| &b.blocks)
+            .filter_map(|b| match &b.term {
+                train_tir::Terminator::Call { func, .. } => Some(func.as_str()),
+                _ => None,
+            })
+            .collect();
+        for (key, kind) in info.native.iter().filter(|(key, _)| called.contains(key.as_str())) {
             if let train_types::Native::Import(symbol) = kind {
                 let sig = g.foreign_sig(key);
                 let id = g.module.declare_function(symbol, Linkage::Import, &sig).map_err(|e| e.to_string())?;
@@ -345,6 +356,18 @@ struct Place {
 /// Bytes per leaf in memory-backed locals.
 const CELL: i64 = 8;
 
+/// How a value crosses to C.
+enum Pieces {
+    /// No struct: a scalar in its own type.
+    Plain,
+    /// A struct as these registers, eight bytes each.
+    Words(Vec<Type>),
+    /// The address of a copy, or of the room for the result.
+    Address,
+    /// A copy of this many bytes on the stack.
+    Stack(u32),
+}
+
 struct Runtime {
     write: FuncId,
     exit: FuncId,
@@ -402,8 +425,10 @@ impl Gen<'_> {
 
     /// C integer arguments narrower than 32 bits carry their signedness in
     /// the ABI signature. Train's internal scalar convention is unchanged.
+    /// A struct arrives as the pieces that [`Self::c_pieces`] says.
     fn foreign_sig(&self, key: &str) -> Signature {
         let sig = &self.info.fns[key];
+        let pieces = self.c_pieces(key);
         let param = |ty| {
             let address = matches!(ty, Ty::Fn(_)) || self.info.pointee(ty).is_some();
             let ty = if address { Ty::U64 } else { ty };
@@ -415,11 +440,88 @@ impl Gen<'_> {
             }
         };
         let mut s = Signature::new(self.call_conv());
-        s.params.extend(sig.params.iter().copied().map(param));
-        if sig.ret != Ty::Unit {
-            s.returns.push(param(sig.ret));
+        match pieces.last().expect("the result is always there") {
+            Pieces::Plain if sig.ret == Ty::Unit => {}
+            Pieces::Plain => s.returns.push(param(sig.ret)),
+            Pieces::Words(words) => s.returns.extend(words.iter().map(|&t| AbiParam::new(t))),
+            Pieces::Address | Pieces::Stack(_) => {
+                s.params.push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn))
+            }
+        }
+        for (&ty, piece) in sig.params.iter().zip(&pieces) {
+            match piece {
+                Pieces::Plain => s.params.push(param(ty)),
+                Pieces::Words(words) => s.params.extend(words.iter().map(|&t| AbiParam::new(t))),
+                Pieces::Address => s.params.push(AbiParam::new(types::I64)),
+                Pieces::Stack(size) => {
+                    s.params.push(AbiParam::special(types::I64, ArgumentPurpose::StructArgument(*size)))
+                }
+            }
         }
         s
+    }
+
+    /// How C passes the parameters of a function, and last its result (D-121):
+    /// Windows x64, or System V for x86-64. Other targets are refused before.
+    fn c_pieces(&self, key: &str) -> Vec<Pieces> {
+        let sig = &self.info.fns[key];
+        // The integer and float registers that System V has left for arguments.
+        let (mut ints, mut floats) = (6usize, 8usize);
+        let words = |ty: Ty| -> Option<Vec<Type>> {
+            let layout = self.info.c_layout(ty);
+            if self.windows {
+                return matches!(layout.size, 1 | 2 | 4 | 8).then(|| vec![types::I64]);
+            }
+            // Eight bytes that hold nothing but floats travel in a float register.
+            (layout.size <= 16).then(|| {
+                (0..layout.size.div_ceil(8))
+                    .map(|w| {
+                        let whole = layout.leaves.iter().filter(|(at, _)| at / 8 == w).all(|(_, leaf)| leaf.is_float());
+                        if whole {
+                            types::F64
+                        } else {
+                            types::I64
+                        }
+                    })
+                    .collect()
+            })
+        };
+        let ret = match (self.info.c_by_value(sig.ret), words(sig.ret)) {
+            (false, _) => Pieces::Plain,
+            (true, Some(words)) => Pieces::Words(words),
+            (true, None) => {
+                ints -= 1;
+                Pieces::Address
+            }
+        };
+        let mut out: Vec<Pieces> = Vec::new();
+        for &ty in &sig.params {
+            if !self.info.c_by_value(ty) {
+                let left = if ty.is_float() { &mut floats } else { &mut ints };
+                *left = left.saturating_sub(1);
+                out.push(Pieces::Plain);
+                continue;
+            }
+            let found = words(ty);
+            if self.windows {
+                out.push(found.map_or(Pieces::Address, Pieces::Words));
+                continue;
+            }
+            // A struct is in registers as a whole or not at all.
+            let fitting = found.filter(|words| {
+                let float = words.iter().filter(|&&t| t == types::F64).count();
+                let fits = float <= floats && words.len() - float <= ints;
+                if fits {
+                    floats -= float;
+                    ints -= words.len() - float;
+                }
+                fits
+            });
+            let size = self.info.c_layout(ty).size.next_multiple_of(8) as u32;
+            out.push(fitting.map_or(Pieces::Stack(size), Pieces::Words));
+        }
+        out.push(ret);
+        out
     }
 
     /// The C entry point of each `pub extern "C" fn`: its symbol, with the C

@@ -1,0 +1,21 @@
+Pair 8 0
+Vec2 2.5 4.5
+Vec3 2.5 4.5 6.5
+Vec4 2.5 4.5 6.5 8.5
+Point 1.5 11.25
+Mixed -4 8.5
+Mixed2 7.5 10
+Half -10 2.25
+Color 2 4 6
+Rgba 2 4 6 8
+One -299
+Small -2 -298 5.5 81
+Large 2 4.5 0
+Matrix 2.5 3.5 4.5 5.5
+Nested 2.5 1.5 4 2 3 true
+Number 2.5
+281
+18603
+369.5
+Large -4 0.75 65
+kept 4 5

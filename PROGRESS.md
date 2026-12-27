@@ -1,7 +1,8 @@
 # Progress
 
-**Current version:** 2.5.0 (released 2026-12-27; see the
-[changelog](CHANGELOG.md)), which completes the C interface but for structs by value:
+**Current version:** 2.5.1 (released 2026-12-27; see the
+[changelog](CHANGELOG.md)), which lets imports take and return C structs by value
+(D-121). Before it: 2.5.0 (2026-12-27), the rest of the C interface:
 pointers, C structs and unions, callbacks, variable arguments and `train bind`
 (D-116). It also gives hashes a secret (D-117) and works through the Windows
 defects of [KNOWN_ISSUES](KNOWN_ISSUES.md) (D-118 to D-120). Before it: 2.4.0

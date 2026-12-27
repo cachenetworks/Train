@@ -17,6 +17,7 @@ compile-fail/async_unknown
 compile-fail/borrow_arithmetic
 compile-fail/builtin_method_arity
 compile-fail/builtin_type_receiver
+compile-fail/c_by_value
 compile-fail/c_callback_errors
 compile-fail/c_export_abi
 compile-fail/c_export_imported

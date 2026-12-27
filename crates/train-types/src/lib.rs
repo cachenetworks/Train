@@ -549,6 +549,12 @@ impl TypeInfo {
         }
     }
 
+    /// Is it an `extern "C" struct` or `union` whose fields Train knows, so that it
+    /// can be passed to C as a value?
+    pub fn c_by_value(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Struct(i) if self.structs[i as usize].extern_c && !self.structs[i as usize].fields.is_empty())
+    }
+
     /// Where C keeps the parts of a [`Self::c_type`].
     pub fn c_layout(&self, ty: Ty) -> CLayout {
         if let (Ty::Struct(i), None) = (ty, self.pointee(ty)) {
@@ -1901,6 +1907,8 @@ impl Checker {
                 self.add_fn(listen, sig, &f.name, f.span);
             }
             FunctionKind::Foreign => {
+                // A struct crosses by value; one without fields has a layout only C knows.
+                let by_value = |t: Ty| self.info.c_by_value(t);
                 let numeric = |t: Ty| {
                     !matches!(t, Ty::Struct(i) if self.info.structs[i as usize].extern_c) && self.info.c_type(t)
                 };
@@ -1915,15 +1923,15 @@ impl Checker {
                 ) || f.name.starts_with("train_")
                     || f.name.starts_with("__train_")
                     || !f.name.is_ascii()
-                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t) || callback(t))
-                    || !(sig.ret == Ty::Unit || numeric(sig.ret))
+                    || !sig.params.iter().all(|&t| t == Ty::Str || numeric(t) || by_value(t) || callback(t))
+                    || !(sig.ret == Ty::Unit || numeric(sig.ret) || by_value(sig.ret))
                 {
-                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result",f.span));
+                    self.err(Diagnostic::error("T0085","C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, C struct, str (const char*) or C function arguments, and a numeric, bool, Ptr, C struct or void result",f.span));
                     return;
                 }
-                let named = |t: &Ty| !t.is_float() && !matches!(t, Ty::Fn(_));
-                if f.variadic && (sig.params.len() > 8 || !sig.params.iter().all(named) || sig.ret.is_float()) {
-                    self.err(Diagnostic::error("T0085", "a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function", f.span));
+                let named = |t: &Ty| !t.is_float() && !matches!(t, Ty::Fn(_)) && !by_value(*t);
+                if f.variadic && (sig.params.len() > 8 || !sig.params.iter().all(named) || !named(&sig.ret)) {
+                    self.err(Diagnostic::error("T0085", "a C import with `...` has at most 8 named parameters, and none of them nor its result is a float, a struct or a function", f.span));
                     return;
                 }
                 let conflicting = self.info.native.iter().any(|(other, kind)| {

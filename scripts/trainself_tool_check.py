@@ -540,6 +540,7 @@ int format(char *to, size_t size, const char *match, ...);
 void qsort(void *base, size_t n, size_t size, int (*order)(const void *, const void *));
 int uses(struct hidden *h, const node *const *list, const Bits *bits);
 node by_value(node n);
+int flags(Bits bits);
 static int here(void) { return 1; }
 """
 
@@ -566,7 +567,8 @@ pub unsafe extern "C" fn abs(value: i32) -> i32;
 pub unsafe extern "C" fn format(to: Ptr<u8>, size: u64, match_: Ptr<u8>, ...) -> i32;
 pub unsafe extern "C" fn qsort(base: Ptr<u8>, n: u64, size: u64, order: fn(Ptr<u8>, Ptr<u8>) -> i32);
 pub unsafe extern "C" fn uses(h: Ptr<hidden>, list: Ptr<Ptr<node>>, bits: Ptr<Bits>) -> i32;
-// by_value: `node` is a struct passed by value
+pub unsafe extern "C" fn by_value(n: node) -> node;
+// flags: Train cannot repeat the layout of `Bits`
 // here: defined in the header, so no library has it
 """
 
@@ -602,6 +604,28 @@ def check_bind(c):
     c.ok("train bind: a header with an error", code == 2 and out == "" and "clang cannot read `broken.h`" in err, (code, out, err))
     c.same("train bind: no such file", c.run("train", ["bind", "none.h"], work), (2, "", "train: cannot read `none.h`\n"))
     c.ok("train bind: usage", c.run("train", ["bind"], work)[0] == 64)
+
+
+def check_by_value(c):
+    """C functions that take and return structs by value (tests/c-by-value, D-121)."""
+    if c.wine:
+        c.skip("structs by value", "clang is not run under Wine")
+        return
+    work = fresh(os.path.join(c.work, "by value"))
+    source = os.path.join(ROOT, "tests", "c-by-value")
+    want = read(os.path.join(source, "main.out")).decode().replace("\r\n", "\n")
+    shutil.copy(os.path.join(source, "main.train"), work)
+    clang = os.environ.get("TRAIN_CLANG", "clang")
+    for level in ("-O0", "-O2"):
+        done = subprocess.run([clang, level, "-c", os.path.join(source, "shapes.c"), "-o", os.path.join(work, "shapes.o")], capture_output=True, text=True)
+        code, out, err = c.run("trainself", ["main.train", "-o", "shapes" + c.exe, "--link", "shapes.o"], work)
+        c.same("structs by value, C at " + level, c.run(os.path.join(work, "shapes" + c.exe), [], work) if code == 0 else (code, out, err + done.stderr), (0, want, ""))
+    c.same("structs by value: nothing is left behind", sorted(os.listdir(work)), sorted(["main.train", "shapes.o", "shapes" + c.exe]))
+    code, out, err = c.run("trainself", ["main.train", "-o", "native", "--backend", "native"], work)
+    c.ok("structs by value: the native back end refuses", code != 0 and "--backend clang" in out + err and not os.path.exists(work + "/native"), (code, out, err))
+    # The tool links on its own: `lldiv` returns a struct of two `long long`.
+    write(work + "/div.train", 'extern "C" struct Div { quot: i64, rem: i64 }\nunsafe extern "C" fn lldiv(a: i64, b: i64) -> Div;\n\ndepart {\n    let d = unsafe("b is not 0") { lldiv(-17, 5) };\n    say("{d.quot} {d.rem}");\n}\n')
+    c.same("structs by value: train run", c.run("train", ["run", "-q", "div.train"], work), (0, "-3 -2\n", ""))
 
 
 def check_names(c):
@@ -914,7 +938,7 @@ def main():
     for name in ("train", "trainself", "trainfmt", "trainlint", "trainlsp"):
         if not os.path.isfile(c.tool(name)):
             sys.exit("trainself_tool_check: no %s in %s" % (name + c.exe, c.bin))
-    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_bind, check_names, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
+    groups = [check_basics, check_failures, check_tickets, check_fmt_lint, check_dependencies, check_places, check_backends, check_library, check_bind, check_by_value, check_names, check_debug, check_repl, check_trainself, check_trainfmt, check_trainlint, check_trainlsp]
     if args.only_cases:
         groups = []
     try:

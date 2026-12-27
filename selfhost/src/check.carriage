@@ -701,6 +701,19 @@ impl Checker {
         }
     }
 
+    // Is it an `extern "C" struct` or `union` whose fields Train knows, so that it
+    // can be passed to C as a value?
+    fn c_by_value(&self, ty: Ty) -> bool {
+        match ty {
+            Ty.Struct(i) => {
+                if self.structs[i as u64].tmpl != ast.none_id() { return false; }
+                let s = self.tree.structs[self.structs[i as u64].node as u64];
+                s.extern_c && s.fields.len() > 0
+            },
+            _ => false,
+        }
+    }
+
     // Is it a type that C has too: one of these, or an `extern "C" struct`?
     fn c_ty(&self, ty: Ty) -> bool {
         match ty {
@@ -1322,18 +1335,18 @@ impl Checker {
         // As in train-types, an import is validated, then checked against an
         // earlier import of the same symbol, before the duplicate-name check.
         if f.is_foreign {
-            let mut plain = ret == Ty.Unit || self.c_scalar(ret);
-            for p in params { if p != Ty.Text && !self.c_scalar(p) && !self.c_callback(p) { plain = false; } }
+            let mut plain = ret == Ty.Unit || self.c_scalar(ret) || self.c_by_value(ret);
+            for p in params { if p != Ty.Text && !self.c_scalar(p) && !self.c_by_value(p) && !self.c_callback(p) { plain = false; } }
             if !native_import_ok(plain_name(f.name), plain) {
-                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, str (const char*) or C function arguments, and a numeric, bool, Ptr or void result"), f.span);
+                self.diag(String.from("T0085"), String.from("C imports require a non-reserved ASCII symbol, fixed-width numeric, bool, Ptr, C struct, str (const char*) or C function arguments, and a numeric, bool, Ptr, C struct or void result"), f.span);
                 return;
             }
-            let mut unnamed = params.len() > 8 || float_type(ret);
+            let mut unnamed = params.len() > 8 || float_type(ret) || self.c_by_value(ret);
             for p in params {
-                if float_type(p) || self.c_callback(p) { unnamed = true; }
+                if float_type(p) || self.c_by_value(p) || self.c_callback(p) { unnamed = true; }
             }
             if f.variadic && unnamed {
-                self.diag(String.from("T0085"), String.from("a C import with `...` has at most 8 named parameters, and none of them nor its result is a float or a function"), f.span);
+                self.diag(String.from("T0085"), String.from("a C import with `...` has at most 8 named parameters, and none of them nor its result is a float, a struct or a function"), f.span);
                 return;
             }
             // Each carriage has its own name for a symbol; the signatures agree.
