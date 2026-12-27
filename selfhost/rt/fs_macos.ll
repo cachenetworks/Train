@@ -305,6 +305,11 @@ define internal i32 @fsu.status(i32 %st) {
   ret i32 %r
 }
 
+; Windows only: here the shell passes every argument on.
+define i32 @tr_fs_exec(ptr %exe, ptr %line) {
+  ret i32 -1
+}
+
 ; Run the program at `exe` (no arguments, the environment and standard input
 ; inherited) with standard output on /dev/null and standard error in the
 ; file `errfile`, waiting for it. Returns its exit status, -3 when a signal

@@ -17,8 +17,8 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   report files that change on disk, it sees such a change at the next edit.
 - **Windows output.** Lines end with `\r\n` (text mode). The launchers are `.cmd`
   files: POSIX shells must call `train.cmd` or the `.exe` under
-  `toolchains\selfhost\bin`. The Train-written `train run` refuses arguments with
-  `"`, `%` or a line break, because cmd.exe would change them (D-112).
+  `toolchains\selfhost\bin`. The Train-written `train bind` refuses options for clang
+  with `"`, `%` or a line break, because cmd.exe would change them.
 
 ## Limits of the language
 
