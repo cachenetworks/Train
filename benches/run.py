@@ -37,6 +37,7 @@ EXPECTED = {
     "sieve": "sieve checksum = 11339997",
     "collatz": "collatz checksum = 131434424",
     "particles": "particles checksum = 6439622",
+    "array_bulk": "900000000",
 }
 
 

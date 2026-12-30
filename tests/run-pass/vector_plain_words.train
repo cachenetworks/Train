@@ -1,5 +1,5 @@
 // Vecs and arrays of words that own nothing are filled, copied and freed in
-// one step; those of Strings, structs and Vecs element by element. Both must
+// bulk operations; those of Strings, structs and Vecs element by element. Both must
 // give independent copies and grow correctly afterwards.
 struct Pair { name: String, n: i64 }
 
@@ -54,4 +54,20 @@ depart {
     let flags = [true; 3];
     let one = [2.5; 1];
     say("{flags[2]} {one[0]} {one.len()}");
+    // Bulk fill and equality cover an odd length, a high-bit scalar, a
+    // one-word array, and a difference at the very last word. Nested arrays
+    // use value equality rather than comparing their handles.
+    let mut high: [u64; 257] = [18446744073709551615; 257];
+    let unchanged = high;
+    assert(high == unchanged);
+    assert(high[256] == 18446744073709551615);
+    high[256] = 0;
+    assert(high != unchanged);
+    assert([false; 1] == [false; 1]);
+    let mut nested = [[-9; 17]; 33];
+    let snapshot = nested;
+    assert(nested == snapshot);
+    nested[32][16] = 8;
+    assert(nested != snapshot);
+    assert(snapshot[32][16] == -9);
 }
