@@ -145,3 +145,78 @@ jobs:
           findstr /b /c:"FAIL" smoke.txt && exit /b 1
           findstr /b /c:"ok websocket" smoke.txt || exit /b 1
           findstr /b /c:"ok fs" smoke.txt || exit /b 1
+
+  # One-time publication job for 2.5.2; exists only on ci/release.
+  # Never publish until the gate and all four package/install jobs pass.
+  publish-252:
+    if: github.ref == 'refs/heads/ci/release' && github.repository == 'cachenetworks/Train'
+    needs: [gate, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_SHA: 84443ae0cd9f63223e988ff6d2b3547122f3c2ba
+      RELEASE_TAG: v2.5.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: train-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify source and every archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The packaging branch is the exact release commit plus this job.
+          test "$(git rev-parse HEAD^)" = "$RELEASE_SHA"
+          test "$(git diff --name-only "$RELEASE_SHA" HEAD)" = ".github/workflows/release.yml"
+          grep -qx 'version = "2.5.2"' Cargo.toml
+          cd release-assets
+          for archive in train-2.5.2-linux-x86_64.tar.gz train-2.5.2-macos-aarch64.tar.gz train-2.5.2-macos-x86_64.tar.gz train-2.5.2-windows-x86_64.zip; do
+            test -s "$archive"
+            test -s "$archive.sha256"
+            sha256sum -c "$archive.sha256"
+          done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
+      - name: Publish Train 2.5.2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Refuse to publish against a tag pointing anywhere else.
+          existing="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}" | cut -f1)"
+          if [ -z "$existing" ]; then
+            existing="$(git ls-remote origin "refs/tags/$RELEASE_TAG" | cut -f1)"
+          fi
+          if [ -z "$existing" ]; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a "$RELEASE_TAG" "$RELEASE_SHA" -m 'Train 2.5.2'
+            git push origin "refs/tags/$RELEASE_TAG"
+          else
+            test "$existing" = "$RELEASE_SHA"
+          fi
+          cat > "$RUNNER_TEMP/train-252-notes.md" <<'NOTES'
+          Train 2.5.2 is a performance and reliability patch with no breaking language or runtime ABI changes.
+
+          ## Performance
+          - Repeated scalar arrays and equality use bulk memory operations, with ownership checks preserved.
+          - Integer formatting and multibyte UTF-8 appends reserve the string buffer once rather than repeating work for each digit or byte.
+          - Targeted native benchmarks measured 7.4× faster bulk array work, 1.77× faster integer formatting and 2.00× faster UTF-8 appends versus the previous Train runtimes. These are workload-specific improvements, not claims of overall speed or superiority to Rust.
+
+          ## Reliability
+          - Local Depot integration tests on Linux, Windows and macOS.
+          - Worker leak detection and stronger cancellation, ownership and race regression tests.
+          - Automated benchmarks against optimized Rust (both checked and standard release profiles), with matching checksums.
+
+          See [CHANGELOG](https://github.com/cachenetworks/Train/blob/v2.5.2/CHANGELOG.md), [BENCHMARKS](https://github.com/cachenetworks/Train/blob/v2.5.2/BENCHMARKS.md) and [KNOWN_ISSUES](https://github.com/cachenetworks/Train/blob/v2.5.2/KNOWN_ISSUES.md).
+
+          ## Install
+          Download the archive for your platform, unpack it and run `install.sh` (`install.cmd` on Windows). You need clang except on Linux x86-64 where Train's native backend is available. Every archive is built, installed and smoke-tested on its corresponding platform. SHA-256 checksums are attached.
+          NOTES
+          gh release create "$RELEASE_TAG" release-assets/train-2.5.2-* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Train 2.5.2' \
+            --notes-file "$RUNNER_TEMP/train-252-notes.md" --latest
