@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Tests
+
+- Exercise the Train-written Depot client on Linux, Windows and macOS against
+  a temporary loopback registry, including platform-variant packages, locked
+  yanked versions, access control and corrupted archive rejection.
+
 ## [2.5.1] - 2026-12-27
 
 Structs and unions cross to C by value, the last common gap in calling C libraries.

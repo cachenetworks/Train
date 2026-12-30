@@ -81,6 +81,12 @@ jobs:
           python scripts/trainself_tool_check.py "$env:RUNNER_TEMP\inst" --cases
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Depot client against a local registry
+        shell: pwsh
+        run: |
+          python scripts/trainself_registry_check.py "$env:RUNNER_TEMP\inst"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # Windows PowerShell 5.1, the one every Windows has.
       - name: scripts/install.ps1
         shell: powershell

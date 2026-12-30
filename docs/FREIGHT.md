@@ -70,8 +70,9 @@ way, and so do the package's other carriages; see "Platform variants" in the
 `src/`, variants included, and checks the variant for the platform it runs
 on. An older toolchain ignores the variants and reads `lib.carriage`.
 
-A package cannot name libraries to link. The C library is always linked, and
-on Windows so are `kernel32` and the socket library `ws2_32`.
+Since 2.3.0 a package can name system libraries to link (see [Resolution rules](#resolution-rules)).
+The C library is always linked, and on Windows so are `kernel32` and the
+socket library `ws2_32`. The native back end cannot link additional libraries.
 
 ## Publishing
 

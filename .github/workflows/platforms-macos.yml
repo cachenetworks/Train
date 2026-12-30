@@ -35,3 +35,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install from the seeds and check (no Rust)
         run: bash scripts/trainself_macos_check.sh "$RUNNER_TEMP/train-check"
+      - name: Depot client against a local registry
+        run: python3 scripts/trainself_registry_check.py "$RUNNER_TEMP/train-check/home/toolchains/selfhost/bin"
