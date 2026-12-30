@@ -361,6 +361,14 @@ See the [bootstrap instructions](bootstrap/README.md).
   the Rust client against the server) and, in `selfhost_train_tool.rs`,
   `registry_publish_login_and_install_like_the_rust_tool` and
   `depot_commands_like_the_rust_tool`, which compare the two tools.
+- A Rust-independent client check, `scripts/trainself_registry_check.py`,
+  starts a disposable loopback Depot and tests login/logout, remote publishing,
+  search, yanking, owners, platform-specific carriages, locked downloads and
+  rejection of a corrupted archive. It is wired into Linux (clang and native),
+  Windows (both clang flavours) and macOS (both architectures) CI. On
+  2026-12-30 it passed 39 checks locally on Linux x86-64 with the native
+  backend. The subsequent Linux, macOS (both architectures) and Windows
+  (both toolchains) registry jobs also passed in CI.
 - A library project is a package to its own tickets and programs (D-100),
   in both `train` tools.
 - Packages, written outside this repository in `~/Projects/train-packages`,

@@ -139,7 +139,5 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   Linux and Windows have run its programs.
 - **Debuggers.** Scripted gdb sessions run on Linux. No debugger was run on Windows, no
   interactive session was tried, and CodeView output is unchecked.
-- **On macOS and Windows** the commands of the Train-written `train` that talk to a registry
-  were not run.
 - **Race and memory checks** cover the C runtime and chosen programs (ThreadSanitizer, Helgrind,
   DRD, Valgrind), not every program and not `--unstable-raw`. Fuzzing has bounded sizes and times.

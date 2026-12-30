@@ -87,13 +87,17 @@ jobs:
     container: debian:trixie-slim
     timeout-minutes: 45
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates curl
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: linux-toolchain
       - run: tar -xzf toolchain.tar.gz
       - run: python3 scripts/trainself_tool_check.py inst
+      - name: Depot client against a local registry (clang and native)
+        run: |
+          python3 scripts/trainself_registry_check.py inst --backend clang
+          python3 scripts/trainself_registry_check.py inst --backend native
 
   # Random programs, the two back ends against each other. Each run takes new
   # ones; the seed in the log repeats them.

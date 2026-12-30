@@ -146,7 +146,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
   - [x] Variadic imports such as `printf`
   - [x] Bindings written from a C header (`train bind`)
 - [x] Let a dependency name system libraries to link: `lib:NAME`, `lib.windows:NAME` (D-110)
-- [ ] Run the registry commands of the Train-written `train` on Windows and macOS (they need the system `curl`)
+- [x] Run the registry commands of the Train-written `train` on Windows (MSVC and llvm-mingw) and macOS (arm64 and x86-64) against a local Depot in CI (2026-12-30)
 - [x] The repository on GitHub: Train files highlighted, generated seeds out of the language bar (`.gitattributes`)
 - [ ] Train in GitHub's Linguist: entry, colour, grammar, heuristic and samples are ready ([editors/linguist](editors/linguist/README.md)); it needs 2000 indexed files per extension across many users
 - [ ] Password reset by the account holder (needs email) and organisation accounts for the registry (*Proposed*)
