@@ -1,0 +1,18 @@
+// Repeatedly append multi-byte text (2, 3, and 4 byte Unicode scalars).
+depart {
+    let mut checksum: u64 = 0;
+    let mut r: i64 = 0;
+    while r < 500000 {
+        let mut line = String.new();
+        let mut i: i64 = 0;
+        while i < 30 {
+            line.push('é');
+            line.push('€');
+            line.push('🚂');
+            i += 1;
+        }
+        checksum += line.len() + line.byte(0) as u64 + line.byte(line.len() - 1) as u64;
+        r += 1;
+    }
+    say(checksum);
+}
