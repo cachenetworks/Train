@@ -17,11 +17,14 @@ an independent calculation) and checks Train's output.
 | `collatz` | total Collatz steps for 1..=1000000: loops, `%`, `/`, checked `*` and `+` | `collatz checksum = 131434424` |
 | `particles` | 1000 structs × 20000 ticks: `&mut self` methods, enum with payload, `match`, a generic struct and function | `particles checksum = 6439622` |
 | `array_bulk` | 30000 pairs of 4096-word arrays: repeat, equal comparison, unequal comparison at the last word | `900000000` |
+| `format_int` | 1 million formatted integer telemetry records (signed and unsigned full-width values), lengths and boundary bytes | `173388885` |
+| `utf8_bulk` | 500000 strings of 90 Unicode scalars (2, 3 and 4 bytes per scalar), lengths and boundary bytes | `297500000` |
 
 ## How to run
 
 ```
 python benches/run.py            # --runs N (default 5), --skip-debug, --trainself EXE
+python benches/run.py --trainself /path/to/trainself --selfhost-only --rust-release
 ```
 
 The runner builds `trainc` with `cargo build --release --bin trainc`, then
@@ -33,10 +36,19 @@ invokes `target/release/trainc` directly (so cargo startup is not counted):
   --link -O1` (through clang) and, on Linux x86-64, `--backend native`
 - Rust: `rustc -O -C overflow-checks=on benches/reference/X.rs -o target/bench/X-rust.exe`
 
+With `--selfhost-only` the runner requires Rust and an installed trainself
+and skips building trainc. `--rust-release` adds the ordinary optimized Rust
+build with overflow checks off. The Linux toolchain workflow runs this
+comparison on every build, uploads the table and records the tested commit
+and compiler versions. The ratios are checked Rust's median time divided by
+each measured median; above 1x means the measured build is faster. Results
+are reported, not a wall-time pass/fail gate on shared runners. Checksums
+must still match for every executable.
+
 Compile time is the median of 3 `trainc` invocations (including linking with
 `link.exe`); for Rust it is a single `rustc` run. Runtime is wall-clock time of
 the whole process (including startup), measured with Python's
-`time.perf_counter`, over 5 runs.
+`time.perf_counter`, over 5 interleaved runs per executable on each workload.
 
 Where `perf stat` can count them, `Mcycles` is the median number of millions of
 user-mode CPU cycles over the same number of runs. It moves by about one per
@@ -60,6 +72,26 @@ This is about 7.4x faster for this workload, not an overall speedup.
 The four existing benchmarks also produced their expected checksums;
 their small wall-time differences are not conclusive. No CPU-cycle
 counts, clang results, or Rust comparison were measured in this run.
+
+## Results — 2026-12-30, integer and UTF-8 formatting
+
+Same shared Debian 13 Linux x86-64 machine (AMD EPYC 9V74) and native back
+end as the bulk array run. The baseline includes the bulk array changes;
+the only difference between the two benchmark executables is the runtime,
+regenerated with the same compiler. Five interleaved wall-time runs, median
+seconds, with identical checksums (independently computed from the input).
+
+| Benchmark | Baseline (s) | Updated (s) | Speedup | Checksum |
+|---|---:|---:|---:|---|
+| format_int | 1.2181 | 0.6894 | 1.77x | ok |
+| utf8_bulk | 1.1830 | 0.5910 | 2.00x | ok |
+
+Integer formatting now reserves the exact number of bytes once and writes
+backwards into the owned string buffer. Multibyte UTF-8 appends reserve and
+look up that buffer once per scalar. This is a workload-specific native
+backend improvement, not a claim about Train versus Rust. The Rust
+references and same-runner CI comparison are provided but Rust, clang and
+hardware cycle counts were not available for this local measurement.
 
 ## Results — 2026-12-24, the Train-written compiler
 

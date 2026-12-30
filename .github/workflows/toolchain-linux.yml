@@ -131,6 +131,38 @@ jobs:
       - run: tar -xzf toolchain.tar.gz
       - run: python3 scripts/perf_check.py inst/trainself
 
+  # Compare release-speed programs on the same machine with equal checksums.
+  # Hosted-runner wall times vary, so report ratios without a hard speed gate.
+  rust-comparison:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 20
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang gcc libc6-dev python3 rustc ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf toolchain.tar.gz
+      - name: Compare Train and optimized Rust
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            echo "Commit: $GITHUB_SHA"
+            grep -m1 '^model name' /proc/cpuinfo || true
+            clang --version
+            python3 benches/run.py --trainself "$PWD/inst/trainself" --selfhost-only --rust-release --runs 5
+          } | tee comparison.md
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-comparison
+          path: comparison.md
+          if-no-files-found: ignore
+
   # The compiler rebuilds itself with its own back end: no clang, no
   # assembler, no linker, no C headers.
   native:
