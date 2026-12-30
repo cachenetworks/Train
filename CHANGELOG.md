@@ -5,17 +5,30 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-31
+
+A performance and reliability patch with no language syntax or runtime ABI changes.
+
 ### Performance
 
 - In the Train-written runtime, fill repeated plain-word arrays with bounded
   block copies and compare plain-word arrays with `memcmp`. Nested array
   equality remains recursive, and owned values still use copy/drop hooks.
+- Integer formatting reserves once and writes the digits directly into the
+  owned string buffer; signed and unsigned extrema retain their exact output.
+- Multibyte Unicode appends reserve and look up the string buffer once per
+  scalar.
 
 ### Tests
 
 - Exercise the Train-written Depot client on Linux, Windows and macOS against
   a temporary loopback registry, including platform-variant packages, locked
   yanked versions, access control and corrupted archive rejection.
+- Fail the self-hosted suite on worker memory leak reports; add a deliberate
+  leak control and a signal-paced cancellation regression with owned values,
+  closures and nested workers. Race detectors also discover modular cases.
+- Compare equivalent Train and optimized Rust workloads in Linux CI, with
+  matching checksums and both checked and ordinary Rust release profiles.
 
 ## [2.5.1] - 2026-12-27
 
