@@ -1,0 +1,55 @@
+carriage workers;
+
+struct Payload {
+    value: String,
+    nums: Vec<i64>,
+}
+
+signal ready: i64;
+signal finished: i64;
+
+// A child started by a cancelled worker gets its own fresh cancel flag.
+async fn child(id: i64) -> i64 {
+    assert(!cancelled());
+    let word = String.from("child");
+    id + word.len() as i64
+}
+
+async fn worker(id: i64) -> i64 {
+    let data = Payload { value: String.from("worker"), nums: Vec.from([10, 20, 30]) };
+    let mut rows: Vec<Payload> = Vec.new();
+    for i in 0..40 {
+        rows.push(Payload { value: String.from("row"), nums: Vec.from([i, i + 1, i + 2]) });
+    }
+    // A first-class closure owns a copy of data for the lifetime of the task.
+    let f: fn() -> i64 = || data.value.len() as i64 + data.nums[2];
+    emit ready(id);
+    while !cancelled() { }
+    let h = spawn child(id);
+    let result = f() + rows[39].nums[2] + await h;
+    emit finished(result);
+    result
+}
+
+pub fn run(rounds: i64) -> i64 {
+    let mut total = 0;
+    for i in 0..rounds {
+        let left = i * 2;
+        let right = left + 1;
+        let a = spawn worker(left);
+        let b = spawn worker(right);
+        // Both workers have allocated their owned values before either is
+        // cancelled. They can announce readiness in either order.
+        let first = listen ready();
+        let second = listen ready();
+        assert((first == left && second == right) || (first == right && second == left));
+        cancel b;
+        let rb = listen finished();
+        assert(rb == right + 82);
+        cancel a;
+        let ra = listen finished();
+        assert(ra == left + 82);
+        total += ra + rb;
+    }
+    total
+}
