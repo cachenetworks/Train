@@ -1,0 +1,6 @@
+// Deliberately no concurrency syntax in the entry file: the race checks must
+// also discover concurrency in the carriages that belong to the case.
+board workers;
+depart {
+    say(workers.run(20));
+}

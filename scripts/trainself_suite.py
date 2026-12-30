@@ -10,7 +10,9 @@ TRAINSELF is an installed `trainself`, for example the one that
 Without --tool:
   run-pass      must build, exit 0, print the case's `.out` file and own
                 nothing at the end: the runtime's count of live Strings, Vecs
-                and boxes (TRAIN_STATS) must be 0
+                and boxes (TRAIN_STATS) must be 0 in the main thread and every
+                worker. A deliberately leaking worker is the control for this
+                check, even in a run without Valgrind.
   run-fail      must build, exit 101 and print `train: panic: ` and the text
                 in the first line; two tasks may race for the panic, but the
                 text must be the expected one in any case
@@ -53,6 +55,17 @@ long n;
 void *f(void *a) { for (int i = 0; i < 1000; i++) n++; return a; }
 int main(void) { pthread_t t; pthread_create(&t, 0, f, 0); f(0); pthread_join(t, 0); return 0; }
 """
+
+WORKER_LEAK = """async fn leak() -> i64 {
+    let p = unsafe("negative control: deliberately leak one raw allocation") { Raw.alloc(8) };
+    assert(p != 0);
+    42
+}
+depart { assert(await leak() == 42); }
+"""
+CLEAN_STATS = re.compile(r"train-stats: live strings=0 vecs=0 boxes=0 high strings=\d+ vecs=\d+")
+TASK_WORD = re.compile(r"\b(async|spawn|await|cancel|cancelled|track|signal|emit|listen)\b")
+VALGRIND_LINE = re.compile(r"^(?:==\d+==|--\d+--)")
 
 
 def cases(kind):
@@ -111,6 +124,62 @@ def run(cmd, cwd=None, seconds=120):
     return done.returncode, text(done.stdout), text(done.stderr)
 
 
+def stats_problem(err, tool=None):
+    """None only for clean main-thread counts and no worker leak reports."""
+    lines = err.splitlines()
+    if any("train-stats: task leak" in line for line in lines):
+        return "a worker owns objects at exit"
+    stats = [line for line in lines if "train-stats:" in line]
+    if len(stats) != 1 or not CLEAN_STATS.fullmatch(stats[0]):
+        return "missing, nonzero or malformed runtime statistics"
+    # Catch even garbled reports (the runtime writes characters, so two leaky
+    # workers could interleave their reports). Only Valgrind's own PID-prefixed
+    # notices are allowed in addition to the stats; its error-exitcode handles
+    # tool errors separately.
+    if tool:
+        lines = [line for line in lines if not VALGRIND_LINE.match(line)]
+    if lines != stats:
+        return "unexpected output on stderr"
+    return None
+
+
+def worker_leak_control(args, work):
+    """Verify that a worker leak with clean main counts really fails our check."""
+    source = os.path.join(work, "worker_leak.train")
+    exe = os.path.join(work, "worker_leak" + EXE)
+    with open(source, "w", encoding="utf-8") as f:
+        f.write(WORKER_LEAK)
+    code, out, err = run([args.trainself, source, "--backend", args.backend,
+                          "--unstable-raw", "-o", exe])
+    if code != 0:
+        sys.exit(f"cannot build worker leak control (exit {code})\n{out}{err}")
+    code, out, err = run([exe])
+    # Do not accept a crash or missing statistics as a successful control:
+    # the program must finish and report exactly the intentional leak.
+    lines = err.splitlines()
+    if (code != 0 or out or len(lines) != 2
+            or lines[0] != "train-stats: task leak strings=0 vecs=0 boxes=1"
+            or not CLEAN_STATS.fullmatch(lines[1])
+            or stats_problem(err) is None or stats_problem(err, args.tool) is None):
+        sys.exit(f"worker leak control failed (exit {code})\n{out}{err}")
+
+
+def uses_tasks(path):
+    """Conservatively include cases with concurrency in their own carriages."""
+    if TASK_WORD.search(read(path)):
+        return True
+    # Directory-shaped cases own the carriages alongside their main.train.
+    # Flat cases have the whole suite as their parent, not their own module
+    # directory, so scanning that parent would select every case.
+    if os.path.basename(path) == "main.train":
+        for folder, _, files in os.walk(os.path.dirname(path)):
+            for name in files:
+                if name.endswith((".carriage", ".cabin", ".train")):
+                    if TASK_WORD.search(read(os.path.join(folder, name))):
+                        return True
+    return False
+
+
 def tool_command(which, leaks):
     # Without fair scheduling a thread that polls (`cancelled()`, or a second
     # panic waiting for the first to end the process) can keep the thread it
@@ -164,8 +233,9 @@ def check(args, work, number, kind, path, switches):
             expected = path[: -len(".train")] + ".out"
             if os.path.exists(expected) and out != read(expected):
                 return f"printed\n{out[-2000:]}\nexpected {os.path.relpath(expected, ROOT)}"
-            if not re.search(r"^train-stats: live strings=0 vecs=0 boxes=0 ", err, re.M):
-                return f"owns objects at the end\n{err[-2000:]}"
+            issue = stats_problem(err, args.tool)
+            if issue:
+                return f"{issue}\n{err[-2000:]}"
         elif not err.startswith("train: panic: " + first_line(path, "panic:")):
             return f"wrong panic message\n{err[-2000:]}"
     finally:
@@ -186,7 +256,7 @@ def main():
 
     todo = list(cases("run-pass"))
     if args.tool in ("helgrind", "drd"):
-        todo = [c for c in todo if re.search(r"\b(spawn|async|track|emit)\b", read(c[1]))]
+        todo = [c for c in todo if uses_tasks(c[1])]
     else:
         todo += cases("run-fail")
     if not args.tool and args.backend == "clang":
@@ -197,6 +267,7 @@ def main():
 
     failed = 0
     with tempfile.TemporaryDirectory() as work:
+        worker_leak_control(args, work)
         if args.tool:
             control(args.tool, work)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
