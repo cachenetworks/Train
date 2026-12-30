@@ -596,23 +596,31 @@ pub fn vec_repeat(h: i64, x: i64, ek: i64, n: i64) -> i64 {
         vec_drop_elem(ek, x);
         return 0;
     }
-    vec_pushk(h, x, ek);
-    if plain(ek) && n > 1 {
+    if plain(ek) {
         let o = vec_obj(h);
         let len = peek(o);
-        // Not negative, so neither sum below is too large.
-        if n - 1 > max_word() / 8 - len { sv_fail(); }
-        let need = len + n - 1;
+        if n > max_word() / 8 - len { sv_fail(); }
+        let need = len + n;
         vec_room(o, need);
-        let data = peek(at(o, 2));
-        let mut k = len;
-        while k < need {
-            poke(at(data, k), x);
-            k += 1;
+        poke(at(o, 3), ek);
+        let start = at(peek(at(o, 2)), len);
+        poke(start, x);
+        // Each copy writes at most the already-initialised prefix, so the
+        // blocks do not overlap: 1, 2, 4, ... words, capped at n. No copy or
+        // drop hook is needed for a plain word.
+        let mut filled = 1;
+        while filled < n {
+            let mut part = filled;
+            if part > n - filled { part = n - filled; }
+            unsafe("copies initialised words to a disjoint part of the live vec") {
+                memcpy(at(start, filled), start, part * 8);
+            };
+            filled += part;
         }
         poke(o, need);
         return 0;
     }
+    vec_pushk(h, x, ek);
     let mut i = 1;
     while i < n {
         vec_push(h, vec_copy_elem(ek, x));
@@ -628,11 +636,25 @@ pub fn vec_equal(a: i64, b: i64) -> i64 {
     let ob = vec_obj(b);
     let n = peek(oa);
     if n != peek(ob) { return 0; }
+    if n == 0 { return 1; }
     let ek = peek(at(oa, 3));
+    // Equality does not allocate, free or change either operand. Both data
+    // blocks stay live, including during recursive equality of nested vecs.
+    let da = peek(at(oa, 2));
+    let db = peek(at(ob, 2));
+    if plain(ek) {
+        // Every element occupies one fully initialised word. The existing
+        // word equality is bitwise; float/aggregate equality is generated
+        // separately by llvm.carriage.
+        if unsafe("compares n live words in both vectors") { memcmp(da, db, n * 8) } == 0 {
+            return 1;
+        }
+        return 0;
+    }
     let mut i = 0;
     while i < n {
-        let x = peek(at(peek(at(v_slot(a), 2)), i));
-        let y = peek(at(peek(at(v_slot(b), 2)), i));
+        let x = peek(at(da, i));
+        let y = peek(at(db, i));
         if ek >= 1000000 {
             if vec_equal(x, y) == 0 { return 0; }
         } else if x != y {

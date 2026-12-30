@@ -64,8 +64,10 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   It infers a type argument from the arguments and the expected type, not from a
   later use, and takes integer literals up to `u64::MAX`.
 - **`trainself` programs are slow to index arrays and `Vec`s**: each access looks
-  a handle up and checks it. `sieve` takes about four times the cycles of
-  `trainc --release` with clang ([BENCHMARKS](BENCHMARKS.md)).
+  a handle up and checks it. Bulk scalar array repeat and equality are
+  optimised (D-122), but per-element indexing still has this cost. Before
+  D-122, `sieve` took about four times the cycles of `trainc --release`
+  with clang ([BENCHMARKS](BENCHMARKS.md)).
 - **`trainc` does no loop optimisation** (Cranelift) and is about 2x behind
   optimised Rust on `sieve`. Large values travel in registers and return areas.
 - **Copies.** Reading an owned value that is stored copies it, `slice` and `for`

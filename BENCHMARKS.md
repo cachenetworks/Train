@@ -7,8 +7,8 @@ the hardware, OS, compiler versions, flags, and the exact source used.
 
 The sources are in [`benches/`](benches/), with Rust equivalents in
 [`benches/reference/`](benches/reference/). Each prints a checksum, which the
-runner compares against a fixed expected value (the value was taken from the
-Rust references and checked against Train's output).
+runner compares against a fixed expected value (from the Rust references or
+an independent calculation) and checks Train's output.
 
 | Benchmark | What it exercises | Expected output |
 |---|---|---|
@@ -16,6 +16,7 @@ Rust references and checked against Train's output).
 | `sieve` | sieve of Eratosthenes on `[bool; 4096]`, 20000 rounds: bounds-checked indexing | `sieve checksum = 11339997` |
 | `collatz` | total Collatz steps for 1..=1000000: loops, `%`, `/`, checked `*` and `+` | `collatz checksum = 131434424` |
 | `particles` | 1000 structs × 20000 ticks: `&mut self` methods, enum with payload, `match`, a generic struct and function | `particles checksum = 6439622` |
+| `array_bulk` | 30000 pairs of 4096-word arrays: repeat, equal comparison, unequal comparison at the last word | `900000000` |
 
 ## How to run
 
@@ -40,6 +41,25 @@ the whole process (including startup), measured with Python's
 Where `perf stat` can count them, `Mcycles` is the median number of millions of
 user-mode CPU cycles over the same number of runs. It moves by about one per
 cent between runs, wall time by much more.
+
+## Results — 2026-12-30, bulk array runtime (D-122)
+
+On a shared Linux x86-64 executor (AMD EPYC 9V74, Debian 13), the same
+v2.5.1 GitHub-built `trainself` was used to compile the same
+`benches/array_bulk.train` twice with `--backend native`. The second
+build used the regenerated `rt.ll` via `--rt`; no compiler or benchmark
+workload changed. Both checksums were 900000000 (the sum of 2r + 1 for
+r = 0..29999). Median wall time of three interleaved runs per executable:
+
+| Runtime | Time (s) | Checksum |
+|---|---:|---:|
+| v2.5.1 | 0.9200 | ok |
+| Bulk repeat and equality | 0.1236 | ok |
+
+This is about 7.4x faster for this workload, not an overall speedup.
+The four existing benchmarks also produced their expected checksums;
+their small wall-time differences are not conclusive. No CPU-cycle
+counts, clang results, or Rust comparison were measured in this run.
 
 ## Results — 2026-12-24, the Train-written compiler
 

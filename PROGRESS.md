@@ -49,6 +49,19 @@ needed to install or use the toolchain on Linux x86-64 (D-096); small gaps are l
 deployment (the registry is recorded as live below and in docs/FREIGHT.md, but
 the TODO item is still open).
 
+## Bulk scalar array operations (D-122, unreleased)
+
+The self-hosted runtime reserves the whole plain-word repeat once and fills
+it by doubling a fully initialised prefix with disjoint `memcpy` calls.
+Plain-word equality uses `memcmp`; nested arrays retain recursive equality
+and floats and aggregates retain their generated comparators. No ownership,
+overflow or bounds checks were removed. The runtime seed was regenerated;
+the Train-written compiler rebuilt itself to identical native executable
+bytes with the new runtime on Linux x86-64, and the 212 native run-pass and
+run-fail cases (including mode cases) passed. See [BENCHMARKS.md](BENCHMARKS.md)
+for the targeted before/after measurement. Clang, the Rust reference and
+cross-platform validation remain to run in CI.
+
 ## Raw storage and no-core mode (D-093)
 
 `Raw.alloc`, `free`, `read8`, `write8`, `read64`, `write64` and `copy` work in

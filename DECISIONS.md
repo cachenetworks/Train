@@ -2356,3 +2356,30 @@ directions, and calls with more structs than the registers hold.
 
 Rejected: the same rules in the LLVM back end. Four more conventions by hand, where a
 mistake passes wrong numbers without a word.
+
+## D-122: Plain-word repeat and equality use bulk memory operations (2026-12-30)
+
+The runtime's vec slots still hold length, capacity, a data pointer and
+element kind; each element is one fully initialised 64-bit word. A repeated
+plain-word array knows its final size, so reserve once, write the first
+word, then double the prefix with disjoint `memcpy` ranges, capped at the
+remaining count. Check the total word count against `max_word() / 8` before
+allocating. The owned-element path retains the existing copy and drop hooks,
+including dropping the value when the repeat count is zero.
+
+Equality first checks both handles and lengths. Empty arrays are equal
+without reading a data pointer. Plain-word arrays have bitwise equality,
+so compare exactly the live bytes with `memcmp`. Nested array equality
+recurses without allocating or mutating the operands; their data pointers
+can be held during the comparison. The compiler already emits distinct
+comparators for float and aggregate arrays; those do not take this path.
+
+Rejected: skipping bounds or freed-handle checks, and treating boxed values
+as equal by bytewise comparison of their handles. Individual array access
+remains unchanged. No public ABI or representation change.
+
+**Verified on Linux x86-64:** 212 native suite cases, direct runtime repeat
+and equality cases, the compiler rebuilt twice to the same executable, and
+the regenerated runtime IR reproduced byte for byte. The targeted benchmark
+in BENCHMARKS.md uses the exact same compiler with the original and new
+runtimes. Clang/reference and cross-platform validation are pending CI.

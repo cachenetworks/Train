@@ -14,6 +14,14 @@ the byte and word accessors of `mem.ll`. A live block counts as a box in the
 The LLVM backend links it (D-067): `trainself --lib rt.carriage -o rt.ll`
 compiles it in library mode, where every function is named `rt_<name>`.
 
+Plain-word vector repeat and array equality (D-122) use block operations.
+Repeat reserves the whole range before writing, copies only initialised
+words into non-overlapping ranges, and handles the zero-length owned
+case as before. Equality compares only live words; a zero-length pair never
+passes null pointers to `memcmp`. Nested vectors are compared recursively;
+float and aggregate array equality is emitted separately by the compiler.
+No pointer or slot escapes the operation.
+
 ## What is not Train
 
 Train has no raw pointers, so a few LLVM IR files supply what the

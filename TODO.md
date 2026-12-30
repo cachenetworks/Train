@@ -250,7 +250,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Emit executables directly, without clang: `trainself --backend native` on Linux x86-64 with glibc (D-091; `selfhost_native`: 140 of 140 run cases behave as with clang, native self-build fixed point)
   - [x] Native back end: register allocation (D-094): values in registers by a linear scan, scalar allocas promoted, small functions with branches generated in place, aggregates read in place. Measured 2026-12-21 in CPU cycles: 4.5 times clang -O1 on a Vec loop (was 61), 3.4 times on the compiler's self-build (was 29)
   - [ ] Native back end: (done in 2.3.0, D-108: checked arithmetic in registers with `jo`, constant folding) floats in registers, interval splitting; make the back end itself faster (it is about 1.5 times slower than before D-094)
-  - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
+  - [ ] Improve array and Vec indexing in the self-hosted runtime (bulk scalar repeat and equality optimised in D-122; individual handle lookups still remain)
+- [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)
   - [x] Retire the Rust compiler `trainc` as the shipped toolchain and stage 0, on Linux x86-64: the default `scripts/install.sh` installs the Train-written toolchain with no Rust; `trainc` stays in the repository as the test reference (D-096; `selfhost_install`)
   - [x] Windows Rust-free installer (`install.ps1`, D-098; verified on `windows-latest` with MSVC-target clang and llvm-mingw)
