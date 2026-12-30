@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Performance
+
+- In the Train-written runtime, fill repeated plain-word arrays with bounded
+  block copies and compare plain-word arrays with `memcmp`. Nested array
+  equality remains recursive, and owned values still use copy/drop hooks.
+
 ### Tests
 
 - Exercise the Train-written Depot client on Linux, Windows and macOS against

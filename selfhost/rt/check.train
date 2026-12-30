@@ -10,6 +10,11 @@ depart {
     rt.runtime_init();
     rt.set_stats(1);
     let s = rt.str_new();
+    // A zero-length repeat of an owned word releases that word.
+    let empty = rt.vec_new();
+    rt.vec_repeat(empty, rt.str_copy(s), 3, 0);
+    assert(rt.vec_len(empty) == 0);
+    rt.vec_free(empty);
     rt.str_push_char(s, 104);
     rt.str_push_char(s, 105);
     rt.str_push_char(s, 233);
@@ -75,6 +80,26 @@ depart {
     let w = rt.vec_slice(v, 2, 5);
     say(rt.vec_len(w));
     say(rt.vec_get(w, 1));
+    // Direct runtime repeat can append to a nonempty handle as well as
+    // initialize an array. Reallocation must preserve the preceding words.
+    let a = rt.vec_new();
+    let b = rt.vec_new();
+    assert(rt.vec_equal(a, b) == 1);
+    rt.vec_repeat(a, 99, 0, 0);
+    assert(rt.vec_len(a) == 0);
+    rt.vec_repeat(a, 7, 0, 3);
+    rt.vec_repeat(a, -17, 0, 257);
+    rt.vec_repeat(b, 7, 0, 3);
+    assert(rt.vec_equal(a, b) == 0);
+    rt.vec_repeat(b, -17, 0, 257);
+    assert(rt.vec_equal(a, b) == 1);
+    assert(rt.vec_get(a, 2) == 7);
+    assert(rt.vec_get(a, 3) == -17);
+    assert(rt.vec_get(a, 259) == -17);
+    rt.vec_set(b, 259, 0);
+    assert(rt.vec_equal(a, b) == 0);
+    rt.vec_free(a);
+    rt.vec_free(b);
     // A vec of strings and a vec of vecs: element kinds 3 and 1000000.
     let names = rt.vec_new();
     rt.vec_pushk(names, rt.str_copy(s), 3);

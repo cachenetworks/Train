@@ -1,0 +1,79 @@
+// Numeric formatting and UTF-8 appends at decimal/encoding boundaries.
+fn check_signed(x: i64, expected: String) {
+    let actual: String = "prefix:{x}:end";
+    let mut want = String.from("prefix:");
+    want.push_str(expected);
+    want.push_str(":end");
+    assert(actual == want);
+}
+
+fn check_unsigned(x: u64, expected: String) {
+    let actual: String = "prefix:{x}:end";
+    let mut want = String.from("prefix:");
+    want.push_str(expected);
+    want.push_str(":end");
+    assert(actual == want);
+}
+
+fn negative(digits: String) -> String {
+    let mut s = String.from("-");
+    s.push_str(digits);
+    s
+}
+
+fn utf8(scalar: char, expected: Vec<u8>) {
+    // Sweep capacities so the final scalar sometimes crosses a growth boundary.
+    for prefix in 0..33 {
+        let mut s = String.new();
+        for i in 0..prefix { s.push('x'); }
+        s.push(scalar);
+        assert(s.len() == prefix as u64 + expected.len());
+        for i in 0..prefix { assert(s.byte(i as u64) == 120); }
+        for i in 0..expected.len() { assert(s.byte(prefix as u64 + i) == expected[i]); }
+    }
+}
+
+depart {
+    check_signed(0, String.from("0"));
+    check_unsigned(0, String.from("0"));
+    check_signed(-9223372036854775808, String.from("-9223372036854775808"));
+    check_signed(9223372036854775807, String.from("9223372036854775807"));
+    check_unsigned(9223372036854775808, String.from("9223372036854775808"));
+    check_unsigned(18446744073709551615, String.from("18446744073709551615"));
+
+    // Independent expected strings immediately below, at and above every
+    // power of ten that fits in u64. Include their signed negatives if valid.
+    let mut power: u64 = 10;
+    let mut below = String.from("9");
+    let mut exact = String.from("10");
+    for digit in 1..20 {
+        let mut above = String.from("1");
+        for z in 1..digit { above.push('0'); }
+        above.push('1');
+        check_unsigned(power - 1, below);
+        check_unsigned(power, exact);
+        check_unsigned(power + 1, above);
+        if power < 9223372036854775807 {
+            check_signed((power - 1) as i64, below);
+            check_signed(power as i64, exact);
+            check_signed((power + 1) as i64, above);
+            check_signed(0 - (power - 1) as i64, negative(below));
+            check_signed(0 - power as i64, negative(exact));
+            check_signed(0 - (power + 1) as i64, negative(above));
+        }
+        below.push('9');
+        exact.push('0');
+        if digit < 19 { power *= 10; }
+    }
+    utf8('\0', Vec.from([0]));
+    utf8('\u{7f}', Vec.from([127]));
+    utf8('\u{80}', Vec.from([194, 128]));
+    utf8('\u{7ff}', Vec.from([223, 191]));
+    utf8('\u{800}', Vec.from([224, 160, 128]));
+    utf8('\u{d7ff}', Vec.from([237, 159, 191]));
+    utf8('\u{e000}', Vec.from([238, 128, 128]));
+    utf8('\u{ffff}', Vec.from([239, 191, 191]));
+    utf8('\u{10000}', Vec.from([240, 144, 128, 128]));
+    utf8('\u{10ffff}', Vec.from([244, 143, 191, 191]));
+    say("text boundaries ok");
+}

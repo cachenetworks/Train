@@ -1,0 +1,15 @@
+// Integer-heavy telemetry records: format a mix of small and full-width
+// signed and unsigned readings, accumulate lengths and the first and last bytes.
+depart {
+    let mut total: u64 = 0;
+    let mut i: i64 = 0;
+    while i < 1000000 {
+        let reading = 9223372036854775807 - i;
+        let negative = -9223372036854775807 - 1 + i;
+        let bits: u64 = 18446744073709551615 - i as u64;
+        let record: String = "{i},{reading},{negative},{bits}";
+        total += record.len() + record.byte(0) as u64 + record.byte(record.len() - 1) as u64;
+        i += 1;
+    }
+    say(total);
+}

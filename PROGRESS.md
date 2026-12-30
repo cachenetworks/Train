@@ -49,6 +49,19 @@ needed to install or use the toolchain on Linux x86-64 (D-096); small gaps are l
 deployment (the registry is recorded as live below and in docs/FREIGHT.md, but
 the TODO item is still open).
 
+## Bulk scalar array operations (D-122, unreleased)
+
+The self-hosted runtime reserves the whole plain-word repeat once and fills
+it by doubling a fully initialised prefix with disjoint `memcpy` calls.
+Plain-word equality uses `memcmp`; nested arrays retain recursive equality
+and floats and aggregates retain their generated comparators. No ownership,
+overflow or bounds checks were removed. The runtime seed was regenerated;
+the Train-written compiler rebuilt itself to identical native executable
+bytes with the new runtime on Linux x86-64, and the 212 native run-pass and
+run-fail cases (including mode cases) passed. See [BENCHMARKS.md](BENCHMARKS.md)
+for the targeted before/after measurement. Clang, the Rust reference and
+cross-platform validation remain to run in CI.
+
 ## Raw storage and no-core mode (D-093)
 
 `Raw.alloc`, `free`, `read8`, `write8`, `read64`, `write64` and `copy` work in
@@ -353,8 +366,9 @@ See the [bootstrap instructions](bootstrap/README.md).
   search, yanking, owners, platform-specific carriages, locked downloads and
   rejection of a corrupted archive. It is wired into Linux (clang and native),
   Windows (both clang flavours) and macOS (both architectures) CI. On
-  2026-12-30 it passed 39 checks on Linux x86-64 using the v2.5.1 GitHub-built
-  toolchain with the native backend; the other runs are pending.
+  2026-12-30 it passed 39 checks locally on Linux x86-64 with the native
+  backend. The subsequent Linux, macOS (both architectures) and Windows
+  (both toolchains) registry jobs also passed in CI.
 - A library project is a package to its own tickets and programs (D-100),
   in both `train` tools.
 - Packages, written outside this repository in `~/Projects/train-packages`,
