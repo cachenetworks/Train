@@ -7,6 +7,29 @@ struct Payload {
 
 signal ready: i64;
 signal finished: i64;
+signal request: i64;
+signal pulse_left: bool;
+signal pulse_right: bool;
+
+// A request/response handshake gives each cancelled worker a chance to
+// observe its flag without monopolising a thread under instrumentation.
+// Every polling worker requests one pulse before blocking, and announces
+// its departure when it has observed cancellation.
+async fn pace(workers: i64) -> i64 {
+    let mut stopped = 0;
+    while stopped < workers {
+        let lane = listen request();
+        if lane == 0 {
+            emit pulse_left(true);
+        } else if lane == 1 {
+            emit pulse_right(true);
+        } else {
+            assert(lane == -1);
+            stopped += 1;
+        }
+    }
+    stopped
+}
 
 // A child started by a cancelled worker gets its own fresh cancel flag.
 async fn child(id: i64) -> i64 {
@@ -24,7 +47,16 @@ async fn worker(id: i64) -> i64 {
     // A first-class closure owns a copy of data for the lifetime of the task.
     let f: fn() -> i64 = || data.value.len() as i64 + data.nums[2];
     emit ready(id);
-    while !cancelled() { }
+    let lane = id % 2;
+    while !cancelled() {
+        emit request(lane);
+        if lane == 0 {
+            assert(listen pulse_left());
+        } else {
+            assert(listen pulse_right());
+        }
+    }
+    emit request(-1);
     let h = spawn child(id);
     let result = f() + rows[39].nums[2] + await h;
     emit finished(result);
@@ -33,6 +65,7 @@ async fn worker(id: i64) -> i64 {
 
 pub fn run(rounds: i64) -> i64 {
     let mut total = 0;
+    let pacer = spawn pace(rounds * 2);
     for i in 0..rounds {
         let left = i * 2;
         let right = left + 1;
@@ -51,5 +84,6 @@ pub fn run(rounds: i64) -> i64 {
         assert(ra == left + 82);
         total += ra + rb;
     }
+    assert(await pacer == rounds * 2);
     total
 }
