@@ -513,3 +513,29 @@ taskset -c 0 python3 benches/run_llvm_profiles.py --trainself /path/to/trainself
 
 The recorded verify-only receipt covers all 50 executable/workload outputs
 with a real LLVM 19 toolchain; this establishes correctness, not performance.
+
+### Measured advanced profile tradeoffs
+
+`benches/results/2026-12-31-advanced-profile-timing-cpu0.json` uses the same
+source-built advanced-profile compiler from the verification receipt above,
+clang 19.1.7, CPU 0, 10 rotated measured runs plus two warmups per profile.
+All 50 outputs matched. Median ratios versus portable O2:
+
+| Workload | Host CPU | ThinLTO | FullLTO | IR PGO (in-sample) |
+|---|---:|---:|---:|---:|
+| fib | 1.04x | 0.90x | 1.04x | 1.03x |
+| sieve | 0.64x | 1.01x | 0.66x | 0.30x |
+| collatz | 1.06x | 1.01x | 1.02x | 1.01x |
+| particles | 0.96x | 1.01x | 1.00x | 1.06x |
+| array bulk | 1.00x | 1.00x | 0.99x | 0.97x |
+| integer formatting | 1.00x | 1.05x | 1.05x | 1.16x |
+| UTF-8 | 0.99x | 1.00x | 0.99x | 1.01x |
+| literals | 0.99x | 1.14x | 1.14x | 1.10x |
+| application JSON | 0.91x | 1.01x | 0.93x | 0.90x |
+| application sorting | 1.03x | 1.05x | 1.03x | 1.05x |
+
+There is no universal winner: PGO's sieve is roughly 3.3x slower than the
+portable O2 baseline in this cohort, and host CPU/full LTO also lose on that
+workload. These optional modes remain explicit; portable O2 remains the
+release default. Full compile, training, merge, binary size, and runtime
+samples are in the raw receipt.

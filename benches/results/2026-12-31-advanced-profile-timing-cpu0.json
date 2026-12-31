@@ -1,0 +1,1526 @@
+{
+  "schema": 1,
+  "verify_only": false,
+  "trainself_sha256": "7e3c365305e0f0dee2d81ee6d18e65edb1de33d6856b864628f3ce8ea30498e8",
+  "clang_version": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix",
+  "profdata_version": "Debian LLVM version 19.1.7\n  Optimized build.\n",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "cpu_affinity": [
+    0
+  ],
+  "runs": 10,
+  "warmups": 2,
+  "workloads": {
+    "fib": {
+      "source_sha256": "63d93c124493878f56b3c8e14848ad119df9b6750bbf52390e8f1f9a602eb2c7",
+      "expected_stdout": "fib(35) = 9227465",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "a8fa16396dfd07955799d1cfb1876f28fbf89f31e1f7874e08bb7fec7ce0b82c",
+          "checksum_ok": true,
+          "compile_ms": 377.513089,
+          "runtime": {
+            "samples_ms": [
+              22.596724,
+              19.535365,
+              20.526608,
+              20.935465,
+              19.445331,
+              19.823914,
+              20.726514,
+              20.491869,
+              19.945417,
+              19.363432
+            ],
+            "median_ms": 20.218643,
+            "p95_ms": 22.596724
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "eeae196c896b99e567bc9558d45d22aca8e9104da0a17d19f548235038ee0cda",
+          "checksum_ok": true,
+          "compile_ms": 393.969901,
+          "runtime": {
+            "samples_ms": [
+              18.150437,
+              21.054702,
+              18.984287,
+              20.135367,
+              19.270061,
+              19.359614,
+              19.563988,
+              20.319434,
+              19.428439,
+              20.807428
+            ],
+            "median_ms": 19.4962135,
+            "p95_ms": 21.054702
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 18880,
+          "sha256": "bb8a61ed63371835a75b3e318478313da65c083b11cbe1163a04780e8573ed41",
+          "checksum_ok": true,
+          "compile_ms": 236.971016,
+          "runtime": {
+            "samples_ms": [
+              20.390877,
+              23.687474,
+              22.294334,
+              21.547615,
+              25.916276,
+              23.102204,
+              21.191489,
+              22.14819,
+              22.648454,
+              23.967083
+            ],
+            "median_ms": 22.471394,
+            "p95_ms": 25.916276
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 18872,
+          "sha256": "95f97a7a956a90643c9e42a8ae804bc367e0b266bf0da65eb2c5ef61a3fa1790",
+          "checksum_ok": true,
+          "compile_ms": 292.529133,
+          "runtime": {
+            "samples_ms": [
+              18.370154,
+              19.219916,
+              21.217565,
+              19.595555,
+              18.878239,
+              20.493468,
+              19.830564,
+              17.996822,
+              19.03146,
+              20.821629
+            ],
+            "median_ms": 19.4077355,
+            "p95_ms": 21.217565
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72424,
+          "sha256": "309bec54d888fd6bf7ea1f968874898444e7f8f07997ee91831191e984463cca",
+          "checksum_ok": true,
+          "profile_sha256": "5ded77bb79de5ae01a298c310b3ddcfbe8b3e801c5880f3606bad8c65b77cc7f",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 459.590758,
+          "instrument_compile_ms": 514.830023,
+          "training_ms": 22.763512,
+          "profile_merge_ms": 12.738877,
+          "runtime": {
+            "samples_ms": [
+              21.384213,
+              19.405873,
+              19.347365,
+              19.358633,
+              20.235786,
+              18.734284,
+              39.345528,
+              20.207066,
+              18.00203,
+              19.706172
+            ],
+            "median_ms": 19.556022499999997,
+            "p95_ms": 39.345528
+          }
+        }
+      }
+    },
+    "sieve": {
+      "source_sha256": "3fc607e82cc2bf4f0a6478bc1bcdf19039c4833105120af715fa93e5c66aa216",
+      "expected_stdout": "sieve checksum = 11339997",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72400,
+          "sha256": "2b0d99b46767fe5676583fc3774f897266aba2dfba2ba36d5021c0c208a0ae9e",
+          "checksum_ok": true,
+          "compile_ms": 381.933535,
+          "runtime": {
+            "samples_ms": [
+              36.866521,
+              41.23329,
+              36.61059,
+              36.527067,
+              37.73419,
+              36.305918,
+              36.430854,
+              37.719929,
+              50.915536,
+              36.370394
+            ],
+            "median_ms": 36.738555500000004,
+            "p95_ms": 50.915536
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 84688,
+          "sha256": "3555779111ead106645c0a90553b2e67c8bc0475f21c911e6c93f6106526c979",
+          "checksum_ok": true,
+          "compile_ms": 417.621404,
+          "runtime": {
+            "samples_ms": [
+              54.06774,
+              64.623586,
+              50.533609,
+              56.128183,
+              55.848637,
+              57.193486,
+              57.148839,
+              58.816537,
+              60.815577,
+              61.443761
+            ],
+            "median_ms": 57.1711625,
+            "p95_ms": 64.623586
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 20472,
+          "sha256": "4e35eb0cca86b4f1f3e10849bf1c0347b5446e6fa648cacf12b6e67a7808bc3d",
+          "checksum_ok": true,
+          "compile_ms": 273.960785,
+          "runtime": {
+            "samples_ms": [
+              50.007221,
+              35.55409,
+              35.132965,
+              35.450557,
+              37.07464,
+              39.43674,
+              37.183752,
+              35.1565,
+              38.993692,
+              36.018341
+            ],
+            "median_ms": 36.546490500000004,
+            "p95_ms": 50.007221
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 20464,
+          "sha256": "dcafe3b26df6bf3cb6c2dbfc79f393a15f83992a4602290616e9ee697e8ba24a",
+          "checksum_ok": true,
+          "compile_ms": 292.079579,
+          "runtime": {
+            "samples_ms": [
+              54.643607,
+              54.286095,
+              56.588276,
+              55.01639,
+              56.506575,
+              54.941168,
+              56.315451,
+              61.586914,
+              58.567457,
+              55.381924
+            ],
+            "median_ms": 55.8486875,
+            "p95_ms": 61.586914
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 76496,
+          "sha256": "275f2ce44615b9ad152a29f1fe662ef1cb70201e859c7ed01da197838fb06a11",
+          "checksum_ok": true,
+          "profile_sha256": "4e692023b697e6e6cad988ad9a484bfbd606a1844c8ad50a38f03bab0fe2ba07",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 385.5845,
+          "instrument_compile_ms": 504.900614,
+          "training_ms": 38.230818,
+          "profile_merge_ms": 10.741481,
+          "runtime": {
+            "samples_ms": [
+              122.88644,
+              143.66122,
+              120.974529,
+              120.597118,
+              121.759906,
+              125.861171,
+              122.780442,
+              127.337043,
+              121.586608,
+              133.244872
+            ],
+            "median_ms": 122.833441,
+            "p95_ms": 143.66122
+          }
+        }
+      }
+    },
+    "collatz": {
+      "source_sha256": "d2fb601676ee985d584f4935c8adcb3f5d9803ae0b629ced391312f1f7eed525",
+      "expected_stdout": "collatz checksum = 131434424",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72352,
+          "sha256": "deba56f4dcfda86dc98471a09b755bec3cd506a4dc99202d87790dfed368038b",
+          "checksum_ok": true,
+          "compile_ms": 350.596801,
+          "runtime": {
+            "samples_ms": [
+              109.67547,
+              111.132906,
+              111.184273,
+              111.787259,
+              110.062826,
+              107.483793,
+              122.635302,
+              108.480161,
+              107.175551,
+              116.563812
+            ],
+            "median_ms": 110.59786600000001,
+            "p95_ms": 122.635302
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72352,
+          "sha256": "7cac2ba5e8d25e8399f6ab76fa10213034ad163e7534c5dc41019861f9aa3292",
+          "checksum_ok": true,
+          "compile_ms": 364.018304,
+          "runtime": {
+            "samples_ms": [
+              103.834297,
+              106.933384,
+              104.697492,
+              109.743201,
+              104.19239,
+              103.209581,
+              104.094614,
+              103.111583,
+              104.283585,
+              105.405742
+            ],
+            "median_ms": 104.2379875,
+            "p95_ms": 109.743201
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 18976,
+          "sha256": "a1ed7a12b0b5c5acfd6e15985a1d785bbabd845379cb6d766920f4b0b1b22699",
+          "checksum_ok": true,
+          "compile_ms": 263.254876,
+          "runtime": {
+            "samples_ms": [
+              111.306284,
+              109.674589,
+              109.584395,
+              120.878799,
+              106.874187,
+              109.508683,
+              109.271095,
+              107.88107,
+              109.18658,
+              110.411219
+            ],
+            "median_ms": 109.546539,
+            "p95_ms": 120.878799
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 18976,
+          "sha256": "f47d422fa0cac717a65cb99b2b5d6f920d7772cc22ff7369c932efe04026eed7",
+          "checksum_ok": true,
+          "compile_ms": 300.441844,
+          "runtime": {
+            "samples_ms": [
+              111.287486,
+              107.957778,
+              125.52642,
+              108.197063,
+              107.365657,
+              107.761436,
+              108.775879,
+              108.359,
+              109.638481,
+              108.248056
+            ],
+            "median_ms": 108.303528,
+            "p95_ms": 125.52642
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72400,
+          "sha256": "d3cca4bf21e976197e9a85577d2dfad948fd159c4621e4a355253a269ae715c7",
+          "checksum_ok": true,
+          "profile_sha256": "b4abb8f8d1ab405d2833e21e3dcc5ee79252502d82463f6622c8a57e3b77eac2",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 350.377667,
+          "instrument_compile_ms": 498.196104,
+          "training_ms": 136.29284,
+          "profile_merge_ms": 10.551303,
+          "runtime": {
+            "samples_ms": [
+              110.745941,
+              111.59888,
+              109.284059,
+              107.777478,
+              109.161156,
+              109.057052,
+              108.025824,
+              108.854987,
+              109.755565,
+              112.535414
+            ],
+            "median_ms": 109.22260750000001,
+            "p95_ms": 112.535414
+          }
+        }
+      }
+    },
+    "particles": {
+      "source_sha256": "6aca35fa37e8c4c8d3c2b0b6a55b491c60a029b6b9a4fc71037ad219d0f064cb",
+      "expected_stdout": "particles checksum = 6439622",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72496,
+          "sha256": "6bee8d6a8cc853672b1db9a5754e9ad14e482950692954a83d4fa23750e20e4d",
+          "checksum_ok": true,
+          "compile_ms": 421.286853,
+          "runtime": {
+            "samples_ms": [
+              18.969861,
+              18.144344,
+              19.52778,
+              17.667314,
+              18.219606,
+              18.515375,
+              16.980203,
+              17.027333,
+              18.259134,
+              17.015726
+            ],
+            "median_ms": 18.181975,
+            "p95_ms": 19.52778
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72496,
+          "sha256": "c0eb61eab8ebc85c7b037aba1c47b0c794a7590a36900abf152c17dd8c6b7b5f",
+          "checksum_ok": true,
+          "compile_ms": 362.408225,
+          "runtime": {
+            "samples_ms": [
+              19.505176,
+              21.203081,
+              19.097691,
+              18.825446,
+              18.906466,
+              18.891223,
+              19.972912,
+              18.540523,
+              20.474938,
+              18.649834
+            ],
+            "median_ms": 19.002078500000003,
+            "p95_ms": 21.203081
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 20776,
+          "sha256": "9024ab0ecafaa4b5849d33d7e4ea78181fe660e7c9a29ca772ecf4f62983d7dd",
+          "checksum_ok": true,
+          "compile_ms": 250.184063,
+          "runtime": {
+            "samples_ms": [
+              17.904046,
+              17.797007,
+              18.625459,
+              18.144684,
+              17.249342,
+              18.74096,
+              18.488284,
+              18.191754,
+              17.393116,
+              16.874766
+            ],
+            "median_ms": 18.024365000000003,
+            "p95_ms": 18.74096
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 20768,
+          "sha256": "27743418d330008371938fafea6b84c99f52a5eb0b61cdd9eff46eb544822ed2",
+          "checksum_ok": true,
+          "compile_ms": 263.465227,
+          "runtime": {
+            "samples_ms": [
+              19.309716,
+              18.16267,
+              19.313451,
+              18.661683,
+              17.740623,
+              19.082448,
+              18.367956,
+              17.844168,
+              17.577841,
+              17.310464
+            ],
+            "median_ms": 18.265313,
+            "p95_ms": 19.313451
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72488,
+          "sha256": "4bad65e719257f7ddc1b2b2049371c2382b649cde4a9e3210e647bde4acb355a",
+          "checksum_ok": true,
+          "profile_sha256": "8cb1450992a9e2e2ad5d2ec2c0f19f5ca217c0abbf7f4a14861e1eaf60bcf17d",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 413.442072,
+          "instrument_compile_ms": 458.118548,
+          "training_ms": 22.084231,
+          "profile_merge_ms": 10.233052,
+          "runtime": {
+            "samples_ms": [
+              17.848123,
+              16.999561,
+              17.288542,
+              17.501407,
+              16.74325,
+              16.771743,
+              16.96564,
+              17.887952,
+              16.798353,
+              17.496991
+            ],
+            "median_ms": 17.1440515,
+            "p95_ms": 17.887952
+          }
+        }
+      }
+    },
+    "array_bulk": {
+      "source_sha256": "db8f3f38a4a026f7c7f108b2aecb3bf60bf1024ee046d15dea594674a99b73de",
+      "expected_stdout": "900000000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72352,
+          "sha256": "6706fb475ba679a5fcd15e7f5481c6335f48c9efea5441cdb7d1f0b490f50b1e",
+          "checksum_ok": true,
+          "compile_ms": 338.606451,
+          "runtime": {
+            "samples_ms": [
+              21.809316,
+              19.033211,
+              18.474802,
+              17.657377,
+              17.653842,
+              17.643777,
+              17.78082,
+              17.595024,
+              17.799448,
+              18.656071
+            ],
+            "median_ms": 17.790134000000002,
+            "p95_ms": 21.809316
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72352,
+          "sha256": "fb20191795f85c8f4b483cfcf5e8d3cb063aee4088c46c8ce8c829c87a6ee4f6",
+          "checksum_ok": true,
+          "compile_ms": 355.09952,
+          "runtime": {
+            "samples_ms": [
+              19.24111,
+              19.697653,
+              19.464823,
+              17.335338,
+              17.985404,
+              18.81691,
+              17.17533,
+              17.506493,
+              17.526142,
+              17.656365
+            ],
+            "median_ms": 17.8208845,
+            "p95_ms": 19.697653
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 23128,
+          "sha256": "f084319783903916e442f218bf7469a4ded2042539daa413730ae422842d147d",
+          "checksum_ok": true,
+          "compile_ms": 282.129206,
+          "runtime": {
+            "samples_ms": [
+              18.812714,
+              17.73299,
+              17.965736,
+              17.721683,
+              18.167855,
+              17.320497,
+              17.699069,
+              17.562075,
+              17.682544,
+              20.356718
+            ],
+            "median_ms": 17.7273365,
+            "p95_ms": 20.356718
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 23120,
+          "sha256": "1e04beccef3361d5eea1440699a203a504c80f760e188146cffc4a8a315194fe",
+          "checksum_ok": true,
+          "compile_ms": 275.990332,
+          "runtime": {
+            "samples_ms": [
+              19.494076,
+              20.282939,
+              17.477139,
+              17.69981,
+              18.082118,
+              17.784536,
+              30.17081,
+              17.678438,
+              19.058589,
+              17.750525
+            ],
+            "median_ms": 17.933327,
+            "p95_ms": 30.17081
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72400,
+          "sha256": "4986ccff38c4ba5de2e743fc1fccba0548f67014b4e6e6145b90ace21b94c236",
+          "checksum_ok": true,
+          "profile_sha256": "01ac646b5d6c0db14cc0f7b93ce038b8a88e8be22893ea939c349021a46fd45a",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 359.391858,
+          "instrument_compile_ms": 430.924257,
+          "training_ms": 17.129412,
+          "profile_merge_ms": 10.062541,
+          "runtime": {
+            "samples_ms": [
+              18.333592,
+              19.36924,
+              17.492342,
+              20.024134,
+              18.579107,
+              17.759659,
+              19.120642,
+              17.644408,
+              17.201159,
+              18.323076
+            ],
+            "median_ms": 18.328333999999998,
+            "p95_ms": 20.024134
+          }
+        }
+      }
+    },
+    "format_int": {
+      "source_sha256": "d0a89c205b543b70bf44b842ddcda45366d438c8adcb5c40b48ce7ae8945791d",
+      "expected_stdout": "173388885",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "7828a880e6c7ad5bb65bdb88a12c229e790b2fe90d44ac43060485b0f3c2c98c",
+          "checksum_ok": true,
+          "compile_ms": 383.854227,
+          "runtime": {
+            "samples_ms": [
+              51.415315,
+              47.160034,
+              52.604071,
+              56.811541,
+              49.81565,
+              48.760632,
+              47.067376,
+              45.973041,
+              49.506531,
+              66.441792
+            ],
+            "median_ms": 49.6610905,
+            "p95_ms": 66.441792
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "d248764ccadf7eeffd6b998fd57cae4b9142f52c86c73e7ebc9473e901edbbbd",
+          "checksum_ok": true,
+          "compile_ms": 377.306046,
+          "runtime": {
+            "samples_ms": [
+              64.140099,
+              46.899288,
+              49.549914,
+              69.25131,
+              53.082072,
+              48.157026,
+              49.879194,
+              48.755525,
+              48.010668,
+              50.978427
+            ],
+            "median_ms": 49.714554,
+            "p95_ms": 69.25131
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 21256,
+          "sha256": "17f690d4d07fe2551a301fd678b6ea9bb0cef7e3ace295b9ff10b49606d64273",
+          "checksum_ok": true,
+          "compile_ms": 261.361575,
+          "runtime": {
+            "samples_ms": [
+              45.368784,
+              48.401158,
+              48.819399,
+              51.644587,
+              49.69511,
+              47.810942,
+              46.055153,
+              46.775964,
+              45.107996,
+              46.027983
+            ],
+            "median_ms": 47.293453,
+            "p95_ms": 51.644587
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 21256,
+          "sha256": "43129d67300638d5a1d8715f465b7a9d7a2a39ffd99481f2bde309bfe237d740",
+          "checksum_ok": true,
+          "compile_ms": 273.228542,
+          "runtime": {
+            "samples_ms": [
+              46.717878,
+              46.626312,
+              48.159509,
+              49.212904,
+              47.404637,
+              49.600811,
+              47.480561,
+              44.796584,
+              45.885482,
+              47.88413
+            ],
+            "median_ms": 47.442599,
+            "p95_ms": 49.600811
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "a73f9efaca8c2223ba75509a76e04c567e8b0304694e8ac25b86622d1085a90d",
+          "checksum_ok": true,
+          "profile_sha256": "66c6a1c7cb9c79a89d1ab9acb4451f3ea47f66e6aea54a2cef59f4432c07b628",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 373.971362,
+          "instrument_compile_ms": 486.398028,
+          "training_ms": 56.230589,
+          "profile_merge_ms": 11.932105,
+          "runtime": {
+            "samples_ms": [
+              42.251644,
+              40.714209,
+              47.867665,
+              44.296791,
+              43.183848,
+              43.987211,
+              40.856251,
+              40.719667,
+              40.890742,
+              43.97262
+            ],
+            "median_ms": 42.717746,
+            "p95_ms": 47.867665
+          }
+        }
+      }
+    },
+    "utf8_bulk": {
+      "source_sha256": "9251517ff86bba24d1b339187d33b314f950186dbe9e83ed16dd0f4eae80f4d0",
+      "expected_stdout": "297500000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "75f88bfbbd86a16b9dcd4203c7e9bd7592dbb2b00d86c1d20e490462fa8b53a4",
+          "checksum_ok": true,
+          "compile_ms": 414.202809,
+          "runtime": {
+            "samples_ms": [
+              29.164114,
+              29.433284,
+              29.845597,
+              30.19811,
+              30.541289,
+              30.618435,
+              46.727141,
+              29.006108,
+              28.930516,
+              28.663171
+            ],
+            "median_ms": 29.6394405,
+            "p95_ms": 46.727141
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "9cdc690c147e63d3e59867bc0f85bf5c1679cf55b5eb43f08fc63a44195beac3",
+          "checksum_ok": true,
+          "compile_ms": 414.440037,
+          "runtime": {
+            "samples_ms": [
+              30.106624,
+              30.207665,
+              28.578474,
+              29.506723,
+              29.864214,
+              28.95971,
+              32.285802,
+              30.508805,
+              29.829769,
+              28.489042
+            ],
+            "median_ms": 29.8469915,
+            "p95_ms": 32.285802
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 19448,
+          "sha256": "204bb915eaf4803c096352edb7609f8933f0e5c8a9435121a123d1ba421dcd47",
+          "checksum_ok": true,
+          "compile_ms": 261.872638,
+          "runtime": {
+            "samples_ms": [
+              31.989653,
+              28.581278,
+              30.362976,
+              31.101373,
+              33.212339,
+              29.619401,
+              29.554664,
+              28.830448,
+              28.776048,
+              28.56173
+            ],
+            "median_ms": 29.5870325,
+            "p95_ms": 33.212339
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 19440,
+          "sha256": "6bf984292df65943e63dafdd9a909f0aa40929c95cd7505be1687245649b8c31",
+          "checksum_ok": true,
+          "compile_ms": 259.25442,
+          "runtime": {
+            "samples_ms": [
+              30.767427,
+              31.256212,
+              32.723724,
+              32.379882,
+              29.810995,
+              30.012003,
+              29.319485,
+              28.747744,
+              29.730313,
+              28.839702
+            ],
+            "median_ms": 29.911499,
+            "p95_ms": 32.723724
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "c29a36e898dc011363e9892e1c263c83c5079376031959ac972ca61e6ed1e416",
+          "checksum_ok": true,
+          "profile_sha256": "54771d69a3a95037b997d08e46c92bb8c57078f21335a5491c792221fc2fa203",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 363.292463,
+          "instrument_compile_ms": 477.25758,
+          "training_ms": 32.359128,
+          "profile_merge_ms": 9.921758,
+          "runtime": {
+            "samples_ms": [
+              29.103854,
+              29.403129,
+              29.230893,
+              28.968894,
+              33.381541,
+              29.875402,
+              35.32942,
+              29.337698,
+              28.460791,
+              29.471699
+            ],
+            "median_ms": 29.370413499999998,
+            "p95_ms": 35.32942
+          }
+        }
+      }
+    },
+    "literal_bulk": {
+      "source_sha256": "ce0fba213f357062cf9fe972ee1f0511a81c331a569763c2d1a9ae67401a0eb3",
+      "expected_stdout": "118250000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "e4e1d368d7094b9a5ef69cd78711aaf5afb74270691f9ae37a1a834be0a25a7c",
+          "checksum_ok": true,
+          "compile_ms": 369.018236,
+          "runtime": {
+            "samples_ms": [
+              5.075935,
+              5.060442,
+              6.575127,
+              5.054874,
+              5.122674,
+              8.053899,
+              5.132298,
+              5.066811,
+              5.054584,
+              5.087992
+            ],
+            "median_ms": 5.0819635000000005,
+            "p95_ms": 8.053899
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "cd3397202ef349ddc1eb189efdd2e03b387a885da96a9823b3a879eb01a8d47d",
+          "checksum_ok": true,
+          "compile_ms": 401.102657,
+          "runtime": {
+            "samples_ms": [
+              5.050537,
+              5.102194,
+              5.135613,
+              5.027352,
+              5.055484,
+              13.920436,
+              5.260429,
+              5.191266,
+              5.130726,
+              5.450299
+            ],
+            "median_ms": 5.1331695,
+            "p95_ms": 13.920436
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 19688,
+          "sha256": "c17083448ee0934b6b36d793f2b09f06bfa01849342905bac7e7948ee2947063",
+          "checksum_ok": true,
+          "compile_ms": 240.230709,
+          "runtime": {
+            "samples_ms": [
+              4.398971,
+              4.450448,
+              4.41872,
+              4.638846,
+              4.433472,
+              5.66674,
+              5.890742,
+              4.416266,
+              4.448193,
+              4.391069
+            ],
+            "median_ms": 4.4408325,
+            "p95_ms": 5.890742
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 19688,
+          "sha256": "3591a86d073e02ebc3dd831c0b355c540c8a2b4cdfc06ce705be399ef20239fc",
+          "checksum_ok": true,
+          "compile_ms": 249.355125,
+          "runtime": {
+            "samples_ms": [
+              4.429766,
+              6.003809,
+              4.366303,
+              4.422836,
+              4.525219,
+              4.468434,
+              5.748512,
+              4.390078,
+              5.501455,
+              4.404178
+            ],
+            "median_ms": 4.4491,
+            "p95_ms": 6.003809
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "b104009c454f14fd6e0e78d21c8ab310b9ba2e7b1728300991c9389f89571b42",
+          "checksum_ok": true,
+          "profile_sha256": "40c11069ea9d743191376bce882309649c3b8a643fe855029cebf9c35f17d084",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 353.088481,
+          "instrument_compile_ms": 449.261402,
+          "training_ms": 7.806082,
+          "profile_merge_ms": 9.965293,
+          "runtime": {
+            "samples_ms": [
+              4.567281,
+              4.58048,
+              4.538508,
+              4.546911,
+              4.64062,
+              7.730469,
+              5.74759,
+              4.673068,
+              4.571648,
+              6.033865
+            ],
+            "median_ms": 4.61055,
+            "p95_ms": 7.730469
+          }
+        }
+      }
+    },
+    "application-json": {
+      "source_sha256": "e8f3fa222d5495a79121e26e0466d470ca13f2abef71a3928cab7eab540b250b",
+      "expected_stdout": "14460656000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 109248,
+          "sha256": "b5464f559b8ff8caeda5a73150c10c6dbca3421f8bd6b7326e1002142fdb54a5",
+          "checksum_ok": true,
+          "compile_ms": 359.76681,
+          "runtime": {
+            "samples_ms": [
+              11.524874,
+              10.073027,
+              9.977995,
+              9.737508,
+              11.170888,
+              11.109747,
+              10.323529,
+              11.565144,
+              10.3916,
+              9.73177
+            ],
+            "median_ms": 10.3575645,
+            "p95_ms": 11.565144
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 109248,
+          "sha256": "79b45b90094e4d8d9e0aba8de7d6a0a76eec161e6bafea8e55558ec78f4a59bb",
+          "checksum_ok": true,
+          "compile_ms": 375.027232,
+          "runtime": {
+            "samples_ms": [
+              11.177047,
+              12.180698,
+              11.655269,
+              10.87612,
+              11.2129,
+              11.534348,
+              12.133719,
+              14.394979,
+              10.975477,
+              10.747068
+            ],
+            "median_ms": 11.373624,
+            "p95_ms": 14.394979
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 54440,
+          "sha256": "e4d3b65834f42ea2f803d1eb2acd251c39c0d6218f9ac2232ab956ad439cb9d7",
+          "checksum_ok": true,
+          "compile_ms": 271.905214,
+          "runtime": {
+            "samples_ms": [
+              11.14529,
+              10.14876,
+              9.913339,
+              11.337727,
+              9.640083,
+              10.294496,
+              9.990324,
+              11.068375,
+              10.432892,
+              9.822304
+            ],
+            "median_ms": 10.221627999999999,
+            "p95_ms": 11.337727
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 54432,
+          "sha256": "f2939990c23a37bec5b35c92f4865697fb74b563e7a5c9730c3e5c93bea1bf96",
+          "checksum_ok": true,
+          "compile_ms": 275.385953,
+          "runtime": {
+            "samples_ms": [
+              13.127836,
+              11.933201,
+              11.344686,
+              10.731144,
+              10.825495,
+              11.31313,
+              10.880657,
+              11.005672,
+              13.73583,
+              10.709903
+            ],
+            "median_ms": 11.159400999999999,
+            "p95_ms": 13.73583
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 109296,
+          "sha256": "147c1e575f0c6cd63b3ec0cf35697498a60bdf541e292de48855b2c31d1ae9e2",
+          "checksum_ok": true,
+          "profile_sha256": "ba8fc0c452548fdf1a4f9477a5686b6e810c2e391d099bbede975312140b61d3",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 424.686832,
+          "instrument_compile_ms": 519.028546,
+          "training_ms": 21.230625,
+          "profile_merge_ms": 10.528213,
+          "runtime": {
+            "samples_ms": [
+              11.518835,
+              11.557973,
+              10.56654,
+              10.849791,
+              12.407706,
+              11.881394,
+              11.033675,
+              13.677222,
+              11.052442,
+              12.088161
+            ],
+            "median_ms": 11.538404,
+            "p95_ms": 13.677222
+          }
+        }
+      }
+    },
+    "application-sort": {
+      "source_sha256": "2cdf71adbc0d71724dcf6a451b7e866ab7bf6550ebef37b533b3b84153ec7291",
+      "expected_stdout": "250000 458994699 0",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "2c97061e74825f8608565cda69322aae734da74906ff72b4c443f7d9305dd531",
+          "checksum_ok": true,
+          "compile_ms": 398.147518,
+          "runtime": {
+            "samples_ms": [
+              127.716685,
+              128.905208,
+              119.52364,
+              125.663198,
+              124.038967,
+              125.572165,
+              161.314802,
+              122.175113,
+              153.378706,
+              140.570373
+            ],
+            "median_ms": 126.6899415,
+            "p95_ms": 161.314802
+          }
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "e8c460e0f80838ec4ea86fb3999f8600709f161e8c2fb1600da0d3ae0c94ce3b",
+          "checksum_ok": true,
+          "compile_ms": 586.264372,
+          "runtime": {
+            "samples_ms": [
+              126.785394,
+              124.109263,
+              118.798153,
+              135.901058,
+              118.212405,
+              121.013618,
+              145.815465,
+              115.655066,
+              125.495295,
+              112.967051
+            ],
+            "median_ms": 122.5614405,
+            "p95_ms": 145.815465
+          }
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 27384,
+          "sha256": "776576d6db90975a61a90c7a2a88c36869a009121e1fd1645610ccd2343aa371",
+          "checksum_ok": true,
+          "compile_ms": 364.52028,
+          "runtime": {
+            "samples_ms": [
+              133.844787,
+              120.516193,
+              121.3168,
+              120.313752,
+              119.763124,
+              116.035351,
+              121.692917,
+              123.527412,
+              122.705797,
+              117.917825
+            ],
+            "median_ms": 120.9164965,
+            "p95_ms": 133.844787
+          }
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 27424,
+          "sha256": "631acb2c6b3cbeaf6282a3707fd401cacfcb79035638d8591350d347d63496dd",
+          "checksum_ok": true,
+          "compile_ms": 362.40078,
+          "runtime": {
+            "samples_ms": [
+              128.980094,
+              134.952801,
+              130.59102,
+              121.732496,
+              120.841865,
+              125.353906,
+              117.685293,
+              119.531846,
+              132.229263,
+              116.449333
+            ],
+            "median_ms": 123.543201,
+            "p95_ms": 134.952801
+          }
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 76520,
+          "sha256": "ac7e13abde18c59bd365fdd8c44f32386c53f3608dc20368fbab0ede848c2c10",
+          "checksum_ok": true,
+          "profile_sha256": "ac0e09b913f80895b3140a4560c3dc2bfe41901e0e5e91a5db1967ea7f0760b3",
+          "training": "same checksummed fixture; in-sample",
+          "compile_ms": 465.132907,
+          "instrument_compile_ms": 535.037483,
+          "training_ms": 269.791171,
+          "profile_merge_ms": 12.207622,
+          "runtime": {
+            "samples_ms": [
+              122.740383,
+              130.620152,
+              118.964435,
+              115.888016,
+              125.356314,
+              122.197656,
+              117.193442,
+              112.448543,
+              121.996072,
+              115.249322
+            ],
+            "median_ms": 120.4802535,
+            "p95_ms": 130.620152
+          }
+        }
+      }
+    }
+  }
+}
