@@ -179,3 +179,55 @@ draw:
 done:
   ret i64 %have
 }
+
+; Hot vector address calculations. A vector slot consists of four words:
+; length, capacity (-1 when freed), buffer address, element kind. The vector
+; table address and slot count are runtime state words 5 and 6.
+declare i64 @rt_vec_range()
+declare i64 @rt_vec_freed()
+declare i64 @rt_oob(i64)
+
+define i64 @tr_vec_slot(i64 %h) {
+entry:
+  %cp = getelementptr [16 x i64], ptr @tr_words, i64 0, i64 6
+  %count = load i64, ptr %cp, align 8
+  ; An unsigned comparison rejects negative handles as well.
+  %valid = icmp ult i64 %h, %count
+  br i1 %valid, label %slot, label %range
+slot:
+  %tp = getelementptr [16 x i64], ptr @tr_words, i64 0, i64 5
+  %table = load i64, ptr %tp, align 8
+  %offset = shl i64 %h, 5
+  %addr = add i64 %table, %offset
+  %o = inttoptr i64 %addr to ptr
+  %cap_p = getelementptr i64, ptr %o, i64 1
+  %cap = load i64, ptr %cap_p, align 8
+  %dead = icmp eq i64 %cap, -1
+  br i1 %dead, label %freed, label %live
+live:
+  ret i64 %addr
+range:
+  %r = call i64 @rt_vec_range()
+  ret i64 0
+freed:
+  %f = call i64 @rt_vec_freed()
+  ret i64 0
+}
+
+; Only called with a live slot; no mutation or reallocation occurs here.
+define i64 @tr_vec_place(i64 %addr, i64 %i) {
+entry:
+  %o = inttoptr i64 %addr to ptr
+  %len = load i64, ptr %o, align 8
+  %valid = icmp ult i64 %i, %len
+  br i1 %valid, label %element, label %bounds
+element:
+  %bp = getelementptr i64, ptr %o, i64 2
+  %buf = load i64, ptr %bp, align 8
+  %offset = shl i64 %i, 3
+  %place = add i64 %buf, %offset
+  ret i64 %place
+bounds:
+  %r = call i64 @rt_oob(i64 %len)
+  ret i64 0
+}

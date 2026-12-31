@@ -13,6 +13,8 @@ carriage rt;
 // supplies allocation and standard output.
 
 unsafe extern "C" fn tr_state() -> i64;
+unsafe extern "C" fn tr_vec_slot(h: i64) -> i64;
+unsafe extern "C" fn tr_vec_place(o: i64, i: i64) -> i64;
 unsafe extern "C" fn tr_at(base: i64, index: i64, size: i64) -> i64;
 unsafe extern "C" fn tr_peek8(addr: i64) -> i64;
 unsafe extern "C" fn tr_poke8(addr: i64, value: i64);
@@ -519,10 +521,7 @@ fn vec_range() { m_prefix(); m_vec_range(); die(); }
 fn vec_freed() { m_prefix(); m_vec_freed(); die(); }
 
 fn vec_obj(h: i64) -> i64 {
-    if h < 0 || h >= st(6) { vec_range(); }
-    let o = v_slot(h);
-    if peek(at(o, 1)) == -1 { vec_freed(); }
-    o
+    unsafe("checks the handle and returns the live vector slot") { tr_vec_slot(h) }
 }
 
 // Element kind `ek`: 3 a String handle, 1000 and up a boxed struct or enum,
@@ -603,14 +602,12 @@ fn oob(len: i64) -> i64 {
 
 pub fn vec_get(h: i64, i: i64) -> i64 {
     let o = vec_obj(h);
-    if i < 0 || i >= peek(o) { oob(peek(o)); }
-    peek(at(peek(at(o, 2)), i))
+    peek(unsafe("checks the index and locates the element") { tr_vec_place(o, i) })
 }
 
 pub fn vec_set(h: i64, i: i64, x: i64) -> i64 {
     let o = vec_obj(h);
-    if i < 0 || i >= peek(o) { oob(peek(o)); }
-    poke(at(peek(at(o, 2)), i), x);
+    poke(unsafe("checks the index and locates the element") { tr_vec_place(o, i) }, x);
     0
 }
 
@@ -623,9 +620,8 @@ pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
 // Overwrite element `i` with an owned word, dropping the old element.
 pub fn vec_set_own(h: i64, i: i64, x: i64, ek: i64) -> i64 {
     let o = vec_obj(h);
-    if i < 0 || i >= peek(o) { oob(peek(o)); }
+    let place = unsafe("checks the index and locates the element") { tr_vec_place(o, i) };
     poke(at(o, 3), ek);
-    let place = at(peek(at(o, 2)), i);
     if plain(ek) { poke(place, x); } else { vec_replace(place, x, ek); }
     0
 }

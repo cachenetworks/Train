@@ -5,6 +5,14 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Performance
+
+- Reduce overhead in checked vector and array reads, writes and length lookups
+  with shared low-level address calculations; preserve invalid-handle,
+  freed-slot, bounds and ownership checks.
+- Add regression cases for empty vectors, high-bit unsigned indexes and
+  out-of-range replacement of owned elements.
+
 ## [2.5.2] - 2026-12-31
 
 A performance and reliability patch with no language syntax or runtime ABI changes.
