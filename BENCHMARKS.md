@@ -471,3 +471,26 @@ workloads. Ordinary optimized Rust still wins Collatz; it is not a universal
 language ranking. O3 did not consistently improve over O2, so retain O2 as
 the release default. Compile-time samples and all raw timings are in the
 receipt; no timing gate is changed.
+
+Advanced clang profiles are opt-in: `--cpu portable|native`, `--lto
+thin|full`, and `--pgo-generate DIR` / `--pgo-use FILE`. The advanced native
+CPU, LTO and PGO modes currently target Linux glibc x86-64; LTO needs LLD,
+PGO needs matching LLVM instrumentation runtime and `llvm-profdata`. The
+project tool selects release mode; direct `trainself` retains its O1 default
+unless explicitly set. The generate option uses LLVM **IR** instrumentation
+(not Clang frontend-only instrumentation, which does not profile Train IR).
+
+```sh
+train build --opt-level 3 --pgo-generate profiles
+./build/release/myproject                   # representative input
+llvm-profdata merge profiles/*.profraw -o trained.profdata
+train build --opt-level 3 --pgo-use trained.profdata
+```
+
+Test production-like inputs for PGO, which does not make all workloads
+faster. The compiler rejects missing/corrupt and mismatched profile data,
+PGO with O0 or with LTO, typed advanced profiles mixed with raw non-IR linker
+options, and unsupported backends/hosts. `--cpu native` binaries may not
+run on older CPUs; portable remains the default. Checked panic behavior
+must remain unchanged. See `scripts/check_llvm_profiles.py` for instrument,
+train, merge, use, dynamic overflow/bounds and rejection regression checks.

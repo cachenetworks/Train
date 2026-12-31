@@ -101,6 +101,13 @@ jobs:
       - run: tar -xzf toolchain.tar.gz
       - run: python3 scripts/trainself_tool_check.py inst
       - run: python3 scripts/check_opt_levels.py inst/trainself inst/train
+      - name: LLVM native CPU, LTO and PGO profiles
+        env:
+          TRAIN_CLANG: /usr/bin/clang-19
+          TRAIN_LLVM_PROFDATA: /usr/bin/llvm-profdata-19
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-rt-19-dev
+          python3 scripts/check_llvm_profiles.py inst/trainself inst/train
       - run: python3 scripts/train_clean_links_check.py inst/train
       - name: Depot client against a local registry (clang and native)
         run: |

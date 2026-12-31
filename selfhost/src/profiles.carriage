@@ -1,0 +1,64 @@
+carriage profiles;
+board sys;
+
+// Typed clang profiles; portable defaults do not change the command line.
+pub struct Profile {
+    pub cpu: i64, // -1 default, 0 portable, 1 host-native
+    pub lto: i64, // 0 off, 1 thin, 2 full
+    pub generate: Vec<i64>,
+    pub use_file: Vec<i64>,
+}
+
+pub fn empty() -> Profile {
+    Profile { cpu: -1, lto: 0, generate: Vec.new(), use_file: Vec.new() }
+}
+
+pub fn chosen(p: Profile) -> bool {
+    p.cpu >= 0 || p.lto != 0 || p.generate.len() > 0 || p.use_file.len() > 0
+}
+
+// The advanced profiles are verified on Linux glibc x86-64 only. Refuse
+// unsupported combinations rather than silently weakening the requested profile.
+pub fn validate(p: Profile, native_backend: bool, linux_x64: bool) -> String {
+    if !chosen(p) { return String.new(); }
+    if native_backend { return String.from("LLVM profiles require the clang backend"); }
+    let pgo = p.generate.len() > 0 || p.use_file.len() > 0;
+    if (p.cpu == 1 || p.lto != 0 || pgo) && !linux_x64 {
+        return String.from("native CPU, LTO and PGO profiles currently require Linux glibc x86-64");
+    }
+    if p.generate.len() > 0 && p.use_file.len() > 0 {
+        return String.from("cannot generate and use a PGO profile in the same build");
+    }
+    if pgo && p.lto != 0 { return String.from("PGO and LTO cannot be combined yet"); }
+    if p.use_file.len() > 0 && !sys.is_file(p.use_file) { return String.from("PGO profile file not found"); }
+    String.new()
+}
+
+// Only Linux reaches this path for profile filenames. Quote each byte with
+// POSIX single quotes; no shell expressions embedded in filenames execute.
+fn word(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
+    let mut out = command;
+    out.push(32);
+    out.push(39);
+    for b in bytes {
+        if b == 39 { out = sys.cat(out, Vec.from([39, 92, 39])); }
+        out.push(b);
+    }
+    out.push(39);
+    out
+}
+
+pub fn append(command: Vec<i64>, p: Profile) -> Vec<i64> {
+    let mut c = command;
+    if p.cpu == 1 { c = sys.cat(c, sys.b(String.from(" -march=native"))); }
+    if p.lto == 1 { c = sys.cat(c, sys.b(String.from(" -flto=thin -fuse-ld=lld"))); }
+    if p.lto == 2 { c = sys.cat(c, sys.b(String.from(" -flto=full -fuse-ld=lld"))); }
+    if p.generate.len() > 0 {
+        c = word(c, sys.cat(sys.b(String.from("-fprofile-generate=")), p.generate));
+    }
+    if p.use_file.len() > 0 {
+        c = word(c, sys.cat(sys.b(String.from("-fprofile-use=")), p.use_file));
+        c = sys.cat(c, sys.b(String.from(" -Werror=profile-instr-out-of-date -Werror=profile-instr-unprofiled -Werror=backend-plugin")));
+    }
+    c
+}

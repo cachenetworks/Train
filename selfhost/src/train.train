@@ -10,6 +10,7 @@ board prelude;
 board loader;
 board libs;
 board sys;
+board profiles;
 board manifest;
 board freight;
 board clib;
@@ -121,6 +122,7 @@ fn clang_available() -> bool {
 struct Opts {
     release: bool,
     opt_level: i64,
+    llvm_profile: profiles.Profile,
     verbose: bool,
     quiet: bool,
     strict: bool,
@@ -168,6 +170,7 @@ fn new_opts() -> Opts {
     Opts {
         release: false,
         opt_level: 2,
+        llvm_profile: profiles.empty(),
         verbose: false,
         quiet: false,
         strict: false,
@@ -261,6 +264,26 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
         else if is(a, String.from("--no-core")) { o.no_core = true; }
         else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
+        else if is(a, String.from("--cpu")) || is(a, String.from("--lto")) || is(a, String.from("--pgo-generate")) || is(a, String.from("--pgo-use")) {
+            if !more { return opts_fail(String.from("LLVM profile option needs a value")); }
+            let v = argument(n);
+            n += 1;
+            if !is(cmd, String.from("assemble")) && !is(cmd, String.from("build")) && !is(cmd, String.from("depart")) && !is(cmd, String.from("run")) && !is(cmd, String.from("test")) && !is(cmd, String.from("speedtest")) {
+                return opts_fail(String.from("LLVM profiles go with assemble, depart, test or speedtest"));
+            }
+            if is(a, String.from("--cpu")) {
+                if is(v, String.from("portable")) { o.llvm_profile.cpu = 0; }
+                else if is(v, String.from("native")) { o.llvm_profile.cpu = 1; }
+                else { return opts_fail(String.from("--cpu takes portable or native")); }
+            } else if is(a, String.from("--lto")) {
+                if is(v, String.from("thin")) { o.llvm_profile.lto = 1; }
+                else if is(v, String.from("full")) { o.llvm_profile.lto = 2; }
+                else { return opts_fail(String.from("--lto takes thin or full")); }
+            } else if v.len() == 0 { return opts_fail(String.from("PGO needs a file path")); }
+            else if is(a, String.from("--pgo-generate")) { o.llvm_profile.generate = v; }
+            else { o.llvm_profile.use_file = v; }
+            o.release = true;
+        }
         else if is(a, String.from("--opt-level")) {
             if !more { return opts_fail(String.from("--opt-level takes 2 or 3")); }
             let v = argument(n);
@@ -368,6 +391,10 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
     else if native_target() && !clang_available() {
         o.native = true;
         o.auto_native = true;
+    }
+    if profiles.chosen(o.llvm_profile) {
+        let profile_error = profiles.validate(o.llvm_profile, o.native, native_target());
+        if profile_error.len() > 0 { return opts_fail(profile_error); }
     }
     if explicit_opt && o.native { return opts_fail(String.from("--opt-level requires the clang backend")); }
     OptsOut { ok: true, err: String.new(), o: o }
@@ -833,6 +860,7 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     // and every local its slot.
     else if o.debug_info { command = sys.cat(command, sys.b(String.from(" -O0 -g -Wno-override-module"))); }
     else { command = sys.cat(command, sys.b(String.from(" -O1 -Wno-override-module"))); }
+    if profiles.chosen(o.llvm_profile) { command = profiles.append(command, o.llvm_profile); }
     command = sys.cat(command, words);
     command = quoted(command, ir_path);
     let bridge_path = sys.cat(ir_path, sys.b(String.from(".c")));
@@ -2849,6 +2877,10 @@ fn help() {
     say("    --lib                      Build src/lib.carriage as a shared library for other languages, with a C header (assemble)");
     say("    --release                  Build with optimisations (assemble, depart, test)");
     say("    --opt-level <2|3>          Explicit clang release optimisation level (default 2 with --release)");
+    say("    --cpu <portable|native>    Clang CPU profile (native: Linux glibc x86-64)");
+    say("    --lto <thin|full>           Link-time optimisation (Linux glibc x86-64; needs lld)");
+    say("    --pgo-generate DIR         Write runtime instrumentation profiles (Linux glibc x86-64)");
+    say("    --pgo-use FILE             Use merged llvm-profdata profile (Linux glibc x86-64)");
     say("    --target <triple>          Target platform (only the host is supported)");
     say("    --verbose, -v              Show each compiler stage");
     say("    --quiet, -q                Hide progress output");

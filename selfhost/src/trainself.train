@@ -14,6 +14,7 @@ board irlink;
 board native;
 board clib;
 board sys;
+board profiles;
 
 // The Train compiler's command line, written in Train:
 //
@@ -21,7 +22,7 @@ board sys;
 //                          [--no-railway] [--no-core] [--unstable-raw]
 //                          [--rt DIR] [--package NAME=DIR]...
 //                          [--clang PATH] [--link ARG]... [--keep-ir]
-//                          [--backend clang|native] [--opt-level 0|1|2|3] [--shared [--header FILE]]
+//                          [--backend clang|native] [--opt-level 0|1|2|3] [--cpu portable|native] [--lto thin|full] [--pgo-generate DIR|--pgo-use FILE] [--shared [--header FILE]]
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
@@ -606,7 +607,7 @@ fn file_name(path: Vec<i64>) -> Vec<i64> {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native] [--opt-level 0|1|2|3] [--shared [--header FILE]]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native] [--opt-level 0|1|2|3] [--cpu portable|native] [--lto thin|full] [--pgo-generate DIR|--pgo-use FILE] [--shared [--header FILE]]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -644,6 +645,7 @@ depart {
     let mut speculate = false;
     let mut opt_level: i64 = -1;
     let mut raw_opt = false;
+    let mut profile = profiles.empty();
     let mut link_other: Vec<i64> = Vec.new();
     let mut bad = false;
     let mut n: i32 = 1;
@@ -670,7 +672,7 @@ depart {
             shared = true;
         } else if is(a, String.from("-g")) {
             debug = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) || is(a, String.from("--header")) || is(a, String.from("--opt-level")) {
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) || is(a, String.from("--header")) || is(a, String.from("--opt-level")) || is(a, String.from("--cpu")) || is(a, String.from("--lto")) || is(a, String.from("--pgo-generate")) || is(a, String.from("--pgo-use")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -686,6 +688,21 @@ depart {
                         say("trainself: `--opt-level` takes 0, 1, 2 or 3");
                         bad = true;
                     }
+                }
+                else if is(a, String.from("--cpu")) {
+                    if is(v, String.from("portable")) { profile.cpu = 0; }
+                    else if is(v, String.from("native")) { profile.cpu = 1; }
+                    else { say("trainself: `--cpu` takes `portable` or `native`"); bad = true; }
+                }
+                else if is(a, String.from("--lto")) {
+                    if is(v, String.from("thin")) { profile.lto = 1; }
+                    else if is(v, String.from("full")) { profile.lto = 2; }
+                    else { say("trainself: `--lto` takes `thin` or `full`"); bad = true; }
+                }
+                else if is(a, String.from("--pgo-generate")) || is(a, String.from("--pgo-use")) {
+                    if v.len() == 0 { say("trainself: PGO needs a file path"); bad = true; }
+                    else if is(a, String.from("--pgo-generate")) { profile.generate = v; }
+                    else { profile.use_file = v; }
                 }
                 else if is(a, String.from("--platform")) {
                     if is(v, String.from("windows")) || is(v, String.from("macos")) || is(v, String.from("linux")) { platform = v; }
@@ -742,6 +759,18 @@ depart {
             entry = a;
         }
         n += 1;
+    }
+    if profiles.chosen(profile) {
+        let profile_error = profiles.validate(profile, native_backend, native_target());
+        if profile_error.len() > 0 { say("trainself: {profile_error}"); bad = true; }
+        if opt_level == 0 && (profile.generate.len() > 0 || profile.use_file.len() > 0) {
+            say("trainself: PGO requires optimization level 1, 2 or 3");
+            bad = true;
+        }
+        if emit_ir || link_other.len() > 0 {
+            say("trainself: typed LLVM profiles require a linked build and cannot mix with raw non-IR --link options");
+            bad = true;
+        }
     }
     if opt_level >= 0 {
         if native_backend {
@@ -1085,6 +1114,7 @@ depart {
         command = join(command, Vec.from([32, 45, 79, 48 + opt_level]));
         command = join(command, sys.b(String.from(" -Wno-override-module")));
     } else { command = join(command, k_flags()); }
+    if profiles.chosen(profile) { command = profiles.append(command, profile); }
     // " -g"
     if debug { command = join(command, Vec.from([32, 45, 103])); }
     if shared {
