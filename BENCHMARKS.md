@@ -460,3 +460,14 @@ python3 benches/run.py --trainself /path/to/trainself --selfhost-only \
   --rust-release --trainself-opt 1 --trainself-opt 2 --trainself-opt 3 \
   --runs 10 --warmups 2 --json-report results/profile-comparison.json
 ```
+
+The first typed-level measurement receipt is
+`benches/results/2026-12-31-roadmap-opt-levels-cpu0.json` (10 rotated timing
+runs and 2 warmups; pinned core 0, AMD EPYC 9V45; Debian clang 19.1.7 and
+Rust 1.85.1). The compiler was native-built from the staged typed-level
+source tree `ab3f62a37d18bee214ff545fd60fc2f54de348c7`, not a published 2.5.5
+binary. Both O2 and O3 beat the checked Rust profile on all eight original
+workloads. Ordinary optimized Rust still wins Collatz; it is not a universal
+language ranking. O3 did not consistently improve over O2, so retain O2 as
+the release default. Compile-time samples and all raw timings are in the
+receipt; no timing gate is changed.
