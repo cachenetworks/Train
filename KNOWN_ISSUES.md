@@ -65,11 +65,18 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   later use, and takes integer literals up to `u64::MAX`.
 - **`trainself` programs are slow to index arrays and `Vec`s**: each access looks
   a handle up and checks it. Bulk scalar array repeat and equality are
-  optimised (D-122), but per-element indexing still has this cost. Before
+  optimised (D-122), and checked scalar access is faster (D-124), but individual
+  handle lookups still have a cost; D-125 removes some proven local accesses
+  and compresses large uniform scalar repeats. Before
   D-122, `sieve` took about four times the cycles of `trainc --release`
   with clang ([BENCHMARKS](BENCHMARKS.md)).
 - **`trainc` does no loop optimisation** (Cranelift) and is about 2x behind
   optimised Rust on `sieve`. Large values travel in registers and return areas.
+- **Dynamic text and interpolation.** Static multi-scalar literal runs
+  are bulk-copied (D-123); capacity-checked character appends and decimal
+  formatting have fast paths (D-124), and D-125 adds checked inlining and
+  bounded buffer reuse. Strings remain
+  owned handles, not borrowed views or small-string inline storage.
 - **Copies.** Reading an owned value that is stored copies it, `slice` and `for`
   take snapshots, and `trainc` can keep a buffer until a later cleanup. A panic
   exits without freeing. Each instance of a generic function is compiled separately.
@@ -130,6 +137,13 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   one process per data directory. A build uses one version of each package, and packages
   cannot bring object files. A 2.0.0 toolchain cannot read a manifest with
   `description`, `repository`, `homepage` or `keywords`. The Train-written client needs the system `curl`.
+
+## Performance limits
+
+- Plain eligible record boxes use stable size-class slabs; sparse slabs can
+  increase memory overhead. Vectors still use pointer-word storage rather
+  than an unboxed general contiguous record representation. The 2.5.4 sort
+  fixture remains slower than checked Rust; see BENCHMARKS.md.
 
 ## Not tried
 

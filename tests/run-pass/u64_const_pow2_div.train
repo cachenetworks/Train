@@ -1,0 +1,18 @@
+// A literal nonzero power of two is safe for all u64 values, including the
+// high bit. A dynamic/zero divisor remains checked through the runtime.
+fn check_values(value: u64) {
+    assert(value / 1 == value);
+    assert(value % 1 == 0);
+    assert(value / 2 == 9223372036854775807);
+    assert(value % 2 == 1);
+    assert(value / 9223372036854775808 == 1);
+    assert(value % 9223372036854775808 == 9223372036854775807);
+    assert(value / 3 == 6148914691236517205);
+}
+fn from_call() -> u64 { say("value"); 18446744073709551615 }
+depart {
+    check_values(from_call());
+    assert(from_call() / 8 == 2305843009213693951);
+    assert(from_call() % 8 == 7);
+    say("ok");
+}

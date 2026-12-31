@@ -1,0 +1,4 @@
+// A forged vector handle must panic without dereferencing the table.
+board rt;
+
+depart { rt.vec_len(-1); }

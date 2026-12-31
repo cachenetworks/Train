@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 0
+depart {
+    let v: Vec<i64> = Vec.new();
+    let i: u64 = 0;
+    say(v[i]);
+}

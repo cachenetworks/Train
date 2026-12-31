@@ -1,0 +1,72 @@
+// Both the optimized non-escaping representation and conservative fallbacks.
+fn local(n: u64) -> u64 {
+    let mut flags: [bool; 17] = [true; 17];
+    let mut i: u64 = 0;
+    let mut hits: u64 = 0;
+    while i < flags.len() {
+        if i == n { flags[i] = false; }
+        if flags[i] { hits += 1; }
+        i += 1;
+    }
+    hits
+}
+fn copy(v: [bool; 4]) -> bool {
+    v[2]
+}
+fn escaping() -> bool {
+    let mut a = [false; 4];
+    a[2] = true;
+    let b = a;
+    a[2] = false;
+    copy(b)
+}
+fn shadow() -> bool {
+    let mut a = [false; 3];
+    a[0] = true;
+    {
+        let a = [false; 3];
+        assert(!a[0]);
+    }
+    a[0]
+}
+fn loan() -> bool {
+    let mut a: [bool; 5] = [false; 5];
+    {
+        let b = &mut a;
+        b[2] = true;
+    }
+    {
+        let c = &a;
+        assert(c[2]);
+    }
+    let d = move a;
+    d[2]
+}
+trait Flip {
+    fn invert(self) -> bool;
+}
+impl Flip for bool {
+    fn invert(self) -> bool { !self }
+}
+fn method_receiver() -> bool {
+    let a = [false; 6];
+    a[3].invert()
+}
+depart {
+    assert(local(3) == 16);
+    assert(local(99) == 17);
+    assert(escaping());
+    assert(shadow());
+    assert(loan());
+    assert(method_receiver());
+    let mut rounds = 0;
+    while rounds < 4 {
+        let mut data = [false; 4096];
+        assert(!data[0]);
+        assert(!data[4095]);
+        data[4095] = true;
+        assert(data[4095]);
+        rounds += 1;
+    }
+    say("inline bool array ok");
+}

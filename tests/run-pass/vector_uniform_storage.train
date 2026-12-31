@@ -1,0 +1,54 @@
+// Large repeated plain values may be represented without element memory.
+// Every copy and slice still has independent value semantics; a mutation
+// cannot change the other view.
+depart {
+    let mut a = [9223372036854775807; 259];
+    let frozen = a;
+    let different = [9223372036854775806; 259];
+    assert(a == frozen);
+    assert(a != different);
+    a[128] = -9223372036854775808;
+    assert(a != frozen && frozen != a);
+    assert(a[127] == frozen[127]);
+    assert(a[128] == -9223372036854775808);
+    assert(frozen[128] == 9223372036854775807);
+    a[128] = 9223372036854775807;
+    assert(a == frozen && frozen == a);
+
+    let mut words = Vec.from([7; 256]);
+    let part = words.slice(10, 13);
+    assert(words.len() == 256 && part.len() == 3);
+    assert(part[0] == 7 && part[2] == 7);
+    let mut pop_words = Vec.from([7; 256]);
+    for _ in 0..256 {
+        assert(pop_words.pop() == 7);
+    }
+    assert(pop_words.len() == 0);
+    pop_words.push(9);
+    assert(pop_words[0] == 9 && words[10] == 7);
+    words.push(11);
+    assert(words.len() == 257 && words[255] == 7 && words[256] == 11);
+    let mut copy = words;
+    copy[0] = 100;
+    assert(words[0] == 7 && copy[0] == 100);
+
+    let mut float_words = [0.0; 257];
+    let floats = [-0.0; 257];
+    assert(float_words == floats);
+    float_words[256] = 2.0;
+    assert(float_words != floats && floats != float_words);
+    let mut nested = [[7; 256]; 2];
+    let unchanged = nested;
+    assert(nested == unchanged);
+    nested[1][0] = 8;
+    assert(nested != unchanged && unchanged != nested);
+    assert(unchanged[1][0] == 7 && nested[0][0] == 7);
+    nested[1][0] = 7;
+    assert(nested == unchanged);
+    let owned = [String.from("coal"); 256];
+    let mut owned_copy = owned;
+    owned_copy[255].push_str(String.from("-fired"));
+    assert(owned[255] == String.from("coal"));
+    assert(owned_copy[255] == String.from("coal-fired"));
+    say("uniform storage ok");
+}

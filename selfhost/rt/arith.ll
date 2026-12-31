@@ -117,6 +117,19 @@ ok:
   ret i64 %r
 }
 
+; For call-fed reductions in loops. The identity edge cannot overflow;
+; all other deltas, including negative ones, use the checked operation.
+define i64 @rt_add_accumulate(i64 %a, i64 %b) {
+entry:
+  %same = icmp eq i64 %b, 0
+  br i1 %same, label %identity, label %checked
+identity:
+  ret i64 %a
+checked:
+  %result = call i64 @rt_add(i64 %a, i64 %b)
+  ret i64 %result
+}
+
 define i64 @rt_sub(i64 %a, i64 %b) {
   %p = call {i64, i1} @llvm.ssub.with.overflow.i64(i64 %a, i64 %b)
   %o = extractvalue {i64, i1} %p, 1

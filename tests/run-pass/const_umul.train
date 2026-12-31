@@ -1,0 +1,23 @@
+// Constant-strength reduction must preserve checking, type and order.
+fn boundary3() -> u64 { 6148914691236517205 }
+fn boundary5() -> u64 { 3689348814741910323 }
+fn boundary9() -> u64 { 2049638230412172401 }
+fn once() -> u64 {
+    say("once");
+    11
+}
+depart {
+    assert(3 * boundary3() == 18446744073709551615);
+    assert(boundary3() * 3 == 18446744073709551615);
+    assert(5 * boundary5() == 18446744073709551615);
+    assert(boundary5() * 5 == 18446744073709551615);
+    assert(9 * boundary9() == 18446744073709551609);
+    assert(boundary9() * 9 == 18446744073709551609);
+    assert(3 * once() == 33);
+    assert(once() * 5 == 55);
+    let signed: i64 = -4;
+    assert(3 * signed == -12);
+    let narrow: u8 = 5;
+    assert(narrow * 9 == 45);
+    say("ok");
+}

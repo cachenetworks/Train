@@ -1,0 +1,44 @@
+// Reused heap storage must remain private to a newly empty owned string.
+// Include worker teardown, copied strings, embedded NUL and large growth.
+fn cycle(scalar: char) -> u64 {
+    {
+        let mut old = String.new();
+        for i in 0..260 { old.push('x'); }
+        assert(old.len() == 260);
+    }
+    let mut fresh = String.new();
+    assert(fresh.len() == 0);
+    fresh.push('\0');
+    fresh.push(scalar);
+    let copy = fresh;
+    fresh.push('z');
+    assert(copy.len() == 5);
+    assert(copy.byte(0) == 0);
+    assert(copy.byte(1) == 240);
+    assert(copy.byte(4) == 130);
+    assert(fresh.len() == 6);
+    assert(fresh.byte(5) == 122);
+    copy.len() + fresh.len()
+}
+async fn worker(n: i64) -> u64 {
+    let mut total: u64 = 0;
+    for i in 0..n { total += cycle('🚂'); }
+    total
+}
+depart {
+    assert(cycle('🚂') == 11);
+    track {
+        let a = worker(20);
+        let b = worker(30);
+    }
+    assert(a == 220);
+    assert(b == 330);
+    {
+        let mut huge = String.new();
+        for i in 0..5000 { huge.push('q'); }
+        assert(huge.len() == 5000);
+    }
+    let empty = String.new();
+    assert(empty.len() == 0);
+    say("string buffer reuse ok");
+}

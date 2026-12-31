@@ -1,0 +1,10 @@
+// panic: index out of bounds: the length is 1
+struct Point { x: i64 }
+impl Point { fn step(&mut self) { self.x += 1; } }
+depart {
+    let mut v = Vec.from([Point { x: 0 }; 2]);
+    for i in 0..v.len() {
+        v[i].step();
+        v.pop();
+    }
+}

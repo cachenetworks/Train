@@ -1,0 +1,5 @@
+// panic: attempt to add with overflow
+fn r(n: u64) -> u64 {
+    if n < 2 { 18446744073709551615 } else { r(n - 1) + 1 }
+}
+depart { say(r(2)); }

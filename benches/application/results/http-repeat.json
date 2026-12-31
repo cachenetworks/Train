@@ -1,0 +1,227 @@
+[
+  {
+    "executable": "./train-clang-http",
+    "requests": 3000,
+    "elapsed_ms": 105.918014,
+    "requests_per_second": 28323.793911014985,
+    "latency_median_us": 25.298,
+    "latency_p95_us": 77.194,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./rust-http",
+    "requests": 3000,
+    "elapsed_ms": 114.941713,
+    "requests_per_second": 26100.18523040456,
+    "latency_median_us": 35.473,
+    "latency_p95_us": 60.85,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./cpp-http",
+    "requests": 3000,
+    "elapsed_ms": 126.573884,
+    "requests_per_second": 23701.57180291631,
+    "latency_median_us": 35.984,
+    "latency_p95_us": 62.673,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./zig-http",
+    "requests": 3000,
+    "elapsed_ms": 119.210631,
+    "requests_per_second": 25165.540814895947,
+    "latency_median_us": 36.204,
+    "latency_p95_us": 63.384,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-http",
+    "requests": 3000,
+    "elapsed_ms": 154.402735,
+    "requests_per_second": 19429.7076408653,
+    "latency_median_us": 36.4795,
+    "latency_p95_us": 73.409,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./rust-http",
+    "requests": 3000,
+    "elapsed_ms": 119.366493,
+    "requests_per_second": 25132.681078265407,
+    "latency_median_us": 35.8285,
+    "latency_p95_us": 61.352,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./cpp-http",
+    "requests": 3000,
+    "elapsed_ms": 120.968329,
+    "requests_per_second": 24799.87964453076,
+    "latency_median_us": 35.558,
+    "latency_p95_us": 72.738,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./zig-http",
+    "requests": 3000,
+    "elapsed_ms": 126.164956,
+    "requests_per_second": 23778.39374033468,
+    "latency_median_us": 37.185,
+    "latency_p95_us": 66.358,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-http",
+    "requests": 3000,
+    "elapsed_ms": 106.434081,
+    "requests_per_second": 28186.46031246326,
+    "latency_median_us": 26.169,
+    "latency_p95_us": 76.794,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-clang-http",
+    "requests": 3000,
+    "elapsed_ms": 127.987489,
+    "requests_per_second": 23439.7910564524,
+    "latency_median_us": 37.786,
+    "latency_p95_us": 65.147,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./cpp-http",
+    "requests": 3000,
+    "elapsed_ms": 126.492192,
+    "requests_per_second": 23716.878904272606,
+    "latency_median_us": 37.5605,
+    "latency_p95_us": 62.734,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./zig-http",
+    "requests": 3000,
+    "elapsed_ms": 126.083444,
+    "requests_per_second": 23793.766293376313,
+    "latency_median_us": 38.327,
+    "latency_p95_us": 61.161,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-http",
+    "requests": 3000,
+    "elapsed_ms": 116.786449,
+    "requests_per_second": 25687.91178846443,
+    "latency_median_us": 25.778,
+    "latency_p95_us": 61.982,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-clang-http",
+    "requests": 3000,
+    "elapsed_ms": 120.491079,
+    "requests_per_second": 24898.108846713872,
+    "latency_median_us": 36.163,
+    "latency_p95_us": 67.05,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./rust-http",
+    "requests": 3000,
+    "elapsed_ms": 122.106417,
+    "requests_per_second": 24568.733353301162,
+    "latency_median_us": 36.164,
+    "latency_p95_us": 60.831,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./zig-http",
+    "requests": 3000,
+    "elapsed_ms": 120.425601,
+    "requests_per_second": 24911.646486198562,
+    "latency_median_us": 27.456,
+    "latency_p95_us": 79.429,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-http",
+    "requests": 3000,
+    "elapsed_ms": 108.814129,
+    "requests_per_second": 27569.9491193832,
+    "latency_median_us": 26.179,
+    "latency_p95_us": 81.731,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-clang-http",
+    "requests": 3000,
+    "elapsed_ms": 125.884199,
+    "requests_per_second": 23831.426214182768,
+    "latency_median_us": 37.136,
+    "latency_p95_us": 61.832,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./rust-http",
+    "requests": 3000,
+    "elapsed_ms": 124.767898,
+    "requests_per_second": 24044.646484306402,
+    "latency_median_us": 37.331,
+    "latency_p95_us": 61.782,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./cpp-http",
+    "requests": 3000,
+    "elapsed_ms": 155.136575,
+    "requests_per_second": 19337.7996130184,
+    "latency_median_us": 38.0665,
+    "latency_p95_us": 78.537,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-http",
+    "requests": 3000,
+    "elapsed_ms": 126.956505,
+    "requests_per_second": 23630.140101919158,
+    "latency_median_us": 37.285,
+    "latency_p95_us": 63.054,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./train-clang-http",
+    "requests": 3000,
+    "elapsed_ms": 136.966825,
+    "requests_per_second": 21903.11413000922,
+    "latency_median_us": 36.655,
+    "latency_p95_us": 66.82,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./rust-http",
+    "requests": 3000,
+    "elapsed_ms": 136.384573,
+    "requests_per_second": 21996.622741195224,
+    "latency_median_us": 35.713,
+    "latency_p95_us": 76.034,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./cpp-http",
+    "requests": 3000,
+    "elapsed_ms": 123.568984,
+    "requests_per_second": 24277.93692954536,
+    "latency_median_us": 37.185,
+    "latency_p95_us": 53.78,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  },
+  {
+    "executable": "./zig-http",
+    "requests": 3000,
+    "elapsed_ms": 122.771438,
+    "requests_per_second": 24435.650904406608,
+    "latency_median_us": 37.136,
+    "latency_p95_us": 52.539,
+    "response_checksum_sha256": "23a9ee05b8ee99dec56fb30331ca1c79e2022e0601d400d39f385e6cf6983d7e"
+  }
+]

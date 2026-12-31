@@ -1,0 +1,67 @@
+unsafe extern "C" fn socket(domain:i32, kind:i32, protocol:i32)->i32;
+unsafe extern "C" fn bind(fd:i32, p:Ptr<u8>, n:u32)->i32;
+unsafe extern "C" fn listen(fd:i32, backlog:i32)->i32;
+unsafe extern "C" fn getsockname(fd:i32, p:Ptr<u8>, n:Ptr<u32>)->i32;
+unsafe extern "C" fn accept(fd:i32, p:Ptr<u8>, n:Ptr<u32>)->i32;
+unsafe extern "C" fn recv(fd:i32,p:Ptr<u8>,n:u64,flags:i32)->i64;
+unsafe extern "C" fn send(fd:i32,p:Ptr<u8>,n:u64,flags:i32)->i64;
+unsafe extern "C" fn close(fd:i32)->i32;
+unsafe extern "C" fn memcmp(a:Ptr<u8>, b:Ptr<u8>, n:u64)->i32;
+unsafe extern "C" fn fflush(p:Ptr<u8>)->i32;
+
+depart {
+    let req = String.from( "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let ok = String.from( "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"status\":\"ok\"}}");
+    let bad = String.from( "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let exp = req.to_c();
+    let yes = ok.to_c();
+    let no = bad.to_c();
+    let sockaddr: Ptr<u8> = Ptr.alloc(16);
+    let len: Ptr<u32> = Ptr.alloc(1);
+    let buf: Ptr<u8> = Ptr.alloc(4096);
+    let null: Ptr<u8> = Ptr.null();
+    let null_len: Ptr<u32> = Ptr.null();
+    let srv = unsafe("AF_INET SOCK_STREAM Linux") { socket(2,1,0) };
+    if srv < 0 { say("socket failed"); return; }
+    unsafe("allocated 16 byte sockaddr_in, Linux x86_64") {
+        sockaddr.write(2);
+        sockaddr.offset(4).write(127);
+        sockaddr.offset(7).write(1);
+        len.write(16);
+    }
+    if unsafe("initialized sockaddr_in") { bind(srv,sockaddr,16) } != 0 { say("bind failed"); return; }
+    if unsafe("valid bound socket") { listen(srv,128) } != 0 { say("listen failed"); return; }
+    if unsafe("allocated sockaddr and socklen") { getsockname(srv,sockaddr,len) } != 0 { say("getsockname failed"); return; }
+    let port: u64 = unsafe("allocated sockaddr") { (sockaddr.offset(2).read() as u64) * 256 + (sockaddr.offset(3).read() as u64) };
+    say(port);
+    unsafe("flush output") { fflush(null); }
+    loop {
+        let fd = unsafe("accept without peer address") { accept(srv,null,null_len) };
+        if fd < 0 { break; }
+        let mut have:u64 = 0;
+        let mut complete = false;
+        while have < 4096 {
+            let got = unsafe("recv at most remaining buffer") { recv(fd,buf.offset(have as i64),4096-have,0) };
+            if got <= 0 { break; }
+            have = have + (got as u64);
+            if have >= 4 {
+                complete = unsafe("buffer bounds checked above") { buf.offset((have-4) as i64).read()==13 && buf.offset((have-3) as i64).read()==10 && buf.offset((have-2) as i64).read()==13 && buf.offset((have-1) as i64).read()==10 };
+                if complete { break; }
+            }
+        }
+        let mut reply = no;
+        let mut size:u64 = bad.len();
+        if complete && have == req.len() && unsafe("buffers long enough") { memcmp(buf,exp,have) } == 0 {
+            reply = yes;
+            size = ok.len();
+        }
+        let mut sent:u64=0;
+        while sent < size {
+            let n = unsafe("send within fixed response") { send(fd,reply.offset(sent as i64),size-sent,16384) };
+            if n <= 0 { break; }
+            sent = sent + (n as u64);
+        }
+        unsafe("connected fd") { close(fd); }
+    }
+    unsafe("allocated buffers and server FD") { close(srv); sockaddr.free(); len.free(); buf.free(); exp.free(); yes.free(); no.free(); }
+}

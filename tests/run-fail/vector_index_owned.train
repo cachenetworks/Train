@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 1
+depart {
+    let mut v = Vec.from([String.from("old")]);
+    let i: i64 = 1;
+    v[i] = String.from("new");
+}

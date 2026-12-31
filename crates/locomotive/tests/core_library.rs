@@ -360,7 +360,9 @@ fn trainself_agrees_with_trainc_on_core_code() {
         problems.push("core_unused.train: unused core code was emitted".to_string());
     }
     let strings = ir_of("core_string_methods.train");
-    for needed in ["define i64 @fn_0core.twice(", "define i64 @mt_3_shout(ptr %self)"] {
+    // Private helpers are now internal to their generated LLVM module;
+    // the public String method retains its original callable linkage.
+    for needed in ["define internal i64 @fn_0core.twice(", "define i64 @mt_3_shout(ptr %self)"] {
         if !strings.contains(needed) {
             problems.push(format!("core_string_methods.train: `{needed}` is missing from the IR"));
         }

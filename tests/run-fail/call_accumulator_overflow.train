@@ -1,0 +1,7 @@
+// panic: attempt to add with overflow
+fn delta(i: i64) -> i64 { if i == 0 { 0 } else { 1 } }
+depart {
+    let mut a: i64 = 9223372036854775807;
+    for i in 0..2 { a += delta(i as i64); }
+    say(a);
+}

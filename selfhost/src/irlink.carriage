@@ -17,7 +17,9 @@ carriage irlink;
 //     is dropped;
 //   - a function body longer than `big_body()` lines is marked `noinline`:
 //     inlining the large runtime functions everywhere makes clang several
-//     times slower for no measurable gain.
+//     times slower for no measurable gain. The small, checked UTF-8 hot path
+//     is an explicit exception for LLVM, enabling constant propagation and
+//     avoiding redundant wrapper calls. The native module is unchanged.
 //
 // The merge refuses (`ok` false, `why` says why) anything it does not
 // understand: quoted names, metadata, attribute groups, comdats, module asm,
@@ -287,6 +289,24 @@ impl Linker {
         false
     }
 
+    // Only the bundled runtime functions in modules one (rt) and three
+    // (mem), whose hot paths contain checks with out-of-line growth/panic
+    // paths. Do not annotate foreign IR or native output.
+    fn inline_name(&self, k: u64, name: Vec<i64>) -> bool {
+        let s = self.ns[k];
+        let e = self.ne[k];
+        e - s == name.len() && self.starts(s, e, name)
+    }
+
+    fn inline_text_path(&self, k: u64, m: u64) -> bool {
+        if m == 1 { return self.inline_name(k, loader.bytes(String.from("rt_str_push_char"))); }
+        if m != 3 { return false; }
+        self.inline_name(k, loader.bytes(String.from("rt_raw_string_byte"))) ||
+            self.inline_name(k, loader.bytes(String.from("tr_str_try_append_char"))) ||
+            self.inline_name(k, loader.bytes(String.from("tr_utf8_write"))) ||
+            self.inline_name(k, loader.bytes(String.from("tr_str_slot")))
+    }
+
     fn emit(&self, raw: bool) -> Sink {
         let mut out = Sink { raw: raw, text: String.new(), bytes: Vec.new() };
         let mut k: u64 = 0;
@@ -299,14 +319,18 @@ impl Linker {
                 let mut e = s;
                 while self.all[e] != 10 { e += 1; }
                 let mut keep = true;
-                // Where ` noinline` goes: before the final `{` of a big runtime function.
+                // Where an LLVM inlining hint goes: before the final `{`.
                 let mut brace = e;
+                let mut always = false;
                 if k < self.sl.len() && self.sl[k] == s {
                     let kind = self.skind[k];
                     if kind == 2 && self.dropped(k) { keep = false; }
-                    if m > 0 && kind == 1 && e > s && self.all[e - 1] == 123 && !self.has_inline(s, e) && self.big(e, end) {
-                        brace = e - 1;
-                        while brace > s && self.all[brace - 1] == 32 { brace -= 1; }
+                    if m > 0 && kind == 1 && e > s && self.all[e - 1] == 123 && !self.has_inline(s, e) {
+                        always = !raw && self.inline_text_path(k, m);
+                        if always || self.big(e, end) {
+                            brace = e - 1;
+                            while brace > s && self.all[brace - 1] == 32 { brace -= 1; }
+                        }
                     }
                     k += 1;
                 }
@@ -314,8 +338,9 @@ impl Linker {
                     let mut i = s;
                     while i < e {
                         if i == brace {
-                            // " noinline"
-                            let word: Vec<i64> = Vec.from([32, 110, 111, 105, 110, 108, 105, 110, 101]);
+                            // " alwaysinline" / " noinline"
+                            let word = if always { Vec.from([32, 97, 108, 119, 97, 121, 115, 105, 110, 108, 105, 110, 101]) }
+                                       else { Vec.from([32, 110, 111, 105, 110, 108, 105, 110, 101]) };
                             for w in word.slice(0, word.len()) { out.put(w); }
                         }
                         let c = self.all[i];

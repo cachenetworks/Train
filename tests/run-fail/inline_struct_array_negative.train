@@ -1,0 +1,7 @@
+// panic: index out of bounds: the length is 2
+struct Point { x: i64 }
+depart {
+    let v = [Point { x: 0 }; 2];
+    let i: i64 = -1;
+    say(v[i].x);
+}

@@ -1,0 +1,9 @@
+// Fast character append must reject freed slots, even when no growth is needed.
+board rt;
+
+depart {
+    let s = rt.str_new();
+    rt.str_push_char(s, 97);
+    rt.str_free(s);
+    rt.str_push_char(s, 233);
+}

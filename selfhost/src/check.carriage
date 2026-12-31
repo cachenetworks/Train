@@ -3278,6 +3278,7 @@ impl Checker {
         else if mname == String.from("copy") { ps.push(Ty.U64); ps.push(Ty.U64); ps.push(Ty.U64); }
         else if mname == String.from("panic") { ps.push(Ty.Text); ret = Ty.Never; }
         else if mname == String.from("string_addr") { ps.push(Ty.Str); ret = Ty.U64; }
+        else if mname == String.from("string_byte") { ps.push(Ty.Str); ps.push(Ty.U64); ret = Ty.U8; }
         else if mname == String.from("string_from") { ps.push(Ty.U64); ps.push(Ty.U64); ret = Ty.Str; }
         // These take a `Ptr<T>` first; the rest of the types depends on `T`.
         let typed = mname == String.from("size") || mname == String.from("load") || mname == String.from("store");

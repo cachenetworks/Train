@@ -1,0 +1,263 @@
+{
+  "workload": "json",
+  "expected_stdout": "14460656000",
+  "cpu_affinity": "8",
+  "hardware": "AMD EPYC 9V45 96-Core Processor",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 7,
+  "warmups": 2,
+  "executables": {
+    "train-json-clang": {
+      "sha256": "6d19702bc0422e5b188c03829d61e63af8356661603661a601428636473a8711",
+      "median_ms": 83.970959,
+      "min_ms": 78.185489,
+      "max_ms": 86.280148,
+      "runs_ms": [
+        80.829119,
+        84.647325,
+        86.280148,
+        84.710259,
+        81.462991,
+        83.970959,
+        78.185489
+      ]
+    },
+    "rust-json": {
+      "sha256": "40b0be80272e47dcf031d81324c191b53ee37ea25a8d0ea9a27ca14451e1d7ff",
+      "median_ms": 13.185598,
+      "min_ms": 12.167269,
+      "max_ms": 15.091056,
+      "runs_ms": [
+        13.330173,
+        15.091056,
+        12.167269,
+        12.331222,
+        13.185598,
+        12.999406,
+        14.218679
+      ]
+    },
+    "cpp-json": {
+      "sha256": "5ef29afd88086a28f0e1c4c32697d7caeb5ceb3b406e36754794a40eee7ba1c6",
+      "median_ms": 11.867574,
+      "min_ms": 10.57004,
+      "max_ms": 13.25465,
+      "runs_ms": [
+        13.25465,
+        11.941984,
+        11.030869,
+        11.635999,
+        10.57004,
+        11.867574,
+        12.963612
+      ]
+    },
+    "zig-json": {
+      "sha256": "d4c22cdf65c9ec44e275d7603a74a3b66e0f8e2c46012edb4f6981ede8b137f6",
+      "median_ms": 12.937775,
+      "min_ms": 11.68351,
+      "max_ms": 14.532786,
+      "runs_ms": [
+        13.514372,
+        14.532786,
+        12.455907,
+        11.68351,
+        12.422459,
+        14.024586,
+        12.937775
+      ]
+    },
+    "train-json": {
+      "sha256": "515dcbfed687915374b977a8bf75cab8061af90e6a31c6f589f44be4613e3d1e",
+      "median_ms": 136.019391,
+      "min_ms": 123.203236,
+      "max_ms": 155.964152,
+      "runs_ms": [
+        146.486216,
+        142.495659,
+        125.860757,
+        155.964152,
+        123.203236,
+        136.019391,
+        127.408509
+      ]
+    }
+  },
+  "measurements": [
+    {
+      "round": 0,
+      "executable": "train-json-clang",
+      "wall_ms": 80.829119
+    },
+    {
+      "round": 0,
+      "executable": "rust-json",
+      "wall_ms": 13.330173
+    },
+    {
+      "round": 0,
+      "executable": "cpp-json",
+      "wall_ms": 13.25465
+    },
+    {
+      "round": 0,
+      "executable": "zig-json",
+      "wall_ms": 13.514372
+    },
+    {
+      "round": 0,
+      "executable": "train-json",
+      "wall_ms": 146.486216
+    },
+    {
+      "round": 1,
+      "executable": "rust-json",
+      "wall_ms": 15.091056
+    },
+    {
+      "round": 1,
+      "executable": "cpp-json",
+      "wall_ms": 11.941984
+    },
+    {
+      "round": 1,
+      "executable": "zig-json",
+      "wall_ms": 14.532786
+    },
+    {
+      "round": 1,
+      "executable": "train-json",
+      "wall_ms": 142.495659
+    },
+    {
+      "round": 1,
+      "executable": "train-json-clang",
+      "wall_ms": 84.647325
+    },
+    {
+      "round": 2,
+      "executable": "cpp-json",
+      "wall_ms": 11.030869
+    },
+    {
+      "round": 2,
+      "executable": "zig-json",
+      "wall_ms": 12.455907
+    },
+    {
+      "round": 2,
+      "executable": "train-json",
+      "wall_ms": 125.860757
+    },
+    {
+      "round": 2,
+      "executable": "train-json-clang",
+      "wall_ms": 86.280148
+    },
+    {
+      "round": 2,
+      "executable": "rust-json",
+      "wall_ms": 12.167269
+    },
+    {
+      "round": 3,
+      "executable": "zig-json",
+      "wall_ms": 11.68351
+    },
+    {
+      "round": 3,
+      "executable": "train-json",
+      "wall_ms": 155.964152
+    },
+    {
+      "round": 3,
+      "executable": "train-json-clang",
+      "wall_ms": 84.710259
+    },
+    {
+      "round": 3,
+      "executable": "rust-json",
+      "wall_ms": 12.331222
+    },
+    {
+      "round": 3,
+      "executable": "cpp-json",
+      "wall_ms": 11.635999
+    },
+    {
+      "round": 4,
+      "executable": "train-json",
+      "wall_ms": 123.203236
+    },
+    {
+      "round": 4,
+      "executable": "train-json-clang",
+      "wall_ms": 81.462991
+    },
+    {
+      "round": 4,
+      "executable": "rust-json",
+      "wall_ms": 13.185598
+    },
+    {
+      "round": 4,
+      "executable": "cpp-json",
+      "wall_ms": 10.57004
+    },
+    {
+      "round": 4,
+      "executable": "zig-json",
+      "wall_ms": 12.422459
+    },
+    {
+      "round": 5,
+      "executable": "train-json-clang",
+      "wall_ms": 83.970959
+    },
+    {
+      "round": 5,
+      "executable": "rust-json",
+      "wall_ms": 12.999406
+    },
+    {
+      "round": 5,
+      "executable": "cpp-json",
+      "wall_ms": 11.867574
+    },
+    {
+      "round": 5,
+      "executable": "zig-json",
+      "wall_ms": 14.024586
+    },
+    {
+      "round": 5,
+      "executable": "train-json",
+      "wall_ms": 136.019391
+    },
+    {
+      "round": 6,
+      "executable": "rust-json",
+      "wall_ms": 14.218679
+    },
+    {
+      "round": 6,
+      "executable": "cpp-json",
+      "wall_ms": 12.963612
+    },
+    {
+      "round": 6,
+      "executable": "zig-json",
+      "wall_ms": 12.937775
+    },
+    {
+      "round": 6,
+      "executable": "train-json",
+      "wall_ms": 127.408509
+    },
+    {
+      "round": 6,
+      "executable": "train-json-clang",
+      "wall_ms": 78.185489
+    }
+  ]
+}
