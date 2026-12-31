@@ -1,0 +1,8 @@
+// Linked handwritten IR checks GEP index widths and native scalar results
+// independently of the source frontend's own instruction choices.
+unsafe extern "C" fn address_scalar(idx: i64, other: i64) -> i64;
+depart {
+    assert(unsafe("test fixture bounds: two negative offsets within stack arrays") { address_scalar(-2, 11) } == 205);
+    assert(unsafe("test fixture bounds: two negative offsets within stack arrays") { address_scalar(-1, 9) } == 156);
+    say("native address and scalar ok");
+}

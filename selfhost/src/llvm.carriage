@@ -3763,10 +3763,12 @@ impl Emitter {
         let le = self.newlabel();
         self.line("  br label %{lh}");
         self.line("{lh}:");
-        let sh = self.ld(snap);
-        let ln = self.rt(String.from("vec_len"), "i64 {sh}");
+        // vec_slice checks the range and returns a fresh owned handle with
+        // exactly n0 elements. The hidden snapshot cannot be resized by
+        // the source program, even when it mutates the original collection.
+        // Keep checked vec_get in the body; only reuse the proven length.
         let cur0 = self.ld(iv);
-        let c = self.cmp(String.from("slt"), cur0, ln);
+        let c = self.cmp(String.from("slt"), cur0, n0);
         let ci = self.eq_i1(c, String.from("1"));
         self.line("  br i1 {ci}, label %{lb}, label %{le}");
         self.line("{lb}:");
