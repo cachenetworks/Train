@@ -95,3 +95,42 @@ no-edit check remains slightly slower. Remain opt-in while developing
 lower-cost fingerprinting and independently reusable modules. Raw final
 receipts: `results/train-2.5.5-final-uncached-cpu0.json` and
 `results/train-2.5.5-final-incremental-cpu0.json`.
+
+## Buffered fingerprint prototype (not a released compiler)
+
+The experimental source at `d6bde073f042198eb746d29eec38bd8a21792f92`
+keeps full SHA-256 of the actual executing image. It inlines ten constant
+rotate expressions and reads 16 KiB at a time, processing full SHA blocks
+without per-byte stdio or copies. It preserves incomplete-read/close error
+handling and verifies independent known digests, exact padded executable
+hashes, all ten cache regression tests and 39 Depot tests on both backends.
+The new `fread` runtime import is reserved in both compiler checkers.
+
+CPU 0, ten rotated measurements and two warmups, equivalent Linux ELF
+images padded to 6,900,013 bytes (each independently hashed):
+
+| Tool compiled with | Original | Inline rotations | Buffered + inline |
+|---|---:|---:|---:|
+| Native | 83.28 ms | 68.50 ms | 57.76 ms |
+| Clang | 31.98 ms | 31.27 ms | 24.32 ms |
+
+The exact 2.5.5 compiler built all six project tool variants from equivalent
+source, all target the native backend when building the project. Five timed
+trials and one warmup, rotated order; 48 modules x 12 functions, independently
+verified tests and program output. Original-on and buffered-on (incremental
+explicitly enabled) median milliseconds, with no-edit and private-body edit:
+
+| Tool compiled with | Scenario | Check original / buffered | Build original / buffered | Test original / buffered |
+|---|---|---:|---:|---:|
+| Native | No edit | 195.85 / 186.79 | 304.83 / 277.94 | 434.06 / 433.81 |
+| Native | Private edit | 238.21 / 207.63 | 610.37 / 627.84 | 756.43 / 727.84 |
+| Clang | No edit | 104.05 / 100.16 | 175.19 / 161.39 | 257.99 / 255.06 |
+| Clang | Private edit | 123.84 / 117.71 | 319.07 / 322.01 | 452.68 / 416.94 |
+
+SHA image hashing improves 1.44x native and 1.31x clang; no-edit building
+improves 1.10x/1.09x versus the earlier opt-in cache. Edited builds remain
+slower with caching and the prototype does not claim general per-module
+incrementality. See `results/train-cache-sha-prototype-cpu0.json` for all
+individual measurements, inline-only and flag-off variants, and losses.
+Final integrated compiler bootstrap and runtime/platform checks are required
+before publishing this change.
