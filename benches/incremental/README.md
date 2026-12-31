@@ -70,3 +70,28 @@ is still opt-in; it is not a claim of fast per-module incremental builds.
 The next step is lower-cost fingerprinting and independently checked module
 and object reuse rather than enabling the current cache by default. The
 full raw receipts include p95, individual samples and toolchain digests.
+
+### Final corrected candidate repeat
+
+The fixture was repeated with the final corrected compiler (source/seed
+`01bd50fc5a7e15bd00faefc8539d989165b71029`), same CPU 0, actual two
+source-built toolchain executables, identical hashes within the paired
+flag-off/flag-on experiment, three timed trials and one warmup. Every
+ticket and independently expected executable output was checked again.
+
+| Scenario | Check off/on | Test off/on | Build off/on |
+|---|---:|---:|---:|
+| Fresh project | 99.3 / 124.3 | 362.8 / 436.0 | 275.1 / 310.2 |
+| No edit | 101.0 / 108.3 | 356.9 / 260.1 | 261.6 / 167.2 |
+| Private body | 101.1 / 129.4 | 351.8 / 429.4 | 258.0 / 314.0 |
+| Public signature | 103.6 / 132.2 | 381.5 / 429.4 | 254.9 / 322.5 |
+| Transitive body | 101.0 / 126.7 | 364.7 / 439.9 | 257.1 / 306.7 |
+| Manifest | 100.0 / 123.1 | 362.5 / 441.4 | 260.5 / 322.8 |
+| Alternate compiler | 145.2 / 230.4 | 604.2 / 751.7 | 446.2 / 613.4 |
+
+Final no-edit build/test speedups are 1.57x/1.37x respectively. The
+opt-in cache still has overhead for clean checks and changed projects;
+no-edit check remains slightly slower. Remain opt-in while developing
+lower-cost fingerprinting and independently reusable modules. Raw final
+receipts: `results/train-2.5.5-final-uncached-cpu0.json` and
+`results/train-2.5.5-final-incremental-cpu0.json`.

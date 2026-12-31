@@ -596,3 +596,67 @@ sieve checksums): CPU 0 medians 110.73 / 129.27 / 113.77 ms and CPU 8
 runtime to within 3% of the released native baseline on both cores.
 The verification receipt is `benches/results/train-2.5.5-native-sieve-fix-verification.json`.
 Final integrated bootstrap and regression checks are still required.
+
+### Final 2.5.5 validation after the native fix
+
+The final compiler was independently rebuilt from the fixed source and
+both native and clang bootstraps converged byte-for-byte. The exact new
+compiler passed 263 native and 524 clang correctness cases; both installed
+variants passed 129 tool checks, ten incremental-cache checks, no-follow
+cleanup/staging and 39 Depot checks. Typed optimization, dynamic checked
+traps, native address instruction-shape, LLVM CPU/LTO/PGO and unchanged
+instruction-count regression gates passed. The new address regression
+fixture rejects the pre-fix scale-one LEA while preserving all checked
+runtime/ownership tests. Hosted platform checks remain separate.
+
+The unchanged eight original checksum-verified workloads were remeasured
+with the corrected compiler (source and seed `01bd50fc5a7e15bd00faefc8539d989165b71029`)
+on the same two cores, ten rotated measurements + two warmups each.
+Portable clang O2 median speedup against equivalently checked Rust:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 1.88x | 1.85x |
+| sieve | 1.68x | 1.70x |
+| collatz | 1.60x | 1.54x |
+| particles | 1.23x | 1.24x |
+| array bulk | 2.00x | 2.02x |
+| integer formatting | 2.56x | 2.56x |
+| UTF-8 | 1.50x | 1.50x |
+| literals | 2.43x | 2.54x |
+
+Both `--require-beat-checked-rust 2` trials passed all eight workloads.
+Receipts: `benches/results/train-2.5.5-final-checked-rust-cpu0.json` and
+`benches/results/train-2.5.5-final-checked-rust-cpu8.json`. Ordinary Rust
+and the slower native rows are also recorded; this is a scoped comparison,
+not a claim about all workloads or all languages.
+
+The final native compiler was also compared directly to the packaged 2.5.4
+native compiler (`benches/compare_native.py`, same cores, 10+2 each).
+The candidate-to-baseline speedups were:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 0.964x | 0.925x |
+| sieve | 0.997x | 0.973x |
+| collatz | 0.988x | 1.024x |
+| particles | 0.997x | 1.011x |
+| array bulk | 0.969x | 0.989x |
+| integer formatting | 1.008x | 1.024x |
+| UTF-8 | 1.079x | 1.063x |
+| literals | 1.022x | 1.021x |
+
+The prior repeatable native sieve regression is gone. The first native
+Fibonacci cohort had a small slowdown, including 7.5% on CPU 8; a focused
+30-measurement rotated repeat produced 23.91/23.62 ms (CPU 0) and
+23.83/23.51 ms (CPU 8, baseline/candidate), so that slowdown did not
+reproduce. Record both cohorts, not just the better one. Raw receipts:
+`benches/results/train-2.5.5-final-native-cpu0.json`,
+`benches/results/train-2.5.5-final-native-cpu8.json` and
+`benches/results/train-2.5.5-final-fib-repeat.json`.
+
+The final corrected candidate also repeated paired developer latency;
+no-edit native builds improve 1.57x and tests 1.37x with explicit
+`--incremental`. Fresh/edited projects still incur overhead. See
+[`benches/incremental/README.md`](benches/incremental/README.md) and the
+final raw receipts there.
