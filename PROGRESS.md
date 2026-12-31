@@ -1,8 +1,9 @@
 # Progress
 
-**Current version:** 2.5.2 (see the [changelog](CHANGELOG.md)), with faster
-bulk array operations and text formatting, wider Depot and concurrency
-validation, and an automated Rust benchmark comparison. Before it: 2.5.1
+**Current version:** 2.5.3 (see the [changelog](CHANGELOG.md)), with checked
+scalar and aggregate fast paths, bounded text storage, and reproducible
+LLVM-release benchmark comparisons. Before it: 2.5.2, with bulk array and
+text improvements and more validation; 2.5.1
 (2026-12-27), which lets imports take and return C structs by value (D-121),
 and 2.5.0 (2026-12-27), the rest of the C interface:
 pointers, C structs and unions, callbacks, variable arguments and `train bind`

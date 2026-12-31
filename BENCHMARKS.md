@@ -211,6 +211,34 @@ and match the selected optimization profile rather than choosing per workload.
 Native backend timings are recorded in the receipts as separate profiles,
 not as LLVM release-profile wins.
 
+## Results — 2026-12-31, checked reduction follow-up (D-125)
+
+Same shared Linux x86-64 AMD EPYC 9V45 and checked compiler profiles as
+above. Candidate source tree `f6bbd9ca4b71fcb9ece24bbed163ffd01a4be0d9`
+(GitHub PR #21 head `9a9e68bfa8e640f74fe49931f75f2c5f37ca96f6`);
+the compiler was built from regenerated seeds. Both CPU 0 and CPU 8 trials
+used 20 rotated timed runs and two warmups per executable. The earlier loss
+is retained above. All checksums matched in both trials. The shared host
+was not fully idle; the tightest separation (particles) is 9% in the second
+trial, so results are evidence for these particular workloads, not a claim
+of universal superiority or of native-backend performance.
+
+| Benchmark | CPU 0 Train (ms) | CPU 0 checked Rust (ms) | CPU 8 Train (ms) | CPU 8 checked Rust (ms) |
+|---|---:|---:|---:|---:|
+| `fib` | 18.98 | 34.27 | 18.80 | 34.98 |
+| `sieve` | 41.58 | 89.38 | 37.05 | 64.96 |
+| `collatz` | 128.85 | 195.45 | 120.57 | 185.37 |
+| `particles` | 18.52 | 21.51 | 18.27 | 19.98 |
+| `array_bulk` | 21.04 | 46.70 | 18.95 | 37.63 |
+| `format_int` | 57.25 | 160.10 | 53.20 | 130.18 |
+| `utf8_bulk` | 34.92 | 53.05 | 33.18 | 47.55 |
+| `literal_bulk` | 7.76 | 12.14 | 8.30 | 13.11 |
+
+Both independent checked Rust benchmark gates passed. The unrounded,
+checksum-verified source-candidate receipts are in `benches/results/`.
+The versioned build and platform packaging must still be verified before
+publication.
+
 ## Results — 2026-12-24, the Train-written compiler
 
 Environment:

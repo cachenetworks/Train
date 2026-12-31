@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-31
+
+Checked performance optimizations. The same eight benchmark workloads
+finished faster than checked Rust in two separate 20-run trials on the
+reported shared Linux host; see BENCHMARKS.md for scope and limitations.
+
 - The Train-written compiler emits longer static string-literal runs as
   immutable UTF-8 constants and copies them into an owned string in one
   operation, including embedded NULs and escapes. Interpolation remains ordered.
