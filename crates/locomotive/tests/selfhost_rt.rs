@@ -61,10 +61,9 @@ fn train_runtime_matches_expected_output() {
 
     // The vector fast path's errors must link and behave identically when
     // rt.carriage is compiled by the Rust reference rather than trainself.
-    for (source, message) in [
-        ("check_vec_range.train", "vec handle out of range"),
-        ("check_vec_freed.train", "use of a freed Vec"),
-    ] {
+    for (source, message) in
+        [("check_vec_range.train", "vec handle out of range"), ("check_vec_freed.train", "use of a freed Vec")]
+    {
         let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
         build.arg(rt.join(source));
         for object in &objects {
