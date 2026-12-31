@@ -1,0 +1,37 @@
+// Measure the project compiler's actual file shim, not the OS page cache
+// alone. The harness supplies a deterministic file of known content.
+unsafe extern "C" fn loco_path_clear();
+unsafe extern "C" fn loco_path_push(byte: i32);
+unsafe extern "C" fn loco_file_open() -> i32;
+unsafe extern "C" fn loco_file_next_buffered(limit: u64) -> i32;
+unsafe extern "C" fn loco_file_close();
+
+depart {
+    let path = String.from("file-read-fixture.bin");
+    let mut total: u64 = 0;
+    let mut count: u64 = 0;
+    let mut rep: u64 = 0;
+    while rep < 4 {
+        unsafe("reset the shim path") { loco_path_clear(); };
+        let n = path.len();
+        let mut i: u64 = 0;
+        while i < n {
+            let b = path.byte(i) as i32;
+            unsafe("append one path byte") { loco_path_push(b); };
+            i += 1;
+        }
+        assert(unsafe("open the deterministic fixture") { loco_file_open() } == 1);
+        let mut remaining: u64 = 2097170;
+        loop {
+            let b = unsafe("read a byte from the open stream") { loco_file_next_buffered(remaining) };
+            if b < 0 { break; }
+            count += 1;
+            total += b as u64;
+            remaining -= 1;
+        }
+        assert(remaining == 1);
+        unsafe("close the stream") { loco_file_close(); };
+        rep += 1;
+    }
+    say("{count} {total}");
+}

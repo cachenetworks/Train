@@ -13,6 +13,7 @@ unsafe extern "C" fn loco_path_clear();
 unsafe extern "C" fn loco_path_push(byte: i32);
 unsafe extern "C" fn loco_file_open() -> i32;
 unsafe extern "C" fn loco_file_next() -> i32;
+unsafe extern "C" fn loco_file_next_buffered(limit: u64) -> i32;
 unsafe extern "C" fn loco_file_close();
 unsafe extern "C" fn loco_env_railway(index: i32) -> i32;
 
@@ -333,14 +334,15 @@ struct Streamer { bytes: Vec<i64> }
 impl Streamer {
     fn batch(&mut self) -> bool {
         let mut i = 0;
-        while i < 128 {
-            let byte = unsafe("loco_file_next reads one byte of the open file") { loco_file_next() };
+        let mut remaining = lexer.max_source_bytes() + 1 - self.bytes.len();
+        while i < 128 && remaining > 0 {
+            let byte = unsafe("reads a full-stream byte within the remaining source budget") { loco_file_next_buffered(remaining) };
             if byte < 0 { return false; }
             self.bytes.push(byte as i64);
-            if self.bytes.len() > lexer.max_source_bytes() { return false; }
+            remaining -= 1;
             i += 1;
         }
-        true
+        remaining > 0
     }
 }
 

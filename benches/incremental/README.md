@@ -170,3 +170,23 @@ taskset -c 0 python benches/incremental/compare_tools.py \
   --backend native --runs 5 --warmups 1 --report paired.json
 ```
 Raw receipt: `results/train-cache-lookup-prototype-cpu0.json`.
+
+The next guard-only source (`ef3894a1ca3fb8567b5db41383112f9bb3b7dfba`)
+skips owned cache-key arguments and cache writes only when the cache is
+off or no valid key exists. Enabled keys still include every input.
+This avoids unnecessary by-value copies without changing normal caching.
+Same exact experimental methodology, compared with the lookup-only tool:
+
+| Cache | Scenario | Check baseline / guard | Test baseline / guard | Build baseline / guard |
+|---|---|---:|---:|---:|
+| Off | No edit | 154.69 / 152.64 | 637.30 / 648.24 | 465.17 / 482.10 |
+| Off | Private edit | 152.34 / 154.86 | 627.30 / 629.40 | 492.14 / 462.26 |
+| On | No edit | 193.08 / 191.00 | 430.54 / 427.65 | 301.47 / 296.94 |
+| On | Private edit | 222.21 / 213.61 | 779.33 / 754.09 | 608.13 / 596.44 |
+
+Mixed low-single-digit differences; in this cohort uncached private build
+improved 1.06x while uncached no-edit build slowed about 4%. Twelve
+incremental tests, including newly added closer-file/platform resolution
+changes without editing the boarding file, 39 Depot cases and link-safe
+cleanup passed. Raw receipt:
+`results/train-cache-disabled-guard-cpu0.json`.

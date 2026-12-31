@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -62,6 +63,12 @@ int loco_file_next(void) {
         exit(102);
     }
     return byte;
+}
+
+/* The legacy C shim keeps the same bounded full-stream ABI; it does not
+ * need the LLVM implementation's buffered optimization. */
+int loco_file_next_buffered(uint64_t limit) {
+    return limit ? loco_file_next() : -1;
 }
 
 void loco_file_close(void) {

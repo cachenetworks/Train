@@ -38,13 +38,16 @@ def verify_helpers(inst, tmp, backend):
         shutil.copy2(path, src / path.name)
     main = src / 'main.train'
     shutil.copy2(ROOT / 'tests/native/cache_helpers.train', main)
+    for size in (0, 1, 3, 127, 128, 129, 16383, 16384, 16385, 32768, 32769):
+        (src / f'bytes-{size}.bin').write_bytes(bytes_for(size, 37, 11))
+    (src / 'directory').mkdir()
     exe = src / 'check'
     argv = [str(inst / 'trainself'), str(main), '--backend', backend,
             '--rt', str(inst / 'rt'), '-o', str(exe)]
     for name in ('fs.ll', 'fs_unix.ll', 'io.ll', 'cli.ll'):
         argv.extend(['--link', str(inst / 'rt' / name)])
     subprocess.run(argv, check=True)
-    result = subprocess.run([str(exe)], capture_output=True, text=True, check=True,
+    result = subprocess.run([str(exe)], cwd=src, capture_output=True, text=True, check=True,
                             env={**os.environ, 'TRAIN_STATS': '1'})
     if result.stdout != 'cache helpers passed\n' or 'live strings=0 vecs=0 boxes=0' not in result.stderr:
         raise RuntimeError(f'cache helper parity failed: {result.stdout}{result.stderr}')
