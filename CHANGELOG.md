@@ -14,6 +14,8 @@ minor versions may contain breaking changes.
   at the build root. Cover the behavior with isolated regression fixtures.
 - Use private unique directories for Depot staging and no-follow temporary
   cleanup; refuse redirected package directories and protect existing data.
+- Reserve the platform C symbols used by the cleanup runtime in both
+  compilers, preventing user exports from replacing runtime calls.
 
 ### Performance
 

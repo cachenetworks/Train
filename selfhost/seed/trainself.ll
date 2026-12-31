@@ -22826,7 +22826,7 @@ entry:
   %r7722 = call i64 @rt_str_new()
   store i64 %r7722, ptr %t7723
   %r7725 = load i64, ptr %t7723
-  %r7726 = call i64 @rt_str_push_bytes(i64 %r7725, i64 ptrtoint (ptr @.str7724 to i64), i64 981)
+  %r7726 = call i64 @rt_str_push_bytes(i64 %r7725, i64 ptrtoint (ptr @.str7724 to i64), i64 1087)
   %r7727 = load i64, ptr %t7723
   ret i64 %r7727
 }
@@ -525998,7 +525998,7 @@ L360798:
 @.str7598 = private unnamed_addr constant [24 x i8] c"__stdio_common_vsprintf\00"
 @.str7650 = private unnamed_addr constant [7 x i8] c"train_\00"
 @.str7698 = private unnamed_addr constant [9 x i8] c"__train_\00"
-@.str7724 = private unnamed_addr constant [982 x i8] c"AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFinalPathNameByHandleA GetProcAddress LoadLibraryA LocalFree QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access arc4random_buf atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrandom getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open opendir printf putchar puts raise rand_s read readdir readlink realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname waitpid write\00"
+@.str7724 = private unnamed_addr constant [1088 x i8] c"AcquireSRWLockExclusive AddVectoredExceptionHandler CloseHandle CreateFileA CreateProcessA DeleteFileA FindClose FindFirstFileA FindNextFileA GetCurrentProcess GetExitCodeProcess GetFileAttributesA GetFileInformationByHandle GetFinalPathNameByHandleA GetLastError GetProcAddress LoadLibraryA LocalFree QueryPerformanceCounter QueryPerformanceFrequency ReleaseSRWLockExclusive RemoveDirectoryA SetThreadStackGuarantee SleepConditionVariableSRW TerminateProcess WaitForSingleObject WakeAllConditionVariable _exit access arc4random_buf atexit bcmp calloc chmod clock_gettime close closedir dlsym dup dup2 exit fchmod fclose fdopen fdopendir ferror fflush fgetc flockfile fopen fprintf fputc free freopen funlockfile fwrite getcwd getenv getrandom getrlimit isatty kill lseek malloc memchr memcmp memcpy memmove memset mkdir nanosleep open openat opendir printf putchar puts raise rand_s read readdir readlink readlinkat realloc realpath remove rename rewind rmdir setrlimit sigaction sigaltstack signal snprintf stderr stdin stdout strfromd strlen strtod system uname unlinkat waitpid write\00"
 @.str7730 = private unnamed_addr constant [582 x i8] c"alignas alignof and asm auto bool case catch char char16_t char32_t char8_t class co_await co_return co_yield compl concept const consteval constexpr constinit decltype default delete do double dynamic_cast explicit export extern float friend goto inline int linux long mutable namespace new noexcept not nullptr operator or private protected public register reinterpret_cast requires restrict short signed sizeof static static_assert static_cast switch template this thread_local throw try typedef typeid typename typeof union unix unsigned using virtual void volatile wchar_t xor\00"
 @.str8014 = private unnamed_addr constant [7 x i8] c"train_\00"
 @.str8022 = private unnamed_addr constant [4 x i8] c"rt_\00"
