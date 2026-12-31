@@ -90,7 +90,7 @@ def main():
     clang=os.environ.get('TRAIN_CLANG','clang')
     cpu=platform.processor()
     if Path('/proc/cpuinfo').exists():cpu=next((l.split(':',1)[1].strip() for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('model name')),cpu)
-    report={'schema':1,'verify_only':a.verify_only,'trainself_sha256':sha(compiler),'clang_version':subprocess.check_output([clang,'--version'],text=True),'profdata_version':subprocess.check_output([a.profdata,'--version'],text=True),'platform':platform.platform(),'cpu':cpu,'cpu_affinity':sorted(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else None,'runs':a.runs if not a.verify_only else 0,'warmups':a.warmups if not a.verify_only else 0,'workloads':{}}
+    report={'schema':1,'verify_only':a.verify_only,'trainself_sha256':sha(compiler),'clang_version':'\n'.join(line for line in subprocess.check_output([clang,'--version'],text=True).splitlines() if not line.startswith('InstalledDir:')),'profdata_version':subprocess.check_output([a.profdata,'--version'],text=True),'platform':platform.platform(),'cpu':cpu,'cpu_affinity':sorted(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else None,'runs':a.runs if not a.verify_only else 0,'warmups':a.warmups if not a.verify_only else 0,'workloads':{}}
     with tempfile.TemporaryDirectory(prefix='train-llvm-cohort-') as td:
         for name in dict.fromkeys(a.only or WORKLOADS):
             src,expected=WORKLOADS[name];report['workloads'][name]=cohort(name,src,expected,compiler,a.profdata,Path(td),env,a.runs,a.warmups,a.verify_only)

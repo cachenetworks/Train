@@ -251,7 +251,7 @@ def main():
         report = {"platform": platform.platform(), "processor": processor,
                   "commit": version(shutil.which("git"), ["-C", ROOT, "rev-parse", "HEAD"]),
                   "tracked_changes": version(shutil.which("git"), ["-C", ROOT, "status", "--porcelain", "--untracked-files=no"]),
-                  "clang": version(clang, ["--version"]), "rustc": version(rustc, ["--version"]),
+                  "clang": "\n".join(line for line in (version(clang, ["--version"]) or "").splitlines() if not line.startswith("InstalledDir:")), "rustc": version(rustc, ["--version"]),
                   "trainself_sha256": trainself_sha256, "runs": args.runs, "warmups": args.warmups,
                   "trainself_optimization_levels": args.trainself_opt or [1, 2],
                   "trainself_profile_flags": {str(level): trainself_flags(level, args.legacy_opt_flags) for level in args.trainself_opt or [1, 2]},

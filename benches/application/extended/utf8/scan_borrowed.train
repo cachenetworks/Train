@@ -1,0 +1,90 @@
+// Borrowed-method variant of the complete in-memory TSV scan: numeric fields, Unicode scalar decoding,
+// strict tab/newline delimiters, and a rolling scalar checksum.
+// Free-function reference parameters are unsupported in Train 2.5.4.
+// An immutable receiver avoids copying the corpus every scan.
+struct Scanner { data: String }
+impl Scanner {
+    fn scan(&self) -> u64 {
+        let n = self.data.len();
+        let mut i: u64 = 0;
+        let mut h: u64 = 0;
+        let mut rows: u64 = 0;
+        while i < n {
+            let mut id: u64 = 0;
+            let mut digits: u64 = 0;
+            while i < n && self.data.byte(i) >= 48 && self.data.byte(i) <= 57 {
+                id = id * 10 + self.data.byte(i) as u64 - 48;
+                digits += 1;
+                assert(digits <= 6);
+                i += 1;
+            }
+            assert(digits > 0 && i < n && self.data.byte(i) == 9);
+            i += 1;
+
+            let mut text_hash: u64 = 0;
+            let mut count: u64 = 0;
+            while i < n && self.data.byte(i) != 9 {
+                let leading = self.data.byte(i) as u64;
+                let mut code = leading;
+                let mut width: u64 = 1;
+                let mut minimum: u64 = 0;
+                if leading >= 128 {
+                    if leading >= 194 && leading <= 223 {
+                        code = leading - 192;
+                        width = 2;
+                        minimum = 128;
+                    } else if leading >= 224 && leading <= 239 {
+                        code = leading - 224;
+                        width = 3;
+                        minimum = 2048;
+                    } else {
+                        assert(leading >= 240 && leading <= 244);
+                        code = leading - 240;
+                        width = 4;
+                        minimum = 65536;
+                    }
+                    assert(i + width <= n);
+                    let mut k: u64 = 1;
+                    while k < width {
+                        let part = self.data.byte(i + k) as u64;
+                        assert(part >= 128 && part <= 191);
+                        code = code * 64 + part - 128;
+                        k += 1;
+                    }
+                    assert(code >= minimum && code <= 1114111 && (code < 55296 || code > 57343));
+                }
+                assert(code != 10 && code != 13);
+                i += width;
+                count += 1;
+                text_hash = (text_hash * 31 + code) % 1000000007;
+            }
+            assert(i < n && self.data.byte(i) == 9 && count > 0);
+            i += 1;
+
+            let mut amount: u64 = 0;
+            digits = 0;
+            while i < n && self.data.byte(i) >= 48 && self.data.byte(i) <= 57 {
+                amount = amount * 10 + self.data.byte(i) as u64 - 48;
+                digits += 1;
+                assert(digits <= 5);
+                i += 1;
+            }
+            assert(digits > 0 && i < n && self.data.byte(i) == 10);
+            i += 1;
+            h = (h * 131 + id * 7 + amount * 13 + text_hash + count * 29) % 1000000007;
+            rows += 1;
+        }
+        assert(rows == 2048);
+        h
+    }
+}
+depart {
+    let s = Scanner { data: corpus() };
+    let mut total: u64 = 0;
+    let mut r: u64 = 0;
+    while r < 64 {
+        total = (total + s.scan()) % 1000000007;
+        r += 1;
+    }
+    say("131072 {total}");
+}

@@ -3,7 +3,7 @@
   "processor": "AMD EPYC 9V45 96-Core Processor",
   "commit": "2c937b888132ef787dbe46de215427280159486c",
   "tracked_changes": "M  .github/workflows/bootstrap.yml\nM  .github/workflows/ci.yml\nM  .github/workflows/platforms-macos.yml\nM  .github/workflows/platforms-windows.yml\nM  .github/workflows/toolchain-linux.yml\nM  BENCHMARKS.md\nA  benches/incremental/README.md\nA  benches/incremental/results/train-2.5.4-packaged-native-baseline.json\nA  benches/incremental/run.py\nA  benches/incremental/test_run.py\nM  benches/run.py\nM  benches/test_run.py\nA  scripts/check_opt_levels.py\nM  selfhost/src/train.train\nM  selfhost/src/trainself.train",
-  "clang": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: /workspace/scratch/574546c6768b/portable-clang/root/usr/lib/llvm-19/bin",
+  "clang": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix",
   "rustc": "rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)",
   "trainself_sha256": "66d4a336c192e64f8ba6bbae97e342c516fc95bfff2b5397668b108101f6318d",
   "runs": 10,

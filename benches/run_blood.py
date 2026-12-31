@@ -23,7 +23,7 @@ RELEASE_URL = "https://github.com/anomalyco/blood/releases/tag/v0.0.28"
 
 def execute(cmd, *, cwd=None, env=None):
     start = time.perf_counter()
-    result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=240)
     return result, time.perf_counter() - start
 
 
@@ -72,6 +72,19 @@ def version(exe, flag="--version"):
     return require(result, exe)
 
 
+def portable_receipt(value, replacements):
+    if isinstance(value, str):
+        for before, after in sorted(replacements.items(), key=lambda item: -len(item[0])):
+            if before:
+                value = value.replace(before, after)
+        return value
+    if isinstance(value, dict):
+        return {k: portable_receipt(v, replacements) for k, v in value.items()}
+    if isinstance(value, list):
+        return [portable_receipt(v, replacements) for v in value]
+    return value
+
+
 def run(args):
     blood = str(Path(args.blood).resolve())
     train = str(Path(args.trainself).resolve())
@@ -88,6 +101,9 @@ def run(args):
         if not shutil.which("taskset"):
             raise RuntimeError("--cpu requires taskset")
         prefix = ["taskset", "-c", str(args.cpu)]
+    gnu_time = shutil.which("time")
+    if gnu_time and "GNU Time" not in version(gnu_time):
+        gnu_time = None
     env = dict(os.environ, BLOOD_CPU="generic", BLOOD_JOBS="1", BLOOD_OBJ_CACHE="0",
                BLOOD_CC=clang, TRAIN_CLANG=clang)
     report = {"versions": versions, "blood_release": RELEASE_URL,
@@ -100,8 +116,12 @@ def run(args):
     # Record effective affinity, even when no explicit pin was selected.
     if hasattr(os, "sched_getaffinity"):
         report["available_cpus"] = sorted(os.sched_getaffinity(0))
+    replacements = {blood:"<blood>", train:"<trainself>", rust:"<rustc>", clang:"<clang>",
+                    str(BENCH.parent):"<repo>", str(Path.home()):"<home>",
+                    str(Path(clang).parent):"<clang-bin>"}
     try:
         with tempfile.TemporaryDirectory(prefix="train-blood-") as temp:
+            replacements[temp] = "<work>"
             work = Path(temp)
             for name, expected in EXPECTED.items():
                 rows = report["workloads"][name] = {}
@@ -151,9 +171,9 @@ def run(args):
                     row = rows[label]
                     samples = row["samples_seconds"]
                     row.update(median_seconds=statistics.median(samples), p95_seconds=p95(samples))
-                    if Path("/usr/bin/time").is_file():
+                    if gnu_time:
                         rssfile = base / "rss.txt"
-                        checked(prefix + ["/usr/bin/time", "-f", "%M", "-o", str(rssfile), executables[label]], expected)
+                        checked(prefix + [gnu_time, "-f", "%M", "-o", str(rssfile), executables[label]], expected)
                         row["peak_rss_kib"] = int(rssfile.read_text().strip())
                     else:
                         row["peak_rss_kib"] = None
@@ -169,7 +189,7 @@ def run(args):
                     else:
                         row["heap"] = None
     finally:
-        Path(args.json_report).write_text(json.dumps(report, indent=2) + "\n")
+        Path(args.json_report).write_text(json.dumps(portable_receipt(report, replacements), indent=2) + "\n")
     if not args.verify_only:
         print("| benchmark | profile | compile ms | median ms | p95 ms | bytes | peak RSS KiB | allocations | Train speedup |")
         print("|---|---|---:|---:|---:|---:|---:|---:|---:|")

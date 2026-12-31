@@ -2,7 +2,7 @@
   "schema": 1,
   "verify_only": true,
   "trainself_sha256": "7e3c365305e0f0dee2d81ee6d18e65edb1de33d6856b864628f3ce8ea30498e8",
-  "clang_version": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: /workspace/scratch/574546c6768b/portable-clang/root/usr/lib/llvm-19/bin\n",
+  "clang_version": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix",
   "profdata_version": "Debian LLVM version 19.1.7\n  Optimized build.\n",
   "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
   "cpu": "AMD EPYC 9V45 96-Core Processor",
