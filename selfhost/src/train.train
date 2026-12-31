@@ -26,6 +26,7 @@ board tar;
 board registry;
 board irlink;
 board native;
+board incremental;
 
 // `train`, the Train project tool, written in Train (a port of
 // crates/train-cli). Built by `trainself`:
@@ -158,6 +159,8 @@ struct Opts {
     file: Vec<i64>,
     // `assemble --lib`: build a shared library of `src/lib.carriage`.
     lib: bool,
+    incremental: bool,
+    affected_source: Vec<i64>,
 }
 
 struct OptsOut {
@@ -201,6 +204,8 @@ fn new_opts() -> Opts {
         auto_native: false,
         file: Vec.new(),
         lib: false,
+        incremental: false,
+        affected_source: Vec.new(),
     }
 }
 
@@ -264,6 +269,14 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
         else if is(a, String.from("--no-core")) { o.no_core = true; }
         else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
+        else if is(a, String.from("--incremental")) { o.incremental = true; }
+        else if is(a, String.from("--no-incremental")) { o.incremental = false; }
+        else if is(a, String.from("--affected-source")) {
+            if !more || !is(cmd, String.from("test")) { return opts_fail(String.from("--affected-source FILE goes with test")); }
+            if o.affected_source.len() > 0 { return opts_fail(String.from("--affected-source may be given once")); }
+            o.affected_source = argument(n);
+            n += 1;
+        }
         else if is(a, String.from("--cpu")) || is(a, String.from("--lto")) || is(a, String.from("--pgo-generate")) || is(a, String.from("--pgo-use")) {
             if !more { return opts_fail(String.from("LLVM profile option needs a value")); }
             let v = argument(n);
@@ -433,10 +446,11 @@ struct Proj {
     pkgs: Vec<freight.Resolved>,
     // The core library and Railway; filled in by `project`.
     libs: driver.Libs,
+    cache: incremental.Cache,
 }
 
 fn no_project(msg: String) -> Proj {
-    Proj { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m, pkgs: Vec.new(), libs: driver.no_libs() }
+    Proj { ok: false, err: msg, root: Vec.new(), m: manifest.parse(sys.b(String.from(""))).m, pkgs: Vec.new(), libs: driver.no_libs(), cache: incremental.off() }
 }
 
 fn find_project(locked_only: bool) -> Proj {
@@ -460,7 +474,7 @@ fn of_found(f: project.Found) -> Proj {
             pkgs.push(freight.Resolved { name: f.m.name, version: f.m.version, root: f.root, checksum: Vec.new(), depot: false, native: Vec.new() });
         }
     }
-    Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: pkgs, libs: driver.no_libs() }
+    Proj { ok: true, err: String.new(), root: f.root, m: f.m, pkgs: pkgs, libs: driver.no_libs(), cache: incremental.off() }
 }
 
 // The project of the working directory, with the libraries the options name;
@@ -473,7 +487,52 @@ fn with_libs(o: Opts, found: Proj) -> Proj {
     let mut p = found;
     if !p.ok { tool_error(p.err); }
     p.libs = driver.with_switches(driver.find_libs(o.core, o.railway, o.no_railway, own_dir()), o.unstable_raw, o.no_core);
+    p.cache = project_cache(o, p);
     p
+}
+
+fn cache_manifest(root: Vec<i64>, name: String) -> Vec<i64> {
+    let read = sys.read(sys.join_native(root, sys.b(name)));
+    if !read.found { return Vec.from([0]); }
+    sys.cat(Vec.from([1]), incremental.digest(read.bytes))
+}
+
+fn project_cache(o: Opts, p: Proj) -> incremental.Cache {
+    if !o.incremental || !o.native || o.lib || o.debug_info || profiles.chosen(o.llvm_profile) || !native_target() || p.root.len() == 0 {
+        return incremental.off();
+    }
+    // Read the actual running Linux image, not a mutable pathname supplied
+    // by the environment. The resolved project/package metadata is fresh.
+    let compiler_hash = sys.image_sha();
+    if compiler_hash.len() != 64 { return incremental.off(); }
+    let manifest_hash = cache_manifest(p.root, String.from("manifest.freight"));
+    let lock_hash = cache_manifest(p.root, String.from("freight.lock"));
+    let mut fields = loader.new_table();
+    let mut i: u64 = 0;
+    while i < p.pkgs.len() {
+        let d = p.pkgs[i];
+        fields.add(d.name);
+        fields.add(d.version);
+        fields.add(d.root);
+        fields.add(d.checksum);
+        fields.add(cache_manifest(d.root, String.from("manifest.freight")));
+        fields.add(cache_manifest(d.root, String.from("freight.lock")));
+        i += 1;
+    }
+    sys.sha_start();
+    incremental.field(compiler_hash);
+    incremental.field(p.root);
+    incremental.field(manifest_hash);
+    incremental.field(lock_hash);
+    incremental.field(o.target);
+    sys.sha_add_u64(if o.has_target { 1 } else { 0 });
+    sys.sha_add_u64(if o.release { 1 } else { 0 });
+    sys.sha_add_u64(o.opt_level as u64);
+    sys.sha_add_u64(if o.strict { 1 } else { 0 });
+    sys.sha_add_u64(fields.size());
+    i = 0;
+    while i < fields.size() { incremental.field(fields.get(i)); i += 1; }
+    incremental.open(p.root, sys.sha_hex())
 }
 
 // What a source file run on its own can board: everything its project can,
@@ -637,7 +696,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         tool_error("cannot read `{shown}`: {why}");
     }
     // One front-end pass: with debug information when the IR is wanted.
-    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
+    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), Vec.new(), p.libs) } else { driver.compile_incremental(request(p, entry), !want_ir, Vec.new(), p.libs, loader.new_table(), loader.new_table(), p.cache) };
     show_diags(o, p, built, p.root.len() > 0);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -809,8 +868,13 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
         let shown = sys.t(obj_dir);
         return "cannot create `{shown}`";
     }
-    let ir_path = sys.cat(sys.join_native(obj_dir, base_name(exe)), sys.b(String.from(".ll")));
+    // Native linker inputs are private per invocation: never read a shared
+    // .ll file from another simultaneous build into a cache record.
+    let mut ir_dir = obj_dir;
+    if o.native { ir_dir = private_dir(String.from("train-native-ir-")); }
+    let ir_path = sys.cat(sys.join_native(ir_dir, base_name(exe)), sys.b(String.from(".ll")));
     if !driver.write_ir(ir_path, ir) {
+        if o.native { sys.clean_tree(ir_dir); }
         let shown = sys.t(ir_path);
         return "cannot write `{shown}`";
     }
@@ -819,10 +883,12 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     let bridges = clib.bridges(ir);
     if o.native {
         if bridges.len() > 0 {
-            sys.remove(ir_path);
+            sys.clean_tree(ir_dir);
             return clib.no_bridges();
         }
-        return link_native(o, p, ir_path, rt, exe);
+        let err = link_native(o, p, ir_path, rt, exe);
+        sys.clean_tree(ir_dir);
+        return err;
     }
     if clang_missing() {
         sys.remove(ir_path);
@@ -911,14 +977,31 @@ fn link_native(o: Opts, p: Proj, ir_path: Vec<i64>, rt: Vec<i64>, exe: Vec<i64>)
     parts.add(sys.join_native(rt, sys.b(String.from("mem.ll"))));
     parts.add(sys.join_native(rt, sys.b(String.from("exit.ll"))));
     parts.add(sys.join_native(rt, sys.b(String.from("platform_unix.ll"))));
-    let whole = irlink.merge_bytes(parts);
+    let mut sources = loader.new_table();
+    if p.cache.dir.len() > 0 {
+        let mut i: u64 = 0;
+        while i < parts.size() {
+            let read = sys.read(parts.get(i));
+            if !read.found { break; }
+            sources.add(read.bytes);
+            i += 1;
+        }
+    }
+    let whole = if sources.size() == parts.size() { irlink.merge_preloaded_bytes(parts, sources) } else { irlink.merge_bytes(parts) };
     sys.remove(ir_path);
     if !whole.ok { return "`--backend native` needs the IR modules merged into one, which failed: {whole.why}"; }
-    let built = native.build(whole.bytes);
-    if !built.ok { return "the native back end cannot translate this program ({built.why}); use `--backend clang`"; }
+    let k = incremental.image_key(p.cache, parts, sources, whole.bytes);
+    let hit = incremental.get(p.cache, k);
+    let mut image = hit.bytes;
+    if !hit.found || image.len() < 64 || !sys.starts_with(image, Vec.from([127, 69, 76, 70, 2, 1])) {
+        let built = native.build(whole.bytes);
+        if !built.ok { return "the native back end cannot translate this program ({built.why}); use `--backend clang`"; }
+        image = built.image;
+        incremental.put(p.cache, k, image);
+    }
     // A new file, so that an executable that is running is not written into.
     sys.remove(exe);
-    let wrote = sys.write(exe, built.image);
+    let wrote = sys.write(exe, image);
     let marked = sys.make_executable(exe);
     if !wrote || !marked {
         let shown = sys.t(exe);
@@ -1369,6 +1452,7 @@ struct Case {
     name: String,
     text: Vec<i64>,
     parsed: Named,
+    affected: bool,
 }
 
 fn case_id(c: Case) -> Vec<i64> {
@@ -1396,20 +1480,16 @@ fn case_stem(id: Vec<i64>) -> Vec<i64> {
 fn build_ticket(o: Opts, p: Proj, ticket: Vec<i64>, text: Vec<i64>, want_ir: bool) -> driver.Built {
     let src = sys.join_native(p.root, sys.b(String.from("src")));
     let mut entry = ticket;
-    let mut temp = false;
-    if sys.is_dir(src) {
-        entry = sys.join_native(src, sys.b(String.from("ticket-entry.train")));
-        temp = true;
+    if sys.is_dir(src) { entry = sys.join_native(src, sys.b(String.from("ticket-entry.train"))); }
+    let mut keys = loader.new_table();
+    let mut sources = loader.new_table();
+    keys.add(loader.path_key(entry, false));
+    sources.add(text);
+    if want_ir && o.release && !o.native {
+        driver.compile_release_overlay(request(p, entry), ticket, p.libs, keys, sources)
+    } else {
+        driver.compile_incremental(request(p, entry), !want_ir, ticket, p.libs, keys, sources, p.cache)
     }
-    if temp && !sys.write(entry, text) {
-        let shown = sys.t(entry);
-        tool_error("cannot write `{shown}`");
-    }
-    let mut shown: Vec<i64> = Vec.new();
-    if temp { shown = ticket; }
-    let built = if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), shown, p.libs) } else { driver.compile(request(p, entry), !want_ir, shown, p.libs) };
-    if temp { sys.remove(entry); }
-    built
 }
 
 fn trim_end(s: Vec<i64>) -> Vec<i64> {
@@ -1475,13 +1555,16 @@ fn cmd_test(o: Opts) {
         if !o.json { sys.err(String.from("No tickets found under tests/. Add a `.ticket` file containing a `depart` block.")); }
         return;
     }
-    let work = sys.join_native(sys.join_native(sys.join_native(p.root, sys.b(String.from("build"))), profile(o)), sys.b(String.from("tickets")));
+    let work = private_dir(String.from("train-tickets-"));
     backend_notice(o);
     let mut quiet = o;
     quiet.quiet = true;
     let mut passed: u64 = 0;
     let mut failed: u64 = 0;
     let mut cases: Vec<Case> = Vec.new();
+    let changed = sys.canonicalize(o.affected_source);
+    let mut proven = o.affected_source.len() > 0 && changed.ok && sys.is_file(changed.text);
+    let mut matched = false;
     let mut i: u64 = 0;
     while i < tickets.len() {
         let ticket = tickets[i];
@@ -1492,6 +1575,7 @@ fn cmd_test(o: Opts) {
         if read.found { text = read.bytes; }
         let built = build_ticket(quiet, p, ticket, text, false);
         if !built.ok || (o.strict && built.list.len() > 0) {
+            proven = false;
             show_diags(o, p, built, true);
             cancelled(o, built.list.len());
             if matches_filter(o, rel) {
@@ -1500,13 +1584,23 @@ fn cmd_test(o: Opts) {
             }
             continue;
         }
+        let mut affected = false;
+        if proven {
+            let mut k: u64 = 0;
+            while k < built.paths.size() {
+                let path = sys.canonicalize(built.paths.get(k));
+                if !path.ok { proven = false; }
+                else if sys.eq(path.text, changed.text) { affected = true; matched = true; }
+                k += 1;
+            }
+        }
         let parsed = named_tests(text);
         if parsed.names.len() == 0 {
-            cases.push(Case { ticket: ticket, rel: rel, has_name: false, name: String.new(), text: text, parsed: parsed });
+            cases.push(Case { ticket: ticket, rel: rel, has_name: false, name: String.new(), text: text, parsed: parsed, affected: affected });
         } else {
             let mut k: u64 = 0;
             while k < parsed.names.len() {
-                cases.push(Case { ticket: ticket, rel: rel, has_name: true, name: parsed.names[k], text: text, parsed: parsed });
+                cases.push(Case { ticket: ticket, rel: rel, has_name: true, name: parsed.names[k], text: text, parsed: parsed, affected: affected });
                 k += 1;
             }
         }
@@ -1515,7 +1609,7 @@ fn cmd_test(o: Opts) {
     let mut selected: Vec<Case> = Vec.new();
     i = 0;
     while i < cases.len() {
-        if matches_filter(o, case_id(cases[i])) { selected.push(cases[i]); }
+        if matches_filter(o, case_id(cases[i])) && (!proven || !matched || cases[i].affected) { selected.push(cases[i]); }
         i += 1;
     }
     let filtered = total - selected.len();
@@ -1536,6 +1630,7 @@ fn cmd_test(o: Opts) {
         if filtered > 0 { sys.err("result: {passed} passed, {failed} failed, {filtered} filtered out"); }
         else { sys.err("result: {passed} passed, {failed} failed"); }
     }
+    sys.clean_tree(work);
     if failed > 0 {
         sys.flush();
         sys.exit(1);
@@ -2452,7 +2547,9 @@ fn pad_right(s: String, width: u64) -> String {
 }
 
 fn cmd_speedtest(o: Opts) {
-    let p = project(o);
+    let mut cold = o;
+    cold.incremental = false;
+    let p = project(cold);
     let mut quiet = o;
     quiet.quiet = true;
     // The Train-written compiler checks and generates code in one call, so
@@ -2897,6 +2994,10 @@ fn help() {
     say("    --dry-run                  Show what `repair` would change without writing");
     say("    --check                    Report unformatted files without changing them (fmt)");
     say("    --locked                   Fail if freight.lock would change");
+    say("    --incremental              Opt in to trusted local Linux native build cache");
+    say("    --no-incremental           Ignore local incremental records (default)");
+    say("    --affected-source FILE     Test tickets whose fresh source graph includes FILE");
+
     say("    --timeout <secs>           Per-test time limit for `test` (default 60)");
     say("    --registry <url>           Depot registry for the Depot commands (default $TRAIN_REGISTRY, else https://trainlang.xyz)");
     say("    --undo                     `yank`: make a yanked version available again");
