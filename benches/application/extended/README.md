@@ -10,7 +10,16 @@ representative generated data, not complete production services or universal lan
   checked byte scanners and scalar validation. A separate Python Unicode/record-based
   oracle computes `131072 614348685`. This is not a file I/O or arbitrary-input parser
   benchmark; the same valid UTF-8 corpus is embedded in the two executables. Rust
-  black-boxes the input each iteration to avoid hoisting.
+  black-boxes the input each iteration to avoid hoisting. The original Train scanner
+  takes a String by value, causing copies in 2.5.4. The **UTF-8 borrowed** variant
+  explicitly uses an immutable `&self` receiver on a struct that owns the same
+  String, avoiding that per-call copy. Free-function `&String` is unsupported
+  by 2.5.4. Both variants retain the same checked byte loop and expected output.
+  The original cohort also includes Rust's explicit owned-copy variant
+  (`--cfg owned_scan`) to show allocation cost separately from the ordinary
+  borrowed Rust baseline. The borrowed cohort compares no-per-pass-copy scanners;
+  Train still allocates its corpus once, while Rust can borrow the embedded static
+  bytes. Report all variants; do not erase the original copying behavior.
 - **Pooled records and indexed search:** 8,192 four-field slots, 16,384 open-addressed
   hash buckets (nontrivial collisions), a sorted index, 12 batch refills and 393,216
   lookup pairs (one-quarter misses). Both implementations start with empty vectors,

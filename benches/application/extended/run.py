@@ -59,11 +59,17 @@ def build_fixtures(work):
     (utf / "benchmark.train").write_bytes((utf / "input.train").read_bytes() +
         (ROOT / "utf8/scan.train").read_bytes())
     shutil.copy2(ROOT / "utf8/scan.rs", utf / "scan.rs")
+    borrowed = work / "utf8-borrowed"
+    generate.write_corpus(borrowed)
+    (borrowed / "benchmark.train").write_bytes((borrowed / "input.train").read_bytes() +
+        (ROOT / "utf8/scan_borrowed.train").read_bytes())
+    shutil.copy2(ROOT / "utf8/scan.rs", borrowed / "scan.rs")
     pool = work / "pool"
     pool.mkdir()
     for name in ("records.train", "records.rs"):
         shutil.copy2(ROOT / "pool" / name, pool / name)
     return [("utf8", utf, "benchmark.train", "scan.rs", expected),
+            ("utf8-borrowed", borrowed, "benchmark.train", "scan.rs", expected),
             ("pool", pool, "records.train", "records.rs", oracle.expected())]
 
 def cpu_model():
@@ -120,6 +126,9 @@ def main():
                 "train-clang": [train, tr, "--backend", "clang", *flags],
                 "rust-checked": [rust, "-O", "-C", "overflow-checks=on", rs],
             }
+            if name == "utf8":
+                cmds["rust-owned-copy"] = [rust, "-O", "-C", "overflow-checks=on",
+                                          "--cfg", "owned_scan", rs]
             receipt = {"expected_stdout": expected, "source_sha256": {
                 f.name: digest(f) for f in cwd.iterdir() if f.is_file()}, "executables": {}}
             for label, command in cmds.items():

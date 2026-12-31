@@ -24,6 +24,13 @@ class RunnerTest(unittest.TestCase):
                                 for c in generate.corpus()))
             self.assertEqual({len(c.encode()) for c in generate.corpus()}, {1, 2, 3, 4})
 
+    def test_borrowed_scanner_body_matches_original(self):
+        # Deliberately compare the checked loops, excluding signatures and entry points.
+        import textwrap
+        orig = (run.ROOT / "utf8/scan.train").read_text().split("fn scan(s: String) -> u64 {\n")[1].split("\n}\ndepart")[0]
+        borrowed = (run.ROOT / "utf8/scan_borrowed.train").read_text().split("fn scan(&self) -> u64 {\n")[1].split("\n    }\n}\ndepart")[0]
+        self.assertEqual(textwrap.dedent(orig), textwrap.dedent(borrowed).replace("self.data.", "s."))
+
     def test_hash_collisions(self):
         n = 16384
         keys = [i * 7 + 3 for i in range(8192)]

@@ -73,8 +73,16 @@ fn scan(s: &[u8]) -> u64 {
 
 fn main() {
     let mut total = 0;
+    #[cfg(owned_scan)]
+    let corpus = DATA.to_owned();
     for _ in 0..64 {
-        total = (total + scan(std::hint::black_box(DATA.as_bytes()))) % 1000000007;
+        #[cfg(owned_scan)]
+        let owned = std::hint::black_box(corpus.clone());
+        #[cfg(owned_scan)]
+        let data = owned.as_bytes();
+        #[cfg(not(owned_scan))]
+        let data = DATA.as_bytes();
+        total = (total + scan(std::hint::black_box(data))) % 1000000007;
     }
     println!("131072 {total}");
 }
