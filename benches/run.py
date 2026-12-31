@@ -13,6 +13,7 @@ through clang and, on Linux x86-64, through its native back end. Where
 it varies far less between runs than time does.
 
 --selfhost-only skips trainc and requires both trainself and rustc.
+--trainself-opt selects clang optimization levels (repeatable, default 1, 2).
 --rust-release also measures Rust's normal optimized, unchecked-overflow build.
 
 Usage: python benches/run.py [--runs N] [--skip-debug] [--trainself EXE]
@@ -44,6 +45,7 @@ EXPECTED = {
     "array_bulk": "900000000",
     "format_int": "173388885",
     "utf8_bulk": "297500000",
+    "literal_bulk": "118250000",
 }
 
 
@@ -91,6 +93,8 @@ def main():
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--skip-debug", action="store_true")
     ap.add_argument("--trainself", help="also measure this Train-written compiler")
+    ap.add_argument("--trainself-opt", type=int, choices=[0, 1, 2, 3], action="append",
+                    help="clang optimization level (repeatable; default: 1 and 2)")
     ap.add_argument("--selfhost-only", action="store_true", help="compare installed trainself and Rust without building trainc")
     ap.add_argument("--rust-release", action="store_true", help="also compare Rust with its default unchecked overflow")
     args = ap.parse_args()
@@ -117,9 +121,12 @@ def main():
 
     own = []
     if args.trainself:
-        own.append(("trainself, clang -O1", ["--link", "-O1"]))
+        # trainself appends --link arguments after its default -O1. Explicit
+        # O2 matches train assemble --release; O3 can be tested independently.
+        for level in dict.fromkeys(args.trainself_opt or [1, 2]):
+            own.append((f"trainself, clang -O{level}", f"clang-o{level}", ["--link", f"-O{level}"]))
         if sys.platform == "linux" and platform.machine() == "x86_64":
-            own.append(("trainself --backend native", ["--backend", "native"]))
+            own.append(("trainself --backend native", "native", ["--backend", "native"]))
 
     print(f"OS: {platform.platform()}", flush=True)
     if rustc:
@@ -134,8 +141,8 @@ def main():
             # cargo's own startup is not counted.
             ctimes = [timed([trainc, src, "-o", exe] + flags)[0] for _ in range(3)]
             builds.append((label, exe, statistics.median(ctimes)))
-        for label, flags in own:
-            exe = os.path.join(OUT, f"{name}-{'native' if 'native' in flags else 'clang'}{EXE}")
+        for label, suffix, flags in own:
+            exe = os.path.join(OUT, f"{name}-{suffix}{EXE}")
             ctimes = [timed([args.trainself, src, "-o", exe] + flags)[0] for _ in range(3)]
             builds.append((label, exe, statistics.median(ctimes)))
         if rustc:

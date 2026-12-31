@@ -64,6 +64,20 @@ run-fail cases (including mode cases) passed. See [BENCHMARKS.md](BENCHMARKS.md)
 for the targeted before/after measurement. Clang, the Rust reference and
 cross-platform validation remain to run in CI.
 
+## Bulk string literal lowering (D-123, unreleased)
+
+The self-hosted compiler now emits static multi-scalar literal runs as
+immutable, explicitly sized UTF-8 constants. The runtime reserves and copies
+each run once instead of appending each scalar. Empty and single-scalar
+runs, mutation, embedded NULs, escapes, and the order of interpolated
+expressions retain their existing semantics. A targeted 500,000-string
+native benchmark measured 10.12x faster than the checked-vector-access
+branch, with the same checksum. See [BENCHMARKS.md](BENCHMARKS.md).
+The native compiler rebuilt to identical bytes twice, both regenerated IR
+seeds reproduced exactly, and all 218 native regression cases passed.
+The benchmark driver now includes Train's O2 release-level profile by
+default and accepts optional O3. Cross-platform measurements remain CI work.
+
 ## Raw storage and no-core mode (D-093)
 
 `Raw.alloc`, `free`, `read8`, `write8`, `read64`, `write64` and `copy` work in

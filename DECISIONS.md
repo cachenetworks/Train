@@ -2383,3 +2383,28 @@ and equality cases, the compiler rebuilt twice to the same executable, and
 the regenerated runtime IR reproduced byte for byte. The targeted benchmark
 in BENCHMARKS.md uses the exact same compiler with the original and new
 runtimes. Clang/reference and cross-platform validation are pending CI.
+
+
+## D-123: Lower longer string-literal runs to owned bulk byte copies (2026-12-31)
+
+The self-hosted compiler previously called the character append runtime
+once per literal scalar, even for known ASCII text. It already has the
+decoded scalar sequence and an LLVM byte constant emitter. Emit a private
+immutable UTF-8 global for a run of two or more scalars, with an explicit
+byte count that excludes its terminator but includes embedded NULs.
+Single scalar runs use the existing character path; empty ones emit no
+append. The internal `rt_str_push_bytes` entry reserves and copies exactly
+that count; all buffers remain independently owned. Literal and hole
+evaluation order is unchanged.
+
+Rejected: sharing mutable string constant storage, C-string length
+discovery (would truncate NULs), and removing checked allocation or
+ownership. No syntax or public language semantics change. Both IR seeds
+must be regenerated together with the runtime, since generated code uses
+the new internal entry point. End-to-end tests cover UTF-8 boundaries,
+escaped bytes, ownership and ordered interpolation.
+
+Measured a 10.12x native improvement on the new literal-heavy benchmark;
+this is not a general runtime result or a Rust result. Clang and Rust
+comparison profiles will run on CI; `benches/run.py` now includes O2 and
+allows explicit additional clang optimization levels.

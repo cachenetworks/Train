@@ -70,6 +70,10 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   with clang ([BENCHMARKS](BENCHMARKS.md)).
 - **`trainc` does no loop optimisation** (Cranelift) and is about 2x behind
   optimised Rust on `sieve`. Large values travel in registers and return areas.
+- **Dynamic text and interpolation.** Static multi-scalar literal runs
+  are bulk-copied (D-123), but each dynamic scalar append or formatted
+  interpolation still follows its regular runtime path. Strings remain
+  owned handles, not borrowed views or small-string inline storage.
 - **Copies.** Reading an owned value that is stored copies it, `slice` and `for`
   take snapshots, and `trainc` can keep a buffer until a later cleanup. A panic
   exits without freeing. Each instance of a generic function is compiled separately.

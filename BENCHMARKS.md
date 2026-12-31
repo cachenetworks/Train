@@ -19,6 +19,7 @@ an independent calculation) and checks Train's output.
 | `array_bulk` | 30000 pairs of 4096-word arrays: repeat, equal comparison, unequal comparison at the last word | `900000000` |
 | `format_int` | 1 million formatted integer telemetry records (signed and unsigned full-width values), lengths and boundary bytes | `173388885` |
 | `utf8_bulk` | 500000 strings of 90 Unicode scalars (2, 3 and 4 bytes per scalar), lengths and boundary bytes | `297500000` |
+| `literal_bulk` | 500000 owned 86-byte UTF-8 literals, mutated and read | `118250000` |
 
 ## How to run
 
@@ -33,7 +34,10 @@ invokes `target/release/trainc` directly (so cargo startup is not counted):
 - Train debug: `trainc benches/X.train -o target/bench/X-dbg.exe`
 - Train release: `trainc benches/X.train -o target/bench/X-rel.exe --release`
 - with `--trainself EXE`, the Train-written compiler: `EXE benches/X.train
-  --link -O1` (through clang) and, on Linux x86-64, `--backend native`
+  --link -O1` and `--link -O2` (through clang), plus on Linux x86-64,
+  `--backend native`. Use repeatable `--trainself-opt 1 --trainself-opt 2
+  --trainself-opt 3` to compare additional clang levels explicitly. O2 is
+  the same optimization level as `train assemble --release`.
 - Rust: `rustc -O -C overflow-checks=on benches/reference/X.rs -o target/bench/X-rust.exe`
 
 With `--selfhost-only` the runner requires Rust and an installed trainself
@@ -92,6 +96,43 @@ look up that buffer once per scalar. This is a workload-specific native
 backend improvement, not a claim about Train versus Rust. The Rust
 references and same-runner CI comparison are provided but Rust, clang and
 hardware cycle counts were not available for this local measurement.
+
+## Results — 2026-12-31, bulk string literal lowering (D-123)
+
+On a shared Debian 13 Linux x86-64 worker (AMD EPYC 7763), compare the compiler from PR #18
+to its successor, both with the native backend. On the same
+`benches/literal_bulk.train` input, both executables printed 118250000,
+calculated independently from 86 bytes + one appended character + first and
+last byte values. One warmup and six interleaved timed runs per executable:
+
+| Compiler | Median (s) | Checksum |
+|---|---:|---:|
+| PR #18 baseline | 0.9257 | ok |
+| Bulk literal lowering | 0.0915 | ok |
+
+This is **10.12x** on a targeted literal-heavy workload. It is not an overall
+speedup or a Rust comparison. For the compiler itself, its generated LLVM IR
+shrunk from 21,777,082 to 17,226,542 bytes (20.9% smaller), and its native
+executable from 5,482,048 to 4,929,128 bytes (10.1% smaller). These are
+size results, not compilation-time measurements.
+
+A separate synthetic compiler-throughput fixture generated 300 functions
+with a long static string each:
+
+```python
+literal = "Train telemetry cache: ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 🚂 "
+source = "".join(f'fn f{i}() -> String {{ String.from("{literal}{i}") }}\n' for i in range(300))
+source += "depart { say(f0()); say(f299()); }\n"
+```
+
+With `trainself literal_fixture.train --emit-ir -o fixture.ll`, one warmup
+and three alternating measured invocations, the prior native compiler took
+0.1954 s median and emitted 2,658,121 bytes of IR. The rebuilt optimized
+compiler took 0.0875 s (2.23x faster) and emitted 138,765 bytes (94.8%
+smaller). This deliberately literal-heavy fixture is not a general compile
+benchmark or a link-time comparison. Each run still constructs an independently
+owned string and mutates it; arbitrary dynamic characters still use
+`str_push_char`. Clang, Rust and CPU-cycle counts were unavailable locally.
 
 ## Results — 2026-12-24, the Train-written compiler
 

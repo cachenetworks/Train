@@ -1,0 +1,25 @@
+// Static runs are copied as UTF-8, including NULs, quotes and backslashes.
+// Each construction owns independent bytes and interpolation stays ordered.
+struct Counter { n: i64 }
+impl Counter { fn next(&mut self) -> i64 { self.n += 1; self.n } }
+
+depart {
+    let empty = String.from("");
+    assert(empty.len() == 0);
+    let one = String.from("a");
+    assert(one.len() == 1);
+    let raw = String.from("a\0é€🚂\"\\\n");
+    let expected: Vec<u8> = Vec.from([97, 0, 195, 169, 226, 130, 172, 240, 159, 154, 130, 34, 92, 10]);
+    assert(raw.len() == expected.len());
+    for i in 0..expected.len() { assert(raw.byte(i) == expected[i]); }
+    let mut first = String.from("cache🚂");
+    let second = String.from("cache🚂");
+    first.push('!');
+    assert(second == String.from("cache🚂"));
+    assert(first == String.from("cache🚂!"));
+    let mut counter = Counter { n: 0 };
+    let text: String = "before{counter.next()}\0middle{counter.next()}after";
+    assert(counter.n == 2);
+    assert(text == String.from("before1\0middle2after"));
+    say("literal copies ok");
+}

@@ -5,6 +5,12 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- The Train-written compiler emits longer static string-literal runs as
+  immutable UTF-8 constants and copies them into an owned string in one
+  operation, including embedded NULs and escapes. Interpolation remains ordered.
+- Benchmarks include a literal-heavy workload and separate clang O1/O2
+  profiles; O3 can be selected explicitly.
+
 ### Performance
 
 - Reduce overhead in checked vector and array reads, writes and length lookups
