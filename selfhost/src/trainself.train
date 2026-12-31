@@ -21,7 +21,7 @@ board sys;
 //                          [--no-railway] [--no-core] [--unstable-raw]
 //                          [--rt DIR] [--package NAME=DIR]...
 //                          [--clang PATH] [--link ARG]... [--keep-ir]
-//                          [--backend clang|native] [--shared [--header FILE]]
+//                          [--backend clang|native] [--opt-level 0|1|2|3] [--shared [--header FILE]]
 //     trainself --lib rt.carriage -o rt.ll
 //     trainself --check main.train
 //
@@ -606,7 +606,7 @@ fn file_name(path: Vec<i64>) -> Vec<i64> {
 }
 
 fn usage() {
-    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native] [--shared [--header FILE]]");
+    say("usage: trainself main.train [-o out] [-g] [--emit-ir] [--railway DIR] [--core DIR] [--no-railway] [--no-core] [--unstable-raw] [--package NAME=DIR]... [--platform windows|macos|linux] [--rt DIR] [--clang PATH] [--link ARG]... [--keep-ir] [--backend clang|native] [--opt-level 0|1|2|3] [--shared [--header FILE]]");
     say("       trainself --lib runtime.carriage [-o out.ll]");
     say("       trainself --check main.train");
 }
@@ -642,6 +642,8 @@ depart {
     // `--backend native`; and the first `--link` argument that is not IR.
     let mut native_backend = false;
     let mut speculate = false;
+    let mut opt_level: i64 = -1;
+    let mut raw_opt = false;
     let mut link_other: Vec<i64> = Vec.new();
     let mut bad = false;
     let mut n: i32 = 1;
@@ -668,7 +670,7 @@ depart {
             shared = true;
         } else if is(a, String.from("-g")) {
             debug = true;
-        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) || is(a, String.from("--header")) {
+        } else if is(a, String.from("-o")) || is(a, String.from("--railway")) || is(a, String.from("--core")) || is(a, String.from("--rt")) || is(a, String.from("--clang")) || is(a, String.from("--link")) || is(a, String.from("--package")) || is(a, String.from("--backend")) || is(a, String.from("--platform")) || is(a, String.from("--header")) || is(a, String.from("--opt-level")) {
             if !has_value {
                 say("trainself: `{loader.text(a)}` needs a value");
                 bad = true;
@@ -678,6 +680,13 @@ depart {
                 else if is(a, String.from("--railway")) { railway = v; }
                 else if is(a, String.from("--core")) { core_flag = v; }
                 else if is(a, String.from("--header")) { header = v; }
+                else if is(a, String.from("--opt-level")) {
+                    if v.len() == 1 && v[0] >= 48 && v[0] <= 51 { opt_level = v[0] - 48; }
+                    else {
+                        say("trainself: `--opt-level` takes 0, 1, 2 or 3");
+                        bad = true;
+                    }
+                }
                 else if is(a, String.from("--platform")) {
                     if is(v, String.from("windows")) || is(v, String.from("macos")) || is(v, String.from("linux")) { platform = v; }
                     else {
@@ -715,6 +724,7 @@ depart {
                     extra_ir = quoted(extra_ir, v);
                 }
                 else {
+                    if v.len() >= 2 && v[0] == 45 && v[1] == 79 { raw_opt = true; }
                     if is(v, String.from("-O2")) || is(v, String.from("-O3")) { speculate = true; }
                     else if is(v, String.from("-O0")) || is(v, String.from("-O1")) || is(v, String.from("-Os")) || is(v, String.from("-Oz")) { speculate = false; }
                     if link_other.len() == 0 { link_other = v; }
@@ -732,6 +742,17 @@ depart {
             entry = a;
         }
         n += 1;
+    }
+    if opt_level >= 0 {
+        if native_backend {
+            say("trainself: `--opt-level` requires `--backend clang`");
+            bad = true;
+        }
+        if raw_opt {
+            say("trainself: `--opt-level` cannot be combined with `--link -O...`");
+            bad = true;
+        }
+        speculate = opt_level >= 2;
     }
     if lib && shared {
         say("trainself: `--lib` compiles the runtime itself; a library for other languages is `--shared`");
@@ -1060,7 +1081,10 @@ depart {
     command.push(34);
     command = join(command, clang);
     command.push(34);
-    command = join(command, k_flags());
+    if opt_level >= 0 {
+        command = join(command, Vec.from([32, 45, 79, 48 + opt_level]));
+        command = join(command, sys.b(String.from(" -Wno-override-module")));
+    } else { command = join(command, k_flags()); }
     // " -g"
     if debug { command = join(command, Vec.from([32, 45, 103])); }
     if shared {

@@ -441,3 +441,22 @@ The original nine instruction-count checks passed unchanged with 0 regressions
 at the existing 5% limit; the compiler comparison collected 40.5% fewer
 instructions than the recorded baseline. This is not a universal compile-time
 claim.
+
+### Explicit optimization levels
+
+For the Train-written compiler, `trainself --opt-level 0|1|2|3` selects a
+clang optimization level; the default remains O1. `train build --opt-level 2`
+or `3` selects the release profile, while ordinary `--release` remains O2.
+Typed levels intentionally reject the native back end rather than silently
+claiming a clang optimization. Direct builds must not mix a typed level with
+a raw `--link -O...` flag. Existing raw flags remain available for past
+compilers; `benches/run.py --legacy-opt-flags` selects that legacy syntax.
+Every optimization level preserves checked overflow and bounds behavior.
+
+Compare O1, O2, O3 and both checked and ordinary Rust on the same runner:
+
+```sh
+python3 benches/run.py --trainself /path/to/trainself --selfhost-only \
+  --rust-release --trainself-opt 1 --trainself-opt 2 --trainself-opt 3 \
+  --runs 10 --warmups 2 --json-report results/profile-comparison.json
+```

@@ -120,6 +120,7 @@ fn clang_available() -> bool {
 
 struct Opts {
     release: bool,
+    opt_level: i64,
     verbose: bool,
     quiet: bool,
     strict: bool,
@@ -166,6 +167,7 @@ struct OptsOut {
 fn new_opts() -> Opts {
     Opts {
         release: false,
+        opt_level: 2,
         verbose: false,
         quiet: false,
         strict: false,
@@ -233,6 +235,7 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
     let mut backend: Vec<i64> = Vec.new();
     // Whether `--color always` or `--color never` was given.
     let mut color_chosen = false;
+    let mut explicit_opt = false;
     let mut n: i32 = first;
     while n < count {
         let a = argument(n);
@@ -258,6 +261,18 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
         else if is(a, String.from("--no-core")) { o.no_core = true; }
         else if is(a, String.from("--unstable-raw")) { o.unstable_raw = true; }
         else if is(a, String.from("--release")) { o.release = true; }
+        else if is(a, String.from("--opt-level")) {
+            if !more { return opts_fail(String.from("--opt-level takes 2 or 3")); }
+            let v = argument(n);
+            n += 1;
+            if !is(v, String.from("2")) && !is(v, String.from("3")) { return opts_fail(String.from("--opt-level takes 2 or 3")); }
+            if !is(cmd, String.from("assemble")) && !is(cmd, String.from("build")) && !is(cmd, String.from("depart")) && !is(cmd, String.from("run")) && !is(cmd, String.from("test")) && !is(cmd, String.from("speedtest")) {
+                return opts_fail(String.from("--opt-level goes with assemble, depart, test or speedtest"));
+            }
+            explicit_opt = true;
+            o.release = true;
+            o.opt_level = if is(v, String.from("3")) { 3 } else { 2 };
+        }
         else if is(a, String.from("--lib")) {
             if !is(cmd, String.from("assemble")) && !is(cmd, String.from("build")) { return opts_fail(String.from("--lib goes with `assemble`")); }
             o.lib = true;
@@ -354,6 +369,7 @@ fn parse_opts(cmd: Vec<i64>, first: i32, count: i32) -> OptsOut {
         o.native = true;
         o.auto_native = true;
     }
+    if explicit_opt && o.native { return opts_fail(String.from("--opt-level requires the clang backend")); }
     OptsOut { ok: true, err: String.new(), o: o }
 }
 
@@ -809,7 +825,10 @@ fn link_with(o: Opts, p: Proj, ir: String, out_dir: Vec<i64>, exe: Vec<i64>, wor
     command.push(34);
     command = sys.cat(command, clang);
     command.push(34);
-    if o.release { command = sys.cat(command, sys.b(String.from(" -O2 -Wno-override-module"))); }
+    if o.release {
+        if o.opt_level == 3 { command = sys.cat(command, sys.b(String.from(" -O3 -Wno-override-module"))); }
+        else { command = sys.cat(command, sys.b(String.from(" -O2 -Wno-override-module"))); }
+    }
     // Conductor's builds are unoptimised so every statement keeps its line
     // and every local its slot.
     else if o.debug_info { command = sys.cat(command, sys.b(String.from(" -O0 -g -Wno-override-module"))); }
@@ -2829,6 +2848,7 @@ fn help() {
     say("OPTIONS:");
     say("    --lib                      Build src/lib.carriage as a shared library for other languages, with a C header (assemble)");
     say("    --release                  Build with optimisations (assemble, depart, test)");
+    say("    --opt-level <2|3>          Explicit clang release optimisation level (default 2 with --release)");
     say("    --target <triple>          Target platform (only the host is supported)");
     say("    --verbose, -v              Show each compiler stage");
     say("    --quiet, -q                Hide progress output");

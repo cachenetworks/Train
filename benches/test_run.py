@@ -14,6 +14,11 @@ class GateTest(unittest.TestCase):
     def setUp(self):
         self.rows = [r for n in run.EXPECTED for r in (row(n, PROFILE, 1), row(n, RUST, 2))]
 
+    def test_typed_and_legacy_profile_flags(self):
+        for level in range(4):
+            self.assertEqual(run.trainself_flags(level), ["--opt-level", str(level)])
+            self.assertEqual(run.trainself_flags(level, True), ["--link", f"-O{level}"])
+
     def test_every_workload(self):
         self.assertEqual(run.checked_rust_gate(self.rows, PROFILE), [])
         self.assertEqual(run.checked_rust_gate(self.rows[2:], PROFILE), ["fib"])
