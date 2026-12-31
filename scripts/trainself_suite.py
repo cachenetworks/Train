@@ -263,6 +263,14 @@ def main():
         todo = [c for c in todo if uses_tasks(c[1])]
     else:
         todo += cases("run-fail")
+    # Branchful O1/native and speculative O2 lowerings must both preserve
+    # unsigned arithmetic, selected-arm traps and effect/evaluation order.
+    # The default suite covers the former; add the same assertions and panics
+    # through the actual optimized clang entry point without replacing cases.
+    if args.backend == "clang" and args.tool in (None, "memcheck"):
+        todo += [(kind, path, switches + ["--link", "-O2"])
+                 for kind, path, switches in todo
+                 if os.path.basename(path).startswith(("u64_spec_assign", "u64_const_pow2_div"))]
     if not args.tool and args.backend == "clang":
         todo += cases("compile-fail")
     todo = [c for c in todo if args.match in os.path.relpath(c[1], ROOT).replace(os.sep, "/")]

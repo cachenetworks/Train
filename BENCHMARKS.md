@@ -341,3 +341,56 @@ tests/output_writes.c with --wrap=write and checks both call count and
 exact output. This measures calls, not elapsed time. The codegen unit test
 checks native ISA reuse by pointer identity within a profile. No compile
 time speedup percentage has been measured.
+
+## Results — 2026-12-31, backend-specific control flow (2.5.3 follow-up)
+
+The first 2.5.3 release candidate passed the repeated release-speed comparison
+but failed the independent, existing instruction-count check on the shortened
+Collatz case. Branchless speculative affine evaluation traded additional
+instructions for less branch misprediction, including on backends where that
+trade was not worthwhile. The correction keeps checked branchless evaluation
+in the explicit LLVM O2/O3 profile and emits only the selected checked affine
+branch for O1/default and native builds. Nonzero constant unsigned
+power-of-two divisors are lowered directly to a shift or mask.
+
+Local measurements with Debian clang 19.1.7 and Valgrind 3.24.0, using the
+unchanged `scripts/perf_check.py` and `benches/instructions.json`:
+
+| Collatz instruction count | Recorded baseline | Prior candidate (CI) | Corrected candidate (local) |
+|---|---:|---:|---:|
+| clang default | 5,913,946 | 11,429,043 | 5,964,947 |
+| native | 11,119,739 | 25,427,700 | 10,946,945 |
+
+The corrected candidate passed all nine instruction-count comparisons, with
+the existing 5% threshold and no refreshed baselines. The targeted
+unsigned-arithmetic cases now exercise both default and optimized clang
+lowerings, including selected overflow traps and unselected expressions
+that must not trap. This is not a claim that instruction counts measure
+wall-clock speed; the independent checked-Rust release-speed gate remains
+required on the same selected O2 profile.
+
+The corrected compiler was built from fixed-point seed blob
+`05a205d0204ba9671286b0c3d8d2e3ddd1e563ff` at source tree
+`d5a0702bbabb0557eb47289cdf4052f16dfbf40e` before adding the receipts.
+A first 20-run trial overlapped local toolchain builds and lost particles
+(0.95x); the raw receipt remains available. The installed compiler was then
+rechecked independently on CPU 0 and CPU 8, in serial with no concurrent
+local compiler build: twenty rotated timed runs each and two warmups, same
+AMD EPYC 9V45 shared Linux host, checked Rust 1.101.0
+`-O -C overflow-checks=on` versus Train clang 19.1.7 `-O2`. Every
+original checksum matched and all eight workloads won in both runs.
+
+| Workload | CPU 0 Train (ms) | CPU 0 Rust (ms) | Speedup | CPU 8 Train (ms) | CPU 8 Rust (ms) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `fib` | 20.62 | 40.30 | 1.95x | 19.66 | 35.85 | 1.82x |
+| `sieve` | 40.36 | 69.70 | 1.73x | 36.58 | 64.53 | 1.76x |
+| `collatz` | 125.47 | 195.60 | 1.56x | 123.38 | 193.42 | 1.57x |
+| `particles` | 20.24 | 23.75 | 1.17x | 20.10 | 21.71 | 1.08x |
+| `array_bulk` | 21.04 | 40.45 | 1.92x | 20.86 | 42.43 | 2.03x |
+| `format_int` | 57.95 | 145.63 | 2.51x | 61.11 | 147.50 | 2.41x |
+| `utf8_bulk` | 35.15 | 52.94 | 1.51x | 38.26 | 54.63 | 1.43x |
+| `literal_bulk` | 8.47 | 13.17 | 1.55x | 10.11 | 15.53 | 1.54x |
+
+These are whole-process times and shared-host results, not a universal
+ranking. Raw receipts, including the overlapping trial that lost, are in
+`benches/results/`. The native profile is measured separately.

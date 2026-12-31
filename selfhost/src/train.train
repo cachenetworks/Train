@@ -594,7 +594,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         tool_error("cannot read `{shown}`: {why}");
     }
     // One front-end pass: with debug information when the IR is wanted.
-    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
+    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), Vec.new(), p.libs) } else { driver.compile(request(p, entry), !want_ir, Vec.new(), p.libs) };
     show_diags(o, p, built, p.root.len() > 0);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -1373,7 +1373,7 @@ fn build_ticket(o: Opts, p: Proj, ticket: Vec<i64>, text: Vec<i64>, want_ir: boo
     }
     let mut shown: Vec<i64> = Vec.new();
     if temp { shown = ticket; }
-    let built = driver.compile(request(p, entry), !want_ir, shown, p.libs);
+    let built = if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), shown, p.libs) } else { driver.compile(request(p, entry), !want_ir, shown, p.libs) };
     if temp { sys.remove(entry); }
     built
 }
@@ -2572,7 +2572,7 @@ fn failed(text: Vec<i64>) -> Outcome { Outcome { ran: false, text: text } }
 fn platform_run(o: Opts, p: Proj, src: Vec<i64>, work: Vec<i64>) -> Outcome {
     let path = sys.join_native(work, sys.b(String.from("platform.train")));
     if !sys.write(path, src) { return failed(sys.b(String.from("cannot write the session program"))); }
-    let built = driver.compile(request(p, path), false, Vec.new(), p.libs);
+    let built = if o.release && !o.native { driver.compile_release(request(p, path), Vec.new(), p.libs) } else { driver.compile(request(p, path), false, Vec.new(), p.libs) };
     if !built.ok {
         let mut text: Vec<i64> = Vec.new();
         let mut i: u64 = 0;

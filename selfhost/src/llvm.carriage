@@ -93,6 +93,9 @@ pub struct Loc {
     // `-g`: emit LLVM debug metadata (D-xxx). `codeview` selects CodeView
     // (Windows) over DWARF, and `dir` is the compilation directory.
     pub debug: bool,
+    // If-conversion spends more instructions to avoid unpredictable branches.
+    // Reserve it for explicitly optimized LLVM builds, not the native or O1 paths.
+    pub speculate: bool,
     pub codeview: bool,
     pub dir: Vec<i64>,
     // The program is a library: no `main`. `dll` marks its exported functions
@@ -102,7 +105,7 @@ pub struct Loc {
 }
 
 pub fn new_loc() -> Loc {
-    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, codeview: false, dir: Vec.new(), library: false, dll: false }
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, speculate: false, codeview: false, dir: Vec.new(), library: false, dll: false }
 }
 
 impl Loc {
@@ -2715,6 +2718,32 @@ impl Emitter {
         // checker inferred it.
         if ast.is_comparison(op) && (l.sidx != ast.none_id() || l.eidx != ast.none_id()) { self.set_hint(right, l); }
         let r = self.expr(right);
+        // A nonzero literal divisor makes unsigned division/remainder total.
+        // Avoid the generic runtime dispatcher even on the native backend.
+        if (op == ast.BinOp.Div || op == ast.BinOp.Rem) && self.tnames.len() == 0 && l.kind == 111 && r.kind == 111 {
+            match self.tree.exprs[right as u64].kind {
+                ast.EKind.Int(n, hi) => {
+                    let mut power = n;
+                    while power > 1 && power % 2 == 0 { power /= 2; }
+                    if hi == 0 && power == 1 {
+                        let x = self.ld(l);
+                        self.serial += 1;
+                        let result: String = "%r{self.serial}";
+                        if op == ast.BinOp.Rem {
+                            let mask = lit(n - 1, false);
+                            self.line("  {result} = and i64 {x}, {mask}");
+                        } else {
+                            let mut shifted = n;
+                            let mut shift: u64 = 0;
+                            while shifted > 1 { shifted /= 2; shift += 1; }
+                            self.line("  {result} = lshr i64 {x}, {shift}");
+                        }
+                        return self.temp(result, l.kind);
+                    }
+                },
+                _ => {}
+            }
+        }
         // Type/width is known before specialising. Power-of-two factors
         // already strength-reduce well in LLVM; these others can become one
         // address-generation instruction on x86. Everything else retains the
@@ -5403,6 +5432,27 @@ impl Emitter {
         v
     }
 
+    // On the cheaper backends, retain the original control flow and emit
+    // only the selected affine expression. The failing edge replays the
+    // original expression so it preserves the same checked trap diagnostics.
+    fn branch_spec(&mut self, arm: U64Assign, done: String) {
+        let x = self.ld(self.locals[arm.spec.local as u64].value);
+        let fits = self.spec_fits(arm.spec, x);
+        if fits != String.from("true") {
+            let good = self.newlabel();
+            let bad = self.newlabel();
+            self.line("  br i1 {fits}, label %{good}, label %{bad}");
+            self.line("{bad}:");
+            self.expr(arm.rhs);
+            self.line(String.from("  unreachable"));
+            self.line("{good}:");
+        }
+        let value = self.spec_value(arm.spec, x);
+        let dst = self.locals[arm.target as u64].value.code;
+        self.line("  store i64 {value}, ptr {dst}");
+        self.line("  br label %{done}");
+    }
+
     // Generic if-conversion for pure assignments. Speculate only plain
     // arithmetic without overflow flags (modular LLVM integers); guard the
     // selected result exactly, never let an unselected overflow trap, and
@@ -5418,6 +5468,18 @@ impl Emitter {
             _ => {}
         }
         if y.target != n.target { return false; }
+        if !self.loc.speculate {
+            let ly = self.newlabel();
+            let ln = self.newlabel();
+            let done = self.newlabel();
+            self.line("  br i1 {cv}, label %{ly}, label %{ln}");
+            self.line("{ly}:");
+            self.branch_spec(y, done);
+            self.line("{ln}:");
+            self.branch_spec(n, done);
+            self.line("{done}:");
+            return true;
+        }
         let yx = self.ld(self.locals[y.spec.local as u64].value);
         let mut nx = yx;
         if n.spec.local != y.spec.local { nx = self.ld(self.locals[n.spec.local as u64].value); }

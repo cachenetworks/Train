@@ -641,6 +641,7 @@ depart {
     let mut header: Vec<i64> = Vec.new();
     // `--backend native`; and the first `--link` argument that is not IR.
     let mut native_backend = false;
+    let mut speculate = false;
     let mut link_other: Vec<i64> = Vec.new();
     let mut bad = false;
     let mut n: i32 = 1;
@@ -714,6 +715,8 @@ depart {
                     extra_ir = quoted(extra_ir, v);
                 }
                 else {
+                    if is(v, String.from("-O2")) || is(v, String.from("-O3")) { speculate = true; }
+                    else if is(v, String.from("-O0")) || is(v, String.from("-O1")) || is(v, String.from("-Os")) || is(v, String.from("-Oz")) { speculate = false; }
                     if link_other.len() == 0 { link_other = v; }
                     extra = quoted(extra, v);
                 }
@@ -920,6 +923,7 @@ depart {
         loc.codeview = windows();
         loc.dir = working_dir();
     }
+    loc.speculate = speculate && !native_backend;
     loc.library = shared;
     loc.dll = shared && windows();
     let generated = llvm.generate_at(program, checked.types, loc);
