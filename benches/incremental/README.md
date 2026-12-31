@@ -44,3 +44,29 @@ compiler's clean check/test/build medians are 103 / 370 / 256 ms on one
 pinned AMD EPYC core. The no-edit medians are 103 / 362 / 262 ms: there is
 no measured warm-build speedup in the baseline. These are local wall-clock
 measurements, not a portable prediction or a release gate.
+
+## Train 2.5.5 candidate: opt-in cache tradeoffs
+
+The two `results/train-2.5.5-{uncached,incremental}-cpu0.json` receipts use
+identical final candidate executables and the native backend, same CPU 0,
+three measured trials plus one warmup, and the same distinct alternate
+compiler binary for the toolchain-change scenario. All tickets ran and all
+built executables printed independently expected outputs. Median milliseconds:
+
+| Scenario | Check off/on | Test off/on | Build off/on |
+|---|---:|---:|---:|
+| Fresh project | 97.9 / 127.7 | 362.7 / 463.2 | 267.5 / 338.0 |
+| No edit | 99.1 / 119.1 | 359.1 / 257.5 | 261.2 / 194.5 |
+| Private body | 99.1 / 125.8 | 363.0 / 410.5 | 259.1 / 312.6 |
+| Public signature | 99.6 / 121.9 | 353.1 / 414.0 | 252.1 / 313.3 |
+| Transitive body | 99.8 / 122.8 | 375.5 / 441.8 | 258.3 / 318.4 |
+| Manifest | 99.1 / 124.3 | 362.9 / 427.3 | 259.3 / 316.5 |
+| Alternate compiler | 148.1 / 233.6 | 622.3 / 794.2 | 449.7 / 637.0 |
+
+The initial whole-project cache improves no-edit build/test by 1.34x/1.39x,
+respectively, but adds overhead to fresh checks, changed projects, and
+compiler changes. The no-edit check is also slower. This is why the cache
+is still opt-in; it is not a claim of fast per-module incremental builds.
+The next step is lower-cost fingerprinting and independently checked module
+and object reuse rather than enabling the current cache by default. The
+full raw receipts include p95, individual samples and toolchain digests.

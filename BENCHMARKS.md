@@ -539,3 +539,50 @@ portable O2 baseline in this cohort, and host CPU/full LTO also lose on that
 workload. These optional modes remain explicit; portable O2 remains the
 release default. Full compile, training, merge, binary size, and runtime
 samples are in the raw receipt.
+
+### Train 2.5.5 candidate: original checked comparison
+
+The independently reproducible candidate compiler (seed commit
+`987ee1c313b09493286514c0cdde0f989bfa03ad`) was tested on two pinned
+cores of the same Linux host, with clang 19.1.7 portable O2, Rust 1.85.1
+optimized with checked overflow, ten rotated measured runs and two warmups.
+All eight original workload outputs matched in each run. Median speedups
+against the checked Rust reference:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 1.81x | 1.87x |
+| sieve | 1.72x | 1.68x |
+| collatz | 1.54x | 1.53x |
+| particles | 1.19x | 1.20x |
+| array bulk | 2.06x | 2.12x |
+| integer formatting | 2.50x | 2.53x |
+| UTF-8 | 1.54x | 1.55x |
+| literals | 2.39x | 2.43x |
+
+The same cohorts include ordinary unchecked Rust (faster on Collatz) and
+Train's independent native backend (slower on several workloads). Exact
+unrounded timings, executable sizes, compiler identities and commands are
+in `benches/results/train-2.5.5-checked-rust-cpu0.json` and
+`benches/results/train-2.5.5-checked-rust-cpu8.json`. These results do not
+establish that every application is faster than Rust or that this candidate
+is faster than 2.5.4; platform release checks are independent.
+
+Developer latency is measured separately. See
+[`benches/incremental/README.md`](benches/incremental/README.md) for the
+final candidate's paired flag-off/flag-on checks, tests and builds. The
+opt-in whole-project cache speeds up no-edit builds and tests, but costs
+more on changed projects and is deliberately not enabled by default.
+
+The same-core native backend comparison against the actual packaged 2.5.4
+compiler is in `benches/results/train-2.5.4-vs-2.5.5-native-cpu0.json`.
+The pre-fix candidate was approximately unchanged on seven workloads
+(0.98–1.04x), but the native sieve regressed significantly (0.87x).
+A separate 20-run repeat on two cores reproduced the loss: CPU 0 medians
+118.95 to 140.58 ms and CPU 8 medians 113.83 to 134.02 ms, with identical
+checksums. Shortened Callgrind instruction counts were effectively unchanged
+(8,977,437 versus 8,977,420). The generated code changed a three-byte ADD
+into a four-byte LEA for scale-one addressing, shifting the hot byte-array
+loop's layout. The container's performance gate alone did not catch this.
+The repeat receipt is `benches/results/train-2.5.5-pre-fix-native-sieve-repeat.json`.
+This is pre-fix evidence, not a release performance claim.
