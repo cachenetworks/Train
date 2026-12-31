@@ -180,12 +180,87 @@ done:
   ret i64 %have
 }
 
+; Panic reporting uses only the stable platform error and exit primitives,
+; not the private names that either compiler gives its Train functions.
+; Share the prefix and panic lock with rt.carriage, and do not allocate.
+declare void @tr_err(i64)
+declare void @exit(i32)
+
+@tr_vec_prefix_message = private unnamed_addr constant [15 x i8] c"train: panic: \00"
+@tr_vec_range_message = private unnamed_addr constant [24 x i8] c"vec handle out of range\00"
+@tr_vec_freed_message = private unnamed_addr constant [19 x i8] c"use of a freed Vec\00"
+@tr_vec_bounds_message = private unnamed_addr constant [36 x i8] c"index out of bounds: the length is \00"
+
+define internal void @tr_err_text(ptr %text) {
+entry:
+  br label %next
+next:
+  %p = phi ptr [ %text, %entry ], [ %following, %byte ]
+  %c = load i8, ptr %p, align 1
+  %done = icmp eq i8 %c, 0
+  br i1 %done, label %end, label %byte
+byte:
+  %w = zext i8 %c to i64
+  call void @tr_err(i64 %w)
+  %following = getelementptr i8, ptr %p, i64 1
+  br label %next
+end:
+  ret void
+}
+
+; Only the first panicking thread may print. A panic already in progress on
+; this thread may print again without waiting on its own flag.
+define void @tr_panic_prefix() {
+entry:
+  %p = getelementptr [16 x i64], ptr @tr_words, i64 0, i64 15
+  %reporting = load i64, ptr %p, align 8
+  %first = icmp eq i64 %reporting, 0
+  br i1 %first, label %lock, label %print
+lock:
+  store i64 1, ptr %p, align 8
+  call void @tr_panic_enter()
+  br label %print
+print:
+  call void @tr_err_text(ptr @tr_vec_prefix_message)
+  ret void
+}
+
+; A vector length is a nonnegative word; write its decimal digits without
+; allocating, most significant first.
+define internal void @tr_err_length(i64 %n) noinline {
+entry:
+  %more = icmp uge i64 %n, 10
+  br i1 %more, label %prefix, label %digit
+prefix:
+  %q = udiv i64 %n, 10
+  call void @tr_err_length(i64 %q)
+  br label %digit
+digit:
+  %r = urem i64 %n, 10
+  %c = add i64 %r, 48
+  call void @tr_err(i64 %c)
+  ret void
+}
+
+; Cold errors: -1 means that the message has no numeric suffix.
+define internal void @tr_vec_panic(ptr %message, i64 %length) noinline {
+entry:
+  call void @tr_panic_prefix()
+  call void @tr_err_text(ptr %message)
+  %number = icmp sge i64 %length, 0
+  br i1 %number, label %digits, label %end
+digits:
+  call void @tr_err_length(i64 %length)
+  br label %end
+end:
+  call void @tr_err(i64 10)
+  call void @exit(i32 101)
+  ret void
+}
+
 ; Hot vector address calculations. A vector slot consists of four words:
 ; length, capacity (-1 when freed), buffer address, element kind. The vector
 ; table address and slot count are runtime state words 5 and 6.
-declare i64 @rt_vec_range()
-declare i64 @rt_vec_freed()
-declare i64 @rt_oob(i64)
 
 define i64 @tr_vec_slot(i64 %h) {
 entry:
@@ -207,10 +282,10 @@ slot:
 live:
   ret i64 %addr
 range:
-  %r = call i64 @rt_vec_range()
+  call void @tr_vec_panic(ptr @tr_vec_range_message, i64 -1)
   ret i64 0
 freed:
-  %f = call i64 @rt_vec_freed()
+  call void @tr_vec_panic(ptr @tr_vec_freed_message, i64 -1)
   ret i64 0
 }
 
@@ -228,6 +303,6 @@ element:
   %place = add i64 %buf, %offset
   ret i64 %place
 bounds:
-  %r = call i64 @rt_oob(i64 %len)
+  call void @tr_vec_panic(ptr @tr_vec_bounds_message, i64 %len)
   ret i64 0
 }

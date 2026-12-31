@@ -33,7 +33,7 @@ unsafe extern "C" fn tr_fmt_g(buf: i64, cap: i64, prec: i64, bits: i64) -> i64;
 unsafe extern "C" fn tr_strtod(text: i64) -> i64;
 unsafe extern "C" fn tr_fsame(a: i64, b: i64, single: i64) -> i64;
 unsafe extern "C" fn tr_shared() -> i64;
-unsafe extern "C" fn tr_panic_enter();
+unsafe extern "C" fn tr_panic_prefix();
 unsafe extern "C" fn tr_sync_init();
 unsafe extern "C" fn tr_thread_start(entry: i64, arg: i64) -> i64;
 unsafe extern "C" fn tr_thread_join(handle: i64) -> i64;
@@ -86,16 +86,10 @@ fn m_alloc() { err(97); err(108); err(108); err(111); err(99); err(97); err(116)
 fn m_str_range() { err(115); err(116); err(114); err(105); err(110); err(103); err(32); err(104); err(97); err(110); err(100); err(108); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
 // "use of a freed String"
 fn m_str_freed() { err(117); err(115); err(101); err(32); err(111); err(102); err(32); err(97); err(32); err(102); err(114); err(101); err(101); err(100); err(32); err(83); err(116); err(114); err(105); err(110); err(103); }
-// "vec handle out of range"
-fn m_vec_range() { err(118); err(101); err(99); err(32); err(104); err(97); err(110); err(100); err(108); err(101); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
-// "use of a freed Vec"
-fn m_vec_freed() { err(117); err(115); err(101); err(32); err(111); err(102); err(32); err(97); err(32); err(102); err(114); err(101); err(101); err(100); err(32); err(86); err(101); err(99); }
 // "missing drop hook"
 fn m_drop_hook() { err(109); err(105); err(115); err(115); err(105); err(110); err(103); err(32); err(100); err(114); err(111); err(112); err(32); err(104); err(111); err(111); err(107); }
 // "missing copy hook"
 fn m_copy_hook() { err(109); err(105); err(115); err(115); err(105); err(110); err(103); err(32); err(99); err(111); err(112); err(121); err(32); err(104); err(111); err(111); err(107); }
-// "index out of bounds: the length is "
-fn m_oob() { err(105); err(110); err(100); err(101); err(120); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(98); err(111); err(117); err(110); err(100); err(115); err(58); err(32); err(116); err(104); err(101); err(32); err(108); err(101); err(110); err(103); err(116); err(104); err(32); err(105); err(115); err(32); }
 // "vec index out of range"
 fn m_vec_index() { err(118); err(101); err(99); err(32); err(105); err(110); err(100); err(101); err(120); err(32); err(111); err(117); err(116); err(32); err(111); err(102); err(32); err(114); err(97); err(110); err(103); err(101); }
 // "pop from empty vector"
@@ -108,13 +102,8 @@ fn m_slice() { err(115); err(108); err(105); err(99); err(101); err(32); err(111
 // together never interleave: the first takes the flag (the process is about
 // to exit), the others wait for it to end the process.
 fn m_prefix() {
-    if st(15) == 0 {
-        set_st(15, 1);
-        unsafe("lets one thread report a panic") { tr_panic_enter(); };
-    }
-    m_prefix_text();
+    unsafe("reports the panic prefix using the shared per-process lock") { tr_panic_prefix(); };
 }
-fn m_prefix_text() { err(116); err(114); err(97); err(105); err(110); err(58); err(32); err(112); err(97); err(110); err(105); err(99); err(58); err(32); }
 // "train-stats: live strings="
 fn m_stats_a() { err(116); err(114); err(97); err(105); err(110); err(45); err(115); err(116); err(97); err(116); err(115); err(58); err(32); err(108); err(105); err(118); err(101); err(32); err(115); err(116); err(114); err(105); err(110); err(103); err(115); err(61); }
 // " vecs="
@@ -517,9 +506,6 @@ pub fn vec_new() -> i64 {
     h
 }
 
-fn vec_range() { m_prefix(); m_vec_range(); die(); }
-fn vec_freed() { m_prefix(); m_vec_freed(); die(); }
-
 fn vec_obj(h: i64) -> i64 {
     unsafe("checks the handle and returns the live vector slot") { tr_vec_slot(h) }
 }
@@ -591,13 +577,6 @@ pub fn vec_push(h: i64, x: i64) -> i64 {
     poke(at(peek(at(o, 2)), n), x);
     poke(o, n + 1);
     0
-}
-
-fn oob(len: i64) -> i64 {
-    m_prefix();
-    m_oob();
-    err_int(len);
-    die()
 }
 
 pub fn vec_get(h: i64, i: i64) -> i64 {

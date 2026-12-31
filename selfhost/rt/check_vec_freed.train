@@ -1,0 +1,9 @@
+// A freed vector slot must panic before its old buffer is accessed.
+board rt;
+
+depart {
+    let v = rt.vec_new();
+    rt.vec_push(v, 42);
+    rt.vec_free(v);
+    rt.vec_get(v, 0);
+}

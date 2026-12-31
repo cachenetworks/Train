@@ -10,6 +10,8 @@ minor versions may contain breaking changes.
 - Reduce overhead in checked vector and array reads, writes and length lookups
   with shared low-level address calculations; preserve invalid-handle,
   freed-slot, bounds and ownership checks.
+  The cold panic path uses shared platform primitives rather than compiler-
+  specific Train symbols, preserving reference-compiler compatibility.
 - Add regression cases for empty vectors, high-bit unsigned indexes and
   out-of-range replacement of owned elements.
 
