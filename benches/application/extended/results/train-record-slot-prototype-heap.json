@@ -1,0 +1,89 @@
+{
+  "valgrind_version": "3.24.0",
+  "baseline_source": "e561abc9f6e31c2acbed958362100ec5a2a97872",
+  "candidate_source": "fb4f802f563b556d605b26be5d32c047d217c064",
+  "compiler_baseline_sha256": "4ca6292dba743dc253f2810e85b4494ea99b4bc28a474cbd02f4e1d66d16975e",
+  "compiler_candidate_sha256": "e8dc720c64bdf9f4c877855cf62d281f6b35c835490b02c1085b47608447d631",
+  "checks": {
+    "base-native-disabled": {
+      "allocations": 106534,
+      "frees": 106532,
+      "allocated_bytes": 3937024,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "next-native-disabled": {
+      "allocations": 8230,
+      "frees": 8228,
+      "allocated_bytes": 791296,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "base-clang-enabled": {
+      "allocations": 6694,
+      "frees": 6692,
+      "allocated_bytes": 5853952,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "base-clang-disabled": {
+      "allocations": 106534,
+      "frees": 106532,
+      "allocated_bytes": 3937024,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "base-native-enabled": {
+      "allocations": 6694,
+      "frees": 6692,
+      "allocated_bytes": 5853952,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "next-native-enabled": {
+      "allocations": 550,
+      "frees": 548,
+      "allocated_bytes": 938752,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "next-clang-disabled": {
+      "allocations": 8230,
+      "frees": 8228,
+      "allocated_bytes": 791296,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    },
+    "next-clang-enabled": {
+      "allocations": 550,
+      "frees": 548,
+      "allocated_bytes": 938752,
+      "errors": 0,
+      "expected_stdout": "294912 98304 834272504",
+      "live_strings": 0,
+      "live_vecs": 0,
+      "live_boxes": 0
+    }
+  }
+}

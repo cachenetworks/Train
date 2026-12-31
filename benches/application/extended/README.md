@@ -71,3 +71,41 @@ fixture remains allocation-heavy (6,694 calls versus 45 for the checked Rust
 reference). These are improvement targets, not a claim of beating Rust on
 these larger workloads. Peak RSS comes from GNU time's untimed runs; all
 raw samples plus source/tool hashes are retained.
+
+### Plain record-slot replacement prototype (not released)
+
+The experimental compiler source `fb4f802f563b556d605b26be5d32c047d217c064`
+replaces a matching three- or four-word scalar-only record in its existing
+checked owned vector box. It does not change other record layouts,
+ownership drops, evaluation order or bounds checks. Tests include
+copy/slice independence, RHS and index side effects, high-bit bounds panic,
+generic/owned record fallback, and both ordinary and detector allocations.
+Actual native/clang tests and memcheck passed.
+
+The same pooled fixture, same source, native and checked LLVM O2 with
+baseline and candidate independently compiled using 2.5.4's trainself,
+and Rust 1.85.1 `-O -C overflow-checks=on` on the same cores; 10 rotated
+trials plus 2 warmups, all independent checksums equal. Median ms:
+
+| CPU | Train native before / after | Train LLVM O2 before / after | Rust checked |
+|---|---:|---:|---:|
+| 0 | 72.74 / 72.88 | 46.34 / 46.02 | 36.36 |
+| 8 | 73.26 / 73.51 | 46.61 / 49.27 | 38.13 |
+
+Runtime is mixed; ordinary pooled LLVM performance remains behind Rust, and
+the CPU8 candidate was slower. No release speed claim. Separate Valgrind
+3.24.0 measurements, identical results on native/clang:
+
+| Runtime allocation mode | Allocation calls before / after | Bytes allocated before / after |
+|---|---:|---:|
+| Default pooled | 6,694 / 550 | 5,853,952 / 938,752 |
+| TRAIN_NOCACHE=1 | 106,534 / 8,230 | 3,937,024 / 791,296 |
+
+All eight memcheck executions had zero errors and zero live strings,
+vectors or boxes. Default allocations fell 91.8%; this does not make
+execution universally faster. Generated IR removes the replacement's
+record-box allocation and ownership replacement call (3→2 static box
+allocation callsites; 1→0 ownership replacement callsites).
+Raw receipts: `results/train-record-slot-prototype-cpu0.json`,
+`results/train-record-slot-prototype-cpu8.json`,
+`results/train-record-slot-prototype-heap.json`.
