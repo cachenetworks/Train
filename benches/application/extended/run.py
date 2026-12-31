@@ -11,6 +11,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -155,12 +156,18 @@ def main():
                     ent.update(runtime_median_ms=statistics.median(values),
                                runtime_p95_ms=p95(values), runtime_min_ms=min(values))
                     ent["peak_rss_kib"] = None
-                    if Path("/usr/bin/time").is_file():
-                        rssfile = cwd / "rss"
-                        proc, _ = call(["/usr/bin/time", "-f", "%M", "-o", str(rssfile),
-                                        str(cwd / label)], cwd, env)
-                        verify(proc, expected)
-                        ent["peak_rss_kib"] = int(rssfile.read_text().strip())
+                    if platform.system() == "Linux":
+                        # Run a fresh helper for each executable: RUSAGE_CHILDREN
+                        # reports a cumulative maximum, so using this process
+                        # would incorrectly inherit compiler/previous run peaks.
+                        helper = ("import json,resource,subprocess,sys;"
+                                  "p=subprocess.run([sys.argv[1]],capture_output=True,text=True,check=True,timeout=280);"
+                                  "print(json.dumps({'stdout':p.stdout,'rss':resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}))")
+                        proc, _ = call([sys.executable, "-c", helper, str(cwd / label)], cwd, env)
+                        data = json.loads(proc.stdout)
+                        if data["stdout"].strip() != expected:
+                            raise ValueError(f"RSS run produced unexpected output: {data['stdout']!r}")
+                        ent["peak_rss_kib"] = data["rss"]
             if args.valgrind:
                 for label in cmds:
                     log = cwd / "valgrind.log"

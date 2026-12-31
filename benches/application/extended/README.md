@@ -37,7 +37,7 @@ arithmetic and runtime checks remain enabled. Every process must match the oracl
 Train also must report zero live strings, vectors and boxes. Verification mode never
 reports speed. Measurement mode records single-build wall time (not a statistically
 robust compile benchmark), binary size including runtime/debug overhead, rotating
-whole-process runtime samples and median/p95, and separate Linux GNU time peak RSS
+whole-process runtime samples and median/p95, and separate Linux peak RSS (per-executable isolated child resource usage)
 when available. Optional Valgrind reports observed process heap traffic (including
 runtime overhead, not language-level pool allocations). Keep raw receipts with exact
 compiler/source digests, affinity and hardware details when reporting comparisons.
