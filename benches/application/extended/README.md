@@ -143,3 +143,13 @@ loads (46→43; exactly 14 checked lookup callsites before and after).
 Keep experimental; further profiling targets the actual hot paths.
 Raw receipts: `results/train-record-projection-prototype-cpu0.json`,
 `results/train-record-projection-prototype-cpu8.json`.
+
+Separate Callgrind 3.24.0 instruction profiling of that same paired cohort
+was performed before attempting backend changes. The native baseline ran
+947,619,135 instructions, of which `sorted_lookup` was 635,049,900
+(67.02%) and `slot_for` was 156,388,080 (16.50%). Direct field projection
+*increased* native instructions to 960,079,767; LLVM O2 produced exactly
+248,947,559 instructions in both variants. The LLVM optimizer already
+removed those redundant loads. The next native backend experiment targets
+the repeated TLS-address materialization in the disassembly, not bounds
+checks or the benchmark's lookup algorithm.
