@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,6 +31,26 @@ def verify(exe):
         raise RuntimeError(f'nonzero live values: {output.stderr}')
 
 
+def verify_helpers(inst, tmp, backend):
+    src = tmp / f'helpers-{backend}'
+    src.mkdir()
+    for path in (ROOT / 'selfhost/src').glob('*.carriage'):
+        shutil.copy2(path, src / path.name)
+    main = src / 'main.train'
+    shutil.copy2(ROOT / 'tests/native/cache_helpers.train', main)
+    exe = src / 'check'
+    argv = [str(inst / 'trainself'), str(main), '--backend', backend,
+            '--rt', str(inst / 'rt'), '-o', str(exe)]
+    for name in ('fs.ll', 'fs_unix.ll', 'io.ll', 'cli.ll'):
+        argv.extend(['--link', str(inst / 'rt' / name)])
+    subprocess.run(argv, check=True)
+    result = subprocess.run([str(exe)], capture_output=True, text=True, check=True,
+                            env={**os.environ, 'TRAIN_STATS': '1'})
+    if result.stdout != 'cache helpers passed\n' or 'live strings=0 vecs=0 boxes=0' not in result.stderr:
+        raise RuntimeError(f'cache helper parity failed: {result.stdout}{result.stderr}')
+    print(f'{backend}: checked cache helpers and table boundaries passed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bin', type=Path, help='installed Linux compiler directory')
@@ -37,6 +58,7 @@ def main():
     inst = args.bin.resolve()
     with tempfile.TemporaryDirectory(prefix='train-cache-hash-') as tmp:
         for backend in ('native', 'clang'):
+            verify_helpers(inst, Path(tmp), backend)
             exe = Path(tmp) / f'hash-{backend}'
             argv = [str(inst / 'trainself'), str(ROOT / 'tests/native/cache_hash.train'),
                     '--backend', backend, '--rt', str(inst / 'rt'), '-o', str(exe)]

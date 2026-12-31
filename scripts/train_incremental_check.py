@@ -134,6 +134,29 @@ class Incremental(unittest.TestCase):
         self.assertEqual(len(after), 4)
         self.assertTrue(set(before) < set(after))
 
+    def test_module_name_prefixes_and_shared_dependency(self):
+        # The module table must compare whole names, including a candidate
+        # that is longer/shorter, and reuse the same dependency only once.
+        src = self.project / "src"
+        (src / "alpha.carriage").write_text(
+            "carriage alpha;\npub fn v() -> i64 { 7 }\n")
+        (src / "alphabet.carriage").write_text(
+            "carriage alphabet;\nboard alpha;\npub fn v() -> i64 { alpha.v() + 11 }\n")
+        (src / "alph.carriage").write_text(
+            "carriage alph;\nboard alpha;\npub fn v() -> i64 { alpha.v() + 23 }\n")
+        self.main.write_text(
+            "board alphabet;\nboard alph;\nboard alpha;\n"
+            "depart { say(alphabet.v() + alph.v() + alpha.v()); }\n")
+        self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, b"55\n")
+        self.assertEqual(self.train("depart", "-q").stdout, b"55\n")
+        records = self.records()
+        self.assertEqual(self.train("depart", "-q").stdout, b"55\n")
+        self.assertEqual(records, self.records())
+        (src / "alpha.carriage").write_text(
+            "carriage alpha;\npub fn v() -> i64 { 9 }\n")
+        self.assertEqual(self.train("depart", "-q").stdout, b"61\n")
+        self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, b"61\n")
+
     def test_corruption_and_symlink_fifo_hardlink(self):
         self.train("inspect", "-q")
         before = self.records()

@@ -34,7 +34,8 @@ impl Table {
     pub fn add(&mut self, bytes: Vec<i64>) {
         self.starts.push(self.data.len() as i64);
         let mut i: u64 = 0;
-        while i < bytes.len() {
+        let n = bytes.len();
+        while i < n {
             self.data.push(bytes[i]);
             i += 1;
         }
@@ -53,9 +54,20 @@ impl Table {
 
     fn find(&self, bytes: Vec<i64>) -> i64 {
         let mut k: u64 = 0;
-        while k < self.size() {
-            let have = self.get(k);
-            if same(have, bytes) { return k as i64; }
+        let n = bytes.len();
+        let count = self.size();
+        // Compare against the existing table rather than allocating and
+        // copying every candidate. Retain the first sentinel and checked
+        // indexing, and require an exact match, not just a prefix.
+        while k < count {
+            let start = self.starts[k] as u64;
+            let mut i: u64 = 0;
+            while i < n {
+                let value = self.data[start + i];
+                if value == -1 || value != bytes[i] { break; }
+                i += 1;
+            }
+            if i == n && self.data[start + i] == -1 { return k as i64; }
             k += 1;
         }
         return -1;
@@ -67,9 +79,10 @@ pub fn new_table() -> Table {
 }
 
 fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
-    if a.len() != b.len() { return false; }
+    let n = a.len();
+    if n != b.len() { return false; }
     let mut i: u64 = 0;
-    while i < a.len() {
+    while i < n {
         if a[i] != b[i] { return false; }
         i += 1;
     }
