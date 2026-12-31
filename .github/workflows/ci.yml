@@ -36,6 +36,8 @@ jobs:
           "$TRAIN" inspect
           "$TRAIN" test
           "$TRAIN" assemble --release
+      - name: Link-safe cleanup and Depot staging (Rust CLI)
+        run: python scripts/train_clean_links_check.py "${{ runner.os == 'Windows' && 'target/debug/train.exe' || 'target/debug/train' }}"
       # Each ticket recompiles the front end with the debug-profile trainc; on
       # Windows that takes over 20 minutes, and the tickets are not platform
       # specific, so they run on Linux only.

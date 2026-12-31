@@ -11,6 +11,7 @@ board sys;
 board manifest;
 board tar;
 board registry;
+board loader;
 
 pub struct Resolved {
     pub name: Vec<i64>,
@@ -576,21 +577,31 @@ fn write_package(dir: Vec<i64>, name: Vec<i64>, version: Vec<i64>, files: Vec<ta
 fn install(base: Vec<i64>, name: Vec<i64>, remote: registry.Remote, depot_dir: Vec<i64>) -> String {
     let files = registry.download(base, name, remote.version, remote.sha256);
     if !files.ok { return files.err; }
-    let dir = sys.join_native(depot_dir, name);
-    let target = sys.join_native(dir, remote.version);
-    if sys.kind(target) != 0 { return String.new(); }
-    if !sys.mkdir_all(dir) {
-        let shown = sys.t(dir);
-        return "cannot create {shown}";
+    let parent = package_parent(depot_dir, name);
+    if !parent.ok { return String.from("cannot create a non-linked package directory"); }
+    let target = sys.join_native(parent.text, remote.version);
+    if sys.kind(target) != 0 {
+        let resolved = sys.canonical_native(target);
+        let fold = sys.sep() == 92;
+        if !resolved.ok || !sys.eq(loader.path_key(resolved.text, fold), loader.path_key(target, fold)) {
+            return String.from("cannot use a linked package target");
+        }
+        return String.new();
     }
-    let staging = sys.join_native(dir, sys.cat(sys.cat(sys.b(String.from(".")), remote.version), sys.b(String.from(".partial"))));
-    remove_tree(staging);
+    let staged = staging_dir(parent.text, remote.version);
+    if !staged.ok { return String.from("cannot create a private package staging directory"); }
+    let staging = staged.text;
     let failed = write_package(staging, name, remote.version, files.files);
     if failed.len() > 0 {
-        remove_tree(staging);
+        sys.clean_tree(staging);
         return failed;
     }
+    if sys.kind(target) != 0 {
+        sys.clean_tree(staging);
+        return String.from("package target appeared during staging; retry resolution");
+    }
     if !sys.rename(staging, target) {
+        sys.clean_tree(staging);
         let shown = sys.t(target);
         return "cannot cache {shown}";
     }
@@ -988,18 +999,34 @@ fn published_fail(msg: String) -> Published {
     Published { ok: false, err: msg, dir: Vec.new() }
 }
 
-// Remove a staging directory tree (files, then directories, deepest first).
-fn remove_tree(dir: Vec<i64>) {
-    let names = sys.list(dir);
-    if names.ok {
-        let mut i: u64 = 0;
-        while i < names.names.len() {
-            let path = sys.join_native(dir, names.names[i]);
-            if sys.is_dir(path) { remove_tree(path); } else { sys.remove(path); }
-            i += 1;
-        }
+// Resolve the configured Depot once, then refuse a package-name directory
+// redirected through a link. Do not canonicalize a staging leaf, which
+// would turn a hostile link into a path to its target.
+fn package_parent(base: Vec<i64>, name: Vec<i64>) -> sys.Text {
+    if !sys.mkdir_all(base) { return sys.Text { ok: false, text: Vec.new() }; }
+    let actual = sys.canonical_native(base);
+    if !actual.ok { return actual; }
+    let dir = sys.join_native(actual.text, name);
+    if !sys.mkdir_all(dir) { return sys.Text { ok: false, text: Vec.new() }; }
+    let resolved = sys.canonical_native(dir);
+    let fold = sys.sep() == 92;
+    if !resolved.ok || !sys.eq(loader.path_key(resolved.text, fold), loader.path_key(dir, fold)) {
+        return sys.Text { ok: false, text: Vec.new() };
     }
-    sys.rmdir(dir);
+    sys.Text { ok: true, text: dir }
+}
+
+// A new owner-private leaf, never a predictable directory reused after an
+// unchecked remove. A collision creates no files: try again or fail closed.
+fn staging_dir(dir: Vec<i64>, version: Vec<i64>) -> sys.Text {
+    let prefix = sys.cat(sys.cat(sys.b(String.from(".")), version), sys.b(String.from(".partial-")));
+    let mut tries: u64 = 0;
+    while tries < 10 {
+        tries += 1;
+        let path = sys.join_native(dir, sys.cat(prefix, sys.number(sys.clock())));
+        if sys.mkdir_private(path) { return sys.Text { ok: true, text: path }; }
+    }
+    sys.Text { ok: false, text: Vec.new() }
 }
 
 // Copy the package at `root` into the local Depot. Published versions are
@@ -1009,15 +1036,17 @@ pub fn publish(root: Vec<i64>, m: manifest.Manifest) -> Published {
     if !ok.ok { return published_fail(ok.err); }
     let d = depot();
     if !d.ok { return published_fail(d.err); }
-    let dir = sys.join_native(d.dir, m.name);
-    let target = sys.join_native(dir, m.version);
+    let parent = package_parent(d.dir, m.name);
+    if !parent.ok { return published_fail(String.from("cannot create a non-linked package directory")); }
+    let target = sys.join_native(parent.text, m.version);
     if sys.kind(target) != 0 {
         let n = sys.t(m.name);
         let v = sys.t(m.version);
         return published_fail("`{n}` {v} is already published; published versions cannot change");
     }
-    let staging = sys.join_native(dir, sys.cat(sys.cat(sys.b(String.from(".")), m.version), sys.b(String.from(".partial"))));
-    remove_tree(staging);
+    let staged = staging_dir(parent.text, m.version);
+    if !staged.ok { return published_fail(String.from("cannot create a private package staging directory")); }
+    let staging = staged.text;
     let files = package_paths(root);
     let mut i: u64 = 0;
     while i < files.len() {
@@ -1030,22 +1059,26 @@ pub fn publish(root: Vec<i64>, m: manifest.Manifest) -> Published {
         while k < to.len() { if to[k] == 47 || to[k] == 92 { cut = k; } k += 1; }
         if !sys.mkdir_all(sys.sub(to, 0, cut)) {
             let shown = sys.t(to);
+            sys.clean_tree(staging);
             return published_fail("cannot create the directory for `{shown}`");
         }
         let read = sys.read(from);
         if !read.found {
             let shown = sys.t(from);
             let why = sys.open_error(from);
+            sys.clean_tree(staging);
             return published_fail("copying {shown}: {why}");
         }
         if !sys.write(to, read.bytes) {
             let shown = sys.t(to);
+            sys.clean_tree(staging);
             return published_fail("copying to {shown}: cannot write");
         }
     }
     let sum = checksum(staging);
-    if !sum.ok { return published_fail(sum.err); }
-    if !sys.write(at(staging, sys.b(String.from(".checksum"))), sum.value) { return published_fail(String.from("cannot write the checksum file")); }
-    if !sys.rename(staging, target) { return published_fail(String.from("cannot move the published package into place")); }
+    if !sum.ok { sys.clean_tree(staging); return published_fail(sum.err); }
+    if !sys.write(at(staging, sys.b(String.from(".checksum"))), sum.value) { sys.clean_tree(staging); return published_fail(String.from("cannot write the checksum file")); }
+    if sys.kind(target) != 0 { sys.clean_tree(staging); return published_fail(String.from("published package target appeared during staging")); }
+    if !sys.rename(staging, target) { sys.clean_tree(staging); return published_fail(String.from("cannot move the published package into place")); }
     Published { ok: true, err: String.new(), dir: target }
 }

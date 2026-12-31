@@ -226,19 +226,31 @@ pub fn download(base: &str, name: &str, version: &str, sha256: &str) -> Result<V
 pub fn install(base: &str, name: &str, remote: &RemoteVersion, depot: &Path) -> Result<(), String> {
     let bytes = download(base, name, &remote.version, &remote.sha256)?;
     let files = tar::read(&bytes).map_err(|e| format!("`{name}` {}: {e}", remote.version))?;
-    let dir = depot.join(name);
+    let dir = freight::package_parent(depot, name)?;
     let target = dir.join(&remote.version);
-    if target.exists() {
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        let is_link = meta.file_type().is_symlink();
+        #[cfg(windows)]
+        let is_link = is_link || std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+        if is_link {
+            return Err(format!("cannot use linked package target {}", target.display()));
+        }
         return Ok(());
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let staging = dir.join(format!(".{}.partial", remote.version));
-    let _ = std::fs::remove_dir_all(&staging);
+    let staging = freight::staging_dir(&dir, &remote.version)?;
     if let Err(e) = write_package(&staging, name, &remote.version, &files) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
-    std::fs::rename(&staging, &target).map_err(|e| format!("cannot cache {}: {e}", target.display()))
+    if std::fs::symlink_metadata(&target).is_ok() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("package target {} appeared during staging; retry resolution", target.display()));
+    }
+    let result = std::fs::rename(&staging, &target).map_err(|e| format!("cannot cache {}: {e}", target.display()));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
 }
 
 fn write_package(dir: &Path, name: &str, version: &str, files: &[(String, Vec<u8>)]) -> Result<(), String> {

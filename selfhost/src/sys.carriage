@@ -16,6 +16,7 @@ unsafe extern "C" fn loco_fs_clear();
 unsafe extern "C" fn loco_fs_push(byte: i32);
 unsafe extern "C" fn loco_fs_res(index: i32) -> i32;
 unsafe extern "C" fn loco_fs_kind() -> i32;
+unsafe extern "C" fn loco_fs_clean() -> i32;
 unsafe extern "C" fn loco_fs_errno() -> i32;
 unsafe extern "C" fn loco_fs_canon() -> i32;
 unsafe extern "C" fn loco_fs_cwd() -> i32;
@@ -236,6 +237,21 @@ pub fn canonicalize(path: Vec<i64>) -> Text {
     Text { ok: false, text: Vec.new() }
 }
 
+// Canonical absolute path for passing to platform tools. Windows
+// canonicalize returns a verbatim prefix; convert ordinary drive/UNC forms
+// to normal paths so curl and compiler argument handling remain unchanged.
+pub fn canonical_native(path: Vec<i64>) -> Text {
+    let resolved = canonicalize(path);
+    if !resolved.ok || sep() != 92 { return resolved; }
+    if !starts_with(resolved.text, Vec.from([92, 92, 63, 92])) { return resolved; }
+    let rest = sub(resolved.text, 4, resolved.text.len());
+    if rest.len() > 1 && rest[1] == 58 { return Text { ok: true, text: rest }; }
+    if starts_with(rest, Vec.from([85, 78, 67, 92])) {
+        return Text { ok: true, text: cat(Vec.from([92, 92]), sub(rest, 4, rest.len())) };
+    }
+    resolved
+}
+
 pub fn cwd() -> Text {
     let r = unsafe("asks for the working directory") { loco_fs_cwd() };
     if r == 1 { return Text { ok: true, text: result() }; }
@@ -324,6 +340,12 @@ pub fn write_private(path: Vec<i64>, bytes: Vec<i64>) -> bool {
 pub fn file_size(path: Vec<i64>) -> i64 {
     set_path(0, path);
     unsafe("asks the size of a file") { loco_fs_size() }
+}
+
+// Remove the build tree using the platform's no-follow traversal.
+pub fn clean_tree(path: Vec<i64>) -> bool {
+    set_path(0, path);
+    unsafe("removes the build tree without following directory links") { loco_fs_clean() } == 1
 }
 
 pub fn rmdir(path: Vec<i64>) -> bool {

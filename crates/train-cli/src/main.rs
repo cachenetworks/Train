@@ -1641,10 +1641,31 @@ fn cmd_clean() -> ExitCode {
         Err(e) => return tool_error(e),
     };
     let dir = p.root.join(BUILD_DIR);
-    if dir.exists() {
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            return tool_error(format!("cannot remove `{}`: {e}", dir.display()));
+    // The project root comes from current_dir(). Refuse reparse/symlink
+    // ancestors rather than resolving a substituted path before cleanup.
+    for ancestor in p.root.ancestors() {
+        let meta = match std::fs::symlink_metadata(ancestor) {
+            Ok(meta) => meta,
+            Err(e) => return tool_error(format!("cannot inspect `{}`: {e}", ancestor.display())),
+        };
+        let is_link = meta.file_type().is_symlink();
+        #[cfg(windows)]
+        let is_link = is_link || std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+        if is_link {
+            return tool_error(format!("cannot clean through linked directory `{}`", ancestor.display()));
         }
+    }
+    // Unlike Path::exists, symlink_metadata also observes dangling symlinks.
+    // std::fs::remove_dir_all does not follow symlinks within a directory
+    // tree, or at its root.
+    match std::fs::symlink_metadata(&dir) {
+        Ok(_) => {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                return tool_error(format!("cannot remove `{}`: {e}", dir.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return tool_error(format!("cannot inspect `{}`: {e}", dir.display())),
     }
     println!("Yard cleared.");
     ExitCode::SUCCESS

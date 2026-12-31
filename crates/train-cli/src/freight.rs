@@ -412,28 +412,71 @@ pub fn package_files(root: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
         .collect()
 }
 
+/// Resolve the configured Depot but refuse a redirected package-name directory.
+pub(crate) fn package_parent(base: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(base).map_err(|e| format!("cannot create {}: {e}", base.display()))?;
+    let dir = base.canonicalize().map_err(|e| e.to_string())?.join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let meta = std::fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
+    let is_link = meta.file_type().is_symlink();
+    #[cfg(windows)]
+    let is_link = is_link || std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    if is_link || !meta.is_dir() {
+        return Err(format!("cannot stage in linked package directory {}", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// Never reuse a predictable staging path: atomically create a fresh leaf,
+/// with owner-only mode on Unix, then write only inside that leaf.
+pub(crate) fn staging_dir(dir: &Path, version: &str) -> Result<PathBuf, String> {
+    let clock =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    for attempt in 0..10 {
+        let path = dir.join(format!(".{version}.partial-{}-{clock}-{attempt}", std::process::id()));
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+        }
+    }
+    Err(format!("cannot create a unique staging directory in {}", dir.display()))
+}
+
 /// Copy the package at `root` into the local Depot. Published versions are
 /// immutable, and a published package may only depend on Depot packages.
 pub fn publish(root: &Path, m: &Manifest) -> Result<PathBuf, String> {
     check_publishable(m)?;
-    let dir = depot()?.join(&m.name);
+    let dir = package_parent(&depot()?, &m.name)?;
     let target = dir.join(&m.version);
-    if target.exists() {
+    if std::fs::symlink_metadata(&target).is_ok() {
         return Err(format!("`{}` {} is already published; published versions cannot change", m.name, m.version));
     }
-    let staging = dir.join(format!(".{}.partial", m.version));
-    let _ = std::fs::remove_dir_all(&staging);
-    let mut files = vec![root.join(crate::MANIFEST)];
-    collect(&root.join("src"), &mut files);
-    for f in &files {
-        let rel = f.strip_prefix(root).map_err(|e| e.to_string())?;
-        let to = staging.join(rel);
-        std::fs::create_dir_all(to.parent().expect("file has a parent")).map_err(|e| e.to_string())?;
-        std::fs::copy(f, &to).map_err(|e| format!("copying {}: {e}", f.display()))?;
+    let staging = staging_dir(&dir, &m.version)?;
+    let result = (|| {
+        let mut files = vec![root.join(crate::MANIFEST)];
+        collect(&root.join("src"), &mut files);
+        for f in &files {
+            let rel = f.strip_prefix(root).map_err(|e| e.to_string())?;
+            let to = staging.join(rel);
+            std::fs::create_dir_all(to.parent().expect("file has a parent")).map_err(|e| e.to_string())?;
+            std::fs::copy(f, &to).map_err(|e| format!("copying {}: {e}", f.display()))?;
+        }
+        std::fs::write(staging.join(CHECKSUM_FILE), checksum(&staging)?).map_err(|e| e.to_string())?;
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return Err(format!("`{}` {} is already published", m.name, m.version));
+        }
+        std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+        Ok(target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
     }
-    std::fs::write(staging.join(CHECKSUM_FILE), checksum(&staging)?).map_err(|e| e.to_string())?;
-    std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
-    Ok(target)
+    result
 }
 
 #[cfg(test)]

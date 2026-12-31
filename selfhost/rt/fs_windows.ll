@@ -498,3 +498,390 @@ define i64 @tr_fs_clock() {
 define i32 @loco_fs_errno() {
   ret i32 0
 }
+
+; Directory cleanup using no-follow handles. Keep each non-reparse ancestor
+; open without FILE_SHARE_DELETE until all of its children have been visited.
+; Thus a directory cannot be replaced by a junction while its names are used.
+declare i32 @GetLastError()
+declare i32 @GetFileInformationByHandle(ptr, ptr)
+declare i32 @DeleteFileA(ptr)
+declare i32 @RemoveDirectoryA(ptr)
+
+define internal ptr @fsw.clean_open(ptr %path) {
+  ; FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+  %h = call ptr @CreateFileA(ptr %path, i32 0, i32 3, ptr null, i32 3, i32 35651584, ptr null)
+  ret ptr %h
+}
+
+define internal i32 @fsw.clean_attrs(ptr %h) {
+  %info = alloca [64 x i8], align 8
+  %ok = call i32 @GetFileInformationByHandle(ptr %h, ptr %info)
+  %bad = icmp eq i32 %ok, 0
+  br i1 %bad, label %fail, label %got
+got:
+  %a = load i32, ptr %info, align 4
+  ret i32 %a
+fail:
+  ret i32 -1
+}
+
+define internal i1 @fsw.clean_dot(ptr %name) {
+  %a = load i8, ptr %name
+  %p = getelementptr i8, ptr %name, i64 1
+  %b = load i8, ptr %p
+  %dot = icmp eq i8 %a, 46
+  %end = icmp eq i8 %b, 0
+  %one = and i1 %dot, %end
+  %two = icmp eq i8 %b, 46
+  %pair = and i1 %dot, %two
+  br i1 %pair, label %third, label %oneonly
+third:
+  %q = getelementptr i8, ptr %name, i64 2
+  %c = load i8, ptr %q
+  %last = icmp eq i8 %c, 0
+  ret i1 %last
+oneonly:
+  ret i1 %one
+}
+
+define internal i32 @fsw.clean_leaf(ptr %path, i32 %depth) {
+entry:
+  %too = icmp uge i32 %depth, 128
+  br i1 %too, label %fail, label %open
+open:
+  %h = call ptr @fsw.clean_open(ptr %path)
+  %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
+  br i1 %bad, label %missing, label %attrs
+missing:
+  %err = call i32 @GetLastError()
+  %filegone = icmp eq i32 %err, 2
+  %pathgone = icmp eq i32 %err, 3
+  %gone = or i1 %filegone, %pathgone
+  %ret = zext i1 %gone to i32
+  ret i32 %ret
+attrs:
+  %a = call i32 @fsw.clean_attrs(ptr %h)
+  %invalid = icmp eq i32 %a, -1
+  br i1 %invalid, label %closefail, label %kind
+kind:
+  %d = and i32 %a, 16
+  %isdir = icmp ne i32 %d, 0
+  %rp = and i32 %a, 1024
+  %plain = icmp eq i32 %rp, 0
+  %walk = and i1 %isdir, %plain
+  %isroot = icmp eq i32 %depth, 0
+  %notdir = xor i1 %isdir, true
+  %normalfile = and i1 %notdir, %plain
+  %unexpected = and i1 %isroot, %normalfile
+  br i1 %unexpected, label %closefail, label %classify
+classify:
+  br i1 %walk, label %prepare, label %leaf
+leaf:
+  ; Close the handle, then unlink the entry itself (never its target).
+  %lc = call i32 @CloseHandle(ptr %h)
+  br i1 %isdir, label %removedir, label %removefile
+removefile:
+  %f = call i32 @DeleteFileA(ptr %path)
+  %fg = icmp ne i32 %f, 0
+  %fr = zext i1 %fg to i32
+  ret i32 %fr
+prepare:
+  %pattern = alloca [8193 x i8], align 1
+  %child = alloca [8193 x i8], align 1
+  %data = alloca [320 x i8], align 8
+  %n = call i64 @strlen(ptr %path)
+  %big = icmp ugt i64 %n, 8189
+  br i1 %big, label %closefail, label %copy
+copy:
+  %i = phi i64 [ 0, %prepare ], [ %next, %copybody ]
+  %atend = icmp eq i64 %i, %n
+  br i1 %atend, label %patternend, label %copybody
+copybody:
+  %src = getelementptr i8, ptr %path, i64 %i
+  %c = load i8, ptr %src
+  %pd = getelementptr i8, ptr %pattern, i64 %i
+  %cd = getelementptr i8, ptr %child, i64 %i
+  store i8 %c, ptr %pd
+  store i8 %c, ptr %cd
+  %next = add i64 %i, 1
+  br label %copy
+patternend:
+  %ps = getelementptr i8, ptr %pattern, i64 %n
+  store i8 92, ptr %ps
+  %cs = getelementptr i8, ptr %child, i64 %n
+  store i8 92, ptr %cs
+  %start = add i64 %n, 1
+  %star = getelementptr i8, ptr %pattern, i64 %start
+  store i8 42, ptr %star
+  %term = getelementptr i8, ptr %star, i64 1
+  store i8 0, ptr %term
+  %find = call ptr @FindFirstFileA(ptr %pattern, ptr %data)
+  %badfind = icmp eq ptr %find, inttoptr (i64 -1 to ptr)
+  br i1 %badfind, label %findmissing, label %item
+findmissing:
+  %fe = call i32 @GetLastError()
+  %empty = icmp eq i32 %fe, 2
+  br i1 %empty, label %finish, label %closefail
+item:
+  %name = getelementptr i8, ptr %data, i64 44
+  %dot = call i1 @fsw.clean_dot(ptr %name)
+  br i1 %dot, label %nextitem, label %childlen
+childlen:
+  %len = call i64 @strlen(ptr %name)
+  %sum = add i64 %start, %len
+  %long = icmp uge i64 %sum, 8193
+  br i1 %long, label %findfail, label %childcopy
+childcopy:
+  %j = phi i64 [ 0, %childlen ], [ %j1, %childbody ]
+  %end = icmp ugt i64 %j, %len
+  br i1 %end, label %descend, label %childbody
+childbody:
+  %sp = getelementptr i8, ptr %name, i64 %j
+  %byte = load i8, ptr %sp
+  %pos = add i64 %start, %j
+  %dest = getelementptr i8, ptr %child, i64 %pos
+  store i8 %byte, ptr %dest
+  %j1 = add i64 %j, 1
+  br label %childcopy
+descend:
+  %dep = add i32 %depth, 1
+  %r = call i32 @fsw.clean_leaf(ptr %child, i32 %dep)
+  %good = icmp eq i32 %r, 1
+  br i1 %good, label %nextitem, label %findfail
+nextitem:
+  %more = call i32 @FindNextFileA(ptr %find, ptr %data)
+  %have = icmp ne i32 %more, 0
+  br i1 %have, label %item, label %enditems
+enditems:
+  %ne = call i32 @GetLastError()
+  %fc = call i32 @FindClose(ptr %find)
+  %eof = icmp eq i32 %ne, 18
+  br i1 %eof, label %finish, label %closefail
+findfail:
+  %x = call i32 @FindClose(ptr %find)
+  br label %closefail
+finish:
+  %cdir = call i32 @CloseHandle(ptr %h)
+  br label %removedir
+removedir:
+  %rd = call i32 @RemoveDirectoryA(ptr %path)
+  %dg = icmp ne i32 %rd, 0
+  %dr = zext i1 %dg to i32
+  ret i32 %dr
+closefail:
+  %cf = call i32 @CloseHandle(ptr %h)
+  br label %fail
+fail:
+  ret i32 0
+}
+
+; Hold every ancestor open while recursively walking a full absolute path.
+; Unknown/unsupported path forms and reparse ancestors fail closed.
+define internal i32 @fsw.clean_ancestors(ptr %path, ptr %part, i32 %depth) {
+entry:
+  %deep = icmp uge i32 %depth, 128
+  br i1 %deep, label %fail, label %scan
+scan:
+  %at = phi ptr [ %part, %entry ], [ %next, %more ]
+  %ch = load i8, ptr %at
+  %end = icmp eq i8 %ch, 0
+  br i1 %end, label %leaf, label %separator
+separator:
+  %slash = icmp eq i8 %ch, 47
+  %back = icmp eq i8 %ch, 92
+  %sep = or i1 %slash, %back
+  br i1 %sep, label %ancestor, label %more
+more:
+  %next = getelementptr i8, ptr %at, i64 1
+  br label %scan
+ancestor:
+  %empty = icmp eq ptr %at, %part
+  br i1 %empty, label %fail, label %terminate
+terminate:
+  store i8 0, ptr %at
+  %dot = call i1 @fsw.clean_dot(ptr %part)
+  br i1 %dot, label %restorefail, label %open
+open:
+  %h = call ptr @fsw.clean_open(ptr %path)
+  store i8 %ch, ptr %at
+  %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
+  br i1 %bad, label %fail, label %attrs
+attrs:
+  %a = call i32 @fsw.clean_attrs(ptr %h)
+  %bits = and i32 %a, 1040
+  %real = icmp eq i32 %bits, 16
+  br i1 %real, label %descend, label %closefail
+descend:
+  %following = getelementptr i8, ptr %at, i64 1
+  %d1 = add i32 %depth, 1
+  %r = call i32 @fsw.clean_ancestors(ptr %path, ptr %following, i32 %d1)
+  %c = call i32 @CloseHandle(ptr %h)
+  ret i32 %r
+closefail:
+  %cf = call i32 @CloseHandle(ptr %h)
+  br label %fail
+restorefail:
+  store i8 %ch, ptr %at
+  br label %fail
+leaf:
+  %emptyl = icmp eq ptr %at, %part
+  %dotl = call i1 @fsw.clean_dot(ptr %part)
+  %badl = or i1 %emptyl, %dotl
+  br i1 %badl, label %fail, label %clean
+clean:
+  %done = call i32 @fsw.clean_leaf(ptr %path, i32 0)
+  ret i32 %done
+fail:
+  ret i32 0
+}
+
+define internal i1 @fsw.clean_sep(i8 %c) {
+  %a = icmp eq i8 %c, 47
+  %b = icmp eq i8 %c, 92
+  %r = or i1 %a, %b
+  ret i1 %r
+}
+
+; Return the first component after a drive or network-share root, including
+; the Windows verbatim forms. Device namespaces (\\.\...) are refused.
+define internal ptr @fsw.clean_root_end(ptr %path) {
+entry:
+  %n = call i64 @strlen(ptr %path)
+  %long = icmp ugt i64 %n, 3
+  br i1 %long, label %prefix, label %fail
+prefix:
+  %c0 = load i8, ptr %path
+  %p1 = getelementptr i8, ptr %path, i64 1
+  %c1 = load i8, ptr %p1
+  %s0 = call i1 @fsw.clean_sep(i8 %c0)
+  %s1 = call i1 @fsw.clean_sep(i8 %c1)
+  %network = and i1 %s0, %s1
+  br i1 %network, label %uncprefix, label %ordinarydrive
+ordinarydrive:
+  br label %drive
+uncprefix:
+  %p2 = getelementptr i8, ptr %path, i64 2
+  %p3 = getelementptr i8, ptr %path, i64 3
+  %c2 = load i8, ptr %p2
+  %c3 = load i8, ptr %p3
+  %device = icmp eq i8 %c2, 46
+  br i1 %device, label %fail, label %verbatimtest
+verbatimtest:
+  %question = icmp eq i8 %c2, 63
+  %s3 = call i1 @fsw.clean_sep(i8 %c3)
+  %verbatim = and i1 %question, %s3
+  br i1 %verbatim, label %verblen, label %ordinaryunc
+verblen:
+  %vl = icmp ugt i64 %n, 7
+  br i1 %vl, label %verbprefix, label %fail
+verbprefix:
+  %base = getelementptr i8, ptr %path, i64 4
+  %p5 = getelementptr i8, ptr %path, i64 5
+  %p6 = getelementptr i8, ptr %path, i64 6
+  %p7 = getelementptr i8, ptr %path, i64 7
+  %c4 = load i8, ptr %base
+  %c5 = load i8, ptr %p5
+  %c6 = load i8, ptr %p6
+  %c7 = load i8, ptr %p7
+  %u = or i8 %c4, 32
+  %nn = or i8 %c5, 32
+  %cc = or i8 %c6, 32
+  %is_u = icmp eq i8 %u, 117
+  %is_n = icmp eq i8 %nn, 110
+  %is_c = icmp eq i8 %cc, 99
+  %s7 = call i1 @fsw.clean_sep(i8 %c7)
+  %un = and i1 %is_u, %is_n
+  %unc = and i1 %un, %is_c
+  %wideunc = and i1 %unc, %s7
+  br i1 %wideunc, label %verbunc, label %verbdrive
+verbdrive:
+  br label %drive
+drive:
+  %d = phi ptr [ %path, %ordinarydrive ], [ %base, %verbdrive ]
+  %d1 = getelementptr i8, ptr %d, i64 1
+  %d2 = getelementptr i8, ptr %d, i64 2
+  %dc1 = load i8, ptr %d1
+  %dc2 = load i8, ptr %d2
+  %colon = icmp eq i8 %dc1, 58
+  %ds = call i1 @fsw.clean_sep(i8 %dc2)
+  %abs = and i1 %colon, %ds
+  br i1 %abs, label %driveroot, label %fail
+driveroot:
+  %first = getelementptr i8, ptr %d, i64 3
+  ret ptr %first
+ordinaryunc:
+  br label %server
+verbunc:
+  %p8 = getelementptr i8, ptr %path, i64 8
+  br label %server
+server:
+  %s = phi ptr [ %p2, %ordinaryunc ], [ %p8, %verbunc ]
+  br label %serverscan
+serverscan:
+  %at = phi ptr [ %s, %server ], [ %next, %servermore ]
+  %c = load i8, ptr %at
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %fail, label %serversep
+serversep:
+  %sep = call i1 @fsw.clean_sep(i8 %c)
+  br i1 %sep, label %serverend, label %servermore
+servermore:
+  %next = getelementptr i8, ptr %at, i64 1
+  br label %serverscan
+serverend:
+  %empty = icmp eq ptr %at, %s
+  br i1 %empty, label %fail, label %share
+share:
+  %sh = getelementptr i8, ptr %at, i64 1
+  br label %sharescan
+sharescan:
+  %a = phi ptr [ %sh, %share ], [ %an, %sharemore ]
+  %ch = load i8, ptr %a
+  %e = icmp eq i8 %ch, 0
+  br i1 %e, label %fail, label %sharesep
+sharesep:
+  %ss = call i1 @fsw.clean_sep(i8 %ch)
+  br i1 %ss, label %shareend, label %sharemore
+sharemore:
+  %an = getelementptr i8, ptr %a, i64 1
+  br label %sharescan
+shareend:
+  %se = icmp eq ptr %a, %sh
+  br i1 %se, label %fail, label %shareroot
+shareroot:
+  %rootend = getelementptr i8, ptr %a, i64 1
+  ret ptr %rootend
+fail:
+  ret ptr null
+}
+
+define i32 @tr_fs_clean(ptr %path) {
+entry:
+  %first = call ptr @fsw.clean_root_end(ptr %path)
+  %invalid = icmp eq ptr %first, null
+  br i1 %invalid, label %fail, label %root
+root:
+  %ch = load i8, ptr %first
+  %empty = icmp eq i8 %ch, 0
+  br i1 %empty, label %fail, label %open
+open:
+  store i8 0, ptr %first
+  %h = call ptr @fsw.clean_open(ptr %path)
+  store i8 %ch, ptr %first
+  %bad = icmp eq ptr %h, inttoptr (i64 -1 to ptr)
+  br i1 %bad, label %fail, label %attrs
+attrs:
+  %a = call i32 @fsw.clean_attrs(ptr %h)
+  %bits = and i32 %a, 1040
+  %real = icmp eq i32 %bits, 16
+  br i1 %real, label %walk, label %closefail
+walk:
+  %r = call i32 @fsw.clean_ancestors(ptr %path, ptr %first, i32 0)
+  %close = call i32 @CloseHandle(ptr %h)
+  ret i32 %r
+closefail:
+  %cf = call i32 @CloseHandle(ptr %h)
+  br label %fail
+fail:
+  ret i32 0
+}

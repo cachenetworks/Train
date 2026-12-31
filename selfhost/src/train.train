@@ -1215,29 +1215,16 @@ fn run_file(o: Opts, file: Vec<i64>) {
     exit_as(status, exe);
 }
 
-fn remove_tree(dir: Vec<i64>) {
-    let names = sys.list(dir);
-    if names.ok {
-        let mut i: u64 = 0;
-        while i < names.names.len() {
-            let path = sys.join_native(dir, names.names[i]);
-            if sys.is_dir(path) { remove_tree(path); } else { sys.remove(path); }
-            i += 1;
-        }
-    }
-    sys.rmdir(dir);
-}
+// Private work trees are no-follow too: a test/program can create symlinks.
+fn remove_tree(dir: Vec<i64>) { sys.clean_tree(dir); }
 
 fn cmd_clean(o: Opts) {
     let p = find_project(o.locked);
     if !p.ok { tool_error(p.err); }
     let dir = sys.join_native(p.root, sys.b(String.from("build")));
-    if sys.kind(dir) != 0 {
-        remove_tree(dir);
-        if sys.kind(dir) != 0 {
-            let shown = sys.t(dir);
-            tool_error("cannot remove `{shown}`");
-        }
+    if !sys.clean_tree(dir) {
+        let shown = sys.t(dir);
+        tool_error("cannot remove `{shown}` safely");
     }
     say("Yard cleared.");
 }
@@ -2699,6 +2686,11 @@ fn private_dir(prefix: String) -> Vec<i64> {
     if windows() { var = sys.b(String.from("TEMP")); }
     let e = sys.env(var);
     if e.ok && e.text.len() > 0 { base = e.text; }
+    // Resolve the configured base before creating the unique private leaf;
+    // e.g. macOS /tmp is a symlink, and TMPDIR may be relative.
+    let actual = sys.canonical_native(base);
+    if !actual.ok { tool_error(String.from("cannot resolve the temporary directory")); }
+    base = actual.text;
     let mut i: u64 = 0;
     while i < base.len() {
         let c = base[i];
