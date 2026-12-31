@@ -94,6 +94,7 @@ jobs:
           name: linux-toolchain
       - run: tar -xzf toolchain.tar.gz
       - run: python3 scripts/trainself_tool_check.py inst
+      - run: python3 scripts/train_clean_links_check.py inst/train
       - name: Depot client against a local registry (clang and native)
         run: |
           python3 scripts/trainself_registry_check.py inst --backend clang

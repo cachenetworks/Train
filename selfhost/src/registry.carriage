@@ -188,6 +188,9 @@ fn work_dir() -> Text {
     if windows() { var = lit(String.from("TEMP")); }
     let e = sys.env(var);
     if e.ok && e.text.len() > 0 { base = e.text; }
+    let actual = sys.canonical_native(base);
+    if !actual.ok { return text_fail(String.from("cannot resolve the temporary directory")); }
+    base = actual.text;
     // The paths are put on curl's command line between double quotes, so
     // they may hold nothing the shell (or cmd.exe) would interpret there.
     let mut i: u64 = 0;
@@ -210,18 +213,7 @@ fn work_dir() -> Text {
     text_fail("cannot create a private work directory in `{shown}`")
 }
 
-fn remove_tree(dir: Vec<i64>) {
-    let names = sys.list(dir);
-    if names.ok {
-        let mut i: u64 = 0;
-        while i < names.names.len() {
-            let path = sys.join_native(dir, names.names[i]);
-            if sys.is_dir(path) { remove_tree(path); } else { sys.remove(path); }
-            i += 1;
-        }
-    }
-    sys.rmdir(dir);
-}
+fn remove_tree(dir: Vec<i64>) { sys.clean_tree(dir); }
 
 // A curl config line `key = "value"`, with `\` and `"` escaped.
 fn setting(key: String, value: Vec<i64>) -> Vec<i64> {

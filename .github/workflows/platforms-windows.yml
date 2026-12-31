@@ -81,6 +81,9 @@ jobs:
           python scripts/trainself_tool_check.py "$env:RUNNER_TEMP\inst" --cases
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Link-safe build cleanup
+        run: python scripts/train_clean_links_check.py "$env:RUNNER_TEMP\inst\train.exe"
+
       - name: Depot client against a local registry
         shell: pwsh
         run: |

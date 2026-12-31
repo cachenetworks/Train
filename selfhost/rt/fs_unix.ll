@@ -385,3 +385,175 @@ define i32 @loco_fs_errno() {
   %n = load i32, ptr %p, align 4
   ret i32 %n
 }
+
+; Descriptor-relative cleanup of a single entry. Unlink first, so links (even
+; dangling links) are removed themselves. Directories are opened without
+; following links; all recursion and unlinking are relative to held descriptors.
+declare i32 @openat(i32, ptr, i32, ...)
+declare i32 @unlinkat(i32, ptr, i32)
+declare i64 @readlinkat(i32, ptr, ptr, i64)
+declare ptr @fdopendir(i32)
+@fs.clean.root = private unnamed_addr constant [2 x i8] c"/\00"
+
+
+define internal i32 @fs.clean_flags() {
+  %nf = call i32 @fsu.nofollow()
+  %directory = lshr i32 %nf, 1
+  %flags = or i32 %nf, %directory
+  ret i32 %flags
+}
+
+define internal i1 @fs.clean_dot(ptr %name) {
+  %c = load i8, ptr %name
+  %dot = icmp eq i8 %c, 46
+  br i1 %dot, label %next, label %no
+next:
+  %p = getelementptr i8, ptr %name, i64 1
+  %c2 = load i8, ptr %p
+  %single = icmp eq i8 %c2, 0
+  br i1 %single, label %yes, label %second
+second:
+  %pair = icmp eq i8 %c2, 46
+  br i1 %pair, label %last, label %no
+last:
+  %q = getelementptr i8, ptr %name, i64 2
+  %c3 = load i8, ptr %q
+  %end = icmp eq i8 %c3, 0
+  ret i1 %end
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define internal i32 @fs.clean_at(i32 %parent, ptr %name, i32 %depth) {
+entry:
+  %too = icmp uge i32 %depth, 256
+  br i1 %too, label %fail, label %rootcheck
+rootcheck:
+  %root = icmp eq i32 %depth, 0
+  br i1 %root, label %checklink, label %unlink
+checklink:
+  ; A non-directory regular file at the build root is unexpected: preserve
+  ; it. A root symlink (including dangling) is unlinked without following.
+  %one = alloca i8
+  %len = call i64 @readlinkat(i32 %parent, ptr %name, ptr %one, i64 1)
+  %link = icmp sge i64 %len, 0
+  br i1 %link, label %unlink, label %rootmissing
+rootmissing:
+  %re = call i32 @loco_fs_errno()
+  %rm = icmp eq i32 %re, 2
+  br i1 %rm, label %done, label %opendir
+unlink:
+  %u = call i32 @unlinkat(i32 %parent, ptr %name, i32 0)
+  %ok = icmp eq i32 %u, 0
+  br i1 %ok, label %done, label %missing
+missing:
+  %err = call i32 @loco_fs_errno()
+  %gone = icmp eq i32 %err, 2
+  br i1 %gone, label %done, label %opendir
+opendir:
+  %flags = call i32 @fs.clean_flags()
+  %fd = call i32 (i32, ptr, i32, ...) @openat(i32 %parent, ptr %name, i32 %flags)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %fail, label %stream
+stream:
+
+  %d = call ptr @fdopendir(i32 %fd)
+
+  %null = icmp eq ptr %d, null
+  br i1 %null, label %closefd, label %read
+closefd:
+  %fc = call i32 @close(i32 %fd)
+  br label %fail
+read:
+  %e = call ptr @readdir(ptr %d)
+  %end = icmp eq ptr %e, null
+  br i1 %end, label %finish, label %item
+item:
+  %child = getelementptr i8, ptr %e, i64 19
+  %dot = call i1 @fs.clean_dot(ptr %child)
+  br i1 %dot, label %read, label %descend
+descend:
+  %next = add i32 %depth, 1
+  %r = call i32 @fs.clean_at(i32 %fd, ptr %child, i32 %next)
+  %childok = icmp eq i32 %r, 1
+  br i1 %childok, label %read, label %closefail
+closefail:
+  %cf = call i32 @closedir(ptr %d)
+  br label %fail
+finish:
+  %c = call i32 @closedir(ptr %d)
+  %rd = call i32 @unlinkat(i32 %parent, ptr %name, i32 512)
+  %removed = icmp eq i32 %rd, 0
+  br i1 %removed, label %done, label %fail
+done:
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+; Open every ancestor from the root, refusing links even if an ancestor is
+; changed between checks. The supplied path comes from the project tool's cwd.
+define i32 @tr_fs_clean(ptr %path) {
+entry:
+  %first = load i8, ptr %path
+  %absolute = icmp eq i8 %first, 47
+  br i1 %absolute, label %root, label %fail
+root:
+  %flags = call i32 @fs.clean_flags()
+  %fd = call i32 @open(ptr @fs.clean.root, i32 %flags, i32 0)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %fail, label %start
+start:
+  %firstpart = getelementptr i8, ptr %path, i64 1
+  br label %segment
+segment:
+  %parent = phi i32 [ %fd, %start ], [ %nextfd, %advance ]
+  %name = phi ptr [ %firstpart, %start ], [ %nextpart, %advance ]
+  br label %scan
+scan:
+  %at = phi ptr [ %name, %segment ], [ %following, %more ]
+  %char = load i8, ptr %at
+  %end = icmp eq i8 %char, 0
+  br i1 %end, label %leaf, label %slash
+slash:
+  %sep = icmp eq i8 %char, 47
+  br i1 %sep, label %ancestor, label %more
+more:
+  %following = getelementptr i8, ptr %at, i64 1
+  br label %scan
+ancestor:
+  %empty = icmp eq ptr %at, %name
+  br i1 %empty, label %closefail, label %part
+part:
+  store i8 0, ptr %at
+  %dot = call i1 @fs.clean_dot(ptr %name)
+  br i1 %dot, label %restorefail, label %openpart
+openpart:
+  %nextfd = call i32 (i32, ptr, i32, ...) @openat(i32 %parent, ptr %name, i32 %flags)
+  store i8 47, ptr %at
+  %invalid = icmp slt i32 %nextfd, 0
+  br i1 %invalid, label %closefail, label %advance
+advance:
+  %c = call i32 @close(i32 %parent)
+  %nextpart = getelementptr i8, ptr %at, i64 1
+  br label %segment
+restorefail:
+  store i8 47, ptr %at
+  br label %closefail
+leaf:
+  %emptyleaf = icmp eq ptr %at, %name
+  %leafdot = call i1 @fs.clean_dot(ptr %name)
+  %invalidleaf = or i1 %emptyleaf, %leafdot
+  br i1 %invalidleaf, label %closefail, label %clean
+clean:
+  %r = call i32 @fs.clean_at(i32 %parent, ptr %name, i32 0)
+  %x = call i32 @close(i32 %parent)
+  ret i32 %r
+closefail:
+  %z = call i32 @close(i32 %parent)
+  br label %fail
+fail:
+  ret i32 0
+}

@@ -20,6 +20,7 @@ declare ptr @tr_stdout()
 declare void @tr_child_stack(i32)
 
 declare i32 @tr_fs_kind(ptr)
+declare i32 @tr_fs_clean(ptr)
 declare i32 @tr_fs_canon(ptr, ptr, i64)
 declare i32 @tr_fs_cwd(ptr, i64)
 declare i32 @tr_fs_list_open(ptr)
@@ -143,6 +144,17 @@ entry:
   br i1 %ok, label %go, label %no
 go:
   %r = call i32 @tr_fs_kind(ptr @fs.p0)
+  ret i32 %r
+no:
+  ret i32 0
+}
+
+; Remove a build tree without following directory links, including its root.
+define i32 @loco_fs_clean() {
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %go, label %no
+go:
+  %r = call i32 @tr_fs_clean(ptr @fs.p0)
   ret i32 %r
 no:
   ret i32 0

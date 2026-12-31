@@ -7,6 +7,14 @@ minor versions may contain breaking changes.
 
 ## [2.5.4] - 2026-12-31
 
+### Security
+
+- Make build-directory cleanup refuse directory-link traversal and unlink
+  links without touching their targets; preserve unexpected regular files
+  at the build root. Cover the behavior with isolated regression fixtures.
+- Use private unique directories for Depot staging and no-follow temporary
+  cleanup; refuse redirected package directories and protect existing data.
+
 ### Performance
 
 - Fuse checked `String.byte` reads into one live-string lookup, unsigned
