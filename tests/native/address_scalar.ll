@@ -18,6 +18,39 @@ entry:
   %cp = getelementptr i32, ptr %cb, i32 %i32
   %dp = getelementptr i64, ptr %db, i64 %idx
   %ep = getelementptr [3 x i64], ptr %eb, i64 %idx, i64 1
+  %a0 = ptrtoint ptr %ab to i64
+  %a1 = ptrtoint ptr %ap to i64
+  %b0 = ptrtoint ptr %bb to i64
+  %b1 = ptrtoint ptr %bp to i64
+  %c0 = ptrtoint ptr %cb to i64
+  %c1 = ptrtoint ptr %cp to i64
+  %d0 = ptrtoint ptr %db to i64
+  %d1 = ptrtoint ptr %dp to i64
+  %e0 = ptrtoint ptr %eb to i64
+  %e1 = ptrtoint ptr %ep to i64
+  %da = sub i64 %a1, %a0
+  %dbb = sub i64 %b1, %b0
+  %dc = sub i64 %c1, %c0
+  %dd = sub i64 %d1, %d0
+  %de = sub i64 %e1, %e0
+  %wantb = mul i64 %idx, 2
+  %wantc = mul i64 %idx, 4
+  %wantd = mul i64 %idx, 8
+  %we0 = mul i64 %idx, 24
+  %wante = add i64 %we0, 8
+  %ok1 = icmp eq i64 %da, %idx
+  %ok2 = icmp eq i64 %dbb, %wantb
+  %ok3 = icmp eq i64 %dc, %wantc
+  %ok4 = icmp eq i64 %dd, %wantd
+  %ok5 = icmp eq i64 %de, %wante
+  %ok12 = and i1 %ok1, %ok2
+  %ok34 = and i1 %ok3, %ok4
+  %ok1234 = and i1 %ok12, %ok34
+  %good = and i1 %ok1234, %ok5
+  br i1 %good, label %inside, label %bad
+bad:
+  ret i64 -1
+inside:
   store i8 -48, ptr %ap
   store i16 -300, ptr %bp
   store i32 900, ptr %cp
