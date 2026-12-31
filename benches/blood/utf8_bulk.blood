@@ -1,0 +1,15 @@
+pub fn main() fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for r in 0u64..500000u64 {
+        let line = ""
+        for i in 0u64..30u64 {
+            line.push("é")
+            line.push("€")
+            line.push("🚂")
+        }
+        sum = sum + line.len() + line.byte(0).to_u64() + line.byte(line.len() - 1).to_u64()
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

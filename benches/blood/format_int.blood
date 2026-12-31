@@ -1,0 +1,13 @@
+pub fn main() fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for i in 0i64..1000000i64 {
+        let reading = std.i64.MAX - i
+        let negative = std.i64.MIN + i
+        let bits = std.u64.MAX - i.to_u64()
+        let record = "$i,$reading,$negative,$bits"
+        sum = sum + record.len() + record.byte(0).to_u64() + record.byte(record.len() - 1).to_u64()
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

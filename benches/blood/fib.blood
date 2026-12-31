@@ -1,0 +1,10 @@
+fn fib(n: u64) -> u64 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n: u64 = 35
+        let total = fib(n.black_box())
+        std.sys.Stdio.write_out("fib(35) = $total\n")?
+    }
+}
