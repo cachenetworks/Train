@@ -134,3 +134,39 @@ incrementality. See `results/train-cache-sha-prototype-cpu0.json` for all
 individual measurements, inline-only and flag-off variants, and losses.
 Final integrated compiler bootstrap and runtime/platform checks are required
 before publishing this change.
+
+## Table lookup and invariant-length prototype
+
+A separate experimental iteration (source `94f17a740b4506094795a69226a2eb8ad8d7403f`)
+compares a candidate name against the loader's existing checked buffer,
+rather than constructing a new vector for every candidate. It retains
+sentinel handling and exact (not prefix) matching. Immutable vector length
+reads in several cache/loader helpers are hoisted. No pointer exposure or
+bounds-check removal is involved.
+
+Both native project tool binaries were compiled using the same verified
+2.5.4 Linux trainself, identical buffered SHA runtime and the baseline source
+`3eef0fff5c70bafa5e10310fed4cc976e4e0c20c` or candidate. Target native;
+48 modules x 12 functions; CPU 0; one warmup and five rotated timed trials.
+Independent program output and ticket results are checked. Median ms:
+
+| Cache | Scenario | Check baseline / candidate | Test baseline / candidate | Build baseline / candidate |
+|---|---|---:|---:|---:|
+| Off | No edit | 158.84 / 156.74 | 641.51 / 600.75 | 481.85 / 467.13 |
+| Off | Private edit | 150.74 / 151.86 | 649.99 / 634.19 | 470.43 / 467.48 |
+| On | No edit | 187.59 / 190.33 | 415.99 / 424.48 | 292.58 / 303.71 |
+| On | Private edit | 224.76 / 228.42 | 736.94 / 763.33 | 591.94 / 583.25 |
+
+Mixed results: flag-off test sees a 1.07x gain in this cohort, but several
+flag-on scenarios lose around 2–4%. Not an independently demonstrated
+end-to-end improvement for incremental work. Keep experimental until
+a combined follow-up and a repeat cohort verify the changes. Native
+helper, 11 incremental, 39 Depot and no-follow cleanup checks passed.
+
+Reproduce with:
+```sh
+taskset -c 0 python benches/incremental/compare_tools.py \
+  --baseline /path/to/original/train --candidate /path/to/modified/train \
+  --backend native --runs 5 --warmups 1 --report paired.json
+```
+Raw receipt: `results/train-cache-lookup-prototype-cpu0.json`.
