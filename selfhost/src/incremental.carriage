@@ -1,0 +1,99 @@
+carriage incremental;
+
+board sys;
+board loader;
+
+// An explicit, trusted-workspace cache. Cache records are never a substitute
+// for loading the current source/dependency graph. Record checksums detect
+// stale/partial/damaged files, not malicious writers with the same uid.
+pub struct Cache {
+    pub dir: Vec<i64>,
+    pub salt: Vec<i64>,
+}
+
+pub fn off() -> Cache {
+    Cache { dir: Vec.new(), salt: Vec.new() }
+}
+
+pub fn field(bytes: Vec<i64>) {
+    sys.sha_add_u64(bytes.len());
+    sys.sha_add(bytes);
+}
+
+pub fn digest(bytes: Vec<i64>) -> Vec<i64> {
+    sys.sha_start();
+    field(bytes);
+    sys.sha_hex()
+}
+
+pub fn open(root: Vec<i64>, salt: Vec<i64>) -> Cache {
+    if root.len() == 0 || salt.len() != 64 || !sys.cache_open(root) { return off(); }
+    Cache { dir: root, salt: salt }
+}
+
+pub fn image_key(c: Cache, paths: loader.Table, sources: loader.Table, merged: Vec<i64>) -> Vec<i64> {
+    if c.dir.len() == 0 || paths.size() != sources.size() { return Vec.new(); }
+    sys.sha_start();
+    field(c.salt);
+    field(sys.b(String.from("native-image-v1")));
+    sys.sha_add_u64(paths.size());
+    let mut i: u64 = 0;
+    while i < paths.size() {
+        // The per-invocation IR filename is intentionally not a semantic
+        // input. Every runtime path and raw byte snapshot is included.
+        if i > 0 { field(paths.get(i)); }
+        field(sources.get(i));
+        i += 1;
+    }
+    field(merged);
+    sys.sha_hex()
+}
+
+pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader.Table, names: loader.Table, check_only: bool, raw: bool, no_core: bool) -> Vec<i64> {
+    if c.dir.len() == 0 { return Vec.new(); }
+    sys.sha_start();
+    field(c.salt);
+    field(sys.b(String.from("frontend-v1")));
+    field(request);
+    sys.sha_add_u64(if check_only { 1 } else { 0 });
+    sys.sha_add_u64(if raw { 1 } else { 0 });
+    sys.sha_add_u64(if no_core { 1 } else { 0 });
+    sys.sha_add_u64(paths.size());
+    let mut i: u64 = 0;
+    while i < paths.size() {
+        field(paths.get(i));
+        field(srcs.get(i));
+        i += 1;
+    }
+    sys.sha_add_u64(names.size());
+    i = 0;
+    while i < names.size() {
+        field(names.get(i));
+        i += 1;
+    }
+    sys.sha_hex()
+}
+
+pub fn get(c: Cache, k: Vec<i64>) -> loader.Read {
+    let miss = loader.Read { found: false, bytes: Vec.new() };
+    if k.len() != 64 || c.dir.len() == 0 { return miss; }
+    let read = sys.cache_read(k);
+    if !read.found || read.bytes.len() < 129 || read.bytes[128] != 10 { return miss; }
+    if !sys.eq(sys.sub(read.bytes, 0, 64), k) { return miss; }
+    let payload = sys.sub(read.bytes, 129, read.bytes.len());
+    if !sys.eq(sys.sub(read.bytes, 64, 128), digest(payload)) { return miss; }
+    loader.Read { found: true, bytes: payload }
+}
+
+pub fn put(c: Cache, k: Vec<i64>, bytes: Vec<i64>) {
+    if k.len() != 64 || c.dir.len() == 0 || bytes.len() > 67108864 { return; }
+    let mut data = sys.cat(k, digest(bytes));
+    data.push(10);
+    data = sys.cat(data, bytes);
+    let mut tries: u64 = 0;
+    while tries < 10 {
+        tries += 1;
+        let temp = sys.cat(sys.b(String.from(".tmp-")), sys.number(sys.clock()));
+        if sys.cache_write(k, temp, data) { return; }
+    }
+}

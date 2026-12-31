@@ -557,3 +557,217 @@ closefail:
 fail:
   ret i32 0
 }
+
+; Explicit incremental cache; Linux x86-64 only. The held directory is
+; opened by walking every component without following links. Cache records
+; are read and replaced relative to this directory and never reopened by path.
+declare i32 @mkdirat(i32, ptr, i32)
+declare i32 @renameat(i32, ptr, i32, ptr)
+declare i32 @fstat(i32, ptr)
+declare i32 @geteuid()
+@fs.cache.build = private unnamed_addr constant [6 x i8] c"build\00"
+@fs.cache.name = private unnamed_addr constant [22 x i8] c".train-incremental-v1\00"
+@fs.cache.fd = internal global i32 -1
+
+define internal i32 @fs.cache_root(ptr %path) {
+entry:
+  %first = load i8, ptr %path
+  %absolute = icmp eq i8 %first, 47
+  br i1 %absolute, label %root, label %fail
+root:
+  %flags = or i32 196608, 524288
+  %fd = call i32 @open(ptr @fs.clean.root, i32 %flags, i32 0)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %fail, label %start
+start:
+  %firstpart = getelementptr i8, ptr %path, i64 1
+  br label %segment
+segment:
+  %parent = phi i32 [ %fd, %start ], [ %nextfd, %advance ]
+  %name = phi ptr [ %firstpart, %start ], [ %nextpart, %advance ]
+  %initial = load i8, ptr %name
+  %finished = icmp eq i8 %initial, 0
+  br i1 %finished, label %done, label %scan
+scan:
+  %at = phi ptr [ %name, %segment ], [ %following, %more ]
+  %char = load i8, ptr %at
+  %end = icmp eq i8 %char, 0
+  %sep = icmp eq i8 %char, 47
+  %stop = or i1 %end, %sep
+  br i1 %stop, label %part, label %more
+more:
+  %following = getelementptr i8, ptr %at, i64 1
+  br label %scan
+part:
+  %empty = icmp eq ptr %at, %name
+  br i1 %empty, label %closefail, label %terminate
+terminate:
+  store i8 0, ptr %at
+  %dot = call i1 @fs.clean_dot(ptr %name)
+  br i1 %dot, label %restorefail, label %openpart
+openpart:
+  %nextfd = call i32 (i32, ptr, i32, ...) @openat(i32 %parent, ptr %name, i32 %flags)
+  store i8 %char, ptr %at
+  %invalid = icmp slt i32 %nextfd, 0
+  br i1 %invalid, label %closefail, label %advance
+advance:
+  %c = call i32 @close(i32 %parent)
+  %nextpart0 = getelementptr i8, ptr %at, i64 1
+  %nextpart = select i1 %end, ptr %at, ptr %nextpart0
+  br label %segment
+restorefail:
+  store i8 %char, ptr %at
+  br label %closefail
+closefail:
+  %z = call i32 @close(i32 %parent)
+  br label %fail
+done:
+  ret i32 %parent
+fail:
+  ret i32 -1
+}
+
+define i32 @tr_fs_cache_open(ptr %root) {
+entry:
+  %old = load i32, ptr @fs.cache.fd, align 4
+  %had = icmp sge i32 %old, 0
+  br i1 %had, label %reset, label %walk
+reset:
+  %oc = call i32 @close(i32 %old)
+  store i32 -1, ptr @fs.cache.fd, align 4
+  br label %walk
+walk:
+  %base = call i32 @fs.cache_root(ptr %root)
+  %bad = icmp slt i32 %base, 0
+  br i1 %bad, label %fail, label %build
+build:
+  %mb = call i32 @mkdirat(i32 %base, ptr @fs.cache.build, i32 448)
+  %b = call i32 (i32, ptr, i32, ...) @openat(i32 %base, ptr @fs.cache.build, i32 720896)
+  %bc = call i32 @close(i32 %base)
+  %bb = icmp slt i32 %b, 0
+  br i1 %bb, label %fail, label %cache
+cache:
+  %mc = call i32 @mkdirat(i32 %b, ptr @fs.cache.name, i32 448)
+  %fd = call i32 (i32, ptr, i32, ...) @openat(i32 %b, ptr @fs.cache.name, i32 720896)
+  %cb = call i32 @close(i32 %b)
+  %fb = icmp slt i32 %fd, 0
+  br i1 %fb, label %fail, label %inspect
+inspect:
+  ; linux x86-64 struct stat: mode at 24, uid at 28. Only opened in
+  ; the native Linux x86-64 project tool, never in ARM or other tools.
+  %st = alloca [144 x i8], align 8
+  %rc = call i32 @fstat(i32 %fd, ptr %st)
+  %badst = icmp ne i32 %rc, 0
+  br i1 %badst, label %closefail, label %mode
+mode:
+  %modep = getelementptr i8, ptr %st, i64 24
+  %m = load i32, ptr %modep, align 4
+  %others = and i32 %m, 63
+  %private = icmp eq i32 %others, 0
+  %uidp = getelementptr i8, ptr %st, i64 28
+  %owner = load i32, ptr %uidp, align 4
+  %uid = call i32 @geteuid()
+  %owned = icmp eq i32 %owner, %uid
+  %ok = and i1 %private, %owned
+  br i1 %ok, label %done, label %closefail
+done:
+  store i32 %fd, ptr @fs.cache.fd, align 4
+  ret i32 1
+closefail:
+  %cf = call i32 @close(i32 %fd)
+  br label %fail
+fail:
+  ret i32 0
+}
+
+define ptr @tr_fs_cache_read(ptr %key, ptr %mode, ptr %sizeout) {
+entry:
+  %cachefd = load i32, ptr @fs.cache.fd, align 4
+  %none = icmp slt i32 %cachefd, 0
+  br i1 %none, label %fail, label %open
+open:
+  ; O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK (FIFO cannot hang).
+  %fd = call i32 (i32, ptr, i32, ...) @openat(i32 %cachefd, ptr %key, i32 657408)
+  %not = icmp slt i32 %fd, 0
+  br i1 %not, label %fail, label %stat
+stat:
+  %st = alloca [144 x i8], align 8
+  %rc = call i32 @fstat(i32 %fd, ptr %st)
+  %badst = icmp ne i32 %rc, 0
+  br i1 %badst, label %closefail, label %inspect
+inspect:
+  %modep = getelementptr i8, ptr %st, i64 24
+  %bits = load i32, ptr %modep, align 4
+  %kind = and i32 %bits, 61440
+  %regular = icmp eq i32 %kind, 32768
+  %other = and i32 %bits, 63
+  %private = icmp eq i32 %other, 0
+  %uidp = getelementptr i8, ptr %st, i64 28
+  %owner = load i32, ptr %uidp, align 4
+  %uid = call i32 @geteuid()
+  %owned = icmp eq i32 %owner, %uid
+  %restricted = and i1 %private, %owned
+  %valid = and i1 %restricted, %regular
+  %sizep = getelementptr i8, ptr %st, i64 48
+  %size = load i64, ptr %sizep, align 8
+  %min = icmp sge i64 %size, 129
+  %max = icmp sle i64 %size, 67108993
+  %range = and i1 %min, %max
+  %ok = and i1 %valid, %range
+  br i1 %ok, label %stream, label %closefail
+stream:
+  %f = call ptr @fdopen(i32 %fd, ptr %mode)
+  %missing = icmp eq ptr %f, null
+  br i1 %missing, label %closefail, label %done
+done:
+  store i64 %size, ptr %sizeout, align 8
+  ret ptr %f
+closefail:
+  %c = call i32 @close(i32 %fd)
+  br label %fail
+fail:
+  ret ptr null
+}
+
+define ptr @tr_fs_cache_write(ptr %tmp, ptr %mode) {
+entry:
+  %cachefd = load i32, ptr @fs.cache.fd, align 4
+  %none = icmp slt i32 %cachefd, 0
+  br i1 %none, label %fail, label %open
+open:
+  ; O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600.
+  %fd = call i32 (i32, ptr, i32, ...) @openat(i32 %cachefd, ptr %tmp, i32 655553, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %fail, label %stream
+stream:
+  %f = call ptr @fdopen(i32 %fd, ptr %mode)
+  %missing = icmp eq ptr %f, null
+  br i1 %missing, label %closefail, label %done
+done:
+  ret ptr %f
+closefail:
+  %c = call i32 @close(i32 %fd)
+  %u = call i32 @unlinkat(i32 %cachefd, ptr %tmp, i32 0)
+  br label %fail
+fail:
+  ret ptr null
+}
+
+define void @tr_fs_cache_finish(ptr %tmp, ptr %key, i32 %good) {
+entry:
+  %fd = load i32, ptr @fs.cache.fd, align 4
+  %none = icmp slt i32 %fd, 0
+  br i1 %none, label %done, label %check
+check:
+  %ok = icmp eq i32 %good, 1
+  br i1 %ok, label %rename, label %cleanup
+rename:
+  %r = call i32 @renameat(i32 %fd, ptr %tmp, i32 %fd, ptr %key)
+  %renamed = icmp eq i32 %r, 0
+  br i1 %renamed, label %done, label %cleanup
+cleanup:
+  %u = call i32 @unlinkat(i32 %fd, ptr %tmp, i32 0)
+  br label %done
+done:
+  ret void
+}

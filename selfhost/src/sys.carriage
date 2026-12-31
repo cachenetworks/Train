@@ -41,10 +41,18 @@ unsafe extern "C" fn loco_fs_clock() -> i64;
 unsafe extern "C" fn loco_fs_private(dir: i32) -> i32;
 unsafe extern "C" fn loco_fs_w_open_private() -> i32;
 unsafe extern "C" fn loco_fs_size() -> i64;
+unsafe extern "C" fn loco_fs_cache_open() -> i32;
+unsafe extern "C" fn loco_fs_cache_read_open() -> i64;
+unsafe extern "C" fn loco_fs_cache_next() -> i32;
+unsafe extern "C" fn loco_fs_cache_read_close() -> i32;
+unsafe extern "C" fn loco_fs_cache_write_open() -> i32;
+unsafe extern "C" fn loco_fs_cache_put(byte: i32);
+unsafe extern "C" fn loco_fs_cache_write_close();
 unsafe extern "C" fn loco_fs_out_byte(byte: i32);
 unsafe extern "C" fn loco_fs_stdin_tty() -> i32;
 unsafe extern "C" fn loco_fs_stderr_tty() -> i32;
 unsafe extern "C" fn loco_sha_init();
+unsafe extern "C" fn loco_fs_image_sha() -> i32;
 unsafe extern "C" fn loco_sha_byte(byte: i32);
 unsafe extern "C" fn loco_sha_finish();
 unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
@@ -388,6 +396,42 @@ pub fn mkdir_all(path: Vec<i64>) -> bool {
     (n == 0 || n == 17) && is_dir(path)
 }
 
+
+// Linux x86-64 only; the runtime pins a private directory opened component
+// by component. Record names are compiler-generated hex keys / temp names.
+pub fn cache_open(root: Vec<i64>) -> bool {
+    set_path(0, root);
+    unsafe("opens a private cache directory without following links") { loco_fs_cache_open() } == 1
+}
+
+pub fn cache_read(key: Vec<i64>) -> loader.Read {
+    set_path(0, key);
+    let size = unsafe("opens the record relative to the held directory") { loco_fs_cache_read_open() };
+    if size < 129 || size > 67108993 { return loader.Read { found: false, bytes: Vec.new() }; }
+    let mut out: Vec<i64> = Vec.new();
+    while out.len() < size as u64 {
+        let b = unsafe("reads one record byte") { loco_fs_cache_next() };
+        if b < 0 { break; }
+        out.push(b as i64);
+    }
+    let closed = unsafe("verifies the stream ended and closes it") { loco_fs_cache_read_close() };
+    loader.Read { found: closed == 1 && out.len() == size as u64, bytes: out }
+}
+
+pub fn cache_write(key: Vec<i64>, temp: Vec<i64>, bytes: Vec<i64>) -> bool {
+    set_path(0, key);
+    set_path(1, temp);
+    let opened = unsafe("creates a unique private cache record") { loco_fs_cache_write_open() };
+    if opened != 1 { return false; }
+    let mut i: u64 = 0;
+    while i < bytes.len() {
+        unsafe("writes a record byte") { loco_fs_cache_put(bytes[i] as i32); };
+        i += 1;
+    }
+    unsafe("atomically replaces the key on successful close") { loco_fs_cache_write_close(); };
+    true
+}
+
 // ---- files ----
 
 pub fn read(path: Vec<i64>) -> loader.Read {
@@ -434,6 +478,20 @@ pub fn finish_output() -> bool {
 }
 
 // ---- SHA-256 ----
+
+// Hash every byte of the currently executing Linux image, through one
+// stream. A read error, not just a missing path, disables caching.
+pub fn image_sha() -> Vec<i64> {
+    if unsafe("hashes actual compiler image") { loco_fs_image_sha() } != 1 { return Vec.new(); }
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    while i < 64 {
+        let c = unsafe("reads a digest digit") { loco_sha_hex(i) };
+        out.push(c as i64);
+        i += 1;
+    }
+    out
+}
 
 pub fn sha_start() {
     unsafe("starts a digest") { loco_sha_init(); };

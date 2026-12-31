@@ -561,3 +561,9 @@ closefail:
 fail:
   ret i32 0
 }
+
+; The trusted incremental cache is currently Linux x86-64 only.
+define i32 @tr_fs_cache_open(ptr %root) { ret i32 0 }
+define ptr @tr_fs_cache_read(ptr %key, ptr %mode, ptr %sizeout) { ret ptr null }
+define ptr @tr_fs_cache_write(ptr %tmp, ptr %mode) { ret ptr null }
+define void @tr_fs_cache_finish(ptr %tmp, ptr %key, i32 %good) { ret void }
