@@ -916,6 +916,7 @@ impl Emitter {
     // Runtime entry points: `selfhost/rt/arith.ll` and `selfhost/rt/rt.carriage`.
     fn preamble(&mut self) {
         self.line(String.from("declare i64 @rt_add(i64, i64)"));
+        self.line(String.from("declare i64 @rt_add_accumulate(i64, i64)"));
         self.line(String.from("declare i64 @rt_sub(i64, i64)"));
         self.line(String.from("declare i64 @rt_mul(i64, i64)"));
         self.line(String.from("declare i64 @rt_uadd(i64, i64)"));
@@ -5515,7 +5516,29 @@ impl Emitter {
                 // (`o = Option.None`).
                 else if !compound && self.wants_hint(dst) && self.find_hint(rhs).kind < 0 { self.set_hint(rhs, shape(dst)); }
                 let mut v = self.expr(rhs);
-                if compound { v = self.operation(op, dst, v); } else { v = self.own(v); }
+                if compound {
+                    // Call-fed scalar accumulators in loops commonly count a
+                    // condition or accumulate a delta, including zero. Keep
+                    // the identity edge explicit so an inlined callee's zero
+                    // return can jump directly to the next iteration. The
+                    // call is evaluated once, before loading the accumulator,
+                    // and every nonzero result uses ordinary checked addition.
+                    let mut from_call = false;
+                    match self.tree.exprs[rhs as u64].kind {
+                        ast.EKind.Call(_, _) => { from_call = true; },
+                        ast.EKind.MethodCall(_, _, _) => { from_call = true; },
+                        _ => {},
+                    }
+                    if !self.lib && !self.loc.debug && self.loop_lbase.len() > 0 && from_call &&
+                        op == ast.BinOp.Add && dst.kind == 0 && v.kind == 0 &&
+                        dst.sidx == ast.none_id() && dst.eidx == ast.none_id() &&
+                        v.sidx == ast.none_id() && v.eidx == ast.none_id() {
+                        let a = self.ld(dst);
+                        let b = self.ld(v);
+                        let x = self.rt(String.from("add_accumulate"), "i64 {a}, i64 {b}");
+                        v = self.temp(x, dst.kind);
+                    } else { v = self.operation(op, dst, v); }
+                } else { v = self.own(v); }
                 if self.owning(dst) { let dl = self.drop_line(dst); self.line(dl); }
                 let ty = self.ctype(dst.sidx, dst.eidx);
                 let x = self.ld(v);

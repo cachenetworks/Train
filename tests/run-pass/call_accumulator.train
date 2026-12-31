@@ -1,0 +1,34 @@
+struct Counter { calls: i64 }
+
+impl Counter {
+    fn delta(&mut self, n: i64) -> i64 {
+        self.calls += 1;
+        if n == 0 { 0 } else if n == 1 { -3 } else { 7 }
+    }
+}
+
+fn zero() -> i64 { 0 }
+
+depart {
+    let mut count = Counter { calls: 0 };
+    let mut a: i64 = 9223372036854775807;
+    for i in 0..2 {
+        a += zero();
+        assert(a == 9223372036854775807);
+        a += count.delta(i as i64);
+    }
+    assert(a == 9223372036854775804);
+    assert(count.calls == 2);
+    let mut b: i64 = -9223372036854775807 - 1;
+    let mut c: i64 = 0;
+    while c < 2 {
+        b += zero();
+        assert(b == -9223372036854775807 - 1);
+        c += 1;
+    }
+    let mut d: i64 = 0;
+    for i in 0..3 { d += count.delta(i as i64); }
+    assert(d == 4);
+    assert(count.calls == 5);
+    say("ok");
+}

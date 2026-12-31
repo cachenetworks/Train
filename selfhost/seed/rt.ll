@@ -1,4 +1,5 @@
 declare i64 @rt_add(i64, i64)
+declare i64 @rt_add_accumulate(i64, i64)
 declare i64 @rt_sub(i64, i64)
 declare i64 @rt_mul(i64, i64)
 declare i64 @rt_uadd(i64, i64)

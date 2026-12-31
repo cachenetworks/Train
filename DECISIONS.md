@@ -2499,3 +2499,19 @@ preserve intervening bytes, checked arithmetic proves the group fits, and
 the ordinary checked loop completes the tail or unsupported strides.
 Adversarial base-return effects, overflow, bounds, stride and tail behaviour
 are covered by dedicated regression cases.
+
+
+Additional D-125 checked reduction and exit cleanup: loop-local signed i64
+compound additions fed by a scalar call use a separate identity edge. The
+call runs exactly once before the accumulator is read. Only an actually
+zero delta skips the ordinary checked sum; every other delta runs the same
+overflow check and panic path. This exposes a common zero-status return to
+LLVM without speculative assumptions about the callee or the data. Dedicated
+regressions exercise method effects, signed extrema, overflow and underflow
+and are included in the cross-platform parity inventory.
+
+The string cache is cleaned unconditionally, but automatically emitted
+statistics remain conditional on TRAIN_STATS. The runtime exit hook is
+registered once on the initializing thread, with a separate cleanup-only
+callback when statistics were not requested. A manually requested report
+must not silently enable a second report at process exit.

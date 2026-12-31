@@ -13,6 +13,11 @@ minor versions may contain breaking changes.
 
 ### Performance
 
+- Optimize call-fed signed accumulator additions inside loops: a zero delta
+  returns the existing value; nonzero deltas still use checked addition.
+- Register string-cache cleanup once and report exit statistics only when
+  requested through the environment, preserving explicit runtime reports.
+
 - Use bounded stack storage for proven nonescaping literal-repeated bool and
   scalar-field struct arrays, preserving checked indexing and snapshot copies.
 - Compress large uniform plain-word vectors with independent lazy materialization.
