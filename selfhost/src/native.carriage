@@ -2522,7 +2522,11 @@ impl Gen {
                         if !variable { self.load(0, basis); }
                         self.load(1, iv);
                         self.sext(1, self.bits(it));
-                        if scale == 1 || scale == 2 || scale == 4 || scale == 8 {
+                        if scale == 1 {
+                            // A plain ADD is shorter than an unscaled LEA.
+                            // Preserve the compact byte-array hot-loop layout.
+                            self.ir(0, 1, 1, 1, 0);
+                        } else if scale == 2 || scale == 4 || scale == 8 {
                             // lea rax, [rax + rcx * scale]. Fixed registers,
                             // no displacement: REX.W, LEA, ModRM SIB, SIB.
                             // The index was already sign-extended above.
