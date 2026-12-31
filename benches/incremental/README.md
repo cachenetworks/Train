@@ -220,3 +220,27 @@ both native and clang checked the deterministic binary file boundaries,
 C shim compiled with warnings treated as errors. Reproducible fixture
 and runner: `file_read.train` and `compare_file_io.py`; raw results:
 `results/train-source-file-io-prototype-cpu0.json`.
+
+Whole-project latency was also measured on native- and clang-built project
+tools (same released compiler, same buffered-hash and guard source, only
+the bounded file-reader change differs). Target native, CPU0, 48 modules
+x 12 functions, five rotated trials plus one warmup, both cache modes,
+independent executable output and ticket checks. Median milliseconds:
+
+| Tool | Cache | Scenario | Check before / after | Test before / after | Build before / after |
+|---|---|---|---:|---:|---:|
+| Native | Off | No edit | 151.88 / 150.22 | 613.54 / 603.89 | 476.23 / 473.70 |
+| Native | Off | Private edit | 159.64 / 160.15 | 640.96 / 611.99 | 469.85 / 466.83 |
+| Native | On | No edit | 185.92 / 186.78 | 410.68 / 411.03 | 291.23 / 288.41 |
+| Native | On | Private edit | 219.94 / 220.84 | 739.60 / 760.44 | 599.23 / 597.71 |
+| Clang | Off | No edit | 110.67 / 106.11 | 365.74 / 380.71 | 263.14 / 255.99 |
+| Clang | Off | Private edit | 106.88 / 107.42 | 375.55 / 360.02 | 257.62 / 271.03 |
+| Clang | On | No edit | 103.34 / 104.16 | 267.18 / 261.45 | 162.12 / 164.25 |
+| Clang | On | Private edit | 124.72 / 127.54 | 415.90 / 411.70 | 319.68 / 308.23 |
+
+Mixed changes within roughly 5%; no reliable general end-to-end speed
+claim from this cohort. The isolated file-reading gain is real for the
+tested workload, but multiple compiler phases dominate actual builds.
+Every sample and both tool identities are in
+`results/train-file-io-native-tool-cpu0.json` and
+`results/train-file-io-clang-tool-cpu0.json`.
