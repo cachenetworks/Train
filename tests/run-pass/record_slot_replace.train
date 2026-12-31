@@ -1,0 +1,47 @@
+// Plain record vector replacement must keep value semantics and evaluate
+// the RHS before the checked target. Other layouts still use ownership hooks.
+struct Row { a: u64, b: u64, c: u64, d: u64 }
+struct Triple { a: i64, b: bool, c: u64 }
+struct Owned { a: u64, b: u64, text: String }
+struct Generic<T> { a: T, b: u64, c: u64 }
+
+fn row(a: u64) -> Row { Row { a: a, b: a + 1, c: a + 2, d: a + 3 } }
+
+depart {
+    let mut v = Vec.from([row(1), row(2), row(3)]);
+    let before = v;
+    let snap = v.slice(0, 3);
+    v[0] = v[2];
+    assert(v[0].a == 3 && v[0].d == 6 && before[0].a == 1 && snap[0].a == 1);
+    v[0] = v[0];
+    assert(v[0].c == 5);
+    v[1] = { v = Vec.from([row(10), row(11), row(12)]); row(20) };
+    assert(v[0].a == 10 && v[1].a == 20 && v[2].a == 12);
+    // The index itself replaces the target vector. The copied RHS is from
+    // the old vector, and the checked target is from the new vector.
+    v[{ v = Vec.from([row(30), row(31)]); 1 }] = v[0];
+    assert(v[0].a == 30 && v[1].a == 10 && v[1].d == 13);
+    for i in 0..1000 { v[1] = row(i as u64); }
+    assert(v[1].a == 999 && v[1].d == 1002);
+    let last = v.pop();
+    assert(last.a == 999 && v.len() == 1);
+    v.push(row(1010));
+    assert(v[1].d == 1013);
+
+    let mut three = Vec.from([Triple { a: -7, b: true, c: 34 }]);
+    let copy = three;
+    three[0] = Triple { a: -9, b: false, c: 35 };
+    assert(three[0].a == -9 && !three[0].b && three[0].c == 35);
+    assert(copy[0].a == -7 && copy[0].b && copy[0].c == 34);
+
+    let mut owned = Vec.from([Owned { a: 1, b: 2, text: String.from("old") }]);
+    let owned_copy = owned;
+    owned[0] = Owned { a: 3, b: 4, text: String.from("new") };
+    assert(owned[0].text == String.from("new") && owned_copy[0].text == String.from("old"));
+    let mut generic: Vec<Generic<u64>> = Vec.new();
+    generic.push(Generic { a: 1, b: 2, c: 3 });
+    let old_generic = generic;
+    generic[0] = Generic { a: 4, b: 5, c: 6 };
+    assert(generic[0].a == 4 && old_generic[0].a == 1);
+    say("record slot replacement ok");
+}
