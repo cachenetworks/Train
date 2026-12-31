@@ -586,3 +586,13 @@ into a four-byte LEA for scale-one addressing, shifting the hot byte-array
 loop's layout. The container's performance gate alone did not catch this.
 The repeat receipt is `benches/results/train-2.5.5-pre-fix-native-sieve-repeat.json`.
 This is pre-fix evidence, not a release performance claim.
+
+A targeted source fix (`494bce1aadd071dd407691eceea74b7b454c590a`)
+keeps the shorter ADD for unscaled byte indexing and retains scaled LEA
+for scales 2, 4, and 8. A separately rebuilt compiler produced the fix
+verification cohort (10 rotated measurements plus two warmups, identical
+sieve checksums): CPU 0 medians 110.73 / 129.27 / 113.77 ms and CPU 8
+110.45 / 131.97 / 113.68 ms (released / pre-fix / fixed). This restores
+runtime to within 3% of the released native baseline on both cores.
+The verification receipt is `benches/results/train-2.5.5-native-sieve-fix-verification.json`.
+Final integrated bootstrap and regression checks are still required.
