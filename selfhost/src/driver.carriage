@@ -334,8 +334,13 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
     }
     if out.diags.len() > 0 { return done(acc, false, String.new()); }
 
-    let k = incremental.source_key(cache, request, acc.paths, acc.srcs, out.names, check_only, found.unstable_raw, found.no_core);
-    let hit = incremental.get(cache, k);
+    // Train passes owned tables by value. When caching is disabled, do not
+    // copy whole source/path snapshots just to return an empty cache key.
+    let k: Vec<i64> = if cache.dir.len() > 0 {
+        incremental.source_key(cache, request, acc.paths, acc.srcs, out.names, check_only, found.unstable_raw, found.no_core)
+    } else { Vec.new() };
+    let hit = if k.len() == 64 { incremental.get(cache, k) }
+              else { loader.Read { found: false, bytes: Vec.new() } };
     if hit.found {
         if check_only && hit.bytes.len() == 0 { return done(acc, true, String.new()); }
         if !check_only && hit.bytes.len() > 0 {
@@ -387,7 +392,10 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         i += 1;
     }
     if errors.len() > 0 { return done(acc, false, String.new()); }
-    if check_only { incremental.put(cache, k, Vec.new()); return done(acc, true, String.new()); }
+    if check_only {
+        if k.len() == 64 { incremental.put(cache, k, Vec.new()); }
+        return done(acc, true, String.new());
+    }
 
     let mut loc = llvm.new_loc();
     m = 0;

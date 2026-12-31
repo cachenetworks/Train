@@ -157,6 +157,42 @@ class Incremental(unittest.TestCase):
         self.assertEqual(self.train("depart", "-q").stdout, b"61\n")
         self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, b"61\n")
 
+    def test_resolution_changes_without_editing_boarding_source(self):
+        # Old graph files can remain byte-identical while a newly created
+        # closer or platform-specific module changes what the same board means.
+        src = self.project / "src"
+        nested = src / "nested"
+        nested.mkdir()
+        self.main.write_text("board nested.entry;\ndepart { say(entry.v()); }\n")
+        (nested / "entry.carriage").write_text(
+            "carriage nested.entry;\nboard value;\npub fn v() -> i64 { value.n() }\n")
+        root_value = src / "value.carriage"
+        root_value.write_text("carriage value;\npub fn n() -> i64 { 1 }\n")
+        def expect(n):
+            want = f"{n}\n".encode()
+            self.assertEqual(self.train("depart", "-q").stdout, want)
+            self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, want)
+            before = self.records()
+            self.assertEqual(self.train("depart", "-q").stdout, want)
+            self.assertEqual(before, self.records())
+        expect(1)
+        closer = nested / "value.carriage"
+        closer.write_text("carriage value;\npub fn n() -> i64 { 2 }\n")
+        expect(2)
+        variant = nested / "value.linux.carriage"
+        variant.write_text("carriage value;\npub fn n() -> i64 { 3 }\n")
+        expect(3)
+        variant.unlink()
+        expect(2)
+        closer.unlink()
+        expect(1)
+        root_value.unlink()
+        inc = self.train("inspect", "--message-format", "json", success=False)
+        cold = self.run_train("inspect", "--backend", "native", "--message-format", "json", success=False)
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr),
+                         (cold.returncode, cold.stdout, cold.stderr))
+
     def test_corruption_and_symlink_fifo_hardlink(self):
         self.train("inspect", "-q")
         before = self.records()
