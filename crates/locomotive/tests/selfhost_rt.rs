@@ -58,6 +58,25 @@ fn train_runtime_matches_expected_output() {
     assert_eq!(text(&ran.stdout), want("check.out"));
     assert_eq!(text(&ran.stderr), want("check.err"));
     assert_eq!(ran.status.code(), Some(101));
+
+    // The vector fast path's errors must link and behave identically when
+    // rt.carriage is compiled by the Rust reference rather than trainself.
+    for (source, message) in [
+        ("check_vec_range.train", "vec handle out of range"),
+        ("check_vec_freed.train", "use of a freed Vec"),
+    ] {
+        let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
+        build.arg(rt.join(source));
+        for object in &objects {
+            build.arg("--link").arg(object);
+        }
+        let built = build.arg("-o").arg(&exe).output().unwrap();
+        assert!(built.status.success(), "trainc rejected {source}: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&exe).output().unwrap();
+        assert!(ran.stdout.is_empty());
+        assert_eq!(text(&ran.stderr), format!("train: panic: {message}\n"));
+        assert_eq!(ran.status.code(), Some(101));
+    }
     let _ = std::fs::remove_dir_all(&work);
 }
 
