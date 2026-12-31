@@ -39,3 +39,9 @@ is workload- and configuration-specific; no claim of identical language-wide
 safety or superiority. Local install/temp paths in receipts are normalized,
 while command flags, source/executable hashes and all numeric measurements
 are preserved.
+
+`python benches/blood/check_safety.py /path/to/blood` independently confirms
+that the exact pinned release/O2/LTO-off configuration traps on live unsigned
+integer overflow and an out-of-bounds fixed-array index (exit status 101).
+Both probes passed; this confirms these two runtime checks, not completeness
+of the Blood ownership or concurrency model.
