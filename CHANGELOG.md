@@ -5,6 +5,52 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-31
+
+Checked performance optimizations. The same eight benchmark workloads
+finished faster than checked Rust in two separate 20-run trials on the
+reported shared Linux host; see BENCHMARKS.md for scope and limitations.
+
+- The Train-written compiler emits longer static string-literal runs as
+  immutable UTF-8 constants and copies them into an owned string in one
+  operation, including embedded NULs and escapes. Interpolation remains ordered.
+- Benchmarks include a literal-heavy workload and separate clang O1/O2
+  profiles; O3 can be selected explicitly.
+
+### Performance
+
+- Optimize call-fed signed accumulator additions inside loops: a zero delta
+  returns the existing value; nonzero deltas still use checked addition.
+- Register string-cache cleanup once and report exit statistics only when
+  requested through the environment, preserving explicit runtime reports.
+
+- Use bounded stack storage for proven nonescaping literal-repeated bool and
+  scalar-field struct arrays, preserving checked indexing and snapshot copies.
+- Compress large uniform plain-word vectors with independent lazy materialization.
+- Remove repeated checked range lookups only in conservatively proven scoped
+  aggregate iteration; specialize pure selected unsigned arithmetic without
+  making overflowing unselected paths observable.
+- Add LLVM-only text inlining, bounded thread-local buffer reuse with cleanup
+  and detector opt-out, scalar interpolation capacity hints, and paired decimal
+  table formatting. Add opt-in, checksum-verifying manual release benchmark gate.
+
+- Specialize checked full-width integer arithmetic and unsigned comparisons;
+  scalar array writes retain bounds checks without the ownership-drop path.
+- Fuse checked vector loads/stores and string-handle lookup with raw memory
+  primitives; fast UTF-8 appends use existing capacity and decimal conversion
+  writes two digits per iteration. Growth, range and freed-handle failures,
+  unsigned extrema and existing ownership rules remain unchanged.
+- Add regression cases for wide-integer overflow, scalar replacement and
+  invalid/freed string handles.
+
+- Reduce overhead in checked vector and array reads, writes and length lookups
+  with shared low-level address calculations; preserve invalid-handle,
+  freed-slot, bounds and ownership checks.
+  The cold panic path uses shared platform primitives rather than compiler-
+  specific Train symbols, preserving reference-compiler compatibility.
+- Add regression cases for empty vectors, high-bit unsigned indexes and
+  out-of-range replacement of owned elements.
+
 ## [2.5.2] - 2026-12-31
 
 A performance and reliability patch with no language syntax or runtime ABI changes.

@@ -1,0 +1,19 @@
+// A method with explicit arguments, including a read of the whole receiver
+// owner copied by value, must keep the ordinary checked aggregate access.
+struct Point { x: i64 }
+impl Point {
+    fn add_len(&mut self, values: Vec<Point>) -> i64 {
+        self.x += values.len() as i64;
+        self.x
+    }
+}
+depart {
+    let mut v = Vec.from([Point { x: 0 }; 3]);
+    let snapshot = v;
+    let mut sum = 0;
+    for i in 0..v.len() { sum += v[i].add_len(snapshot); }
+    assert(sum == 9);
+    for i in 0..v.len() { sum += v[i].add_len(v); }
+    assert(sum == 27);
+    say("aggregate range argument ok");
+}

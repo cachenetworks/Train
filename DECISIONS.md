@@ -2383,3 +2383,135 @@ and equality cases, the compiler rebuilt twice to the same executable, and
 the regenerated runtime IR reproduced byte for byte. The targeted benchmark
 in BENCHMARKS.md uses the exact same compiler with the original and new
 runtimes. Clang/reference and cross-platform validation are pending CI.
+
+
+## D-123: Lower longer string-literal runs to owned bulk byte copies (2026-12-31)
+
+The self-hosted compiler previously called the character append runtime
+once per literal scalar, even for known ASCII text. It already has the
+decoded scalar sequence and an LLVM byte constant emitter. Emit a private
+immutable UTF-8 global for a run of two or more scalars, with an explicit
+byte count that excludes its terminator but includes embedded NULs.
+Single scalar runs use the existing character path; empty ones emit no
+append. The internal `rt_str_push_bytes` entry reserves and copies exactly
+that count; all buffers remain independently owned. Literal and hole
+evaluation order is unchanged.
+
+Rejected: sharing mutable string constant storage, C-string length
+discovery (would truncate NULs), and removing checked allocation or
+ownership. No syntax or public language semantics change. Both IR seeds
+must be regenerated together with the runtime, since generated code uses
+the new internal entry point. End-to-end tests cover UTF-8 boundaries,
+escaped bytes, ownership and ordered interpolation.
+
+Measured a 10.12x native improvement on the new literal-heavy benchmark;
+this is not a general runtime result or a Rust result. Clang and Rust
+comparison profiles will run on CI; `benches/run.py` now includes O2 and
+allows explicit additional clang optimization levels.
+
+
+## D-124: Specialize checked scalar operations and compact text writes (2026-12-31)
+
+The LLVM emitter knows the exact scalar type. Use the existing width-specific
+checked `rt_add/sub/mul` or `rt_uadd/usub/umul` for full-width integers and
+unsigned `icmp` for `u64` ordering. Narrow widths retain their range checks.
+Use `rt_vec_set` only when source and destination have the same known plain
+scalar element code; owned elements and unknown/aggregate codes retain
+`rt_vec_set_own` with its existing replacement/drop behaviour. The runtime
+checked word access primitives reuse live-handle and index validation. Panic
+paths are marked nonreturning because they terminate the process; no successful
+path skips a safety check.
+
+String slots use the same checked handle-validation strategy with their own
+existing error messages. For a character append, a live slot with sufficient
+capacity writes exactly the encoded byte width; otherwise it is unchanged and
+growth follows the existing Train path. The encoding bitfields use shifts and
+masks after capacity is reserved. Decimal formatting retains the overflow-safe
+nonpositive magnitude and unsigned final-digit handling; the new compact loop
+writes one or two digits per iteration using nonzero constant divisors.
+
+Rejected: assuming a vector stays valid across mutation, skipping bounds
+checks based on benchmark inputs, removing the generic ownership path, and
+changing observable benchmark work. No public ABI or syntax change.
+
+Verified locally: 222/222 native cases and 476/476 clang cases passed; direct
+forged/freed string checks preserved panic text and exit 101, and the compiler
+and runtime IR seeds reproduce with byte-identical successive native compiler
+builds. The local 8-workload comparison is recorded in BENCHMARKS.md. Train
+does not beat checked Rust across all workloads yet; no release or version
+bump. Rust workspace and cross-platform CI remain outstanding.
+
+## D-125: Fail-closed local optimisations, contiguous scalar storage and bounded text caching (2026-12-31; candidate)
+
+The next performance pass takes inspiration from Rust's
+[MIR passes](https://rustc-dev-guide.rust-lang.org/mir/optimizations.html) and
+Blood's [checked BIR prover](https://github.com/anomalyco/blood/blob/dev/compiler/prove/README.md):
+prove a narrow transformation safe before lowering and leave the checked
+fallback unchanged when the proof does not apply. No upstream implementation
+was copied.
+
+- A fixed, literal-repeated, nonescaping bool array may use byte storage in
+  its stack frame; a nonescaping plain scalar-field struct array may use
+  contiguous struct storage. Every direct index is checked before address
+  formation. Unknown/escaping whole-array uses retain the owned vector path;
+  collection iteration still takes an independent snapshot. Extra frame
+  space is bounded, and debug/lib paths retain their established lowering.
+- A scoped aggregate range cache is legal only for an owned plain aggregate
+  vector with an exclusive zero-to-own-length loop, argument-free element
+  methods and independent scalar writes. Unsupported or aliasing patterns
+  retain the checked lookup path. Only program-local private functions gain
+  internal linkage; public, C-exported and runtime functions retain linkage.
+- For small positive constant full-width unsigned multipliers, a mathematical
+  threshold proves the multiplication fits before ordinary machine lowering.
+  A separate if-conversion recognizes only bounded monotone unsigned affine
+  assignments to a known owned local, with optional final nonzero power-of-two
+  division or remainder. The chosen path's proven exact bound guards the
+  result, and a failing path replays the original checked expression. Neither
+  side effect nor a potentially trapping unused expression is speculated.
+- A large uniform plain-word repeat can use an independent uniform slot rather
+  than a heap element buffer. Reads and equality use the mathematical scalar
+  value; mutation or growth materialises independent checked storage. Owned
+  values and float/aggregate comparison retain their existing semantics.
+- A thread-local string-buffer cache holds at most one 4096-byte buffer, with
+  reset length on reuse and cleanup on thread, export and process exit. It can
+  be disabled with `TRAIN_NOCACHE`; detector suite runs turn caching off so
+  allocator-level stale-pointer diagnostics remain valid. A separate detector
+  test with caching enabled must confirm its own allocation lifecycle.
+- Bounded scalar-only interpolation reserves capacity once while preserving
+  source expression evaluation order, and decimal writing uses a bounded
+  pair table for four-digit chunks. Selected checked UTF-8 runtime helpers
+  receive LLVM-only inline hints in both module mergers; native IR stays
+  supported. Allocation, bounds, overflow and ownership checks are retained.
+
+Release uses a single declared Train optimisation profile, independently
+verified against checked Rust with unchanged benchmarks, matching checksums,
+recorded unrounded samples and all correctness gates. No release is authorised
+by an isolated speedup or a noisy single run. See BENCHMARKS.md and the optional
+manual benchmark receipt/gate in benches/run.py.
+
+Additional D-125 local transformations: a directly called private, pure
+single-parameter recursive u64 function with a trivial literal-comparison
+base and bare scalar return may skip the call only on that base path, without
+altering its normal callable ABI. A nonescaping inline bool array with a
+literal-bounded, two-statement strided write/increment loop may batch only
+complete in-range chunks for positive small strides. Endian-neutral masks
+preserve intervening bytes, checked arithmetic proves the group fits, and
+the ordinary checked loop completes the tail or unsupported strides.
+Adversarial base-return effects, overflow, bounds, stride and tail behaviour
+are covered by dedicated regression cases.
+
+
+Additional D-125 checked reduction and exit cleanup: loop-local signed i64
+compound additions fed by a scalar call use a separate identity edge. The
+call runs exactly once before the accumulator is read. Only an actually
+zero delta skips the ordinary checked sum; every other delta runs the same
+overflow check and panic path. This exposes a common zero-status return to
+LLVM without speculative assumptions about the callee or the data. Dedicated
+regressions exercise method effects, signed extrema, overflow and underflow
+and are included in the cross-platform parity inventory.
+
+The string cache is cleaned unconditionally, but automatically emitted
+statistics remain conditional on TRAIN_STATS. The runtime exit hook is
+registered once on the initializing thread, with a separate cleanup-only
+callback when statistics were not requested. A manually requested report
+must not silently enable a second report at process exit.

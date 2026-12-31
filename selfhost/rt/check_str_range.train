@@ -1,0 +1,4 @@
+// A forged string handle must panic before appending any bytes.
+board rt;
+
+depart { rt.str_push_char(-1, 233); }

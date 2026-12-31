@@ -243,6 +243,8 @@ compile-fail/unsafe_trait_method
 compile-fail/vec_string_assoc
 run-fail/add_overflow
 run-fail/assert
+run-fail/call_accumulator_overflow
+run-fail/call_accumulator_underflow
 run-fail/cast_negative
 run-fail/cast_overflow
 run-fail/char_surrogate
@@ -355,6 +357,7 @@ run-pass/c_import_pub
 run-pass/c_structs
 run-pass/c_unions
 run-pass/c_variadic
+run-pass/call_accumulator
 run-pass/call_value
 run-pass/cast_compare
 run-pass/chars

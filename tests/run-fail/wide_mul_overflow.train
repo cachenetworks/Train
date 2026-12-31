@@ -1,0 +1,5 @@
+// panic: attempt to multiply with overflow
+depart {
+    let max: u64 = 18446744073709551615;
+    say(max * 2);
+}

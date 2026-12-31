@@ -1,0 +1,12 @@
+// Construct a long owned UTF-8 string from a literal, then mutate and read it.
+depart {
+    let mut checksum: u64 = 0;
+    let mut r: i64 = 0;
+    while r < 500000 {
+        let mut message = String.from("Train telemetry 🚂 é€: The quick brown fox jumps over the lazy dog. [0123456789] ");
+        if r % 2 == 0 { message.push('A'); } else { message.push('B'); }
+        checksum += message.len() + message.byte(0) as u64 + message.byte(message.len() - 1) as u64;
+        r += 1;
+    }
+    say(checksum);
+}

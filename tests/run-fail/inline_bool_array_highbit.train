@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 4
+depart {
+    let mut a = [false; 4];
+    let i: u64 = 9223372036854775808;
+    a[i] = true;
+}

@@ -19,6 +19,7 @@ an independent calculation) and checks Train's output.
 | `array_bulk` | 30000 pairs of 4096-word arrays: repeat, equal comparison, unequal comparison at the last word | `900000000` |
 | `format_int` | 1 million formatted integer telemetry records (signed and unsigned full-width values), lengths and boundary bytes | `173388885` |
 | `utf8_bulk` | 500000 strings of 90 Unicode scalars (2, 3 and 4 bytes per scalar), lengths and boundary bytes | `297500000` |
+| `literal_bulk` | 500000 owned 86-byte UTF-8 literals, mutated and read | `118250000` |
 
 ## How to run
 
@@ -27,13 +28,34 @@ python benches/run.py            # --runs N (default 5), --skip-debug, --trainse
 python benches/run.py --trainself /path/to/trainself --selfhost-only --rust-release
 ```
 
+For a manual release check, run one explicit Train profile against checked Rust
+with at least ten interleaved runs and a warmup, retaining the unrounded,
+checksum-verified receipt:
+
+```
+python benches/run.py --trainself /path/to/trainself --selfhost-only \
+  --trainself-opt 3 --runs 10 --warmups 1 --json-report comparison.json \
+  --require-beat-checked-rust 3
+```
+
+This optional check rejects any missing, tied, slower or checksum-mismatched
+workload. Repeat it independently on a quiet machine with current pinned
+toolchains before release. Never choose the best level independently for each
+benchmark or substitute unchecked Rust, and run the normal correctness gates.
+Blood's [benchmark receipts](https://github.com/anomalyco/blood-benchmarks)
+are a useful example of reporting noisy runs and losses honestly. The regular
+hosted CI wall-time reports remain informational.
+
 The runner builds `trainc` with `cargo build --release --bin trainc`, then
 invokes `target/release/trainc` directly (so cargo startup is not counted):
 
 - Train debug: `trainc benches/X.train -o target/bench/X-dbg.exe`
 - Train release: `trainc benches/X.train -o target/bench/X-rel.exe --release`
 - with `--trainself EXE`, the Train-written compiler: `EXE benches/X.train
-  --link -O1` (through clang) and, on Linux x86-64, `--backend native`
+  --link -O1` and `--link -O2` (through clang), plus on Linux x86-64,
+  `--backend native`. Use repeatable `--trainself-opt 1 --trainself-opt 2
+  --trainself-opt 3` to compare additional clang levels explicitly. O2 is
+  the same optimization level as `train assemble --release`.
 - Rust: `rustc -O -C overflow-checks=on benches/reference/X.rs -o target/bench/X-rust.exe`
 
 With `--selfhost-only` the runner requires Rust and an installed trainself
@@ -92,6 +114,130 @@ look up that buffer once per scalar. This is a workload-specific native
 backend improvement, not a claim about Train versus Rust. The Rust
 references and same-runner CI comparison are provided but Rust, clang and
 hardware cycle counts were not available for this local measurement.
+
+## Results — 2026-12-31, bulk string literal lowering (D-123)
+
+On a shared Debian 13 Linux x86-64 worker (AMD EPYC 7763), compare the compiler from PR #18
+to its successor, both with the native backend. On the same
+`benches/literal_bulk.train` input, both executables printed 118250000,
+calculated independently from 86 bytes + one appended character + first and
+last byte values. One warmup and six interleaved timed runs per executable:
+
+| Compiler | Median (s) | Checksum |
+|---|---:|---:|
+| PR #18 baseline | 0.9257 | ok |
+| Bulk literal lowering | 0.0915 | ok |
+
+This is **10.12x** on a targeted literal-heavy workload. It is not an overall
+speedup or a Rust comparison. For the compiler itself, its generated LLVM IR
+shrunk from 21,777,082 to 17,226,542 bytes (20.9% smaller), and its native
+executable from 5,482,048 to 4,929,128 bytes (10.1% smaller). These are
+size results, not compilation-time measurements.
+
+A separate synthetic compiler-throughput fixture generated 300 functions
+with a long static string each:
+
+```python
+literal = "Train telemetry cache: ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 🚂 "
+source = "".join(f'fn f{i}() -> String {{ String.from("{literal}{i}") }}\n' for i in range(300))
+source += "depart { say(f0()); say(f299()); }\n"
+```
+
+With `trainself literal_fixture.train --emit-ir -o fixture.ll`, one warmup
+and three alternating measured invocations, the prior native compiler took
+0.1954 s median and emitted 2,658,121 bytes of IR. The rebuilt optimized
+compiler took 0.0875 s (2.23x faster) and emitted 138,765 bytes (94.8%
+smaller). This deliberately literal-heavy fixture is not a general compile
+benchmark or a link-time comparison. Each run still constructs an independently
+owned string and mutates it; arbitrary dynamic characters still use
+`str_push_char`. Clang, Rust and CPU-cycle counts were unavailable locally.
+
+## Results — 2026-12-31, checked scalar and text fast paths (D-124, candidate)
+
+Shared AMD EPYC 9V45 x86-64 executor, Debian 13; clang 19.1.7 `-O2`,
+Rust 1.85.1 `-O -C overflow-checks=on`. Baseline is the head of the
+stacked PR #20 (`b1e83a0ae248d1edb625b38d1f3dd8308b515ffa`), not the
+2.5.2 release. The candidate and baseline were built from source with
+both Train-written compilers, without changing any benchmark source.
+Each executable was warmed up once; seven rotating interleaved timed runs
+per profile were checked against the independently established expected
+outputs. Median whole-process wall time in milliseconds (lower is better):
+
+| Workload | Baseline Train | Candidate Train | Checked Rust | Train speedup |
+|---|---:|---:|---:|---:|
+| `fib` | 36.48 | 37.36 | 40.21 | 0.98x |
+| `sieve` | 276.46 | 122.77 | 68.77 | 2.25x |
+| `collatz` | 189.88 | 195.41 | 189.01 | 0.97x |
+| `particles` | 46.61 | 38.06 | 22.94 | 1.22x |
+| `array_bulk` | 38.82 | 40.86 | 36.22 | 0.95x |
+| `format_int` | 189.97 | 156.58 | 122.35 | 1.21x |
+| `utf8_bulk` | 243.79 | 195.60 | 49.02 | 1.25x |
+| `literal_bulk` | 19.02 | 13.66 | 14.56 | 1.39x |
+
+This passes two of the eight checked Rust timings, not the requested
+release gate. Shared-host wall-clock differences of a few per cent are
+not conclusive; the array and Collatz results need regression investigation.
+Do not cut safety checks, change the benchmark workload or selectively
+report wins to obtain a release. Repeat on current CI toolchains, and
+require all eight workloads to beat their checked Rust counterparts with
+matching outputs and all correctness checks passing before a release.
+
+## Results — 2026-12-31, second optimisation pass (D-125, candidate)
+
+Shared Linux x86-64 AMD EPYC 9V45, Debian 13; same Train release-level
+clang 19.1.7 `-O2` profile throughout, current stable Rust 1.101.0
+`-O -C overflow-checks=on`. Every original checksum verified, no benchmark
+source changes. Both benchmark gates used the same byte-identical candidate
+compiler; run one pins CPU 0 with one warmup and ten rotated timed runs,
+run two pins CPU 8 with two warmups and fifteen rotated timed runs. Other
+correctness work continued on the shared host, so neither run is treated as
+bare-metal evidence. Unrounded receipts retained separately.
+
+| Benchmark | Run 1 Train (ms) | Run 1 checked Rust (ms) | Run 2 Train (ms) | Run 2 checked Rust (ms) |
+|---|---:|---:|---:|---:|
+| `fib` | 19.58 | 34.81 | 20.68 | 40.77 |
+| `sieve` | 36.99 | 68.17 | 38.04 | 64.63 |
+| `collatz` | 111.72 | 175.73 | 114.91 | 179.64 |
+| `particles` | 22.85 | 24.74 | 23.63 | 20.38 |
+| `array_bulk` | 21.67 | 45.00 | 18.11 | 37.12 |
+| `format_int` | 57.97 | 158.08 | 53.52 | 135.94 |
+| `utf8_bulk` | 36.19 | 53.20 | 34.28 | 49.66 |
+| `literal_bulk` | 8.40 | 13.87 | 8.26 | 13.86 |
+
+The first gate succeeded on all eight workloads. The second gate missed
+`particles`, so the requirement to repeat the eight wins has **not** been
+met; the version is not released. Both comparisons deliberately retain losses
+and match the selected optimization profile rather than choosing per workload.
+Native backend timings are recorded in the receipts as separate profiles,
+not as LLVM release-profile wins.
+
+## Results — 2026-12-31, checked reduction follow-up (D-125)
+
+Same shared Linux x86-64 AMD EPYC 9V45 and checked compiler profiles as
+above. Candidate source tree `f6bbd9ca4b71fcb9ece24bbed163ffd01a4be0d9`
+(GitHub PR #21 head `9a9e68bfa8e640f74fe49931f75f2c5f37ca96f6`);
+the compiler was built from regenerated seeds. Both CPU 0 and CPU 8 trials
+used 20 rotated timed runs and two warmups per executable. The earlier loss
+is retained above. All checksums matched in both trials. The shared host
+was not fully idle; the tightest separation (particles) is 9% in the second
+trial, so results are evidence for these particular workloads, not a claim
+of universal superiority or of native-backend performance.
+
+| Benchmark | CPU 0 Train (ms) | CPU 0 checked Rust (ms) | CPU 8 Train (ms) | CPU 8 checked Rust (ms) |
+|---|---:|---:|---:|---:|
+| `fib` | 18.98 | 34.27 | 18.80 | 34.98 |
+| `sieve` | 41.58 | 89.38 | 37.05 | 64.96 |
+| `collatz` | 128.85 | 195.45 | 120.57 | 185.37 |
+| `particles` | 18.52 | 21.51 | 18.27 | 19.98 |
+| `array_bulk` | 21.04 | 46.70 | 18.95 | 37.63 |
+| `format_int` | 57.25 | 160.10 | 53.20 | 130.18 |
+| `utf8_bulk` | 34.92 | 53.05 | 33.18 | 47.55 |
+| `literal_bulk` | 7.76 | 12.14 | 8.30 | 13.11 |
+
+Both independent checked Rust benchmark gates passed. The unrounded,
+checksum-verified source-candidate receipts are in `benches/results/`.
+The versioned build and platform packaging must still be verified before
+publication.
 
 ## Results — 2026-12-24, the Train-written compiler
 
@@ -195,3 +341,56 @@ tests/output_writes.c with --wrap=write and checks both call count and
 exact output. This measures calls, not elapsed time. The codegen unit test
 checks native ISA reuse by pointer identity within a profile. No compile
 time speedup percentage has been measured.
+
+## Results — 2026-12-31, backend-specific control flow (2.5.3 follow-up)
+
+The first 2.5.3 release candidate passed the repeated release-speed comparison
+but failed the independent, existing instruction-count check on the shortened
+Collatz case. Branchless speculative affine evaluation traded additional
+instructions for less branch misprediction, including on backends where that
+trade was not worthwhile. The correction keeps checked branchless evaluation
+in the explicit LLVM O2/O3 profile and emits only the selected checked affine
+branch for O1/default and native builds. Nonzero constant unsigned
+power-of-two divisors are lowered directly to a shift or mask.
+
+Local measurements with Debian clang 19.1.7 and Valgrind 3.24.0, using the
+unchanged `scripts/perf_check.py` and `benches/instructions.json`:
+
+| Collatz instruction count | Recorded baseline | Prior candidate (CI) | Corrected candidate (local) |
+|---|---:|---:|---:|
+| clang default | 5,913,946 | 11,429,043 | 5,964,947 |
+| native | 11,119,739 | 25,427,700 | 10,946,945 |
+
+The corrected candidate passed all nine instruction-count comparisons, with
+the existing 5% threshold and no refreshed baselines. The targeted
+unsigned-arithmetic cases now exercise both default and optimized clang
+lowerings, including selected overflow traps and unselected expressions
+that must not trap. This is not a claim that instruction counts measure
+wall-clock speed; the independent checked-Rust release-speed gate remains
+required on the same selected O2 profile.
+
+The corrected compiler was built from fixed-point seed blob
+`05a205d0204ba9671286b0c3d8d2e3ddd1e563ff` at source tree
+`d5a0702bbabb0557eb47289cdf4052f16dfbf40e` before adding the receipts.
+A first 20-run trial overlapped local toolchain builds and lost particles
+(0.95x); the raw receipt remains available. The installed compiler was then
+rechecked independently on CPU 0 and CPU 8, in serial with no concurrent
+local compiler build: twenty rotated timed runs each and two warmups, same
+AMD EPYC 9V45 shared Linux host, checked Rust 1.101.0
+`-O -C overflow-checks=on` versus Train clang 19.1.7 `-O2`. Every
+original checksum matched and all eight workloads won in both runs.
+
+| Workload | CPU 0 Train (ms) | CPU 0 Rust (ms) | Speedup | CPU 8 Train (ms) | CPU 8 Rust (ms) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `fib` | 20.62 | 40.30 | 1.95x | 19.66 | 35.85 | 1.82x |
+| `sieve` | 40.36 | 69.70 | 1.73x | 36.58 | 64.53 | 1.76x |
+| `collatz` | 125.47 | 195.60 | 1.56x | 123.38 | 193.42 | 1.57x |
+| `particles` | 20.24 | 23.75 | 1.17x | 20.10 | 21.71 | 1.08x |
+| `array_bulk` | 21.04 | 40.45 | 1.92x | 20.86 | 42.43 | 2.03x |
+| `format_int` | 57.95 | 145.63 | 2.51x | 61.11 | 147.50 | 2.41x |
+| `utf8_bulk` | 35.15 | 52.94 | 1.51x | 38.26 | 54.63 | 1.43x |
+| `literal_bulk` | 8.47 | 13.17 | 1.55x | 10.11 | 15.53 | 1.54x |
+
+These are whole-process times and shared-host results, not a universal
+ranking. Raw receipts, including the overlapping trial that lost, are in
+`benches/results/`. The native profile is measured separately.

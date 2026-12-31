@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 4
+depart {
+    let a = [true; 4];
+    let i: i64 = -1;
+    say(a[i]);
+}

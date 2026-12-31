@@ -1,0 +1,8 @@
+// panic: index out of bounds: the length is 2
+struct Point { x: i64 }
+impl Point { fn step(&mut self) { self.x += 1; } }
+depart {
+    let mut v = [Point { x: 0 }; 2];
+    let i: u64 = 18446744073709551615;
+    v[i].step();
+}

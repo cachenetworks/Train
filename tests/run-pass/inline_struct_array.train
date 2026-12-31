@@ -1,0 +1,40 @@
+// A nonescaping fixed array of plain aggregates uses an inline typed buffer.
+// Repeat evaluates its element once, mutation addresses the original element,
+// and a collection loop must iterate a distinct value snapshot.
+struct Point { x: i64, y: i64 }
+impl Point { fn step(&mut self) -> i64 { self.x += self.y; self.x } }
+struct Counter { n: i64 }
+impl Counter { fn next(&mut self) -> i64 { self.n += 1; self.n } }
+
+depart {
+    let mut count = Counter { n: 0 };
+    let mut points: [Point; 4] = [Point { x: count.next(), y: 2 }; 4];
+    assert(count.n == 1);
+    let mut total = 0;
+    for i in 0..points.len() { total += points[i].step(); }
+    assert(total == 12);
+    points[2] = Point { x: 8, y: 9 };
+    points[3].x += 1;
+    // Snapshot was created before the body changes every source element.
+    let mut observed = 0;
+    let mut j: u64 = 0;
+    for p in points {
+        observed += p.x;
+        points[j].x = 100;
+        j += 1;
+    }
+    assert(observed == 18);
+    assert(points[1].x == 100);
+    assert(points[2].y == 9);
+    for ignored in 0..2 {
+        let mut again = [Point { x: 7, y: 2 }; 2];
+        assert(again[0].step() == 9);
+    }
+    // Escaping arrays use the existing owned representation.
+    let mut escape = [Point { x: 1, y: 2 }; 2];
+    let saved = escape;
+    escape[1].step();
+    assert(saved[1].x == 1);
+    assert(escape[1].x == 3);
+    say("inline struct array ok");
+}

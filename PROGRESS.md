@@ -1,8 +1,9 @@
 # Progress
 
-**Current version:** 2.5.2 (see the [changelog](CHANGELOG.md)), with faster
-bulk array operations and text formatting, wider Depot and concurrency
-validation, and an automated Rust benchmark comparison. Before it: 2.5.1
+**Current version:** 2.5.3 (see the [changelog](CHANGELOG.md)), with checked
+scalar and aggregate fast paths, bounded text storage, and reproducible
+LLVM-release benchmark comparisons. Before it: 2.5.2, with bulk array and
+text improvements and more validation; 2.5.1
 (2026-12-27), which lets imports take and return C structs by value (D-121),
 and 2.5.0 (2026-12-27), the rest of the C interface:
 pointers, C structs and unions, callbacks, variable arguments and `train bind`
@@ -63,6 +64,44 @@ bytes with the new runtime on Linux x86-64, and the 212 native run-pass and
 run-fail cases (including mode cases) passed. See [BENCHMARKS.md](BENCHMARKS.md)
 for the targeted before/after measurement. Clang, the Rust reference and
 cross-platform validation remain to run in CI.
+
+## Bulk string literal lowering (D-123, unreleased)
+
+The self-hosted compiler now emits static multi-scalar literal runs as
+immutable, explicitly sized UTF-8 constants. The runtime reserves and copies
+each run once instead of appending each scalar. Empty and single-scalar
+runs, mutation, embedded NULs, escapes, and the order of interpolated
+expressions retain their existing semantics. A targeted 500,000-string
+native benchmark measured 10.12x faster than the checked-vector-access
+branch, with the same checksum. See [BENCHMARKS.md](BENCHMARKS.md).
+The native compiler rebuilt to identical bytes twice, both regenerated IR
+seeds reproduced exactly, and all 218 native regression cases passed.
+The benchmark driver now includes Train's O2 release-level profile by
+default and accepts optional O3. Cross-platform measurements remain CI work.
+
+## Checked scalar and text fast paths (D-124, unreleased candidate)
+
+Full-width integer operations call their existing overflow-checked helpers
+directly; `u64` comparisons use unsigned LLVM predicates. Known identical
+plain scalar element types use the checked non-owning store. Vector and
+string accesses retain live-slot and range checks; character appends use a
+capacity-checked fast path, and decimal formatting writes two digits at once.
+Both LLVM IR seeds were regenerated and two consecutive native self-rebuilds
+were byte-identical. Linux x86-64: 222/222 native run cases, 476/476 clang
+cases (including compile-fail cases), and direct invalid/freed string panic
+checks passed. Local same-machine results are in BENCHMARKS.md. Cross-platform
+CI, Rust workspace tests and detector checks have not yet run on this candidate.
+The full checked Rust benchmark release gate remains unmet.
+
+## Second optimisation pass (D-125, unreleased candidate)
+
+Implemented conservative local array representations, uniform scalar storage,
+checked arithmetic specializations, direct pure recursive base-case lowering,
+bounded strided bool updates and string runtime improvements. Native successive
+self-rebuilds and both regenerated seeds reproduce. Local formal checked Rust
+comparison: 8/8 first run; 7/8 repeat (particles remains slower). See
+BENCHMARKS.md for both sets of actual timings. A release remains blocked by the
+repeat performance gate and full cross-platform CI.
 
 ## Raw storage and no-core mode (D-093)
 

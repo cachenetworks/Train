@@ -175,7 +175,13 @@ def merge_ir(paths):
                 k = i + 1
                 while k < len(lines) and lines[k] != b"}":
                     k += 1
-                if k - i > BIG_BODY:
+                name = IDENT.match(line, line.find(b"@") + 1).group(0)
+                hot = (m == 1 and name == b"rt_str_push_char") or (
+                    m == 3 and name in (b"tr_str_try_append_char", b"tr_utf8_write", b"tr_str_slot")
+                )
+                if hot:
+                    line = line[:-1].rstrip(b" ") + b" alwaysinline {"
+                elif k - i > BIG_BODY:
                     line = line[:-1].rstrip(b" ") + b" noinline {"
             if pattern is not None:
                 line = pattern.sub(lambda found: b"@" + found.group(1) + b".m" + str(m).encode(), line)

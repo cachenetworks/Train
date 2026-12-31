@@ -19,7 +19,18 @@ board token;
 struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
 // `owned` marks a local that holds its own storage and frees it when its scope
 // ends; reference bindings and pattern bindings alias another owner.
-struct Local { name: String, value: Value, owned: bool }
+// A non-escaping inline bool array has a fixed byte buffer in the function
+// frame, rather than an owned runtime handle. The length is zero otherwise.
+struct Local { name: String, value: Value, owned: bool, inline_len: u64 }
+
+// A cheap monotone unsigned expression over one already-initialised local.
+// Affine arithmetic precedes an optional final quotient/remainder. The
+// selected expression's exact no-overflow bound is (MAX - offset) / scale.
+// A non-selected expression may be computed modulo 2^64 without observation.
+struct U64Spec { local: u32, scale: u64, offset: u64, divisor: u64, rem: bool, terminal: bool }
+fn no_u64_spec() -> U64Spec { U64Spec { local: ast.none_id(), scale: 1, offset: 0, divisor: 1, rem: false, terminal: false } }
+struct U64Assign { target: u32, rhs: u32, spec: U64Spec }
+fn no_u64_assign() -> U64Assign { U64Assign { target: ast.none_id(), rhs: ast.none_id(), spec: no_u64_spec() } }
 
 // Is it the core library's pointer type? Only for the types of C functions,
 // where the checker lets no other type of this name through.
@@ -82,6 +93,9 @@ pub struct Loc {
     // `-g`: emit LLVM debug metadata (D-xxx). `codeview` selects CodeView
     // (Windows) over DWARF, and `dir` is the compilation directory.
     pub debug: bool,
+    // If-conversion spends more instructions to avoid unpredictable branches.
+    // Reserve it for explicitly optimized LLVM builds, not the native or O1 paths.
+    pub speculate: bool,
     pub codeview: bool,
     pub dir: Vec<i64>,
     // The program is a library: no `main`. `dll` marks its exported functions
@@ -91,7 +105,7 @@ pub struct Loc {
 }
 
 pub fn new_loc() -> Loc {
-    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, codeview: false, dir: Vec.new(), library: false, dll: false }
+    Loc { firsts: Vec.new(), pat: Vec.from([0]), pdata: Vec.new(), sat: Vec.from([0]), sdata: Vec.new(), debug: false, speculate: false, codeview: false, dir: Vec.new(), library: false, dll: false }
 }
 
 impl Loc {
@@ -194,6 +208,8 @@ struct Emitter {
     minst: Vec<MInst>,
     eenums: Vec<EEnum>,
     locals: Vec<Local>,
+    // Bound the additional static stack storage across all eligible locals in a frame.
+    inline_bytes: u64,
     code: String,
     // Allocas for the function being emitted (placed in its entry block), the
     // module-level constants, the innermost loops' continue and break labels,
@@ -902,6 +918,13 @@ impl Emitter {
 
     // Runtime entry points: `selfhost/rt/arith.ll` and `selfhost/rt/rt.carriage`.
     fn preamble(&mut self) {
+        self.line(String.from("declare i64 @rt_add(i64, i64)"));
+        self.line(String.from("declare i64 @rt_add_accumulate(i64, i64)"));
+        self.line(String.from("declare i64 @rt_sub(i64, i64)"));
+        self.line(String.from("declare i64 @rt_mul(i64, i64)"));
+        self.line(String.from("declare i64 @rt_uadd(i64, i64)"));
+        self.line(String.from("declare i64 @rt_usub(i64, i64)"));
+        self.line(String.from("declare i64 @rt_umul(i64, i64)"));
         self.line(String.from("declare i64 @rt_wadd(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wsub(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_wmul(i64, i64, i64)"));
@@ -916,10 +939,12 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_display(i64, i64)"));
         self.line(String.from("declare i64 @rt_demand(i64, ptr)"));
         self.line(String.from("declare i64 @rt_str_new()"));
+        self.line(String.from("declare i64 @rt_str_new_reserve(i64)"));
         self.line(String.from("declare i64 @rt_str_free(i64)"));
         self.line(String.from("declare i64 @rt_str_copy(i64)"));
         self.line(String.from("declare i64 @rt_str_len(i64)"));
         self.line(String.from("declare i64 @rt_str_push_char(i64, i64)"));
+        self.line(String.from("declare i64 @rt_str_push_bytes(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_str_push_handle(i64, i64)"));
         self.line(String.from("declare i64 @rt_str_push_value(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_str_equal(i64, i64)"));
@@ -928,7 +953,10 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_vec_free(i64)"));
         self.line(String.from("declare i64 @rt_vec_copy(i64)"));
         self.line(String.from("declare i64 @rt_vec_len(i64)"));
+        self.line(String.from("declare ptr @memset(ptr, i32, i64)"));
+        self.line(String.from("declare void @tr_array_bounds_panic(i64)"));
         self.line(String.from("declare i64 @rt_vec_get(i64, i64)"));
+        self.line(String.from("declare i64 @rt_vec_data(i64)"));
         self.line(String.from("declare i64 @rt_vec_pushk(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_set(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_vec_set_own(i64, i64, i64, i64)"));
@@ -1440,6 +1468,13 @@ impl Emitter {
             // A struct or enum element lives in a heap box the Vec owns, so
             // the box itself is the lvalue. Scalar elements are not places.
             ast.EKind.Index(base, idx) => {
+                let inl = self.inline_local(base);
+                if inl != ast.none_id() {
+                    let mut v = self.ecode_shape(self.locals[inl as u64].value.ecode);
+                    if v.sidx == ast.none_id() { return self.reject(e.span); }
+                    v.code = self.inline_ptr(inl, idx);
+                    return v;
+                }
                 let first = self.writes(base, Vec.from([idx]));
                 let mut iv = zero();
                 if first { iv = self.expr(idx); }
@@ -1451,7 +1486,19 @@ impl Emitter {
                 if es != ast.none_id() || ee != ast.none_id() {
                     let bh = self.targ(b);
                     let ix = self.targ(iv);
-                    let raw = self.rt(String.from("vec_get"), "{bh}, {ix}");
+                    let mut raw = String.new();
+                    let cached = self.range_cached_data(b, idx);
+                    if cached.len() > 0 {
+                        // The preheader validated this vector. The loop bound
+                        // and the non-escaping owner prove this index in bounds.
+                        let j = self.ld(iv);
+                        self.serial += 1;
+                        let address: String = "%g{self.serial}";
+                        self.line("  {address} = getelementptr i64, ptr {cached}, i64 {j}");
+                        self.serial += 1;
+                        raw = "%r{self.serial}";
+                        self.line("  {raw} = load i64, ptr {address}, align 8");
+                    } else { raw = self.rt(String.from("vec_get"), "{bh}, {ix}"); }
                     self.serial += 1;
                     let p: String = "%g{self.serial}";
                     self.line("  {p} = inttoptr i64 {raw} to ptr");
@@ -2547,6 +2594,20 @@ impl Emitter {
         let a = self.ld(l);
         let b = self.ld(r);
         if is_float_kind(k) { return self.float_op(op, a, b, k); }
+        // The width is known here. Wide integers can call the same checked
+        // overflow primitives directly, instead of dispatching on a width code
+        // at every arithmetic operation. Narrow widths still use their range
+        // checks in the generic helpers.
+        if w == 7 {
+            if op == ast.BinOp.Add { let x = self.rt(String.from("add"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+            if op == ast.BinOp.Sub { let x = self.rt(String.from("sub"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+            if op == ast.BinOp.Mul { let x = self.rt(String.from("mul"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+        }
+        if w == 11 {
+            if op == ast.BinOp.Add { let x = self.rt(String.from("uadd"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+            if op == ast.BinOp.Sub { let x = self.rt(String.from("usub"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+            if op == ast.BinOp.Mul { let x = self.rt(String.from("umul"), "i64 {a}, i64 {b}"); return self.temp(x, k); }
+        }
         if op == ast.BinOp.Add { let x = self.rt(String.from("wadd"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
         if op == ast.BinOp.Sub { let x = self.rt(String.from("wsub"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
         if op == ast.BinOp.Mul { let x = self.rt(String.from("wmul"), "i64 {a}, i64 {b}, i64 {w}"); return self.temp(x, k); }
@@ -2590,10 +2651,10 @@ impl Emitter {
             return self.temp(n, 1);
         }
         if l.kind == 111 {
-            if op == ast.BinOp.Lt { let x = self.rt(String.from("wless"), "i64 {a}, i64 {b}, i64 11"); return self.temp(x, 1); }
-            if op == ast.BinOp.Le { let x = self.rt(String.from("wless_eq"), "i64 {a}, i64 {b}, i64 11"); return self.temp(x, 1); }
-            if op == ast.BinOp.Gt { let x = self.rt(String.from("wless"), "i64 {b}, i64 {a}, i64 11"); return self.temp(x, 1); }
-            if op == ast.BinOp.Ge { let x = self.rt(String.from("wless_eq"), "i64 {b}, i64 {a}, i64 11"); return self.temp(x, 1); }
+            if op == ast.BinOp.Lt { let x = self.cmp(String.from("ult"), a, b); return self.temp(x, 1); }
+            if op == ast.BinOp.Le { let x = self.cmp(String.from("ule"), a, b); return self.temp(x, 1); }
+            if op == ast.BinOp.Gt { let x = self.cmp(String.from("ugt"), a, b); return self.temp(x, 1); }
+            if op == ast.BinOp.Ge { let x = self.cmp(String.from("uge"), a, b); return self.temp(x, 1); }
         }
         let sym = ast.binop_sym(op);
         let mut pred = String.from("eq");
@@ -2604,6 +2665,32 @@ impl Emitter {
         if sym == String.from("!=") { pred = String.from("ne"); }
         let x = self.cmp(pred, a, b);
         self.temp(x, 1)
+    }
+
+    // For small non-power-of-two constant multipliers, an exact unsigned
+    // range check allows LLVM to use its inexpensive constant multiply
+    // lowering (e.g. x86 scaled addressing rather than a wide multiplication).
+    // Keep the normal checked operation on the failing edge so its panic
+    // text/exit behavior remains exactly the same. Both operands have already
+    // been evaluated in source order; use the already evaluated nonliteral.
+    fn checked_const_umul(&mut self, v: Value, factor: u64) -> Value {
+        let x = self.ld(v);
+        let max: u64 = 18446744073709551615;
+        let limit = lit(max / factor, false);
+        self.serial += 1;
+        let fits: String = "%r{self.serial}";
+        self.line("  {fits} = icmp ule i64 {x}, {limit}");
+        let good = self.newlabel();
+        let bad = self.newlabel();
+        self.line("  br i1 {fits}, label %{good}, label %{bad}");
+        self.line("{bad}:");
+        self.rt(String.from("umul"), "i64 {x}, i64 {factor}");
+        self.line(String.from("  unreachable"));
+        self.line("{good}:");
+        self.serial += 1;
+        let result: String = "%r{self.serial}";
+        self.line("  {result} = mul i64 {x}, {factor}");
+        self.temp(result, v.kind)
     }
 
     fn binary(&mut self, op: ast.BinOp, left: u32, right: u32) -> Value {
@@ -2631,6 +2718,50 @@ impl Emitter {
         // checker inferred it.
         if ast.is_comparison(op) && (l.sidx != ast.none_id() || l.eidx != ast.none_id()) { self.set_hint(right, l); }
         let r = self.expr(right);
+        // A nonzero literal divisor makes unsigned division/remainder total.
+        // Avoid the generic runtime dispatcher even on the native backend.
+        if (op == ast.BinOp.Div || op == ast.BinOp.Rem) && self.tnames.len() == 0 && l.kind == 111 && r.kind == 111 {
+            match self.tree.exprs[right as u64].kind {
+                ast.EKind.Int(n, hi) => {
+                    let mut power = n;
+                    while power > 1 && power % 2 == 0 { power /= 2; }
+                    if hi == 0 && power == 1 {
+                        let x = self.ld(l);
+                        self.serial += 1;
+                        let result: String = "%r{self.serial}";
+                        if op == ast.BinOp.Rem {
+                            let mask = lit(n - 1, false);
+                            self.line("  {result} = and i64 {x}, {mask}");
+                        } else {
+                            let mut shifted = n;
+                            let mut shift: u64 = 0;
+                            while shifted > 1 { shifted /= 2; shift += 1; }
+                            self.line("  {result} = lshr i64 {x}, {shift}");
+                        }
+                        return self.temp(result, l.kind);
+                    }
+                },
+                _ => {}
+            }
+        }
+        // Type/width is known before specialising. Power-of-two factors
+        // already strength-reduce well in LLVM; these others can become one
+        // address-generation instruction on x86. Everything else retains the
+        // normal full-width checked multiply.
+        if op == ast.BinOp.Mul && self.tnames.len() == 0 && l.kind == 111 && r.kind == 111 {
+            match self.tree.exprs[left as u64].kind {
+                ast.EKind.Int(n, hi) => {
+                    if hi == 0 && (n == 3 || n == 5 || n == 9) { return self.checked_const_umul(r, n); }
+                },
+                _ => {}
+            }
+            match self.tree.exprs[right as u64].kind {
+                ast.EKind.Int(n, hi) => {
+                    if hi == 0 && (n == 3 || n == 5 || n == 9) { return self.checked_const_umul(l, n); }
+                },
+                _ => {}
+            }
+        }
         self.operation(op, l, r)
     }
 
@@ -2825,6 +2956,13 @@ impl Emitter {
     }
 
     fn method_or_variant(&mut self, recv: u32, mname: String, margs: Vec<u32>, span: token.Span, id: u32) -> Value {
+        let inl = self.inline_local(recv);
+        if inl != ast.none_id() {
+            if mname == String.from("len") && margs.len() == 0 {
+                return self.temp("{self.locals[inl as u64].inline_len}", 0);
+            }
+            return self.reject(span);
+        }
         let re = self.tree.exprs[recv as u64];
         match re.kind {
             ast.EKind.Ident(n) => {
@@ -3356,6 +3494,132 @@ impl Emitter {
         self.reject(span)
     }
 
+    // A scoped range cache is only for a named, owned vector of plain
+    // aggregates, iterated from zero to its own length (exclusive). Reject
+    // any occurrence of its owner other than an exact `v[i]` access, and
+    // any statement or expression that can introduce a binding, escape the
+    // owner, alter the index, or re-enter emission in another scope. A method
+    // on a plain aggregate element cannot alter the surrounding vector. Keep
+    // this proof deliberately conservative; all other loops use vec_get.
+    fn range_safe_expr(&self, id: u32, owner: String, index: String) -> bool {
+        let e = self.tree.exprs[id as u64];
+        match e.kind {
+            ast.EKind.Int(_, _) => true,
+            ast.EKind.Float(_) => true,
+            ast.EKind.Char(_) => true,
+            ast.EKind.Bool(_) => true,
+            ast.EKind.Ident(n) => n != owner,
+            ast.EKind.Unary(_, x) => self.range_safe_expr(x, owner, index),
+            ast.EKind.Cast(x, _) => self.range_safe_expr(x, owner, index),
+            ast.EKind.Field(x, _) => self.range_safe_expr(x, owner, index),
+            ast.EKind.Binary(_, a, b) => self.range_safe_expr(a, owner, index) && self.range_safe_expr(b, owner, index),
+            ast.EKind.Assign(a, b) => self.range_scalar_target(a, owner, index) && self.range_safe_expr(b, owner, index),
+            ast.EKind.AssignOp(_, a, b) => self.range_scalar_target(a, owner, index) && self.range_safe_expr(b, owner, index),
+            ast.EKind.Index(a, b) => {
+                match self.tree.exprs[a as u64].kind {
+                    ast.EKind.Ident(n) => {
+                        if n == owner {
+                            match self.tree.exprs[b as u64].kind {
+                                ast.EKind.Ident(k) => { return k == index; },
+                                _ => { return false; },
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+                self.range_safe_expr(a, owner, index) && self.range_safe_expr(b, owner, index)
+            },
+            ast.EKind.MethodCall(r, _, args) => {
+                // Only a method on an actual element of this vector may
+                // mutate anything through a receiver. Other receiver types
+                // might be aliases, so use the normal checked path there.
+                match self.tree.exprs[r as u64].kind {
+                    ast.EKind.Index(a, _) => {
+                        match self.tree.exprs[a as u64].kind {
+                            ast.EKind.Ident(n) => { if n != owner { return false; } },
+                            _ => { return false; },
+                        }
+                    },
+                    _ => { return false; },
+                }
+                if args.len() != 0 { return false; }
+                self.range_safe_expr(r, owner, index)
+            },
+            // Reject arbitrary calls, closures, blocks, loops, control flow,
+            // interpolation and all other nodes not explicitly understood.
+            _ => false,
+        }
+    }
+
+    // Writes only update independent plain scalar locals. Even a mutable
+    // alias of a scalar cannot change the surrounding vector's storage.
+    fn range_scalar_target(&self, id: u32, owner: String, index: String) -> bool {
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(n) => {
+                if n == owner || n == index { return false; }
+                let li = self.find_local(n);
+                if li == ast.none_id() { return false; }
+                let v = self.locals[li as u64].value;
+                v.sidx == ast.none_id() && v.eidx == ast.none_id() && !self.owning(v)
+            },
+            _ => false,
+        }
+    }
+
+    fn range_owner(&self, f: ast.ForNode) -> u32 {
+        if f.inclusive || f.name.len() == 0 { return ast.none_id(); }
+        match self.tree.exprs[f.start as u64].kind {
+            ast.EKind.Int(a, b) => { if a != 0 || b != 0 { return ast.none_id(); } },
+            _ => { return ast.none_id(); },
+        }
+        let mut owner = String.new();
+        match self.tree.exprs[f.end as u64].kind {
+            ast.EKind.MethodCall(r, m, args) => {
+                if m != String.from("len") || args.len() != 0 { return ast.none_id(); }
+                match self.tree.exprs[r as u64].kind {
+                    ast.EKind.Ident(n) => { owner = n; },
+                    _ => { return ast.none_id(); },
+                }
+            },
+            _ => { return ast.none_id(); },
+        }
+        if owner == f.name { return ast.none_id(); }
+        let li = self.find_local(owner);
+        if li == ast.none_id() { return li; }
+        let local = self.locals[li as u64];
+        let v = local.value;
+        if !local.owned || local.inline_len != 0 || v.kind != 4 { return ast.none_id(); }
+        let es = self.ecode_shape(v.ecode);
+        if (es.sidx == ast.none_id() && es.eidx == ast.none_id()) || self.owning(es) { return ast.none_id(); }
+        let body = self.tree.blocks[f.body as u64];
+        if body.unsafe_reason.len() != 0 || body.has_tail { return ast.none_id(); }
+        for sid in body.stmts {
+            match self.tree.stmts[sid as u64].kind {
+                ast.SKind.ExprStmt(x) => { if !self.range_safe_expr(x, owner, f.name) { return ast.none_id(); } },
+                _ => { return ast.none_id(); },
+            }
+        }
+        li
+    }
+
+    // The impossible source-name prefix makes the cache a compiler-only
+    // local, scoped to the loop body, and ties it to the actual SSA storage
+    // of the owner and counter rather than potentially shadowed names.
+    fn range_cached_data(&self, owner: Value, idx: u32) -> String {
+        match self.tree.exprs[idx as u64].kind {
+            ast.EKind.Ident(n) => {
+                let li = self.find_local(n);
+                if li != ast.none_id() {
+                    let j = self.locals[li as u64].value.code;
+                    let k = self.find_local("#range:{owner.code}:{j}");
+                    if k != ast.none_id() { return self.locals[k as u64].value.code; }
+                }
+            },
+            _ => {},
+        }
+        String.new()
+    }
+
     // `for i in a..b { body }`. The bounds are evaluated once into temporaries;
     // the counter is a fresh `I` scoped to the C `for`. Only integer ranges are
     // emitted (the checker rejects everything else).
@@ -3367,6 +3631,18 @@ impl Emitter {
         let w = code_of_kind(s.kind);
         let sx = self.ld(s);
         let iv = self.temp(sx, s.kind);
+        let mut cached_name = String.new();
+        let mut cached_data = String.new();
+        let owner = self.range_owner(f);
+        if owner != ast.none_id() {
+            let v = self.locals[owner as u64].value;
+            let h = self.ld(v);
+            let data = self.rt(String.from("vec_data"), "i64 {h}");
+            self.serial += 1;
+            cached_data = "%g{self.serial}";
+            self.line("  {cached_data} = inttoptr i64 {data} to ptr");
+            cached_name = "#range:{v.code}:{iv.code}";
+        }
         let lh = self.newlabel();
         let lb = self.newlabel();
         let lc = self.newlabel();
@@ -3394,8 +3670,11 @@ impl Emitter {
         }
         self.line("{lb}:");
         let base = self.locals.len();
+        if cached_name.len() > 0 {
+            self.locals.push(Local { name: cached_name, value: scalar(cached_data, 0), owned: false, inline_len: 0 });
+        }
         if f.name.len() > 0 {
-            self.locals.push(Local { name: f.name, value: Value { code: iv.code, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false });
+            self.locals.push(Local { name: f.name, value: Value { code: iv.code, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false, inline_len: 0 });
         }
         self.loop_lbase.push(self.locals.len());
         self.loop_pmark.push(self.pending.len());
@@ -3432,6 +3711,8 @@ impl Emitter {
     // `for x in v`: iterate a snapshot of the Vec or Slice, so the loop observes
     // the initial sequence even if the body changes the source.
     fn for_collection(&mut self, f: ast.ForNode, span: token.Span) -> Value {
+        let inl = self.inline_local(f.iterable);
+        if inl != ast.none_id() { return self.for_inline_struct(f, inl, span); }
         let it = self.expr(f.iterable);
         if it.kind != 4 { return self.reject(span); }
         let ih = self.ld(it);
@@ -3441,7 +3722,7 @@ impl Emitter {
         snap.ecode = it.ecode;
         // The snapshot is a hidden owned local so `return` frees it too; each
         // element is deep-copied into the loop variable for the iteration.
-        self.locals.push(Local { name: String.new(), value: snap, owned: true });
+        self.locals.push(Local { name: String.new(), value: snap, owned: true, inline_len: 0 });
         let snap_base = self.locals.len() - 1;
         let iv = self.temp(String.from("0"), 0);
         let lh = self.newlabel();
@@ -3467,8 +3748,8 @@ impl Emitter {
         let raw = self.rt(String.from("vec_get"), "i64 {sh2}, i64 {cur1}");
         let mut elem = self.elem_value(raw, it.ecode);
         elem = self.own(elem);
-        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem, owned: true }); }
-        else if self.owning(elem) { self.locals.push(Local { name: String.new(), value: elem, owned: true }); }
+        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem, owned: true, inline_len: 0 }); }
+        else if self.owning(elem) { self.locals.push(Local { name: String.new(), value: elem, owned: true, inline_len: 0 }); }
         self.block(f.body);
         self.drop_locals(base);
         self.loop_cont.pop();
@@ -3490,6 +3771,586 @@ impl Emitter {
         zero()
     }
 
+    // Preserve collection iteration's snapshot semantics by copying every
+    // element of a plain inline aggregate array into a distinct entry slot.
+    // Stack budget for this exact-size copy was reserved at the array's let.
+    fn for_inline_struct(&mut self, f: ast.ForNode, inl: u32, span: token.Span) -> Value {
+        let local = self.locals[inl as u64];
+        let shape = self.ecode_shape(local.value.ecode);
+        if shape.sidx == ast.none_id() { return self.reject(span); }
+        let n = local.inline_len;
+        let ty = self.ctype(shape.sidx, shape.eidx);
+        let snapshot = self.slot("[{n} x {ty}]");
+        let bytes = n * 8 * self.words_st(shape.sidx as u64);
+        self.serial += 1;
+        let d: String = "%r{self.serial}";
+        self.line("  {d} = ptrtoint ptr {snapshot} to i64");
+        self.serial += 1;
+        let src: String = "%r{self.serial}";
+        self.line("  {src} = ptrtoint ptr {local.value.code} to i64");
+        self.rt(String.from("raw_copy"), "i64 {d}, i64 {src}, i64 {bytes}");
+        let iv = self.temp(String.from("0"), 0);
+        let lh = self.newlabel();
+        let lb = self.newlabel();
+        let lc = self.newlabel();
+        let le = self.newlabel();
+        self.line("  br label %{lh}");
+        self.line("{lh}:");
+        let cur = self.ld(iv);
+        self.serial += 1;
+        let c: String = "%r{self.serial}";
+        self.line("  {c} = icmp ult i64 {cur}, {n}");
+        self.line("  br i1 {c}, label %{lb}, label %{le}");
+        self.line("{lb}:");
+        let base = self.locals.len();
+        self.loop_lbase.push(base);
+        self.loop_pmark.push(self.pending.len());
+        self.loop_cont.push(lc);
+        self.loop_brk.push(le);
+        if f.name.len() > 0 {
+            self.serial += 1;
+            let address: String = "%g{self.serial}";
+            self.line("  {address} = getelementptr inbounds {ty}, ptr {snapshot}, i64 {cur}");
+            let mut value = shape;
+            value.code = address;
+            let copy = self.emit_copy(value);
+            self.locals.push(Local { name: f.name, value: copy, owned: false, inline_len: 0 });
+        }
+        self.block(f.body);
+        self.drop_locals(base);
+        self.loop_cont.pop();
+        self.loop_brk.pop();
+        self.loop_lbase.pop();
+        self.loop_pmark.pop();
+        while self.locals.len() > base { self.locals.pop(); }
+        self.line("  br label %{lc}");
+        self.line("{lc}:");
+        let x = self.ld(iv);
+        self.serial += 1;
+        let nx: String = "%r{self.serial}";
+        self.line("  {nx} = add i64 {x}, 1");
+        self.line("  store i64 {nx}, ptr {iv.code}");
+        self.line("  br label %{lh}");
+        self.line("{le}:");
+        zero()
+    }
+
+    // Escape analysis for an inline array: a named array is never a value,
+    // only the direct base of indexing (or the receiver of len()). Reject
+    // intermediate whole-array values, shadowing, aliases, closures, matches,
+    // task constructs, and unknown syntax instead of assuming they are safe.
+    fn inline_use_expr(&self, id: u32, name: String, allow_index: bool, aggregate: bool) -> bool {
+        if id == ast.none_id() { return true; }
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Int(_, _) => true,
+            ast.EKind.Float(_) => true,
+            ast.EKind.Char(_) => true,
+            ast.EKind.Bool(_) => true,
+            ast.EKind.Ident(n) => n != name,
+            ast.EKind.Unary(_, x) => self.inline_use_expr(x, name, allow_index, aggregate),
+            ast.EKind.Cast(x, _) => self.inline_use_expr(x, name, allow_index, aggregate),
+            ast.EKind.Field(x, _) => self.inline_use_expr(x, name, allow_index, aggregate),
+            ast.EKind.Binary(_, a, b) => self.inline_use_expr(a, name, allow_index, aggregate) && self.inline_use_expr(b, name, allow_index, aggregate),
+            ast.EKind.Assign(a, b) => self.inline_use_expr(a, name, allow_index, aggregate) && self.inline_use_expr(b, name, allow_index, aggregate),
+            ast.EKind.AssignOp(_, a, b) => self.inline_use_expr(a, name, allow_index, aggregate) && self.inline_use_expr(b, name, allow_index, aggregate),
+            ast.EKind.Call(n, args) => n != name && self.inline_use_list(args, name, allow_index, aggregate),
+            ast.EKind.MethodCall(recv, m, args) => {
+                match self.tree.exprs[recv as u64].kind {
+                    ast.EKind.Ident(n) => {
+                        if n == name { return allow_index && m == String.from("len") && args.len() == 0; }
+                    },
+                    _ => {},
+                }
+                // Plain aggregate elements have a typed checked lvalue; an
+                // argument-free method on exactly one element cannot resize,
+                // rebind or escape the surrounding array. Keep the strict
+                // old rule for scalar arrays and any other receiver/arguments.
+                if aggregate && allow_index && args.len() == 0 {
+                    match self.tree.exprs[recv as u64].kind {
+                        ast.EKind.Index(base, idx) => {
+                            match self.tree.exprs[base as u64].kind {
+                                ast.EKind.Ident(n) => { if n == name { return self.inline_use_expr(idx, name, allow_index, aggregate); } },
+                                _ => {},
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+                self.inline_use_expr(recv, name, false, aggregate) && self.inline_use_list(args, name, allow_index, aggregate)
+            },
+            ast.EKind.Index(base, idx) => {
+                match self.tree.exprs[base as u64].kind {
+                    ast.EKind.Ident(n) => {
+                        if n == name { return allow_index && self.inline_use_expr(idx, name, allow_index, aggregate); }
+                    },
+                    _ => {},
+                }
+                self.inline_use_expr(base, name, allow_index, aggregate) && self.inline_use_expr(idx, name, allow_index, aggregate)
+            },
+            ast.EKind.If(c, y, n) => self.inline_use_expr(c, name, allow_index, aggregate) && self.inline_use_block(y, name, ast.none_id(), allow_index, aggregate) && self.inline_use_expr(n, name, allow_index, aggregate),
+            ast.EKind.While(c, b) => self.inline_use_expr(c, name, allow_index, aggregate) && self.inline_use_block(b, name, ast.none_id(), allow_index, aggregate),
+            ast.EKind.Loop(b) => self.inline_use_block(b, name, ast.none_id(), allow_index, aggregate),
+            ast.EKind.Block(b) => self.inline_use_block(b, name, ast.none_id(), allow_index, aggregate),
+            ast.EKind.Return(v) => self.inline_use_expr(v, name, allow_index, aggregate),
+            ast.EKind.Break => true,
+            ast.EKind.Continue => true,
+            ast.EKind.ArrayLit(es) => self.inline_use_list(es, name, allow_index, aggregate),
+            ast.EKind.ArrayRepeat(x, _) => self.inline_use_expr(x, name, allow_index, aggregate),
+            ast.EKind.StructLit(_, _, inits) => {
+                for fid in inits.slice(0, inits.len()) {
+                    if !self.inline_use_expr(self.tree.field_inits[fid as u64].value, name, allow_index, aggregate) { return false; }
+                }
+                true
+            },
+            ast.EKind.For(fi) => {
+                let f = self.tree.fors[fi as u64];
+                if f.name == name { return false; }
+                if f.is_range {
+                    if !self.inline_use_expr(f.start, name, allow_index, aggregate) || !self.inline_use_expr(f.end, name, allow_index, aggregate) { return false; }
+                } else {
+                    let mut snapshot = false;
+                    if aggregate && allow_index {
+                        match self.tree.exprs[f.iterable as u64].kind {
+                            ast.EKind.Ident(n) => { snapshot = n == name; },
+                            _ => {},
+                        }
+                    }
+                    // Whole-array iteration is safe only because the inline
+                    // aggregate implementation makes an independent snapshot.
+                    if !snapshot && !self.inline_use_expr(f.iterable, name, allow_index, aggregate) { return false; }
+                }
+                self.inline_use_block(f.body, name, ast.none_id(), allow_index, aggregate)
+            },
+            ast.EKind.Str(parts) => {
+                for part in parts.slice(0, parts.len()) {
+                    match part {
+                        ast.StrPart.Hole(x) => {
+                            if !self.inline_use_expr(x, name, allow_index, aggregate) { return false; }
+                        },
+                        _ => {},
+                    }
+                }
+                true
+            },
+            _ => false,
+        }
+    }
+
+    fn inline_use_list(&self, ids: Vec<u32>, name: String, allow_index: bool, aggregate: bool) -> bool {
+        for x in ids.slice(0, ids.len()) {
+            if !self.inline_use_expr(x, name, allow_index, aggregate) { return false; }
+        }
+        true
+    }
+
+    fn inline_use_block(&self, id: u32, name: String, except: u32, allow_index: bool, aggregate: bool) -> bool {
+        if id == ast.none_id() { return true; }
+        let b = self.tree.blocks[id as u64];
+        if aggregate && b.unsafe_reason.len() != 0 { return false; }
+        for sid in b.stmts.slice(0, b.stmts.len()) {
+            match self.tree.stmts[sid as u64].kind {
+                ast.SKind.ExprStmt(e) => {
+                    if !self.inline_use_expr(e, name, allow_index, aggregate) { return false; }
+                },
+                ast.SKind.Let(l) => {
+                    if l != except {
+                        let decl = self.tree.lets[l as u64];
+                        if decl.name == name || !self.inline_use_expr(decl.init, name, allow_index && decl.binding == ast.Binding.Value, aggregate) { return false; }
+                    }
+                },
+            }
+        }
+        !b.has_tail || self.inline_use_expr(b.tail, name, allow_index, aggregate)
+    }
+
+    // Inline only fixed-size literal-repeated bool arrays whose storage never
+    // escapes. The array stays in one alloca, initialized at the let (including
+    // every new loop iteration). Cap extra storage per function at 4096 bytes.
+    fn inline_bool_let(&mut self, block: u32, id: u32) -> bool {
+        if self.lib || self.loc.debug { return false; }
+        let l = self.tree.lets[id as u64];
+        if l.binding != ast.Binding.Value { return false; }
+        match self.tree.exprs[l.init as u64].kind {
+            ast.EKind.ArrayRepeat(elem, n) => {
+                if n == 0 || self.inline_bytes >= 4096 || n > 4096 - self.inline_bytes { return false; }
+                let mut initial: i32 = 0;
+                match self.tree.exprs[elem as u64].kind {
+                    ast.EKind.Bool(b) => { if b { initial = 1; } },
+                    _ => { return false; },
+                }
+                if l.has_ty {
+                    let ty = self.tree.types[l.ty as u64];
+                    if !ty.is_array || ty.arr_len != n { return false; }
+                    if self.tree.types[ty.elem as u64].name != String.from("bool") { return false; }
+                }
+                if !self.inline_use_block(block, l.name, id, true, false) { return false; }
+                let ptr = self.slot("[{n} x i8]");
+                self.serial += 1;
+                let r: String = "%r{self.serial}";
+                self.line("  {r} = call ptr @memset(ptr {ptr}, i32 {initial}, i64 {n})");
+                let v = Value { code: ptr, kind: 4, sidx: ast.none_id(), eidx: ast.none_id(), ecode: 1 };
+                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n });
+                self.inline_bytes += n;
+                return true;
+            },
+            _ => {},
+        }
+        false
+    }
+
+    // Count every direct `for value in name` in the source conservatively,
+    // including same-named arrays elsewhere. Reserve stack budget up front
+    // for each independent snapshot slot which lowering could allocate.
+    fn inline_snapshot_count(&self, name: String) -> u64 {
+        let mut count: u64 = 0;
+        for f in self.tree.fors {
+            if !f.is_range {
+                match self.tree.exprs[f.iterable as u64].kind {
+                    ast.EKind.Ident(n) => { if n == name { count += 1; } },
+                    _ => {},
+                }
+            }
+        }
+        count
+    }
+
+    // Contiguous, non-escaping fixed arrays of plain scalar-only structs.
+    // Every field has the normal i64-backed LLVM layout; no owned/boxed
+    // fields, C unions, generic templates, escaping arrays or debug mode.
+    // Cap the total extra frame storage (including snapshot copies) at 64KiB.
+    fn inline_struct_let(&mut self, block: u32, id: u32) -> bool {
+        if self.lib || self.loc.debug { return false; }
+        let l = self.tree.lets[id as u64];
+        if l.binding != ast.Binding.Value { return false; }
+        match self.tree.exprs[l.init as u64].kind {
+            ast.EKind.ArrayRepeat(elem, n) => {
+                if n == 0 || n > 4096 { return false; }
+                let mut si = ast.none_id();
+                match self.tree.exprs[elem as u64].kind {
+                    ast.EKind.StructLit(m, name, _) => {
+                        if m.len() > 0 || name == String.from("Self") { return false; }
+                        si = self.estruct_index(name);
+                    },
+                    _ => { return false; },
+                }
+                if si == ast.none_id() { return false; }
+                let info = self.estructs[si as u64];
+                if info.ntp != 0 || info.fnames.len() == 0 || self.st_owned[si as u64] { return false; }
+                let sh = Value { code: String.new(), kind: 0, sidx: si, eidx: ast.none_id(), ecode: ast.none_id() };
+                if self.c_union(sh) { return false; }
+                let mut k: u64 = 0;
+                while k < info.fnames.len() {
+                    let fk = info.fkinds[k];
+                    if info.fsidx[k] != ast.none_id() || info.feidx[k] != ast.none_id() || !((fk >= 0 && fk <= 2) || (fk >= 104 && fk <= 113)) { return false; }
+                    k += 1;
+                }
+                if l.has_ty {
+                    let ty = self.tree.types[l.ty as u64];
+                    if !ty.is_array || ty.arr_len != n { return false; }
+                    let wanted = self.type_value(l.ty, false);
+                    if wanted.kind != 4 || wanted.ecode != 1000 + si { return false; }
+                }
+                if !self.inline_use_block(block, l.name, id, true, true) { return false; }
+                let words = info.fnames.len();
+                if words > 65536 / 8 / n { return false; }
+                let bytes = words * 8 * n;
+                let copies = self.inline_snapshot_count(l.name) + 1;
+                if copies > (65536 - self.inline_bytes) / bytes { return false; }
+                self.inline_bytes += copies * bytes;
+                // Evaluate the repeated expression exactly once, as normal
+                // ArrayRepeat does, then initialize all elements by value.
+                let initial = self.expr(elem);
+                let word = self.ld(initial);
+                let ty = self.ctype(si, ast.none_id());
+                let ptr = self.slot("[{n} x {ty}]");
+                let counter = self.temp(String.from("0"), 0);
+                let head = self.newlabel();
+                let body = self.newlabel();
+                let end = self.newlabel();
+                self.line("  br label %{head}");
+                self.line("{head}:");
+                let j = self.ld(counter);
+                self.serial += 1;
+                let c: String = "%r{self.serial}";
+                self.line("  {c} = icmp ult i64 {j}, {n}");
+                self.line("  br i1 {c}, label %{body}, label %{end}");
+                self.line("{body}:");
+                self.serial += 1;
+                let place: String = "%g{self.serial}";
+                self.line("  {place} = getelementptr inbounds {ty}, ptr {ptr}, i64 {j}");
+                self.line("  store {ty} {word}, ptr {place}");
+                self.serial += 1;
+                let next: String = "%r{self.serial}";
+                self.line("  {next} = add i64 {j}, 1");
+                self.line("  store i64 {next}, ptr {counter.code}");
+                self.line("  br label %{head}");
+                self.line("{end}:");
+                let v = Value { code: ptr, kind: 4, sidx: ast.none_id(), eidx: ast.none_id(), ecode: 1000 + si };
+                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n });
+                true
+            },
+            _ => false,
+        }
+    }
+
+    fn inline_local(&self, base: u32) -> u32 {
+        match self.tree.exprs[base as u64].kind {
+            ast.EKind.Ident(n) => {
+                let i = self.find_local(n);
+                if i != ast.none_id() && self.locals[i as u64].inline_len > 0 { return i; }
+            },
+            _ => {},
+        }
+        ast.none_id()
+    }
+
+    // The unsigned comparison rejects negative indices as well as high-bit u64
+    // values. Form the element address only after the check, never before it.
+    fn inline_ptr(&mut self, i: u32, idx: u32) -> String {
+        let local = self.locals[i as u64];
+        let len = local.inline_len;
+        let iv = self.expr(idx);
+        let x = self.ld(iv);
+        let bad = self.newlabel();
+        let ok = self.newlabel();
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        self.line("  {r} = icmp ult i64 {x}, {len}");
+        self.line("  br i1 {r}, label %{ok}, label %{bad}");
+        self.line("{bad}:");
+        self.line("  call void @tr_array_bounds_panic(i64 {len})");
+        self.line(String.from("  unreachable"));
+        self.line("{ok}:");
+        self.serial += 1;
+        let ptr: String = "%g{self.serial}";
+        let mut ty = String.from("i8");
+        if local.value.ecode != 1 {
+            let sh = self.ecode_shape(local.value.ecode);
+            ty = self.ctype(sh.sidx, sh.eidx);
+        }
+        self.line("  {ptr} = getelementptr inbounds {ty}, ptr {local.value.code}, i64 {x}");
+        ptr
+    }
+
+    fn inline_read(&mut self, ptr: String) -> Value {
+        // Every initialized byte is exactly 0 or 1 (only checked bool
+        // expressions can be assigned); load i1 preserves that fact in LLVM.
+        let byte = self.ld_at(ptr, String.from("i1"));
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        self.line("  {r} = zext i1 {byte} to i64");
+        self.temp(r, 1)
+    }
+
+    // Recognize only the auditable idiom:
+    // while i < LITERAL { inline_bool_array[i] = BOOL; i += STEP; }
+    // i and STEP are distinct, ordinary u64 locals (or STEP a literal).
+    // Nothing else in the body can observe intermediate states. Any other
+    // shape, including borrowed/moved alias counters, uses the ordinary loop.
+    fn packed_fill_prefix(&mut self, cond: u32, body: u32, fallback: String) -> bool {
+        if self.lib || self.loc.debug || self.tnames.len() > 0 { return false; }
+        let mut counter_id = ast.none_id();
+        let mut bound: u64 = 0;
+        match self.tree.exprs[cond as u64].kind {
+            ast.EKind.Binary(op, left, right) => {
+                if op != ast.BinOp.Lt { return false; }
+                match self.tree.exprs[left as u64].kind {
+                    ast.EKind.Ident(n) => { counter_id = self.find_local(n); },
+                    _ => { return false; },
+                }
+                match self.tree.exprs[right as u64].kind {
+                    ast.EKind.Int(n, hi) => {
+                        if hi != 0 || n == 0 || n > 4096 { return false; }
+                        bound = n;
+                    },
+                    _ => { return false; },
+                }
+            },
+            _ => { return false; },
+        }
+        if counter_id == ast.none_id() { return false; }
+        let counter = self.locals[counter_id as u64];
+        if !counter.owned || counter.value.kind != 111 { return false; }
+        let b = self.tree.blocks[body as u64];
+        if b.stmts.len() != 2 || b.has_tail || b.unsafe_reason.len() != 0 { return false; }
+        let mut write = ast.none_id();
+        let mut advance = ast.none_id();
+        match self.tree.stmts[b.stmts[0] as u64].kind {
+            ast.SKind.ExprStmt(e) => { write = e; },
+            _ => { return false; },
+        }
+        match self.tree.stmts[b.stmts[1] as u64].kind {
+            ast.SKind.ExprStmt(e) => { advance = e; },
+            _ => { return false; },
+        }
+        let mut array_id = ast.none_id();
+        let mut fill = false;
+        match self.tree.exprs[write as u64].kind {
+            ast.EKind.Assign(target, rhs) => {
+                match self.tree.exprs[target as u64].kind {
+                    ast.EKind.Index(base, idx) => {
+                        array_id = self.inline_local(base);
+                        match self.tree.exprs[idx as u64].kind {
+                            ast.EKind.Ident(n) => {
+                                if self.find_local(n) != counter_id { return false; }
+                            },
+                            _ => { return false; },
+                        }
+                    },
+                    _ => { return false; },
+                }
+                match self.tree.exprs[rhs as u64].kind {
+                    ast.EKind.Bool(v) => { fill = v; },
+                    _ => { return false; },
+                }
+            },
+            _ => { return false; },
+        }
+        if array_id == ast.none_id() { return false; }
+        let array = self.locals[array_id as u64];
+        if array.inline_len < bound || array.value.ecode != 1 { return false; }
+        let mut step_id = ast.none_id();
+        let mut literal: u64 = 0;
+        match self.tree.exprs[advance as u64].kind {
+            ast.EKind.AssignOp(op, target, rhs) => {
+                if op != ast.BinOp.Add { return false; }
+                match self.tree.exprs[target as u64].kind {
+                    ast.EKind.Ident(n) => {
+                        if self.find_local(n) != counter_id { return false; }
+                    },
+                    _ => { return false; },
+                }
+                match self.tree.exprs[rhs as u64].kind {
+                    ast.EKind.Int(n, hi) => {
+                        if hi != 0 || n == 0 || n > 8 { return false; }
+                        literal = n;
+                    },
+                    ast.EKind.Ident(n) => {
+                        step_id = self.find_local(n);
+                        if step_id == ast.none_id() { return false; }
+                        let step = self.locals[step_id as u64];
+                        if !step.owned || step.value.kind != 111 || step.value.code == counter.value.code { return false; }
+                    },
+                    _ => { return false; },
+                }
+            },
+            _ => { return false; },
+        }
+
+        // No step read until the ordinary initial condition is true. Even
+        // an unsupported, zero or overflowing stride then uses the original
+        // checked loop unchanged. Only the fixed, small strides below batch.
+        let initial = self.ld(counter.value);
+        let dispatch = self.newlabel();
+        self.serial += 1;
+        let enters: String = "%r{self.serial}";
+        self.line("  {enters} = icmp ult i64 {initial}, {bound}");
+        self.line("  br i1 {enters}, label %{dispatch}, label %{fallback}");
+        self.line("{dispatch}:");
+        if literal != 0 {
+            let entry = self.newlabel();
+            self.line("  br label %{entry}");
+            self.packed_stride_path(entry, initial, counter.value, array.value, bound, literal, fill, fallback);
+        } else {
+            let step = self.ld(self.locals[step_id as u64].value);
+            let mut entries: Vec<String> = Vec.new();
+            let mut cases = String.new();
+            let mut n: u64 = 1;
+            while n <= 8 {
+                let entry = self.newlabel();
+                entries.push(entry);
+                let case: String = "i64 {n}, label %{entry} ";
+                cases.push_str(case);
+                n += 1;
+            }
+            self.line("  switch i64 {step}, label %{fallback} [ {cases}]");
+            n = 1;
+            while n <= 8 {
+                self.packed_stride_path(entries[n - 1], initial, counter.value, array.value, bound, n, fill, fallback);
+                n += 1;
+            }
+        }
+        true
+    }
+
+    fn packed_stride_path(&mut self, entry: String, initial: String, counter: Value, array: Value, bound: u64, step: u64, fill: bool, fallback: String) {
+        self.line("{entry}:");
+        if step == 1 {
+            // The entry condition guarantees the pointer is inside the
+            // allocation and count>0. Every byte in this suffix is assigned.
+            self.serial += 1;
+            let r: String = "%r{self.serial}";
+            let mut byte: i32 = 0;
+            if fill { byte = 1; }
+            self.line("  {r}p = getelementptr inbounds i8, ptr {array.code}, i64 {initial}");
+            self.line("  {r}n = sub nuw i64 {bound}, {initial}");
+            self.line("  {r} = call ptr @memset(ptr {r}p, i32 {byte}, i64 {r}n)");
+            self.line("  store i64 {bound}, ptr {counter.code}");
+            self.line("  br label %{fallback}");
+            return;
+        }
+
+        // Eight strides make a byte span divisible by eight. Using a byte
+        // mask global and loading both operands as words is endian independent;
+        // OR sets only the selected boolean bytes and AND clears only them.
+        // All others retain their original exactly initialized 0/1 value.
+        let span = 8 * step;
+        let mut bytes = String.new();
+        let mut k: u64 = 0;
+        while k < span {
+            bytes.push(92 as u8 as char);
+            if fill {
+                if k % step == 0 { bytes.push_str(String.from("01")); }
+                else { bytes.push_str(String.from("00")); }
+            } else {
+                if k % step == 0 { bytes.push_str(String.from("FE")); }
+                else { bytes.push_str(String.from("FF")); }
+            }
+            k += 1;
+        }
+        self.serial += 1;
+        let mask: String = "@sf{self.serial}";
+        let def: String = "{mask} = private unnamed_addr constant [{span} x i8] c\"{bytes}\", align 8\n";
+        self.globals.push_str(def);
+        let head = self.newlabel();
+        let body = self.newlabel();
+        let tail = self.newlabel();
+        self.serial += 1;
+        let r: String = "%r{self.serial}";
+        self.line("  br label %{head}");
+        self.line("{head}:");
+        self.line("  {r}i = phi i64 [ {initial}, %{entry} ], [ {r}next, %{body} ]");
+        // initial<bound<=4096, and every complete group ends <= bound.
+        // span<=64, so all adds and subtractions here are non-overflowing.
+        // Test the *whole* group, including the gap after the last write,
+        // before doing even the first word read/store.
+        self.line("  {r}end = add nuw i64 {r}i, {span}");
+        self.line("  {r}fit = icmp ule i64 {r}end, {bound}");
+        self.line("  br i1 {r}fit, label %{body}, label %{tail}");
+        self.line("{body}:");
+        self.line("  {r}base = getelementptr inbounds i8, ptr {array.code}, i64 {r}i");
+        let op = if fill { String.from("or") } else { String.from("and") };
+        k = 0;
+        while k < step {
+            let offset = 8 * k;
+            self.line("  {r}d{k} = getelementptr inbounds i8, ptr {r}base, i64 {offset}");
+            self.line("  {r}m{k} = getelementptr inbounds i8, ptr {mask}, i64 {offset}");
+            self.line("  {r}v{k} = load i64, ptr {r}d{k}, align 1");
+            self.line("  {r}bits{k} = load i64, ptr {r}m{k}, align 1");
+            self.line("  {r}set{k} = {op} i64 {r}v{k}, {r}bits{k}");
+            self.line("  store i64 {r}set{k}, ptr {r}d{k}, align 1");
+            k += 1;
+        }
+        self.line("  {r}next = add nuw i64 {r}i, {span}");
+        self.line("  br label %{head}");
+        self.line("{tail}:");
+        // The original checked loop completes the remaining individual
+        // writes and increments. The counter has exactly the value it would
+        // have had after these batches' eight assignments per iteration.
+        self.line("  store i64 {r}i, ptr {counter.code}");
+        self.line("  br label %{fallback}");
+    }
+
     // `base[idx]`, evaluated. An index that writes the variable comes first, so
     // the element is one of the new value.
     fn element(&mut self, base: u32, idx: u32) -> Element {
@@ -3502,6 +4363,15 @@ impl Emitter {
     }
 
     fn index_emit(&mut self, base: u32, idx: u32, span: token.Span) -> Value {
+        let inl = self.inline_local(base);
+        if inl != ast.none_id() {
+            let ptr = self.inline_ptr(inl, idx);
+            let local = self.locals[inl as u64];
+            if local.value.ecode == 1 { return self.inline_read(ptr); }
+            let mut v = self.ecode_shape(local.value.ecode);
+            v.code = ptr;
+            return self.emit_copy(v);
+        }
         let at = self.element(base, idx);
         let b = at.base;
         let iv = at.index;
@@ -3547,18 +4417,89 @@ impl Emitter {
     }
 
     fn string_literal(&mut self, parts: Vec<ast.StrPart>) -> Value {
-        let x = self.rt(String.from("str_new"), String.new());
+        // An interpolation made exclusively of known-width scalar holes and
+        // literals needs at most this many UTF-8 bytes. Reserve once to avoid
+        // repeatedly reallocating a string while building it. Unknown and
+        // generic shapes keep the existing grow-as-needed path. The estimate
+        // does not evaluate expressions, and appends still run in source order.
+        let mut hint: u64 = 0;
+        let mut holes: u64 = 0;
+        if self.tnames.len() == 0 && parts.len() >= 3 {
+            let mut j: u64 = 0;
+            let mut bounded = true;
+            while j < parts.len() && bounded && hint <= 4096 {
+                match parts[j] {
+                    ast.StrPart.Lit(_, cps) => {
+                        for cp in cps {
+                            if cp < 128 { hint += 1; }
+                            else if cp < 2048 { hint += 2; }
+                            else if cp < 65536 { hint += 3; }
+                            else { hint += 4; }
+                            if hint > 4096 { break; }
+                        }
+                    },
+                    ast.StrPart.Hole(id) => {
+                        let ty = self.types[id as u64];
+                        let width: u64 = match ty {
+                            1 => 5, 2 => 4, 4 => 4, 5 => 6, 6 => 11,
+                            7 => 20, 8 => 3, 9 => 5, 10 => 10, 11 => 20,
+                            _ => 0,
+                        };
+                        if width == 0 { bounded = false; }
+                        else { hint += width; holes += 1; }
+                    },
+                }
+                j += 1;
+            }
+            // One small append already fits the initial buffer; avoid extra
+            // work for simple literals or unbounded/large templates.
+            if !bounded || hint > 4096 || holes < 2 || hint <= 16 { hint = 0; }
+        }
+        let x = if hint > 0 { self.rt(String.from("str_new_reserve"), "i64 {hint}") }
+                else { self.rt(String.from("str_new"), String.new()) };
         let h = self.temp(x, 3);
         let mut i: u64 = 0;
         while i < parts.len() {
             match parts[i] {
                 ast.StrPart.Lit(_, cps) => {
-                    let mut k: u64 = 0;
-                    while k < cps.len() {
+                    // A single scalar needs no global. Longer runs are UTF-8
+                    // encoded at compile time and copied in one reservation.
+                    if cps.len() == 1 {
                         let hh = self.ld(h);
-                        let cp = cps[k];
+                        let cp = cps[0];
                         self.rt(String.from("str_push_char"), "i64 {hh}, i64 {cp}");
-                        k += 1;
+                    } else if cps.len() > 1 {
+                        let mut text = String.new();
+                        let mut n: u64 = 0;
+                        for cp in cps {
+                            let c = cp as i64;
+                            if c < 128 {
+                                if c >= 32 && c < 127 && c != 34 && c != 92 {
+                                    text.push(c as u8 as char);
+                                } else {
+                                    text.push_str(hexd(c));
+                                }
+                                n += 1;
+                            } else if c < 2048 {
+                                text.push_str(hexd(192 + c / 64));
+                                text.push_str(hexd(128 + c % 64));
+                                n += 2;
+                            } else if c < 65536 {
+                                text.push_str(hexd(224 + c / 4096));
+                                text.push_str(hexd(128 + c / 64 % 64));
+                                text.push_str(hexd(128 + c % 64));
+                                n += 3;
+                            } else {
+                                text.push_str(hexd(240 + c / 262144));
+                                text.push_str(hexd(128 + c / 4096 % 64));
+                                text.push_str(hexd(128 + c / 64 % 64));
+                                text.push_str(hexd(128 + c % 64));
+                                n += 4;
+                            }
+                        }
+                        let g = self.cstr(text, n);
+                        let hh = self.ld(h);
+                        self.rt(String.from("str_push_bytes"), "i64 {hh}, i64 ptrtoint (ptr {g} to i64), i64 {n}");
                     }
                 },
                 ast.StrPart.Hole(id) => {
@@ -3586,7 +4527,7 @@ impl Emitter {
                     let v = self.evariant_index(sv.eidx, nm);
                     if v != ast.none_id() { return self.tag_is(sv, v); }
                 }
-                self.locals.push(Local { name: nm, value: sv, owned: false });
+                self.locals.push(Local { name: nm, value: sv, owned: false, inline_len: 0 });
                 String.from("true")
             },
             ast.PatKind.Int(neg, val, _) => {
@@ -3973,6 +4914,100 @@ impl Emitter {
         "{attr} {bare}"
     }
 
+    // Profitability filter for the common recursive base case. Look only a
+    // short way into the non-base expression, so normal call compilation
+    // does not scan whole functions. A false negative simply keeps the call.
+    fn has_direct_call(&self, id: u32, name: String, fuel: u64) -> bool {
+        if id == ast.none_id() || fuel == 0 { return false; }
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Call(n, _) => n == name,
+            ast.EKind.Binary(_, l, r) => self.has_direct_call(l, name, fuel - 1) || self.has_direct_call(r, name, fuel - 1),
+            ast.EKind.Unary(_, x) => self.has_direct_call(x, name, fuel - 1),
+            ast.EKind.Cast(x, _) => self.has_direct_call(x, name, fuel - 1),
+            ast.EKind.Return(x) => self.has_direct_call(x, name, fuel - 1),
+            ast.EKind.Block(b) => {
+                let block = self.tree.blocks[b as u64];
+                block.has_tail && self.has_direct_call(block.tail, name, fuel - 1)
+            },
+            _ => false,
+        }
+    }
+
+    // A direct private recursive scalar function can inline a trivial
+    // base-case return at its call sites, while preserving the normal call
+    // for every other input. Do not change the callable function or ABI.
+    // Restrict the base to a plain u64 parameter comparison and a bare
+    // parameter/literal return: no statements, ownership drops, allocation,
+    // calls, unsafe code, arithmetic traps or evaluation order changes.
+    fn scalar_leaf_call(&mut self, callee: u32, arg: Value, name: String, list: String) -> Value {
+        if self.lib || self.loc.debug || self.tnames.len() != 0 || arg.kind != 111 { return no_hint(); }
+        let f = self.tree.fns[callee as u64];
+        if f.public || f.exported || f.is_unsafe || f.is_async || f.is_foreign || f.receiver != 0
+            || f.generics.len() != 0 || f.params.len() != 1 || !f.has_ret || f.body == ast.none_id() { return no_hint(); }
+        let param = self.tree.params[f.params[0] as u64];
+        if self.tree.types[param.ty as u64].name != String.from("u64") || self.tree.types[f.ret as u64].name != String.from("u64") { return no_hint(); }
+        let body = self.tree.blocks[f.body as u64];
+        if body.stmts.len() != 0 || !body.has_tail || body.unsafe_reason.len() != 0 { return no_hint(); }
+        let mut condition = ast.none_id();
+        let mut base = ast.none_id();
+        let mut slow = ast.none_id();
+        match self.tree.exprs[body.tail as u64].kind {
+            ast.EKind.If(c, y, n) => { condition = c; base = y; slow = n; },
+            _ => {}
+        }
+        if condition == ast.none_id() || !self.has_direct_call(slow, name, 8) { return no_hint(); }
+        let mut pred = String.new();
+        let mut bound: u64 = 0;
+        match self.tree.exprs[condition as u64].kind {
+            ast.EKind.Binary(op, l, r) => {
+                match self.tree.exprs[l as u64].kind {
+                    ast.EKind.Ident(n) => { if n != param.name { return no_hint(); } },
+                    _ => { return no_hint(); }
+                }
+                match self.tree.exprs[r as u64].kind {
+                    ast.EKind.Int(n, hi) => { if hi != 0 { return no_hint(); } bound = n; },
+                    _ => { return no_hint(); }
+                }
+                if op == ast.BinOp.Lt { pred = String.from("ult"); }
+                else if op == ast.BinOp.Le { pred = String.from("ule"); }
+                else if op == ast.BinOp.Eq { pred = String.from("eq"); }
+                else { return no_hint(); }
+            },
+            _ => { return no_hint(); }
+        }
+        let leaf = self.tree.blocks[base as u64];
+        if leaf.stmts.len() != 0 || !leaf.has_tail || leaf.unsafe_reason.len() != 0 { return no_hint(); }
+        let mut value = String.new();
+        let mut identity = false;
+        match self.tree.exprs[leaf.tail as u64].kind {
+            ast.EKind.Ident(n) => { if n != param.name { return no_hint(); } identity = true; },
+            ast.EKind.Int(n, hi) => { if hi != 0 { return no_hint(); } value = lit(n, false); },
+            _ => { return no_hint(); }
+        }
+        let x = self.ld(arg);
+        if identity { value = x; }
+        let rhs = lit(bound, false);
+        self.serial += 1;
+        let test: String = "%r{self.serial}";
+        self.line("  {test} = icmp {pred} i64 {x}, {rhs}");
+        let yes = self.newlabel();
+        let no = self.newlabel();
+        let done = self.newlabel();
+        let out = self.slot(String.from("i64"));
+        self.line("  br i1 {test}, label %{yes}, label %{no}");
+        self.line("{yes}:");
+        self.line("  store i64 {value}, ptr {out}");
+        self.line("  br label %{done}");
+        self.line("{no}:");
+        self.serial += 1;
+        let result: String = "%r{self.serial}";
+        self.line("  {result} = call i64 @{self.fpre}{name}({list})");
+        self.line("  store i64 {result}, ptr {out}");
+        self.line("  br label %{done}");
+        self.line("{done}:");
+        scalar(out, 111)
+    }
+
     fn call(&mut self, name: String, args: Vec<u32>, cid: u32) -> Value {
         if ast.has_prefix(name, String.from("@")) && name != String.from("@fn") { return self.task_call(name, args, cid); }
         let li = self.find_local(name);
@@ -4171,7 +5206,13 @@ impl Emitter {
             }
             fi += 1;
         }
-        if callee != ast.none_id() { self.need_core(callee); }
+        if callee != ast.none_id() {
+            self.need_core(callee);
+            if vals.len() == 1 && result == 111 {
+                let fast = self.scalar_leaf_call(callee, vals[0], name, list);
+                if fast.kind == 111 { return fast; }
+            }
+        }
         let ct = self.ctype(sidx, eidx);
         self.serial += 1;
         let rx: String = "%r{self.serial}";
@@ -4271,9 +5312,212 @@ impl Emitter {
         at
     }
 
+    // Recognise only cheap, side-effect-free scalar expressions. There are
+    // no speculative calls, borrowed places, conversions, indexing, mutation or division by
+    // a dynamic/zero divisor. Stop once a quotient/remainder is encountered
+    // so the affine-prefix bound also proves every intermediate operation.
+    fn u64_spec(&self, id: u32, fuel: u64) -> U64Spec {
+        if fuel == 0 || self.types[id as u64] != 11 { return no_u64_spec(); }
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(n) => {
+                let local = self.find_local(n);
+                if local == ast.none_id() { return no_u64_spec(); }
+                let lv = self.locals[local as u64];
+                if !lv.owned || lv.value.kind != 111 { return no_u64_spec(); }
+                U64Spec { local: local, scale: 1, offset: 0, divisor: 1, rem: false, terminal: false }
+            },
+            ast.EKind.Binary(op, l, r) => {
+                let mut k: u64 = 0;
+                let mut rest = ast.none_id();
+                match self.tree.exprs[r as u64].kind {
+                    ast.EKind.Int(n, hi) => { if hi == 0 { k = n; rest = l; } },
+                    _ => {}
+                }
+                if rest == ast.none_id() && (op == ast.BinOp.Add || op == ast.BinOp.Mul) {
+                    match self.tree.exprs[l as u64].kind {
+                        ast.EKind.Int(n, hi) => { if hi == 0 { k = n; rest = r; } },
+                        _ => {}
+                    }
+                }
+                if rest == ast.none_id() { return no_u64_spec(); }
+                let mut s = self.u64_spec(rest, fuel - 1);
+                if s.local == ast.none_id() || s.terminal { return no_u64_spec(); }
+                if op == ast.BinOp.Add {
+                    // Small immediates and scaled addresses keep speculation
+                    // inexpensive on the target backend; do not duplicate
+                    // large or general multiplications.
+                    if k > 127 || s.offset + k > 127 { return no_u64_spec(); }
+                    s.offset += k;
+                } else if op == ast.BinOp.Mul {
+                    if k == 0 || k > 9 || s.scale * k > 9 || s.offset * k > 127 { return no_u64_spec(); }
+                    s.scale *= k;
+                    s.offset *= k;
+                } else if op == ast.BinOp.Div || op == ast.BinOp.Rem {
+                    // A positive power-of-two divisor lowers to shift/mask.
+                    if k == 0 { return no_u64_spec(); }
+                    let mut test = k;
+                    while test > 1 && test % 2 == 0 { test /= 2; }
+                    if test != 1 { return no_u64_spec(); }
+                    s.divisor = k;
+                    s.rem = op == ast.BinOp.Rem;
+                    s.terminal = true;
+                } else { return no_u64_spec(); }
+                s
+            },
+            _ => no_u64_spec(),
+        }
+    }
+
+    // The entire block must consist of one plain assignment to an owned local u64,
+    // with no declaration, unsafe region or tail value.
+    fn u64_assign(&self, id: u32) -> U64Assign {
+        let block = self.tree.blocks[id as u64];
+        if block.has_tail || block.stmts.len() != 1 || block.unsafe_reason.len() != 0 { return no_u64_assign(); }
+        match self.tree.stmts[block.stmts[0] as u64].kind {
+            ast.SKind.ExprStmt(e) => {
+                match self.tree.exprs[e as u64].kind {
+                    ast.EKind.Assign(t, r) => {
+                        match self.tree.exprs[t as u64].kind {
+                            ast.EKind.Ident(n) => {
+                                let i = self.find_local(n);
+                                if i == ast.none_id() { return no_u64_assign(); }
+                                let dst = self.locals[i as u64];
+                                if !dst.owned || dst.value.kind != 111 { return no_u64_assign(); }
+                                let spec = self.u64_spec(r, 4);
+                                if spec.local == ast.none_id() { return no_u64_assign(); }
+                                U64Assign { target: i, rhs: r, spec: spec }
+                            },
+                            _ => no_u64_assign(),
+                        }
+                    },
+                    _ => no_u64_assign(),
+                }
+            },
+            _ => no_u64_assign(),
+        }
+    }
+
+    fn spec_fits(&mut self, s: U64Spec, x: String) -> String {
+        if s.scale == 1 && s.offset == 0 { return String.from("true"); }
+        let max: u64 = 18446744073709551615;
+        let limit = lit((max - s.offset) / s.scale, false);
+        self.serial += 1;
+        let fits: String = "%r{self.serial}";
+        self.line("  {fits} = icmp ule i64 {x}, {limit}");
+        fits
+    }
+
+    fn spec_value(&mut self, s: U64Spec, x: String) -> String {
+        let mut v = x;
+        if s.scale != 1 {
+            self.serial += 1;
+            let r: String = "%r{self.serial}";
+            self.line("  {r} = mul i64 {v}, {s.scale}");
+            v = r;
+        }
+        if s.offset != 0 {
+            self.serial += 1;
+            let r: String = "%r{self.serial}";
+            self.line("  {r} = add i64 {v}, {s.offset}");
+            v = r;
+        }
+        if s.terminal {
+            self.serial += 1;
+            let r: String = "%r{self.serial}";
+            let d = lit(s.divisor, false);
+            let op = if s.rem { String.from("urem") } else { String.from("udiv") };
+            self.line("  {r} = {op} i64 {v}, {d}");
+            v = r;
+        }
+        v
+    }
+
+    // On the cheaper backends, retain the original control flow and emit
+    // only the selected affine expression. The failing edge replays the
+    // original expression so it preserves the same checked trap diagnostics.
+    fn branch_spec(&mut self, arm: U64Assign, done: String) {
+        let x = self.ld(self.locals[arm.spec.local as u64].value);
+        let fits = self.spec_fits(arm.spec, x);
+        if fits != String.from("true") {
+            let good = self.newlabel();
+            let bad = self.newlabel();
+            self.line("  br i1 {fits}, label %{good}, label %{bad}");
+            self.line("{bad}:");
+            self.expr(arm.rhs);
+            self.line(String.from("  unreachable"));
+            self.line("{good}:");
+        }
+        let value = self.spec_value(arm.spec, x);
+        let dst = self.locals[arm.target as u64].value.code;
+        self.line("  store i64 {value}, ptr {dst}");
+        self.line("  br label %{done}");
+    }
+
+    // Generic if-conversion for pure assignments. Speculate only plain
+    // arithmetic without overflow flags (modular LLVM integers); guard the
+    // selected result exactly, never let an unselected overflow trap, and
+    // replay the original checked expression on a failing selected edge.
+    // The condition has already been evaluated once before any local reads.
+    fn try_spec_assign(&mut self, yes: u32, no: u32, cv: String) -> bool {
+        if self.loc.debug || self.tnames.len() != 0 || no == ast.none_id() { return false; }
+        let y = self.u64_assign(yes);
+        if y.target == ast.none_id() { return false; }
+        let mut n = no_u64_assign();
+        match self.tree.exprs[no as u64].kind {
+            ast.EKind.Block(b) => { n = self.u64_assign(b); },
+            _ => {}
+        }
+        if y.target != n.target { return false; }
+        if !self.loc.speculate {
+            let ly = self.newlabel();
+            let ln = self.newlabel();
+            let done = self.newlabel();
+            self.line("  br i1 {cv}, label %{ly}, label %{ln}");
+            self.line("{ly}:");
+            self.branch_spec(y, done);
+            self.line("{ln}:");
+            self.branch_spec(n, done);
+            self.line("{done}:");
+            return true;
+        }
+        let yx = self.ld(self.locals[y.spec.local as u64].value);
+        let mut nx = yx;
+        if n.spec.local != y.spec.local { nx = self.ld(self.locals[n.spec.local as u64].value); }
+        let yf = self.spec_fits(y.spec, yx);
+        let nf = self.spec_fits(n.spec, nx);
+        if yf != String.from("true") || nf != String.from("true") {
+            self.serial += 1;
+            let fits: String = "%r{self.serial}";
+            self.line("  {fits} = select i1 {cv}, i1 {yf}, i1 {nf}");
+            let good = self.newlabel();
+            let bad = self.newlabel();
+            let bad_y = self.newlabel();
+            let bad_n = self.newlabel();
+            self.line("  br i1 {fits}, label %{good}, label %{bad}");
+            self.line("{bad}:");
+            self.line("  br i1 {cv}, label %{bad_y}, label %{bad_n}");
+            self.line("{bad_y}:");
+            self.expr(y.rhs);
+            self.line(String.from("  unreachable"));
+            self.line("{bad_n}:");
+            self.expr(n.rhs);
+            self.line(String.from("  unreachable"));
+            self.line("{good}:");
+        }
+        let yv = self.spec_value(y.spec, yx);
+        let nv = self.spec_value(n.spec, nx);
+        self.serial += 1;
+        let result: String = "%r{self.serial}";
+        self.line("  {result} = select i1 {cv}, i64 {yv}, i64 {nv}");
+        let dst = self.locals[y.target as u64].value.code;
+        self.line("  store i64 {result}, ptr {dst}");
+        true
+    }
+
     fn conditional(&mut self, cond: u32, yes: u32, no: u32, id: u32) -> Value {
         let c = self.expr(cond);
         let cv = self.cond_i1(c);
+        if self.try_spec_assign(yes, no, cv) { return zero(); }
         // As in `match_emit`, the branches are collected so the result slot can
         // be declared with the type of the value they produce.
         self.serial += 1;
@@ -4334,7 +5578,29 @@ impl Emitter {
                 // (`o = Option.None`).
                 else if !compound && self.wants_hint(dst) && self.find_hint(rhs).kind < 0 { self.set_hint(rhs, shape(dst)); }
                 let mut v = self.expr(rhs);
-                if compound { v = self.operation(op, dst, v); } else { v = self.own(v); }
+                if compound {
+                    // Call-fed scalar accumulators in loops commonly count a
+                    // condition or accumulate a delta, including zero. Keep
+                    // the identity edge explicit so an inlined callee's zero
+                    // return can jump directly to the next iteration. The
+                    // call is evaluated once, before loading the accumulator,
+                    // and every nonzero result uses ordinary checked addition.
+                    let mut from_call = false;
+                    match self.tree.exprs[rhs as u64].kind {
+                        ast.EKind.Call(_, _) => { from_call = true; },
+                        ast.EKind.MethodCall(_, _, _) => { from_call = true; },
+                        _ => {},
+                    }
+                    if !self.lib && !self.loc.debug && self.loop_lbase.len() > 0 && from_call &&
+                        op == ast.BinOp.Add && dst.kind == 0 && v.kind == 0 &&
+                        dst.sidx == ast.none_id() && dst.eidx == ast.none_id() &&
+                        v.sidx == ast.none_id() && v.eidx == ast.none_id() {
+                        let a = self.ld(dst);
+                        let b = self.ld(v);
+                        let x = self.rt(String.from("add_accumulate"), "i64 {a}, i64 {b}");
+                        v = self.temp(x, dst.kind);
+                    } else { v = self.operation(op, dst, v); }
+                } else { v = self.own(v); }
                 if self.owning(dst) { let dl = self.drop_line(dst); self.line(dl); }
                 let ty = self.ctype(dst.sidx, dst.eidx);
                 let x = self.ld(v);
@@ -4375,6 +5641,28 @@ impl Emitter {
                 }
                 let mut v = self.expr(rhs);
                 if !compound { v = self.own(v); }
+                let inl = self.inline_local(base);
+                if inl != ast.none_id() {
+                    let ptr = self.inline_ptr(inl, idx);
+                    let local = self.locals[inl as u64];
+                    if local.value.ecode != 1 {
+                        if compound { return self.reject(t.span); }
+                        let word = self.ld(v);
+                        let ty = self.ctype(v.sidx, v.eidx);
+                        self.line("  store {ty} {word}, ptr {ptr}");
+                        return zero();
+                    }
+                    if compound {
+                        let cur = self.inline_read(ptr);
+                        v = self.operation(op, cur, v);
+                    }
+                    let word = self.ld(v);
+                    self.serial += 1;
+                    let byte: String = "%r{self.serial}";
+                    self.line("  {byte} = trunc i64 {word} to i8");
+                    self.line("  store i8 {byte}, ptr {ptr}");
+                    return zero();
+                }
                 let at = self.element(base, idx);
                 let bh = self.targ(at.base);
                 let ix = self.targ(at.index);
@@ -4385,7 +5673,15 @@ impl Emitter {
                 }
                 let w = self.store_word(v);
                 let ek = self.value_ecode(v);
-                self.rt(String.from("vec_set_own"), "{bh}, {ix}, i64 {w}, i64 {ek}");
+                // The checked scalar store does not have to retag the vector
+                // or dispatch a drop hook. Restrict it to identical, known
+                // plain element codes; aggregates, strings and function values
+                // keep the ownership-aware path.
+                if ek == bs.ecode && (ek <= 2 || (ek >= 104 && ek <= 113)) {
+                    self.rt(String.from("vec_set"), "{bh}, {ix}, i64 {w}");
+                } else {
+                    self.rt(String.from("vec_set_own"), "{bh}, {ix}, i64 {w}, i64 {ek}");
+                }
                 zero()
             }
             _ => self.reject(t.span),
@@ -4445,7 +5741,9 @@ impl Emitter {
                 else { self.temp(String.from("0"), 1) }
             }
             ast.EKind.Ident(n) => {
-                if self.find_local(n) == ast.none_id() { return self.fn_ref(n, e.span); }
+                let li = self.find_local(n);
+                if li == ast.none_id() { return self.fn_ref(n, e.span); }
+                if self.locals[li as u64].inline_len > 0 { return self.reject(e.span); }
                 let v = self.lookup(n, e.span);
                 self.emit_copy(v)
             }
@@ -4511,7 +5809,9 @@ impl Emitter {
                 let lh = self.newlabel();
                 let lb = self.newlabel();
                 let le = self.newlabel();
-                self.line("  br label %{lh}");
+                if !self.packed_fill_prefix(c, b, lh) {
+                    self.line("  br label %{lh}");
+                }
                 self.line("{lh}:");
                 let cmark = self.pending.len();
                 let cv0 = self.expr(c);
@@ -4601,6 +5901,10 @@ impl Emitter {
             match stmt.kind {
                 ast.SKind.ExprStmt(e) => { self.expr(e); }
                 ast.SKind.Let(i) => {
+                    if self.inline_bool_let(id, i) || self.inline_struct_let(id, i) {
+                        self.flush_to(smark);
+                        continue;
+                    }
                     let l = self.tree.lets[i as u64];
                     if l.has_ty { self.kind_of(l.ty); }
                     let mut v = zero();
@@ -4649,7 +5953,7 @@ impl Emitter {
                     if l.has_ty && v.kind == 4 && v.ecode == ast.none_id() {
                         v.ecode = self.type_ecode(l.ty);
                     }
-                    self.locals.push(Local { name: l.name, value: v, owned: owned });
+                    self.locals.push(Local { name: l.name, value: v, owned: owned, inline_len: 0 });
                     if self.dsp != 0 && owned { self.dvar(l.name, v, 0, l.init, stmt.span.start); }
                 }
             }
@@ -4687,6 +5991,8 @@ impl Emitter {
         self.hint_vals = Vec.new();
         let saved_code = self.code;
         let saved_entry = self.entry;
+        let saved_inline = self.inline_bytes;
+        self.inline_bytes = 0;
         let saved_cont = self.loop_cont;
         let saved_brk = self.loop_brk;
         let saved_cur_ret = self.cur_ret;
@@ -4711,12 +6017,12 @@ impl Emitter {
         if f.receiver == 1 || f.receiver == 2 {
             let sl = self.slot(sct);
             self.line("  store {sct} %self.v, ptr {sl}");
-            self.locals.push(Local { name: String.from("self"), value: Value { code: sl, kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: f.receiver == 1 });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: sl, kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: f.receiver == 1, inline_len: 0 });
             let rp: String = "{sct} %self.v";
             params.push_str(rp);
         }
         if f.receiver == 3 {
-            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("%self"), kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: false });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("%self"), kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: false, inline_len: 0 });
             params.push_str(String.from("ptr %self"));
         }
         for id in f.params.slice(0, f.params.len()) {
@@ -4725,7 +6031,7 @@ impl Emitter {
             let pct = self.ctype(pv.sidx, pv.eidx);
             let sl = self.slot(pct);
             self.line("  store {pct} %a{id}, ptr {sl}");
-            self.locals.push(Local { name: p.name, value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
+            self.locals.push(Local { name: p.name, value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true, inline_len: 0 });
             if self.dsp != 0 {
                 let argn = self.locals.len();
                 self.dvar(p.name, Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, argn, dcid, p.span.start);
@@ -4764,6 +6070,7 @@ impl Emitter {
         let entry = self.entry;
         self.code = saved_code;
         self.entry = saved_entry;
+        self.inline_bytes = saved_inline;
         self.loop_cont = saved_cont;
         self.loop_brk = saved_brk;
         self.cur_ret = saved_cur_ret;
@@ -4772,7 +6079,13 @@ impl Emitter {
         self.dsp = saved_dsp;
         self.dloc = saved_dloc;
         if !prototype {
-            self.line("define {ret} @{cname}({params}){dbg_attach} {{");
+            // Private Train functions live in this single generated module.
+            // Internal linkage lets LLVM inline a hot private method without
+            // retaining a separately callable copy. Runtime entry points,
+            // public functions, and exported C functions keep their ABI.
+            let mut linkage = String.new();
+            if !self.lib && !f.public && !f.exported { linkage = String.from("internal "); }
+            self.line("define {linkage}{ret} @{cname}({params}){dbg_attach} {{");
             self.line(String.from("entry:"));
             self.code.push_str(entry);
             self.code.push_str(body);
@@ -5508,6 +6821,8 @@ impl Emitter {
         let cn = self.serial;
         let saved_code = self.code;
         let saved_entry = self.entry;
+        let saved_inline = self.inline_bytes;
+        self.inline_bytes = 0;
         let saved_locals = self.locals;
         let saved_ret_want = self.ret_want;
         let saved_pending = self.pending;
@@ -5563,7 +6878,7 @@ impl Emitter {
             } else {
                 self.line("  store i64 %kw{cn}_{j}, ptr {sl}");
             }
-            self.locals.push(Local { name: cap_names[j], value: Value { code: sl, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode }, owned: false });
+            self.locals.push(Local { name: cap_names[j], value: Value { code: sl, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode }, owned: false, inline_len: 0 });
             j += 1;
         }
         i = 0;
@@ -5572,7 +6887,7 @@ impl Emitter {
             let pct = self.ctype(pv.sidx, pv.eidx);
             let sl = self.slot(pct);
             self.line("  store {pct} %q{cn}_{i}, ptr {sl}");
-            self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true });
+            self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true, inline_len: 0 });
             if self.dsp != 0 { self.dvar(names[i], Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, i + 1, body, span.start); }
             i += 1;
         }
@@ -5591,6 +6906,7 @@ impl Emitter {
         let body_entry = self.entry;
         self.code = saved_code;
         self.entry = saved_entry;
+        self.inline_bytes = saved_inline;
         self.locals = saved_locals;
         self.ret_want = saved_ret_want;
         self.pending = saved_pending;
@@ -5747,6 +7063,7 @@ impl Emitter {
         self.code = String.new();
         self.entry = String.new();
         self.locals = Vec.new();
+        self.inline_bytes = 0;
         self.hint_ids = Vec.new();
         self.hint_vals = Vec.new();
         self.has_ret_hint = false;
@@ -5832,7 +7149,7 @@ pub fn generate(tree: ast.Ast, types: Vec<u32>) -> Output {
 pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
     let mut emitter = Emitter {
         lib: false, fpre: String.from("fn_"),
-        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), inline_bytes: 0, code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
@@ -5856,7 +7173,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
 pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
     let mut emitter = Emitter {
         lib: true, fpre: String.from("rt_"),
-        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
+        tree: tree, estructs: Vec.new(), emeths: Vec.new(), tnodes: Vec.new(), cur_self: ast.none_id(), cur_selfv: no_hint(), minst: Vec.new(), eenums: Vec.new(), locals: Vec.new(), inline_bytes: 0, code: String.new(), entry: String.new(), globals: String.new(), loop_cont: Vec.new(), loop_brk: Vec.new(), cur_ret: String.new(), mlen: 0, diags: Vec.new(), serial: 0, types: types,
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
