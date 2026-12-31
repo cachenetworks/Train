@@ -1,4 +1,4 @@
-// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
+// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
 // What a C export cannot be: text, generics, reserved and C names.
 pub extern "C" fn text(s: str) {}
 pub extern "C" fn make() -> String { String.new() }
@@ -9,4 +9,13 @@ pub extern "C" fn putchar(c: i32) -> i32 { c }
 pub extern "C" fn pthread_self() -> u64 { 0 }
 pub extern "C" fn size_t() {}
 pub extern "C" fn INT_MAX() {}
+// The no-follow cleanup runtime depends on these platform calls.
+pub extern "C" fn DeleteFileA() {}
+pub extern "C" fn GetFileInformationByHandle() {}
+pub extern "C" fn GetLastError() {}
+pub extern "C" fn RemoveDirectoryA() {}
+pub extern "C" fn fdopendir() {}
+pub extern "C" fn openat() {}
+pub extern "C" fn readlinkat() {}
+pub extern "C" fn unlinkat() {}
 depart {}
