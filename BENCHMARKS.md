@@ -494,3 +494,22 @@ options, and unsupported backends/hosts. `--cpu native` binaries may not
 run on older CPUs; portable remains the default. Checked panic behavior
 must remain unchanged. See `scripts/check_llvm_profiles.py` for instrument,
 train, merge, use, dynamic overflow/bounds and rejection regression checks.
+
+`benches/run_llvm_profiles.py` compares portable O2 with opt-in host CPU,
+ThinLTO, full LTO, and genuine instrument/train/merge/use IR-PGO on the eight
+original workloads plus the application-shaped JSON and stable sort fixtures.
+It verifies every executable's output, and separates instrumentation build,
+training, profile merge, optimized build, and runtime samples. PGO training
+and measurement use the same deterministic fixture (in-sample), not held-out
+production input. Run `--verify-only` while other builds are active, then
+measure only on a quiet, pinned runner:
+
+```sh
+python3 benches/run_llvm_profiles.py --trainself /path/to/trainself \
+  --verify-only --report results/advanced-profile-verification.json
+taskset -c 0 python3 benches/run_llvm_profiles.py --trainself /path/to/trainself \
+  --runs 10 --warmups 2 --report results/advanced-profile-timing.json
+```
+
+The recorded verify-only receipt covers all 50 executable/workload outputs
+with a real LLVM 19 toolchain; this establishes correctness, not performance.
