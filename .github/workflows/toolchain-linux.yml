@@ -101,6 +101,7 @@ jobs:
       - run: tar -xzf toolchain.tar.gz
       - run: python3 scripts/trainself_tool_check.py inst
       - run: python3 scripts/check_opt_levels.py inst/trainself inst/train
+      - run: python3 scripts/trainself_address_scalar_check.py inst/trainself
       - name: LLVM native CPU, LTO and PGO profiles
         env:
           TRAIN_CLANG: /usr/bin/clang-19
