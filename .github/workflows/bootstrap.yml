@@ -8,12 +8,28 @@ on:
 permissions:
   contents: read
 
+# Only supersede a previous run of this workflow on the same PR.
+# Pushes, releases, tags and manual runs keep unique independent groups.
+concurrency:
+  group: bootstrap-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   stage0:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Identify Rust toolchain for download cache
+        id: rust-cache-id
+        shell: bash
+        run: echo "version=$(rustc -Vv | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-cache-id.outputs.version }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --locked --release -p locomotive --bin trainc
       - run: python3 -B bootstrap/self/build.py --seed target/release/trainc -o target/stage0
       - uses: actions/upload-artifact@v4

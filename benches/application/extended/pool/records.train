@@ -1,0 +1,122 @@
+// Pooled event records, open-addressed hash lookup and sorted-index search.
+// The pool and indexes are re-used each batch instead of allocating a fresh
+// vector per batch. This fixed-volume synthetic table is not adversarially
+// hardened; the same deterministic hash and probing are used in both languages.
+struct Record {
+    key: u64,
+    value: u64,
+    stamp: u64,
+    sequence: u64,
+}
+
+struct Pool {
+    records: Vec<Record>,
+    table: Vec<u64>,
+    sorted: Vec<u64>,
+}
+
+impl Pool {
+    fn slot_for(&self, key: u64) -> u64 {
+        let size = self.table.len();
+        let mut at = (key * key + key * 17 + 31337) % size;
+        while self.table[at] != 0 {
+            if self.records[self.table[at] - 1].key == key { return at; }
+            at = (at + 1) % size;
+        }
+        at
+    }
+
+    fn lookup(&self, key: u64) -> u64 {
+        let at = self.slot_for(key);
+        self.table[at]
+    }
+
+    // Search the sorted index, which stores a one-based pool index.
+    fn sorted_lookup(&self, key: u64) -> u64 {
+        let mut lo: u64 = 0;
+        let mut hi = self.sorted.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let entry = self.sorted[mid];
+            let found = self.records[entry - 1].key;
+            if found < key { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        if lo < self.sorted.len() && self.records[self.sorted[lo] - 1].key == key {
+            return self.sorted[lo];
+        }
+        0
+    }
+}
+
+depart {
+    let cap: u64 = 8192;
+    let size: u64 = 16384;
+    let rounds: u64 = 12;
+    let queries: u64 = 32768;
+    let mut pool = Pool { records: Vec.new(), table: Vec.new(), sorted: Vec.new() };
+    let mut i: u64 = 0;
+    while i < cap {
+        pool.records.push(Record { key: 0, value: 0, stamp: 0, sequence: 0 });
+        pool.sorted.push(0);
+        i += 1;
+    }
+    i = 0;
+    while i < size {
+        pool.table.push(0);
+        i += 1;
+    }
+
+    let mut round: u64 = 0;
+    let mut h: u64 = 0;
+    let mut hits: u64 = 0;
+    let mut misses: u64 = 0;
+    while round < rounds {
+        i = 0;
+        while i < size {
+            pool.table[i] = 0;
+            i += 1;
+        }
+        i = 0;
+        while i < cap {
+            let id = (i * 53 + round * 17) % cap;
+            let slot = (i * 73 + round * 19) % cap;
+            let key = id * 7 + 3;
+            let payload = (id * 48271 + round * 1117 + 17) % 1000003;
+            let stamp = (id * 17 + round * 101) % 65536;
+            pool.records[slot] = Record { key: key, value: payload, stamp: stamp, sequence: i };
+            let at = pool.slot_for(key);
+            assert(pool.table[at] == 0);
+            pool.table[at] = slot + 1;
+            i += 1;
+        }
+        // Build the sorted index through the table, then audit both lookups.
+        i = 0;
+        while i < cap {
+            let entry = pool.lookup(i * 7 + 3);
+            assert(entry != 0);
+            pool.sorted[i] = entry;
+            i += 1;
+        }
+        i = 0;
+        while i < queries {
+            let id = (i * 19 + round * 41) % cap;
+            let mut key = id * 7 + 3;
+            if i % 4 == 0 { key += 1; }
+            let a = pool.lookup(key);
+            let b = pool.sorted_lookup(key);
+            assert(a == b);
+            if a != 0 {
+                let record = pool.records[a - 1];
+                hits += 1;
+                h = (h * 131 + record.key * 3 + record.value * 7 + record.stamp * 11 + record.sequence * 13) % 1000000007;
+            } else {
+                misses += 1;
+                h = (h * 131 + key + 97) % 1000000007;
+            }
+            i += 1;
+        }
+        round += 1;
+    }
+    say("{hits} {misses} {h}");
+}

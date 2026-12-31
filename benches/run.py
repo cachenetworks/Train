@@ -14,6 +14,7 @@ it varies far less between runs than time does.
 
 --selfhost-only skips trainc and requires both trainself and rustc.
 --trainself-opt selects clang optimization levels (repeatable, default 1, 2).
+--legacy-opt-flags uses --link -OLEVEL for compilers before typed --opt-level.
 --rust-release also measures Rust's normal optimized, unchecked-overflow build.
 
 Usage: python benches/run.py [--runs N] [--skip-debug] [--trainself EXE]
@@ -118,6 +119,10 @@ def checked_rust_gate(rows, profile):
     return misses
 
 
+def trainself_flags(level, legacy=False):
+    return ["--link", f"-O{level}"] if legacy else ["--opt-level", str(level)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=5)
@@ -125,6 +130,7 @@ def main():
     ap.add_argument("--trainself", help="also measure this Train-written compiler")
     ap.add_argument("--trainself-opt", type=int, choices=[0, 1, 2, 3], action="append",
                     help="clang optimization level (repeatable; default: 1 and 2)")
+    ap.add_argument("--legacy-opt-flags", action="store_true", help="use legacy --link -OLEVEL on earlier Train compilers")
     ap.add_argument("--selfhost-only", action="store_true", help="compare installed trainself and Rust without building trainc")
     ap.add_argument("--rust-release", action="store_true", help="also compare Rust with its default unchecked overflow")
     ap.add_argument("--warmups", type=int, default=0, help="untimed checksum-verified runs per executable")
@@ -160,10 +166,10 @@ def main():
 
     own = []
     if args.trainself:
-        # trainself appends --link arguments after its default -O1. Explicit
         # O2 matches train assemble --release; O3 can be tested independently.
+        # The legacy syntax remains explicit for historical compiler comparisons.
         for level in dict.fromkeys(args.trainself_opt or [1, 2]):
-            own.append((f"trainself, clang -O{level}", f"clang-o{level}", ["--link", f"-O{level}"]))
+            own.append((f"trainself, clang -O{level}", f"clang-o{level}", trainself_flags(level, args.legacy_opt_flags)))
         if sys.platform == "linux" and platform.machine() == "x86_64":
             own.append(("trainself --backend native", "native", ["--backend", "native"]))
 
@@ -245,9 +251,11 @@ def main():
         report = {"platform": platform.platform(), "processor": processor,
                   "commit": version(shutil.which("git"), ["-C", ROOT, "rev-parse", "HEAD"]),
                   "tracked_changes": version(shutil.which("git"), ["-C", ROOT, "status", "--porcelain", "--untracked-files=no"]),
-                  "clang": version(clang, ["--version"]), "rustc": version(rustc, ["--version"]),
+                  "clang": "\n".join(line for line in (version(clang, ["--version"]) or "").splitlines() if not line.startswith("InstalledDir:")), "rustc": version(rustc, ["--version"]),
                   "trainself_sha256": trainself_sha256, "runs": args.runs, "warmups": args.warmups,
                   "trainself_optimization_levels": args.trainself_opt or [1, 2],
+                  "trainself_profile_flags": {str(level): trainself_flags(level, args.legacy_opt_flags) for level in args.trainself_opt or [1, 2]},
+                  "rust_ordinary_flags": ["-O", "-C", "overflow-checks=off"] if args.rust_release else None,
                   "rust_checked_flags": ["-O", "-C", "overflow-checks=on"],
                   "checked_rust_gate_level": args.require_beat_checked_rust,
                   "checked_rust_gate_misses": misses, "workloads": receipts}

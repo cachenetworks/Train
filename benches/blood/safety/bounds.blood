@@ -1,0 +1,8 @@
+pub fn main() fails { std.sys.IoError } {
+    let arr: [i64; 3] = [1, 2, 3]
+    let index: u64 = 3
+    provide { std.sys.Host } {
+        let value = arr[index.black_box()]
+        std.sys.Stdio.write_out("$value\n")?
+    }
+}

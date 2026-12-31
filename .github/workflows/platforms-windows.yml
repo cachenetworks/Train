@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# Only supersede a previous run of this workflow on the same PR.
+# Pushes, releases, tags and manual runs keep unique independent groups.
+concurrency:
+  group: platforms-windows-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   selfhost:
     strategy:
@@ -170,6 +176,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Identify Rust toolchain for download cache
+        id: rust-cache-id
+        shell: bash
+        run: echo "version=$(rustc -Vv | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-cache-id.outputs.version }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked --no-fail-fast

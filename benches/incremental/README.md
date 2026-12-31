@@ -1,0 +1,97 @@
+# Developer latency fixture
+
+This deterministic generator creates a chain of 48 modules with 12 functions
+per module, a main program, and one ticket. Each measured command runs in an
+isolated fresh project directory. For edit scenarios the same command first
+runs once to populate any build state, then the requested change is made.
+
+```sh
+python3 benches/incremental/run.py --train /path/to/train \
+  --alternate-train /path/to/other/train --backend native \
+  --runs 3 --warmups 1 --report results/baseline.json
+```
+
+Pass `--flag=--incremental` only with a compiler that implements that flag. The
+alternate toolchain must have a different binary hash. Without it, the report
+explicitly skips the toolchain-change scenario. No timing is synthesized.
+
+The scenarios are a fresh project (not cold OS page cache), no edit, a private
+body rewrite with identical semantics, an unused public signature change, a
+leaf body change affecting all transitive importers, manifest version change,
+and a different compiler executable. Check, test, and build are timed
+separately; tests must actually report success and each built executable is
+run outside the timing interval to verify its independently computed output.
+The ticket exercises the dependency chain and a helper; the built executable
+verifies the exact transitive-change result. This fixture measures latency,
+not cache correctness; use dedicated negative, corruption, invalidation,
+diagnostic, and side-effect tests for the latter.
+
+The report records every sample, median, nearest-rank p95, toolchain hashes,
+backend, flags, and host/affinity metadata. For comparable timing, use the same
+otherwise idle host, backend, options and fixture dimensions. Do not compare
+results across different CPUs, backends or concurrent loads as if equivalent.
+
+## Initial recorded baseline
+
+`results/train-2.5.4-packaged-native-baseline.json` measures the exact 2.5.4
+release candidate (source tree `27e48e29f2fc709ca127bdf11a8d547e81ed854b`,
+CI commit `2c937b888132ef787dbe46de215427280159486c`) using the Linux packaged
+project tool and its native backend. The alternate executable is the same
+source rebuilt by the compiler's native bootstrap (both version 2.5.4,
+distinct executable hashes), so that scenario measures a real compiler
+identity change, not a version-upgrade speed comparison. The primary
+compiler's clean check/test/build medians are 103 / 370 / 256 ms on one
+pinned AMD EPYC core. The no-edit medians are 103 / 362 / 262 ms: there is
+no measured warm-build speedup in the baseline. These are local wall-clock
+measurements, not a portable prediction or a release gate.
+
+## Train 2.5.5 candidate: opt-in cache tradeoffs
+
+The two `results/train-2.5.5-{uncached,incremental}-cpu0.json` receipts use
+identical final candidate executables and the native backend, same CPU 0,
+three measured trials plus one warmup, and the same distinct alternate
+compiler binary for the toolchain-change scenario. All tickets ran and all
+built executables printed independently expected outputs. Median milliseconds:
+
+| Scenario | Check off/on | Test off/on | Build off/on |
+|---|---:|---:|---:|
+| Fresh project | 97.9 / 127.7 | 362.7 / 463.2 | 267.5 / 338.0 |
+| No edit | 99.1 / 119.1 | 359.1 / 257.5 | 261.2 / 194.5 |
+| Private body | 99.1 / 125.8 | 363.0 / 410.5 | 259.1 / 312.6 |
+| Public signature | 99.6 / 121.9 | 353.1 / 414.0 | 252.1 / 313.3 |
+| Transitive body | 99.8 / 122.8 | 375.5 / 441.8 | 258.3 / 318.4 |
+| Manifest | 99.1 / 124.3 | 362.9 / 427.3 | 259.3 / 316.5 |
+| Alternate compiler | 148.1 / 233.6 | 622.3 / 794.2 | 449.7 / 637.0 |
+
+The initial whole-project cache improves no-edit build/test by 1.34x/1.39x,
+respectively, but adds overhead to fresh checks, changed projects, and
+compiler changes. The no-edit check is also slower. This is why the cache
+is still opt-in; it is not a claim of fast per-module incremental builds.
+The next step is lower-cost fingerprinting and independently checked module
+and object reuse rather than enabling the current cache by default. The
+full raw receipts include p95, individual samples and toolchain digests.
+
+### Final corrected candidate repeat
+
+The fixture was repeated with the final corrected compiler (source/seed
+`01bd50fc5a7e15bd00faefc8539d989165b71029`), same CPU 0, actual two
+source-built toolchain executables, identical hashes within the paired
+flag-off/flag-on experiment, three timed trials and one warmup. Every
+ticket and independently expected executable output was checked again.
+
+| Scenario | Check off/on | Test off/on | Build off/on |
+|---|---:|---:|---:|
+| Fresh project | 99.3 / 124.3 | 362.8 / 436.0 | 275.1 / 310.2 |
+| No edit | 101.0 / 108.3 | 356.9 / 260.1 | 261.6 / 167.2 |
+| Private body | 101.1 / 129.4 | 351.8 / 429.4 | 258.0 / 314.0 |
+| Public signature | 103.6 / 132.2 | 381.5 / 429.4 | 254.9 / 322.5 |
+| Transitive body | 101.0 / 126.7 | 364.7 / 439.9 | 257.1 / 306.7 |
+| Manifest | 100.0 / 123.1 | 362.5 / 441.4 | 260.5 / 322.8 |
+| Alternate compiler | 145.2 / 230.4 | 604.2 / 751.7 | 446.2 / 613.4 |
+
+Final no-edit build/test speedups are 1.57x/1.37x respectively. The
+opt-in cache still has overhead for clean checks and changed projects;
+no-edit check remains slightly slower. Remain opt-in while developing
+lower-cost fingerprinting and independently reusable modules. Raw final
+receipts: `results/train-2.5.5-final-uncached-cpu0.json` and
+`results/train-2.5.5-final-incremental-cpu0.json`.

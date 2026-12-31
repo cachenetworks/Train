@@ -1,0 +1,4 @@
+__pycache__/
+utf8/input.tsv
+utf8/input.train
+utf8/benchmark.train

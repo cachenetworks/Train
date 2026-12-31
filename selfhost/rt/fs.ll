@@ -786,3 +786,150 @@ go:
 no:
   ret i32 -1
 }
+
+; Private descriptor-relative incremental cache I/O.
+declare i32 @tr_fs_cache_open(ptr)
+declare ptr @tr_fs_cache_read(ptr, ptr, ptr)
+declare ptr @tr_fs_cache_write(ptr, ptr)
+declare void @tr_fs_cache_finish(ptr, ptr, i32)
+declare i32 @fgetc(ptr)
+declare i32 @ferror(ptr)
+@fs.cache.stream = internal global ptr null
+@fs.cache.remain = internal global i64 0
+@fs.cache.failed = internal global i1 false
+@fs.cache.rmode = private unnamed_addr constant [3 x i8] c"rb\00"
+
+define i32 @loco_fs_cache_open() {
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %open, label %fail
+open:
+  %r = call i32 @tr_fs_cache_open(ptr @fs.p0)
+  ret i32 %r
+fail:
+  ret i32 0
+}
+
+define i64 @loco_fs_cache_read_open() {
+  %ok = call i1 @fs.usable(i32 0)
+  br i1 %ok, label %open, label %fail
+open:
+  %size = alloca i64, align 8
+  %f = call ptr @tr_fs_cache_read(ptr @fs.p0, ptr @fs.cache.rmode, ptr %size)
+  %bad = icmp eq ptr %f, null
+  br i1 %bad, label %fail, label %done
+done:
+  %n = load i64, ptr %size, align 8
+  store ptr %f, ptr @fs.cache.stream, align 8
+  store i64 %n, ptr @fs.cache.remain, align 8
+  ret i64 %n
+fail:
+  ret i64 -1
+}
+
+define i32 @loco_fs_cache_next() {
+  %f = load ptr, ptr @fs.cache.stream, align 8
+  %n = load i64, ptr @fs.cache.remain, align 8
+  %none = icmp eq ptr %f, null
+  %empty = icmp sle i64 %n, 0
+  %done = or i1 %none, %empty
+  br i1 %done, label %fail, label %read
+read:
+  %c = call i32 @fgetc(ptr %f)
+  %less = sub i64 %n, 1
+  store i64 %less, ptr @fs.cache.remain, align 8
+  ret i32 %c
+fail:
+  ret i32 -1
+}
+
+define i32 @loco_fs_cache_read_close() {
+  %f = load ptr, ptr @fs.cache.stream, align 8
+  %none = icmp eq ptr %f, null
+  br i1 %none, label %fail, label %check
+check:
+  %next = call i32 @fgetc(ptr %f)
+  %e = call i32 @ferror(ptr %f)
+  %rc = call i32 @fclose(ptr %f)
+  store ptr null, ptr @fs.cache.stream, align 8
+  %end = icmp eq i32 %next, -1
+  %noerr = icmp eq i32 %e, 0
+  %closed = icmp eq i32 %rc, 0
+  %a = and i1 %end, %noerr
+  %good = and i1 %a, %closed
+  %r = zext i1 %good to i32
+  ret i32 %r
+fail:
+  ret i32 0
+}
+
+define i32 @loco_fs_cache_write_open() {
+  %key = call i1 @fs.usable(i32 0)
+  %tmp = call i1 @fs.usable(i32 1)
+  %ok = and i1 %key, %tmp
+  br i1 %ok, label %open, label %fail
+open:
+  %f = call ptr @tr_fs_cache_write(ptr @fs.p1, ptr @fs.wmode)
+  %bad = icmp eq ptr %f, null
+  br i1 %bad, label %fail, label %done
+done:
+  store ptr %f, ptr @fs.cache.stream, align 8
+  store i1 false, ptr @fs.cache.failed, align 1
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define void @loco_fs_cache_put(i32 %byte) {
+  %f = load ptr, ptr @fs.cache.stream, align 8
+  %r = call i32 @fputc(i32 %byte, ptr %f)
+  %bad = icmp slt i32 %r, 0
+  %was = load i1, ptr @fs.cache.failed, align 1
+  %failed = or i1 %bad, %was
+  store i1 %failed, ptr @fs.cache.failed, align 1
+  ret void
+}
+
+define void @loco_fs_cache_write_close() {
+  %f = load ptr, ptr @fs.cache.stream, align 8
+  %r = call i32 @fclose(ptr %f)
+  store ptr null, ptr @fs.cache.stream, align 8
+  %bad = icmp ne i32 %r, 0
+  %was = load i1, ptr @fs.cache.failed, align 1
+  %failed = or i1 %bad, %was
+  %good = xor i1 %failed, true
+  %ok = zext i1 %good to i32
+  call void @tr_fs_cache_finish(ptr @fs.p1, ptr @fs.p0, i32 %ok)
+  ret void
+}
+
+; Complete streaming fingerprint of the Linux executable actually running.
+; Do not use argv[0], which may have been replaced since exec.
+@fs.image = private unnamed_addr constant [15 x i8] c"/proc/self/exe\00"
+define i32 @loco_fs_image_sha() {
+entry:
+  %f = call ptr @fopen(ptr @fs.image, ptr @fs.cache.rmode)
+  %none = icmp eq ptr %f, null
+  br i1 %none, label %fail, label %init
+init:
+  call void @loco_sha_init()
+  br label %loop
+loop:
+  %c = call i32 @fgetc(ptr %f)
+  %end = icmp slt i32 %c, 0
+  br i1 %end, label %close, label %hash
+hash:
+  call void @loco_sha_byte(i32 %c)
+  br label %loop
+close:
+  %e = call i32 @ferror(ptr %f)
+  %rc = call i32 @fclose(ptr %f)
+  %clean = icmp eq i32 %e, 0
+  %closed = icmp eq i32 %rc, 0
+  %ok = and i1 %clean, %closed
+  br i1 %ok, label %done, label %fail
+done:
+  call void @loco_sha_finish()
+  ret i32 1
+fail:
+  ret i32 0
+}

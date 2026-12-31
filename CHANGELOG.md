@@ -5,6 +5,26 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.5] - 2027-01-01
+
+### Compiler and developer tooling
+
+- Add typed clang optimization levels, portable/native CPU tuning, thin/full
+  LTO, and IR instrumentation PGO on verified supported hosts. Reject
+  unsupported profile combinations and stale profile data.
+- Improve checked native scaled addressing and direct-register scalar results;
+  reuse the length of a proven fresh collection snapshot while retaining
+  element checks and ownership behavior.
+- Opt-in trusted local Linux x86-64 native incremental builds reuse successful
+  checks, generated IR and exact native executable images; cache records use
+  no-follow descriptor operations, atomic writes and corruption detection.
+  Fresh builds remain the default. Tests always execute; explicit affected
+  source selection falls back to all relevant tests when the graph is unknown.
+- Add larger UTF-8, hash/search/pool, developer latency and pinned Blood
+  comparisons with checked outputs and independently recorded metrics.
+- Cancel only superseded PR runs, preserve separate release runs, and cache
+  dependency downloads rather than compiled test results in CI.
+
 ## [2.5.4] - 2026-12-31
 
 ### Security

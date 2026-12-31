@@ -1,0 +1,18 @@
+fn steps(start: u64) -> u64 {
+    let n = start
+    let s: u64 = 0
+    while n != 1 {
+        if n % 2 == 0 { n = n / 2 } else { n = 3 * n + 1 }
+        s = s + 1
+    }
+    s
+}
+pub fn main() fails { std.sys.IoError } {
+    let limit: u64 = 1000000
+    let end = limit.black_box()
+    let sum: u64 = 0
+    for n in 1u64..=end { sum = sum + steps(n) }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("collatz checksum = $sum\n")?
+    }
+}

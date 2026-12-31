@@ -15,7 +15,7 @@ permissions:
 # A newer push to a pull request replaces the older run. On a branch every
 # commit keeps its run: cancelling them left commits on main without a result.
 concurrency:
-  group: macos-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: macos-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -1,0 +1,217 @@
+{
+  "schema": 1,
+  "compiler_version": "train 2.5.4\nLocomotive compiler 2.5.4",
+  "alternate_version": "train 2.5.4\nLocomotive compiler 2.5.4",
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "compiler_sha256": "78e564ebddb5e039ce6d2515670619b525d029411c7e5504d047fe850f764452",
+  "alternate_sha256": "d5b5875b0f9e22e793bc04237b2252ca116227111aa538b8a9e7a18c7059db2a",
+  "backend": "native",
+  "flags": [],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "cpu_affinity": [
+    0
+  ],
+  "modules": 48,
+  "functions_per_module": 12,
+  "runs": 3,
+  "warmups": 1,
+  "skipped": [],
+  "measurements": {
+    "check": {
+      "clean": {
+        "samples_ms": [
+          102.946088,
+          102.680742,
+          108.509206
+        ],
+        "median_ms": 102.946088,
+        "p95_ms": 108.509206
+      },
+      "no-op": {
+        "samples_ms": [
+          102.694043,
+          105.985851,
+          102.244026
+        ],
+        "median_ms": 102.694043,
+        "p95_ms": 105.985851
+      },
+      "private-body": {
+        "samples_ms": [
+          100.069572,
+          101.333482,
+          105.282642
+        ],
+        "median_ms": 101.333482,
+        "p95_ms": 105.282642
+      },
+      "public-signature": {
+        "samples_ms": [
+          99.970685,
+          98.433484,
+          107.852511
+        ],
+        "median_ms": 99.970685,
+        "p95_ms": 107.852511
+      },
+      "transitive-body": {
+        "samples_ms": [
+          101.58902,
+          115.216311,
+          104.425268
+        ],
+        "median_ms": 104.425268,
+        "p95_ms": 115.216311
+      },
+      "manifest": {
+        "samples_ms": [
+          102.535667,
+          101.981735,
+          100.889423
+        ],
+        "median_ms": 101.981735,
+        "p95_ms": 102.535667
+      },
+      "toolchain": {
+        "samples_ms": [
+          148.331353,
+          158.21344,
+          146.301366
+        ],
+        "median_ms": 148.331353,
+        "p95_ms": 158.21344
+      }
+    },
+    "test": {
+      "clean": {
+        "samples_ms": [
+          369.412052,
+          385.104992,
+          369.524509
+        ],
+        "median_ms": 369.524509,
+        "p95_ms": 385.104992
+      },
+      "no-op": {
+        "samples_ms": [
+          347.811648,
+          362.111427,
+          363.702843
+        ],
+        "median_ms": 362.111427,
+        "p95_ms": 363.702843
+      },
+      "private-body": {
+        "samples_ms": [
+          347.411253,
+          362.149163,
+          387.388007
+        ],
+        "median_ms": 362.149163,
+        "p95_ms": 387.388007
+      },
+      "public-signature": {
+        "samples_ms": [
+          356.528113,
+          351.591303,
+          375.184982
+        ],
+        "median_ms": 356.528113,
+        "p95_ms": 375.184982
+      },
+      "transitive-body": {
+        "samples_ms": [
+          363.978396,
+          343.176441,
+          351.649919
+        ],
+        "median_ms": 351.649919,
+        "p95_ms": 363.978396
+      },
+      "manifest": {
+        "samples_ms": [
+          361.538185,
+          381.903515,
+          362.614938
+        ],
+        "median_ms": 362.614938,
+        "p95_ms": 381.903515
+      },
+      "toolchain": {
+        "samples_ms": [
+          616.425826,
+          636.136013,
+          598.47455
+        ],
+        "median_ms": 616.425826,
+        "p95_ms": 636.136013
+      }
+    },
+    "build": {
+      "clean": {
+        "samples_ms": [
+          255.983345,
+          261.797312,
+          250.226675
+        ],
+        "median_ms": 255.983345,
+        "p95_ms": 261.797312
+      },
+      "no-op": {
+        "samples_ms": [
+          249.412419,
+          262.388164,
+          265.522398
+        ],
+        "median_ms": 262.388164,
+        "p95_ms": 265.522398
+      },
+      "private-body": {
+        "samples_ms": [
+          258.569461,
+          268.968612,
+          266.401805
+        ],
+        "median_ms": 266.401805,
+        "p95_ms": 268.968612
+      },
+      "public-signature": {
+        "samples_ms": [
+          292.596958,
+          259.256218,
+          270.706159
+        ],
+        "median_ms": 270.706159,
+        "p95_ms": 292.596958
+      },
+      "transitive-body": {
+        "samples_ms": [
+          241.721227,
+          251.277089,
+          259.147628
+        ],
+        "median_ms": 251.277089,
+        "p95_ms": 259.147628
+      },
+      "manifest": {
+        "samples_ms": [
+          255.956429,
+          277.219445,
+          263.33607
+        ],
+        "median_ms": 263.33607,
+        "p95_ms": 277.219445
+      },
+      "toolchain": {
+        "samples_ms": [
+          476.996329,
+          466.604389,
+          463.80728
+        ],
+        "median_ms": 466.604389,
+        "p95_ms": 476.996329
+      }
+    }
+  }
+}

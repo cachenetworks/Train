@@ -1,0 +1,8 @@
+fn add(n: u64) -> u64 { n + 1 }
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let n: u64 = 18446744073709551615
+        let total = add(n.black_box())
+        std.sys.Stdio.write_out("$total\n")?
+    }
+}

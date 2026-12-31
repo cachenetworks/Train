@@ -441,3 +441,222 @@ The original nine instruction-count checks passed unchanged with 0 regressions
 at the existing 5% limit; the compiler comparison collected 40.5% fewer
 instructions than the recorded baseline. This is not a universal compile-time
 claim.
+
+### Explicit optimization levels
+
+For the Train-written compiler, `trainself --opt-level 0|1|2|3` selects a
+clang optimization level; the default remains O1. `train build --opt-level 2`
+or `3` selects the release profile, while ordinary `--release` remains O2.
+Typed levels intentionally reject the native back end rather than silently
+claiming a clang optimization. Direct builds must not mix a typed level with
+a raw `--link -O...` flag. Existing raw flags remain available for past
+compilers; `benches/run.py --legacy-opt-flags` selects that legacy syntax.
+Every optimization level preserves checked overflow and bounds behavior.
+
+Compare O1, O2, O3 and both checked and ordinary Rust on the same runner:
+
+```sh
+python3 benches/run.py --trainself /path/to/trainself --selfhost-only \
+  --rust-release --trainself-opt 1 --trainself-opt 2 --trainself-opt 3 \
+  --runs 10 --warmups 2 --json-report results/profile-comparison.json
+```
+
+The first typed-level measurement receipt is
+`benches/results/2026-12-31-roadmap-opt-levels-cpu0.json` (10 rotated timing
+runs and 2 warmups; pinned core 0, AMD EPYC 9V45; Debian clang 19.1.7 and
+Rust 1.85.1). The compiler was native-built from the staged typed-level
+source tree `ab3f62a37d18bee214ff545fd60fc2f54de348c7`, not a published 2.5.5
+binary. Both O2 and O3 beat the checked Rust profile on all eight original
+workloads. Ordinary optimized Rust still wins Collatz; it is not a universal
+language ranking. O3 did not consistently improve over O2, so retain O2 as
+the release default. Compile-time samples and all raw timings are in the
+receipt; no timing gate is changed.
+
+Advanced clang profiles are opt-in: `--cpu portable|native`, `--lto
+thin|full`, and `--pgo-generate DIR` / `--pgo-use FILE`. The advanced native
+CPU, LTO and PGO modes currently target Linux glibc x86-64; LTO needs LLD,
+PGO needs matching LLVM instrumentation runtime and `llvm-profdata`. The
+project tool selects release mode; direct `trainself` retains its O1 default
+unless explicitly set. The generate option uses LLVM **IR** instrumentation
+(not Clang frontend-only instrumentation, which does not profile Train IR).
+
+```sh
+train build --opt-level 3 --pgo-generate profiles
+./build/release/myproject                   # representative input
+llvm-profdata merge profiles/*.profraw -o trained.profdata
+train build --opt-level 3 --pgo-use trained.profdata
+```
+
+Test production-like inputs for PGO, which does not make all workloads
+faster. The compiler rejects missing/corrupt and mismatched profile data,
+PGO with O0 or with LTO, typed advanced profiles mixed with raw non-IR linker
+options, and unsupported backends/hosts. `--cpu native` binaries may not
+run on older CPUs; portable remains the default. Checked panic behavior
+must remain unchanged. See `scripts/check_llvm_profiles.py` for instrument,
+train, merge, use, dynamic overflow/bounds and rejection regression checks.
+
+`benches/run_llvm_profiles.py` compares portable O2 with opt-in host CPU,
+ThinLTO, full LTO, and genuine instrument/train/merge/use IR-PGO on the eight
+original workloads plus the application-shaped JSON and stable sort fixtures.
+It verifies every executable's output, and separates instrumentation build,
+training, profile merge, optimized build, and runtime samples. PGO training
+and measurement use the same deterministic fixture (in-sample), not held-out
+production input. Run `--verify-only` while other builds are active, then
+measure only on a quiet, pinned runner:
+
+```sh
+python3 benches/run_llvm_profiles.py --trainself /path/to/trainself \
+  --verify-only --report results/advanced-profile-verification.json
+taskset -c 0 python3 benches/run_llvm_profiles.py --trainself /path/to/trainself \
+  --runs 10 --warmups 2 --report results/advanced-profile-timing.json
+```
+
+The recorded verify-only receipt covers all 50 executable/workload outputs
+with a real LLVM 19 toolchain; this establishes correctness, not performance.
+
+### Measured advanced profile tradeoffs
+
+`benches/results/2026-12-31-advanced-profile-timing-cpu0.json` uses the same
+source-built advanced-profile compiler from the verification receipt above,
+clang 19.1.7, CPU 0, 10 rotated measured runs plus two warmups per profile.
+All 50 outputs matched. Median ratios versus portable O2:
+
+| Workload | Host CPU | ThinLTO | FullLTO | IR PGO (in-sample) |
+|---|---:|---:|---:|---:|
+| fib | 1.04x | 0.90x | 1.04x | 1.03x |
+| sieve | 0.64x | 1.01x | 0.66x | 0.30x |
+| collatz | 1.06x | 1.01x | 1.02x | 1.01x |
+| particles | 0.96x | 1.01x | 1.00x | 1.06x |
+| array bulk | 1.00x | 1.00x | 0.99x | 0.97x |
+| integer formatting | 1.00x | 1.05x | 1.05x | 1.16x |
+| UTF-8 | 0.99x | 1.00x | 0.99x | 1.01x |
+| literals | 0.99x | 1.14x | 1.14x | 1.10x |
+| application JSON | 0.91x | 1.01x | 0.93x | 0.90x |
+| application sorting | 1.03x | 1.05x | 1.03x | 1.05x |
+
+There is no universal winner: PGO's sieve is roughly 3.3x slower than the
+portable O2 baseline in this cohort, and host CPU/full LTO also lose on that
+workload. These optional modes remain explicit; portable O2 remains the
+release default. Full compile, training, merge, binary size, and runtime
+samples are in the raw receipt.
+
+### Train 2.5.5 candidate: original checked comparison
+
+The independently reproducible candidate compiler (seed commit
+`987ee1c313b09493286514c0cdde0f989bfa03ad`) was tested on two pinned
+cores of the same Linux host, with clang 19.1.7 portable O2, Rust 1.85.1
+optimized with checked overflow, ten rotated measured runs and two warmups.
+All eight original workload outputs matched in each run. Median speedups
+against the checked Rust reference:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 1.81x | 1.87x |
+| sieve | 1.72x | 1.68x |
+| collatz | 1.54x | 1.53x |
+| particles | 1.19x | 1.20x |
+| array bulk | 2.06x | 2.12x |
+| integer formatting | 2.50x | 2.53x |
+| UTF-8 | 1.54x | 1.55x |
+| literals | 2.39x | 2.43x |
+
+The same cohorts include ordinary unchecked Rust (faster on Collatz) and
+Train's independent native backend (slower on several workloads). Exact
+unrounded timings, executable sizes, compiler identities and commands are
+in `benches/results/train-2.5.5-checked-rust-cpu0.json` and
+`benches/results/train-2.5.5-checked-rust-cpu8.json`. These results do not
+establish that every application is faster than Rust or that this candidate
+is faster than 2.5.4; platform release checks are independent.
+
+Developer latency is measured separately. See
+[`benches/incremental/README.md`](benches/incremental/README.md) for the
+final candidate's paired flag-off/flag-on checks, tests and builds. The
+opt-in whole-project cache speeds up no-edit builds and tests, but costs
+more on changed projects and is deliberately not enabled by default.
+
+The same-core native backend comparison against the actual packaged 2.5.4
+compiler is in `benches/results/train-2.5.4-vs-2.5.5-native-cpu0.json`.
+The pre-fix candidate was approximately unchanged on seven workloads
+(0.98–1.04x), but the native sieve regressed significantly (0.87x).
+A separate 20-run repeat on two cores reproduced the loss: CPU 0 medians
+118.95 to 140.58 ms and CPU 8 medians 113.83 to 134.02 ms, with identical
+checksums. Shortened Callgrind instruction counts were effectively unchanged
+(8,977,437 versus 8,977,420). The generated code changed a three-byte ADD
+into a four-byte LEA for scale-one addressing, shifting the hot byte-array
+loop's layout. The container's performance gate alone did not catch this.
+The repeat receipt is `benches/results/train-2.5.5-pre-fix-native-sieve-repeat.json`.
+This is pre-fix evidence, not a release performance claim.
+
+A targeted source fix (`494bce1aadd071dd407691eceea74b7b454c590a`)
+keeps the shorter ADD for unscaled byte indexing and retains scaled LEA
+for scales 2, 4, and 8. A separately rebuilt compiler produced the fix
+verification cohort (10 rotated measurements plus two warmups, identical
+sieve checksums): CPU 0 medians 110.73 / 129.27 / 113.77 ms and CPU 8
+110.45 / 131.97 / 113.68 ms (released / pre-fix / fixed). This restores
+runtime to within 3% of the released native baseline on both cores.
+The verification receipt is `benches/results/train-2.5.5-native-sieve-fix-verification.json`.
+Final integrated bootstrap and regression checks are still required.
+
+### Final 2.5.5 validation after the native fix
+
+The final compiler was independently rebuilt from the fixed source and
+both native and clang bootstraps converged byte-for-byte. The exact new
+compiler passed 263 native and 524 clang correctness cases; both installed
+variants passed 129 tool checks, ten incremental-cache checks, no-follow
+cleanup/staging and 39 Depot checks. Typed optimization, dynamic checked
+traps, native address instruction-shape, LLVM CPU/LTO/PGO and unchanged
+instruction-count regression gates passed. The new address regression
+fixture rejects the pre-fix scale-one LEA while preserving all checked
+runtime/ownership tests. Hosted platform checks remain separate.
+
+The unchanged eight original checksum-verified workloads were remeasured
+with the corrected compiler (source and seed `01bd50fc5a7e15bd00faefc8539d989165b71029`)
+on the same two cores, ten rotated measurements + two warmups each.
+Portable clang O2 median speedup against equivalently checked Rust:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 1.88x | 1.85x |
+| sieve | 1.68x | 1.70x |
+| collatz | 1.60x | 1.54x |
+| particles | 1.23x | 1.24x |
+| array bulk | 2.00x | 2.02x |
+| integer formatting | 2.56x | 2.56x |
+| UTF-8 | 1.50x | 1.50x |
+| literals | 2.43x | 2.54x |
+
+Both `--require-beat-checked-rust 2` trials passed all eight workloads.
+Receipts: `benches/results/train-2.5.5-final-checked-rust-cpu0.json` and
+`benches/results/train-2.5.5-final-checked-rust-cpu8.json`. Ordinary Rust
+and the slower native rows are also recorded; this is a scoped comparison,
+not a claim about all workloads or all languages.
+
+The final native compiler was also compared directly to the packaged 2.5.4
+native compiler (`benches/compare_native.py`, same cores, 10+2 each).
+The candidate-to-baseline speedups were:
+
+| Workload | CPU 0 | CPU 8 |
+|---|---:|---:|
+| fib | 0.964x | 0.925x |
+| sieve | 0.997x | 0.973x |
+| collatz | 0.988x | 1.024x |
+| particles | 0.997x | 1.011x |
+| array bulk | 0.969x | 0.989x |
+| integer formatting | 1.008x | 1.024x |
+| UTF-8 | 1.079x | 1.063x |
+| literals | 1.022x | 1.021x |
+
+The prior repeatable native sieve regression is gone. The first native
+Fibonacci cohort had a small slowdown, including 7.5% on CPU 8; a focused
+30-measurement rotated repeat produced 23.91/23.62 ms (CPU 0) and
+23.83/23.51 ms (CPU 8, baseline/candidate), so that slowdown did not
+reproduce. Record both cohorts, not just the better one. Raw receipts:
+`benches/results/train-2.5.5-final-native-cpu0.json`,
+`benches/results/train-2.5.5-final-native-cpu8.json` and
+`benches/results/train-2.5.5-final-fib-repeat.json`.
+
+The final corrected candidate also repeated paired developer latency;
+no-edit native builds improve 1.57x and tests 1.37x with explicit
+`--incremental`. Fresh/edited projects still incur overhead. See
+[`benches/incremental/README.md`](benches/incremental/README.md) and the
+final raw receipts there.

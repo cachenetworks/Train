@@ -380,15 +380,21 @@ impl Linker {
 // Merge the IR files at `paths` (each a byte path; the first is the program)
 // into one module.
 pub fn merge(paths: loader.Table) -> Merged {
-    merge_as(paths, false)
+    merge_as(paths, false, loader.new_table())
 }
 
 // The same, with the module as bytes.
 pub fn merge_bytes(paths: loader.Table) -> Merged {
-    merge_as(paths, true)
+    merge_as(paths, true, loader.new_table())
 }
 
-fn merge_as(paths: loader.Table, raw: bool) -> Merged {
+// The same merge from already-read byte snapshots. The incremental native
+// path fingerprints these exact bytes before passing them here.
+pub fn merge_preloaded_bytes(paths: loader.Table, sources: loader.Table) -> Merged {
+    merge_as(paths, true, sources)
+}
+
+fn merge_as(paths: loader.Table, raw: bool, sources: loader.Table) -> Merged {
     let mut l = Linker {
         all: Vec.new(), mstart: Vec.new(), sl: Vec.new(), se: Vec.new(), smod: Vec.new(), skind: Vec.new(),
         ns: Vec.new(), ne: Vec.new(), nh: Vec.new(), nlocal: Vec.new(), renamed: Vec.new(),
@@ -397,7 +403,7 @@ fn merge_as(paths: loader.Table, raw: bool) -> Merged {
     let mut m: u64 = 0;
     while m < paths.size() {
         let path = paths.get(m);
-        let read = loader.read_file(path);
+        let read = if sources.size() == paths.size() { loader.Read { found: true, bytes: sources.get(m) } } else { loader.read_file(path) };
         if !read.found {
             let why: String = "cannot read `{loader.text(path)}`";
             return Merged { ok: false, why: why, text: String.new(), bytes: Vec.new() };

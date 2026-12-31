@@ -1,4 +1,4 @@
-// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
+// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
 // What a C export cannot be: text, generics, reserved and C names.
 pub extern "C" fn text(s: str) {}
 pub extern "C" fn make() -> String { String.new() }
@@ -18,4 +18,9 @@ pub extern "C" fn fdopendir() {}
 pub extern "C" fn openat() {}
 pub extern "C" fn readlinkat() {}
 pub extern "C" fn unlinkat() {}
+// The private descriptor-based incremental cache uses these runtime calls.
+pub extern "C" fn fstat() {}
+pub extern "C" fn geteuid() {}
+pub extern "C" fn mkdirat() {}
+pub extern "C" fn renameat() {}
 depart {}

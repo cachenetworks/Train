@@ -1,0 +1,12 @@
+pub fn main() fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for r in 0u64..500000u64 {
+        let literal = "Train telemetry 🚂 é€: The quick brown fox jumps over the lazy dog. [0123456789] "
+        let message = literal.clone()
+        if r % 2 == 0 { message.push("A") } else { message.push("B") }
+        sum = sum + message.len() + message.byte(0).to_u64() + message.byte(message.len() - 1).to_u64()
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$sum\n")?
+    }
+}

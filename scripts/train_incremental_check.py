@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Exercise actual installed Linux x86-64 Train tool, not a cache model."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from trainself_tool_check import workspace
+
+BIN = None
+
+class Incremental(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="train-incremental-check-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.env = dict(os.environ)
+        for name in ("TRAIN_RT", "TRAIN_CORE", "TRAIN_RAILWAY", "TRAIN_BACKEND", "TRAIN_DEPOT", "TRAIN_REGISTRY", "TRAIN_TOKEN"):
+            self.env.pop(name, None)
+        self.env.update(TRAIN_HOME=str(self.root / "home"), NO_COLOR="1")
+        self.project = self.root / "test-project"
+        self.project.mkdir()
+        (self.project / "src").mkdir()
+        (self.project / "tests").mkdir()
+        self.main = self.project / "src/main.train"
+        self.main.write_text('depart { say(42); }\n')
+        self.manifest = self.project / "manifest.freight"
+        self.manifest.write_text('freight { name: "test-project", version: "0.1.0" }\n')
+        self.cache = self.project / "build/.train-incremental-v1"
+
+    def run_train(self, *args, project=None, env=None, exe=None, success=True):
+        result = subprocess.run([str(exe or BIN / "train"), *args], cwd=project or self.project,
+                                env=self.env | (env or {}), capture_output=True, timeout=45)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        return result
+
+    def train(self, command, *args, **kwargs):
+        return self.run_train(command, "--backend", "native", "--incremental", *args, **kwargs)
+
+    def records(self, directory=None):
+        directory = directory or self.cache
+        if not directory.exists():
+            return {}
+        out = {}
+        for p in directory.iterdir():
+            self.assertRegex(p.name, r"^[0-9a-f]{64}$")
+            self.assertFalse(p.is_symlink())
+            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+            data = p.read_bytes()
+            self.assertEqual(data[:64], p.name.encode())
+            self.assertEqual(data[128:129], b"\n")
+            digest = hashlib.sha256(len(data[129:]).to_bytes(8, "little")+data[129:]).hexdigest()
+            self.assertEqual(data[64:128], digest.encode())
+            out[p.name] = (p.stat().st_mtime_ns, data)
+        return out
+
+    def test_opt_in_and_clean(self):
+        self.run_train("inspect", "--backend", "native", "-q")
+        self.assertFalse(self.cache.exists())
+        self.train("inspect", "-q", "--no-incremental")
+        self.assertFalse(self.cache.exists())
+        self.train("inspect", "-q")
+        before = self.records()
+        self.assertEqual(len(before), 1)
+        self.assertEqual(len(next(iter(before.values()))[1]), 129)
+        self.train("inspect", "-q")
+        self.assertEqual(before, self.records())
+        self.run_train("clean")
+        self.assertFalse(self.cache.exists())
+
+    def test_fresh_diagnostics_and_source_change(self):
+        self.train("inspect", "-q")
+        before = self.records()
+        self.main.write_text('depart { let x: i64 = "wrong"; }\n')
+        inc = self.train("inspect", "--message-format", "json", success=False)
+        cold = self.run_train("inspect", "--backend", "native", "--message-format", "json", success=False)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr), (cold.returncode, cold.stdout, cold.stderr))
+        self.assertEqual(inc.returncode, 1)
+        self.assertEqual(before, self.records())
+        self.main.write_text('depart { say(43); }\n')
+        self.train("inspect", "-q")
+        self.assertEqual(len(self.records()), 2)
+
+    def test_runtime_and_executable_cache(self):
+        a = self.train("depart", "-q")
+        self.assertEqual(a.stdout, b"42\n")
+        before = self.records()
+        self.assertEqual(len(before), 2)
+        self.assertTrue(any(data[129:133] == b"\x7fELF" for _, data in before.values()))
+        b = self.train("depart", "-q")
+        self.assertEqual(b.stdout, a.stdout)
+        self.assertEqual(before, self.records())
+        runtime = self.root / "runtime"
+        shutil.copytree(BIN / "rt", runtime)
+        with (runtime / "rt.ll").open("ab") as f:
+            f.write(b"\n; raw runtime input changed\n")
+        env = {"TRAIN_RT": str(runtime)}
+        self.assertEqual(self.train("depart", "-q", env=env).stdout, b"42\n")
+        after = self.records()
+        self.assertEqual(len(after), 3)
+        self.assertTrue(set(before) < set(after))
+        self.assertEqual(self.train("depart", "-q", env=env).stdout, b"42\n")
+        self.assertEqual(after, self.records())
+
+    def test_compiler_and_manifest_change(self):
+        self.train("inspect", "-q")
+        previous = self.records()
+        self.manifest.write_text('freight { name: "test-project", version: "0.1.1" }\n')
+        self.train("inspect", "-q")
+        self.assertEqual(len(self.records()), 2)
+        alternate = self.root / "different-tool"
+        shutil.copytree(BIN, alternate)
+        with (alternate / "train").open("ab") as f:
+            f.write(b"compiler identity changed")
+        self.train("inspect", "-q", exe=alternate / "train", env={
+            "TRAIN_CORE": str(BIN / "core"), "TRAIN_RAILWAY": str(BIN / "railway")})
+        self.assertEqual(len(self.records()), 3)
+        self.assertTrue(set(previous) < set(self.records()))
+
+    def test_transitive_dependency_change(self):
+        base = self.root / "deps"
+        workspace(str(base))
+        app = base / "app"
+        self.assertEqual(self.train("depart", "-q", project=app).stdout, b"36\n")
+        before = self.records(app / "build/.train-incremental-v1")
+        (base / "units/src/lib.carriage").write_text("carriage units;\npub fn scale(x: i64, k: i64) -> i64 { x * k + 1 }\n")
+        self.assertEqual(self.train("depart", "-q", project=app).stdout, b"49\n")
+        after = self.records(app / "build/.train-incremental-v1")
+        self.assertEqual(len(after), 4)
+        self.assertTrue(set(before) < set(after))
+
+    def test_corruption_and_symlink_fifo_hardlink(self):
+        self.train("inspect", "-q")
+        before = self.records()
+        key = next(iter(before))
+        record = self.cache / key
+        expected = before[key][1]
+        record.write_bytes(b"short")
+        self.train("inspect", "-q")
+        self.assertEqual(record.read_bytes(), expected)
+        outside = self.root / "sentinel"
+        outside.write_bytes(b"must survive")
+        outside.chmod(0o600)
+        for kind in ("symlink", "hardlink", "fifo"):
+            record.unlink()
+            if kind == "symlink":
+                record.symlink_to(outside)
+            elif kind == "hardlink":
+                os.link(outside, record)
+            else:
+                os.mkfifo(record, 0o600)
+            self.train("inspect", "-q")
+            self.assertEqual(outside.read_bytes(), b"must survive")
+            self.assertEqual(self.records()[key][1], expected)
+        record.chmod(0o644)
+        self.train("inspect", "-q")
+        self.assertEqual(self.records()[key][1], expected)
+
+    def test_redirected_cache_directory(self):
+        target = self.root / "outside"
+        target.mkdir(mode=0o700)
+        sentinel = target / "keep"
+        sentinel.write_bytes(b"outside")
+        self.cache.parent.mkdir()
+        self.cache.symlink_to(target, target_is_directory=True)
+        self.train("inspect", "-q")
+        self.assertEqual(list(target.iterdir()), [sentinel])
+        self.assertEqual(sentinel.read_bytes(), b"outside")
+        self.cache.unlink()
+        self.cache.mkdir(mode=0o755)
+        self.train("inspect", "-q")
+        self.assertEqual(list(self.cache.iterdir()), [])
+        self.cache.rmdir()
+        self.cache.parent.rmdir()
+        self.cache.parent.symlink_to(target, target_is_directory=True)
+        self.train("inspect", "-q")
+        self.assertEqual(list(target.iterdir()), [sentinel])
+
+    def test_affected_source_and_unknown_fallback(self):
+        util = self.project / "src/util.carriage"
+        util.write_text("carriage util;\npub fn three() -> i32 { 3 }\n")
+        (self.project / "tests/a.ticket").write_text("board util;\ndepart { assert(util.three() == 3); }\n")
+        (self.project / "tests/b.ticket").write_text("depart { assert(2 + 2 == 4); }\n")
+        result = self.train("test", "--affected-source", "src/util.carriage")
+        self.assertIn(b"Checking 1 test(s)", result.stderr)
+        self.assertIn(b"a.ticket", result.stderr)
+        self.assertNotIn(b"b.ticket", result.stderr)
+        for unknown in ("src/missing.carriage", "src/main.train"):
+            result = self.train("test", "--affected-source", unknown)
+            self.assertIn(b"Checking 2 test(s)", result.stderr)
+        # Failed graph must fall back, and no result is cached.
+        util.write_text("carriage util;\npub fn three() -> i32 { \"x\" }\n")
+        result = self.train("test", "--affected-source", "src/util.carriage", success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"b.ticket", result.stderr)
+        # No ticket-entry scratch file should be created or modified.
+        entry = self.project / "src/ticket-entry.train"
+        entry.write_text("a user's actual file")
+        util.write_text("carriage util;\npub fn three() -> i32 { 3 }\n")
+        self.train("test")
+        self.assertEqual(entry.read_text(), "a user's actual file")
+
+    def test_test_results_never_cached(self):
+        (self.project / "tests/change.ticket").write_text("depart { loop {} }\n")
+        # Runs must execute afresh; timeout changed but compile inputs do not.
+        for timeout in ("1", "2"):
+            result = self.train("test", "--timeout", timeout, success=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(("timed out after " + timeout + "s").encode(), result.stderr)
+
+    def test_parallel_record_writes(self):
+        cmd = [str(BIN / "train"), "inspect", "--backend", "native", "--incremental", "-q"]
+        children = [subprocess.Popen(cmd, cwd=self.project, env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
+        for child in children:
+            _, err = child.communicate(timeout=45)
+            self.assertEqual(child.returncode, 0, err)
+        self.assertEqual(len(self.records()), 1)
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("bin", type=Path)
+    args, other = cli.parse_known_args()
+    BIN = args.bin.resolve()
+    unittest.main(argv=[__file__, *other])

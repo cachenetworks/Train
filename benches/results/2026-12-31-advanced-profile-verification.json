@@ -1,0 +1,654 @@
+{
+  "schema": 1,
+  "verify_only": true,
+  "trainself_sha256": "7e3c365305e0f0dee2d81ee6d18e65edb1de33d6856b864628f3ce8ea30498e8",
+  "clang_version": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix",
+  "profdata_version": "Debian LLVM version 19.1.7\n  Optimized build.\n",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "runs": 0,
+  "warmups": 0,
+  "workloads": {
+    "fib": {
+      "source_sha256": "63d93c124493878f56b3c8e14848ad119df9b6750bbf52390e8f1f9a602eb2c7",
+      "expected_stdout": "fib(35) = 9227465",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "a8fa16396dfd07955799d1cfb1876f28fbf89f31e1f7874e08bb7fec7ce0b82c",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "eeae196c896b99e567bc9558d45d22aca8e9104da0a17d19f548235038ee0cda",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 18880,
+          "sha256": "bb8a61ed63371835a75b3e318478313da65c083b11cbe1163a04780e8573ed41",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 18872,
+          "sha256": "95f97a7a956a90643c9e42a8ae804bc367e0b266bf0da65eb2c5ef61a3fa1790",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72424,
+          "sha256": "309bec54d888fd6bf7ea1f968874898444e7f8f07997ee91831191e984463cca",
+          "checksum_ok": true,
+          "profile_sha256": "83e38870b30d5cab2e0c0f65ac9e7055411c697610d438f6e8adebde6b922b40",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "sieve": {
+      "source_sha256": "3fc607e82cc2bf4f0a6478bc1bcdf19039c4833105120af715fa93e5c66aa216",
+      "expected_stdout": "sieve checksum = 11339997",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72400,
+          "sha256": "2b0d99b46767fe5676583fc3774f897266aba2dfba2ba36d5021c0c208a0ae9e",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 84688,
+          "sha256": "3555779111ead106645c0a90553b2e67c8bc0475f21c911e6c93f6106526c979",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 20472,
+          "sha256": "4e35eb0cca86b4f1f3e10849bf1c0347b5446e6fa648cacf12b6e67a7808bc3d",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 20464,
+          "sha256": "dcafe3b26df6bf3cb6c2dbfc79f393a15f83992a4602290616e9ee697e8ba24a",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 76496,
+          "sha256": "275f2ce44615b9ad152a29f1fe662ef1cb70201e859c7ed01da197838fb06a11",
+          "checksum_ok": true,
+          "profile_sha256": "a4b5d81e05354ecdadc92d4ac99df7b119b6786ef3cdcf1dbecd97fbfebadabe",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "collatz": {
+      "source_sha256": "d2fb601676ee985d584f4935c8adcb3f5d9803ae0b629ced391312f1f7eed525",
+      "expected_stdout": "collatz checksum = 131434424",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72352,
+          "sha256": "deba56f4dcfda86dc98471a09b755bec3cd506a4dc99202d87790dfed368038b",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72352,
+          "sha256": "7cac2ba5e8d25e8399f6ab76fa10213034ad163e7534c5dc41019861f9aa3292",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 18976,
+          "sha256": "a1ed7a12b0b5c5acfd6e15985a1d785bbabd845379cb6d766920f4b0b1b22699",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 18976,
+          "sha256": "f47d422fa0cac717a65cb99b2b5d6f920d7772cc22ff7369c932efe04026eed7",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72400,
+          "sha256": "d3cca4bf21e976197e9a85577d2dfad948fd159c4621e4a355253a269ae715c7",
+          "checksum_ok": true,
+          "profile_sha256": "0452890cf4a2ce9f67e2be9a5101eb6211bb63b981b5100b09fb5d9c873d76d1",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "particles": {
+      "source_sha256": "6aca35fa37e8c4c8d3c2b0b6a55b491c60a029b6b9a4fc71037ad219d0f064cb",
+      "expected_stdout": "particles checksum = 6439622",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72496,
+          "sha256": "6bee8d6a8cc853672b1db9a5754e9ad14e482950692954a83d4fa23750e20e4d",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72496,
+          "sha256": "c0eb61eab8ebc85c7b037aba1c47b0c794a7590a36900abf152c17dd8c6b7b5f",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 20776,
+          "sha256": "9024ab0ecafaa4b5849d33d7e4ea78181fe660e7c9a29ca772ecf4f62983d7dd",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 20768,
+          "sha256": "27743418d330008371938fafea6b84c99f52a5eb0b61cdd9eff46eb544822ed2",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72488,
+          "sha256": "4bad65e719257f7ddc1b2b2049371c2382b649cde4a9e3210e647bde4acb355a",
+          "checksum_ok": true,
+          "profile_sha256": "f915f52244e10ccffe9ae8a87cf699ff2d08ea8b2de74d784218a1ec39942f40",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "array_bulk": {
+      "source_sha256": "db8f3f38a4a026f7c7f108b2aecb3bf60bf1024ee046d15dea594674a99b73de",
+      "expected_stdout": "900000000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72352,
+          "sha256": "6706fb475ba679a5fcd15e7f5481c6335f48c9efea5441cdb7d1f0b490f50b1e",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72352,
+          "sha256": "fb20191795f85c8f4b483cfcf5e8d3cb063aee4088c46c8ce8c829c87a6ee4f6",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 23128,
+          "sha256": "f084319783903916e442f218bf7469a4ded2042539daa413730ae422842d147d",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 23120,
+          "sha256": "1e04beccef3361d5eea1440699a203a504c80f760e188146cffc4a8a315194fe",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72400,
+          "sha256": "4986ccff38c4ba5de2e743fc1fccba0548f67014b4e6e6145b90ace21b94c236",
+          "checksum_ok": true,
+          "profile_sha256": "b99946f950803c935edc769501bfa04ae0a7e61439a4b85a48fa62bf7fe2c993",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "format_int": {
+      "source_sha256": "d0a89c205b543b70bf44b842ddcda45366d438c8adcb5c40b48ce7ae8945791d",
+      "expected_stdout": "173388885",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "7828a880e6c7ad5bb65bdb88a12c229e790b2fe90d44ac43060485b0f3c2c98c",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "d248764ccadf7eeffd6b998fd57cae4b9142f52c86c73e7ebc9473e901edbbbd",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 21256,
+          "sha256": "17f690d4d07fe2551a301fd678b6ea9bb0cef7e3ace295b9ff10b49606d64273",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 21256,
+          "sha256": "43129d67300638d5a1d8715f465b7a9d7a2a39ffd99481f2bde309bfe237d740",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "a73f9efaca8c2223ba75509a76e04c567e8b0304694e8ac25b86622d1085a90d",
+          "checksum_ok": true,
+          "profile_sha256": "b5351d9bba995d7ff8e749dd12d6f8a4a7ac4821551a7193b5ef7f857cc5c2e2",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "utf8_bulk": {
+      "source_sha256": "9251517ff86bba24d1b339187d33b314f950186dbe9e83ed16dd0f4eae80f4d0",
+      "expected_stdout": "297500000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "75f88bfbbd86a16b9dcd4203c7e9bd7592dbb2b00d86c1d20e490462fa8b53a4",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "9cdc690c147e63d3e59867bc0f85bf5c1679cf55b5eb43f08fc63a44195beac3",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 19448,
+          "sha256": "204bb915eaf4803c096352edb7609f8933f0e5c8a9435121a123d1ba421dcd47",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 19440,
+          "sha256": "6bf984292df65943e63dafdd9a909f0aa40929c95cd7505be1687245649b8c31",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "c29a36e898dc011363e9892e1c263c83c5079376031959ac972ca61e6ed1e416",
+          "checksum_ok": true,
+          "profile_sha256": "9b6f2cae783c3f05752edec9ad907629e90121ea709a1b44facb1d42d4ff37d7",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "literal_bulk": {
+      "source_sha256": "ce0fba213f357062cf9fe972ee1f0511a81c331a569763c2d1a9ae67401a0eb3",
+      "expected_stdout": "118250000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "e4e1d368d7094b9a5ef69cd78711aaf5afb74270691f9ae37a1a834be0a25a7c",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "cd3397202ef349ddc1eb189efdd2e03b387a885da96a9823b3a879eb01a8d47d",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 19688,
+          "sha256": "c17083448ee0934b6b36d793f2b09f06bfa01849342905bac7e7948ee2947063",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 19688,
+          "sha256": "3591a86d073e02ebc3dd831c0b355c540c8a2b4cdfc06ce705be399ef20239fc",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 72432,
+          "sha256": "b104009c454f14fd6e0e78d21c8ab310b9ba2e7b1728300991c9389f89571b42",
+          "checksum_ok": true,
+          "profile_sha256": "363382a3401c3ef8543ea05227a4e63f8a18e45056f20387f30b302e32725c3d",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "application-json": {
+      "source_sha256": "e8f3fa222d5495a79121e26e0466d470ca13f2abef71a3928cab7eab540b250b",
+      "expected_stdout": "14460656000",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 109248,
+          "sha256": "b5464f559b8ff8caeda5a73150c10c6dbca3421f8bd6b7326e1002142fdb54a5",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 109248,
+          "sha256": "79b45b90094e4d8d9e0aba8de7d6a0a76eec161e6bafea8e55558ec78f4a59bb",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 54440,
+          "sha256": "e4d3b65834f42ea2f803d1eb2acd251c39c0d6218f9ac2232ab956ad439cb9d7",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 54432,
+          "sha256": "f2939990c23a37bec5b35c92f4865697fb74b563e7a5c9730c3e5c93bea1bf96",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 109296,
+          "sha256": "147c1e575f0c6cd63b3ec0cf35697498a60bdf541e292de48855b2c31d1ae9e2",
+          "checksum_ok": true,
+          "profile_sha256": "cdced97794263694487822b9bf2c2c9db30139170d1e29fa5fb26b215b8073ec",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    },
+    "application-sort": {
+      "source_sha256": "2cdf71adbc0d71724dcf6a451b7e866ab7bf6550ebef37b533b3b84153ec7291",
+      "expected_stdout": "250000 458994699 0",
+      "profiles": {
+        "portable-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "portable"
+          ],
+          "size_bytes": 72384,
+          "sha256": "2c97061e74825f8608565cda69322aae734da74906ff72b4c443f7d9305dd531",
+          "checksum_ok": true
+        },
+        "native-cpu-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--cpu",
+            "native"
+          ],
+          "size_bytes": 72384,
+          "sha256": "e8c460e0f80838ec4ea86fb3999f8600709f161e8c2fb1600da0d3ae0c94ce3b",
+          "checksum_ok": true
+        },
+        "thin-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "thin"
+          ],
+          "size_bytes": 27384,
+          "sha256": "776576d6db90975a61a90c7a2a88c36869a009121e1fd1645610ccd2343aa371",
+          "checksum_ok": true
+        },
+        "full-lto-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--lto",
+            "full"
+          ],
+          "size_bytes": 27424,
+          "sha256": "631acb2c6b3cbeaf6282a3707fd401cacfcb79035638d8591350d347d63496dd",
+          "checksum_ok": true
+        },
+        "pgo-o2": {
+          "flags": [
+            "--opt-level",
+            "2",
+            "--pgo-use",
+            "<merged IR profile>"
+          ],
+          "size_bytes": 76520,
+          "sha256": "ac7e13abde18c59bd365fdd8c44f32386c53f3608dc20368fbab0ede848c2c10",
+          "checksum_ok": true,
+          "profile_sha256": "3876e56c7940bec4b12b4609a4df7c7686ba2a4c9b141891708e981f168ae565",
+          "training": "same checksummed fixture; in-sample"
+        }
+      }
+    }
+  }
+}
