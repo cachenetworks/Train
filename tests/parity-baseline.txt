@@ -277,6 +277,7 @@ run-fail/min_div_neg_one
 run-fail/negate_overflow
 run-fail/negative_index
 run-fail/pointer_null
+run-fail/record_field_projection_bounds
 run-fail/record_slot_replace_bounds
 run-fail/slice_string_bounds
 run-fail/slice_vec_bounds
@@ -421,6 +422,7 @@ run-pass/railway_collections
 run-pass/railway_text_order
 run-pass/raw_name_shadowed
 run-pass/record_box_slab
+run-pass/record_field_projection
 run-pass/record_slot_replace
 run-pass/record_vector_scope_transfer
 run-pass/register_pressure

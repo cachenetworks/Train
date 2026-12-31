@@ -1,0 +1,41 @@
+// An immediate scalar projection may read the live checked record box,
+// but must preserve values across later argument/index effects and keep
+// inline, generic, owning and temporary-collection paths correct.
+struct Row { a: u64, b: i64, c: u64, d: u64 }
+struct Quad { n: i16, ch: char, truth: bool, f: f64 }
+struct Owned { a: u64, b: u64, text: String }
+struct Generic<T> { a: T, b: u64, c: u64 }
+struct Rows { v: Vec<Row> }
+
+fn row(a: u64) -> Row { Row { a: a, b: -7, c: a + 2, d: a + 3 } }
+fn combine(a: u64, b: u64) -> u64 { a * 10 + b }
+fn new_rows() -> Vec<Row> { Vec.from([row(10), row(11)]) }
+
+depart {
+    let mut v = Vec.from([row(1), row(2), row(3)]);
+    assert(v[0].a == 1 && v[1].b == -7 && v[2].d == 6);
+    let snapshot = v.slice(0, 2);
+    // Effectful index reassigns the root; read from its new value exactly once.
+    let mut calls: u64 = 0;
+    let got = v[{ calls += 1; v = new_rows(); 1 }].a;
+    assert(got == 11 && calls == 1 && snapshot[0].a == 1);
+    // The first argument must survive the second argument replacing the vector.
+    assert(combine(v[0].a, { v = Vec.from([row(8)]); v[0].a }) == 108);
+    let mut nested = Rows { v: new_rows() };
+    assert(nested.v[0].d == 13);
+    assert(nested.v[{ nested.v = Vec.from([row(90)]); 0 }].c == 92);
+    let inline = [row(21), row(22)];
+    assert(inline[1].d == 25);
+    assert(new_rows()[0].a == 10);
+
+    let mut q = Vec.from([Quad { n: -123, ch: 'Q', truth: true, f: 1.25 }]);
+    assert(q[0].n == -123 && q[0].ch == 'Q' && q[0].truth && q[0].f == 1.25);
+    q[0] = Quad { n: 321, ch: 'R', truth: false, f: -2.5 };
+    assert(q[0].n == 321 && q[0].ch == 'R' && !q[0].truth && q[0].f == -2.5);
+    let owned = Vec.from([Owned { a: 5, b: 6, text: String.from("kept") }]);
+    assert(owned[0].a == 5 && owned[0].text == String.from("kept"));
+    let mut generic: Vec<Generic<u64>> = Vec.new();
+    generic.push(Generic { a: 7, b: 8, c: 9 });
+    assert(generic[0].a == 7);
+    say("record projection ok");
+}

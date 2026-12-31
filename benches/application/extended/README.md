@@ -109,3 +109,37 @@ allocation callsites; 1→0 ownership replacement callsites).
 Raw receipts: `results/train-record-slot-prototype-cpu0.json`,
 `results/train-record-slot-prototype-cpu8.json`,
 `results/train-record-slot-prototype-heap.json`.
+
+### Checked scalar field-projection experiment
+
+The compiler prototype recognizes an immediate scalar field projection from
+an existing boxed three/four-word plain record. As before, it evaluates
+the collection/index in effect-aware order and calls checked `rt_vec_get`.
+It then reads one scalar from the verified live record box rather than
+copying the whole record. The pointer does not escape. Unknown, inline,
+generic, foreign, and owning types keep the existing fallback.
+
+The deterministic generated-IR fixture verifies one checked lookup, direct
+field address and no whole-record load/store for the eligible projection;
+the owning fallback keeps its aggregate load. The previous compiler fails
+the direct-projection shape assertion. The runtime fixture checks both
+native and clang, evaluation order with collection replacement, copying,
+inline/temporary collections and narrow/float scalar types, and an invalid
+high-bit index's unchanged panic. Full Linux suite: 267/267 native and
+528/528 clang; eight focused memcheck cases pass across both backends.
+
+Same pooled workload, 10 measured rotating runs + 2 warmups, checksummed
+on two cores. Baseline already includes the experimental record-slot reuse.
+Same released 2.5.4 stage-0 compiler, exact same other source/runtime;
+native and portable LLVM O2, Rust 1.85.1 checked:
+
+| CPU | Train native before / after | Train LLVM O2 before / after | Rust checked |
+|---|---:|---:|---:|
+| 0 | 71.47 / 72.31 | 45.39 / 45.81 | 35.54 |
+| 8 | 73.81 / 73.01 | 45.99 / 46.14 | 36.48 |
+
+No meaningful consistent runtime win despite fewer static whole-record
+loads (46→43; exactly 14 checked lookup callsites before and after).
+Keep experimental; further profiling targets the actual hot paths.
+Raw receipts: `results/train-record-projection-prototype-cpu0.json`,
+`results/train-record-projection-prototype-cpu8.json`.

@@ -2888,9 +2888,47 @@ impl Emitter {
                     if eidx != ast.none_id() { return self.enum_value(eidx, fname, Vec.new(), span, id); }
                 }
             },
+            ast.EKind.Index(container, index) => {
+                // For an immediate scalar projection out of a boxed plain
+                // record, the checked element lookup already gives us its
+                // live box. Do not load/store the entire record just to read
+                // one word. The box address never escapes; only the loaded
+                // scalar survives this expression. Inline arrays, unknown
+                // shapes, generics, foreign/owning records keep the old path.
+                let bs = self.path_shape(container, true);
+                let es = self.ecode_sidx(bs.ecode);
+                if !self.loc.debug && bs.kind == 4 && self.inline_local(container) == ast.none_id() &&
+                    self.pooled_record(es) {
+                    let k = self.efield_index(es, fname);
+                    if k != ast.none_id() {
+                        // Same effect-aware evaluation order and checked
+                        // lookup as index_emit, with no additional evaluation.
+                        let at = self.element(container, index);
+                        if at.base.kind != 4 { return self.reject(span); }
+                        let bh = self.targ(at.base);
+                        let ix = self.targ(at.index);
+                        let word = self.rt(String.from("vec_get"), "{bh}, {ix}");
+                        if at.base.ecode != bs.ecode {
+                            let value = self.elem_value(word, at.base.ecode);
+                            return self.field_of_value(value, fname, span);
+                        }
+                        self.serial += 1;
+                        let ptr: String = "%g{self.serial}";
+                        self.line("  {ptr} = inttoptr i64 {word} to ptr");
+                        let info = self.estructs[es as u64];
+                        let g = self.gep(ptr, "%St{es}", k as u64);
+                        let x = self.ld_at(g, String.from("i64"));
+                        return self.temp(x, info.fkinds[k as u64]);
+                    }
+                }
+            },
             _ => {},
         }
         let v = self.expr(base);
+        self.field_of_value(v, fname, span)
+    }
+
+    fn field_of_value(&mut self, v: Value, fname: String, span: token.Span) -> Value {
         if v.sidx == ast.none_id() { return self.reject(span); }
         let k = self.efield_index(v.sidx, fname);
         if k == ast.none_id() { return self.reject(span); }
