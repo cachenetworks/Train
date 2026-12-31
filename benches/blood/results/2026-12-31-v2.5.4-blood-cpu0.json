@@ -1,0 +1,1322 @@
+{
+  "versions": {
+    "Blood": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+    "Train": "2.5.4",
+    "Rust": "rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)",
+    "clang": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: <clang-bin>"
+  },
+  "blood_release": "https://github.com/anomalyco/blood/releases/tag/v0.0.28",
+  "tool_sha256": {
+    "Blood": "988ce52183d0709b86602a9cc49d8a83282b25a636c196c384806868568cba10",
+    "Train": "87b9ca5adbfe4500f8f8628e0708dd98452f803e57b209d0459716e634f1ab76",
+    "Rust": "b4e139165f4f075f9a3fb4b20e7e4898472f08304961706072752d4aa11522b1",
+    "clang": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a"
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "cpu_affinity": 0,
+  "warmups": 2,
+  "runs": 10,
+  "verify_only": false,
+  "workloads": {
+    "fib": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/fib.train",
+          "-o",
+          "<work>/fib/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.4175325779999639,
+        "source_sha256": "63d93c124493878f56b3c8e14848ad119df9b6750bbf52390e8f1f9a602eb2c7",
+        "expected": "fib(35) = 9227465",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.02032161600004656,
+          0.02123102099994867,
+          0.019663411000010456,
+          0.03186826799992559,
+          0.019592196000076,
+          0.019474811999998565,
+          0.020021425999857456,
+          0.018845451000061075,
+          0.01965415600011511,
+          0.020416626000042015
+        ],
+        "size_bytes": 72376,
+        "executable_sha256": "32daa19fdea1062779e9c577e815b99d39c0df96d5816596b1b2435b0f298cbf",
+        "median_seconds": 0.019842418499933956,
+        "p95_seconds": 0.03186826799992559,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 4,
+          "frees": 3,
+          "allocated_bytes": 4528
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/fib.rs",
+          "-o",
+          "<work>/fib/rust"
+        ],
+        "build_seconds": 0.21810774599998695,
+        "source_sha256": "55b0262891053cec63da52f9f11aedaac246ed0c1552546f377db2e45781a853",
+        "expected": "fib(35) = 9227465",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.03490409899995939,
+          0.033911170000010316,
+          0.03636412399987421,
+          0.034975404999840976,
+          0.03703644400002304,
+          0.037315690000014,
+          0.035059879999835175,
+          0.03598332000001392,
+          0.036652296000056594,
+          0.03514898000003086
+        ],
+        "size_bytes": 11390096,
+        "executable_sha256": "01b9a07838e6343f4f080898564725de74b1ca71ee9de1fcd80237101d98014b",
+        "median_seconds": 0.03556615000002239,
+        "p95_seconds": 0.037315690000014,
+        "peak_rss_kib": 924,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/fib/blood-bin"
+        ],
+        "build_seconds": 2.652201998999999,
+        "source_sha256": "b44c5f071d56cbae6de8f0e0605d46a6027c2133501edf7a2aa155dae9b0ca63",
+        "expected": "fib(35) = 9227465",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.021179063000090537,
+          0.020948802000020805,
+          0.02327339699991171,
+          0.020966233999843098,
+          0.02134456799990403,
+          0.021042346000058387,
+          0.02174193600012586,
+          0.0213459240001157,
+          0.02086216499992588,
+          0.022736515000133295
+        ],
+        "size_bytes": 99920,
+        "executable_sha256": "eb4beaa1d37d674a8ad708be3fb67d8891d24060afb1c9fa9c8d2159f3f9bde7",
+        "median_seconds": 0.021261815499997283,
+        "p95_seconds": 0.02327339699991171,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 0,
+          "frees": 0,
+          "allocated_bytes": 0
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/fib.rs",
+          "-o",
+          "<work>/fib/rust-release"
+        ],
+        "build_seconds": 0.12724800399996639,
+        "source_sha256": "55b0262891053cec63da52f9f11aedaac246ed0c1552546f377db2e45781a853",
+        "expected": "fib(35) = 9227465",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.020844823999823348,
+          0.023211880999951973,
+          0.021635539000044446,
+          0.022096760999829712,
+          0.021081403999914983,
+          0.022394011000187675,
+          0.021095191000085833,
+          0.021373074999928576,
+          0.02218153900003017,
+          0.021806580999964353
+        ],
+        "size_bytes": 11389992,
+        "executable_sha256": "4300354ee94b81bc12fe4eb19b1bcdb2764752ef726952c82c4bd4a872090270",
+        "median_seconds": 0.0217210600000044,
+        "p95_seconds": 0.023211880999951973,
+        "peak_rss_kib": 916,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      }
+    },
+    "sieve": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/sieve.train",
+          "-o",
+          "<work>/sieve/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.3550893690000976,
+        "source_sha256": "3fc607e82cc2bf4f0a6478bc1bcdf19039c4833105120af715fa93e5c66aa216",
+        "expected": "sieve checksum = 11339997",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.07135779299983369,
+          0.03769916999999623,
+          0.04793607800002064,
+          0.037765689000025304,
+          0.04660321999995176,
+          0.03789331900020443,
+          0.04593494000005194,
+          0.04193806000012046,
+          0.03817934900007458,
+          0.035432136999816066
+        ],
+        "size_bytes": 72392,
+        "executable_sha256": "3bb1ad732c693491d364e13606b73e6940cb34c9d52948929c05aa65a5deb58e",
+        "median_seconds": 0.04005870450009752,
+        "p95_seconds": 0.07135779299983369,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 3,
+          "frees": 2,
+          "allocated_bytes": 4512
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/sieve.rs",
+          "-o",
+          "<work>/sieve/rust"
+        ],
+        "build_seconds": 0.14682594000009885,
+        "source_sha256": "86c98dbaa67b534bd795e626d6473c6032e02e574e5ffb5f9092908e5730eca3",
+        "expected": "sieve checksum = 11339997",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.07404735099999016,
+          0.06349819799993384,
+          0.07307345200001691,
+          0.06490945800010195,
+          0.06106922399999348,
+          0.06243856099990808,
+          0.07388973599995552,
+          0.06484177599986651,
+          0.061369517000002816,
+          0.06117964899999606
+        ],
+        "size_bytes": 11394136,
+        "executable_sha256": "6577435a3885dfdd2948207f33515b930fdac080229c5246e78dc0822556629d",
+        "median_seconds": 0.06416998699990017,
+        "p95_seconds": 0.07404735099999016,
+        "peak_rss_kib": 1092,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/sieve/blood-bin"
+        ],
+        "build_seconds": 2.7439745450001283,
+        "source_sha256": "1eeb66af1d11c5706c7e269b95ace745d107ce2d934f1e67f59d58c0f81c2e9b",
+        "expected": "sieve checksum = 11339997",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.06059801299988976,
+          0.07224927500010381,
+          0.07114735699997254,
+          0.05964091999999255,
+          0.06978906099993765,
+          0.07344667699999263,
+          0.06609871699993164,
+          0.06242745000008654,
+          0.06385783300015646,
+          0.061208111000041754
+        ],
+        "size_bytes": 100112,
+        "executable_sha256": "76874fc9b09698b6d9bb532f2e684ba24861a35f61d1a0c7611446f9bedb2374",
+        "median_seconds": 0.06497827500004405,
+        "p95_seconds": 0.07344667699999263,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 6,
+          "frees": 6,
+          "allocated_bytes": 447
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/sieve.rs",
+          "-o",
+          "<work>/sieve/rust-release"
+        ],
+        "build_seconds": 0.20025404500006516,
+        "source_sha256": "86c98dbaa67b534bd795e626d6473c6032e02e574e5ffb5f9092908e5730eca3",
+        "expected": "sieve checksum = 11339997",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.06548795300000165,
+          0.06597006400011196,
+          0.07600667499991687,
+          0.07400118600003225,
+          0.0653374679998251,
+          0.062077784999928554,
+          0.07194511200009401,
+          0.06719817199996214,
+          0.06539020300010634,
+          0.06490987799998038
+        ],
+        "size_bytes": 11389936,
+        "executable_sha256": "96581db7cb6df3ced46bde9dc88de8a18f99745153a9c1da4d55b52edb4a1e90",
+        "median_seconds": 0.06572900850005681,
+        "p95_seconds": 0.07600667499991687,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      }
+    },
+    "collatz": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/collatz.train",
+          "-o",
+          "<work>/collatz/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.36326339799984453,
+        "source_sha256": "d2fb601676ee985d584f4935c8adcb3f5d9803ae0b629ced391312f1f7eed525",
+        "expected": "collatz checksum = 131434424",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.12178217900009258,
+          0.11480488400002287,
+          0.1137889050000922,
+          0.11812258999998448,
+          0.11005313800001204,
+          0.11490909799999827,
+          0.11538040800019189,
+          0.11420399200005704,
+          0.12346474799983298,
+          0.1145616040000732
+        ],
+        "size_bytes": 72344,
+        "executable_sha256": "9d8fb4a3104c34bad9e937e6ca56835f1c367022efff2e4ddd1dc197251bebbe",
+        "median_seconds": 0.11485699100001057,
+        "p95_seconds": 0.12346474799983298,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 3,
+          "frees": 2,
+          "allocated_bytes": 4512
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/collatz.rs",
+          "-o",
+          "<work>/collatz/rust"
+        ],
+        "build_seconds": 0.14443592300017372,
+        "source_sha256": "df872a26bd8ab34f9ec2e603923b641833493bc78f010f5f484d409e3ae516c1",
+        "expected": "collatz checksum = 131434424",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.17568687299990415,
+          0.17812122600003022,
+          0.1731689020000431,
+          0.19179928400012614,
+          0.18141333600010512,
+          0.17361967400006506,
+          0.17306015200006186,
+          0.19567675400003282,
+          0.17644932500002142,
+          0.1794500920000246
+        ],
+        "size_bytes": 11394240,
+        "executable_sha256": "69d4342318ee6666f0613847f8441d68f10acf8859945529049a569339b7b5bc",
+        "median_seconds": 0.17728527550002582,
+        "p95_seconds": 0.19567675400003282,
+        "peak_rss_kib": 1056,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/collatz/blood-bin"
+        ],
+        "build_seconds": 2.9447061620001023,
+        "source_sha256": "43a8adb377223984084bc686697614cb9042a383fc4b2df8e505e5c44b9921c5",
+        "expected": "collatz checksum = 131434424",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.17845410900008574,
+          0.18268777799994496,
+          0.17911011099999996,
+          0.18790145500020117,
+          0.17720800100005363,
+          0.17447294900011912,
+          0.19756338499996673,
+          0.16813765299980332,
+          0.1667568829998345,
+          0.17797393799992278
+        ],
+        "size_bytes": 100048,
+        "executable_sha256": "fa222b2b732b31de5c22e8482b3f3287cca401ca49987da46a8a285c2a7cc615",
+        "median_seconds": 0.17821402350000426,
+        "p95_seconds": 0.19756338499996673,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 6,
+          "frees": 6,
+          "allocated_bytes": 451
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/collatz.rs",
+          "-o",
+          "<work>/collatz/rust-release"
+        ],
+        "build_seconds": 0.15507069699992826,
+        "source_sha256": "df872a26bd8ab34f9ec2e603923b641833493bc78f010f5f484d409e3ae516c1",
+        "expected": "collatz checksum = 131434424",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.1088575479998326,
+          0.10780113400005575,
+          0.11407241700021586,
+          0.11630268699991575,
+          0.11250952499995037,
+          0.11382439799990607,
+          0.1130306490001658,
+          0.10768197799984591,
+          0.10967170200001419,
+          0.10793491200001881
+        ],
+        "size_bytes": 11389944,
+        "executable_sha256": "132657bd6885537525a89f4012dfcc85016efec6301334943846e1e939890e88",
+        "median_seconds": 0.11109061349998228,
+        "p95_seconds": 0.11630268699991575,
+        "peak_rss_kib": 1088,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      }
+    },
+    "particles": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/particles.train",
+          "-o",
+          "<work>/particles/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.3594413370001348,
+        "source_sha256": "6aca35fa37e8c4c8d3c2b0b6a55b491c60a029b6b9a4fc71037ad219d0f064cb",
+        "expected": "particles checksum = 6439622",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.02182607600002484,
+          0.018373307000047134,
+          0.01901832499993361,
+          0.018405715999961103,
+          0.018884386000081577,
+          0.0187518899999759,
+          0.01830876300005002,
+          0.019085485000005065,
+          0.018760433999887027,
+          0.019329397000092285
+        ],
+        "size_bytes": 72488,
+        "executable_sha256": "605791c0001e2f59d4464ca26d7cddf9c2b4a496d6e24349daabd0ae33e45d98",
+        "median_seconds": 0.018822409999984302,
+        "p95_seconds": 0.02182607600002484,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 3,
+          "frees": 2,
+          "allocated_bytes": 4512
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/particles.rs",
+          "-o",
+          "<work>/particles/rust"
+        ],
+        "build_seconds": 0.1674875680000696,
+        "source_sha256": "3152b80ec1599c2b34e740a56d7efec830b4b22faa1eb1cd3d3a70bbd662357c",
+        "expected": "particles checksum = 6439622",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.027247486999840476,
+          0.02490039200006322,
+          0.021060138999928313,
+          0.02449615199998334,
+          0.021778234999828783,
+          0.02197037999985696,
+          0.02493840699980865,
+          0.022216824999986784,
+          0.021560639999961495,
+          0.022385297000028004
+        ],
+        "size_bytes": 11394496,
+        "executable_sha256": "af2e32c2cd9df45b68edce7c3e2db35993e33899c6ce6021da45efbbe0e47bbe",
+        "median_seconds": 0.022301061000007394,
+        "p95_seconds": 0.027247486999840476,
+        "peak_rss_kib": 1092,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/particles/blood-bin"
+        ],
+        "build_seconds": 3.0326426819999597,
+        "source_sha256": "62a9e6f3ef92e5860b871ae9d1bf8059662072936fea648eb8cab6ce95f71b36",
+        "expected": "particles checksum = 6439622",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.031521764999979496,
+          0.029695883999920625,
+          0.030079674000035084,
+          0.03157685700011825,
+          0.03594276100011484,
+          0.031142611999939618,
+          0.030346910999924148,
+          0.03006677500002297,
+          0.028964888000018618,
+          0.030569811999839658
+        ],
+        "size_bytes": 103376,
+        "executable_sha256": "6a269d8eb04b3792c0bcfd8527a7ad4f77be962acfbf764e0eb52c2576a0f942",
+        "median_seconds": 0.030458361499881903,
+        "p95_seconds": 0.03594276100011484,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 6,
+          "frees": 6,
+          "allocated_bytes": 455
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/particles.rs",
+          "-o",
+          "<work>/particles/rust-release"
+        ],
+        "build_seconds": 0.17866665400015336,
+        "source_sha256": "3152b80ec1599c2b34e740a56d7efec830b4b22faa1eb1cd3d3a70bbd662357c",
+        "expected": "particles checksum = 6439622",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.021246284999961063,
+          0.022625778000019636,
+          0.019100598000022728,
+          0.021750112999825433,
+          0.020421701000032044,
+          0.02024234400005298,
+          0.020392627000092034,
+          0.021668432000069515,
+          0.01969153400000323,
+          0.0203314269999737
+        ],
+        "size_bytes": 11390192,
+        "executable_sha256": "22f33c99179290ab066d7ffea02c95961f5952263086df11052c7a848286de76",
+        "median_seconds": 0.02040716400006204,
+        "p95_seconds": 0.022625778000019636,
+        "peak_rss_kib": 1056,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      }
+    },
+    "array_bulk": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/array_bulk.train",
+          "-o",
+          "<work>/array_bulk/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.3640664829999878,
+        "source_sha256": "db8f3f38a4a026f7c7f108b2aecb3bf60bf1024ee046d15dea594674a99b73de",
+        "expected": "900000000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.02001173899998321,
+          0.020058127999845965,
+          0.020246877999852586,
+          0.020322240000041347,
+          0.020961659000022337,
+          0.02063193900016813,
+          0.03352142799985813,
+          0.021777991999897495,
+          0.01929457400001411,
+          0.019941444000096453
+        ],
+        "size_bytes": 72344,
+        "executable_sha256": "ffb72517d6ba02b7ea0f1d6f4eaba3a4f3abb94b9046c1e5d128a37b388825ea",
+        "median_seconds": 0.020284558999946967,
+        "p95_seconds": 0.03352142799985813,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 30004,
+          "frees": 30002,
+          "allocated_bytes": 983045008
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/array_bulk.rs",
+          "-o",
+          "<work>/array_bulk/rust"
+        ],
+        "build_seconds": 0.15491984599998432,
+        "source_sha256": "e27bb6d396dd921ff523e9b3d230848c6e512a371ee525049d240623187561c2",
+        "expected": "900000000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.040241521000098146,
+          0.048183179000034215,
+          0.03887445099985598,
+          0.04502028000001701,
+          0.04741187300010097,
+          0.039125442999875304,
+          0.04060609700013629,
+          0.039901656999973056,
+          0.039335855999979685,
+          0.03795825900010641
+        ],
+        "size_bytes": 11394392,
+        "executable_sha256": "1a0ef17744de90b509a37b5d516db9e0801f4df1cf63ca09b3245262c3ff3733",
+        "median_seconds": 0.0400715890000356,
+        "p95_seconds": 0.048183179000034215,
+        "peak_rss_kib": 1096,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/array_bulk/blood-bin"
+        ],
+        "build_seconds": 3.020500990000073,
+        "source_sha256": "3e9414b41bbb15424cbfca28a17745533689f53ab7dd6e6c7e1f183d09fa20af",
+        "expected": "900000000",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.07575373700001364,
+          0.07606324700009282,
+          0.07722378900007243,
+          0.07879919100014376,
+          0.08309686600000532,
+          0.0739400720001413,
+          0.07559399900014796,
+          0.07636590499987506,
+          0.07625604299983024,
+          0.07479712500003188
+        ],
+        "size_bytes": 103312,
+        "executable_sha256": "9900e0d59c7d5e305be411461129ed2671fa0837c641d881e8287934d386e7bb",
+        "median_seconds": 0.07615964499996153,
+        "p95_seconds": 0.08309686600000532,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 0,
+          "frees": 0,
+          "allocated_bytes": 0
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/array_bulk.rs",
+          "-o",
+          "<work>/array_bulk/rust-release"
+        ],
+        "build_seconds": 0.14506269799994698,
+        "source_sha256": "e27bb6d396dd921ff523e9b3d230848c6e512a371ee525049d240623187561c2",
+        "expected": "900000000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.04385985600015374,
+          0.04541953300008572,
+          0.04456964099995275,
+          0.046388422000063656,
+          0.05137482000009186,
+          0.06803559100012535,
+          0.048226813999917795,
+          0.04587188499999684,
+          0.04743866200010416,
+          0.053274400999953286
+        ],
+        "size_bytes": 11390200,
+        "executable_sha256": "d3e4828fa9e122eeb8341daf98ac08c0d66221e0ab9ca85cde77813d002f6f46",
+        "median_seconds": 0.04691354200008391,
+        "p95_seconds": 0.06803559100012535,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 3096
+        }
+      }
+    },
+    "format_int": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/format_int.train",
+          "-o",
+          "<work>/format_int/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.39717972399989776,
+        "source_sha256": "d0a89c205b543b70bf44b842ddcda45366d438c8adcb5c40b48ce7ae8945791d",
+        "expected": "173388885",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.04935501500017381,
+          0.04905758200015953,
+          0.04843278399994233,
+          0.057494470999927216,
+          0.04914224900016961,
+          0.04788790399993559,
+          0.048703525999826525,
+          0.05865747200004989,
+          0.04932537200011211,
+          0.04995275900000706
+        ],
+        "size_bytes": 72376,
+        "executable_sha256": "75afe778c96420b200e05f37ce1bfe801e376a80a5960d5d7edffd18256f3c2a",
+        "median_seconds": 0.04923381050014086,
+        "p95_seconds": 0.05865747200004989,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 3,
+          "frees": 2,
+          "allocated_bytes": 4608
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/format_int.rs",
+          "-o",
+          "<work>/format_int/rust"
+        ],
+        "build_seconds": 0.297575150999819,
+        "source_sha256": "2147f9c83481103ce49cc5fdbbc1d1a87ef04a93d77d304d293747e05f2e51dd",
+        "expected": "173388885",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.12386942800003453,
+          0.12396027399995546,
+          0.1280861749999076,
+          0.13390904199991382,
+          0.12400670199986052,
+          0.1213668069999585,
+          0.1223012559999006,
+          0.1363473230001091,
+          0.1252729889999955,
+          0.13842937499998698
+        ],
+        "size_bytes": 11394944,
+        "executable_sha256": "b2f93c4e2e56abe838f290c8454feb796463980486e862cd5ed42944cb3b49b6",
+        "median_seconds": 0.12463984549992801,
+        "p95_seconds": 0.13842937499998698,
+        "peak_rss_kib": 1104,
+        "heap": {
+          "allocations": 4000008,
+          "frees": 4000008,
+          "allocated_bytes": 189225326
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/format_int/blood-bin"
+        ],
+        "build_seconds": 2.90852907600015,
+        "source_sha256": "b7e4c1f0ba0a1eacb539662dab4d184a3d7bdc4d710e14f5324f599b9d144c8c",
+        "expected": "173388885",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.07456499899990376,
+          0.07249382999998488,
+          0.0793065050002042,
+          0.0803336159999617,
+          0.07883059799996772,
+          0.07149826199997733,
+          0.07727893099990979,
+          0.08234417899984692,
+          0.07463354199990135,
+          0.07466729299994768
+        ],
+        "size_bytes": 103184,
+        "executable_sha256": "a3ccb0d0d9db5499a094d8d4bbd41ac528a517c5f6a3a16c5213813463883f0c",
+        "median_seconds": 0.07597311199992873,
+        "p95_seconds": 0.08234417899984692,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 8,
+          "frees": 8,
+          "allocated_bytes": 633
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/format_int.rs",
+          "-o",
+          "<work>/format_int/rust-release"
+        ],
+        "build_seconds": 0.1610304929999984,
+        "source_sha256": "2147f9c83481103ce49cc5fdbbc1d1a87ef04a93d77d304d293747e05f2e51dd",
+        "expected": "173388885",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.12434756800007563,
+          0.13021613000000798,
+          0.13108778500009066,
+          0.1394671319999361,
+          0.13281879600003776,
+          0.12413559299989174,
+          0.12796214300010433,
+          0.1434519930000988,
+          0.13072566499999994,
+          0.1453915170000073
+        ],
+        "size_bytes": 11394840,
+        "executable_sha256": "6e818141c5e289129a85ed8bcaa2d6df643cc11ca1491d4ef575855c2d5d5543",
+        "median_seconds": 0.1309067250000453,
+        "p95_seconds": 0.1453915170000073,
+        "peak_rss_kib": 1092,
+        "heap": {
+          "allocations": 4000008,
+          "frees": 4000008,
+          "allocated_bytes": 189225326
+        }
+      }
+    },
+    "utf8_bulk": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/utf8_bulk.train",
+          "-o",
+          "<work>/utf8_bulk/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.3469381429999885,
+        "source_sha256": "9251517ff86bba24d1b339187d33b314f950186dbe9e83ed16dd0f4eae80f4d0",
+        "expected": "297500000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.0335425309999664,
+          0.09428921999983686,
+          0.030286249000027965,
+          0.03222103500002049,
+          0.03179841500013936,
+          0.03169055600005777,
+          0.03181396900004074,
+          0.03407359499988161,
+          0.030137424000031388,
+          0.02945610000006127
+        ],
+        "size_bytes": 72376,
+        "executable_sha256": "918d089803364424624f26e7b657cc02c501086fb74000ba56dca7754340f7b3",
+        "median_seconds": 0.03180619200009005,
+        "p95_seconds": 0.09428921999983686,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 8,
+          "frees": 7,
+          "allocated_bytes": 5488
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/utf8_bulk.rs",
+          "-o",
+          "<work>/utf8_bulk/rust"
+        ],
+        "build_seconds": 0.16778548299998874,
+        "source_sha256": "c3ef4223bfd988bab6baf9fbab3450928c71e0b4747caa4cbf88725e9d8c53d9",
+        "expected": "297500000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.04855302800001482,
+          0.04811084499988283,
+          0.04768854599979022,
+          0.04657129000020177,
+          0.045497510000132024,
+          0.04522883900017405,
+          0.048423732999935964,
+          0.04740575899995747,
+          0.04471232100013367,
+          0.04429028300000937
+        ],
+        "size_bytes": 11394360,
+        "executable_sha256": "1a2410dc13db34ef07414d189583a2d6be4be9fcb04e7345c6e70063e89383bd",
+        "median_seconds": 0.04698852450007962,
+        "p95_seconds": 0.04855302800001482,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 3500008,
+          "frees": 3500008,
+          "allocated_bytes": 508003096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/utf8_bulk/blood-bin"
+        ],
+        "build_seconds": 2.796780692999846,
+        "source_sha256": "7adfae598e6f976fb3affe006ef6a42b10e8d70455467bab46c2975db516ab26",
+        "expected": "297500000",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.08095420300014666,
+          0.07793266299995594,
+          0.07967677000010553,
+          0.07907587399995464,
+          0.07724357699999018,
+          0.07880614300006528,
+          0.07791055999996388,
+          0.0781252089998361,
+          0.07730868399994506,
+          0.08038031399996726
+        ],
+        "size_bytes": 100432,
+        "executable_sha256": "580590b0b1e0e4645a43fe439d7d75e7e818a456b49d8d4b8f4ee02d4736993d",
+        "median_seconds": 0.07846567599995069,
+        "p95_seconds": 0.08095420300014666,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 12,
+          "frees": 12,
+          "allocated_bytes": 1623
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/utf8_bulk.rs",
+          "-o",
+          "<work>/utf8_bulk/rust-release"
+        ],
+        "build_seconds": 0.18328855899994778,
+        "source_sha256": "c3ef4223bfd988bab6baf9fbab3450928c71e0b4747caa4cbf88725e9d8c53d9",
+        "expected": "297500000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.04748245899986614,
+          0.04997201699984544,
+          0.055545741000059934,
+          0.04667615199991815,
+          0.04640643299990188,
+          0.04708343899983447,
+          0.05426936200001364,
+          0.045843915999967066,
+          0.045655675000034535,
+          0.044070345999898564
+        ],
+        "size_bytes": 11390160,
+        "executable_sha256": "154a3dae7db6c4056bf8886eeadb9d514f572729917e859ad2641e1d01a8918e",
+        "median_seconds": 0.04687979549987631,
+        "p95_seconds": 0.055545741000059934,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 3500008,
+          "frees": 3500008,
+          "allocated_bytes": 508003096
+        }
+      }
+    },
+    "literal_bulk": {
+      "Train": {
+        "build_command": [
+          "<trainself>",
+          "<repo>/benches/literal_bulk.train",
+          "-o",
+          "<work>/literal_bulk/train",
+          "--link",
+          "-O2"
+        ],
+        "build_seconds": 0.3520979479999369,
+        "source_sha256": "ce0fba213f357062cf9fe972ee1f0511a81c331a569763c2d1a9ae67401a0eb3",
+        "expected": "118250000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.00676319300009709,
+          0.006493662999901062,
+          0.006043752999858043,
+          0.005899197999951866,
+          0.005957783999974708,
+          0.005738867999980357,
+          0.005649817000175972,
+          0.005961540000043897,
+          0.007096178999972835,
+          0.006342967000136923
+        ],
+        "size_bytes": 72376,
+        "executable_sha256": "5d4696613c67baf0be460c3024d4c9190effc1ba0a3386f996bb3054b0e7d3bd",
+        "median_seconds": 0.00600264649995097,
+        "p95_seconds": 0.007096178999972835,
+        "peak_rss_kib": 640,
+        "heap": {
+          "allocations": 3,
+          "frees": 2,
+          "allocated_bytes": 4608
+        }
+      },
+      "Rust checked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=on",
+          "<repo>/benches/reference/literal_bulk.rs",
+          "-o",
+          "<work>/literal_bulk/rust"
+        ],
+        "build_seconds": 0.15546046800000113,
+        "source_sha256": "64a569391811c4743c8ec2ae086c5c768b441812581503fcddb4b847c21a6c42",
+        "expected": "118250000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.013691054999981134,
+          0.013405885999873135,
+          0.01435906899996553,
+          0.01322194399995169,
+          0.013239818999863928,
+          0.012912782000057632,
+          0.01624508099985178,
+          0.01377652900009707,
+          0.014184976000024108,
+          0.013662658999919586
+        ],
+        "size_bytes": 11394176,
+        "executable_sha256": "3c1da04a23ab4778f3b60c2db3b1e8ad5d176a75531439d40ded8bee6ecc708a",
+        "median_seconds": 0.01367685699995036,
+        "p95_seconds": 0.01624508099985178,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 1000008,
+          "frees": 1000008,
+          "allocated_bytes": 129003096
+        }
+      },
+      "Blood": {
+        "build_command": [
+          "<blood>",
+          "build",
+          "main.blood",
+          "--release",
+          "--opt",
+          "2",
+          "--lto",
+          "off",
+          "--offline",
+          "-o",
+          "<work>/literal_bulk/blood-bin"
+        ],
+        "build_seconds": 2.7070625349999773,
+        "source_sha256": "a87b4e922df88d5b888e4c0376dd45decb94ebfb7b683f465663f47f12beb9a4",
+        "expected": "118250000",
+        "build_returncode": 0,
+        "build_stderr": "blood: ignoring cache directory \"<home>/.cache\" (parent directory is not writable); using \"/tmp/blood-cache-1000\"\n",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.006982268999990993,
+          0.006581723000181228,
+          0.007809554999994361,
+          0.006634531000145216,
+          0.007820956999921691,
+          0.006496626999933142,
+          0.007604655000022831,
+          0.0065430049999122275,
+          0.00686423799993463,
+          0.007633187999999791
+        ],
+        "size_bytes": 100304,
+        "executable_sha256": "5564dbe982f7130406a58a9956d3a1761bdf87b4b4ce7947cc28f9920d9c3ebe",
+        "median_seconds": 0.0069232534999628115,
+        "p95_seconds": 0.007820956999921691,
+        "peak_rss_kib": 512,
+        "heap": {
+          "allocations": 7,
+          "frees": 7,
+          "allocated_bytes": 565
+        }
+      },
+      "Rust unchecked": {
+        "build_command": [
+          "<rustc>",
+          "-O",
+          "-C",
+          "overflow-checks=off",
+          "<repo>/benches/reference/literal_bulk.rs",
+          "-o",
+          "<work>/literal_bulk/rust-release"
+        ],
+        "build_seconds": 0.2063736739999058,
+        "source_sha256": "64a569391811c4743c8ec2ae086c5c768b441812581503fcddb4b847c21a6c42",
+        "expected": "118250000",
+        "build_returncode": 0,
+        "build_stderr": "",
+        "checksum_ok": true,
+        "samples_seconds": [
+          0.014278483999987657,
+          0.014251464999915697,
+          0.013262111999893023,
+          0.013034283000024516,
+          0.013034463999929358,
+          0.01327315899993664,
+          0.01611479700000018,
+          0.013805191000074046,
+          0.01371698900015872,
+          0.0181215830000383
+        ],
+        "size_bytes": 11394072,
+        "executable_sha256": "36fc27e9220d64d126006dc6eb22a72b64295b7b789a07ff88b5d29636757a57",
+        "median_seconds": 0.013761090000116383,
+        "p95_seconds": 0.0181215830000383,
+        "peak_rss_kib": 1052,
+        "heap": {
+          "allocations": 1000008,
+          "frees": 1000008,
+          "allocated_bytes": 129003096
+        }
+      }
+    }
+  },
+  "available_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ]
+}

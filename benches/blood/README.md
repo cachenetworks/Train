@@ -19,3 +19,23 @@ Choose an allowed, otherwise idle CPU; don't run benchmarks alongside compiler b
 Every executable is checked once before measurements and again on every warmup, measured and instrumented run. The rotation changes the starting compiler each round. Medians and nearest-rank p95 are reported for every profile, including losses; Train speedup >1 means Train is faster than that profile. The JSON includes every sample. GNU time peak resident memory and optional Valgrind Memcheck aggregate heap events come from separate untimed passes, not the timed runs. Valgrind heap counts measure intercepted allocator calls, not logical allocations inside custom arenas. Missing counters are explicit nulls; incomplete/error runs do not establish performance. Compiler build seconds are single-build observations, not cold-cache compilation guarantees. `--verify-only` makes no formal performance measurements.
 
 Tests: `python -m unittest discover -s benches -p test_run_blood.py`.
+
+## Released Train 2.5.4 baseline
+
+The two checked-in receipts use the exact 2.5.4 Linux release compiler,
+Blood v0.0.28, Rust 1.85.1 and clang 19.1.7 on AMD EPYC 9V45, with 10 rotating
+measured runs + 2 warmups on each of CPU 0 and CPU 8. All 64 compiler/workload
+rows (32 per core) matched the independently pinned outputs. Train O2 beat
+Blood's O2 release profile in all eight workloads in both cohorts, with
+median ratios 1.07–3.85× across the cohorts. The first cohort also includes
+separate GNU time peak RSS and Valgrind-observed heap events (all measurements
+available; no memcheck errors). The second cohort repeats timing and RSS;
+heap counters are explicitly null because that pass was not requested.
+
+Rust checked compilation was faster than Train on these fixtures, ordinary
+Rust won Collatz, and Blood's allocation behavior on the fixed-array workload
+was better (0 intercepted allocator calls vs Train's ~30,000). The comparison
+is workload- and configuration-specific; no claim of identical language-wide
+safety or superiority. Local install/temp paths in receipts are normalized,
+while command flags, source/executable hashes and all numeric measurements
+are preserved.
