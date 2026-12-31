@@ -80,6 +80,19 @@ def cpu_model():
                 return line.split(":", 1)[1].strip()
     return platform.processor() or None
 
+def portable_receipt(value, replacements):
+    if isinstance(value, str):
+        for before, after in sorted(replacements.items(), key=lambda item: -len(item[0])):
+            if before:
+                value = value.replace(before, after)
+        return value
+    if isinstance(value, list):
+        return [portable_receipt(v, replacements) for v in value]
+    if isinstance(value, dict):
+        return {k: portable_receipt(v, replacements) for k, v in value.items()}
+    return value
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--trainself", default=os.getenv("TRAINSELF", "trainself"))
@@ -104,6 +117,10 @@ def main():
             p.error("CPU affinity unavailable")
         os.sched_setaffinity(0, {args.cpu})
     train, rust, clang = map(resolve, (args.trainself, args.rustc, args.clang))
+    gnu_time = shutil.which("time")
+    if gnu_time:
+        version = subprocess.run([gnu_time,"--version"],capture_output=True,text=True,timeout=10)
+        if version.returncode or "GNU Time" not in version.stdout: gnu_time = None
     env = dict(os.environ)
     env.pop("TRAIN_STATS", None)
     env["TRAIN_CLANG"] = clang
@@ -117,8 +134,10 @@ def main():
         v = subprocess.run([exe, "--version"], env=env, capture_output=True,
                            text=True, timeout=30)
         result["toolchain"][name] = {"path": exe, "sha256": digest(exe),
-                                    "version": v.stdout.strip() if v.returncode == 0 else None}
+                                    "version": "\n".join(line for line in v.stdout.strip().splitlines() if not line.startswith("InstalledDir:")) if v.returncode == 0 else None}
+    replacements = {train:"<trainself>", rust:"<rustc>", clang:"<clang>", str(Path.home()):"<home>"}
     with tempfile.TemporaryDirectory(prefix="train-extended-") as tmp:
+        replacements[tmp] = "<work>"
         for name, cwd, tr, rs, expected in build_fixtures(Path(tmp)):
             flags = ["--opt-level", "2"] if args.typed_opt_flags else ["--link", "-O2"]
             cmds = {
@@ -165,18 +184,13 @@ def main():
                     ent.update(runtime_median_ms=statistics.median(values),
                                runtime_p95_ms=p95(values), runtime_min_ms=min(values))
                     ent["peak_rss_kib"] = None
-                    if platform.system() == "Linux":
-                        # Run a fresh helper for each executable: RUSAGE_CHILDREN
-                        # reports a cumulative maximum, so using this process
-                        # would incorrectly inherit compiler/previous run peaks.
-                        helper = ("import json,resource,subprocess,sys;"
-                                  "p=subprocess.run([sys.argv[1]],capture_output=True,text=True,check=True,timeout=280);"
-                                  "print(json.dumps({'stdout':p.stdout,'rss':resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}))")
-                        proc, _ = call([sys.executable, "-c", helper, str(cwd / label)], cwd, env)
-                        data = json.loads(proc.stdout)
-                        if data["stdout"].strip() != expected:
-                            raise ValueError(f"RSS run produced unexpected output: {data['stdout']!r}")
-                        ent["peak_rss_kib"] = data["rss"]
+                    if platform.system() == "Linux" and gnu_time:
+                        # GNU time measures the executable, not Python's forked
+                        # helper high-water memory before exec. No guessed RSS.
+                        rssfile = cwd / "rss.txt"
+                        proc, _ = call([gnu_time,"-f","%M","-o",str(rssfile),str(cwd/label)],cwd,env)
+                        verify(proc,expected)
+                        ent["peak_rss_kib"] = int(rssfile.read_text().strip())
             if args.valgrind:
                 for label in cmds:
                     log = cwd / "valgrind.log"
@@ -188,7 +202,7 @@ def main():
                     verify(proc, expected)
                     receipt["executables"][label]["valgrind_heap"] = heap_usage(log.read_text())
             result["workloads"][name] = receipt
-    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    args.output.write_text(json.dumps(portable_receipt(result, replacements), indent=2) + "\n")
 
 if __name__ == "__main__":
     main()

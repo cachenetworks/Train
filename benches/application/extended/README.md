@@ -46,8 +46,28 @@ arithmetic and runtime checks remain enabled. Every process must match the oracl
 Train also must report zero live strings, vectors and boxes. Verification mode never
 reports speed. Measurement mode records single-build wall time (not a statistically
 robust compile benchmark), binary size including runtime/debug overhead, rotating
-whole-process runtime samples and median/p95, and separate Linux peak RSS (per-executable isolated child resource usage)
+whole-process runtime samples and median/p95, and separate Linux peak RSS (GNU time in PATH, otherwise null)
 when available. Optional Valgrind reports observed process heap traffic (including
 runtime overhead, not language-level pool allocations). Keep raw receipts with exact
 compiler/source digests, affinity and hardware details when reporting comparisons.
 No timing conclusions should be drawn from a busy shared host.
+
+### Released 2.5.4 baseline, CPU 0
+
+The recorded Linux cohort `results/train-2.5.4-cpu0.json` contains 7 rotating
+runs and 2 warmups per executable. Matching outputs and clean memcheck runs
+were verified for all ten variants. Representative median milliseconds:
+
+| Workload | Train native | Train clang O2 | Rust checked |
+|---|---:|---:|---:|
+| UTF-8 value-copy | 33.13 | 10.30 | 7.62 |
+| UTF-8 borrowed receiver | 27.48 | 9.13 | 6.14 |
+| Pooled hash/sorted search | 76.16 | 45.84 | 34.48 |
+
+The Rust explicit owned-copy UTF-8 comparison was 7.50 ms (same checksum).
+The borrowed Train fixture reduced process allocator traffic from 68 calls
+and 8,524,176 bytes to 4 calls and 135,568 bytes, while the pooled Train
+fixture remains allocation-heavy (6,694 calls versus 45 for the checked Rust
+reference). These are improvement targets, not a claim of beating Rust on
+these larger workloads. Peak RSS comes from GNU time's untimed runs; all
+raw samples plus source/tool hashes are retained.
