@@ -1,0 +1,10 @@
+// panic: attempt to add with overflow
+fn choose() -> bool { true }
+depart {
+    let mut n: u64 = 18446744073709551615;
+    // A zero factor can hide an overflowing intermediate, so this is not
+    // eligible for monotone affine speculation.
+    if choose() { n = (n + 1) * 0; }
+    else { n = n / 2; }
+    say(n);
+}

@@ -1,0 +1,10 @@
+// panic: attempt to add with overflow
+fn fill(step: u64) {
+    let mut a = [false; 4];
+    let mut i: u64 = 1;
+    while i < 4 {
+        a[i] = true;
+        i += step;
+    }
+}
+depart { fill(18446744073709551615); }

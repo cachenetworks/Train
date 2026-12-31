@@ -1,0 +1,43 @@
+// Scoped aggregate range iteration can reuse a checked buffer address.
+// Growing unrelated vector tables must not invalidate the element buffer;
+// changes to the iterated owner are not eligible for the optimization.
+struct Point { x: i64, y: i64 }
+impl Point {
+    fn step(&mut self) -> i64 {
+        // Retain many owned vectors simultaneously, growing the per-thread
+        // vector-slot table while `self` points into the outer collection.
+        let mut scratch: Vec<Vec<i64>> = Vec.new();
+        for j in 0..64 {
+            let mut row: Vec<i64> = Vec.new();
+            row.push(j);
+            scratch.push(row);
+        }
+        assert(scratch.len() == 64);
+        self.x += self.y;
+        self.x
+    }
+}
+
+depart {
+    let mut a = [Point { x: 1, y: 2 }; 4];
+    let mut total = 0;
+    for i in 0..a.len() { total += a[i].step(); }
+    assert(total == 12);
+    for i in 0..a.len() { total += a[i].step(); }
+    assert(total == 32);
+    assert(a[3].x == 5);
+
+    let mut empty: Vec<Point> = Vec.new();
+    for i in 0..empty.len() { total += empty[i].step(); }
+    assert(total == 32);
+
+    let mut v = Vec.from([Point { x: 0, y: 1 }; 3]);
+    for i in 0..v.len() {
+        total += v[i].step();
+        // Replacing the vector in the loop must force the ordinary path.
+        v.push(Point { x: 9, y: 1 });
+    }
+    assert(v.len() == 6);
+    assert(total == 35);
+    say("aggregate range cache ok");
+}

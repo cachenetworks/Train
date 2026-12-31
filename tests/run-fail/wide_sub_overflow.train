@@ -1,0 +1,5 @@
+// panic: attempt to subtract with overflow
+depart {
+    let min: i64 = -9223372036854775808;
+    say(min - 1);
+}

@@ -59,11 +59,14 @@ fn train_runtime_matches_expected_output() {
     assert_eq!(text(&ran.stderr), want("check.err"));
     assert_eq!(ran.status.code(), Some(101));
 
-    // The vector fast path's errors must link and behave identically when
-    // rt.carriage is compiled by the Rust reference rather than trainself.
-    for (source, message) in
-        [("check_vec_range.train", "vec handle out of range"), ("check_vec_freed.train", "use of a freed Vec")]
-    {
+    // The scalar vector and string fast paths must link and behave identically
+    // when rt.carriage is compiled by the Rust reference rather than trainself.
+    for (source, message) in [
+        ("check_vec_range.train", "vec handle out of range"),
+        ("check_vec_freed.train", "use of a freed Vec"),
+        ("check_str_range.train", "string handle out of range"),
+        ("check_str_freed.train", "use of a freed String"),
+    ] {
         let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
         build.arg(rt.join(source));
         for object in &objects {

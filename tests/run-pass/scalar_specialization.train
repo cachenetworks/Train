@@ -1,0 +1,43 @@
+// Scalar replacement still checks indexes and preserves value/ownership
+// semantics. Wide arithmetic and comparisons retain the entire integer range.
+fn check_wide(a: u64, b: u64) {
+    assert(a > b);
+    assert(a >= b);
+    assert(b < a);
+    assert(b <= a);
+    assert(!(a < b));
+    assert(!(a <= b));
+    assert(a >= a);
+    assert(a <= a);
+    assert(a - b == 9223372036854775808);
+    assert(b + 1 == 9223372036854775808);
+    assert(b * 2 == 18446744073709551614);
+}
+
+depart {
+    check_wide(18446744073709551615, 9223372036854775807);
+    let min: i64 = -9223372036854775808;
+    assert(min + 1 == -9223372036854775807);
+    assert((min + 1) - 1 == min);
+    let mut bits: [bool; 2] = [false; 2];
+    let old_bits = bits;
+    bits[1] = true;
+    assert(bits[1] && !old_bits[1]);
+    let mut bytes: Vec<u8> = Vec.from([1, 2]);
+    bytes[1] = 255;
+    assert(bytes[1] == 255);
+    bytes[0] += 1;
+    assert(bytes[0] == 2);
+    let mut floats: [f64; 2] = [1.5; 2];
+    floats[1] = -2.5;
+    assert(floats[1] == -2.5);
+    let mut chars = ['a', 'b'];
+    chars[1] = 'é';
+    assert(chars[1] == 'é');
+    let mut owned = [String.from("old"); 2];
+    let snapshot = owned;
+    owned[1] = String.from("new");
+    assert(owned[1] == String.from("new"));
+    assert(snapshot[1] == String.from("old"));
+    say("scalar specialization ok");
+}

@@ -1,0 +1,32 @@
+// Only a genuinely effect-free base condition/return can skip a direct call.
+fn total(n: u64) -> u64 {
+    if n < 3 { n } else { n + total(n - 1) }
+}
+fn count(n: u64) -> u64 {
+    if n <= 1 { 7 } else { count(n - 1) + 1 }
+}
+fn equality(n: u64) -> u64 {
+    if n == 0 { 42 } else { equality(n - 1) + 1 }
+}
+fn effect(n: u64) -> u64 {
+    if n < 2 { say("base"); n } else { effect(n - 1) }
+}
+fn once() -> u64 { say("once"); 1 }
+fn check(v: u64) -> bool { say("check"); v < 2 }
+fn guarded(n: u64) -> u64 {
+    if check(n) { n } else { guarded(n - 1) }
+}
+depart {
+    assert(total(0) == 0);
+    assert(total(5) == 14);
+    assert(count(once()) == 7);
+    assert(count(5) == 11);
+    assert(equality(0) == 42);
+    assert(equality(3) == 45);
+    assert(effect(2) == 1);
+    assert(guarded(2) == 1);
+    let f: fn(u64) -> u64 = total;
+    assert(f(1) == 1);
+    assert(f(5) == 14);
+    say("ok");
+}

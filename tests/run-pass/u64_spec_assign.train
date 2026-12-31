@@ -1,0 +1,72 @@
+// Pure conditional assignments may speculate modular arithmetic, but only
+// a selected expression can perform its checked operation or panic.
+fn choose(b: bool) -> bool { say("condition"); b }
+fn called() -> u64 { say("called"); 17 }
+fn affine(a: u64, b: u64, cond: bool) -> u64 {
+    let mut out: u64 = 0;
+    if cond { out = (a + 5) * 3 + 7; }
+    else { out = b / 16; }
+    out
+}
+fn reverse(a: u64, cond: bool) -> u64 {
+    let mut out = a;
+    if cond { out = out / 2; }
+    else { out = 3 * out + 1; }
+    out
+}
+fn generic<T>(tag: T, cond: bool, x: u64) -> u64 {
+    let mut v = x;
+    if cond { v = v / 2; }
+    else { v = v * 9; }
+    v
+}
+depart {
+    let max: u64 = 18446744073709551615;
+    assert(reverse(max, true) == 9223372036854775807);
+    assert(reverse(7, false) == 22);
+    assert(affine(max, max, false) == 1152921504606846975);
+    assert(affine(4, max, true) == 34);
+    assert(affine(6148914691236517197, 0, true) == 18446744073709551613);
+    let mut prefix = max;
+    if false { prefix = (prefix * 3 + 4) / 8; }
+    else { prefix = prefix / 16; }
+    assert(prefix == 1152921504606846975);
+    if true { prefix = (prefix * 3 + 4) / 8; }
+    else { prefix = prefix * 9; }
+    assert(prefix == 432345564227567616);
+    // Different source locals and a remainder; the unselected affine would
+    // overflow on a=MAX, even though dividing/remainder could hide overflow.
+    let mut a = max;
+    let b: u64 = 37;
+    if choose(false) { a = (a + 1) * 3; }
+    else { a = b % 8; }
+    assert(a == 5);
+    // Calls, indexing, and dynamic/zero divisors are not speculated.
+    if choose(false) { a = called(); }
+    else { a = b / 2; }
+    assert(a == 18);
+    let data: [u64; 2] = [1, 2];
+    let index: u64 = 99;
+    if choose(false) { a = data[index]; }
+    else { a = b + 2; }
+    assert(a == 39);
+    let zero: u64 = 0;
+    if choose(false) { a = b / zero; }
+    else { a = b * 2; }
+    assert(a == 74);
+    if choose(true) { a = called(); }
+    else { a = b / 2; }
+    assert(a == 17);
+    // Other widths, signed operands and generic bodies retain their path.
+    let mut narrow: u8 = 255;
+    if choose(true) { narrow = narrow / 2; }
+    else { narrow = narrow * 5; }
+    assert(narrow == 127);
+    let mut signed: i64 = -17;
+    if choose(true) { signed = signed / 2; }
+    else { signed = signed * 9; }
+    assert(signed == -8);
+    assert(generic(1, true, max) == 9223372036854775807);
+    assert(generic(1, false, 4) == 36);
+    say("ok");
+}

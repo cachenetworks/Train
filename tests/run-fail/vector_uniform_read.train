@@ -1,0 +1,6 @@
+// panic: index out of bounds: the length is 256
+depart {
+    let a = [7; 256];
+    let i: u64 = 18446744073709551615;
+    say(a[i]);
+}

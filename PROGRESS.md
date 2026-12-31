@@ -78,6 +78,30 @@ seeds reproduced exactly, and all 218 native regression cases passed.
 The benchmark driver now includes Train's O2 release-level profile by
 default and accepts optional O3. Cross-platform measurements remain CI work.
 
+## Checked scalar and text fast paths (D-124, unreleased candidate)
+
+Full-width integer operations call their existing overflow-checked helpers
+directly; `u64` comparisons use unsigned LLVM predicates. Known identical
+plain scalar element types use the checked non-owning store. Vector and
+string accesses retain live-slot and range checks; character appends use a
+capacity-checked fast path, and decimal formatting writes two digits at once.
+Both LLVM IR seeds were regenerated and two consecutive native self-rebuilds
+were byte-identical. Linux x86-64: 222/222 native run cases, 476/476 clang
+cases (including compile-fail cases), and direct invalid/freed string panic
+checks passed. Local same-machine results are in BENCHMARKS.md. Cross-platform
+CI, Rust workspace tests and detector checks have not yet run on this candidate.
+The full checked Rust benchmark release gate remains unmet.
+
+## Second optimisation pass (D-125, unreleased candidate)
+
+Implemented conservative local array representations, uniform scalar storage,
+checked arithmetic specializations, direct pure recursive base-case lowering,
+bounded strided bool updates and string runtime improvements. Native successive
+self-rebuilds and both regenerated seeds reproduce. Local formal checked Rust
+comparison: 8/8 first run; 7/8 repeat (particles remains slower). See
+BENCHMARKS.md for both sets of actual timings. A release remains blocked by the
+repeat performance gate and full cross-platform CI.
+
 ## Raw storage and no-core mode (D-093)
 
 `Raw.alloc`, `free`, `read8`, `write8`, `read64`, `write64` and `copy` work in

@@ -1,0 +1,9 @@
+// panic: index out of bounds: the length is 4
+depart {
+    let mut a = [false; 4];
+    let mut i: u64 = 0;
+    while i < 5 {
+        a[i] = true;
+        i += 1;
+    }
+}

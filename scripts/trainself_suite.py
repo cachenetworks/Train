@@ -251,6 +251,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--match", default="", help="only cases whose path contains this")
     args = ap.parse_args()
+    # Keep genuine allocator lifetime diagnostics under detectors. The
+    # ordinary suite exercises the bounded string buffer cache instead.
+    if args.tool:
+        os.environ["TRAIN_NOCACHE"] = "1"
     args.trainself = os.path.abspath(args.trainself)
     big_stack()
 

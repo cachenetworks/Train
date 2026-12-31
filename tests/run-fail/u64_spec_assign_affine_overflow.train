@@ -1,0 +1,8 @@
+// panic: attempt to add with overflow
+fn choose() -> bool { true }
+depart {
+    let mut n: u64 = 18446744073709551615;
+    if choose() { n = (n + 1) * 3; }
+    else { n = n / 2; }
+    say(n);
+}

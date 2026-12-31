@@ -1,0 +1,31 @@
+// Multiple bounded scalar holes have a reservation hint; it must preserve
+// signed and unsigned extrema, literal UTF-8, NULs and evaluation order.
+struct Counter { n: i64 }
+impl Counter { fn next(&mut self) -> i64 { self.n += 1; self.n } }
+
+depart {
+    let mut count = Counter { n: 0 };
+    let small: i8 = -128;
+    let medium: i16 = -32768;
+    let wide: i32 = -2147483648;
+    let min: i64 = -9223372036854775808;
+    let byte: u8 = 255;
+    let short: u16 = 65535;
+    let word: u32 = 4294967295;
+    let max: u64 = 18446744073709551615;
+    let truth = false;
+    let c = '\u{10ffff}';
+    let text: String = "é{small}:{medium}:{wide}:{min}:{byte}:{short}:{word}:{max}:{truth}:{c}\0{count.next()}:{count.next()}";
+    let mut expected = String.from("é-128:-32768:-2147483648:-9223372036854775808:255:65535:4294967295:18446744073709551615:false:");
+    expected.push(c);
+    expected.push('\0');
+    expected.push_str("1:2");
+    assert(text == expected);
+    assert(count.n == 2);
+    // Unknown-length String, floats and generic holes take the normal path.
+    let prefix = String.from("var");
+    let f: f64 = 1.5;
+    let dynamic: String = "{prefix}/{min}/{max}/{f}";
+    assert(dynamic == String.from("var/-9223372036854775808/18446744073709551615/1.5"));
+    say("scalar reservation ok");
+}

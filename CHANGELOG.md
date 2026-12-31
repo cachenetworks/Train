@@ -13,6 +13,25 @@ minor versions may contain breaking changes.
 
 ### Performance
 
+- Use bounded stack storage for proven nonescaping literal-repeated bool and
+  scalar-field struct arrays, preserving checked indexing and snapshot copies.
+- Compress large uniform plain-word vectors with independent lazy materialization.
+- Remove repeated checked range lookups only in conservatively proven scoped
+  aggregate iteration; specialize pure selected unsigned arithmetic without
+  making overflowing unselected paths observable.
+- Add LLVM-only text inlining, bounded thread-local buffer reuse with cleanup
+  and detector opt-out, scalar interpolation capacity hints, and paired decimal
+  table formatting. Add opt-in, checksum-verifying manual release benchmark gate.
+
+- Specialize checked full-width integer arithmetic and unsigned comparisons;
+  scalar array writes retain bounds checks without the ownership-drop path.
+- Fuse checked vector loads/stores and string-handle lookup with raw memory
+  primitives; fast UTF-8 appends use existing capacity and decimal conversion
+  writes two digits per iteration. Growth, range and freed-handle failures,
+  unsigned extrema and existing ownership rules remain unchanged.
+- Add regression cases for wide-integer overflow, scalar replacement and
+  invalid/freed string handles.
+
 - Reduce overhead in checked vector and array reads, writes and length lookups
   with shared low-level address calculations; preserve invalid-handle,
   freed-slot, bounds and ownership checks.

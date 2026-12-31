@@ -1,5 +1,5 @@
-; Exit-time statistics for programs linked with the Train runtime: when the
-; TRAIN_STATS environment variable is set, rt_runtime_finish runs at exit.
+; Exit-time cache cleanup for programs linked with the Train runtime.
+; rt_runtime_finish also prints statistics when TRAIN_STATS is set.
 ; Train cannot name a function's address or pass a C string, so these two
 ; helpers are LLVM IR.
 declare ptr @getenv(ptr)

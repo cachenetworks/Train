@@ -1,0 +1,108 @@
+// A dynamic positive stride over a fixed array, including a partial tail.
+// Independently check every byte: unselected interleaved values, and the
+// suffix beyond the loop's bound, must survive both true and false fills.
+fn exercise(step: u64, start: u64) {
+    let mut a = [false; 79];
+    let mut i: u64 = 0;
+    while i < a.len() {
+        a[i] = i % 3 == 0;
+        i += 1;
+    }
+    let mut j = start;
+    while j < 73 {
+        a[j] = true;
+        j += step;
+    }
+    let mut expect = start;
+    while expect < 73 {
+        expect += step;
+    }
+    assert(j == expect);
+    i = 0;
+    while i < a.len() {
+        let mut selected = false;
+        if i >= start && i < 73 {
+            selected = (i - start) % step == 0;
+        }
+        assert(a[i] == (selected || i % 3 == 0));
+        i += 1;
+    }
+    j = start;
+    while j < 73 {
+        a[j] = false;
+        j += step;
+    }
+    assert(j == expect);
+    i = 0;
+    while i < a.len() {
+        let mut selected = false;
+        if i >= start && i < 73 {
+            selected = (i - start) % step == 0;
+        }
+        assert(a[i] == (!selected && i % 3 == 0));
+        i += 1;
+    }
+}
+fn literal() {
+    let mut a = [true; 19];
+    let mut j: u64 = 1;
+    while j < 18 {
+        a[j] = false;
+        j += 2;
+    }
+    assert(j == 19);
+    let mut i: u64 = 0;
+    while i < a.len() {
+        assert(a[i] == (i >= 18 || i % 2 == 0));
+        i += 1;
+    }
+}
+fn wrong_id() {
+    let mut a = [false; 9];
+    let mut i: u64 = 1;
+    let j: u64 = 3;
+    while i < 7 {
+        a[j] = true;
+        i += 2;
+    }
+    assert(i == 7);
+    assert(a[3] && !a[1] && !a[5]);
+}
+fn stop_zero(step: u64) {
+    let mut a = [false; 9];
+    let mut j: u64 = 2;
+    while j < 7 {
+        a[j] = true;
+        j += step;
+        break;
+    }
+    assert(j == 2 && a[2] && !a[3]);
+}
+fn self_stride() {
+    let mut a = [true; 9];
+    let mut i: u64 = 1;
+    while i < 8 {
+        a[i] = false;
+        i += i;
+    }
+    assert(i == 8 && a[0] && !a[1] && !a[2] && a[3] && !a[4] && a[5] && a[8]);
+}
+depart {
+    let mut s: u64 = 1;
+    while s <= 8 {
+        exercise(s, 0);
+        exercise(s, 2);
+        exercise(s, 71);
+        exercise(s, 73);
+        s += 1;
+    }
+    exercise(9, 2);
+    exercise(200, 72);
+    // No entry means stride zero is never used (division below also guards).
+    exercise(0, 73);
+    stop_zero(0);
+    literal();
+    wrong_id();
+    self_stride();
+    say("packed bool fill ok");
+}

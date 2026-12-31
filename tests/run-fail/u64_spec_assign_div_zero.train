@@ -1,0 +1,10 @@
+// panic: attempt to divide by zero
+fn choose() -> bool { false }
+fn zero() -> u64 { 0 }
+depart {
+    let mut n: u64 = 13;
+    let d = zero();
+    if choose() { n = n + 3; }
+    else { n = n / d; }
+    say(n);
+}
