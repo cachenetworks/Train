@@ -1,0 +1,86 @@
+// Exercise the pooled size classes, active-slab free list, older slabs,
+// copies, nested ownership, arrays, enum payloads and closure captures.
+struct Row { id: u64, a: u64, b: u64, c: u64 }
+struct Triple { id: u64, a: i64, b: bool }
+struct Mixed { id: u64, a: u64, text: String }
+enum Item { Some(Row), None }
+
+fn row(i: u64) -> Row { Row { id: i, a: i + 1, b: i + 2, c: i + 3 } }
+
+fn work(n: u64) -> u64 {
+    let mut v: Vec<Row> = Vec.new();
+    let mut j: u64 = 0;
+    while j < n { v.push(row(j)); j += 1; }
+    // Independent slice and full copy have different record storage.
+    let mut copy = v;
+    let mid = v.slice(4, 19);
+    copy[3].id = 1000;
+    v[4].id = 999;
+    assert(v[3].id == 3);
+    assert(v[4].id == 999);
+    assert(copy[3].id == 1000);
+    assert(mid[0].id == 4);
+    // Cross slab boundaries while preserving remaining pointers.
+    let mut i: u64 = 0;
+    while i < 25 {
+        let last = copy.pop();
+        assert(last.id == n - i - 1);
+        i += 1;
+    }
+    copy.push(row(1200));
+    assert(copy[copy.len() - 1].id == 1200);
+    assert(v[n - 1].id == n - 1);
+    let array = [row(44); 40];
+    let mut rs = Vec.from(array);
+    rs[0].id = 7;
+    assert(array[0].id == 44);
+    assert(rs[0].id == 7);
+    assert(rs[39].id == 44);
+    // A whole-vector comparison uses the same deep value semantics.
+    assert(array == [row(44); 40]);
+    v.len() + mid.len() + copy.len() + rs.len()
+}
+async fn worker(n: u64) -> u64 { work(n) }
+
+fn closure(r: Row) -> fn(u64) -> u64 {
+    |x| r.id + r.c + x
+}
+depart {
+    assert(work(40) == 111);
+    let t = spawn worker(47);
+    let u = spawn worker(63);
+    assert(await t == 125);
+    assert(await u == 157);
+
+    let e = Item.Some(row(9));
+    let copied = e;
+    let value = match copied { Item.Some(r) => r.c, Item.None => 0 };
+    assert(value == 12);
+    let f = closure(row(100));
+    let g = f;
+    assert(f(4) == 207);
+    assert(g(5) == 208);
+
+    let mut three: Vec<Triple> = Vec.new();
+    for i in 0..50 {
+        three.push(Triple { id: i as u64, a: 2, b: true });
+    }
+    let k = three.pop();
+    assert(k.id == 49 && k.b);
+    // Repeated pop/push in the active slab reuses detached free cells.
+    for k in 0..40 {
+        three.push(Triple { id: (100 + k) as u64, a: 3, b: false });
+        let top = three.pop();
+        assert(top.id == (100 + k) as u64 && !top.b);
+    }
+    let more = three;
+    three[0].a = 99;
+    assert(more[0].a == 2);
+
+    let mut mixed: Vec<Mixed> = Vec.new();
+    mixed.push(Mixed { id: 1, a: 2, text: String.from("old") });
+    let other = mixed;
+    mixed[0].text.push_str("!");
+    assert(other[0].text == String.from("old"));
+    say("record box slab ok");
+}

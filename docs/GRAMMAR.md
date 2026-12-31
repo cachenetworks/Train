@@ -112,7 +112,7 @@ slices use the same indexing and `for` syntax as arrays.
 
 `Raw.alloc(n)`, `Raw.free(a)`, `Raw.read8(a)`, `Raw.write8(a, v)`,
 `Raw.read64(a)`, `Raw.write64(a, v)`, `Raw.copy(to, from, n)`,
-`Raw.string_addr(s)`, `Raw.string_from(a, n)` and `Raw.panic("message")` add
+`Raw.string_addr(s)`, `Raw.string_byte(s, i)`, `Raw.string_from(a, n)` and `Raw.panic("message")` add
 no syntax: they are `postfix` method-call forms on the identifier `Raw`. `Raw`
 is not a keyword; a local, type or boarded carriage of that name takes
 precedence.

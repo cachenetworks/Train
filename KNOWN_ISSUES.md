@@ -138,6 +138,13 @@ tried. A limit is reported with a diagnostic unless its entry says otherwise.
   cannot bring object files. A 2.0.0 toolchain cannot read a manifest with
   `description`, `repository`, `homepage` or `keywords`. The Train-written client needs the system `curl`.
 
+## Performance limits
+
+- Plain eligible record boxes use stable size-class slabs; sparse slabs can
+  increase memory overhead. Vectors still use pointer-word storage rather
+  than an unboxed general contiguous record representation. The 2.5.4 sort
+  fixture remains slower than checked Rust; see BENCHMARKS.md.
+
 ## Not tried
 
 - **Linux arm64** runs in CI with the clang back end; no other arm64 Linux machine was

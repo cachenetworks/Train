@@ -2515,3 +2515,40 @@ statistics remain conditional on TRAIN_STATS. The runtime exit hook is
 registered once on the initializing thread, with a separate cleanup-only
 callback when statistics were not requested. A manually requested report
 must not silently enable a second report at process exit.
+
+
+## D-126: Application-style checked string and vector performance
+
+A string byte read in the core previously checked its length, obtained the
+raw address in another operation, checked address addition and read the byte.
+The checked reserved raw primitive can instead locate the live slot once,
+compare the unsigned index to its length and read only inside the allocation.
+The Rust reference uses its existing String representation with the same
+bounds panic. Both ordinary and NUL/multibyte values use the same path.
+
+For plain-scalar record vectors, the compiler may transfer a block-local
+owned handle when the original value's scope is ending and the remaining
+syntax proves no subsequent observation of the source. The unchanged drop
+path sees the dead sentinel; other owners are not changed. Nontrivial
+record fields, nested and foreign layouts, aliased/later-use values and
+uncertain constructs remain on the deep-copy path. This is not packed record
+storage; retained vectors still own individually allocated record boxes.
+A separate stable-address slab size class keeps existing vector pointer
+words and copy/drop hooks. Three- or four-scalar-field plain ordinary
+records use 16 cells (16-byte header and 32-byte payload) per 800-byte slab.
+Allocation and release are selected consistently from the compile-time
+type, including vectors, enum payloads and captures. Last live cell frees
+the slab; unrelated box and Raw alloc/free remain unchanged. Detector
+mode uses ordinary exact-size allocations and the existing live counters.
+The tradeoff is bounded internal fragmentation, especially a sparse slab.
+The existing vector storage representation does not change.
+
+Narrow `u8 as u64` widening can forward a nonnegative word, while the
+exceptional negative edge replays the original checked conversion so it
+retains diagnostics. Other widths and narrowing/cross-signed casts retain
+the original lowering. This allows ordinary LLVM analysis to remove
+redundant table loads from safe hot loops without custom pointer hoisting.
+
+Do not infer universal speed or broader ownership changes from this
+optimization. Retain benchmark code and safety checks and compare the same
+workloads with the same compiler profiles and repeated checksum-verified runs.

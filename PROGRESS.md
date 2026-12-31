@@ -1,6 +1,6 @@
 # Progress
 
-**Current version:** 2.5.3 (see the [changelog](CHANGELOG.md)), with checked
+**Current source version:** 2.5.4 (see the [changelog](CHANGELOG.md)), with application-style text and record-vector optimizations. Before it: 2.5.3, with checked
 scalar and aggregate fast paths, bounded text storage, and reproducible
 LLVM-release benchmark comparisons. Before it: 2.5.2, with bulk array and
 text improvements and more validation; 2.5.1

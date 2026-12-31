@@ -394,3 +394,50 @@ original checksum matched and all eight workloads won in both runs.
 These are whole-process times and shared-host results, not a universal
 ranking. Raw receipts, including the overlapping trial that lost, are in
 `benches/results/`. The native profile is measured separately.
+
+
+## Results — 2026-12-31, application-style workload optimization (2.5.4)
+
+The release's checked byte-read and record-vector paths were tested against
+released 2.5.3, checked Rust 1.101, GCC C++ 14.2 O2, and Zig 0.17.1 ReleaseSafe.
+An AMD EPYC 9V45 shared Linux x86-64 host ran two cohorts (CPU 0 and CPU 8),
+each with ten rotating timed complete-process runs and two warmups per
+executable. Every run matched the fixed expected output. The Train clang
+profile was O2 for both releases; native results are separate.
+
+| Workload / cohort | 2.5.3 clang ms | 2.5.4 clang ms | Checked Rust ms | C++ ms | Zig ms |
+|---|---:|---:|---:|---:|---:|
+| JSON token aggregation / CPU 0 | 81.27 | 11.34 | 13.17 | 11.13 | 12.85 |
+| JSON token aggregation / CPU 8 | 85.59 | 12.44 | 13.89 | 12.19 | 13.70 |
+| 250k-record stable sort / CPU 0 | 289.76 | 130.46 | 34.43 | 42.88 | 42.66 |
+| 250k-record stable sort / CPU 8 | 312.05 | 124.48 | 36.34 | 44.81 | 42.75 |
+
+These are medians: the JSON token scanner is 6.88–7.16x faster than 2.5.3
+and about 1.12–1.16x faster than checked Rust in these cohorts. The sort is
+2.22–2.51x faster than 2.5.3 but remains 3.43–3.79x slower than checked Rust.
+The scanner is schema-limited, not a full JSON validator. C++ uses bounded
+unsigned arithmetic, not identical runtime overflow instrumentation. No
+universal language ranking is implied. All samples, including shared-host
+outliers, are retained under [application/results](benches/application/results/).
+Native median JSON improved from 128.04/130.04 to 60.27/59.25 ms; native sort
+from 358.69/380.22 to 187.89/189.18 ms, respectively.
+
+The focused record-box regression fixture used 921 allocation calls without
+the slab cache and 123 with it (86.6% fewer). Cumulative allocated bytes grew
+from 45,536 to 61,832: stable slab cells trade some allocation space, especially
+sparse slabs, for fewer allocator calls. This is a fixture allocation count,
+not measured peak RSS or an arbitrary allocator claim. Both pooled and
+individual allocation modes passed focused memory and race-detector checks
+on both back ends. The new application harness is at [benches/application](benches/application/).
+
+The original eight workloads also still beat checked Rust in two 10-rotation,
+two-warmup CPU-pinned runs at clang O2 with identical outputs (minimum speedup
+1.36x, maximum 2.71x). See [CPU 0 receipt](benches/results/2026-12-31-v2.5.4-original-cpu0.json)
+and [CPU 8 receipt](benches/results/2026-12-31-v2.5.4-original-cpu8.json).
+The receipts retain the raw measurements; only clang's local installation
+directory line was removed. The checked compiler SHA-256 is
+`ba81a36484d0fe4a1f010307aa52caf67f5832645e9d8e99447b35131ee700c9`.
+The original nine instruction-count checks passed unchanged with 0 regressions
+at the existing 5% limit; the compiler comparison collected 40.5% fewer
+instructions than the recorded baseline. This is not a universal compile-time
+claim.

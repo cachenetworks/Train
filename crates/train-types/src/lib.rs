@@ -291,6 +291,8 @@ pub enum RawOp {
     Panic,
     /// `Raw.string_addr(s)`: the address of the first byte of `s`.
     StringAddr,
+    /// `Raw.string_byte(s, i)`: one bounds-checked byte of a borrowed string.
+    StringByte,
     /// `Raw.string_from(addr, bytes)`: a new `String` holding a copy of the
     /// bytes at `addr`.
     StringFrom,
@@ -316,6 +318,7 @@ impl RawOp {
             "copy" => RawOp::Copy,
             "panic" => RawOp::Panic,
             "string_addr" => RawOp::StringAddr,
+            "string_byte" => RawOp::StringByte,
             "string_from" => RawOp::StringFrom,
             "size" => RawOp::Size,
             "load" => RawOp::Load,
@@ -338,6 +341,7 @@ impl RawOp {
             RawOp::Copy => (&[Ty::U64, Ty::U64, Ty::U64], Ty::Unit),
             RawOp::Panic => (&[Ty::Str], Ty::Never),
             RawOp::StringAddr => (&[Ty::String], Ty::U64),
+            RawOp::StringByte => (&[Ty::String, Ty::U64], Ty::U8),
             RawOp::StringFrom => (&[Ty::U64, Ty::U64], Ty::String),
             RawOp::Secret => (&[], Ty::U64),
             RawOp::Size | RawOp::Load | RawOp::Store => (&[], Ty::Error),

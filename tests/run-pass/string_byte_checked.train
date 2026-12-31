@@ -1,0 +1,22 @@
+// Fused string reads must preserve byte values and borrowed ownership.
+depart {
+    let mut s = String.from("a\0é€🚂");
+    assert(s.len() == 11);
+    assert(s.byte(0) == 97);
+    assert(s.byte(1) == 0);
+    assert(s.byte(2) == 195);
+    assert(s.byte(3) == 169);
+    assert(s.byte(4) == 226);
+    assert(s.byte(5) == 130);
+    assert(s.byte(6) == 172);
+    assert(s.byte(7) == 240);
+    assert(s.byte(8) == 159);
+    assert(s.byte(9) == 154);
+    assert(s.byte(10) == 130);
+    let old = s;
+    s.push('x');
+    assert(old.len() == 11);
+    assert(old.byte(10) == 130);
+    assert(s.byte(11) == 120);
+    say("ok");
+}

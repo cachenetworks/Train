@@ -25,6 +25,8 @@ unsafe extern "C" fn tr_str_try_append_char(h: i64, c: i64) -> i64;
 unsafe extern "C" fn tr_str_cache_take(slot: i64);
 unsafe extern "C" fn tr_str_cache_put(cap: i64, buf: i64) -> i64;
 unsafe extern "C" fn tr_str_cache_clear() -> i64;
+unsafe extern "C" fn tr_record_box_alloc(n: i64) -> i64;
+unsafe extern "C" fn tr_record_box_release(w: i64);
 unsafe extern "C" fn tr_at(base: i64, index: i64, size: i64) -> i64;
 unsafe extern "C" fn tr_peek8(addr: i64) -> i64;
 unsafe extern "C" fn tr_poke8(addr: i64, value: i64);
@@ -784,6 +786,24 @@ pub fn box_mem(p: i64, n: i64) -> i64 {
 
 pub fn box_free(w: i64) -> i64 {
     unsafe("frees a box made by box_mem") { free(w); };
+    set_st(10, st(10) - 1);
+    0
+}
+
+// Plain three-/four-word records use a bounded size-class slab. The actual
+// byte count remains explicit and the logical live-box counter is unchanged.
+// No owned field is pooled, and raw storage never uses this API.
+pub fn record_box_mem(p: i64, n: i64) -> i64 {
+    if n != 24 && n != 32 { sv_fail(); }
+    let m = unsafe("allocates one independent record box") { tr_record_box_alloc(n) };
+    if m == 0 { sv_fail(); }
+    set_st(10, st(10) + 1);
+    unsafe("copies the record into its own live cell") { memcpy(m, p, n); };
+    m
+}
+
+pub fn record_box_free(w: i64) -> i64 {
+    unsafe("releases one live record box") { tr_record_box_release(w); };
     set_st(10, st(10) - 1);
     0
 }

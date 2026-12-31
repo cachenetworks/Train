@@ -752,9 +752,15 @@ impl Emitter {
                     let y: String = "ds{i}:\n  %dp{i} = inttoptr i64 %w to ptr\n  call void @dr_St{i}(ptr %dp{i})\n  call i64 @rt_box_free(i64 %w)\n  ret void\n";
                     bodies_d.push_str(y);
                 } else {
-                    let x: String = "cs{i}:\n  %cp{i} = inttoptr i64 %w to ptr\n  %cr{i} = call i64 @rt_box_mem(ptr %cp{i}, i64 {bytes})\n  ret i64 %cr{i}\n";
+                    let mut alloc = String.from("rt_box_mem");
+                    let mut release = String.from("rt_box_free");
+                    if self.pooled_record(i as u32) {
+                        alloc = String.from("rt_record_box_mem");
+                        release = String.from("rt_record_box_free");
+                    }
+                    let x: String = "cs{i}:\n  %cp{i} = inttoptr i64 %w to ptr\n  %cr{i} = call i64 @{alloc}(ptr %cp{i}, i64 {bytes})\n  ret i64 %cr{i}\n";
                     bodies_c.push_str(x);
-                    let y: String = "ds{i}:\n  call i64 @rt_box_free(i64 %w)\n  ret void\n";
+                    let y: String = "ds{i}:\n  call i64 @{release}(i64 %w)\n  ret void\n";
                     bodies_d.push_str(y);
                 }
             }
@@ -967,6 +973,8 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_str_cstr(i64)"));
         self.line(String.from("declare i64 @rt_box_mem(ptr, i64)"));
         self.line(String.from("declare i64 @rt_box_free(i64)"));
+        self.line(String.from("declare i64 @rt_record_box_mem(ptr, i64)"));
+        self.line(String.from("declare i64 @rt_record_box_free(i64)"));
         self.line(String.from("declare i64 @rt_fn_copy(i64)"));
         self.line(String.from("declare i64 @rt_fn_free(i64)"));
         self.line(String.from("declare i64 @rt_raw_alloc(i64)"));
@@ -978,6 +986,7 @@ impl Emitter {
         self.line(String.from("declare i64 @rt_raw_copy(i64, i64, i64)"));
         self.line(String.from("declare i64 @rt_raw_secret()"));
         self.line(String.from("declare i64 @rt_raw_string_addr(i64)"));
+        self.line(String.from("declare i64 @rt_raw_string_byte(i64, i64)"));
         self.line(String.from("declare i64 @rt_raw_string_from(i64, i64)"));
         self.line(String.from("declare void @rt_set_hooks(ptr, ptr)"));
         self.line(String.from("declare void @tr_guard()"));
@@ -2453,13 +2462,34 @@ impl Emitter {
         v.kind as u32
     }
 
+    // Three- and four-word, non-generic, scalar-only Train records use the
+    // 32-byte box allocator size class. This must depend only on the type,
+    // not where it is boxed: Vec/array elements, enum payloads and closure
+    // captures all share the same copy/drop hooks and allocation protocol.
+    fn pooled_record(&self, si: u32) -> bool {
+        if si == ast.none_id() || si as u64 >= self.tree.structs.len() { return false; }
+        let info = self.estructs[si as u64];
+        if info.ntp != 0 || info.tmpl != ast.none_id() || self.st_owned[si as u64] ||
+            self.tree.structs[si as u64].extern_c || info.fnames.len() < 3 || info.fnames.len() > 4 { return false; }
+        let mut field: u64 = 0;
+        while field < info.fnames.len() {
+            let fk = info.fkinds[field];
+            if info.fsidx[field] != ast.none_id() || info.feidx[field] != ast.none_id() ||
+                !((fk >= 0 && fk <= 2) || (fk >= 104 && fk <= 113)) { return false; }
+            field += 1;
+        }
+        true
+    }
+
     // The `I` word stored in a Vec for `v`: the value itself, or a heap box.
     fn store_word(&mut self, v: Value) -> String {
         if v.sidx != ast.none_id() || v.eidx != ast.none_id() {
             let mut w: u64 = 0;
             if v.sidx != ast.none_id() { w = self.words_st(v.sidx as u64); } else { w = self.words_en(v.eidx as u64); }
             let bytes = w * 8;
-            return self.rt(String.from("box_mem"), "ptr {v.code}, i64 {bytes}");
+            let mut helper = String.from("box_mem");
+            if self.pooled_record(v.sidx) { helper = String.from("record_box_mem"); }
+            return self.rt(helper, "ptr {v.code}, i64 {bytes}");
         }
         self.ld(v)
     }
@@ -3399,7 +3429,7 @@ impl Emitter {
         }
         let x = self.rt("raw_{mname}", args);
         if mname == String.from("alloc") || mname == String.from("read64") || mname == String.from("string_addr") || mname == String.from("secret") { return self.temp(x, 111); }
-        if mname == String.from("read8") { return self.temp(x, 108); }
+        if mname == String.from("read8") || mname == String.from("string_byte") { return self.temp(x, 108); }
         if mname == String.from("string_from") {
             let made = self.temp(x, 3);
             return self.pend(made);
@@ -3465,7 +3495,9 @@ impl Emitter {
                 self.line("  {p} = inttoptr i64 {wx} to ptr");
                 let x = self.ld_at(p, "%St{ps}");
                 let r = self.emit_temp(x, 0, ps, ast.none_id());
-                self.rt(String.from("box_free"), "i64 {wx}");
+                let mut release = String.from("box_free");
+                if self.pooled_record(ps) { release = String.from("record_box_free"); }
+                self.rt(release, "i64 {wx}");
                 return self.pend(r);
             }
             if pe != ast.none_id() {
@@ -5801,6 +5833,23 @@ impl Emitter {
                 let vx = self.ld(v);
                 let from = code_of_kind(v.kind);
                 let tk = code_of_kind(to);
+                // A u8 widened to u64 has the same i64 representation.
+                // Exactly replay wconvert's negative-word failure edge, so
+                // the fast path needs no call that obscures memory effects
+                // or hides a proven range from the optimizer.
+                if from == 8 && tk == 11 {
+                    self.serial += 1;
+                    let fits: String = "%r{self.serial}";
+                    self.line("  {fits} = icmp sge i64 {vx}, 0");
+                    let good = self.newlabel();
+                    let bad = self.newlabel();
+                    self.line("  br i1 {fits}, label %{good}, label %{bad}");
+                    self.line("{bad}:");
+                    self.rt(String.from("wconvert"), "i64 {vx}, i64 {from}, i64 {tk}");
+                    self.line(String.from("  unreachable"));
+                    self.line("{good}:");
+                    return self.temp(vx, to);
+                }
                 let c = self.rt(String.from("wconvert"), "i64 {vx}, i64 {from}, i64 {tk}");
                 self.temp(c, to)
             }
@@ -5880,6 +5929,98 @@ impl Emitter {
         }
     }
 
+    // The source of an implicit transfer must be a named owner of a boxed plain-scalar
+    // struct vector declared in the scope that is about to drop it. Never
+    // transfer a borrow, inline array, parameter, or enclosing-loop local.
+    fn scope_record_source(&self, id: u32, base: u64) -> u32 {
+        match self.tree.exprs[id as u64].kind {
+            ast.EKind.Ident(name) => {
+                let li = self.find_local(name);
+                if li == ast.none_id() || li as u64 < base { return ast.none_id(); }
+                let local = self.locals[li as u64];
+                if !local.owned || local.inline_len != 0 || local.value.kind != 4 { return ast.none_id(); }
+                let si = self.ecode_sidx(local.value.ecode);
+                if si == ast.none_id() { return ast.none_id(); }
+                // Keep aggregate representations with owned handles, nested
+                // layouts or foreign ABI semantics on the original copy path.
+                let info = self.estructs[si as u64];
+                if info.ntp != 0 || info.fnames.len() == 0 || self.st_owned[si as u64] { return ast.none_id(); }
+                if info.tmpl != ast.none_id() || si as u64 >= self.tree.structs.len() ||
+                    self.tree.structs[si as u64].extern_c { return ast.none_id(); }
+                let mut field: u64 = 0;
+                while field < info.fnames.len() {
+                    let fk = info.fkinds[field];
+                    if info.fsidx[field] != ast.none_id() || info.feidx[field] != ast.none_id() ||
+                        !((fk >= 0 && fk <= 2) || (fk >= 104 && fk <= 113)) { return ast.none_id(); }
+                    field += 1;
+                }
+                // A scoped alias of this owner can be used under another name;
+                // reject even if the alias is dead in the suffix. Alias locals
+                // share the same generated place as the owner.
+                let mut i: u64 = 0;
+                while i < self.locals.len() {
+                    if i != li as u64 && self.locals[i].value.code == local.value.code { return ast.none_id(); }
+                    i += 1;
+                }
+                li
+            },
+            _ => ast.none_id(),
+        }
+    }
+
+    // Reuse the checked escape walk, with no allowed uses whatsoever, for
+    // all later statements and the tail. Unknown syntax/shadowing is rejected.
+    fn scope_record_suffix(&self, b: ast.BlockNode, sid: u32, name: String) -> bool {
+        let mut after = false;
+        for i in b.stmts.slice(0, b.stmts.len()) {
+            if after {
+                match self.tree.stmts[i as u64].kind {
+                    ast.SKind.ExprStmt(e) => {
+                        if !self.inline_use_expr(e, name, false, true) { return false; }
+                    },
+                    ast.SKind.Let(l) => {
+                        let decl = self.tree.lets[l as u64];
+                        if decl.name == name || !self.inline_use_expr(decl.init, name, false, true) { return false; }
+                    },
+                }
+            }
+            if i == sid { after = true; }
+        }
+        after && (!b.has_tail || self.inline_use_expr(b.tail, name, false, true))
+    }
+
+    // A direct assignment from a current-block record-vector owner, with no
+    // later source use, can transfer its handle instead of copying each box.
+    fn scope_record_assign(&mut self, e: u32, block: u32, sid: u32, base: u64) -> bool {
+        if self.lib || self.loc.debug { return false; }
+        match self.tree.exprs[e as u64].kind {
+            ast.EKind.Assign(target, rhs) => {
+                let li = self.scope_record_source(rhs, base);
+                if li == ast.none_id() { return false; }
+                let src = self.locals[li as u64];
+                let b = self.tree.blocks[block as u64];
+                if b.unsafe_reason.len() != 0 { return false; }
+                match self.tree.exprs[target as u64].kind {
+                    ast.EKind.Ident(name) => {
+                        let di = self.find_local(name);
+                        if di == ast.none_id() || di == li { return false; }
+                        let dst = self.locals[di as u64];
+                        if !dst.owned || dst.value.kind != 4 || dst.inline_len != 0 ||
+                            dst.value.ecode != src.value.ecode || dst.value.code == src.value.code ||
+                            !self.scope_record_suffix(b, sid, src.name) { return false; }
+                        let v = self.ld(src.value);
+                        let dl = self.drop_line(dst.value); self.line(dl);
+                        self.line("  store i64 {v}, ptr {dst.value.code}");
+                        let kl = self.kill_line(src.value); self.line(kl);
+                        true
+                    },
+                    _ => false,
+                }
+            },
+            _ => false,
+        }
+    }
+
     fn block(&mut self, id: u32) -> Value {
         let b = self.tree.blocks[id as u64];
         let base = self.locals.len();
@@ -5899,7 +6040,7 @@ impl Emitter {
                 self.dset(dcid, dat);
             }
             match stmt.kind {
-                ast.SKind.ExprStmt(e) => { self.expr(e); }
+                ast.SKind.ExprStmt(e) => { if !self.scope_record_assign(e, id, sid, base) { self.expr(e); } }
                 ast.SKind.Let(i) => {
                     if self.inline_bool_let(id, i) || self.inline_struct_let(id, i) {
                         self.flush_to(smark);
@@ -5964,8 +6105,18 @@ impl Emitter {
             let tmark = self.pending.len();
             if self.dsp != 0 { self.dset(b.tail, self.tree.exprs[b.tail as u64].span.start); }
             self.want = tw;
-            let ov = self.expr(b.tail);
-            result = self.own(ov);
+            let mut source = ast.none_id();
+            if !self.lib && !self.loc.debug && b.unsafe_reason.len() == 0 {
+                source = self.scope_record_source(b.tail, base);
+            }
+            if source != ast.none_id() {
+                let src = self.locals[source as u64].value;
+                result = self.emit_copy(src);
+                let kl = self.kill_line(src); self.line(kl);
+            } else {
+                let ov = self.expr(b.tail);
+                result = self.own(ov);
+            }
             self.flush_to(tmark);
         }
         self.drop_locals(base);
@@ -6952,7 +7103,9 @@ impl Emitter {
                         let dl: String = "  %db{j} = inttoptr i64 %dw{j} to ptr\n  call void @{helper}(ptr %db{j})\n";
                         dbody.push_str(dl);
                     }
-                    let fl: String = "  call i64 @rt_box_free(i64 %dw{j})\n";
+                    let mut release = String.from("rt_box_free");
+                    if self.pooled_record(cv.sidx) { release = String.from("rt_record_box_free"); }
+                    let fl: String = "  call i64 @{release}(i64 %dw{j})\n";
                     dbody.push_str(fl);
                 } else {
                     let mut freer = String.from("rt_vec_free");

@@ -5,6 +5,25 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.4] - 2026-12-31
+
+### Performance
+
+- Fuse checked `String.byte` reads into one live-string lookup, unsigned
+  bounds comparison and byte load, preserving the existing panic and
+  borrowed ownership behaviour on both self-hosted back ends.
+- Avoid deep-cloning eligible plain scalar-record vectors when a direct
+  block-local source is proven dead after assignment or at the block tail.
+  Nontrivial, aliased, foreign-layout and uncertain sources retain the
+  existing copy path.
+- Specialize checked `u8 as u64` widening in the Train-written compiler:
+  the normal value is forwarded; the exceptional negative word retains
+  the checked conversion's panic path.
+- Allocate eligible three- or four-scalar-field record boxes from stable
+  thread-local 16-cell slabs, reclaiming a slab when its last box is freed.
+  Other box/Raw allocations remain unchanged. Detector mode uses individual
+  allocations, and sparsely occupied slabs may increase memory usage.
+
 ## [2.5.3] - 2026-12-31
 
 Checked performance optimizations. The same eight benchmark workloads

@@ -282,6 +282,8 @@ run-fail/slice_vec_bounds
 run-fail/slice_vec_reversed
 run-fail/string_boundary
 run-fail/string_byte_bounds
+run-fail/string_byte_empty
+run-fail/string_byte_max_index
 run-fail/tasks_panic_index
 run-fail/tasks_panic_overflow
 run-fail/vector_index
@@ -417,6 +419,8 @@ run-pass/railway
 run-pass/railway_collections
 run-pass/railway_text_order
 run-pass/raw_name_shadowed
+run-pass/record_box_slab
+run-pass/record_vector_scope_transfer
 run-pass/register_pressure
 run-pass/say_whole_lines
 run-pass/scalar_cast
@@ -425,6 +429,7 @@ run-pass/shadowing_and_blocks
 run-pass/signals_fifo
 run-pass/store_expected_type
 run-pass/string_byte
+run-pass/string_byte_checked
 run-pass/string_traits
 run-pass/struct_literal_in_condition
 run-pass/structs_enums
@@ -445,3 +450,4 @@ run-pass/value_semantics
 run-pass/vec_from_array_value
 run-pass/vector_plain_words
 run-pass/wide_values
+run-pass/widen_byte

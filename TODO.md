@@ -254,6 +254,9 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
   - [x] Specialize checked wide integer arithmetic, unsigned comparison, capacity-checked UTF-8 and two-digit decimal writes (D-124; Linux local correctness verified)
   - [x] Add conservative nonescaping bool/plain-struct stack arrays, independent uniform scalar storage, checked pure unsigned branch lowering and bounded text caching (D-125 candidate).
   - [ ] Verify D-125 integration, independent repeat of whole-suite checked Rust wins and cross-platform CI before release.
+  - [x] Fuse checked String.byte, safely specialize byte widening, and avoid proven dead-source copies of plain record vectors (D-126; exact Linux native/clang suites).
+  - [x] Use stable bounded slab cells for eligible scalar-record boxes; pooled and individual allocation modes have focused memory and race checks (D-126).
+  - [ ] Further tune record storage and sparse-slab memory overhead; measure actual peak RSS and more real workloads.
   - [x] Emit multi-scalar string-literal runs as UTF-8 byte constants with one owned copy (D-123); add O2 and optional O3 benchmark profiles.
 - [ ] Native back end: debug information (`-g`), other targets (Windows PE, macOS, arm64), musl
   - [x] A bootstrap that needs no clang: `scripts/trainself_bootstrap.py --from-trainself EXE` and `install.sh --from-trainself EXE` rebuild compiler, runtime and tools natively from an existing `trainself` and check a byte-identical fixed point. No binary seed is committed (D-096)

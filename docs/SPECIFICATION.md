@@ -644,6 +644,7 @@ Built-in operations read, write, allocate and free memory by address
 | `Raw.copy(to: u64, from: u64, bytes: u64)` | `()` | Copies `bytes` bytes; the two ranges may overlap |
 | `Raw.secret()` | `u64` | A random number from the operating system, never 0 and the same for the whole run |
 | `Raw.string_addr(s: String)` | `u64` | Address of the first byte of `s`. The string is not copied or moved |
+| `Raw.string_byte(s: String, i: u64)` | `u8` | Checked byte at index `i`; the string is not copied or moved |
 | `Raw.string_from(addr: u64, bytes: u64)` | `String` | A new `String` holding a copy of the `bytes` bytes at `addr` |
 | `Raw.panic("message")` | never | Stops the program like a failed built-in check: prints `train: panic: message` and exits with status 101. The argument must be a string literal without interpolation (T0021) |
 
@@ -697,8 +698,8 @@ ownership. Typed access (`read`/`write` of an arbitrary `T`) and
 `size_of`/`align_of` do not exist, and nothing yields the address of a `Vec`,
 a slice or any other value.
 
-`Raw.string_addr` and `Raw.string_from` are the two operations that meet a
-`String`. The address `Raw.string_addr(s)` returns is good for reading
+`Raw.string_addr`, `Raw.string_byte` and `Raw.string_from` are the operations that meet a
+`String`. `Raw.string_byte` checks the index before loading and never exposes an address. The address `Raw.string_addr(s)` returns is good for reading
 `s.len()` bytes until `s` is next changed, moved or dropped; the program
 promises not to use it after that and never to write through it (the bytes
 may be shared with copies of `s`). `Raw.string_from` copies, so the new

@@ -1,0 +1,31 @@
+// Generated deterministic telemetry processing. No user data.
+fn analyse(seed: u64, samples: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut state: u64 = seed;
+    let mut filtered: u64 = 0;
+    let mut sum: u64 = 0;
+    let mut alarms: u64 = 0;
+    while i < samples {
+        state = (state * 109 + 1021) % 65536;
+        let calibrated = (state * 113 + 37) / 128;
+        filtered = (filtered * 7 + calibrated) / 8;
+        let deviation = if calibrated > filtered { calibrated - filtered } else { filtered - calibrated };
+        if deviation > 14000 {
+            alarms = alarms + 1;
+        }
+        sum = sum + deviation + filtered;
+        i = i + 1;
+    }
+    sum + alarms * 1000003 + filtered
+}
+async fn analyse_one(seed: u64, samples: u64) -> u64 {
+    analyse(seed, samples)
+}
+async fn analyse_all(samples: u64) -> u64 {
+    analyse(17, samples) + analyse(31, samples) + analyse(53, samples) + analyse(89, samples)
+}
+depart {
+    let h = spawn analyse_all(2000000);
+    let total = await h;
+    say("{total}");
+}

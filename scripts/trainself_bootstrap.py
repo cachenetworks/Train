@@ -177,7 +177,7 @@ def merge_ir(paths):
                     k += 1
                 name = IDENT.match(line, line.find(b"@") + 1).group(0)
                 hot = (m == 1 and name == b"rt_str_push_char") or (
-                    m == 3 and name in (b"tr_str_try_append_char", b"tr_utf8_write", b"tr_str_slot")
+                    m == 3 and name in (b"rt_raw_string_byte", b"tr_str_try_append_char", b"tr_utf8_write", b"tr_str_slot")
                 )
                 if hot:
                     line = line[:-1].rstrip(b" ") + b" alwaysinline {"

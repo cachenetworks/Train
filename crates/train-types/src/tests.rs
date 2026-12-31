@@ -458,8 +458,18 @@ fn raw_panic_and_string_parts() {
     assert_eq!(codes_with("depart { let s = String.new(); let a = Raw.string_addr(s); }", raw), vec!["T0083"]);
     assert_eq!(codes_with("depart { let a = unsafe(\"x\") { Raw.string_addr(1) }; }", raw), vec!["T0021"]);
     assert_eq!(codes_with("depart { let a: u64 = unsafe(\"x\") { Raw.string_from(0, 0) }; }", raw), vec!["T0021"]);
-    for (name, op) in [("panic", RawOp::Panic), ("string_addr", RawOp::StringAddr), ("string_from", RawOp::StringFrom)]
-    {
+    assert_eq!(codes_with("depart { let s = String.from(\"abc\"); let b: u8 = unsafe(\"live\") { Raw.string_byte(s, 0) }; say(b); say(s); }", raw), Vec::<&str>::new());
+    assert_eq!(codes_with("depart { let s = String.new(); let b = Raw.string_byte(s, 0); }", raw), vec!["T0083"]);
+    assert_eq!(
+        codes("depart { let s = String.new(); let b = unsafe(\"x\") { Raw.string_byte(s, 0) }; }"),
+        vec!["T0090"]
+    );
+    for (name, op) in [
+        ("panic", RawOp::Panic),
+        ("string_addr", RawOp::StringAddr),
+        ("string_byte", RawOp::StringByte),
+        ("string_from", RawOp::StringFrom),
+    ] {
         assert_eq!(RawOp::from_name(name), Some(op));
     }
 }

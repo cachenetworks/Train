@@ -1,0 +1,72 @@
+struct Record {
+    stamp: u64,
+    customer: u64,
+    amount: u64,
+    sequence: u64,
+}
+fn before(a: Record, b: Record) -> bool {
+    if a.stamp != b.stamp { return a.stamp < b.stamp; }
+    a.customer < b.customer
+}
+fn sorted(v: Vec<Record>) -> Vec<Record> {
+    let mut from = v;
+    let n = from.len();
+    let mut run: u64 = 1;
+    while run < n {
+        let mut to: Vec<Record> = Vec.new();
+        let mut start: u64 = 0;
+        while start < n {
+            let mut mid = start + run;
+            if mid > n { mid = n; }
+            let mut end = mid + run;
+            if end > n { end = n; }
+            let mut a = start;
+            let mut b = mid;
+            while a < mid || b < end {
+                if b == end || (a < mid && !before(from[b], from[a])) {
+                    to.push(from[a]);
+                    a += 1;
+                } else {
+                    to.push(from[b]);
+                    b += 1;
+                }
+            }
+            start = end;
+        }
+        from = to;
+        run *= 2;
+    }
+    from
+}
+depart {
+    let n: u64 = 250000;
+    let mut records: Vec<Record> = Vec.new();
+    let mut state: u64 = 12345;
+    let mut i: u64 = 0;
+    while i < n {
+        state = (state * 48271) % 2147483647;
+        let stamp = state % 4096;
+        state = (state * 48271) % 2147483647;
+        let customer = state % 97;
+        state = (state * 48271) % 2147483647;
+        let amount = state % 100000;
+        records.push(Record { stamp: stamp, customer: customer, amount: amount, sequence: i });
+        i += 1;
+    }
+    let output = sorted(records);
+    let mut checksum: u64 = 0;
+    let mut idx: u64 = 0;
+    let mut violations: u64 = 0;
+    while idx < output.len() {
+        let r = output[idx];
+        if idx > 0 {
+            let p = output[idx - 1];
+            if before(r, p) || (r.stamp == p.stamp && r.customer == p.customer && r.sequence < p.sequence) {
+                violations += 1;
+            }
+        }
+        checksum = (checksum * 131 + r.stamp * 7 + r.customer * 11 + r.amount * 13 + r.sequence) % 1000000007;
+        idx += 1;
+    }
+    say("{idx} {checksum} {violations}");
+}

@@ -831,6 +831,14 @@ impl FnGen<'_, '_> {
                     // A `String` is the address of its buffer: the length
                     // word, then the bytes.
                     RawOp::StringAddr => vec![b.ins().iadd_imm_u(vals[0], 8)],
+                    RawOp::StringByte => {
+                        let len = b.ins().load(types::I64, flags, vals[0], 0);
+                        let bad = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, vals[1], len);
+                        self.panic_if(b, bad, "byte index out of bounds")?;
+                        let data = b.ins().iadd_imm_u(vals[0], 8);
+                        let addr = b.ins().iadd(data, vals[1]);
+                        vec![b.ins().load(types::I8, flags, addr, 0)]
+                    }
                     RawOp::StringFrom => vec![self.collection(b, 0, [z, vals[0], vals[1]], self.layout(Ty::String))?],
                     RawOp::Panic => return Err("`Raw.panic` is a terminator".into()),
                     RawOp::Size => vec![b.ins().iconst(types::I64, self.info().c_layout(elem).size as i64)],

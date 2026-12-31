@@ -478,6 +478,31 @@ freed:
   unreachable
 }
 
+; Checked byte access to a borrowed live String. A successful unsigned
+; index comparison proves buf + i is within the allocated byte buffer
+; (len <= capacity). No raw address escapes, and no second slot lookup.
+@tr_str_byte_bounds_message = private unnamed_addr constant [25 x i8] c"byte index out of bounds\00"
+
+define i64 @rt_raw_string_byte(i64 %h, i64 %i) {
+entry:
+  %slot = call i64 @tr_str_slot(i64 %h)
+  %o = inttoptr i64 %slot to ptr
+  %len = load i64, ptr %o, align 8
+  %valid = icmp ult i64 %i, %len
+  br i1 %valid, label %read, label %bounds
+read:
+  %bufp = getelementptr i64, ptr %o, i64 2
+  %buf = load i64, ptr %bufp, align 8
+  %data = inttoptr i64 %buf to ptr
+  %at = getelementptr i8, ptr %data, i64 %i
+  %byte = load i8, ptr %at, align 1
+  %result = zext i8 %byte to i64
+  ret i64 %result
+bounds:
+  call void @tr_vec_panic(ptr @tr_str_byte_bounds_message, i64 -1)
+  unreachable
+}
+
 ; Encode a non-ASCII scalar into exactly 2, 3 or 4 already-reserved bytes.
 ; The caller has selected the width and checked capacity. Shift/mask avoids
 ; calling the checked integer division/remainder runtime for UTF-8 bitfields.
@@ -740,4 +765,131 @@ ready:
   %data = getelementptr i64, ptr %slot, i64 2
   %p = load i64, ptr %data, align 8
   ret i64 %p
+}
+
+; 32-byte record size class. This is a thread-local bump slab with a free
+; list in its active slab; the pointer to every individual record is stable.
+; There are 16 cells per slab (each 16-byte header + 32-byte payload), with
+; a 32-byte slab header [live count, used count, free head, reserved].
+; All counts are bounded by 16; addresses are formed only within the
+; 800-byte allocation. Once the last live cell dies, the entire slab is
+; freed immediately, even if it is the active slab. Older non-active slabs
+; are never retained after their last box dies.
+;
+; Train-owned objects, including closure captures, are thread-local (worker
+; parameters/results are scalar). Detector mode uses exact malloc(n)/free
+; so Valgrind retains individual payload boundaries and use-after-free checks.
+@tr_record_active = internal thread_local global i64 zeroinitializer
+declare void @free(ptr)
+
+define i64 @tr_record_box_alloc(i64 %n) {
+entry:
+  %allow = call i64 @tr_str_cache_enabled()
+  %enabled = icmp ne i64 %allow, 0
+  br i1 %enabled, label %active, label %ordinary
+ordinary:
+  %ordinaryp = call i64 @malloc(i64 %n)
+  ret i64 %ordinaryp
+active:
+  %existing = load i64, ptr @tr_record_active, align 8
+  %has = icmp ne i64 %existing, 0
+  br i1 %has, label %check, label %new
+check:
+  %ep = inttoptr i64 %existing to ptr
+  %eusedp = getelementptr i64, ptr %ep, i64 1
+  %eused = load i64, ptr %eusedp, align 8
+  %efreep = getelementptr i64, ptr %ep, i64 2
+  %efree = load i64, ptr %efreep, align 8
+  %reusable = icmp ne i64 %efree, 0
+  %room = icmp ult i64 %eused, 16
+  %available = or i1 %reusable, %room
+  br i1 %available, label %choose, label %new
+new:
+  %fresh = call i64 @malloc(i64 800)
+  %ok = icmp ne i64 %fresh, 0
+  br i1 %ok, label %init, label %fail
+fail:
+  ret i64 0
+init:
+  %fp = inttoptr i64 %fresh to ptr
+  %fusedp = getelementptr i64, ptr %fp, i64 1
+  %ffreep = getelementptr i64, ptr %fp, i64 2
+  store i64 0, ptr %fp, align 8
+  store i64 0, ptr %fusedp, align 8
+  store i64 0, ptr %ffreep, align 8
+  store i64 %fresh, ptr @tr_record_active, align 8
+  br label %choose
+choose:
+  %slab = phi i64 [ %existing, %check ], [ %fresh, %init ]
+  %p = inttoptr i64 %slab to ptr
+  %usedp = getelementptr i64, ptr %p, i64 1
+  %freep = getelementptr i64, ptr %p, i64 2
+  %head = load i64, ptr %freep, align 8
+  %reuse = icmp ne i64 %head, 0
+  br i1 %reuse, label %reuse_cell, label %next_cell
+reuse_cell:
+  %hp = inttoptr i64 %head to ptr
+  %nextp = getelementptr i64, ptr %hp, i64 1
+  %next = load i64, ptr %nextp, align 8
+  store i64 %next, ptr %freep, align 8
+  br label %finish_cell
+next_cell:
+  %used = load i64, ptr %usedp, align 8
+  %scaled = mul i64 %used, 48
+  %off = add i64 %scaled, 32
+  %addr = add i64 %slab, %off
+  %inc = add i64 %used, 1
+  store i64 %inc, ptr %usedp, align 8
+  br label %finish_cell
+finish_cell:
+  %cell = phi i64 [ %head, %reuse_cell ], [ %addr, %next_cell ]
+  %cellp = inttoptr i64 %cell to ptr
+  store i64 %slab, ptr %cellp, align 8
+  %live = load i64, ptr %p, align 8
+  %live_inc = add i64 %live, 1
+  store i64 %live_inc, ptr %p, align 8
+  %out = add i64 %cell, 16
+  ret i64 %out
+}
+
+define void @tr_record_box_release(i64 %w) {
+entry:
+  %allow = call i64 @tr_str_cache_enabled()
+  %enabled = icmp ne i64 %allow, 0
+  br i1 %enabled, label %pooled, label %ordinary
+ordinary:
+  %ordinaryp = inttoptr i64 %w to ptr
+  call void @free(ptr %ordinaryp)
+  ret void
+pooled:
+  %cell = sub i64 %w, 16
+  %cellp = inttoptr i64 %cell to ptr
+  %slab = load i64, ptr %cellp, align 8
+  %p = inttoptr i64 %slab to ptr
+  %live = load i64, ptr %p, align 8
+  %dec = sub i64 %live, 1
+  store i64 %dec, ptr %p, align 8
+  %empty = icmp eq i64 %dec, 0
+  %active = load i64, ptr @tr_record_active, align 8
+  %same = icmp eq i64 %active, %slab
+  br i1 %empty, label %maybe_detach, label %keep
+maybe_detach:
+  br i1 %same, label %detach, label %dealloc
+detach:
+  store i64 0, ptr @tr_record_active, align 8
+  br label %dealloc
+dealloc:
+  call void @free(ptr %p)
+  ret void
+keep:
+  br i1 %same, label %reuse, label %done
+reuse:
+  %freep = getelementptr i64, ptr %p, i64 2
+  %head = load i64, ptr %freep, align 8
+  %nextp = getelementptr i64, ptr %cellp, i64 1
+  store i64 %head, ptr %nextp, align 8
+  store i64 %cell, ptr %freep, align 8
+  br label %done
+done:
+  ret void
 }

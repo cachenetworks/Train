@@ -1,0 +1,71 @@
+// Scope-ending transfer is indistinguishable from copy at source level.
+// Repeated scopes, alias/last-use fallback, nested owner fallback and tails.
+struct Record { id: u64, code: i64 }
+struct Owned { text: String }
+fn make(id: u64) -> Vec<Record> {
+    let mut rows: Vec<Record> = Vec.new();
+    rows.push(Record { id: id, code: 7 });
+    rows
+}
+fn owned() -> Vec<Owned> {
+    let mut rows: Vec<Owned> = Vec.new();
+    rows.push(Owned { text: String.from("first") });
+    rows
+}
+depart {
+    let mut rows = make(0);
+    let mut i: u64 = 1;
+    while i < 5 {
+        let next = make(i);
+        rows = next;
+        i += 1;
+    }
+    assert(rows[0].id == 4);
+    let snapshot = rows;
+    {
+        let mut source = make(8);
+        rows = source;
+        rows[0].code += 10;
+        assert(source[0].code == 7);
+        source[0].code = 99;
+        assert(rows[0].code == 17);
+    }
+    assert(rows[0].code == 17);
+    assert(snapshot[0].id == 4);
+    {
+        let source = make(9);
+        let alias = &source;
+        rows = source;
+        rows[0].code += 20;
+        assert(alias[0].code == 7);
+    }
+    assert(rows[0].id == 9);
+    assert(rows[0].code == 27);
+    // A local from an enclosing scope survives every loop iteration.
+    let outer = make(11);
+    let mut count = 0;
+    while count < 3 {
+        rows = outer;
+        rows[0].code += 3;
+        assert(outer[0].code == 7);
+        count += 1;
+    }
+    let result = {
+        let inside = make(12);
+        inside
+    };
+    assert(result[0].id == 12);
+    let copy = result;
+    rows = result;
+    rows[0].code = 100;
+    assert(copy[0].code == 7);
+    // Nontrivial records always keep the original copy path.
+    let mut text = owned();
+    {
+        let next = owned();
+        text = next;
+        text[0].text.push_str("!");
+    }
+    assert(text[0].text == String.from("first!"));
+    say("record vector scope transfer ok");
+}

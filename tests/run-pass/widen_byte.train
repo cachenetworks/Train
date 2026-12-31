@@ -1,0 +1,17 @@
+// All u8 values widen to the identical u64 bit pattern.
+fn widen(v: u8) -> u64 {
+    v as u64
+}
+depart {
+    let mut i: u64 = 0;
+    let mut total: u64 = 0;
+    while i < 256 {
+        let b = i as u8;
+        assert(widen(b) == i);
+        total += widen(b);
+        i += 1;
+    }
+    assert(widen(String.from("é").byte(0)) == 195);
+    assert(widen(String.from("é").byte(1)) == 169);
+    say(total);
+}

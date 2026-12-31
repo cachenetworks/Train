@@ -16,7 +16,8 @@ pub enum Option<T> {
 // Operations of `String` written in Train (D-095). The compiler supplies the
 // buffer itself (`new`, `from`, `len`, `push`, `push_str`, literals, copying
 // and dropping) and the raw parts used here: `Raw.string_addr`, the address
-// of the bytes, and `Raw.string_from`, a new `String` copied from an address.
+// of the bytes, `Raw.string_byte`, a checked byte read, and
+// `Raw.string_from`, a new `String` copied from an address.
 impl String {
     // A new `String` holding bytes `start..end` of this one. Panics when the
     // range is not inside the string or would split a UTF-8 character.
@@ -43,11 +44,7 @@ impl String {
 
     // Byte `i` of this string, counted from 0. Panics unless `i < self.len()`.
     pub fn byte(&self, i: u64) -> u8 {
-        if i >= self.len() {
-            Raw.panic("byte index out of bounds");
-        }
-        let at = unsafe("`self` is borrowed, so its bytes stay where they are") { Raw.string_addr(self) };
-        unsafe("`i < self.len()`: a byte of `self`") { Raw.read8(at + i) }
+        unsafe("the runtime checks the borrowed String's live slot and index") { Raw.string_byte(self, i) }
     }
 
     // A copy for C: the bytes and a NUL after them. C sees the text up to the
