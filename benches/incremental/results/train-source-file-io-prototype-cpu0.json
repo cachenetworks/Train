@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "compiler_sha256": "87b9ca5adbfe4500f8f8628e0708dd98452f803e57b209d0459716e634f1ab76",
+  "compiler_label": "released Train 2.5.4 Linux x86-64",
+  "clang_version": "Debian clang version 19.1.7 (3+b1)",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_affinity": [
+    0
+  ],
+  "input_sha256": "e236ad30ce9a716a2297d1e63cdaef844fbc77e94fdbf0fff7afa46b5b20c53f",
+  "expected": "8388676 1069555084",
+  "runs": 10,
+  "warmups": 2,
+  "measurements": {
+    "native": {
+      "baseline": {
+        "source_sha256": "791081ff331310b67f084915e2d06ad7a5ffd7ff6526b5b5accf1565b8607353",
+        "binary_sha256": "e36e4759d3a41c9735effe207b4743f32dc01b3a2eae667c1688d4c9598de734",
+        "samples_ms": [
+          32.514098,
+          28.828572,
+          30.950536,
+          32.107364,
+          30.725493,
+          29.305083,
+          29.942359,
+          30.435061,
+          29.905906,
+          30.734355
+        ],
+        "median_ms": 30.580277000000002,
+        "p95_ms": 32.514098
+      },
+      "candidate": {
+        "source_sha256": "363f1dc1274efd927db34c18ceabfac7b334e3ac85d40498dd602000a7d60d87",
+        "binary_sha256": "cacb98c701d716e90e7ed578d60f935854a6599228d8aadc9c789f5b81c3bb1e",
+        "samples_ms": [
+          29.223673,
+          30.256225,
+          29.648995,
+          25.755813,
+          28.632595,
+          29.029413,
+          27.493573,
+          27.923542,
+          31.288939,
+          27.553812
+        ],
+        "median_ms": 28.831004,
+        "p95_ms": 31.288939
+      }
+    },
+    "clang": {
+      "baseline": {
+        "source_sha256": "791081ff331310b67f084915e2d06ad7a5ffd7ff6526b5b5accf1565b8607353",
+        "binary_sha256": "b6f5d00db1c40a60311a9b9653e8b0b91b1c8ef0a98768322fbfe164cfdd6168",
+        "samples_ms": [
+          28.277447,
+          26.768577,
+          27.251514,
+          27.264884,
+          27.983632,
+          28.879721,
+          27.155031,
+          32.564353,
+          31.891443,
+          30.180202
+        ],
+        "median_ms": 28.130539499999998,
+        "p95_ms": 32.564353
+      },
+      "candidate": {
+        "source_sha256": "363f1dc1274efd927db34c18ceabfac7b334e3ac85d40498dd602000a7d60d87",
+        "binary_sha256": "a0bade065aa19c50fa2d04c7d57d2a0ee7d08ba6b38baca70876f11d107e2007",
+        "samples_ms": [
+          18.197591,
+          19.046972,
+          19.130926,
+          19.40316,
+          25.78802,
+          22.933583,
+          22.285931,
+          23.086629,
+          21.417101,
+          21.956362
+        ],
+        "median_ms": 21.6867315,
+        "p95_ms": 25.78802
+      }
+    }
+  }
+}

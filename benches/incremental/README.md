@@ -190,3 +190,33 @@ incremental tests, including newly added closer-file/platform resolution
 changes without editing the boarding file, 39 Depot cases and link-safe
 cleanup passed. Raw receipt:
 `results/train-cache-disabled-guard-cpu0.json`.
+
+## Bounded full-stream source-file reader prototype
+
+The source at `8522f784bc62ab66444d8592c5a4250cf288c25a` adds a 16 KiB
+file buffer (separate from stdin), used only for complete source-file
+reads. It preserves the unbuffered short-head read API, clears state on
+close/open, refuses stream errors, and caps each refill by the caller's
+remaining source budget. The legacy C shim retains its unbuffered
+implementation of the bounded ABI. The Train helper's original size
+limit plus one rejection byte remains unchanged.
+
+Independent fixture: 2,097,169 deterministic bytes, read four times;
+every run checks exact count 8,388,676 and sum 1,069,555,084. Same
+verified released Train 2.5.4 compiler, native and Debian clang 19.1.7
+backends, CPU0, two warmups and ten alternating measured trials:
+
+| Backend | Baseline file read | Bounded buffered read | Speedup |
+|---|---:|---:|---:|
+| Native | 30.58 ms | 28.83 ms | 1.06x |
+| Clang | 28.13 ms | 21.69 ms | 1.30x |
+
+This measures the actual file shim and checked loop on warmed local files,
+not whole-compilation throughput or cold-storage performance. Both built
+project tools passed twelve incremental, 39 Depot, no-follow cleanup;
+both native and clang checked the deterministic binary file boundaries,
+3-byte budget exhaustion/reopen/missing/directory, SHA-256 vectors and
+13 actual image fingerprints per backend with zero live values. Legacy
+C shim compiled with warnings treated as errors. Reproducible fixture
+and runner: `file_read.train` and `compare_file_io.py`; raw results:
+`results/train-source-file-io-prototype-cpu0.json`.
