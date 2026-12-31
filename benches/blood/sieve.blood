@@ -1,0 +1,25 @@
+pub fn main() fails { std.sys.IoError } {
+    let nr: u64 = 20000
+    let rounds = nr.black_box()
+    let total: u64 = 0
+    for r in 0u64..rounds {
+        let composite: [bool; 4096] = [false; 4096]
+        let count: u64 = 0
+        let i: u64 = 2
+        while i < 4096 {
+            if !composite[i] {
+                count = count + 1
+                let j = i * i
+                while j < 4096 {
+                    composite[j] = true
+                    j = j + i
+                }
+            }
+            i = i + 1
+        }
+        total = total + count + r % 7
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("sieve checksum = $total\n")?
+    }
+}

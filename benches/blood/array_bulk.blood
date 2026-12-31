@@ -1,0 +1,14 @@
+pub fn main() fails { std.sys.IoError } {
+    let total: i64 = 0
+    for r in 0i64..30000i64 {
+        let a: [i64; 4096] = [r; 4096]
+        let b: [i64; 4096] = [r; 4096]
+        // Arrays are fixed-size and compared element by element.
+        if a == b { total = total + a[2047] }
+        b[4095] = r + 1
+        if a != b { total = total + b[4095] }
+    }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("$total\n")?
+    }
+}

@@ -1,0 +1,48 @@
+@derive(Copy)
+struct Particle { x: i64, y: i64, vx: i64, vy: i64 }
+@derive(Copy)
+enum Wall { Clear, Left, Right, Floor(i64) }
+struct Pair<T> { a: T, b: T }
+fn pick(p: Pair<i64>, first: bool) -> i64 { if first { p.a } else { p.b } }
+fn hit(x: i64, y: i64, vy: i64) -> Wall {
+    if x < 0 { Wall.Left }
+    else if x > 10000 { Wall.Right }
+    else if y < 0 { Wall.Floor(vy) }
+    else { Wall.Clear }
+}
+fn step(mut p: Particle) -> i64 {
+    p.x = p.x + p.vx
+    p.y = p.y + p.vy
+    p.vy = p.vy - 1
+    match hit(p.x, p.y, p.vy) {
+        .Clear => 0,
+        .Left => { p.x = 0
+            p.vx = 0 - p.vx
+            1 },
+        .Right => { p.x = 10000
+            p.vx = 0 - p.vx
+            2 },
+        .Floor(v) => { p.y = 0
+            p.vy = pick(Pair { a: 0 - v, b: 50 }, v > -50)
+            3 }
+    }
+}
+pub fn main() fails { std.sys.IoError } {
+    let tick_count: u64 = 20000
+    let ticks = tick_count.black_box()
+    let ps: [Particle; 1000] = [Particle { x: 0, y: 0, vx: 0, vy: 0 }; 1000]
+    for i in 0u64..1000u64 {
+        let k = i.to_i64()
+        ps[i] = Particle { x: k * 10, y: k % 97, vx: k % 13 - 6, vy: k % 7 }
+    }
+    let sum: i64 = 0
+    for t in 0u64..ticks {
+        for p in mut ps {
+            sum = sum + step(mut p)
+        }
+    }
+    for p in ps { sum = sum + p.x + p.y }
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("particles checksum = $sum\n")?
+    }
+}
