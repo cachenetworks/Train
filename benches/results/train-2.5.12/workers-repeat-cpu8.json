@@ -1,0 +1,266 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "baseline_sha256": "ba5d4ae501b98260a18527c06c2887455ce3ba2f0045711f6823bd92c424e700",
+  "candidate_sha256": "3480d2b328614632134d4a27a7b94b6bca7ce369c3f702515c702b8d2dfc9249",
+  "runtime_only": false,
+  "runtime_sha256": {
+    "baseline": {
+      "arith.ll": "f26e2214dd079669a56d25c9aa514c0a617b8fe0e7fcbb7538aa5bf9c4920602",
+      "cli.ll": "86aa861f873306d587539668bc36043370717d3acded5f8cbf4e920e9a18ae42",
+      "exit.ll": "17584c20821bebb1082ffc1b426099cfc7a2086f920b833c1905ad80e26bc626",
+      "fs.ll": "0646c129faab4265716454522ea3fbfe4db6d010ff379df7cc85cf1cf1d55416",
+      "fs_macos.ll": "eeba6e0b4a28eadce5f1e410678353dccb3fe38f0ee155d7136a873d17685cf8",
+      "fs_unix.ll": "f8191c20de6f1b1be0fed61c26aaab7f164db36c1e055b15584296bd210ac1b7",
+      "fs_windows.ll": "7c18da7c3d3f018793e09f1a88f7095f849269ff772ca77eaf304a50ff396d41",
+      "io.ll": "363f1dc1274efd927db34c18ceabfac7b334e3ac85d40498dd602000a7d60d87",
+      "mem.ll": "30c6190f77e2fde63febd6eeef1f92faa918d0e9b02fc7f449f506fd7efc4fd2",
+      "platform_macos.ll": "821046a34d8d76b93f015b574bc902c873db5056ed4e4375077e8f3bb79f5e67",
+      "platform_unix.ll": "e56c1b1a353a6c457107a50c89d5e44c2860f6f3ec519bc55f9d38f55014567a",
+      "platform_windows.ll": "ee994cc9a2fb1a1d2d1198e3a8a741d694f76e50e4ab85ce610c94d09ef7095f",
+      "rt.ll": "07f3f90633f7e2222d939c9038d6220370488cb5b2714508593564f9e2db7008"
+    },
+    "candidate": {
+      "arith.ll": "f26e2214dd079669a56d25c9aa514c0a617b8fe0e7fcbb7538aa5bf9c4920602",
+      "cli.ll": "86aa861f873306d587539668bc36043370717d3acded5f8cbf4e920e9a18ae42",
+      "exit.ll": "17584c20821bebb1082ffc1b426099cfc7a2086f920b833c1905ad80e26bc626",
+      "fs.ll": "0646c129faab4265716454522ea3fbfe4db6d010ff379df7cc85cf1cf1d55416",
+      "fs_macos.ll": "eeba6e0b4a28eadce5f1e410678353dccb3fe38f0ee155d7136a873d17685cf8",
+      "fs_unix.ll": "f8191c20de6f1b1be0fed61c26aaab7f164db36c1e055b15584296bd210ac1b7",
+      "fs_windows.ll": "7c18da7c3d3f018793e09f1a88f7095f849269ff772ca77eaf304a50ff396d41",
+      "io.ll": "363f1dc1274efd927db34c18ceabfac7b334e3ac85d40498dd602000a7d60d87",
+      "mem.ll": "30c6190f77e2fde63febd6eeef1f92faa918d0e9b02fc7f449f506fd7efc4fd2",
+      "platform_macos.ll": "821046a34d8d76b93f015b574bc902c873db5056ed4e4375077e8f3bb79f5e67",
+      "platform_unix.ll": "e56c1b1a353a6c457107a50c89d5e44c2860f6f3ec519bc55f9d38f55014567a",
+      "platform_windows.ll": "ee994cc9a2fb1a1d2d1198e3a8a741d694f76e50e4ab85ce610c94d09ef7095f",
+      "rt.ll": "ccfefac8a357f4c2234e08028a33ab82b2de6b027be763d87d824caa4594efef"
+    }
+  },
+  "rust_version": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "clang_version": "Debian clang version 19.1.7 (3+b1)",
+  "runs": 10,
+  "warmups": 1,
+  "workloads": {
+    "workers1": {
+      "source_sha256": {
+        "workers1.train": "23066c5c2644dbd8f8dd4bbbdcd194021d848cde574153bf68b4875c4ed3c5c1",
+        "workers.rs": "c515209556abb665fee935edd01b7198bfeba1d785575350e7d0bac288712f06"
+      },
+      "affinity": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "expected_stdout": "3911395880114",
+      "executables": {
+        "baseline-native": {
+          "compile_wall_ms_single_build": 142.59247,
+          "sha256": "6eaad846569c327479b6c3b50ccbcd26a4ddf458c95b51b68f90d9655e303e95",
+          "bytes": 82136,
+          "samples_ms": [
+            92.790791,
+            76.686117,
+            79.433022,
+            79.39662,
+            72.354348,
+            89.394133,
+            91.872657,
+            86.238548,
+            78.055446,
+            115.14196
+          ],
+          "median_ms": 82.83578499999999,
+          "p95_ms": 115.14196
+        },
+        "baseline-clang": {
+          "compile_wall_ms_single_build": 459.535699,
+          "sha256": "ce1b9256fe3da3ce21d77056ddda46b5658a3397152bc873e664abe6fa04be4b",
+          "bytes": 72520,
+          "samples_ms": [
+            44.960438,
+            61.095007,
+            48.175981,
+            40.305713,
+            44.654261,
+            46.346265,
+            50.108076,
+            39.976934,
+            43.121767,
+            41.358166
+          ],
+          "median_ms": 44.8073495,
+          "p95_ms": 61.095007
+        },
+        "candidate-native": {
+          "compile_wall_ms_single_build": 151.992803,
+          "sha256": "a3550b10ee61d0dce0270c04cbaa7ccdd69d6ceb5c51beeefb5fdc60565dc2fd",
+          "bytes": 82136,
+          "samples_ms": [
+            87.6781,
+            89.245728,
+            89.775172,
+            80.27908,
+            78.72064,
+            80.767252,
+            91.954648,
+            84.021382,
+            81.597847,
+            77.922174
+          ],
+          "median_ms": 82.80961450000001,
+          "p95_ms": 91.954648
+        },
+        "candidate-clang": {
+          "compile_wall_ms_single_build": 431.086496,
+          "sha256": "6af9978fde95bb5b56b31dc4d7dd216d6cee8daa3cbf27b90f6fd57f8e147c90",
+          "bytes": 72520,
+          "samples_ms": [
+            41.737416,
+            41.808783,
+            46.946877,
+            42.162863,
+            45.684857,
+            48.621201,
+            54.044556,
+            48.184085,
+            46.026956,
+            43.824642
+          ],
+          "median_ms": 45.8559065,
+          "p95_ms": 54.044556
+        },
+        "rust-checked": {
+          "compile_wall_ms_single_build": 199.614493,
+          "sha256": "52c9d32e9bf5676b273c32947d8c93b434aa74378756ff278da425ad886f76c6",
+          "bytes": 4651600,
+          "samples_ms": [
+            44.627524,
+            62.818478,
+            62.823415,
+            42.760024,
+            46.812499,
+            52.617115,
+            47.90332,
+            55.200555,
+            52.289825,
+            50.637878
+          ],
+          "median_ms": 51.463851500000004,
+          "p95_ms": 62.823415
+        }
+      }
+    },
+    "workers4": {
+      "source_sha256": {
+        "workers4.train": "dab9111ff9b75e9ce8cbecdedaf45d7cec67f0d648214944d0ec0585dc42ef10",
+        "workers.rs": "c515209556abb665fee935edd01b7198bfeba1d785575350e7d0bac288712f06"
+      },
+      "affinity": [
+        5,
+        6,
+        7,
+        8
+      ],
+      "expected_stdout": "3911395880114",
+      "executables": {
+        "baseline-native": {
+          "compile_wall_ms_single_build": 119.844339,
+          "sha256": "221eadec98b803d0dc34e7d4a509ada92194e2d04341f02145d5c0ae99c5d2e7",
+          "bytes": 82136,
+          "samples_ms": [
+            24.325091,
+            21.391964,
+            21.557381,
+            21.27342,
+            21.656183,
+            21.691451,
+            21.334671,
+            45.203756,
+            31.264281,
+            30.427378
+          ],
+          "median_ms": 21.673817,
+          "p95_ms": 45.203756
+        },
+        "baseline-clang": {
+          "compile_wall_ms_single_build": 512.766587,
+          "sha256": "9fa1452abeec5cb729ba19f978d29d0b07af2b0c74e34dbb6f9d7d0bb62af571",
+          "bytes": 72520,
+          "samples_ms": [
+            15.312878,
+            17.809724,
+            13.131231,
+            29.954695,
+            13.454185,
+            15.226878,
+            13.561315,
+            14.05627,
+            17.303858,
+            13.164724
+          ],
+          "median_ms": 14.641573999999999,
+          "p95_ms": 29.954695
+        },
+        "candidate-native": {
+          "compile_wall_ms_single_build": 115.992259,
+          "sha256": "6e843075f0909da8ba8a3b34fe956fcc1dca744fcecb23a511f4d9b660cd6af3",
+          "bytes": 82136,
+          "samples_ms": [
+            27.023313,
+            20.699014,
+            20.715,
+            21.187182,
+            21.053824,
+            29.878122,
+            21.672793,
+            23.389407,
+            33.947051,
+            30.093842
+          ],
+          "median_ms": 22.5311,
+          "p95_ms": 33.947051
+        },
+        "candidate-clang": {
+          "compile_wall_ms_single_build": 384.761104,
+          "sha256": "30eca6179fc122864bd4f0a21330be790d1addbccc8cede49164e01ed536a99c",
+          "bytes": 72520,
+          "samples_ms": [
+            13.902642,
+            12.971918,
+            13.568686,
+            12.544593,
+            13.408066,
+            13.85531,
+            13.081662,
+            16.347352,
+            22.076092,
+            22.242706
+          ],
+          "median_ms": 13.711998,
+          "p95_ms": 22.242706
+        },
+        "rust-checked": {
+          "compile_wall_ms_single_build": 222.486826,
+          "sha256": "6cc39384e021c80f491d63ce055c1aeaaf9a0fb6b1e60cacbbe8953ca12eda8a",
+          "bytes": 4653384,
+          "samples_ms": [
+            22.805975,
+            22.003019,
+            13.801269,
+            13.155361,
+            15.923754,
+            24.630617,
+            13.676184,
+            34.799167,
+            33.892684,
+            18.598206
+          ],
+          "median_ms": 20.3006125,
+          "p95_ms": 34.799167
+        }
+      }
+    }
+  }
+}
