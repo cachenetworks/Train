@@ -98,3 +98,147 @@ pub fn put(c: Cache, k: Vec<i64>, bytes: Vec<i64>) {
         if sys.cache_write(k, temp, data) { return; }
     }
 }
+
+// A checked positive-result graph hint is indexed by the invocation context,
+// not by the source bytes. Only the existing content-addressed source record
+// can permit reuse. A stale or malformed graph must fall back to real parsing.
+pub fn graph_key(c: Cache, request: Vec<i64>, shown: Vec<i64>, check_only: bool, raw: bool, no_core: bool, speculate: bool, fold: bool) -> Vec<i64> {
+    if c.dir.len() == 0 { return Vec.new(); }
+    sys.sha_start();
+    field(c.salt);
+    field(sys.b(String.from("graph-hint-v1")));
+    field(request);
+    field(shown);
+    sys.sha_add_u64(if check_only { 1 } else { 0 });
+    sys.sha_add_u64(if raw { 1 } else { 0 });
+    sys.sha_add_u64(if no_core { 1 } else { 0 });
+    sys.sha_add_u64(if speculate { 1 } else { 0 });
+    sys.sha_add_u64(if fold { 1 } else { 0 });
+    sys.sha_hex()
+}
+
+fn graph_magic() -> Vec<i64> { Vec.from([84, 82, 71, 82, 65, 80, 72, 49]) }
+
+// Only the lexer's ASCII dotted identifier class is accepted. Anything
+// larger or outside this subset remains on the ordinary parse path; no
+// cached byte is interpreted as a filesystem path.
+fn valid_graph_name(name: Vec<i64>) -> bool {
+    if name.len() == 0 || name.len() > 1024 { return false; }
+    let mut first = true;
+    for x in name {
+        let letter = (x >= 65 && x <= 90) || (x >= 97 && x <= 122) || x == 95;
+        if first {
+            if !letter { return false; }
+            first = false;
+        } else if x == 46 { first = true; }
+        else if !letter && !(x >= 48 && x <= 57) { return false; }
+    }
+    !first
+}
+
+struct GraphWriter { bytes: Vec<i64> }
+
+impl GraphWriter {
+    fn word(&mut self, n: u64) {
+        let mut v = n;
+        let mut i: u64 = 0;
+        while i < 4 { self.bytes.push((v % 256) as i64); v /= 256; i += 1; }
+    }
+}
+
+pub fn put_graph(c: Cache, key: Vec<i64>, names: loader.Table, deps: Vec<u64>, starts: Vec<u64>) {
+    let count = names.size();
+    if key.len() != 64 || count == 0 || count > loader.max_modules() ||
+        starts.len() != count || deps.len() > 65536 || starts[0] != 0 { return; }
+    let mut out = GraphWriter { bytes: graph_magic() };
+    out.word(count);
+    let mut m: u64 = 0;
+    while m < count {
+        let name = names.get(m);
+        if !valid_graph_name(name) { return; }
+        out.word(name.len());
+        for byte in name { out.bytes.push(byte); }
+        let mut i = starts[m];
+        let stop = if m + 1 < count { starts[m + 1] } else { deps.len() };
+        if i > stop || stop > deps.len() { return; }
+        out.word(stop - i);
+        while i < stop {
+            if deps[i] >= count { return; }
+            out.word(deps[i]);
+            i += 1;
+        }
+        m += 1;
+    }
+    put(c, key, out.bytes);
+}
+
+struct GraphReader {
+    bytes: Vec<i64>,
+    at: u64,
+    ok: bool,
+}
+
+impl GraphReader {
+    fn word(&mut self) -> u64 {
+        if !self.ok || self.at > self.bytes.len() || self.bytes.len() - self.at < 4 {
+            self.ok = false;
+            return 0;
+        }
+        let mut value: u64 = 0;
+        let mut scale: u64 = 1;
+        let mut i: u64 = 0;
+        while i < 4 {
+            let byte = self.bytes[self.at];
+            if byte < 0 || byte > 255 { self.ok = false; return 0; }
+            value += (byte as u64) * scale;
+            scale *= 256;
+            self.at += 1;
+            i += 1;
+        }
+        value
+    }
+
+    fn name(&mut self) -> Vec<i64> {
+        let n = self.word();
+        if !self.ok || self.at > self.bytes.len() || n > 1024 || n > self.bytes.len() - self.at {
+            self.ok = false;
+            return Vec.new();
+        }
+        let mut out: Vec<i64> = Vec.new();
+        let end = self.at + n;
+        while self.at < end { out.push(self.bytes[self.at]); self.at += 1; }
+        if !valid_graph_name(out) { self.ok = false; }
+        out
+    }
+}
+
+pub fn get_graph(c: Cache, key: Vec<i64>) -> loader.GraphHint {
+    let hit = get(c, key);
+    if !hit.found || hit.bytes.len() < 12 || hit.bytes.len() > 8388608 ||
+        !sys.starts_with(hit.bytes, graph_magic()) { return loader.graph_miss(); }
+    let mut r = GraphReader { bytes: hit.bytes, at: 8, ok: true };
+    let count = r.word();
+    if !r.ok || count == 0 || count > loader.max_modules() { return loader.graph_miss(); }
+    let mut names = loader.new_table();
+    let mut deps: Vec<u64> = Vec.new();
+    let mut starts: Vec<u64> = Vec.new();
+    let mut m: u64 = 0;
+    while m < count {
+        let name = r.name();
+        if !r.ok { return loader.graph_miss(); }
+        names.add(name);
+        starts.push(deps.len());
+        let n = r.word();
+        if !r.ok || n > 65536 - deps.len() { return loader.graph_miss(); }
+        let mut i: u64 = 0;
+        while i < n {
+            let d = r.word();
+            if !r.ok || d >= count { return loader.graph_miss(); }
+            deps.push(d);
+            i += 1;
+        }
+        m += 1;
+    }
+    if !r.ok || r.at != r.bytes.len() { return loader.graph_miss(); }
+    loader.GraphHint { ok: true, names: names, deps: deps, starts: starts }
+}

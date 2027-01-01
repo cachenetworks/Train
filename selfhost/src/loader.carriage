@@ -772,6 +772,9 @@ pub struct LoadOut {
     // does: `ranks[m]` for module `m`, and one more for what follows the
     // modules (the core prelude).
     pub ranks: Vec<u64>,
+    // Import discovery data is a hint, never a substitute for fresh resolution.
+    pub deps: Vec<u64>,
+    pub dep_starts: Vec<u64>,
 }
 
 // The order trainc prints diagnostics in: by file (its numbering, `ranks`),
@@ -888,6 +891,30 @@ pub fn load(request: Vec<i64>) -> LoadOut {
 // `load`, with editor buffers standing in for files on disk: `ov_keys` holds
 // `path_key`s and `ov_srcs` the text of each, index for index.
 pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) -> LoadOut {
+    let mut l = begin_loader(request, ov_keys, ov_srcs, fold);
+    let mut shared = ast.new_ast();
+    if l.diags.len() != 0 {
+        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: Vec.from([0, 1]), deps: l.deps, dep_starts: l.dep_starts };
+    }
+    let mut m: u64 = 0;
+    while m < l.names.size() {
+        shared = l.process(m, shared);
+        m += 1;
+    }
+    l.marks.push(shared.exprs.len());
+    l.marks.push(shared.types.len());
+    l.marks.push(shared.pats.len());
+    l.marks.push(shared.items.len());
+    l.marks.push(shared.lets.len());
+    l.marks.push(shared.params.len());
+    l.marks.push(shared.fors.len());
+    l.marks.push(shared.closure_params.len());
+    let ranks = file_ranks(l.deps, l.dep_starts, l.names.size());
+    LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: ranks, deps: l.deps, dep_starts: l.dep_starts }
+}
+
+// Shared constructor for ordinary parsing and positive cache graph replay.
+fn begin_loader(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) -> Loader {
     let first = line_at(request, 0);
     let mut at = first.len() + 1;
     let second = line_at(request, at);
@@ -971,31 +998,69 @@ pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) 
         deps: Vec.new(),
         dep_starts: Vec.new(),
     };
-    let mut shared = ast.new_ast();
     let read = l.read_at(entry);
-    if !read.found {
-        l.names.add(main_name());
-        l.paths.add(entry);
-        l.srcs.add(Vec.new());
-        l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
-        return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: Vec.from([0, 1]) };
-    }
     l.names.add(main_name());
     l.paths.add(entry);
+    if !read.found {
+        l.srcs.add(Vec.new());
+        l.diag(String.from("T0032"), "cannot read `{text(entry)}`", 0, 0, 0);
+        return l;
+    }
     l.srcs.add(read.bytes);
+    l
+}
+
+// Bounded import hints recovered from a previously positive cache entry.
+// Each edge stores the index of a module's dotted import name; a name is
+// resolved from the freshly read boarding file's directory again.
+pub struct GraphHint {
+    pub ok: bool,
+    pub names: Table,
+    pub deps: Vec<u64>,
+    pub starts: Vec<u64>,
+}
+
+pub fn graph_miss() -> GraphHint {
+    GraphHint { ok: false, names: new_table(), deps: Vec.new(), starts: Vec.new() }
+}
+
+pub struct Replayed {
+    pub ok: bool,
+    pub names: Table,
+    pub paths: Table,
+    pub srcs: Table,
+    pub ranks: Vec<u64>,
+}
+
+fn replay_miss() -> Replayed {
+    Replayed { ok: false, names: new_table(), paths: new_table(), srcs: new_table(), ranks: Vec.new() }
+}
+
+// No lexer/parser or typechecker work occurs here. A result is ONLY useful
+// to the caller if an exact positive content-addressed source record exists
+// after hashing every freshly resolved path and source snapshot. Otherwise
+// discard the hint and process the real files with the ordinary loader.
+pub fn replay_graph(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool, hint: GraphHint) -> Replayed {
+    let count = hint.names.size();
+    if !hint.ok || count == 0 || count > max_modules() || hint.starts.len() != count { return replay_miss(); }
+    let mut l = begin_loader(request, ov_keys, ov_srcs, fold);
+    if l.diags.len() != 0 { return replay_miss(); }
     let mut m: u64 = 0;
-    while m < l.names.size() {
-        shared = l.process(m, shared);
+    while m < count {
+        if m >= l.names.size() || !same(l.names.get(m), hint.names.get(m)) { return replay_miss(); }
+        let mut k = hint.starts[m];
+        let stop = if m + 1 < count { hint.starts[m + 1] } else { hint.deps.len() };
+        if k > stop || stop > hint.deps.len() { return replay_miss(); }
+        while k < stop {
+            let target = hint.deps[k];
+            if target >= count { return replay_miss(); }
+            l.queue(m, hint.names.get(target), 0, 0);
+            if l.diags.len() != 0 || l.names.size() > count { return replay_miss(); }
+            k += 1;
+        }
         m += 1;
     }
-    l.marks.push(shared.exprs.len());
-    l.marks.push(shared.types.len());
-    l.marks.push(shared.pats.len());
-    l.marks.push(shared.items.len());
-    l.marks.push(shared.lets.len());
-    l.marks.push(shared.params.len());
-    l.marks.push(shared.fors.len());
-    l.marks.push(shared.closure_params.len());
-    let ranks = file_ranks(l.deps, l.dep_starts, l.names.size());
-    LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: ranks }
+    if l.names.size() != count { return replay_miss(); }
+    let ranks = file_ranks(hint.deps, hint.starts, count);
+    Replayed { ok: true, names: l.names, paths: l.paths, srcs: l.srcs, ranks: ranks }
 }

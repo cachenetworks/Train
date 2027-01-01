@@ -258,3 +258,23 @@ external object files nor test outcomes are cached. This is **not** independent
 parsed/checked module reuse or general clang object reuse. The regression
 suite checks cache namespaces, untouched debug cache, error parity, ticket
 rebuilds, and a real tracing clang wrapper confirming every link call.
+
+### Experimental import graph replay (not yet released or timed)
+
+The trusted Linux local cache can now save a bounded, checksummed hint of the
+import names and graph edges discovered by a successful frontend. On a
+subsequent request the hint is only used to replay import names through the
+ordinary resolver, reading every newly resolved source. A cached positive
+check/IR result is returned ONLY when the existing content-addressed key
+matches the fresh resolved paths, names, complete source bytes, core, flags,
+and project/toolchain context. Missing or newly shadowing files, source
+changes, corrupt hints and absent positive records all fall back to the
+ordinary parser. No cached filename is interpreted as a filesystem path.
+There is no independently cached parsed or checked AST yet; no test result or
+external object is cached. A miss may repeat source reads and must be measured.
+
+The actual native-built project tool passed 14 incremental regression checks,
+including valid-checksum malformed hints (truncated, huge, invalid edge/path,
+and incomplete graph), graph symlink recovery, change diagnostics, new closer
+and platform-specific file resolution, package/transitive changes, and fresh
+LLVM linking. A warm exact hit leaves the graph record unchanged.
