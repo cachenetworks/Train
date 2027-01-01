@@ -1,0 +1,8 @@
+// A freed vector slot cannot be used as a destination.
+board rt;
+depart {
+    let v = rt.vec_new();
+    rt.vec_pushk(v, 4, 0);
+    rt.vec_free(v);
+    rt.vec_pushk(v, 42, 0);
+}

@@ -91,6 +91,8 @@ pub extern "C" fn reference_str_push_bytes(h: i64, from: i64, n: i64) -> i64 {
     for (source, message) in [
         ("check_vec_range.train", "vec handle out of range"),
         ("check_vec_freed.train", "use of a freed Vec"),
+        ("check_vec_push_range.train", "vec handle out of range"),
+        ("check_vec_push_freed.train", "use of a freed Vec"),
         ("check_str_range.train", "string handle out of range"),
         ("check_str_freed.train", "use of a freed String"),
     ] {

@@ -589,9 +589,10 @@ fn vec_room(o: i64, need: i64) {
 pub fn vec_push(h: i64, x: i64) -> i64 {
     let o = vec_obj(h);
     let n = peek(o);
-    vec_room(o, n + 1);
+    let need = n + 1;
+    if need > peek(at(o, 1)) { vec_room(o, need); }
     poke(at(peek(at(o, 2)), n), x);
-    poke(o, n + 1);
+    poke(o, need);
     0
 }
 
@@ -605,8 +606,16 @@ pub fn vec_set(h: i64, i: i64, x: i64) -> i64 {
 
 // `vec_push` that also records the element kind.
 pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
-    poke(at(vec_obj(h), 3), ek);
-    vec_push(h, x)
+    // The live-slot check and room check are the same as vec_push.
+    // Record the element kind and append without looking up the handle twice.
+    let o = vec_obj(h);
+    poke(at(o, 3), ek);
+    let n = peek(o);
+    let need = n + 1;
+    if need > peek(at(o, 1)) { vec_room(o, need); }
+    poke(at(peek(at(o, 2)), n), x);
+    poke(o, need);
+    0
 }
 
 // Overwrite element `i` with an owned word, dropping the old element.
