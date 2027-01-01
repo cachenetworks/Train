@@ -525,7 +525,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "locomotive"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "cc",
  "object",
@@ -960,14 +960,14 @@ dependencies = [
 
 [[package]]
 name = "train-ast"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "train-diagnostics",
 ]
 
 [[package]]
 name = "train-cli"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "cc",
  "locomotive",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "train-codegen"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -999,14 +999,14 @@ dependencies = [
 
 [[package]]
 name = "train-diagnostics"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "train-fmt"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "train-diagnostics",
  "train-lexer",
@@ -1014,11 +1014,11 @@ dependencies = [
 
 [[package]]
 name = "train-junction"
-version = "2.5.9"
+version = "2.5.10"
 
 [[package]]
 name = "train-lexer"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "proptest",
  "train-diagnostics",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "train-lint"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "train-ast",
  "train-diagnostics",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "train-lsp"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "locomotive",
  "serde_json",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "train-parser"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "proptest",
  "train-ast",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "train-tir"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "train-ast",
  "train-diagnostics",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "train-types"
-version = "2.5.9"
+version = "2.5.10"
 dependencies = [
  "train-ast",
  "train-diagnostics",

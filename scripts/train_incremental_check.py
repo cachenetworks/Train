@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -42,7 +43,7 @@ class Incremental(unittest.TestCase):
     def train(self, command, *args, **kwargs):
         return self.run_train(command, "--backend", "native", "--incremental", *args, **kwargs)
 
-    def records(self, directory=None):
+    def records(self, directory=None, *, graphs=False):
         directory = directory or self.cache
         if not directory.exists():
             return {}
@@ -56,7 +57,8 @@ class Incremental(unittest.TestCase):
             self.assertEqual(data[128:129], b"\n")
             digest = hashlib.sha256(len(data[129:]).to_bytes(8, "little")+data[129:]).hexdigest()
             self.assertEqual(data[64:128], digest.encode())
-            out[p.name] = (p.stat().st_mtime_ns, data)
+            if data[129:].startswith(b"TRGRAPH1") == graphs:
+                out[p.name] = (p.stat().st_mtime_ns, data)
         return out
 
     def test_opt_in_and_clean(self):
@@ -68,10 +70,122 @@ class Incremental(unittest.TestCase):
         before = self.records()
         self.assertEqual(len(before), 1)
         self.assertEqual(len(next(iter(before.values()))[1]), 129)
+        graph = self.records(graphs=True)
+        self.assertEqual(len(graph), 1)
         self.train("inspect", "-q")
         self.assertEqual(before, self.records())
+        self.assertEqual(graph, self.records(graphs=True))
         self.run_train("clean")
         self.assertFalse(self.cache.exists())
+
+    def test_clang_frontend_only_cache(self):
+        clang = os.environ.get("TRAIN_CLANG") or shutil.which("clang")
+        if not clang:
+            self.skipTest("clang unavailable")
+        clang = str(Path(clang).resolve())
+        trace = self.root / "clang.log"
+        wrapper = self.root / "clang-wrapper"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            + "printf '%s\\n' \"$*\" >> " + shlex.quote(str(trace)) + "\n"
+            + "exec " + shlex.quote(clang) + " \"$@\"\n"
+        )
+        wrapper.chmod(0o700)
+        env = {"TRAIN_CLANG": str(wrapper)}
+        def run(command, *args, **kwargs):
+            return self.run_train(command, "--backend", "clang", "--incremental", *args, env=env, **kwargs)
+        # Positive checking and release IR can be reused. Debug information,
+        # objects, linked executables and test outcomes remain uncached.
+        run("inspect", "-q")
+        check = self.records()
+        self.assertEqual(len(check), 1)
+        self.assertEqual(len(next(iter(check.values()))[1]), 129)
+        run("inspect", "-q")
+        self.assertEqual(check, self.records())
+        for profile in ((), ("--release",)):
+            first = run("depart", "-q", *profile)
+            self.assertEqual(first.stdout, b"42\n")
+            before = self.records()
+            self.assertEqual(len(before), 2 if profile else 1)
+            count = len([x for x in trace.read_text().splitlines() if " -o " in x])
+            second = run("depart", "-q", *profile)
+            self.assertEqual(second.stdout, first.stdout)
+            self.assertEqual(before, self.records())
+            self.assertGreater(len([x for x in trace.read_text().splitlines() if " -o " in x]), count)
+            cold = run("depart", "-q", *profile, "--no-incremental")
+            self.assertEqual(first.stdout, cold.stdout)
+            self.assertEqual(before, self.records())
+        self.assertEqual(len(self.records()), 2)
+        self.assertTrue(all(not data[129:].startswith(b"\x7fELF") for _, data in self.records().values()))
+        # Backend and profile are separate cache namespaces.
+        self.train("inspect", "-q")
+        self.assertEqual(len(self.records()), 3)
+        (self.project / "tests/check.ticket").write_text("depart { assert(2 + 2 == 4); }\n")
+        run("test", "--release")
+        ticket = self.records()
+        run("test", "--release")
+        self.assertEqual(ticket, self.records())
+        self.main.write_text('depart { let wrong: i64 = "oops"; }\n')
+        inc = run("inspect", "--message-format", "json", success=False)
+        cold = run("inspect", "--message-format", "json", "--no-incremental", success=False)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr), (cold.returncode, cold.stdout, cold.stderr))
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual(ticket, self.records())
+
+    def test_graph_hint_never_authorizes_a_changed_program(self):
+        util = self.project / "src/util.carriage"
+        util.write_text("carriage util;\npub fn value() -> i64 { 42 }\n")
+        self.main.write_text("board util;\ndepart { say(util.value()); }\n")
+        self.train("inspect", "-q")
+        graph = self.records(graphs=True)
+        self.assertEqual(len(graph), 1)
+        key = next(iter(graph))
+        record = self.cache / key
+        valid = graph[key][1]
+        before = self.records()
+        self.train("inspect", "-q")
+        self.assertEqual(graph, self.records(graphs=True), "positive hit must not rewrite the import hint")
+        self.assertEqual(before, self.records())
+        def set_payload(payload):
+            digest = hashlib.sha256(len(payload).to_bytes(8, "little") + payload).hexdigest()
+            record.write_bytes(key.encode() + digest.encode() + b"\n" + payload)
+        def word(x):
+            return x.to_bytes(4, "little")
+        # All payloads have valid record checksums but cannot authorize reuse:
+        # truncated graph, unsafe path, huge module count, wrong dependencies.
+        for payload in (
+            b"TRGRAPH1" + word(1),
+            b"TRGRAPH1" + word(1) + word(7) + b"../evil" + word(0),
+            b"TRGRAPH1" + word(0xffffffff),
+            b"TRGRAPH1" + word(1) + word(4) + b"main" + word(1) + word(9),
+            b"TRGRAPH1" + word(1) + word(4) + b"main" + word(0),
+            # Duplicate edge leaves the loaded file set identical. Binding
+            # edges to the positive record must still reject and repair it.
+            b"TRGRAPH1" + word(2) + word(4) + b"main" + word(2) + word(1) + word(1)
+            + word(4) + b"util" + word(0),
+        ):
+            set_payload(payload)
+            self.train("inspect", "-q")
+            self.assertEqual(record.read_bytes(), valid)
+            self.assertEqual(before, self.records())
+        # A valid-looking hint may be replaced by a symlink. Rebuilding must
+        # only replace the hint entry, never read/write the target as a cache.
+        sentinel = self.root / "outside-graph"
+        sentinel.write_bytes(b"do not modify")
+        record.unlink()
+        record.symlink_to(sentinel)
+        self.train("inspect", "-q")
+        self.assertEqual(sentinel.read_bytes(), b"do not modify")
+        self.assertFalse(record.is_symlink())
+        self.assertEqual(record.read_bytes(), valid)
+        # Fresh source and failed module resolution cannot use a stale result.
+        self.main.write_text("board missing;\ndepart { say(42); }\n")
+        inc = self.train("inspect", "--message-format", "json", success=False)
+        cold = self.run_train("inspect", "--backend", "native", "--message-format", "json", success=False)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr), (cold.returncode, cold.stdout, cold.stderr))
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual(record.read_bytes(), valid)
+        self.assertEqual(before, self.records())
 
     def test_fresh_diagnostics_and_source_change(self):
         self.train("inspect", "-q")

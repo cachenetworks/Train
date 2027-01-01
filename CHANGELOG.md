@@ -5,6 +5,27 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.10] - 2027-01-01 (candidate)
+
+- Extend opt-in trusted Linux x86-64 positive whole-project incremental
+  checks and release frontend IR to LLVM; replay bounded import graph hints
+  only after exact fresh resolution and content/edge fingerprinting. Tests
+  and external links are always run; no independent AST/object cache yet.
+- Reuse decimal quotients and implement checked-semantics-preserving native
+  full-width constant division by common positive decimal divisors.
+- The Rust reference executable runtime now establishes a 64 MiB soft stack
+  limit only when inherited unlimited, preserving explicit finite limits.
+  Endless recursion remains a checked stack-overflow panic instead of
+  exhausting memory; a Linux test explicitly launches with unlimited stack.
+- Experimental paired results and negative evidence are documented in
+  benches/incremental, benches/decimal and benches/decimal-reciprocal.
+  Integrated native formatting improved 1.45–1.48×; all eight checked Rust
+  LLVM comparisons passed both pinned cohorts. The opt-in warm cache gains
+  come with mixed edited-project costs, including slower LLVM private edits;
+  the default remains uncached. See BENCHMARKS.md for all wins and losses.
+  Exact fixed-point, correctness and focused safety checks passed locally;
+  hosted platform gates remain mandatory.
+
 ## [2.5.9] - 2027-01-01
 
 - Group adjacent literal Unicode scalar pushes on the same bare owned String

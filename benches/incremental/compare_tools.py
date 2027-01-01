@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--baseline', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--backend', choices=('native', 'clang'), default='native')
+    parser.add_argument('--flag', action='append', default=[], help='Same additional CLI flag for every tool and variant, e.g. --flag=--release')
     parser.add_argument('--modules', type=int, default=48)
     parser.add_argument('--functions', type=int, default=12)
     parser.add_argument('--runs', type=int, default=5)
@@ -46,7 +47,7 @@ def main():
                         root = base / f'{trial}-{command}-{scenario}-{label}'
                         env = dict(os.environ, TRAIN_HOME=str(root / 'home'))
                         total = fixture(root, a.modules, a.functions)
-                        flags = ['--incremental'] if enabled else ['--no-incremental']
+                        flags = [*a.flag, '--incremental' if enabled else '--no-incremental']
                         invoke(tools[name], command, root, env, a.backend, flags, total)
                         total = edit(root, scenario, a.modules, total)
                         elapsed = invoke(tools[name], command, root, env, a.backend, flags, total)
@@ -57,7 +58,7 @@ def main():
         return {'samples_ms': xs, 'median_ms': statistics.median(xs), 'p95_ms': sorted(xs)[math.ceil(.95*len(xs))-1]}
     report = {'schema': 1, 'tools': {k: {'sha256': digest(v), 'version': subprocess.check_output([str(v), '--version'], text=True).strip()} for k,v in tools.items()},
               'platform': platform.platform(), 'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else None,
-              'backend': a.backend, 'modules': a.modules, 'functions_per_module': a.functions, 'runs': a.runs, 'warmups': a.warmups,
+              'backend': a.backend, 'additional_flags': a.flag, 'modules': a.modules, 'functions_per_module': a.functions, 'runs': a.runs, 'warmups': a.warmups,
               'measurements': {label: {command: {scenario: stats(xs) for scenario,xs in ss.items()} for command,ss in cs.items()} for label,cs in results.items()}}
     a.report.parent.mkdir(parents=True, exist_ok=True)
     a.report.write_text(json.dumps(report, indent=2) + '\n')

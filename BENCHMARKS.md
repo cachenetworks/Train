@@ -863,3 +863,101 @@ comparisons with zero unsupported, both fixed points, guarded widths,
 invalid/freed-handle traps, fmt and Clippy passed. All hosted checks and
 platform archives are required on the exact release tree after preceding
 2.5.8 publication.
+
+## 2.5.10 integrated cache graph, checked decimal formatting and stack guard
+
+Exact measured source `2cc3e781c4d9f22149a01498becad7a6e321264b`, baseline 2.5.9
+`053b750842cdaff79931f0fa369248e956916b78`. The native compiler and
+runtime preserve the checked arithmetic, ownership, bounds and
+concurrency semantics. Two separately pinned EPYC 9V45 CPU0/CPU8
+cohorts, Linux glibc2.41, 10 measured + 2 warmup rotated runs, all expected
+checksums. Raw samples, versions, flags, and compiler hashes are under
+[`benches/results/train-2.5.10`](benches/results/train-2.5.10).
+
+| Workload | Native CPU0 before/after ms | Native CPU8 before/after ms |
+|---|---:|---:|
+| fib | 24.30 / 23.83 | 23.93 / 23.53 |
+| sieve | 111.25 / 113.12 | 114.40 / 116.63 |
+| collatz | 177.29 / 174.86 | 187.12 / 185.97 |
+| particles | 118.70 / 118.23 | 125.90 / 123.56 |
+| array_bulk | 26.61 / 26.80 | 25.65 / 25.85 |
+| format_int | 133.81 / 92.39 | 132.14 / 89.03 |
+| utf8_bulk | 66.35 / 68.55 | 70.79 / 72.12 |
+| literal_bulk | 8.90 / 8.80 | 9.14 / 9.69 |
+
+
+Formatting improved 1.45–1.48×. Other native results have mixed small
+differences, including a repeat ~0.55 ms literal-bulk loss on CPU8.
+Do not treat the decimal optimization as a universal native speedup.
+The ordinary Rust and overflow-checked Rust comparison below uses
+the same Train LLVM O2 profile, clang 19.1.7, Rust 1.101.0:
+
+| Workload | CPU0 Train / checked Rust / ordinary Rust (ms) | CPU8 Train / checked Rust / ordinary Rust (ms) |
+|---|---:|---:|
+| fib | 18.88 / 34.12 / 20.38 | 20.08 / 36.77 / 21.44 |
+| sieve | 35.90 / 60.62 / 59.33 | 36.88 / 61.93 / 59.53 |
+| collatz | 112.05 / 179.79 / 100.83 | 110.92 / 182.13 / 106.55 |
+| particles | 16.67 / 18.53 / 20.92 | 17.71 / 19.66 / 22.24 |
+| array_bulk | 18.22 / 36.87 / 43.05 | 19.00 / 36.92 / 43.61 |
+| format_int | 46.94 / 123.99 / 126.50 | 47.08 / 128.35 / 127.25 |
+| utf8_bulk | 15.08 / 46.31 / 45.92 | 15.37 / 44.68 / 44.88 |
+| literal_bulk | 5.16 / 11.63 / 11.89 | 5.22 / 11.78 / 11.83 |
+
+
+All eight workloads beat overflow-checked Rust in both cohorts (roughly
+1.11–3.07×, 1.11–2.91×). Ordinary Rust still wins Collatz; see raw data
+for exact differences. Compiler frontend and code generation are separate:
+
+| Compiler stage | CPU0 before / after ms | CPU8 before / after ms |
+|---|---:|---:|
+| native frontend | 4931.97 / 4665.64 | 5013.43 / 4950.72 |
+| clang frontend | 3576.68 / 3626.00 | 3579.46 / 3392.69 |
+| native codegen | 13169.60 / 13331.59 | 13862.61 / 14145.72 |
+| clang codegen | 10205.57 / 10286.14 | 10159.07 / 10082.26 |
+
+
+The same-source native IR generation cost is around 1–2% in these small
+cohorts, LLVM differences mixed. Separate project-tool checks with a release
+profile and 48 modules × 12 functions, 3+1 rotated runs:
+
+| Profile/core | Warm check before/after ms | Warm test | Warm build | Private edit check | Private edit test | Private edit build |
+|---|---:|---:|---:|---:|---:|---:|
+| native CPU0 | 171.21 / 58.07 | 392.38 / 178.49 | 279.30 / 155.90 | 206.24 / 197.67 | 724.50 / 754.59 | 641.38 / 661.91 |
+| native CPU8 | 168.99 / 56.81 | 415.67 / 182.81 | 293.37 / 162.30 | 206.18 / 219.53 | 755.70 / 730.24 | 600.60 / 594.56 |
+| clang CPU0 | 169.06 / 55.63 | 948.06 / 678.27 | 852.48 / 639.99 | 149.61 / 209.54 | 975.16 / 957.90 | 814.23 / 875.77 |
+| clang CPU8 | 145.27 / 60.15 | 881.97 / 671.15 | 777.22 / 738.08 | 151.69 / 209.78 | 927.96 / 1030.47 | 832.69 / 841.46 |
+
+
+Warm native project checks improve near 3×, LLVM 2.4–3×. The LLVM
+private-body edit compared against previously uncached LLVM checks is
+roughly 38–40% slower; native edits and tests/build are mixed. The graph
+cache is **opt-in** only; for edit-heavy workloads compare with
+`--no-incremental` and retain the default uncached behavior if faster.
+Independent parsed/checked modules or general object caching are not in this
+candidate. Tests and external links are always executed afresh.
+
+Application-style equivalent workloads, CPU0+worker pins, 5+1 warmup
+rotated runs; wall time milliseconds:
+
+| Workload | Native baseline / candidate | LLVM baseline / candidate | Checked Rust |
+|---|---:|---:|---:|
+| json | 49.86 / 49.52 | 11.00 / 11.05 | 13.21 |
+| sort | 170.91 / 174.23 | 122.17 / 117.81 | 34.05 |
+| workers1 | 73.12 / 70.81 | 39.58 / 39.04 | 40.66 |
+| workers4 | 20.29 / 20.30 | 12.22 / 13.09 | 16.13 |
+
+
+The schema-limited JSON scanner and worker fixtures are competitive in
+LLVM, stable-record sorting still substantially trails checked Rust.
+No claim of universal language superiority; broader optimization
+remains ongoing.
+
+Local exact compiler evidence: both fixed points, all 284 native + 555 LLVM
+correctness cases, 134+134 installed-tool cases, 31 Rust reference CLI
+comparisons, 740 Inspector comparisons (zero unsupported), both 14-case
+incremental suites, 256 guarded UTF-8 widths, invalid/freed checks, direct
+decimal C and LLVM checks, 14 focused Memcheck/Helgrind/DRD cases with
+positive controls, fmt/clippy passed. The Rust reference executable
+unlimited-stack regression explicitly verifies a checked panic. Hosted
+platform/archive verification remains required before release.
+
