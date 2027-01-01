@@ -120,7 +120,15 @@ impl Parser {
         if self.peek_tag_at(ahead) == 100 { return true; }
         if self.peek_tag_at(ahead) != 1 { return false; }
         let n = self.ident_at(self.pos + ahead);
-        n == String.from("function") || n == String.from("func") || n == String.from("def")
+        n == String.from("function") || n == String.from("func") || n == String.from("def") || self.name_first_fn(ahead)
+    }
+
+    fn name_first_fn(&self, ahead: u64) -> bool {
+        self.peek_tag_at(ahead) == 1 && self.peek_tag_at(ahead + 1) == 19 && self.peek_tag_at(ahead + 2) == 1 && self.ident_at(self.pos + ahead + 2) == String.from("proc") && (self.peek_tag_at(ahead + 3) == 10 || self.peek_tag_at(ahead + 3) == 33)
+    }
+
+    fn short_binding(&self) -> bool {
+        self.at(1) && self.peek_tag_at(1) == 18 && self.peek_tag_at(2) == 30
     }
 
     fn prefix_type(&self) -> bool {
@@ -134,7 +142,7 @@ impl Parser {
     }
 
     fn binding_intro(&self) -> bool {
-        if self.at(101) { return true; }
+        if self.at(101) || self.short_binding() { return true; }
         if !self.at(1) || self.peek_tag_at(1) != 1 { return false; }
         let n = self.ident_at(self.pos);
         n == String.from("var") || n == String.from("const") || (self.prefix_type() && self.peek_tag_at(2) == 30)
@@ -351,7 +359,7 @@ impl Parser {
         self.workers = Vec.new();
         let start = self.cur_span();
         let public = self.eat(119);
-        let named = self.at(1) && self.ident_at(self.pos) == String.from("extern");
+        let named = self.at(1) && !self.name_first_fn(0) && self.ident_at(self.pos) == String.from("extern");
         let export = named && (public || self.peek_tag_at(1) == 6);
         if public && !export && !self.fn_intro(0) && !self.prefix_fn() && !self.at(121) && !self.at(114) && !self.at(115) && !self.at(117) {
             self.expected(String.from("`fn`, `struct`, `enum` or `trait`"), String.from("after `pub`"));
@@ -437,7 +445,7 @@ impl Parser {
             self.impl_block(start);
             return;
         }
-        if !public && self.at(1) && self.ident_at(self.pos) == String.from("signal") {
+        if !public && self.at(1) && !self.name_first_fn(0) && self.ident_at(self.pos) == String.from("signal") {
             self.bump();
             let name = self.expect_ident(String.from("as a signal name"));
             self.expect(18, String.from("after the signal name"));
@@ -676,13 +684,18 @@ impl Parser {
     // and the function is a bodyless trait signature). Returns the fn id.
     fn parse_fn_decl(&mut self, public: bool, is_unsafe: bool, allow_sig: bool, foreign: bool, is_async: bool) -> u32 {
         let start = self.cur_span();
-        let go_style = self.at(1) && self.ident_at(self.pos) == String.from("func");
-        let ts_style = self.at(1) && self.ident_at(self.pos) == String.from("function");
+        let name_first = self.name_first_fn(0);
+        let go_style = !name_first && self.at(1) && self.ident_at(self.pos) == String.from("func");
+        let ts_style = !name_first && self.at(1) && self.ident_at(self.pos) == String.from("function");
         let mut prefix_ret = ast.none_id();
         if !foreign && self.prefix_fn() { prefix_ret = self.type_expr(); }
-        else { self.bump(); }
+        else if !name_first { self.bump(); }
         let name_at = self.cur_span();
         let name = self.expect_ident(String.from("after `fn`"));
+        if name_first {
+            self.expect(19, String.from("after the procedure name"));
+            self.bump();
+        }
         let generics = self.generics();
         self.expect(10, String.from("to start the parameter list"));
         let mut receiver: u32 = 0;
@@ -715,6 +728,21 @@ impl Parser {
             if foreign && params.len() > 0 && self.eat(48) {
                 variadic = true;
                 break;
+            }
+            if name_first {
+                let group = self.proc_params();
+                for p in group {
+                    let made = self.ast.params[p as u64];
+                    for other in params {
+                        if made.name != String.from("_") && !self.bail && self.ast.params[other as u64].name == made.name {
+                            self.diags.push(token.diag(String.from("T0025"), "parameter `{made.name}` is declared twice", made.span.start, made.span.end));
+                            break;
+                        }
+                    }
+                    params.push(p);
+                }
+                if !self.eat(16) { break; }
+                continue;
             }
             let p = self.param(go_style);
             let made = self.ast.params[p as u64];
@@ -894,6 +922,40 @@ impl Parser {
     fn is_self(&self, i: u64) -> bool {
         let s = self.ident_at(i);
         s == String.from("self")
+    }
+
+    fn proc_params(&mut self) -> Vec<u32> {
+        let start = self.cur_span();
+        let mutable = self.eat(102);
+        let mut names: Vec<String> = Vec.new();
+        let mut spans: Vec<token.Span> = Vec.new();
+        names.push(self.expect_ident(String.from("for a parameter name")));
+        spans.push(start);
+        while self.eat(16) {
+            if names.len() >= 32 {
+                self.fail_at(String.from("T0084"), String.from("a grouped parameter declaration is limited to 32 names"), self.cur_span());
+                return Vec.new();
+            }
+            spans.push(self.cur_span());
+            names.push(self.expect_ident(String.from("for a parameter name")));
+        }
+        self.expect(18, String.from("after the parameter name"));
+        let ty = self.type_expr();
+        let mut group: Vec<u32> = Vec.new();
+        if !self.bail && names.len() > 1 {
+            let at = self.ast.types[ty as u64].span;
+            if at.end - at.start > 256 {
+                self.fail_at(String.from("T0084"), String.from("a grouped parameter type is limited to 256 source bytes"), at);
+                return group;
+            }
+        }
+        let mut i: u64 = 0;
+        while i < names.len() {
+            let p = self.ast.add_param(ast.ParamNode { name: names[i], mutable: mutable, ty: ty, span: self.span_to(spans[i]) });
+            group.push(p);
+            i += 1;
+        }
+        group
     }
 
     fn param(&mut self, go_style: bool) -> u32 {
@@ -1141,7 +1203,9 @@ impl Parser {
         let mut mutable = false;
         let mut ty: u32 = ast.none_id();
         let mut has_ty = false;
-        if self.prefix_type() && self.peek_tag_at(2) == 30 {
+        let short = self.short_binding();
+        if short { mutable = true; }
+        else if self.prefix_type() && self.peek_tag_at(2) == 30 {
             ty = self.type_expr();
             has_ty = true;
             mutable = true;
@@ -1153,7 +1217,8 @@ impl Parser {
         }
         let name_span = self.cur_span();
         let name = self.expect_ident(String.from("after `let`"));
-        if !has_ty && self.eat(18) {
+        if short { self.expect(18, String.from("in a short binding")); }
+        else if !has_ty && self.eat(18) {
             ty = self.type_expr();
             has_ty = true;
         }
@@ -1753,8 +1818,8 @@ impl Parser {
                 }
                 self.ast.named[e as u64] = name_at;
                 self.widen(e, whole);
-            } else if t == 47 {
-                // `x?` lowers to a `match` that returns the `Err` (train-parser).
+            } else if t == 47 || (t == 1 && !self.is_block_like(e) && self.ident_at(self.pos) == String.from("or_return")) {
+                // `x?` and contextual `or_return` lower to a `match` that returns the `Err` (train-parser).
                 // trainc's span of `x?` starts where the whole operand does.
                 let es = self.ast.wide[e as u64];
                 let whole = token.Span { start: es.start, end: self.cur_span().end };
@@ -1774,7 +1839,7 @@ impl Parser {
                 self.widen(e, whole);
             } else {
                 if t == 19 {
-                    self.fail_dressed(String.from("T0010"), String.from("`::` is not used in Train"), self.cur_span(), String.from("unexpected `::`"), String.new(), String.from("Use `.` for paths, e.g. `database.connect()` or `Signal.Green`."));
+                    self.fail_dressed(String.from("T0010"), String.from("`::` is only used in a name-first procedure declaration"), self.cur_span(), String.from("unexpected `::`"), String.new(), String.from("Use `.` for paths, e.g. `database.connect()` or `Signal.Green`."));
                 }
                 return e;
             }

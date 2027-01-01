@@ -356,3 +356,21 @@ fn contextual_postfix_is_assignment_only() {
     // Postfix has no expression value and must not change the old double-minus expression.
     assert!(!codes("depart { var n = 1; let x = n++; }").is_empty());
 }
+
+#[test]
+fn name_first_procedure_and_short_binding() {
+    let p = parse_ok("add :: proc(a, b: i64) -> i64 { a + b } depart { x := add(1, 2); x += 1; }");
+    let Item::Fn(f) = &p.items[0] else { panic!() };
+    assert_eq!(f.name, "add");
+    assert_eq!(f.params.len(), 2);
+    assert_eq!(f.params[0].name, "a");
+    assert_eq!(f.params[1].name, "b");
+    assert!(f.params.iter().all(|p| p.ty.name == "i64"));
+    assert!(matches!(&depart_body(&p).stmts[0], Stmt::Let { name, mutable: true, .. } if name == "x"));
+}
+
+#[test]
+fn propagation_alias_preserves_block_statement_name() {
+    parse_ok("depart { let or_return = 7; if true {} or_return; }");
+    assert_eq!(codes("f :: proc(a, a: i64) {} depart {}"), vec!["T0025"]);
+}

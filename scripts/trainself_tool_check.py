@@ -679,6 +679,9 @@ def check_repl(c):
     syntax = b'function twice(n: i64): i64 { n * 2 }\nfunc four(n i64) i64 { twice(twice(n)) }\ni64 add(i64 x) { x + 1 }\ndef ident(n: i64) -> i64 { n }\nvar v: i64 = 1\nv++\nv--\nfour(v)\nadd(ident(v))\nlet function = 4\nfunction + 1\n'
     code, out, err = c.run("train", ["repl"], work, env, stdin=syntax)
     c.same("train repl: alternative syntax", (code, out.split("\n")[:3], err), (0, ["4", "2", "5"], ""))
+    compact = b'sum :: proc(a, b: i64) -> i64 { a + b }\nx := sum(2, 3)\nx\nx++\nx\nlet proc = 7\nproc + 1\n'
+    code, out, err = c.run("train", ["repl"], work, env, stdin=compact)
+    c.same("train repl: compact syntax", (code, out.split("\n")[:3], err), (0, ["5", "6", "8"], ""))
     c.ok("train repl: the work directory is removed", os.listdir(tmp) == [], os.listdir(tmp))
 
 
@@ -737,6 +740,24 @@ def check_trainfmt(c):
     write(work + "/c.train", 'depart {\n  say( "x" );\n}\n', "\r\n")
     code, out, err = c.run("trainfmt", ["--out", "c.out", "c.train"], work)
     c.ok("trainfmt --out", code == 0 and os.path.isfile(work + "/c.out") and read(work + "/c.out").replace(b"\r\n", b"\n") == tidy.encode(), (code, out, err))
+    # Round-trip compact declarations, short bindings and prior contextual
+    # syntax through the actual installed formatter and compiler.
+    write(work + "/compact.train", """sum :: proc(a,b:i64)->i64 {a+b}
+depart {
+x:=sum(2,3);
+if true {say("block");}
+x++;
+say(x);
+let proc=7;
+say(proc);
+}
+""")
+    code, out, err = c.run("trainfmt", ["compact.train"], work)
+    c.ok("trainfmt: compact format", code == 0, (code, out, err))
+    code, out, err = c.run("trainfmt", ["--check", "compact.train"], work)
+    c.ok("trainfmt: compact idempotent", code == 0, (code, out, err))
+    code, out, err = c.run("trainself", ["compact.train", "-o", "compact" + c.exe], work)
+    c.same("trainfmt: compact semantics", c.run(os.path.join(work, "compact" + c.exe), [], work) if code == 0 else (code, out, err), (0, "block\n6\n7\n", ""))
     code, out, err = c.run("trainfmt", ["missing.train"], work)
     c.ok("trainfmt: a missing file", code == 2 and "missing.train" in err, (code, out, err))
 

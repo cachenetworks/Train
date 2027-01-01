@@ -2681,6 +2681,11 @@ fn is_item(src: Vec<i64>) -> bool {
     // a local named function/def/func/i64 is still an ordinary expression.
     let lexed = lexer.lex(src);
     let ts = lexed.tokens;
+    if ts.len() >= 4 && token.tag(ts[0].kind) == 1 && token.tag(ts[1].kind) == 19 {
+        let proc_name = match ts[2].kind { token.TokKind.Ident(n) => n, _ => String.new() };
+        let next = token.tag(ts[3].kind);
+        if proc_name == String.from("proc") && (next == 10 || next == 33) { return true; }
+    }
     if ts.len() < 3 || token.tag(ts[1].kind) != 1 { return false; }
     let name = match ts[0].kind { token.TokKind.Ident(n) => n, _ => String.new() };
     let third = token.tag(ts[2].kind);

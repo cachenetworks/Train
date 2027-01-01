@@ -1,0 +1,2 @@
+// error: T0080
+depart { source := String.from("test"); target := move source; say(source); }

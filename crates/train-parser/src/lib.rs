@@ -134,6 +134,18 @@ impl Parser<'_> {
     fn fn_intro(&self, ahead: usize) -> bool {
         matches!(self.peek_at(ahead), T::Keyword(Kw::Fn))
             || matches!(self.peek_at(ahead), T::Ident(n) if matches!(n.as_str(), "function" | "func" | "def"))
+            || self.name_first_fn(ahead)
+    }
+
+    fn name_first_fn(&self, ahead: usize) -> bool {
+        matches!(self.peek_at(ahead), T::Ident(_))
+            && matches!(self.peek_at(ahead + 1), T::ColonColon)
+            && matches!(self.peek_at(ahead + 2), T::Ident(n) if n == "proc")
+            && matches!(self.peek_at(ahead + 3), T::LParen | T::Lt)
+    }
+
+    fn short_binding(&self) -> bool {
+        matches!(self.peek(), T::Ident(_)) && matches!(self.peek_at(1), T::Colon) && matches!(self.peek_at(2), T::Eq)
     }
 
     fn prefix_type(&self) -> bool {
@@ -147,6 +159,7 @@ impl Parser<'_> {
 
     fn binding_intro(&self) -> bool {
         self.at_kw(Kw::Let)
+            || self.short_binding()
             || (matches!(self.peek(), T::Ident(n) if n == "var" || n == "const")
                 && matches!(self.peek_at(1), T::Ident(_)))
             || (self.prefix_type() && matches!(self.peek_at(2), T::Eq))
@@ -308,7 +321,7 @@ impl Parser<'_> {
                 self.bump();
                 self.c_import(false)
             }
-            T::Ident(n) if n == "signal" => self.signal(),
+            T::Ident(n) if n == "signal" && !self.name_first_fn(0) => self.signal(),
             T::Keyword(Kw::Unsafe) if self.fn_intro(1) => {
                 self.bump();
                 let mut f = self.fn_decl(false)?;
@@ -424,15 +437,22 @@ impl Parser<'_> {
     }
     fn parse_fn(&mut self, public: bool, foreign: bool) -> PResult<FnDecl> {
         let start = self.span();
-        let go_style = matches!(self.peek(), T::Ident(n) if n == "func");
-        let ts_style = matches!(self.peek(), T::Ident(n) if n == "function");
+        let name_first = self.name_first_fn(0);
+        let go_style = !name_first && matches!(self.peek(), T::Ident(n) if n == "func");
+        let ts_style = !name_first && matches!(self.peek(), T::Ident(n) if n == "function");
         let prefix_ret = if !foreign && self.prefix_fn() {
             Some(self.type_expr()?)
         } else {
-            self.bump();
+            if !name_first {
+                self.bump();
+            }
             None
         };
         let (name, name_span) = self.ident("after `fn`")?;
+        if name_first {
+            self.expect(&T::ColonColon, "after the procedure name")?;
+            self.bump(); // contextual `proc`, already verified by lookahead
+        }
         let generics = self.generic_params()?;
         let bounds = std::mem::take(&mut self.bounds);
         self.expect(&T::LParen, "to start the parameter list")?;
@@ -450,6 +470,42 @@ impl Parser<'_> {
             }
             let pstart = self.span();
             let mutable = self.eat(&T::Keyword(Kw::Mut));
+            if name_first {
+                // Only the name-first form permits grouped parameters.
+                let (name, _) = self.ident("for a parameter name")?;
+                let mut names = vec![(name, pstart)];
+                while self.eat(&T::Comma) {
+                    let at = self.span();
+                    if names.len() >= 32 {
+                        return self.advanced_error(at, "a grouped parameter declaration is limited to 32 names");
+                    }
+                    let (name, _) = self.ident("for a parameter name")?;
+                    names.push((name, at));
+                }
+                self.expect(&T::Colon, "after the parameter name")?;
+                let ty = self.type_expr()?;
+                // The reference AST clones written types for each parameter.
+                // Bound the amplification of a compact declaration.
+                if names.len() > 1 && ty.span.end - ty.span.start > 256 {
+                    return self.advanced_error(ty.span, "a grouped parameter type is limited to 256 source bytes");
+                }
+                let end = self.prev_span();
+                for (pname, at) in names {
+                    let span = at.to(end);
+                    if pname != "_" && params.iter().any(|p: &Param| p.name == pname) {
+                        self.diags.push(Diagnostic::error(
+                            "T0025",
+                            format!("parameter `{pname}` is declared twice"),
+                            span,
+                        ));
+                    }
+                    params.push(Param { name: pname, mutable, ty: ty.clone(), span });
+                }
+                if !self.eat(&T::Comma) {
+                    break;
+                }
+                continue;
+            }
             let (pname, ty) = if !go_style && self.prefix_type() {
                 let ty = self.type_expr()?;
                 (self.ident("for a parameter name")?.0, ty)
@@ -905,8 +961,11 @@ impl Parser<'_> {
         }
         if self.binding_intro() {
             let start = self.span();
+            let short = self.short_binding();
             let typed = self.prefix_type() && matches!(self.peek_at(2), T::Eq);
-            let (mutable, prefix_ty) = if typed {
+            let (mutable, prefix_ty) = if short {
+                (true, None)
+            } else if typed {
                 (true, Some(self.type_expr()?))
             } else {
                 let is_var = matches!(self.peek(), T::Ident(n) if n == "var");
@@ -915,7 +974,10 @@ impl Parser<'_> {
                 (is_var || (is_let && self.eat(&T::Keyword(Kw::Mut))), None)
             };
             let (name, name_span) = self.ident("after `let`")?;
-            let ty = if prefix_ty.is_some() {
+            let ty = if short {
+                self.expect(&T::Colon, "in a short binding")?;
+                None
+            } else if prefix_ty.is_some() {
                 prefix_ty
             } else if self.eat(&T::Colon) {
                 Some(self.type_expr()?)
@@ -1149,7 +1211,12 @@ impl Parser<'_> {
                 e = self.new_expr(ExprKind::Index { base: Box::new(e), index: Box::new(index) }, span);
                 continue;
             }
-            if self.eat(&T::Question) {
+            if self.eat(&T::Question)
+                || (!e.is_block_like() && matches!(self.peek(), T::Ident(n) if n == "or_return") && {
+                    self.bump();
+                    true
+                })
+            {
                 let span = e.span.to(self.prev_span());
                 e = self.propagate(e, span);
                 continue;
@@ -1187,7 +1254,7 @@ impl Parser<'_> {
         if self.at(&T::ColonColon) {
             let span = self.span();
             self.diags.push(
-                Diagnostic::error("T0010", "`::` is not used in Train", span)
+                Diagnostic::error("T0010", "`::` is only used in a name-first procedure declaration", span)
                     .label("unexpected `::`")
                     .help("Use `.` for paths, e.g. `database.connect()` or `Signal.Green`."),
             );

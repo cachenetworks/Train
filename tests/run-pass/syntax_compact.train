@@ -1,0 +1,22 @@
+quotient :: proc(a, b: f32) -> Result<f32, str> {
+    if b == 0.0 { return Result.Err("zero divisor"); }
+    Result.Ok(a / b)
+}
+calculate :: proc(denom: f32) -> Result<f32, str> {
+    first := quotient(18.0, 3.0) or_return;
+    second := quotient(first, denom) or_return;
+    Result.Ok(first + second)
+}
+proc :: proc(v: i64) -> i64 { v + 1 }
+signal :: proc(v: i64) -> i64 { proc(v) }
+depart {
+    match calculate(2.0) { Ok(value) => say(value), Err(e) => say(e) }
+    match calculate(0.0) { Ok(value) => say(value), Err(e) => say(e) }
+    count := signal(3);
+    count += 1;
+    say(count);
+    let or_return = 7;
+    if true { say("block"); }
+    say(or_return);
+    if true {} or_return;
+}

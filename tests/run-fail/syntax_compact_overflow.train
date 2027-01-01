@@ -1,0 +1,3 @@
+// panic: attempt to add with overflow
+increment :: proc(x: u8) -> u8 { x + 1 }
+depart { result := increment(255); say(result); }
