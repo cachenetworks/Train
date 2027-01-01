@@ -1,0 +1,8 @@
+fn at(v: Vec<i64>, i: u64) -> i64 { v[i] }
+depart {
+    let mut values: Vec<i64> = Vec.new();
+    for i in 0..4096 { values.push(i as i64 * 3 + 1); }
+    let mut checksum: i64 = 0;
+    for j in 0..20000 { checksum += at(values, (j as u64 * 73) % 4096); }
+    say(checksum);
+}

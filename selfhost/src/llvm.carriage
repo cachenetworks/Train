@@ -499,15 +499,18 @@ impl Emitter {
     // call gets a copy, which goes with the statement.
     fn lend(&mut self, v: Value, id: u32, later: Vec<u32>, recv: u32, writer: bool) -> Value {
         if !self.owning(v) { return v; }
-        if writer && recv != ast.none_id() {
-            let from = self.root_name(id);
-            let to = self.root_name(recv);
-            if from.len() > 0 && to.len() > 0 {
-                let apart = from != to && (from == String.from("self") || self.own_place(from)) && (to == String.from("self") || self.own_place(to));
-                if !apart {
-                    let copy = self.own(v);
-                    return self.pend(copy);
-                }
+        if writer {
+            // An unknown receiver or argument place is not proof that the
+            // callee's mutable receiver cannot alias a lent argument.
+            let mut apart = false;
+            if recv != ast.none_id() {
+                let from = self.root_name(id);
+                let to = self.root_name(recv);
+                apart = from.len() > 0 && to.len() > 0 && from != to && (from == String.from("self") || self.own_place(from)) && (to == String.from("self") || self.own_place(to));
+            }
+            if !apart {
+                let copy = self.own(v);
+                return self.pend(copy);
             }
         }
         self.hold(v, id, later)

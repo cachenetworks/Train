@@ -5,6 +5,18 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.13] - 2027-01-01 (candidate)
+
+- Avoid deep copies of eligible immutable arguments inside Train calls.
+  Preserve value semantics, take a snapshot if subsequent arguments can
+  write the source or the mutable receiver is not proven independent,
+  and keep ownership at exported, native and asynchronous boundaries.
+  Indirect function calls retain the owning thunk ABI.
+- Add direct, indirect, generic, move, receiver alias and closure escape
+  regression cases. No new syntax; reference parity and exact platform
+  and performance gates are required before publishing.
+
+
 ## [2.5.12] - 2027-01-01
 
 - Security: a path given to `trainself` on Linux and macOS could run a shell
