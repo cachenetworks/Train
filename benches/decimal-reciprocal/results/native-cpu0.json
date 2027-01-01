@@ -1,0 +1,544 @@
+{
+  "schema": 1,
+  "source_commit": "053b750842cdaff79931f0fa369248e956916b78",
+  "baseline_commit": "053b750842cdaff79931f0fa369248e956916b78",
+  "cpu_affinity": [
+    0
+  ],
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 10,
+  "warmups": 2,
+  "compilers": {
+    "baseline": {
+      "sha256": "2bdf2c103101cf57e66eafd230662138c4e60b7060a3c03bca619ff372b7527b",
+      "version": "train 2.5.9\nLocomotive compiler 2.5.9",
+      "flags": [
+        "--backend",
+        "native"
+      ]
+    },
+    "candidate": {
+      "sha256": "3bbe6c257a00fda50b8a29937764c246d09d7a4b9bedf21474737d8c0f81135f",
+      "version": "train 2.5.9\nLocomotive compiler 2.5.9",
+      "flags": [
+        "--backend",
+        "native"
+      ]
+    }
+  },
+  "workloads": {
+    "fib": {
+      "source_sha256": "63d93c124493878f56b3c8e14848ad119df9b6750bbf52390e8f1f9a602eb2c7",
+      "expected": "fib(35) = 9227465",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.02568364399985512,
+            0.029322057000172208,
+            0.024428579000414175,
+            0.027893465000033757,
+            0.025394153999968694,
+            0.025936187999832327,
+            0.025177401999826543,
+            0.024727213000005577,
+            0.023529052999947453,
+            0.024307709999902727
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.17903665300036664,
+          "size_bytes": 81976
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.02471211099964421,
+            0.029092976999891107,
+            0.026596037999752298,
+            0.025121428999682394,
+            0.024812690000089788,
+            0.025486609999916254,
+            0.02536278699972172,
+            0.024869093999768666,
+            0.02620488699994894,
+            0.025243319000310294
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.17947897900012322,
+          "size_bytes": 81976
+        }
+      }
+    },
+    "sieve": {
+      "source_sha256": "3fc607e82cc2bf4f0a6478bc1bcdf19039c4833105120af715fa93e5c66aa216",
+      "expected": "sieve checksum = 11339997",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.11963090800009013,
+            0.11429059600004621,
+            0.11371727499999906,
+            0.11391742199975852,
+            0.118645043000015,
+            0.11557779800023127,
+            0.1127682240003196,
+            0.12583723499983535,
+            0.11721933200033163,
+            0.11834901500014894
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.19166627899994637,
+          "size_bytes": 81944
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.11598737699978301,
+            0.11637878700003057,
+            0.11184729699971285,
+            0.11371729499978755,
+            0.16327104900028644,
+            0.11445716299976993,
+            0.11464560299964432,
+            0.11590064700021685,
+            0.12285914599988246,
+            0.11778587799972229
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.25949764300003153,
+          "size_bytes": 86040
+        }
+      }
+    },
+    "collatz": {
+      "source_sha256": "d2fb601676ee985d584f4935c8adcb3f5d9803ae0b629ced391312f1f7eed525",
+      "expected": "collatz checksum = 131434424",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.17593941999984963,
+            0.17184126900019692,
+            0.18541273900018496,
+            0.18135462800000823,
+            0.17675788600035958,
+            0.16987874200003716,
+            0.172776308000266,
+            0.17751261800003704,
+            0.18535480399987136,
+            0.18544732500004102
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.18230653499995242,
+          "size_bytes": 81976
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.18545202800032712,
+            0.17863169099973675,
+            0.19769750800014663,
+            0.2057799200001682,
+            0.19051588499996797,
+            0.2077935580000485,
+            0.1795113279999896,
+            0.2015295880000849,
+            0.21935848099974464,
+            0.18172340699993583
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.1986212910001086,
+          "size_bytes": 81976
+        }
+      }
+    },
+    "particles": {
+      "source_sha256": "6aca35fa37e8c4c8d3c2b0b6a55b491c60a029b6b9a4fc71037ad219d0f064cb",
+      "expected": "particles checksum = 6439622",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.13997406699991188,
+            0.13112138900032733,
+            0.1354466580000917,
+            0.13052222799979063,
+            0.12789552399999593,
+            0.11852980499998012,
+            0.1284346759998698,
+            0.15035008600034416,
+            0.14475726399996347,
+            0.11474465899982533
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.19784341000013228,
+          "size_bytes": 86232
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.13196041699984562,
+            0.1302184070000294,
+            0.1227504069997849,
+            0.11717635800005155,
+            0.12109631000021182,
+            0.11873875499986752,
+            0.122410494000178,
+            0.12238373899981525,
+            0.1192362530000537,
+            0.12431968600003529
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.19396927600018898,
+          "size_bytes": 86232
+        }
+      }
+    },
+    "array_bulk": {
+      "source_sha256": "db8f3f38a4a026f7c7f108b2aecb3bf60bf1024ee046d15dea594674a99b73de",
+      "expected": "900000000",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.026040032999844698,
+            0.026860982999551197,
+            0.027628912999716704,
+            0.025877852000121493,
+            0.02436088700005712,
+            0.02565985700039164,
+            0.03738549099989541,
+            0.026965289000145276,
+            0.02583982499982085,
+            0.026883004999945115
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.19215724600007889,
+          "size_bytes": 81944
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.02711333699971874,
+            0.026067162999879656,
+            0.025752195000222855,
+            0.024517459999970015,
+            0.025643363000199315,
+            0.02638728900001297,
+            0.055650460999913776,
+            0.04046621799989225,
+            0.025997079000262602,
+            0.02627871699996831
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.18611535799982448,
+          "size_bytes": 81944
+        }
+      }
+    },
+    "format_int": {
+      "source_sha256": "d0a89c205b543b70bf44b842ddcda45366d438c8adcb5c40b48ce7ae8945791d",
+      "expected": "173388885",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.1288377189998755,
+            0.13398496699983298,
+            0.13521743899991634,
+            0.1319963529999768,
+            0.1300599159999365,
+            0.1299268679999841,
+            0.13086806599994816,
+            0.1316633679998631,
+            0.12877742999990005,
+            0.1270900529998471
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.19865268800003832,
+          "size_bytes": 81976
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.10142686899962428,
+            0.1323590429997239,
+            0.09222344400041038,
+            0.09216750200039314,
+            0.09297471100035182,
+            0.09242051699993681,
+            0.0959546090002732,
+            0.09719758499977615,
+            0.09350337700016098,
+            0.09381808799980718
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.18504528799985565,
+          "size_bytes": 81976
+        }
+      }
+    },
+    "utf8_bulk": {
+      "source_sha256": "9251517ff86bba24d1b339187d33b314f950186dbe9e83ed16dd0f4eae80f4d0",
+      "expected": "297500000",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.06999125299989828,
+            0.07643478399995729,
+            0.072727537999981,
+            0.06643116899977031,
+            0.06553865300020334,
+            0.08210323100001915,
+            0.07122782900023594,
+            0.06972680800026865,
+            0.07310614200014243,
+            0.07695132700018803
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.1770749449997311,
+          "size_bytes": 81976
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.06833969599983902,
+            0.07640082900024936,
+            0.06790517099989302,
+            0.0682105349997073,
+            0.0672336309999082,
+            0.11386527800004842,
+            0.07036095099965678,
+            0.0685859810000693,
+            0.07132798800012097,
+            0.07636481600002298
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.1924549370000932,
+          "size_bytes": 81976
+        }
+      }
+    },
+    "literal_bulk": {
+      "source_sha256": "ce0fba213f357062cf9fe972ee1f0511a81c331a569763c2d1a9ae67401a0eb3",
+      "expected": "118250000",
+      "executables": {
+        "baseline": {
+          "samples_seconds": [
+            0.00948539000000892,
+            0.0090182859999004,
+            0.009197372000016912,
+            0.008883244000116974,
+            0.008864426999934949,
+            0.013596852000318904,
+            0.015991500999916752,
+            0.011688254000091547,
+            0.009724826000365283,
+            0.010419447999993281
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.20297991600000387,
+          "size_bytes": 81976
+        },
+        "candidate": {
+          "samples_seconds": [
+            0.00975468099977661,
+            0.009188307999920653,
+            0.008829435000279773,
+            0.008871236999766552,
+            0.010676899999907619,
+            0.011813821000032476,
+            0.04104357100004563,
+            0.012398489999668527,
+            0.011448147999999492,
+            0.010130107999884785
+          ],
+          "cycles": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "checksum_ok": true,
+          "compile_seconds": 0.2057525129998794,
+          "size_bytes": 81976
+        }
+      }
+    }
+  }
+}
