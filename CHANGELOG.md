@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.5.11] - 2027-01-01 (candidate)
+## [2.5.11] - 2027-01-01
 
 - Independently cache parsed module AST records with bounded structural
   validation, exact source fingerprints, and fresh whole-program semantic
@@ -17,10 +17,9 @@ minor versions may contain breaking changes.
 - Paired experimental warm check timings improved 23–33%, with small
   private edits 19–20% and large edits 13–17% faster. Native hash throughput
   improved 1.45–1.48×. Evidence and rejected experiments are retained in
-  benches/incremental/cache-next-experiment.md; final exact-source
-  bootstrap, safety, performance and hosted gates remain mandatory.
+  benches/incremental/cache-next-experiment.md.
 
-## [2.5.10] - 2027-01-01 (candidate)
+## [2.5.10] - 2027-01-01
 
 - Extend opt-in trusted Linux x86-64 positive whole-project incremental
   checks and release frontend IR to LLVM; replay bounded import graph hints
@@ -38,8 +37,8 @@ minor versions may contain breaking changes.
   LLVM comparisons passed both pinned cohorts. The opt-in warm cache gains
   come with mixed edited-project costs, including slower LLVM private edits;
   the default remains uncached. See BENCHMARKS.md for all wins and losses.
-  Exact fixed-point, correctness and focused safety checks passed locally;
-  hosted platform gates remain mandatory.
+  Exact fixed-point, correctness and focused safety checks passed locally,
+  and all hosted platform gates passed.
 
 ## [2.5.9] - 2027-01-01
 
