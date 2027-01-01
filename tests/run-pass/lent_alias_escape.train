@@ -23,6 +23,7 @@ depart {
     let mut box = Boxed { p: a };
     say(box.replace(box.p));
     say(box.p.items[0]);
+    say(box.replace(return_arg(a)));
     let v = Vec.from([String.from("before")]);
     let mut m = v;
     say(first(m, { m = Vec.from([String.from("after")]); 9 }));
