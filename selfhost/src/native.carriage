@@ -4847,6 +4847,11 @@ impl Gen {
     // taken on trust and checked by the rehearsal (`redo`); when one does
     // not hold, the function is generated again without them.
     fn function(&mut self, f: i64) {
+        // Keep independently called functions on a common fetch boundary.
+        // The text segment base is page-aligned. Padding precedes every
+        // rehearsal, so retries and all symbol/fixup offsets remain exact.
+        // These bytes are between functions and are not executed.
+        while self.here() % 16 != 0 { self.b(144); }
         self.plain = false;
         self.nocopy = false;
         let mut tries: i64 = 0;
