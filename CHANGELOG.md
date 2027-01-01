@@ -5,6 +5,20 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.7] - 2027-01-01 (candidate)
+
+- Contextual syntax alternatives: C-family type-first declarations and
+  named-local standalone postfix increment/decrement; TypeScript-style
+  function signature returns; Python-inspired `def` and Go-style `func`.
+  Also block-scoped mutable `var` and immutable `const`. Canonical `fn`,
+  `let` and `let mut` remain available; no new reserved identifiers.
+- Both frontends lower the alternatives to existing checked Train AST
+  nodes. Preserve original minus expressions, type checking, ownership,
+  checked arithmetic and bounds. Formatter and editor treatment updated.
+- Five equivalent programs emit byte-identical LLVM IR; safety and
+  compatibility cases cover both self-hosted and reference compilers.
+  Exact compiler bootstraps and platform/performance gates remain mandatory.
+
 ## [2.5.6] - 2027-01-01
 
 - Native Linux x86-64: fold known constant local-exec TLS scalar addresses
@@ -19,6 +33,9 @@ minor versions may contain breaking changes.
   eligible plain scalar-vector elements. Other layouts and ownership
   operations retain the old path. Explicitly reject shipping the separate
   scalar field-projection experiment: it showed no meaningful benefit.
+- Rust reference: snapshot a deferred RHS read before target index side
+  effects can change its source, and check RHS indexing before target
+  indexing. Both debug/release paths agree with the self-hosted semantics.
 - Additional checked TLS, cache, module resolution, record replacement and
   projection behavior regression tests. The experimental benchmark receipts
   retain runtime losses alongside allocation gains.

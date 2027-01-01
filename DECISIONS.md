@@ -2579,3 +2579,15 @@ existing identifier names remain legal. Type checking and lowering reuse
 existing declaration and checked compound-assignment nodes, preserving the
 ownership and arithmetic model. Do not introduce implicit casts, platform-
 dependent C integer aliases, Python indentation or JS hoisting. See RFC 0005.
+
+## Reference assignment evaluation order (2027-01-01)
+
+An indexed assignment evaluates its right-hand value before locating the
+left-hand target (Specification §6.1). The Rust reference's TIR expression
+lowering may return a deferred place operand. Insert a temporary snapshot at
+the RHS's evaluation point if target-index operations can write a local it
+reads, using the existing written-since analysis, or if a checked RHS index
+must precede a target index. Preserve the no-extra-copy path where possible.
+Test a scalar local, a replaced record/vector, owned record text, compound
+assignment and RHS panic precedence, on the reference and both self-hosted
+backends.

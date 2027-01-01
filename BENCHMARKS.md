@@ -749,3 +749,13 @@ and `benches/incremental/results/train-2.5.5-vs-2.5.6-private-check-repeat-cpu{0
 The exact whole-project warm cache is faster; checking and rebuilding an
 edited project still has work to do. No claims about independently cached
 modules or general object reuse are made.
+
+### Reference compiler release correction
+
+The new record replacement regression exposed a deferred RHS read in the
+Rust reference's TIR lowering: an index expression on the target could
+replace the source vector before its element was copied. The corrected
+reference snapshots reads affected by target index evaluation, and preserves
+RHS checked-index panic order. The self-hosted compiler source and seed are
+unchanged from the measured candidate; two targeted assignment fixtures run
+on both native and LLVM backends in addition to the original record fixture.
