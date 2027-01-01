@@ -22,6 +22,8 @@ def main():
     parser.add_argument('--functions', type=int, default=12)
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--warmups', type=int, default=1)
+    parser.add_argument('--command', choices=tuple(COMMANDS), action='append')
+    parser.add_argument('--scenario', choices=('no-op', 'private-body'), action='append')
     parser.add_argument('--report', type=Path, required=True)
     a = parser.parse_args()
     if not (2 <= a.modules <= 128 and 4 <= a.functions <= 100 and 1 <= a.runs <= 100 and 0 <= a.warmups <= 20):
@@ -30,12 +32,13 @@ def main():
     if digest(tools['baseline']) == digest(tools['candidate']):
         parser.error('tools must be distinct executables')
     variants = [(name, enabled) for name in tools for enabled in (False, True)]
-    scenarios = ('no-op', 'private-body')
-    results = {f'{n}-{int(e)}': {c: {s: [] for s in scenarios} for c in COMMANDS} for n, e in variants}
+    scenarios = tuple(a.scenario or ('no-op', 'private-body'))
+    commands = tuple(a.command or COMMANDS)
+    results = {f'{n}-{int(e)}': {c: {s: [] for s in scenarios} for c in commands} for n, e in variants}
     with tempfile.TemporaryDirectory(prefix='train-paired-tools-') as td:
         base = Path(td)
         for trial in range(a.runs + a.warmups):
-            for command in COMMANDS:
+            for command in commands:
                 for scenario in scenarios:
                     order = variants[trial % len(variants):] + variants[:trial % len(variants)]
                     for name, enabled in order:

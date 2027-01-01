@@ -108,6 +108,7 @@ def main():
     p.add_argument("--baseline-trainself", help="Optional same-cohort older compiler; must support the selected flags")
     p.add_argument("--rustc", default=os.getenv("RUSTC", "rustc"))
     p.add_argument("--clang", default=os.getenv("TRAIN_CLANG", "clang"))
+    p.add_argument("--workload", choices=("utf8", "utf8-borrowed", "pool"), action="append")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--measure", action="store_true", help="Run only on quiet host")
     p.add_argument("--runs", type=int, default=7)
@@ -157,6 +158,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="train-extended-") as tmp:
         replacements[tmp] = "<work>"
         for name, cwd, tr, rs, expected in build_fixtures(Path(tmp)):
+            if args.workload and name not in args.workload:
+                continue
             flags = ["--opt-level", "2"] if args.typed_opt_flags else ["--link", "-O2"]
             cmds = train_commands(train, baseline, tr, flags)
             cmds["rust-checked"] = [rust, "-O", "-C", "overflow-checks=on", rs]

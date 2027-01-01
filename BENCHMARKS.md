@@ -686,3 +686,66 @@ Raw receipts:
 `benches/results/train-2.5.6-candidate-checked-rust-cpu8.json`,
 `benches/results/train-2.5.5-vs-2.5.6-native-cpu0.json`,
 `benches/results/train-2.5.5-vs-2.5.6-native-cpu8.json`.
+
+### Integrated 2.5.6 candidate: extended applications
+
+Compare the installed, checksummed 2.5.5 Linux package against the integrated
+2.5.6 compiler in the same rotated cohorts (CPU 0 and 8, seven measurements
+and two warmups for each executable). Every run verifies the independent
+expected output; standalone Train verification also requires zero live
+values. Build time, runtime median/p95, executable size and (extended
+harness) RSS and optional Valgrind allocation totals are separate metrics.
+The larger application results remain mixed against checked Rust, so these
+are not a claim of universal superiority.
+
+| Workload | Native baseline/candidate CPU0 | Native CPU8 | Clang CPU0 | Clang CPU8 |
+|---|---:|---:|---:|---:|
+| UTF-8 record scanner | 1.106x | 1.157x | 1.011x | 1.009x |
+| Borrowed UTF-8 scanner | 1.057x | 1.096x | 0.919x | 0.974x |
+| Pooled records/search | 1.077x | 1.093x | 1.008x | 0.995x |
+| JSON token aggregation | 1.152x | 1.190x | 0.990x | 1.022x |
+| Record sorting | 1.088x | 1.015x | 0.979x | 0.929x |
+| One sensor worker | 0.985x | 0.967x | 0.979x | 0.986x |
+| Four sensor workers | 1.167x | 1.024x | 1.042x | 0.994x |
+
+The two below-0.95 clang medians prompted focused 21-run rotated repeats
+(three warmups), not removal of the original receipts. Record sort on CPU 8
+repeated at 184.12/172.21 ms native and 124.74/123.59 ms clang; borrowed
+UTF-8 on CPU 0 repeated at 26.48/24.71 ms native and 8.66/8.52 ms clang
+(baseline/candidate). Neither apparent regression reproduced. The CPU 0
+pooled-record fixture allocation count fell from 6,694 to 550 (91.8%) and
+allocated bytes from 5,853,952 to 938,752 (84.0%) on both backends; the
+native runtime benefit reproduced but elapsed clang performance was flat.
+Checked Rust remains faster on the borrowed scanner, pooled records and
+sorting; the candidate's clang JSON and sensor worker results were close
+or faster in these cohorts. For example checked Rust sort 36.73–37.51 ms
+versus Train clang 130.03–131.71 ms in initial cohorts. More work remains.
+
+Receipts: `benches/application/extended/results/train-2.5.5-vs-2.5.6-extended-cpu{0,8}.json`,
+`benches/application/extended/results/train-2.5.5-vs-2.5.6-borrowed-repeat-cpu0.json`,
+`benches/application/results/train-2.5.5-vs-2.5.6-applications-cpu{0,8}.json`,
+`benches/application/results/train-2.5.5-vs-2.5.6-sort-repeat-cpu8.json`.
+Re-run with `benches/application/compare_compilers.py` or the extended
+harness. Both accept focused workload selections.
+
+### Integrated 2.5.6 candidate: developer latency
+
+Same 48-module × 12-function fixture, actual released and candidate installed
+project tools, native target, CPU 0. Five measured trials and one warmup,
+rotating the compiler and incremental-mode variants. Every build/test result
+is independently checked. Median milliseconds, baseline/candidate:
+
+| Operation | No edit, cache off | No edit, cache on | Private edit, off | Private edit, on |
+|---|---:|---:|---:|---:|
+| Check | 101.5 / 100.6 | 107.4 / 100.2 | 103.4 / 112.4 | 128.9 / 115.4 |
+| Test | 372.3 / 368.7 | 267.4 / 251.4 | 390.3 / 387.1 | 434.1 / 425.7 |
+| Build | 270.0 / 261.7 | 181.1 / 169.0 | 262.7 / 259.8 | 339.9 / 313.2 |
+
+The apparent private-edit uncached check loss did not reproduce: 15-run
+rotated repeats (three warmups) gave 104.31/104.29 ms on CPU 0 and
+104.10/105.78 ms on CPU 8, cache-off; cache-on was 124.70/121.97 and
+127.32/122.58 ms. See `benches/incremental/results/train-2.5.5-vs-2.5.6-tool-cpu0.json`
+and `benches/incremental/results/train-2.5.5-vs-2.5.6-private-check-repeat-cpu{0,8}.json`.
+The exact whole-project warm cache is faster; checking and rebuilding an
+edited project still has work to do. No claims about independently cached
+modules or general object reuse are made.

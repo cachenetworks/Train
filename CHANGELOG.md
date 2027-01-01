@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.5.6] - 2027-01-01 (candidate)
+## [2.5.6] - 2027-01-01
 
 - Native Linux x86-64: fold known constant local-exec TLS scalar addresses
   into FS-relative loads/stores; materialize all escaped, aggregate and
@@ -23,8 +23,8 @@ minor versions may contain breaking changes.
   projection behavior regression tests. The experimental benchmark receipts
   retain runtime losses alongside allocation gains.
 
-Release remains subject to exact integrated bootstrap, correctness,
-performance and platform gates.
+The integrated local correctness and performance evidence, including
+focused repeats of noisy comparisons, is recorded in BENCHMARKS.md.
 
 ## [2.5.5] - 2027-01-01
 
