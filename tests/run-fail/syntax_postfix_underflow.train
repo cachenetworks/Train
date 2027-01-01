@@ -1,0 +1,2 @@
+// panic: attempt to subtract with overflow
+depart { u8 x = 0; x--; }

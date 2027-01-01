@@ -1,0 +1,2 @@
+// error: T0080
+depart { var x = String.from("x"); const y = move x; say(x); }

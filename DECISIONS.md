@@ -2569,3 +2569,13 @@ existing independently owned scalar box after the checked element lookup;
 other layouts retain the drop/copy path. The scalar field projection
 experiment was excluded from this candidate after mixed timings and an
 increase in native instructions.
+
+## Contextual syntax alternatives (candidate, 2027-01-01)
+
+Prefer one language and one typed AST over distinct dialect compilers. Familiar
+function/binding introductions, type-first signatures, Go/TypeScript-style
+signatures and standalone postfix increment/decrement are syntactic sugar;
+existing identifier names remain legal. Type checking and lowering reuse
+existing declaration and checked compound-assignment nodes, preserving the
+ownership and arithmetic model. Do not introduce implicit casts, platform-
+dependent C integer aliases, Python indentation or JS hoisting. See RFC 0005.

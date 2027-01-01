@@ -39,6 +39,14 @@ depart {
 }
 ```
 
+### Alternative syntax (candidate)
+
+Train's canonical `fn` and `let` syntax stays. An opt-in-by-spelling
+surface-syntax candidate also supports familiar C-family, TypeScript,
+Python-inspired and Go-style declarations without changing the type system.
+See the [syntax options RFC](docs/rfcs/0005-contextual-syntax.md) for examples
+and limits. The alternatives are still Train, not other-language source code.
+
 ## Quick start
 
 Linux x86-64 and macOS (the default, D-096): `scripts/install.sh` needs

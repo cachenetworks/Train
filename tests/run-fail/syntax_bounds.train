@@ -1,0 +1,3 @@
+// panic: index out of bounds: the length is 3
+function pick(i: u64): i32 { const values: [i32; 3] = [1, 2, 3]; return values[i]; }
+depart { say(pick(3)); }

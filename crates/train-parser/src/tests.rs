@@ -323,3 +323,36 @@ fn closure_names_cannot_be_used_as_values_or_shadowed_by_generated_bindings() {
         assert!(codes(source).contains(&"T0084"), "{source}");
     }
 }
+
+#[test]
+fn contextual_function_styles() {
+    for src in [
+        "fn add(x: i64) -> i64 { x + 1 }",
+        "i64 add(i64 x) { x + 1 }",
+        "function add(x: i64): i64 { x + 1 }",
+        "def add(x: i64) -> i64 { x + 1 }",
+        "func add(x i64) i64 { x + 1 }",
+    ] {
+        let p = parse_ok(src);
+        let Item::Fn(f) = &p.items[0] else { panic!() };
+        assert_eq!(f.name, "add");
+        assert_eq!(f.params[0].name, "x");
+        assert_eq!(f.params[0].ty.name, "i64");
+        assert_eq!(f.ret.as_ref().unwrap().name, "i64");
+        assert!(matches!(f.body.tail.as_ref().unwrap().kind, ExprKind::Binary(BinOp::Add, _, _)));
+    }
+}
+
+#[test]
+fn contextual_postfix_is_assignment_only() {
+    let p = parse_ok("depart { var n: i64 = 1; n++; n--; say(n--1); }");
+    let body = depart_body(&p);
+    for (index, op) in [(1, BinOp::Add), (2, BinOp::Sub)] {
+        let Stmt::Expr(e) = &body.stmts[index] else { panic!() };
+        assert!(
+            matches!(&e.kind, ExprKind::Assign { op: Some(actual), value, .. } if *actual == op && matches!(value.kind, ExprKind::Int(1)))
+        );
+    }
+    // Postfix has no expression value and must not change the old double-minus expression.
+    assert!(!codes("depart { var n = 1; let x = n++; }").is_empty());
+}

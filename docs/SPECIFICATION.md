@@ -1221,3 +1221,7 @@ It emits C for Linux x86-64. The default trainc remains unchanged.
   file. Block and expression parsing share a nesting budget of 64. Runtime
   recursion and local arrays use the native stack. Unsupported constructs
   are outside the subset and the 1.x compatibility guarantee.
+
+## Contextual surface spellings
+
+Train supports the alternative spellings in [the grammar](GRAMMAR.md#contextual-alternative-syntax). They are simply alternate representations of the same declarations, bindings and checked assignments. They introduce no different runtime, type inference, ownership, or arithmetic behavior. Existing identifiers remain available in ordinary identifier contexts. The canonical Train syntax continues to be used in standard library examples.

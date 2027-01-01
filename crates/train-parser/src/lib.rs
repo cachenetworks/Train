@@ -129,6 +129,29 @@ impl Parser<'_> {
         *self.peek() == T::Keyword(k)
     }
 
+    // Contextual spellings: existing identifiers remain legal everywhere
+    // else. Prefix types are limited to simple, fixed-width Train types.
+    fn fn_intro(&self, ahead: usize) -> bool {
+        matches!(self.peek_at(ahead), T::Keyword(Kw::Fn))
+            || matches!(self.peek_at(ahead), T::Ident(n) if matches!(n.as_str(), "function" | "func" | "def"))
+    }
+
+    fn prefix_type(&self) -> bool {
+        matches!(self.peek(), T::Ident(n) if matches!(n.as_str(), "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "char" | "str"))
+            && matches!(self.peek_at(1), T::Ident(_))
+    }
+
+    fn prefix_fn(&self) -> bool {
+        self.prefix_type() && matches!(self.peek_at(2), T::LParen)
+    }
+
+    fn binding_intro(&self) -> bool {
+        self.at_kw(Kw::Let)
+            || (matches!(self.peek(), T::Ident(n) if n == "var" || n == "const")
+                && matches!(self.peek_at(1), T::Ident(_)))
+            || (self.prefix_type() && matches!(self.peek_at(2), T::Eq))
+    }
+
     fn eat(&mut self, k: &T) -> bool {
         if self.at(k) {
             self.bump();
@@ -242,21 +265,24 @@ impl Parser<'_> {
     }
 
     fn recover_item(&mut self) {
-        while !matches!(
-            self.peek(),
-            T::Eof
-                | T::Keyword(
-                    Kw::Fn
-                        | Kw::Depart
-                        | Kw::Pub
-                        | Kw::Board
-                        | Kw::Carriage
-                        | Kw::Struct
-                        | Kw::Enum
-                        | Kw::Impl
-                        | Kw::Trait
-                )
-        ) {
+        while !self.fn_intro(0)
+            && !self.prefix_fn()
+            && !matches!(
+                self.peek(),
+                T::Eof
+                    | T::Keyword(
+                        Kw::Fn
+                            | Kw::Depart
+                            | Kw::Pub
+                            | Kw::Board
+                            | Kw::Carriage
+                            | Kw::Struct
+                            | Kw::Enum
+                            | Kw::Impl
+                            | Kw::Trait
+                    )
+            )
+        {
             if self.at(&T::LBrace) {
                 self.skip_construct();
             } else {
@@ -269,7 +295,7 @@ impl Parser<'_> {
         // `spawn` handles are function-local.
         self.tasks.clear();
         match self.peek().clone() {
-            T::Keyword(Kw::Async) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
+            T::Keyword(Kw::Async) if self.fn_intro(1) => {
                 self.bump();
                 self.in_async = true;
                 let f = self.fn_decl(false);
@@ -283,22 +309,22 @@ impl Parser<'_> {
                 self.c_import(false)
             }
             T::Ident(n) if n == "signal" => self.signal(),
-            T::Keyword(Kw::Unsafe) if matches!(self.peek_at(1), T::Keyword(Kw::Fn)) => {
+            T::Keyword(Kw::Unsafe) if self.fn_intro(1) => {
                 self.bump();
                 let mut f = self.fn_decl(false)?;
                 f.unsafe_fn = true;
                 Ok(Some(Item::Fn(f)))
             }
-            T::Keyword(Kw::Fn) => Ok(Some(Item::Fn(self.fn_decl(false)?))),
+            _ if self.fn_intro(0) || self.prefix_fn() => Ok(Some(Item::Fn(self.fn_decl(false)?))),
             T::Keyword(Kw::Pub) => {
                 let pub_span = self.bump().span;
                 match self.peek() {
-                    T::Keyword(Kw::Fn | Kw::Unsafe) => {
+                    _ if self.fn_intro(0) || self.prefix_fn() || self.at_kw(Kw::Unsafe) => {
                         let unsafe_fn = self.eat(&T::Keyword(Kw::Unsafe));
                         if unsafe_fn && matches!(self.peek(), T::Ident(n) if n == "extern") {
                             return self.c_import(true);
                         }
-                        if !self.at_kw(Kw::Fn) {
+                        if !self.fn_intro(0) && (unsafe_fn || !self.prefix_fn()) {
                             self.error_expected("`fn`", "after `pub unsafe`");
                             return Err(Bail);
                         }
@@ -397,7 +423,15 @@ impl Parser<'_> {
         self.parse_fn(public, false)
     }
     fn parse_fn(&mut self, public: bool, foreign: bool) -> PResult<FnDecl> {
-        let start = self.bump().span;
+        let start = self.span();
+        let go_style = matches!(self.peek(), T::Ident(n) if n == "func");
+        let ts_style = matches!(self.peek(), T::Ident(n) if n == "function");
+        let prefix_ret = if !foreign && self.prefix_fn() {
+            Some(self.type_expr()?)
+        } else {
+            self.bump();
+            None
+        };
         let (name, name_span) = self.ident("after `fn`")?;
         let generics = self.generic_params()?;
         let bounds = std::mem::take(&mut self.bounds);
@@ -416,9 +450,16 @@ impl Parser<'_> {
             }
             let pstart = self.span();
             let mutable = self.eat(&T::Keyword(Kw::Mut));
-            let (pname, _) = self.ident("for a parameter name")?;
-            self.expect(&T::Colon, "after the parameter name")?;
-            let ty = self.type_expr()?;
+            let (pname, ty) = if !go_style && self.prefix_type() {
+                let ty = self.type_expr()?;
+                (self.ident("for a parameter name")?.0, ty)
+            } else {
+                let (pname, _) = self.ident("for a parameter name")?;
+                if !go_style || self.at(&T::Colon) {
+                    self.expect(&T::Colon, "after the parameter name")?;
+                }
+                (pname, self.type_expr()?)
+            };
             let span = pstart.to(self.prev_span());
             if pname != "_" && params.iter().any(|p: &Param| p.name == pname) {
                 self.diags.push(Diagnostic::error("T0025", format!("parameter `{pname}` is declared twice"), span));
@@ -429,7 +470,16 @@ impl Parser<'_> {
             }
         }
         self.expect(&T::RParen, "to close the parameter list")?;
-        let ret = if self.eat(&T::Arrow) { Some(self.type_expr()?) } else { None };
+        let ret = if prefix_ret.is_some() {
+            prefix_ret
+        } else if self.eat(&T::Arrow)
+            || (ts_style && self.eat(&T::Colon))
+            || (go_style && matches!(self.peek(), T::Ident(_) | T::LBracket | T::Keyword(Kw::Fn)))
+        {
+            Some(self.type_expr()?)
+        } else {
+            None
+        };
         if foreign && !self.at(&T::Semi) {
             return self.advanced_error(self.span(), "a C import ends with a semicolon");
         }
@@ -654,7 +704,7 @@ impl Parser<'_> {
             let public = self.eat(&T::Keyword(Kw::Pub));
             // A call through a trait bound could not see the obligation.
             let unsafe_fn = trait_.is_none() && self.eat(&T::Keyword(Kw::Unsafe));
-            if !self.at_kw(Kw::Fn) {
+            if !self.fn_intro(0) && (unsafe_fn || !self.prefix_fn()) {
                 self.error_expected("`fn`", "inside an `impl` block");
                 return Err(Bail);
             }
@@ -676,7 +726,7 @@ impl Parser<'_> {
             let mut methods = Vec::new();
             let mut defaults = Vec::new();
             while !matches!(self.peek(), T::RBrace | T::Eof) {
-                if !self.at_kw(Kw::Fn) {
+                if !self.fn_intro(0) && !self.prefix_fn() {
                     self.error_expected("`fn`", "inside a trait");
                     return Err(Bail);
                 }
@@ -835,7 +885,7 @@ impl Parser<'_> {
                     return;
                 }
                 T::LBrace => self.skip_construct(),
-                T::Keyword(Kw::Let) => return,
+                _ if self.binding_intro() => return,
                 _ => {
                     self.bump();
                 }
@@ -853,11 +903,25 @@ impl Parser<'_> {
         {
             return self.cancel();
         }
-        if self.at_kw(Kw::Let) {
-            let start = self.bump().span;
-            let mutable = self.eat(&T::Keyword(Kw::Mut));
+        if self.binding_intro() {
+            let start = self.span();
+            let typed = self.prefix_type() && matches!(self.peek_at(2), T::Eq);
+            let (mutable, prefix_ty) = if typed {
+                (true, Some(self.type_expr()?))
+            } else {
+                let is_var = matches!(self.peek(), T::Ident(n) if n == "var");
+                let is_let = self.at_kw(Kw::Let);
+                self.bump();
+                (is_var || (is_let && self.eat(&T::Keyword(Kw::Mut))), None)
+            };
             let (name, name_span) = self.ident("after `let`")?;
-            let ty = if self.eat(&T::Colon) { Some(self.type_expr()?) } else { None };
+            let ty = if prefix_ty.is_some() {
+                prefix_ty
+            } else if self.eat(&T::Colon) {
+                Some(self.type_expr()?)
+            } else {
+                None
+            };
             self.expect(&T::Eq, "in a `let` binding")?;
             if self.closures.iter().any(|c| c.name == name) {
                 return self.advanced_error(name_span, "cannot shadow an active closure");
@@ -908,6 +972,26 @@ impl Parser<'_> {
                 init,
                 span: start.to(self.prev_span()),
             }));
+        }
+        if matches!(self.peek(), T::Ident(_)) && matches!(self.peek_at(3), T::Semi) {
+            let op = match (self.peek_at(1), self.peek_at(2)) {
+                (T::Plus, T::Plus) => Some(BinOp::Add),
+                (T::Minus, T::Minus) => Some(BinOp::Sub),
+                _ => None,
+            };
+            if let Some(op) = op {
+                let target = self.primary()?;
+                let first = self.bump().span;
+                let last = self.bump().span;
+                let value = self.new_expr(ExprKind::Int(1), first.to(last));
+                let span = target.span.to(last);
+                let assigned = self.new_expr(
+                    ExprKind::Assign { op: Some(op), target: Box::new(target), value: Box::new(value) },
+                    span,
+                );
+                self.expect(&T::Semi, "after the expression")?;
+                return Ok(StmtOrTail::Stmt(Stmt::Expr(assigned)));
+            }
         }
         let e = self.expr()?;
         if self.eat(&T::Semi) {
