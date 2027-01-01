@@ -1,0 +1,74 @@
+{
+  "size_bytes_each": 8388608,
+  "sha256_rounds_per_run": 4,
+  "checked_expected_sha256": {
+    "baseline-native": "672f9828012b8cbec11d44727a72e2f9ded961e71cbb5b71e6092bc3fb53e363",
+    "1-native": "a17da2cc0b343020b6f0024033401df3973247bc608edf7e522ff622aff2f0dc",
+    "4-native": "0abdf911426dac0368c71a2eac7a3579e07b28d3782274b36fa1055cb1be6635",
+    "8-native": "dce911e3edcd8e226fc26ed324a44434b86d71d709809393bf0858ef552b9632",
+    "16-native": "c56fed60b525d95d97fee9a0da226c74b5406b0d2b8c8ea079f2acb9995cc481",
+    "funnel-native": "b286a56539b9f9abb661a5b876b581e6672729ac2213724671a668a10d457d2d"
+  },
+  "cpu_affinity": [
+    0
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 4,
+  "warmups": 1,
+  "measurements": {
+    "baseline-native": {
+      "samples_ms": [
+        266.806062,
+        266.153146,
+        302.045641,
+        274.675561
+      ],
+      "median_ms": 270.7408115
+    },
+    "1-native": {
+      "samples_ms": [
+        277.012961,
+        280.983168,
+        276.346425,
+        269.592595
+      ],
+      "median_ms": 276.67969300000004
+    },
+    "4-native": {
+      "samples_ms": [
+        226.803691,
+        228.935472,
+        278.931838,
+        239.303115
+      ],
+      "median_ms": 234.1192935
+    },
+    "8-native": {
+      "samples_ms": [
+        211.643145,
+        253.837522,
+        229.254055,
+        257.524583
+      ],
+      "median_ms": 241.54578850000001
+    },
+    "16-native": {
+      "samples_ms": [
+        217.971633,
+        251.147804,
+        237.364423,
+        223.329909
+      ],
+      "median_ms": 230.347166
+    },
+    "funnel-native": {
+      "samples_ms": [
+        243.169203,
+        233.945681,
+        239.527188,
+        243.129343
+      ],
+      "median_ms": 241.3282655
+    }
+  }
+}

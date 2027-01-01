@@ -1,0 +1,58 @@
+{
+  "size_bytes_each": 8388608,
+  "sha256_rounds_per_run": 4,
+  "checked_expected_sha256": {
+    "baseline-native": "672f9828012b8cbec11d44727a72e2f9ded961e71cbb5b71e6092bc3fb53e363",
+    "candidate-native": "008e816320b683e7e90951a9276d2b4b0b95aad3a194c37a4b3c48119eb6d34c",
+    "baseline-clang": "d446a00d5204ae2982362a6ed6c2f727ec84bf771ecf56cd0296ff3741c121d9",
+    "candidate-clang": "2f54d155813f74738a80597de11ce589bbbf6b645a156d102192cf8bc540a906"
+  },
+  "cpu_affinity": [
+    8
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 5,
+  "warmups": 1,
+  "measurements": {
+    "baseline-native": {
+      "samples_ms": [
+        256.064166,
+        257.863872,
+        268.90986,
+        264.211587,
+        260.78825
+      ],
+      "median_ms": 260.78825
+    },
+    "candidate-native": {
+      "samples_ms": [
+        581.137678,
+        568.314549,
+        620.159788,
+        578.02901,
+        596.118461
+      ],
+      "median_ms": 581.137678
+    },
+    "baseline-clang": {
+      "samples_ms": [
+        111.22795,
+        102.62984,
+        111.911084,
+        107.129178,
+        113.311364
+      ],
+      "median_ms": 111.22795
+    },
+    "candidate-clang": {
+      "samples_ms": [
+        65.296899,
+        63.632813,
+        70.123543,
+        67.835967,
+        75.435009
+      ],
+      "median_ms": 67.835967
+    }
+  }
+}

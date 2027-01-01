@@ -1,0 +1,18 @@
+unsafe extern "C" fn loco_fs_image_sha() -> i32;
+unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
+
+depart {
+    let mut round: u64 = 0;
+    while round < 4 {
+        assert(unsafe("hash actual running executable") { loco_fs_image_sha() } == 1);
+        round += 1;
+    }
+    let mut out = String.new();
+    let mut i: i32 = 0;
+    while i < 64 {
+        let c = unsafe("read checked digest digit") { loco_sha_hex(i) };
+        out.push(c as u32 as char);
+        i += 1;
+    }
+    say(out);
+}
