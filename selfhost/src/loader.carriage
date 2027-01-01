@@ -22,6 +22,8 @@ pub fn max_modules() -> u64 {
 }
 
 // Variable-length byte strings stored back to back.
+pub struct QuickStamp { pub size: u64, pub check: u64 }
+
 pub struct Table {
     pub data: Vec<i64>,
     pub starts: Vec<i64>,
@@ -51,6 +53,40 @@ impl Table {
             i += 1;
         }
         out
+    }
+
+    // A cheap bounded content hint: it may only reject graph replay. It
+    // cannot authorize a hit; the full fresh cryptographic fingerprint still
+    // binds every path, byte and graph edge. Sample all small files and at
+    // most 2048 evenly-spaced bytes of larger files (plus the last byte).
+    pub fn quick_stamp(&self, index: u64) -> QuickStamp {
+        let start = self.starts[index] as u64;
+        let stop = if index + 1 < self.size() { self.starts[index + 1] as u64 - 1 } else { self.data.len() - 1 };
+        let n = stop - start;
+        let step = if n <= 2048 { 1 } else { (n + 2047) / 2048 };
+        let mut i: u64 = 0;
+        let mut sample: u64 = 1;
+        let mut check: u64 = 0;
+        while i < n {
+            check += sample * (self.data[start + i] as u64);
+            i += step;
+            sample += 1;
+        }
+        if n > 0 { check += sample * (self.data[stop - 1] as u64); }
+        QuickStamp { size: n, check: check }
+    }
+
+    pub fn quick_stamps(&self, count: u64) -> Vec<u64> {
+        let mut result: Vec<u64> = Vec.new();
+        if count > self.size() { return result; }
+        let mut m: u64 = 0;
+        while m < count {
+            let stamp = self.quick_stamp(m);
+            result.push(stamp.size);
+            result.push(stamp.check);
+            m += 1;
+        }
+        result
     }
 
     fn find(&self, bytes: Vec<i64>) -> i64 {
@@ -1018,10 +1054,12 @@ pub struct GraphHint {
     pub names: Table,
     pub deps: Vec<u64>,
     pub starts: Vec<u64>,
+    pub sizes: Vec<u64>,
+    pub checks: Vec<u64>,
 }
 
 pub fn graph_miss() -> GraphHint {
-    GraphHint { ok: false, names: new_table(), deps: Vec.new(), starts: Vec.new() }
+    GraphHint { ok: false, names: new_table(), deps: Vec.new(), starts: Vec.new(), sizes: Vec.new(), checks: Vec.new() }
 }
 
 pub struct Replayed {
@@ -1042,12 +1080,14 @@ fn replay_miss() -> Replayed {
 // discard the hint and process the real files with the ordinary loader.
 pub fn replay_graph(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool, hint: GraphHint) -> Replayed {
     let count = hint.names.size();
-    if !hint.ok || count == 0 || count > max_modules() || hint.starts.len() != count { return replay_miss(); }
+    if !hint.ok || count == 0 || count > max_modules() || hint.starts.len() != count || hint.sizes.len() != count || hint.checks.len() != count { return replay_miss(); }
     let mut l = begin_loader(request, ov_keys, ov_srcs, fold);
     if l.diags.len() != 0 { return replay_miss(); }
     let mut m: u64 = 0;
     while m < count {
         if m >= l.names.size() || !same(l.names.get(m), hint.names.get(m)) { return replay_miss(); }
+        let stamp = l.srcs.quick_stamp(m);
+        if stamp.size != hint.sizes[m] || stamp.check != hint.checks[m] { return replay_miss(); }
         let mut k = hint.starts[m];
         let stop = if m + 1 < count { hint.starts[m + 1] } else { hint.deps.len() };
         if k > stop || stop > hint.deps.len() { return replay_miss(); }

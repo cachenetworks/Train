@@ -112,7 +112,7 @@ pub fn graph_key(c: Cache, request: Vec<i64>, shown: Vec<i64>, check_only: bool,
     if c.dir.len() == 0 { return Vec.new(); }
     sys.sha_start();
     field(c.salt);
-    field(sys.b(String.from("graph-hint-v1")));
+    field(sys.b(String.from("graph-hint-v2")));
     field(request);
     field(shown);
     sys.sha_add_u64(if check_only { 1 } else { 0 });
@@ -123,7 +123,7 @@ pub fn graph_key(c: Cache, request: Vec<i64>, shown: Vec<i64>, check_only: bool,
     sys.sha_hex()
 }
 
-fn graph_magic() -> Vec<i64> { Vec.from([84, 82, 71, 82, 65, 80, 72, 49]) }
+fn graph_magic() -> Vec<i64> { Vec.from([84, 82, 71, 82, 65, 80, 72, 50]) }
 
 // Only the lexer's ASCII dotted identifier class is accepted. Anything
 // larger or outside this subset remains on the ordinary parse path; no
@@ -152,10 +152,10 @@ impl GraphWriter {
     }
 }
 
-pub fn put_graph(c: Cache, key: Vec<i64>, names: loader.Table, deps: Vec<u64>, starts: Vec<u64>) {
+pub fn put_graph(c: Cache, key: Vec<i64>, names: loader.Table, deps: Vec<u64>, starts: Vec<u64>, stamps: Vec<u64>) {
     let count = names.size();
     if key.len() != 64 || count == 0 || count > loader.max_modules() ||
-        starts.len() != count || deps.len() > 65536 || starts[0] != 0 { return; }
+        starts.len() != count || stamps.len() != count * 2 || deps.len() > 65536 || starts[0] != 0 { return; }
     let mut out = GraphWriter { bytes: graph_magic() };
     out.word(count);
     let mut m: u64 = 0;
@@ -164,6 +164,9 @@ pub fn put_graph(c: Cache, key: Vec<i64>, names: loader.Table, deps: Vec<u64>, s
         if !valid_graph_name(name) { return; }
         out.word(name.len());
         for byte in name { out.bytes.push(byte); }
+        if stamps[m * 2] > 67108864 || stamps[m * 2 + 1] > 4294967295 { return; }
+        out.word(stamps[m * 2]);
+        out.word(stamps[m * 2 + 1]);
         let mut i = starts[m];
         let stop = if m + 1 < count { starts[m + 1] } else { deps.len() };
         if i > stop || stop > deps.len() { return; }
@@ -228,11 +231,18 @@ pub fn get_graph(c: Cache, key: Vec<i64>) -> loader.GraphHint {
     let mut names = loader.new_table();
     let mut deps: Vec<u64> = Vec.new();
     let mut starts: Vec<u64> = Vec.new();
+    let mut sizes: Vec<u64> = Vec.new();
+    let mut checks: Vec<u64> = Vec.new();
     let mut m: u64 = 0;
     while m < count {
         let name = r.name();
         if !r.ok { return loader.graph_miss(); }
         names.add(name);
+        let size = r.word();
+        let check = r.word();
+        if !r.ok || size > 67108864 { return loader.graph_miss(); }
+        sizes.push(size);
+        checks.push(check);
         starts.push(deps.len());
         let n = r.word();
         if !r.ok || n > 65536 - deps.len() { return loader.graph_miss(); }
@@ -246,5 +256,5 @@ pub fn get_graph(c: Cache, key: Vec<i64>) -> loader.GraphHint {
         m += 1;
     }
     if !r.ok || r.at != r.bytes.len() { return loader.graph_miss(); }
-    loader.GraphHint { ok: true, names: names, deps: deps, starts: starts }
+    loader.GraphHint { ok: true, names: names, deps: deps, starts: starts, sizes: sizes, checks: checks }
 }

@@ -379,13 +379,13 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
               else { loader.Read { found: false, bytes: Vec.new() } };
     if hit.found {
         if check_only && hit.bytes.len() == 0 {
-            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts, acc.srcs.quick_stamps(count)); }
             return done(acc, true, String.new());
         }
         if !check_only && hit.bytes.len() > 0 {
             let ir = loader.text_between(hit.bytes, 0, hit.bytes.len());
             if sys.eq(sys.b(ir), hit.bytes) {
-                if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+                if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts, acc.srcs.quick_stamps(count)); }
                 return done(acc, true, ir);
             }
         }
@@ -437,7 +437,7 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
     if check_only {
         if k.len() == 64 {
             incremental.put(cache, k, Vec.new());
-            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts, acc.srcs.quick_stamps(count)); }
         }
         return done(acc, true, String.new());
     }
@@ -474,7 +474,7 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
     if generated.diags.len() > 0 { return done(acc, false, String.new()); }
     if k.len() == 64 {
         incremental.put(cache, k, sys.b(generated.code));
-        if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+        if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts, acc.srcs.quick_stamps(count)); }
     }
     let mut built = done(acc, true, generated.code);
     if found.library {

@@ -57,7 +57,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual(data[128:129], b"\n")
             digest = hashlib.sha256(len(data[129:]).to_bytes(8, "little")+data[129:]).hexdigest()
             self.assertEqual(data[64:128], digest.encode())
-            if data[129:].startswith(b"TRGRAPH1") == graphs:
+            if data[129:].startswith(b"TRGRAPH2") == graphs:
                 out[p.name] = (p.stat().st_mtime_ns, data)
         return out
 
@@ -151,18 +151,27 @@ class Incremental(unittest.TestCase):
             record.write_bytes(key.encode() + digest.encode() + b"\n" + payload)
         def word(x):
             return x.to_bytes(4, "little")
+        def stamp(path):
+            src = path.read_bytes()
+            step = max(1, (len(src)+2047)//2048)
+            sampled = src[::step]
+            check = sum((i+1)*byte for i,byte in enumerate(sampled))
+            if src:
+                check += (len(sampled)+1)*src[-1]
+            return word(len(src))+word(check)
+        def module(name, path, edges):
+            return word(len(name))+name+stamp(path)+word(len(edges))+b"".join(word(e) for e in edges)
         # All payloads have valid record checksums but cannot authorize reuse:
         # truncated graph, unsafe path, huge module count, wrong dependencies.
         for payload in (
-            b"TRGRAPH1" + word(1),
-            b"TRGRAPH1" + word(1) + word(7) + b"../evil" + word(0),
-            b"TRGRAPH1" + word(0xffffffff),
-            b"TRGRAPH1" + word(1) + word(4) + b"main" + word(1) + word(9),
-            b"TRGRAPH1" + word(1) + word(4) + b"main" + word(0),
-            # Duplicate edge leaves the loaded file set identical. Binding
-            # edges to the positive record must still reject and repair it.
-            b"TRGRAPH1" + word(2) + word(4) + b"main" + word(2) + word(1) + word(1)
-            + word(4) + b"util" + word(0),
+            b"TRGRAPH2" + word(1),
+            b"TRGRAPH2" + word(1) + word(7) + b"../evil" + word(0),
+            b"TRGRAPH2" + word(0xffffffff),
+            b"TRGRAPH2" + word(1) + module(b"main",self.main,[9]),
+            b"TRGRAPH2" + word(1) + module(b"main",self.main,[]),
+            # Duplicate edge, correct fresh quick stamps, same file set. The
+            # exact edge binding must still reject and repair it.
+            b"TRGRAPH2" + word(2) + module(b"main",self.main,[1,1]) + module(b"util",util,[]),
         ):
             set_payload(payload)
             self.train("inspect", "-q")
@@ -178,6 +187,18 @@ class Incremental(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), b"do not modify")
         self.assertFalse(record.is_symlink())
         self.assertEqual(record.read_bytes(), valid)
+        # Even a fully forged correct cheap stamp for changed content cannot
+        # authorize an old result. The full fresh content key still misses.
+        original_text = util.read_text()
+        util.write_text('carriage util;\npub fn value() -> i64 { "wrong" }\n')
+        set_payload(b"TRGRAPH2"+word(2)+module(b"main",self.main,[1])+module(b"util",util,[]))
+        inc = self.train("inspect", "--message-format", "json", success=False)
+        cold = self.run_train("inspect", "--backend", "native", "--message-format", "json", success=False)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr), (cold.returncode, cold.stdout, cold.stderr))
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual(before, self.records())
+        util.write_text(original_text)
+        record.write_bytes(valid)
         # Fresh source and failed module resolution cannot use a stale result.
         self.main.write_text("board missing;\ndepart { say(42); }\n")
         inc = self.train("inspect", "--message-format", "json", success=False)
