@@ -1,0 +1,60 @@
+{
+  "expected": "122788208",
+  "source_sha256": "efec870bfb43b780e99b76154f2021376a0943232e0db0ed19b6de5dc5e9d67f",
+  "flags": [
+    "--backend",
+    "native"
+  ],
+  "affinity": [
+    8
+  ],
+  "machine": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 12,
+  "tools": {
+    "baseline": {
+      "sha256": "21c86b0bec3b985e260b4c78422dd0619781177357a35c5fc0f8ec774358676f",
+      "exe_sha256": "fbf207a790525087d1da6055aac80625ca8b386a9ec151fdb76072e7173520d8",
+      "version": "train 2.5.12\nLocomotive compiler 2.5.12"
+    },
+    "candidate": {
+      "sha256": "b49ff5066e0d8efec19973c81df6f7685720e9cf1c427a2bdb62a95f9b50bae4",
+      "exe_sha256": "c4f2b632dc80fe72e2faac5c18944c7b6178081efdac216d2c2afaeaab4383a2",
+      "version": "train 2.5.13\nLocomotive compiler 2.5.13"
+    }
+  },
+  "samples_ms": {
+    "baseline": [
+      9.582465,
+      9.09516,
+      8.985457,
+      8.845819,
+      9.613942,
+      13.1023,
+      10.481963,
+      10.013356,
+      9.205864,
+      9.139166,
+      10.612097,
+      8.98153
+    ],
+    "candidate": [
+      0.82653,
+      0.794121,
+      0.871376,
+      0.68536,
+      0.852969,
+      0.768834,
+      1.289699,
+      0.947129,
+      0.81345,
+      0.73914,
+      0.749805,
+      0.689566
+    ]
+  },
+  "median_ms": {
+    "baseline": 9.394164499999999,
+    "candidate": 0.8037855
+  },
+  "speedup": 11.687402298249966
+}

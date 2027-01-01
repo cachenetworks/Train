@@ -393,6 +393,8 @@ run-pass/impl_bounds
 run-pass/integers
 run-pass/interpolation_typed
 run-pass/large_frame
+run-pass/lent_alias_escape
+run-pass/lent_parameters
 run-pass/lifetimes
 run-pass/module_entry_core
 run-pass/module_entry_types

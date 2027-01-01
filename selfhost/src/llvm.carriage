@@ -21,7 +21,8 @@ struct Value { code: String, kind: i64, sidx: u32, eidx: u32, ecode: u32 }
 // ends; reference bindings and pattern bindings alias another owner.
 // A non-escaping inline bool array has a fixed byte buffer in the function
 // frame, rather than an owned runtime handle. The length is zero otherwise.
-struct Local { name: String, value: Value, owned: bool, inline_len: u64 }
+// `lent`: a parameter whose value the caller keeps and drops (`lent_params`).
+struct Local { name: String, value: Value, owned: bool, inline_len: u64, lent: bool }
 struct LiteralPush { local: u32, cp: u32 }
 
 // A cheap monotone unsigned expression over one already-initialised local.
@@ -249,6 +250,8 @@ struct Emitter {
     loc: Loc,
     pending: Vec<Value>,
     st_owned: Vec<bool>,
+    // For each parameter, whether calls lend it (`lent_params`).
+    lent: Vec<bool>,
     en_owned: Vec<bool>,
     loop_lbase: Vec<u64>,
     loop_pmark: Vec<u64>,
@@ -337,6 +340,13 @@ fn vbase() -> u32 { 1000000 }
 // plus its `efns` index. Enum codes (2000 + index) stay below it.
 fn fbase() -> u32 { 500000 }
 fn is_fcode(ecode: u32) -> bool { ecode != ast.none_id() && ecode >= fbase() && ecode < vbase() }
+// The ids from place `from` on.
+fn tail_ids(ids: Vec<u32>, from: u64) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec.new();
+    for id in ids.slice(from, ids.len()) { out.push(id); }
+    out
+}
+
 fn owned_kind(kind: i64) -> bool { kind == 3 || kind == 4 || kind == 5 }
 fn same_shape(a: Value, b: Value) -> bool { a.kind == b.kind && a.sidx == b.sidx && a.eidx == b.eidx && a.ecode == b.ecode }
 fn shape(v: Value) -> Value { Value { code: String.new(), kind: v.kind, sidx: v.sidx, eidx: v.eidx, ecode: v.ecode } }
@@ -443,6 +453,67 @@ impl Emitter {
         let mut r = self.emit_temp(rhs, v.kind, v.sidx, v.eidx);
         r.ecode = v.ecode;
         r
+    }
+
+    // Which parameters a call lends: the callee reads the caller's value and
+    // neither copies nor drops it, as with `&self`. Nothing can change a
+    // parameter that is not `mut`, and one that is moved out of keeps its own
+    // value. The functions that other code than a Train call reaches keep
+    // theirs too: tasks, exported functions, and the core and runtime library.
+    fn lent_params(&mut self) {
+        let mut moved: Vec<String> = Vec.new();
+        for l in self.tree.lets {
+            if l.binding == ast.Binding.Move {
+                match self.tree.exprs[l.init as u64].kind {
+                    ast.EKind.Ident(n) => { moved.push(n); },
+                    _ => {},
+                }
+            }
+        }
+        for p in self.tree.params { self.lent.push(false); }
+        let mut i: u64 = 0;
+        while i < self.tree.fns.len() && i < self.tree.core_fn && !self.lib {
+            let f = self.tree.fns[i];
+            if !f.is_foreign && !f.exported && !f.is_async && f.body != ast.none_id() {
+                for id in f.params {
+                    let p = self.tree.params[id as u64];
+                    let mut keep = p.mutable;
+                    for n in moved { if n == p.name { keep = true; } }
+                    self.lent[id as u64] = !keep;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    // Whether `name` is a variable with storage of its own, or a lent
+    // parameter; not a name for a part of something else.
+    fn own_place(&self, name: String) -> bool {
+        let li = self.find_local(name);
+        li != ast.none_id() && (self.locals[li as u64].owned || self.locals[li as u64].lent)
+    }
+
+    // An argument `v`, read from `id`, for a lent parameter. It stays where it
+    // is unless evaluating the `later` arguments can write it, or the callee
+    // can: only through a `&mut self` that `recv` names (`writer`). Then the
+    // call gets a copy, which goes with the statement.
+    fn lend(&mut self, v: Value, id: u32, later: Vec<u32>, recv: u32, writer: bool) -> Value {
+        if !self.owning(v) { return v; }
+        if writer {
+            // An unknown receiver or argument place is not proof that the
+            // callee's mutable receiver cannot alias a lent argument.
+            let mut apart = false;
+            if recv != ast.none_id() {
+                let from = self.root_name(id);
+                let to = self.root_name(recv);
+                apart = from.len() > 0 && to.len() > 0 && from != to && (from == String.from("self") || self.own_place(from)) && (to == String.from("self") || self.own_place(to));
+            }
+            if !apart {
+                let copy = self.own(v);
+                return self.pend(copy);
+            }
+        }
+        self.hold(v, id, later)
     }
 
     // Free the fresh temporaries created since `mark`.
@@ -1589,11 +1660,11 @@ impl Emitter {
             let ta = self.targ(rv);
             list.push_str(ta);
         }
-        self.method_finish(mi, list, margs, span, rsh, cid)
+        self.method_finish(mi, recv, list, margs, span, rsh, cid)
     }
 
     // Finish a method call whose receiver part of the argument list is built.
-    fn method_finish(&mut self, mi: u32, first: String, margs: Vec<u32>, span: token.Span, rsh: Value, cid: u32) -> Value {
+    fn method_finish(&mut self, mi: u32, recv: u32, first: String, margs: Vec<u32>, span: token.Span, rsh: Value, cid: u32) -> Value {
         let m = self.emeths[mi as u64];
         let f = self.tree.fns[m.node as u64];
         let mut list = first;
@@ -1676,7 +1747,10 @@ impl Emitter {
                 }
             }
             let ov = self.expr(margs[i]);
-            let v = self.own(ov);
+            let mut v = ov;
+            if i < f.params.len() && self.lent[f.params[i] as u64] {
+                v = self.lend(ov, margs[i], tail_ids(margs, i + 1), recv, f.receiver == 3);
+            } else { v = self.own(ov); }
             if list.len() > 0 { list.push(','); }
             let ta = self.targ(v);
             list.push_str(ta);
@@ -3054,7 +3128,7 @@ impl Emitter {
                         let ix = self.targ(iv);
                         let raw = self.rt(String.from("vec_get"), "{bh}, {ix}");
                         let t = self.temp(raw, 3);
-                        let out = self.method_finish(smi, "ptr {t.code}", margs, span, shape(t), id);
+                        let out = self.method_finish(smi, ast.none_id(), "ptr {t.code}", margs, span, shape(t), id);
                         let nx = self.ld(t);
                         self.rt(String.from("vec_set"), "{bh}, {ix}, i64 {nx}");
                         return out;
@@ -3068,8 +3142,8 @@ impl Emitter {
         if rv.kind == 3 {
             if smi != ast.none_id() {
                 let rf = self.tree.fns[self.emeths[smi as u64].node as u64];
-                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(smi, ta, margs, span, rv, id); }
-                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(smi, ta, margs, span, rv, id); }
+                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(smi, recv, ta, margs, span, rv, id); }
+                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(smi, recv, ta, margs, span, rv, id); }
                 return self.reject(span);
             }
             return self.string_method(rv, mname, margs, span);
@@ -3081,8 +3155,8 @@ impl Emitter {
             let mi = self.emeth_index(self.owner_key(rv), mname);
             if mi != ast.none_id() {
                 let rf = self.tree.fns[self.emeths[mi as u64].node as u64];
-                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(mi, ta, margs, span, rv, id); }
-                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(mi, ta, margs, span, rv, id); }
+                if rf.receiver == 1 { let ov = self.own(rv); let ta = self.targ(ov); return self.method_finish(mi, recv, ta, margs, span, rv, id); }
+                if rf.receiver == 2 { let ta = self.targ(rv); return self.method_finish(mi, recv, ta, margs, span, rv, id); }
             }
         }
         self.reject(span)
@@ -3622,7 +3696,7 @@ impl Emitter {
         if li == ast.none_id() { return li; }
         let local = self.locals[li as u64];
         let v = local.value;
-        if !local.owned || local.inline_len != 0 || v.kind != 4 { return ast.none_id(); }
+        if (!local.owned && !local.lent) || local.inline_len != 0 || v.kind != 4 { return ast.none_id(); }
         let es = self.ecode_shape(v.ecode);
         if (es.sidx == ast.none_id() && es.eidx == ast.none_id()) || self.owning(es) { return ast.none_id(); }
         let body = self.tree.blocks[f.body as u64];
@@ -3705,10 +3779,10 @@ impl Emitter {
         self.line("{lb}:");
         let base = self.locals.len();
         if cached_name.len() > 0 {
-            self.locals.push(Local { name: cached_name, value: scalar(cached_data, 0), owned: false, inline_len: 0 });
+            self.locals.push(Local { name: cached_name, value: scalar(cached_data, 0), owned: false, inline_len: 0, lent: false });
         }
         if f.name.len() > 0 {
-            self.locals.push(Local { name: f.name, value: Value { code: iv.code, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false, inline_len: 0 });
+            self.locals.push(Local { name: f.name, value: Value { code: iv.code, kind: s.kind, sidx: ast.none_id(), eidx: ast.none_id(), ecode: ast.none_id() }, owned: false, inline_len: 0, lent: false });
         }
         self.loop_lbase.push(self.locals.len());
         self.loop_pmark.push(self.pending.len());
@@ -3756,7 +3830,7 @@ impl Emitter {
         snap.ecode = it.ecode;
         // The snapshot is a hidden owned local so `return` frees it too; each
         // element is deep-copied into the loop variable for the iteration.
-        self.locals.push(Local { name: String.new(), value: snap, owned: true, inline_len: 0 });
+        self.locals.push(Local { name: String.new(), value: snap, owned: true, inline_len: 0, lent: false });
         let snap_base = self.locals.len() - 1;
         let iv = self.temp(String.from("0"), 0);
         let lh = self.newlabel();
@@ -3784,8 +3858,8 @@ impl Emitter {
         let raw = self.rt(String.from("vec_get"), "i64 {sh2}, i64 {cur1}");
         let mut elem = self.elem_value(raw, it.ecode);
         elem = self.own(elem);
-        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem, owned: true, inline_len: 0 }); }
-        else if self.owning(elem) { self.locals.push(Local { name: String.new(), value: elem, owned: true, inline_len: 0 }); }
+        if f.name.len() > 0 { self.locals.push(Local { name: f.name, value: elem, owned: true, inline_len: 0, lent: false }); }
+        else if self.owning(elem) { self.locals.push(Local { name: String.new(), value: elem, owned: true, inline_len: 0, lent: false }); }
         self.block(f.body);
         self.drop_locals(base);
         self.loop_cont.pop();
@@ -3850,7 +3924,7 @@ impl Emitter {
             let mut value = shape;
             value.code = address;
             let copy = self.emit_copy(value);
-            self.locals.push(Local { name: f.name, value: copy, owned: false, inline_len: 0 });
+            self.locals.push(Local { name: f.name, value: copy, owned: false, inline_len: 0, lent: false });
         }
         self.block(f.body);
         self.drop_locals(base);
@@ -4025,7 +4099,7 @@ impl Emitter {
                 let r: String = "%r{self.serial}";
                 self.line("  {r} = call ptr @memset(ptr {ptr}, i32 {initial}, i64 {n})");
                 let v = Value { code: ptr, kind: 4, sidx: ast.none_id(), eidx: ast.none_id(), ecode: 1 };
-                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n });
+                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n, lent: false });
                 self.inline_bytes += n;
                 return true;
             },
@@ -4122,7 +4196,7 @@ impl Emitter {
                 self.line("  br label %{head}");
                 self.line("{end}:");
                 let v = Value { code: ptr, kind: 4, sidx: ast.none_id(), eidx: ast.none_id(), ecode: 1000 + si };
-                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n });
+                self.locals.push(Local { name: l.name, value: v, owned: false, inline_len: n, lent: false });
                 true
             },
             _ => false,
@@ -4569,7 +4643,7 @@ impl Emitter {
                     let v = self.evariant_index(sv.eidx, nm);
                     if v != ast.none_id() { return self.tag_is(sv, v); }
                 }
-                self.locals.push(Local { name: nm, value: sv, owned: false, inline_len: 0 });
+                self.locals.push(Local { name: nm, value: sv, owned: false, inline_len: 0, lent: false });
                 String.from("true")
             },
             ast.PatKind.Int(neg, val, _) => {
@@ -5099,7 +5173,12 @@ impl Emitter {
             // A Train function drops its parameters, so it gets values of its
             // own. A C function drops nothing: it borrows a `str` until it
             // returns, and what was made for the call goes with the statement.
-            if !builtin && !foreign { v = self.own(v); }
+            // A lent parameter borrows its value too (`lent_params`).
+            if !builtin && !foreign {
+                if callee != ast.none_id() && ai <= self.tree.fns[callee as u64].params.len() && self.lent[self.tree.fns[callee as u64].params[ai - 1] as u64] {
+                    v = self.lend(v, id, tail_ids(args, ai), ast.none_id(), false);
+                } else { v = self.own(v); }
+            }
             let ta = self.targ(v);
             if list.len() > 0 { list.push(','); }
             list.push_str(ta);
@@ -6185,7 +6264,7 @@ impl Emitter {
                     if l.has_ty && v.kind == 4 && v.ecode == ast.none_id() {
                         v.ecode = self.type_ecode(l.ty);
                     }
-                    self.locals.push(Local { name: l.name, value: v, owned: owned, inline_len: 0 });
+                    self.locals.push(Local { name: l.name, value: v, owned: owned, inline_len: 0, lent: false });
                     if self.dsp != 0 && owned { self.dvar(l.name, v, 0, l.init, stmt.span.start); }
                 }
             }
@@ -6259,12 +6338,12 @@ impl Emitter {
         if f.receiver == 1 || f.receiver == 2 {
             let sl = self.slot(sct);
             self.line("  store {sct} %self.v, ptr {sl}");
-            self.locals.push(Local { name: String.from("self"), value: Value { code: sl, kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: f.receiver == 1, inline_len: 0 });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: sl, kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: f.receiver == 1, inline_len: 0, lent: false });
             let rp: String = "{sct} %self.v";
             params.push_str(rp);
         }
         if f.receiver == 3 {
-            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("%self"), kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: false, inline_len: 0 });
+            self.locals.push(Local { name: String.from("self"), value: Value { code: String.from("%self"), kind: selfv.kind, sidx: selfv.sidx, eidx: selfv.eidx, ecode: ast.none_id() }, owned: false, inline_len: 0, lent: false });
             params.push_str(String.from("ptr %self"));
         }
         for id in f.params.slice(0, f.params.len()) {
@@ -6273,7 +6352,7 @@ impl Emitter {
             let pct = self.ctype(pv.sidx, pv.eidx);
             let sl = self.slot(pct);
             self.line("  store {pct} %a{id}, ptr {sl}");
-            self.locals.push(Local { name: p.name, value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true, inline_len: 0 });
+            self.locals.push(Local { name: p.name, value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: !self.lent[id as u64], inline_len: 0, lent: self.lent[id as u64] });
             if self.dsp != 0 {
                 let argn = self.locals.len();
                 self.dvar(p.name, Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, argn, dcid, p.span.start);
@@ -6823,6 +6902,7 @@ impl Emitter {
         let n = self.serial;
         let mut sig = String.from("i64 %env");
         let mut args = String.new();
+        let mut drops = String.new();
         let mut i: u64 = 0;
         while i < d.pkinds.len() {
             let ct = self.ctype(d.psidx[i], d.peidx[i]);
@@ -6831,11 +6911,24 @@ impl Emitter {
             if i > 0 { args.push_str(String.from(", ")); }
             let arg: String = "{ct} %a{i}";
             args.push_str(arg);
+            // A function value owns its arguments: drop those it only lends.
+            let pid = self.tree.fns[found as u64].params[i];
+            let pv = Value { code: "%s{i}", kind: d.pkinds[i], sidx: d.psidx[i], eidx: d.peidx[i], ecode: d.pecode[i] };
+            if self.lent[pid as u64] && self.owning(pv) {
+                let mut drop: String = "  %s{i} = alloca {ct}\n  store {ct} %a{i}, ptr %s{i}\n";
+                let mut call: String = "%d{i} = call i64 @rt_vec_free(i64 %a{i})";
+                if pv.sidx != ast.none_id() { call = "call void @dr_St{pv.sidx}(ptr %s{i})"; }
+                else if pv.eidx != ast.none_id() { call = "call void @dr_En{pv.eidx}(ptr %s{i})"; }
+                else if pv.kind == 3 { call = "%d{i} = call i64 @rt_str_free(i64 %a{i})"; }
+                else if pv.kind == 5 { call = "%d{i} = call i64 @rt_fn_free(i64 %a{i})"; }
+                drop = "{drop}  {call}\n";
+                drops.push_str(drop);
+            }
             i += 1;
         }
         let rct = self.ctype(d.rsidx, d.reidx);
         let pre = self.fpre;
-        let thunk: String = "define {rct} @fr{n}({sig}) {{\n  %r = call {rct} @{pre}{name}({args})\n  ret {rct} %r\n}}\n";
+        let thunk: String = "define {rct} @fr{n}({sig}) {{\n  %r = call {rct} @{pre}{name}({args})\n{drops}  ret {rct} %r\n}}\n";
         self.lifted.push_str(thunk);
         // The block: the code pointer, a count of one and no drop function.
         let a = self.slot(String.from("[3 x i64]"));
@@ -7120,7 +7213,7 @@ impl Emitter {
             } else {
                 self.line("  store i64 %kw{cn}_{j}, ptr {sl}");
             }
-            self.locals.push(Local { name: cap_names[j], value: Value { code: sl, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode }, owned: false, inline_len: 0 });
+            self.locals.push(Local { name: cap_names[j], value: Value { code: sl, kind: ov.kind, sidx: ov.sidx, eidx: ov.eidx, ecode: ov.ecode }, owned: false, inline_len: 0, lent: false });
             j += 1;
         }
         i = 0;
@@ -7129,7 +7222,7 @@ impl Emitter {
             let pct = self.ctype(pv.sidx, pv.eidx);
             let sl = self.slot(pct);
             self.line("  store {pct} %q{cn}_{i}, ptr {sl}");
-            self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true, inline_len: 0 });
+            self.locals.push(Local { name: names[i], value: Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, owned: true, inline_len: 0, lent: false });
             if self.dsp != 0 { self.dvar(names[i], Value { code: sl, kind: pv.kind, sidx: pv.sidx, eidx: pv.eidx, ecode: pv.ecode }, i + 1, body, span.start); }
             i += 1;
         }
@@ -7270,6 +7363,7 @@ impl Emitter {
         self.build_types();
         self.compute_owned();
         self.collect_methods();
+        self.lent_params();
         let mut sections: Vec<String> = Vec.new();
         let mut pass: u64 = 0;
         while pass < 2 {
@@ -7397,7 +7491,7 @@ pub fn generate_at(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
-        pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
+        pending: Vec.new(), st_owned: Vec.new(), lent: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),
@@ -7421,7 +7515,7 @@ pub fn generate_lib(tree: ast.Ast, types: Vec<u32>, loc: Loc) -> Output {
         tnames: Vec.new(), tvals: Vec.new(), unames: Vec.new(), umap: Vec.new(), ubound: Vec.new(),
         ginst: Vec.new(), gprotos: String.new(), gdefs: String.new(), sdone: Vec.new(),
         hint_ids: Vec.new(), hint_vals: Vec.new(), ret_hint: no_hint(), has_ret_hint: false, loc: loc,
-        pending: Vec.new(), st_owned: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
+        pending: Vec.new(), st_owned: Vec.new(), lent: Vec.new(), en_owned: Vec.new(), loop_lbase: Vec.new(), loop_pmark: Vec.new(),
         eqar: Vec.new(),
         efns: Vec.new(), lifted: String.new(), free: Vec.new(), written: Vec.new(), want: ast.none_id(), tail_want: ast.none_id(), ret_want: ast.none_id(), at: 0, dmods: Vec.new(),
         dloc: String.new(), dsp: 0, dmeta: String.new(), dnext: 4, dfiles: Vec.new(), dtys: Vec.new(), dlines: Vec.new(), dlat: Vec.new(), dmnames: Vec.new(), dshown: String.new(),

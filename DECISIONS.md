@@ -2601,3 +2601,16 @@ must precede a target index. Preserve the no-extra-copy path where possible.
 Test a scalar local, a replaced record/vector, owned record text, compound
 assignment and RHS panic precedence, on the reference and both self-hosted
 backends.
+
+## D-128: Internal read-only parameter lending (2027-01-01, candidate)
+
+Retain the existing language-level value-copy semantics. The Train-written
+compiler may lend immutable parameters in internal calls when they are
+not moved from. At a call site, a possible later mutation requires an
+owned snapshot. A mutable receiver whose independence cannot be proven
+also requires a snapshot, including unknown receiver/argument places.
+Keep exported, foreign, async, core/library boundaries owned as before.
+Function-value thunks retain the owned-argument ABI and drop the
+values they lend. Return and closure escape must still independently
+own their result. The Rust reference keeps the original semantics.
+Do not ship until parity, bootstrap, memory and performance checks pass.

@@ -1,0 +1,35 @@
+struct Payload { items: Vec<String> }
+struct Boxed { p: Payload }
+impl Boxed {
+    fn replace(&mut self, input: Payload) -> String {
+        self.p = Payload { items: Vec.from([String.from("changed")]) };
+        input.items[0]
+    }
+}
+fn return_arg(v: Payload) -> Payload { v }
+fn return_closure(v: Payload) -> fn() -> String { || v.items[0] }
+fn first(v: Vec<String>, n: i64) -> String { "{v[0]}:{n}" }
+fn invoke(f: fn(Payload) -> Payload, p: Payload) -> Payload { f(p) }
+fn forward(v: Payload) -> Payload { return_arg(v) }
+depart {
+    let mut a = Payload { items: Vec.from([String.from("original")]) };
+    let closure = return_closure(a);
+    let mut b = return_arg(a);
+    b.items[0] = String.from("copy");
+    say(a.items[0]);
+    say(b.items[0]);
+    a.items[0] = String.from("new");
+    say(closure());
+    let mut box = Boxed { p: a };
+    say(box.replace(box.p));
+    say(box.p.items[0]);
+    say(box.replace(return_arg(a)));
+    let v = Vec.from([String.from("before")]);
+    let mut m = v;
+    say(first(m, { m = Vec.from([String.from("after")]); 9 }));
+    say(m[0]);
+    let mut another = invoke(forward,a);
+    another.items[0] = String.from("indirect");
+    say(a.items[0]);
+    say(another.items[0]);
+}
