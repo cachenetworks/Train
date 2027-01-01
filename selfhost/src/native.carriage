@@ -2940,7 +2940,7 @@ impl Gen {
         } else if op == 34 {
             self.call_head(false);
             if !self.ok { return; }
-            if self.c_callee.k == 2 && self.is_intrinsic(self.c_ns, self.c_ne) && self.flag_lines(s, e) {
+            if self.c_callee.k == 2 && self.aggregate(self.c_rt) && self.is_intrinsic(self.c_ns, self.c_ne) && self.flag_lines(s, e) {
                 let id = self.value(s, e, 5);
                 if id >= 0 { self.lfu[id] = 1000000; }
                 return;
@@ -4499,6 +4499,47 @@ impl Gen {
         true
     }
 
+    // Scalar funnel shifts: LLVM reduces the count modulo the bit width.
+    // For a==b rotate directly, otherwise SHLD/SHRD implement the concatenated
+    // operands. The zero-count case preserves the appropriate destination.
+    // Both sources and a dynamic count are read through the allocator.
+    fn funnel_shift(&mut self, s: i64, e: i64, d: i64) -> bool {
+        if e - s != 14 || self.src[s + 6] != 102 || self.src[s + 7] != 115 ||
+            self.src[s + 8] != 104 || self.src[s + 10] != 46 || self.src[s + 11] != 105 { return false; }
+        let left = self.src[s + 9] == 108;
+        if !left && self.src[s + 9] != 114 { return false; }
+        let mut t: i64 = 0;
+        if self.src[s + 12] == 51 && self.src[s + 13] == 50 { t = 4; }
+        else if self.src[s + 12] == 54 && self.src[s + 13] == 52 { t = 5; }
+        if t == 0 || d < 0 || self.c_var || self.c_rt != t || self.an != 3 ||
+            self.at[0] != t || self.at[1] != t || self.at[2] != t { return false; }
+        let a = Opnd { k: self.ak[0], v: self.av[0] };
+        let b = Opnd { k: self.ak[1], v: self.av[1] };
+        let shift = Opnd { k: self.ak[2], v: self.av[2] };
+        let bits = self.bits(t);
+        let w = if t == 5 { 1 } else { 0 };
+        let same = a.k == b.k && a.v == b.v;
+        let dst = if left { a } else { b };
+        let src = if left { b } else { a };
+        self.load(0, dst);
+        if !same { self.load(2, src); }
+        if shift.k == 0 {
+            let count = (shift.v % bits + bits) % bits;
+            if count != 0 {
+                if same { self.ir(0, w, 193, if left { 0 } else { 1 }, 0); }
+                else { self.ir(0, w, 3840 + (if left { 164 } else { 172 }), 2, 0); }
+                self.b(count);
+            }
+        } else {
+            self.load(1, shift);
+            if same { self.ir(0, w, 211, if left { 0 } else { 1 }, 0); }
+            else { self.ir(0, w, 3840 + (if left { 165 } else { 173 }), 2, 0); }
+        }
+        self.canon(bits);
+        self.keep(d);
+        true
+    }
+
     // Parse a call from after the `call` word: the result type, the callee
     // and the arguments. Sets `c_rt`, `c_callee`, `c_var` (variadic), the
     // callee's name span `c_ns..c_ne` and the arguments `at`/`ak`/`av`.
@@ -4715,7 +4756,7 @@ impl Gen {
         let ns = self.c_ns;
         let ne = self.c_ne;
         if callee.k == 2 && self.is_intrinsic(ns, ne) {
-            if !self.overflow(ns, ne, d) {
+            if !self.overflow(ns, ne, d) && !self.funnel_shift(ns, ne, d) {
                 self.fail(String.from("an intrinsic this back end does not know"));
             }
             return;

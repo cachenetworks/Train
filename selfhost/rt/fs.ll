@@ -477,6 +477,8 @@ define void @loco_fs_exit(i32 %status) {
 ; Constant rotate expressions are directly inlined inside the SHA rounds.
 ; Native IR linking does not inline helper calls.
 
+declare i32 @llvm.fshr.i32(i32, i32, i32)
+
 define internal void @sha.compress(ptr %block) {
 entry:
   %w = alloca [64 x i32], align 4
@@ -524,21 +526,13 @@ expand:
   %m7 = load i32, ptr %m7p, align 4
   %m15 = load i32, ptr %m15p, align 4
   %m16 = load i32, ptr %m16p, align 4
-  %a1.lo = lshr i32 %m15, 7
-  %a1.hi = shl i32 %m15, 25
-  %a1 = or i32 %a1.lo, %a1.hi
-  %a2.lo = lshr i32 %m15, 18
-  %a2.hi = shl i32 %m15, 14
-  %a2 = or i32 %a2.lo, %a2.hi
+  %a1 = call i32 @llvm.fshr.i32(i32 %m15, i32 %m15, i32 7)
+  %a2 = call i32 @llvm.fshr.i32(i32 %m15, i32 %m15, i32 18)
   %a3 = lshr i32 %m15, 3
   %a12 = xor i32 %a1, %a2
   %sg0 = xor i32 %a12, %a3
-  %c1.lo = lshr i32 %m2, 17
-  %c1.hi = shl i32 %m2, 15
-  %c1 = or i32 %c1.lo, %c1.hi
-  %c2.lo = lshr i32 %m2, 19
-  %c2.hi = shl i32 %m2, 13
-  %c2 = or i32 %c2.lo, %c2.hi
+  %c1 = call i32 @llvm.fshr.i32(i32 %m2, i32 %m2, i32 17)
+  %c2 = call i32 @llvm.fshr.i32(i32 %m2, i32 %m2, i32 19)
   %c3 = lshr i32 %m2, 10
   %c12 = xor i32 %c1, %c2
   %sg1 = xor i32 %c12, %c3
@@ -577,15 +571,9 @@ round:
   %f = phi i32 [ %hf, %rounds0 ], [ %ee, %round ]
   %g = phi i32 [ %hg, %rounds0 ], [ %f, %round ]
   %h = phi i32 [ %hh, %rounds0 ], [ %g, %round ]
-  %r1.lo = lshr i32 %ee, 6
-  %r1.hi = shl i32 %ee, 26
-  %r1 = or i32 %r1.lo, %r1.hi
-  %r2.lo = lshr i32 %ee, 11
-  %r2.hi = shl i32 %ee, 21
-  %r2 = or i32 %r2.lo, %r2.hi
-  %r3.lo = lshr i32 %ee, 25
-  %r3.hi = shl i32 %ee, 7
-  %r3 = or i32 %r3.lo, %r3.hi
+  %r1 = call i32 @llvm.fshr.i32(i32 %ee, i32 %ee, i32 6)
+  %r2 = call i32 @llvm.fshr.i32(i32 %ee, i32 %ee, i32 11)
+  %r3 = call i32 @llvm.fshr.i32(i32 %ee, i32 %ee, i32 25)
   %r12 = xor i32 %r1, %r2
   %bs1 = xor i32 %r12, %r3
   %nee = xor i32 %ee, -1
@@ -601,15 +589,9 @@ round:
   %q2 = add i32 %q1, %ch
   %q3 = add i32 %q2, %kv
   %temp1 = add i32 %q3, %wv
-  %s1a.lo = lshr i32 %a, 2
-  %s1a.hi = shl i32 %a, 30
-  %s1a = or i32 %s1a.lo, %s1a.hi
-  %s1b.lo = lshr i32 %a, 13
-  %s1b.hi = shl i32 %a, 19
-  %s1b = or i32 %s1b.lo, %s1b.hi
-  %s1c.lo = lshr i32 %a, 22
-  %s1c.hi = shl i32 %a, 10
-  %s1c = or i32 %s1c.lo, %s1c.hi
+  %s1a = call i32 @llvm.fshr.i32(i32 %a, i32 %a, i32 2)
+  %s1b = call i32 @llvm.fshr.i32(i32 %a, i32 %a, i32 13)
+  %s1c = call i32 @llvm.fshr.i32(i32 %a, i32 %a, i32 22)
   %s1ab = xor i32 %s1a, %s1b
   %bs0 = xor i32 %s1ab, %s1c
   %mj1 = and i32 %a, %b
