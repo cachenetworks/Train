@@ -1,0 +1,74 @@
+{
+  "size_bytes_each": 8388608,
+  "sha256_rounds_per_run": 4,
+  "checked_expected_sha256": {
+    "baseline-native": "672f9828012b8cbec11d44727a72e2f9ded961e71cbb5b71e6092bc3fb53e363",
+    "8-native": "dce911e3edcd8e226fc26ed324a44434b86d71d709809393bf0858ef552b9632",
+    "funnel-native": "b286a56539b9f9abb661a5b876b581e6672729ac2213724671a668a10d457d2d",
+    "funnel4-native": "eacc1ccb2dbff3187e0decdd8856ba88ad3dd896266c3d819591fe00ba84231f",
+    "funnel8-native": "af97a736e4d49ac99e935bfd7148ef0ae361cb2ecf34599bab4995d93b05637e",
+    "funnel16-native": "55043baa904b5ad75690f96d4645d930ea8fddde7afb0702216b4449058aa060"
+  },
+  "cpu_affinity": [
+    0
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 4,
+  "warmups": 1,
+  "measurements": {
+    "baseline-native": {
+      "samples_ms": [
+        266.243249,
+        290.664709,
+        264.411349,
+        265.167281
+      ],
+      "median_ms": 265.705265
+    },
+    "8-native": {
+      "samples_ms": [
+        223.686634,
+        227.625447,
+        235.941482,
+        235.142181
+      ],
+      "median_ms": 231.383814
+    },
+    "funnel-native": {
+      "samples_ms": [
+        236.751613,
+        244.688476,
+        229.979599,
+        246.226086
+      ],
+      "median_ms": 240.7200445
+    },
+    "funnel4-native": {
+      "samples_ms": [
+        182.52048,
+        190.09729,
+        201.103625,
+        194.203735
+      ],
+      "median_ms": 192.1505125
+    },
+    "funnel8-native": {
+      "samples_ms": [
+        175.540506,
+        184.213701,
+        187.012283,
+        168.766293
+      ],
+      "median_ms": 179.87710349999998
+    },
+    "funnel16-native": {
+      "samples_ms": [
+        173.781537,
+        182.606027,
+        186.45803,
+        207.291178
+      ],
+      "median_ms": 184.53202850000002
+    }
+  }
+}

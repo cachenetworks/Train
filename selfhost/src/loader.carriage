@@ -7,6 +7,7 @@ carriage loader;
 board token;
 board lexer;
 board ast;
+board astsplice;
 board parser;
 
 unsafe extern "C" fn loco_path_clear();
@@ -415,6 +416,8 @@ struct Loader {
     ov_keys: Table,
     ov_srcs: Table,
     fold: bool,
+    // Empty unless the project opted into its verified local cache.
+    cache_salt: Vec<i64>,
     // The entry file is a library, which needs no `depart` (`!library`, D-113).
     library: bool,
     // The platform whose carriage variants are loaded (`windows`, `macos`,
@@ -493,15 +496,8 @@ impl Loader {
 
     // Process module `m`: parse it, validate its `carriage` declaration, and
     // queue what it boards.
-    fn process(&mut self, m: u64, shared: ast.Ast) -> ast.Ast {
+    fn process(&mut self, m: u64, shared: ast.Ast, parse_cached: fn(Vec<i64>, Vec<i64>) -> parser.ParseOut) -> ast.Ast {
         let src = self.srcs.get(m);
-        let lexed = lexer.lex(src);
-        let mut k: u64 = 0;
-        while k < lexed.diags.len() {
-            let d = lexed.diags[k];
-            self.pass(d, m);
-            k += 1;
-        }
         self.marks.push(shared.exprs.len());
         self.marks.push(shared.types.len());
         self.marks.push(shared.pats.len());
@@ -511,14 +507,19 @@ impl Loader {
         self.marks.push(shared.fors.len());
         self.marks.push(shared.closure_params.len());
         self.dep_starts.push(self.deps.len());
-        let out = parser.parse_into(shared, lexed.tokens);
-        k = 0;
-        while k < out.diags.len() {
-            let d = out.diags[k];
-            self.pass(d, m);
-            k += 1;
-        }
-        let a = out.ast;
+        let a = if self.cache_salt.len() == 64 && src.len() <= 262144 {
+            let parsed = parse_cached(self.cache_salt, src);
+            for d in parsed.diags { self.pass(d, m); }
+            astsplice.append(shared, parsed.ast)
+        } else {
+            let lexed = lexer.lex(src);
+            let mut k: u64 = 0;
+            while k < lexed.diags.len() { self.pass(lexed.diags[k], m); k += 1; }
+            let out = parser.parse_into(shared, lexed.tokens);
+            k = 0;
+            while k < out.diags.len() { self.pass(out.diags[k], m); k += 1; }
+            out.ast
+        };
         let first_item = self.marks[m * 8 + 3];
         let name = self.names.get(m);
         let is_entry = m == 0;
@@ -891,14 +892,29 @@ pub fn load(request: Vec<i64>) -> LoadOut {
 // `load`, with editor buffers standing in for files on disk: `ov_keys` holds
 // `path_key`s and `ov_srcs` the text of each, index for index.
 pub fn load_with(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) -> LoadOut {
+    load_cached(request, ov_keys, ov_srcs, fold, Vec.new(), parse_fresh)
+}
+
+// Ordinary loader users have no dependency on the cache runtime. Even
+// if a caller supplied a nonempty salt with this callback, it parses.
+fn parse_fresh(_salt: Vec<i64>, src: Vec<i64>) -> parser.ParseOut {
+    let lexed = lexer.lex(src);
+    let parsed = parser.parse(lexed.tokens);
+    let mut diags = lexed.diags;
+    for d in parsed.diags { diags.push(d); }
+    parser.ParseOut { ast: parsed.ast, diags: diags }
+}
+
+pub fn load_cached(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool, salt: Vec<i64>, parse_cached: fn(Vec<i64>, Vec<i64>) -> parser.ParseOut) -> LoadOut {
     let mut l = begin_loader(request, ov_keys, ov_srcs, fold);
+    l.cache_salt = salt;
     let mut shared = ast.new_ast();
     if l.diags.len() != 0 {
         return LoadOut { diags: l.diags, names: l.names, paths: l.paths, srcs: l.srcs, ast: shared, marks: l.marks, ranks: Vec.from([0, 1]), deps: l.deps, dep_starts: l.dep_starts };
     }
     let mut m: u64 = 0;
     while m < l.names.size() {
-        shared = l.process(m, shared);
+        shared = l.process(m, shared, parse_cached);
         m += 1;
     }
     l.marks.push(shared.exprs.len());
@@ -994,6 +1010,7 @@ fn begin_loader(request: Vec<i64>, ov_keys: Table, ov_srcs: Table, fold: bool) -
         ov_keys: ov_keys,
         ov_srcs: ov_srcs,
         fold: fold,
+        cache_salt: Vec.new(),
         platform: platform,
         deps: Vec.new(),
         dep_starts: Vec.new(),

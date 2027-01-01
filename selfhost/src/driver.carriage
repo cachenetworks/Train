@@ -18,6 +18,7 @@ board libs;
 board sys;
 board clib;
 board incremental;
+board parsedcache;
 
 // The libraries a compile uses, found once per run (`find_libs`).
 pub struct Libs {
@@ -336,7 +337,7 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
             }
         }
     }
-    let out = loader.load_with(request, ov_keys, ov_srcs, fold);
+    let out = loader.load_cached(request, ov_keys, ov_srcs, fold, cache.salt, |salt: Vec<i64>, src: Vec<i64>| parsedcache.parse(salt, src));
     let count = out.names.size();
     let mut m: u64 = 0;
     while m < count {

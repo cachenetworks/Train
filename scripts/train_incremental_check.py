@@ -43,7 +43,7 @@ class Incremental(unittest.TestCase):
     def train(self, command, *args, **kwargs):
         return self.run_train(command, "--backend", "native", "--incremental", *args, **kwargs)
 
-    def records(self, directory=None, *, graphs=False):
+    def records(self, directory=None, *, graphs=False, parsed=False):
         directory = directory or self.cache
         if not directory.exists():
             return {}
@@ -57,7 +57,10 @@ class Incremental(unittest.TestCase):
             self.assertEqual(data[128:129], b"\n")
             digest = hashlib.sha256(len(data[129:]).to_bytes(8, "little")+data[129:]).hexdigest()
             self.assertEqual(data[64:128], digest.encode())
-            if data[129:].startswith(b"TRGRAPH1") == graphs:
+            payload = data[129:]
+            is_graph = payload.startswith(b"TRGRAPH1")
+            is_parsed = payload.startswith(b"TRAST1")
+            if (graphs and is_graph) or (parsed and is_parsed) or (not graphs and not parsed and not is_graph and not is_parsed):
                 out[p.name] = (p.stat().st_mtime_ns, data)
         return out
 
@@ -186,6 +189,61 @@ class Incremental(unittest.TestCase):
         self.assertNotEqual(inc.returncode, 0)
         self.assertEqual(record.read_bytes(), valid)
         self.assertEqual(before, self.records())
+
+    def test_independent_parsed_module_records_and_corruption(self):
+        util = self.project / "src/util.carriage"
+        support = self.project / "src/support.carriage"
+        util.write_text(
+            "carriage util;\nboard support;\n"
+            "struct Pair<T> { a: T, b: T }\n"
+            "enum Resultish<T> { Yes(T), No }\n"
+            "pub fn value() -> i64 {\n"
+            "    let p = Pair { a: support.base(), b: 2 };\n"
+            "    let f = |n: i64| n + p.b;\n"
+            "    let r = Resultish.Yes(f(p.a));\n"
+            "    match r { Resultish.Yes(v) => v, Resultish.No => 0 }\n"
+            "}\n"
+        )
+        support.write_text("carriage support;\npub fn base() -> i64 { 40 }\n")
+        self.main.write_text("board util;\ndepart { say(util.value()); }\n")
+        a = self.train("depart", "-q", "--release")
+        self.assertEqual(a.stdout, b"42\n")
+        original = self.records(parsed=True)
+        self.assertEqual(len(original), 3)
+        self.train("depart", "-q", "--release")
+        self.assertEqual(original, self.records(parsed=True))
+        # Earlier module now has different arena sizes. Both unchanged
+        # independent modules must hit without rewriting their records.
+        self.main.write_text("board util;\ndepart { let a = 5; let b = a * 7; say(util.value() + b); }\n")
+        warm = self.train("depart", "-q", "--release")
+        cold = self.run_train("depart", "--backend", "native", "--no-incremental", "-q", "--release")
+        self.assertEqual((warm.stdout,warm.stderr), (cold.stdout,cold.stderr))
+        self.assertEqual(warm.stdout,b"77\n")
+        edited = self.records(parsed=True)
+        self.assertEqual(len(edited),4)
+        self.assertTrue(all(edited[k] == v for k,v in original.items()))
+        # Force parsing instead of whole-project positive replay. A malformed
+        # parsed payload with a valid envelope must be replaced, not parsed as
+        # arbitrary bytes or accepted as a different AST.
+        for key in list(self.records(graphs=True)):
+            (self.cache/key).unlink()
+        key = next(k for k in edited if k not in original)
+        rec = self.cache/key
+        good = rec.read_bytes()
+        for payload in (b"TRAST1", b"TRAST1"+b"\xff"*10, b"TRAST1"+b"\x80\x00", b"TRAST1"+b"\x01"):
+            digest = hashlib.sha256(len(payload).to_bytes(8,"little")+payload).hexdigest().encode()
+            rec.write_bytes(key.encode()+digest+b"\n"+payload)
+            for graph in list(self.records(graphs=True)):
+                (self.cache/graph).unlink()
+            got = self.train("depart", "-q", "--release")
+            self.assertEqual(got.stdout,b"77\n")
+            self.assertEqual(rec.read_bytes(),good)
+        # Fresh parse errors remain byte-for-byte equivalent to cold mode.
+        support.write_text("carriage support;\npub fn base() -> i64 { @ }\n")
+        inc = self.train("inspect","--message-format","json",success=False)
+        cold = self.run_train("inspect","--backend","native","--no-incremental","--message-format","json",success=False)
+        self.assertNotEqual(inc.returncode,0)
+        self.assertEqual((inc.returncode,inc.stdout,inc.stderr),(cold.returncode,cold.stdout,cold.stderr))
 
     def test_fresh_diagnostics_and_source_change(self):
         self.train("inspect", "-q")

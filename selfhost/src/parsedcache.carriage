@@ -1,0 +1,29 @@
+carriage parsedcache;
+
+// The trusted project tool supplies this callback to the loader. Legacy
+// stdin drivers, the formatter, and the linter need no cache filesystem
+// symbols. Cache bytes never supply filesystem paths or old diagnostics.
+board lexer;
+board parser;
+board astcodec;
+board cache_raw;
+board token;
+
+pub fn parse(salt: Vec<i64>, src: Vec<i64>) -> parser.ParseOut {
+    let len = src.len();
+    let key = cache_raw.module_key(salt, src);
+    let hit = cache_raw.get(key);
+    if hit.found {
+        let decoded = astcodec.decode(hit.bytes, len);
+        if decoded.ok { return parser.ParseOut { ast: decoded.tree, diags: Vec.new() }; }
+    }
+    let lexed = lexer.lex(src);
+    let parsed = parser.parse(lexed.tokens);
+    let mut diags = lexed.diags;
+    for d in parsed.diags { diags.push(d); }
+    if diags.len() == 0 {
+        let bytes = astcodec.encode(parsed.ast, len);
+        cache_raw.put(key, bytes);
+    }
+    parser.ParseOut { ast: parsed.ast, diags: diags }
+}
