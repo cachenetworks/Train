@@ -153,3 +153,40 @@ was performed before attempting backend changes. The native baseline ran
 removed those redundant loads. The next native backend experiment targets
 the repeated TLS-address materialization in the disassembly, not bounds
 checks or the benchmark's lookup algorithm.
+
+### Native local-exec TLS address folding
+
+The native x86-64 experiment at `f5bd932607bd64a1c4c9b97e01464fb75574468a`
+uses FS-relative, fixed-displacement scalar loads/stores for known TLS
+addresses. Constant TLS GEPs remain pointers when passed or escaped:
+the emitter materializes the same address, and aggregate/variable
+addresses take the original path. No handle, index, bounds or overflow
+check has been removed. The checked fixture covers signed displacement,
+byte/word/dword/qword loads/stores, dynamic index, escaped pointers,
+aggregate copies, and independent worker TLS. Both backends and all three
+Valgrind detectors passed on the actual fixture (matching glibc symbols;
+zero unsuppressed errors); 267 native and 528 clang regression cases passed.
+
+Same pooled workload, same prototype frontend and runtime (before/after
+emitted LLVM IR byte-identical), same Rust reference and unchanged expected
+checksum, 10+2 rotated runs:
+
+| CPU | Native baseline | Native TLS folding | Native speedup | LLVM O2 (unchanged) | Rust checked |
+|---|---:|---:|---:|---:|---:|
+| 0 | 76.10 ms | 70.86 ms | 1.07x | 49.20 ms | 37.95 ms |
+| 8 | 70.90 ms | 66.82 ms | 1.06x | 45.87 ms | 35.81 ms |
+
+Callgrind on the same exact native binaries reports 960,079,767 →
+828,049,707 instructions (13.8% fewer); sorted_lookup 646,060,092 →
+549,327,804, slot_for 157,838,520 → 134,141,784. The actual native
+program improved, but still trails the checked Rust reference on this
+workload. Raw results: `results/train-tls-native-prototype-cpu0.json`
+and `results/train-tls-native-prototype-cpu8.json`.
+
+The original eight benchmarks were run against the same before/after native
+compilers on both cores. Native string-literal bulk improves 1.15–1.20x,
+while the other medians range 0.969–1.049x; all expected outputs agree.
+See `../../results/train-tls-native-paired-cpu0.json` and
+`../../results/train-tls-native-paired-cpu8.json`. These remain experimental
+until the integrated candidate has reproduced its compiler seed and full
+release gates.
