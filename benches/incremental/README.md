@@ -95,3 +95,152 @@ no-edit check remains slightly slower. Remain opt-in while developing
 lower-cost fingerprinting and independently reusable modules. Raw final
 receipts: `results/train-2.5.5-final-uncached-cpu0.json` and
 `results/train-2.5.5-final-incremental-cpu0.json`.
+
+## Buffered fingerprint prototype (not a released compiler)
+
+The experimental source at `d6bde073f042198eb746d29eec38bd8a21792f92`
+keeps full SHA-256 of the actual executing image. It inlines ten constant
+rotate expressions and reads 16 KiB at a time, processing full SHA blocks
+without per-byte stdio or copies. It preserves incomplete-read/close error
+handling and verifies independent known digests, exact padded executable
+hashes, all ten cache regression tests and 39 Depot tests on both backends.
+The new `fread` runtime import is reserved in both compiler checkers.
+
+CPU 0, ten rotated measurements and two warmups, equivalent Linux ELF
+images padded to 6,900,013 bytes (each independently hashed):
+
+| Tool compiled with | Original | Inline rotations | Buffered + inline |
+|---|---:|---:|---:|
+| Native | 83.28 ms | 68.50 ms | 57.76 ms |
+| Clang | 31.98 ms | 31.27 ms | 24.32 ms |
+
+The exact 2.5.5 compiler built all six project tool variants from equivalent
+source, all target the native backend when building the project. Five timed
+trials and one warmup, rotated order; 48 modules x 12 functions, independently
+verified tests and program output. Original-on and buffered-on (incremental
+explicitly enabled) median milliseconds, with no-edit and private-body edit:
+
+| Tool compiled with | Scenario | Check original / buffered | Build original / buffered | Test original / buffered |
+|---|---|---:|---:|---:|
+| Native | No edit | 195.85 / 186.79 | 304.83 / 277.94 | 434.06 / 433.81 |
+| Native | Private edit | 238.21 / 207.63 | 610.37 / 627.84 | 756.43 / 727.84 |
+| Clang | No edit | 104.05 / 100.16 | 175.19 / 161.39 | 257.99 / 255.06 |
+| Clang | Private edit | 123.84 / 117.71 | 319.07 / 322.01 | 452.68 / 416.94 |
+
+SHA image hashing improves 1.44x native and 1.31x clang; no-edit building
+improves 1.10x/1.09x versus the earlier opt-in cache. Edited builds remain
+slower with caching and the prototype does not claim general per-module
+incrementality. See `results/train-cache-sha-prototype-cpu0.json` for all
+individual measurements, inline-only and flag-off variants, and losses.
+Final integrated compiler bootstrap and runtime/platform checks are required
+before publishing this change.
+
+## Table lookup and invariant-length prototype
+
+A separate experimental iteration (source `94f17a740b4506094795a69226a2eb8ad8d7403f`)
+compares a candidate name against the loader's existing checked buffer,
+rather than constructing a new vector for every candidate. It retains
+sentinel handling and exact (not prefix) matching. Immutable vector length
+reads in several cache/loader helpers are hoisted. No pointer exposure or
+bounds-check removal is involved.
+
+Both native project tool binaries were compiled using the same verified
+2.5.4 Linux trainself, identical buffered SHA runtime and the baseline source
+`3eef0fff5c70bafa5e10310fed4cc976e4e0c20c` or candidate. Target native;
+48 modules x 12 functions; CPU 0; one warmup and five rotated timed trials.
+Independent program output and ticket results are checked. Median ms:
+
+| Cache | Scenario | Check baseline / candidate | Test baseline / candidate | Build baseline / candidate |
+|---|---|---:|---:|---:|
+| Off | No edit | 158.84 / 156.74 | 641.51 / 600.75 | 481.85 / 467.13 |
+| Off | Private edit | 150.74 / 151.86 | 649.99 / 634.19 | 470.43 / 467.48 |
+| On | No edit | 187.59 / 190.33 | 415.99 / 424.48 | 292.58 / 303.71 |
+| On | Private edit | 224.76 / 228.42 | 736.94 / 763.33 | 591.94 / 583.25 |
+
+Mixed results: flag-off test sees a 1.07x gain in this cohort, but several
+flag-on scenarios lose around 2–4%. Not an independently demonstrated
+end-to-end improvement for incremental work. Keep experimental until
+a combined follow-up and a repeat cohort verify the changes. Native
+helper, 11 incremental, 39 Depot and no-follow cleanup checks passed.
+
+Reproduce with:
+```sh
+taskset -c 0 python benches/incremental/compare_tools.py \
+  --baseline /path/to/original/train --candidate /path/to/modified/train \
+  --backend native --runs 5 --warmups 1 --report paired.json
+```
+Raw receipt: `results/train-cache-lookup-prototype-cpu0.json`.
+
+The next guard-only source (`ef3894a1ca3fb8567b5db41383112f9bb3b7dfba`)
+skips owned cache-key arguments and cache writes only when the cache is
+off or no valid key exists. Enabled keys still include every input.
+This avoids unnecessary by-value copies without changing normal caching.
+Same exact experimental methodology, compared with the lookup-only tool:
+
+| Cache | Scenario | Check baseline / guard | Test baseline / guard | Build baseline / guard |
+|---|---|---:|---:|---:|
+| Off | No edit | 154.69 / 152.64 | 637.30 / 648.24 | 465.17 / 482.10 |
+| Off | Private edit | 152.34 / 154.86 | 627.30 / 629.40 | 492.14 / 462.26 |
+| On | No edit | 193.08 / 191.00 | 430.54 / 427.65 | 301.47 / 296.94 |
+| On | Private edit | 222.21 / 213.61 | 779.33 / 754.09 | 608.13 / 596.44 |
+
+Mixed low-single-digit differences; in this cohort uncached private build
+improved 1.06x while uncached no-edit build slowed about 4%. Twelve
+incremental tests, including newly added closer-file/platform resolution
+changes without editing the boarding file, 39 Depot cases and link-safe
+cleanup passed. Raw receipt:
+`results/train-cache-disabled-guard-cpu0.json`.
+
+## Bounded full-stream source-file reader prototype
+
+The source at `8522f784bc62ab66444d8592c5a4250cf288c25a` adds a 16 KiB
+file buffer (separate from stdin), used only for complete source-file
+reads. It preserves the unbuffered short-head read API, clears state on
+close/open, refuses stream errors, and caps each refill by the caller's
+remaining source budget. The legacy C shim retains its unbuffered
+implementation of the bounded ABI. The Train helper's original size
+limit plus one rejection byte remains unchanged.
+
+Independent fixture: 2,097,169 deterministic bytes, read four times;
+every run checks exact count 8,388,676 and sum 1,069,555,084. Same
+verified released Train 2.5.4 compiler, native and Debian clang 19.1.7
+backends, CPU0, two warmups and ten alternating measured trials:
+
+| Backend | Baseline file read | Bounded buffered read | Speedup |
+|---|---:|---:|---:|
+| Native | 30.58 ms | 28.83 ms | 1.06x |
+| Clang | 28.13 ms | 21.69 ms | 1.30x |
+
+This measures the actual file shim and checked loop on warmed local files,
+not whole-compilation throughput or cold-storage performance. Both built
+project tools passed twelve incremental, 39 Depot, no-follow cleanup;
+both native and clang checked the deterministic binary file boundaries,
+3-byte budget exhaustion/reopen/missing/directory, SHA-256 vectors and
+13 actual image fingerprints per backend with zero live values. Legacy
+C shim compiled with warnings treated as errors. Reproducible fixture
+and runner: `file_read.train` and `compare_file_io.py`; raw results:
+`results/train-source-file-io-prototype-cpu0.json`.
+
+Whole-project latency was also measured on native- and clang-built project
+tools (same released compiler, same buffered-hash and guard source, only
+the bounded file-reader change differs). Target native, CPU0, 48 modules
+x 12 functions, five rotated trials plus one warmup, both cache modes,
+independent executable output and ticket checks. Median milliseconds:
+
+| Tool | Cache | Scenario | Check before / after | Test before / after | Build before / after |
+|---|---|---|---:|---:|---:|
+| Native | Off | No edit | 151.88 / 150.22 | 613.54 / 603.89 | 476.23 / 473.70 |
+| Native | Off | Private edit | 159.64 / 160.15 | 640.96 / 611.99 | 469.85 / 466.83 |
+| Native | On | No edit | 185.92 / 186.78 | 410.68 / 411.03 | 291.23 / 288.41 |
+| Native | On | Private edit | 219.94 / 220.84 | 739.60 / 760.44 | 599.23 / 597.71 |
+| Clang | Off | No edit | 110.67 / 106.11 | 365.74 / 380.71 | 263.14 / 255.99 |
+| Clang | Off | Private edit | 106.88 / 107.42 | 375.55 / 360.02 | 257.62 / 271.03 |
+| Clang | On | No edit | 103.34 / 104.16 | 267.18 / 261.45 | 162.12 / 164.25 |
+| Clang | On | Private edit | 124.72 / 127.54 | 415.90 / 411.70 | 319.68 / 308.23 |
+
+Mixed changes within roughly 5%; no reliable general end-to-end speed
+claim from this cohort. The isolated file-reading gain is real for the
+tested workload, but multiple compiler phases dominate actual builds.
+Every sample and both tool identities are in
+`results/train-file-io-native-tool-cpu0.json` and
+`results/train-file-io-clang-tool-cpu0.json`.

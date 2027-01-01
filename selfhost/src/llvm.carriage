@@ -5705,8 +5705,24 @@ impl Emitter {
                     let cur = self.elem_value(raw, bs.ecode);
                     v = self.operation(op, cur, v);
                 }
-                let w = self.store_word(v);
                 let ek = self.value_ecode(v);
+                // A matching plain pooled record already owns a stable
+                // boxed slot. The RHS and index are fully evaluated above.
+                // Checked vec_get validates the handle and index before any
+                // memory access; its word is the existing owned record box.
+                // Only scalar-only, non-generic, non-FFI 3/4-word records
+                // qualify, so no field copy/drop/retag hook is skipped.
+                if !compound && ek == bs.ecode && self.pooled_record(v.sidx) {
+                    let word = self.rt(String.from("vec_get"), "{bh}, {ix}");
+                    self.serial += 1;
+                    let ptr: String = "%g{self.serial}";
+                    self.line("  {ptr} = inttoptr i64 {word} to ptr");
+                    let ty = self.ctype(v.sidx, v.eidx);
+                    let value = self.ld(v);
+                    self.line("  store {ty} {value}, ptr {ptr}");
+                    return zero();
+                }
+                let w = self.store_word(v);
                 // The checked scalar store does not have to retag the vector
                 // or dispatch a drop hook. Restrict it to identical, known
                 // plain element codes; aggregates, strings and function values

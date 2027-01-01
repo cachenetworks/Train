@@ -74,16 +74,19 @@ pub fn t(bytes: Vec<i64>) -> String {
 pub fn cat(a: Vec<i64>, c: Vec<i64>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
     let mut i: u64 = 0;
-    while i < a.len() { out.push(a[i]); i += 1; }
+    let an = a.len();
+    let cn = c.len();
+    while i < an { out.push(a[i]); i += 1; }
     i = 0;
-    while i < c.len() { out.push(c[i]); i += 1; }
+    while i < cn { out.push(c[i]); i += 1; }
     out
 }
 
 pub fn eq(a: Vec<i64>, c: Vec<i64>) -> bool {
-    if a.len() != c.len() { return false; }
+    let n = a.len();
+    if n != c.len() { return false; }
     let mut i: u64 = 0;
-    while i < a.len() {
+    while i < n {
         if a[i] != c[i] { return false; }
         i += 1;
     }
@@ -124,8 +127,10 @@ pub fn ends_with(a: Vec<i64>, tail: Vec<i64>) -> bool {
 // `a[from..to]`.
 pub fn sub(a: Vec<i64>, from: u64, to: u64) -> Vec<i64> {
     let mut out: Vec<i64> = Vec.new();
+    let n = a.len();
+    let end = if to < n { to } else { n };
     let mut i = from;
-    while i < to && i < a.len() { out.push(a[i]); i += 1; }
+    while i < end { out.push(a[i]); i += 1; }
     out
 }
 
@@ -499,7 +504,8 @@ pub fn sha_start() {
 
 pub fn sha_add(bytes: Vec<i64>) {
     let mut i: u64 = 0;
-    while i < bytes.len() {
+    let n = bytes.len();
+    while i < n {
         let c = bytes[i] as i32;
         unsafe("hashes one byte") { loco_sha_byte(c); };
         i += 1;

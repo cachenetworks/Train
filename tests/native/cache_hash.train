@@ -1,0 +1,32 @@
+unsafe extern "C" fn loco_sha_init();
+unsafe extern "C" fn loco_sha_byte(byte: i32);
+unsafe extern "C" fn loco_sha_finish();
+unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
+unsafe extern "C" fn loco_fs_image_sha() -> i32;
+fn hex_digest() -> String {
+    let mut out = String.new();
+    let mut i: i32 = 0;
+    while i < 64 {
+        let c = unsafe("read verified digest digit") { loco_sha_hex(i) };
+        out.push(c as u32 as char);
+        i += 1;
+    }
+    out
+}
+fn digest(n: u64) -> String {
+    unsafe("start independent digest") { loco_sha_init(); };
+    let mut i: u64 = 0;
+    while i < n {
+        let c = ((i * 37 + 13) % 256) as i32;
+        unsafe("stream deterministic byte") { loco_sha_byte(c); };
+        i += 1;
+    }
+    unsafe("finish digest") { loco_sha_finish(); };
+    hex_digest()
+}
+depart {
+    let counts: Vec<u64> = Vec.from([0,1,55,56,63,64,65,119,120,127,128,129,1024,65535,65536,65537]);
+    for n in counts { say("{n}: {digest(n)}"); }
+    assert(unsafe("hash actual executable") { loco_fs_image_sha() } == 1);
+    say("image: {hex_digest()}");
+}

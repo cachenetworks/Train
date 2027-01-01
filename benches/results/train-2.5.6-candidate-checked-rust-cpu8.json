@@ -1,0 +1,978 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "processor": "AMD EPYC 9V45 96-Core Processor",
+  "commit": "6e757fb86d1148885bc6b709226aed64dfa9c867",
+  "tracked_changes": "M  benches/application/extended/README.md\nM  benches/application/extended/run.py\nM  benches/application/extended/test_run.py\n M selfhost/seed/trainself.ll",
+  "clang": "Debian clang version 19.1.7 (3+b1)\nTarget: x86_64-pc-linux-gnu\nThread model: posix",
+  "rustc": "rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)",
+  "trainself_sha256": "9519fa29301b2977dfb74c868adc8796cecfc69e186f169d8bcac3dd7a65fe35",
+  "runs": 10,
+  "warmups": 2,
+  "trainself_optimization_levels": [
+    2
+  ],
+  "trainself_profile_flags": {
+    "2": [
+      "--opt-level",
+      "2"
+    ]
+  },
+  "rust_ordinary_flags": [
+    "-O",
+    "-C",
+    "overflow-checks=off"
+  ],
+  "rust_checked_flags": [
+    "-O",
+    "-C",
+    "overflow-checks=on"
+  ],
+  "checked_rust_gate_level": 2,
+  "checked_rust_gate_misses": [],
+  "workloads": {
+    "fib": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.018387449999863748,
+          0.018213570999932926,
+          0.01935315399987303,
+          0.019106577999991714,
+          0.0179612360000192,
+          0.0171249230002104,
+          0.017782030000034865,
+          0.016895801999908144,
+          0.01685862699991958,
+          0.0180368390001604
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3412413579999338,
+        "size_bytes": 72384
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.024351232999833883,
+          0.024966898999991827,
+          0.02341220800008159,
+          0.024782595000033325,
+          0.02386277699997663,
+          0.02237674900015918,
+          0.023595221000050515,
+          0.023247844000024998,
+          0.023748166999894238,
+          0.023933943000201907
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.09755261300006168,
+        "size_bytes": 81928
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.03497270100001515,
+          0.035531681999827924,
+          0.034582321000016236,
+          0.03579172800004926,
+          0.03204341600007865,
+          0.0329076210000494,
+          0.03135497400012355,
+          0.03283998100005192,
+          0.03281998099987504,
+          0.03489417300011155
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1598251610000716,
+        "size_bytes": 11390096
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.020181726000146227,
+          0.01977017500007605,
+          0.020400731999870914,
+          0.020746344999906796,
+          0.01891628699991088,
+          0.01806172500005232,
+          0.02008192800008146,
+          0.018929926000055275,
+          0.025899975000129416,
+          0.01995491000002403
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.17692059099999824,
+        "size_bytes": 11389992
+      }
+    },
+    "sieve": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.03469458399990799,
+          0.03333486299993638,
+          0.03620014200009791,
+          0.03509970599998269,
+          0.032823934000134614,
+          0.03471248099981494,
+          0.034694014000024254,
+          0.03497609200007901,
+          0.034398925000004965,
+          0.0430069880001156
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3414001989999633,
+        "size_bytes": 72408
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.11643015200002083,
+          0.11062381300007473,
+          0.10956987500003379,
+          0.11316319699994892,
+          0.11140742800012049,
+          0.10974061000001711,
+          0.1127526069999476,
+          0.11543234900000243,
+          0.11205109399998037,
+          0.11465471400015304
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.11269110499983981,
+        "size_bytes": 81896
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.06018541000003097,
+          0.056678376000036224,
+          0.055925568000020576,
+          0.05754737799998111,
+          0.05743531200005236,
+          0.05638011399992138,
+          0.05797632599978897,
+          0.05788159100006851,
+          0.058098097000083726,
+          0.06034530800002358
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.16303246899997248,
+        "size_bytes": 11394136
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.06074123600001258,
+          0.05913446800013844,
+          0.06721944300011273,
+          0.05929605799997262,
+          0.06017383200014592,
+          0.06129880999992565,
+          0.061004916000001685,
+          0.06213114100000894,
+          0.06048034800005553,
+          0.07010906799996519
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1372434649999832,
+        "size_bytes": 11389936
+      }
+    },
+    "collatz": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.10723994400018455,
+          0.11140549499987173,
+          0.11960642899998675,
+          0.11451974999999948,
+          0.1155112779999854,
+          0.11018014700016465,
+          0.10659065499999087,
+          0.1102227110000058,
+          0.10767647900001975,
+          0.11263779799992335
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3146457470002133,
+        "size_bytes": 72352
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.16860006900014923,
+          0.17754719699996713,
+          0.18512825900006646,
+          0.19092706400010684,
+          0.1820510079999167,
+          0.183146355999952,
+          0.1890138730000217,
+          0.17907151800000065,
+          0.1669520499999635,
+          0.1764920020000318
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.09384077999993679,
+        "size_bytes": 81928
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.16617051799994442,
+          0.1547029879998263,
+          0.16400647099999333,
+          0.18103292599994347,
+          0.17586820400015313,
+          0.18041584100001273,
+          0.1866113730000052,
+          0.17639107099989815,
+          0.16467453800009935,
+          0.1769266559999778
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1409576459998334,
+        "size_bytes": 11394240
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.10076675200002683,
+          0.10138922800001637,
+          0.10475774399992588,
+          0.10714309700006197,
+          0.10570237699994323,
+          0.10853478300009556,
+          0.10385592400007226,
+          0.10278267900002902,
+          0.10314668500018342,
+          0.1160400030000801
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1300118780000048,
+        "size_bytes": 11389944
+      }
+    },
+    "particles": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.016496588000109114,
+          0.01680282300003455,
+          0.020939451999993253,
+          0.01825309799983188,
+          0.017143638999868926,
+          0.016807610000114437,
+          0.017539057000021785,
+          0.016683256000078472,
+          0.016258333999985553,
+          0.017188560000022335
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.34065926999983276,
+        "size_bytes": 72504
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.11489295999990645,
+          0.11576852100006363,
+          0.11357380899994496,
+          0.11599262400000043,
+          0.11398862600003667,
+          0.11960537300001306,
+          0.11752960800004075,
+          0.11394854100012708,
+          0.1142962430001262,
+          0.11289750399987497
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.10203562099991359,
+        "size_bytes": 86184
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.019305672999962553,
+          0.021530469000026642,
+          0.019344509999882575,
+          0.02103208900007303,
+          0.019100459000128467,
+          0.022059345999878133,
+          0.021919658000115305,
+          0.019023463999928936,
+          0.018770937999988746,
+          0.02246937500012791
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1669522429999688,
+        "size_bytes": 11394496
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.017343957000093724,
+          0.017326332000038747,
+          0.023845080000000962,
+          0.017317187999879025,
+          0.018027352999979485,
+          0.01852298999983759,
+          0.017837550999956875,
+          0.018250966000096014,
+          0.02210662500010585,
+          0.01831964699999844
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.15884029600010763,
+        "size_bytes": 11390192
+      }
+    },
+    "array_bulk": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.018136021000145774,
+          0.018055261000199607,
+          0.025994775000071968,
+          0.018051435000188576,
+          0.01903337399994598,
+          0.020044876999918415,
+          0.01792117199988752,
+          0.0173500140001579,
+          0.017536560000053214,
+          0.017187151999905836
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3226515809999455,
+        "size_bytes": 72360
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.026418475000127728,
+          0.02658947800000533,
+          0.027868837999903917,
+          0.025581339999916963,
+          0.026441228000066985,
+          0.02719058100001348,
+          0.026118128000007346,
+          0.02712137799994707,
+          0.027533148999964396,
+          0.026585283000031268
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.09475277299998197,
+        "size_bytes": 81896
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.03493615599995792,
+          0.03563049800004592,
+          0.038811924999890834,
+          0.03652230299985604,
+          0.03701507499999934,
+          0.037359725999976945,
+          0.037303383999869766,
+          0.03720243299994763,
+          0.03844747700009066,
+          0.03631121900002654
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.16062967199991363,
+        "size_bytes": 11394392
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.04303549800010842,
+          0.04387057899998581,
+          0.048683178000146654,
+          0.044487225000011676,
+          0.04316902699997627,
+          0.0428421009999056,
+          0.04313309400004073,
+          0.04096524200008389,
+          0.04401716600000327,
+          0.04281595799989191
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1483724140000504,
+        "size_bytes": 11390200
+      }
+    },
+    "format_int": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.046448108000049615,
+          0.050372369000115214,
+          0.04861361600001146,
+          0.048530562999985705,
+          0.0480990109999766,
+          0.048542891999886706,
+          0.0525999909998518,
+          0.04983923899999354,
+          0.04584934100012106,
+          0.046366037999860055
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3368461869999919,
+        "size_bytes": 72392
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.1285107329999846,
+          0.1245476740000413,
+          0.1361138839999967,
+          0.13629519100004472,
+          0.13653626499990423,
+          0.1351200950000475,
+          0.1327991139999085,
+          0.12844742699985545,
+          0.12992575399994166,
+          0.1253907079999408
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.10101344300005621,
+        "size_bytes": 81928
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.12019951199999923,
+          0.11527168899988283,
+          0.12039478300016526,
+          0.1264978419999352,
+          0.1236731939998208,
+          0.12284175900003902,
+          0.1214319619998605,
+          0.1185334150000017,
+          0.11991896399990765,
+          0.11282267999990836
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.15427050599987524,
+        "size_bytes": 11394944
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.12043470199978401,
+          0.1379707620001227,
+          0.12131076400009988,
+          0.1268151439999201,
+          0.1250429100000474,
+          0.1265307200001189,
+          0.13415281500010678,
+          0.1281170160000329,
+          0.1240016309998282,
+          0.1184087090000503
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.1531649369999286,
+        "size_bytes": 11394840
+      }
+    },
+    "utf8_bulk": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.028498577999926056,
+          0.028483446000109325,
+          0.028510065000091345,
+          0.02808527399997729,
+          0.028591244999915943,
+          0.028428343000086898,
+          0.028978249999909167,
+          0.028447071000073265,
+          0.02867737299993678,
+          0.028049069999951826
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.33439583600011247,
+        "size_bytes": 72392
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.19596892000004118,
+          0.20323951500017756,
+          0.19691378400011672,
+          0.19333748100007142,
+          0.19809134399997674,
+          0.20076542799984054,
+          0.19436315400002968,
+          0.202164176999986,
+          0.19503024599998753,
+          0.18920368799990683
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.09476415500012081,
+        "size_bytes": 81928
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.04223458799992841,
+          0.04389151100008348,
+          0.04195864799999072,
+          0.04343769700017219,
+          0.043478777000018454,
+          0.04472830400004568,
+          0.04347217700001238,
+          0.045806907000041974,
+          0.044005951000144705,
+          0.041556780999826515
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.17363416300008794,
+        "size_bytes": 11394360
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.04231426100000135,
+          0.04245849099993393,
+          0.04269830800012642,
+          0.042528876000005766,
+          0.04267231900007573,
+          0.04261751700005334,
+          0.04319678900014878,
+          0.04300356099997771,
+          0.04202689999988252,
+          0.040840877000164255
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.16372724100006053,
+        "size_bytes": 11390160
+      }
+    },
+    "literal_bulk": {
+      "trainself, clang -O2": {
+        "samples_seconds": [
+          0.004953280999870913,
+          0.00478248700005679,
+          0.004798861999915971,
+          0.00479872100004286,
+          0.004801204999921538,
+          0.005278934999978446,
+          0.005274417999999059,
+          0.004883166999888999,
+          0.0049497859999974025,
+          0.005084724999960599
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.3119406989999334,
+        "size_bytes": 72392
+      },
+      "trainself --backend native": {
+        "samples_seconds": [
+          0.0084599019999132,
+          0.008567371000026469,
+          0.00844018199995844,
+          0.008682232999944972,
+          0.008461654000029739,
+          0.0087045059999582,
+          0.008724024000002828,
+          0.008587530999875526,
+          0.008661280999831433,
+          0.008701651000137645
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.08979184600002554,
+        "size_bytes": 81928
+      },
+      "rust -O (overflow-checks=on)": {
+        "samples_seconds": [
+          0.01171975600004771,
+          0.011768338999900152,
+          0.012068874999840773,
+          0.01180641399992055,
+          0.012087022000059733,
+          0.011854956999968636,
+          0.011759285000152886,
+          0.012212879000117027,
+          0.012648835999925723,
+          0.01220228300007875
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.18263973299985992,
+        "size_bytes": 11394176
+      },
+      "rust -O (overflow-checks=off)": {
+        "samples_seconds": [
+          0.012095525000177076,
+          0.011706795999998576,
+          0.011807587000021158,
+          0.011659667000003537,
+          0.012079341000116983,
+          0.011751693999940471,
+          0.011784072999944328,
+          0.011886083000035796,
+          0.012326257000040641,
+          0.012472634999994625
+        ],
+        "cycles": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "checksum_ok": true,
+        "compile_seconds": 0.14971317200001977,
+        "size_bytes": 11394072
+      }
+    }
+  }
+}

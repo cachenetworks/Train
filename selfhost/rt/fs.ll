@@ -8,6 +8,7 @@
 ; and exiting with a chosen status.
 
 declare ptr @fopen(ptr, ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
 declare i32 @fputc(i32, ptr)
 declare i32 @fclose(ptr)
 declare ptr @getenv(ptr)
@@ -473,15 +474,10 @@ define void @loco_fs_exit(i32 %status) {
 @sha.total = internal global i64 0
 @sha.hex = private unnamed_addr constant [17 x i8] c"0123456789abcdef\00"
 
-define internal i32 @sha.rotr(i32 %x, i32 %n) {
-  %l = sub i32 32, %n
-  %a = lshr i32 %x, %n
-  %b = shl i32 %x, %l
-  %r = or i32 %a, %b
-  ret i32 %r
-}
+; Constant rotate expressions are directly inlined inside the SHA rounds.
+; Native IR linking does not inline helper calls.
 
-define internal void @sha.compress() {
+define internal void @sha.compress(ptr %block) {
 entry:
   %w = alloca [64 x i32], align 4
   br label %load
@@ -489,7 +485,7 @@ load:
   %i = phi i32 [ 0, %entry ], [ %i1, %load ]
   %i4 = shl i32 %i, 2
   %o = zext i32 %i4 to i64
-  %p0 = getelementptr i8, ptr @sha.block, i64 %o
+  %p0 = getelementptr i8, ptr %block, i64 %o
   %p1 = getelementptr i8, ptr %p0, i64 1
   %p2 = getelementptr i8, ptr %p0, i64 2
   %p3 = getelementptr i8, ptr %p0, i64 3
@@ -528,13 +524,21 @@ expand:
   %m7 = load i32, ptr %m7p, align 4
   %m15 = load i32, ptr %m15p, align 4
   %m16 = load i32, ptr %m16p, align 4
-  %a1 = call i32 @sha.rotr(i32 %m15, i32 7)
-  %a2 = call i32 @sha.rotr(i32 %m15, i32 18)
+  %a1.lo = lshr i32 %m15, 7
+  %a1.hi = shl i32 %m15, 25
+  %a1 = or i32 %a1.lo, %a1.hi
+  %a2.lo = lshr i32 %m15, 18
+  %a2.hi = shl i32 %m15, 14
+  %a2 = or i32 %a2.lo, %a2.hi
   %a3 = lshr i32 %m15, 3
   %a12 = xor i32 %a1, %a2
   %sg0 = xor i32 %a12, %a3
-  %c1 = call i32 @sha.rotr(i32 %m2, i32 17)
-  %c2 = call i32 @sha.rotr(i32 %m2, i32 19)
+  %c1.lo = lshr i32 %m2, 17
+  %c1.hi = shl i32 %m2, 15
+  %c1 = or i32 %c1.lo, %c1.hi
+  %c2.lo = lshr i32 %m2, 19
+  %c2.hi = shl i32 %m2, 13
+  %c2 = or i32 %c2.lo, %c2.hi
   %c3 = lshr i32 %m2, 10
   %c12 = xor i32 %c1, %c2
   %sg1 = xor i32 %c12, %c3
@@ -573,9 +577,15 @@ round:
   %f = phi i32 [ %hf, %rounds0 ], [ %ee, %round ]
   %g = phi i32 [ %hg, %rounds0 ], [ %f, %round ]
   %h = phi i32 [ %hh, %rounds0 ], [ %g, %round ]
-  %r1 = call i32 @sha.rotr(i32 %ee, i32 6)
-  %r2 = call i32 @sha.rotr(i32 %ee, i32 11)
-  %r3 = call i32 @sha.rotr(i32 %ee, i32 25)
+  %r1.lo = lshr i32 %ee, 6
+  %r1.hi = shl i32 %ee, 26
+  %r1 = or i32 %r1.lo, %r1.hi
+  %r2.lo = lshr i32 %ee, 11
+  %r2.hi = shl i32 %ee, 21
+  %r2 = or i32 %r2.lo, %r2.hi
+  %r3.lo = lshr i32 %ee, 25
+  %r3.hi = shl i32 %ee, 7
+  %r3 = or i32 %r3.lo, %r3.hi
   %r12 = xor i32 %r1, %r2
   %bs1 = xor i32 %r12, %r3
   %nee = xor i32 %ee, -1
@@ -591,9 +601,15 @@ round:
   %q2 = add i32 %q1, %ch
   %q3 = add i32 %q2, %kv
   %temp1 = add i32 %q3, %wv
-  %s1a = call i32 @sha.rotr(i32 %a, i32 2)
-  %s1b = call i32 @sha.rotr(i32 %a, i32 13)
-  %s1c = call i32 @sha.rotr(i32 %a, i32 22)
+  %s1a.lo = lshr i32 %a, 2
+  %s1a.hi = shl i32 %a, 30
+  %s1a = or i32 %s1a.lo, %s1a.hi
+  %s1b.lo = lshr i32 %a, 13
+  %s1b.hi = shl i32 %a, 19
+  %s1b = or i32 %s1b.lo, %s1b.hi
+  %s1c.lo = lshr i32 %a, 22
+  %s1c.hi = shl i32 %a, 10
+  %s1c = or i32 %s1c.lo, %s1c.hi
   %s1ab = xor i32 %s1a, %s1b
   %bs0 = xor i32 %s1ab, %s1c
   %mj1 = and i32 %a, %b
@@ -654,7 +670,7 @@ entry:
   %full = icmp eq i64 %f1, 64
   br i1 %full, label %flush, label %keep
 flush:
-  call void @sha.compress()
+  call void @sha.compress(ptr @sha.block)
   store i64 0, ptr @sha.fill, align 8
   ret void
 keep:
@@ -912,14 +928,41 @@ entry:
   br i1 %none, label %fail, label %init
 init:
   call void @loco_sha_init()
+  %buf = alloca [16384 x i8], align 16
   br label %loop
 loop:
-  %c = call i32 @fgetc(ptr %f)
-  %end = icmp slt i32 %c, 0
-  br i1 %end, label %close, label %hash
-hash:
-  call void @loco_sha_byte(i32 %c)
-  br label %loop
+  %n = call i64 @fread(ptr %buf, i64 1, i64 16384, ptr %f)
+  %whole = and i64 %n, -64
+  br label %blocks
+blocks:
+  %off = phi i64 [ 0, %loop ], [ %next, %hashblock ]
+  %has = icmp ult i64 %off, %whole
+  br i1 %has, label %hashblock, label %blocksdone
+hashblock:
+  %p = getelementptr i8, ptr %buf, i64 %off
+  call void @sha.compress(ptr %p)
+  %next = add i64 %off, 64
+  br label %blocks
+blocksdone:
+  %total = load i64, ptr @sha.total, align 8
+  %totalnew = add i64 %total, %whole
+  store i64 %totalnew, ptr @sha.total, align 8
+  br label %tail
+; Only a final short fread can leave a nonempty partial SHA block.
+tail:
+  %i = phi i64 [ %whole, %blocksdone ], [ %i1, %hasbyte ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %hasbyte, label %chunkdone
+hasbyte:
+  %bp = getelementptr i8, ptr %buf, i64 %i
+  %byte = load i8, ptr %bp, align 1
+  %byte32 = zext i8 %byte to i32
+  call void @loco_sha_byte(i32 %byte32)
+  %i1 = add i64 %i, 1
+  br label %tail
+chunkdone:
+  %full = icmp eq i64 %n, 16384
+  br i1 %full, label %loop, label %close
 close:
   %e = call i32 @ferror(ptr %f)
   %rc = call i32 @fclose(ptr %f)

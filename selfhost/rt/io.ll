@@ -8,6 +8,7 @@
 declare ptr @fopen(ptr, ptr)
 declare i32 @fclose(ptr)
 declare i32 @fgetc(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
 declare i32 @ferror(ptr)
 declare void @rewind(ptr)
 declare ptr @getenv(ptr)
@@ -26,6 +27,10 @@ declare i32 @fflush(ptr)
 @io.path = internal global [4097 x i8] zeroinitializer
 @io.path_len = internal global i64 0
 @io.file = internal global ptr null
+; Separate from the stdin buffer; every close (also used by open) resets it.
+@io.file_buffer = internal global [16384 x i8] zeroinitializer, align 16
+@io.file_have = internal global i64 0
+@io.file_at = internal global i64 0
 @io.mode = private unnamed_addr constant [3 x i8] c"rb\00"
 @io.railway = private unnamed_addr constant [14 x i8] c"TRAIN_RAILWAY\00"
 @io.stdin_failed = private unnamed_addr constant [41 x i8] c"train: failed to read source from stdin\0A\00"
@@ -120,6 +125,8 @@ append:
 
 define void @loco_file_close() {
 entry:
+  store i64 0, ptr @io.file_have, align 8
+  store i64 0, ptr @io.file_at, align 8
   %f = load ptr, ptr @io.file, align 8
   %none = icmp eq ptr %f, null
   br i1 %none, label %done, label %close
@@ -184,6 +191,49 @@ failed:
   unreachable
 got:
   ret i32 %c
+eof:
+  ret i32 -1
+}
+
+; Full-stream reads only. The caller supplies its remaining byte budget,
+; so a refill cannot exceed the loader's existing source size limit. Short
+; read_head calls retain the unbuffered contract above.
+define i32 @loco_file_next_buffered(i64 %limit) {
+entry:
+  %f = load ptr, ptr @io.file, align 8
+  %none = icmp eq ptr %f, null
+  %no_budget = icmp eq i64 %limit, 0
+  %stop = or i1 %none, %no_budget
+  br i1 %stop, label %eof, label %ready
+ready:
+  %at = load i64, ptr @io.file_at, align 8
+  %have = load i64, ptr @io.file_have, align 8
+  %buffered = icmp ult i64 %at, %have
+  br i1 %buffered, label %take, label %fill
+fill:
+  %small = icmp ult i64 %limit, 16384
+  %request = select i1 %small, i64 %limit, i64 16384
+  %n = call i64 @fread(ptr @io.file_buffer, i64 1, i64 %request, ptr %f)
+  ; Always reject a stream error, even if a partial prefix was returned.
+  %e = call i32 @ferror(ptr %f)
+  %broken = icmp ne i32 %e, 0
+  br i1 %broken, label %failed, label %filled
+filled:
+  store i64 %n, ptr @io.file_have, align 8
+  store i64 0, ptr @io.file_at, align 8
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %eof, label %take
+take:
+  %i = phi i64 [ %at, %ready ], [ 0, %filled ]
+  %p = getelementptr [16384 x i8], ptr @io.file_buffer, i64 0, i64 %i
+  %byte = load i8, ptr %p, align 1
+  %next = add i64 %i, 1
+  store i64 %next, ptr @io.file_at, align 8
+  %c = zext i8 %byte to i32
+  ret i32 %c
+failed:
+  call void @io.fail(ptr @io.file_failed)
+  unreachable
 eof:
   ret i32 -1
 }

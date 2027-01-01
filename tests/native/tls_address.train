@@ -1,0 +1,20 @@
+// Linked LLVM fixture checks TLS constant/scalar addressing, dynamic GEP,
+// escaping addresses, aggregate copy and independent worker TLS.
+unsafe extern "C" fn tls_address_check(seed: i64, index: i64) -> i64;
+async fn worker(seed: i64) -> i64 {
+    let first = unsafe("worker-local TLS fixture") { tls_address_check(seed, 2) };
+    let second = unsafe("worker-local TLS fixture") { tls_address_check(seed + 1, 1) };
+    if first == 0 && second == seed { return 1; }
+    0
+}
+depart {
+    assert(unsafe("main TLS fixture") { tls_address_check(10, 2) } == 0);
+    assert(unsafe("main TLS fixture") { tls_address_check(20, 1) } == 10);
+    let a = spawn worker(100);
+    let b = spawn worker(200);
+    let ar = await a;
+    let br = await b;
+    assert(ar == 1 && br == 1);
+    assert(unsafe("main TLS still independent") { tls_address_check(30, 2) } == 20);
+    say("TLS address fixture ok");
+}

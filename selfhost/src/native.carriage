@@ -123,7 +123,8 @@ fn version_at(words: Vec<i64>, n: i64) -> i64 {
 // An operand: `k` 0 an integer constant (`v` its bits, zero-extended from
 // the operand's width), 1 a local value (`v` its index, or -1 when unknown
 // during the scan), 2 a global symbol (`v` its index), 3 zero (`null`,
-// `zeroinitializer`, `undef`).
+// `zeroinitializer`, `undef`), 4 a register, 6 a folded signed local-exec
+// TLS displacement. A TLS address used as a value is still materialized.
 struct Opnd { k: i64, v: i64 }
 
 // Where the image is loaded, and where read-only data starts in the file:
@@ -1576,10 +1577,12 @@ impl Gen {
     }
 
     // An instruction with a register and a memory operand `[base + disp]`
-    // (an absolute address when `base` is -1).
+    // (absolute for -1; FS-relative constant displacement for -2). The
+    // latter is used only for scalar loads/stores of local-exec TLS.
     fn im(&mut self, pfx: i64, w: i64, opc: i64, reg: i64, base: i64, disp: i64) {
         let mut rm = base;
         if base < 0 { rm = 0; }
+        if base == -2 { self.b(100); } // FS segment override, before any operand prefix
         self.prefix(pfx, w, opc, reg, rm);
         let r = reg % 8;
         if base < 0 {
@@ -1874,6 +1877,12 @@ impl Gen {
         } else if o.k == 4 {
             // The register `o.v` itself.
             if o.v != reg { self.ir(0, 1, 137, o.v, reg); }
+        } else if o.k == 6 {
+            // A folded constant local-exec TLS address. Materialize it if
+            // the pointer is used as a value, not merely dereferenced.
+            self.b(100);
+            self.im(0, 1, 139, reg, -1, 0);
+            self.im(0, 1, 141, reg, reg, o.v);
         } else if o.k == 1 {
             let kind = self.lk[o.v];
             if kind == 1 {
@@ -1994,6 +2003,14 @@ impl Gen {
     // a register is used where it is.
     fn addr_s(&mut self, o: Opnd, scratch: i64) {
         if !self.ok { return; }
+        // Only the scalar load/store callers use this address form. An
+        // aggregate copy or escaped pointer still uses an ordinary address.
+        let tls = self.tls_offset(o);
+        if tls.k == 6 {
+            self.mb = -2;
+            self.md = tls.v;
+            return;
+        }
         let r = self.oreg(o.k, o.v);
         if r >= 0 {
             self.read(o.v);
@@ -2002,6 +2019,18 @@ impl Gen {
             return;
         }
         self.addr(o, scratch);
+    }
+
+    // The signed displacement of a known local-exec TLS address from FS.
+    // Only represent offsets encodable by the machine's disp32. All other
+    // pointers keep their original address materialization.
+    fn tls_offset(&self, o: Opnd) -> Opnd {
+        if o.k == 6 { return o; }
+        if o.k == 2 && self.sk[o.v] == 3 && self.ssec[o.v] == 4 {
+            let offset = self.soff[o.v] - up(self.tls, 16);
+            if fits32(offset) { return Opnd { k: 6, v: offset }; }
+        }
+        Opnd { k: 3, v: 0 }
     }
 
     // The `alloca` that local `id`, an address in the frame, is part of.
@@ -2873,7 +2902,14 @@ impl Gen {
             self.gep(false);
             if !self.ok { return; }
             let basis = self.g_base;
-            if basis.k == 1 && basis.v >= 0 && !self.g_var && self.lk[basis.v] == 2 {
+            let tls = self.tls_offset(basis);
+            if !self.g_var && tls.k == 6 && fits32(self.g_off) && fits32(tls.v + self.g_off) {
+                // TLS layout is complete before scanning any function.
+                // Constant GEP of a known TLS symbol is an immutable
+                // address expression, independent of any memory writes.
+                let id = self.ladd(s, e, 4, 6, tls.v + self.g_off);
+                if id >= 0 { self.lx[id] = 6; }
+            } else if basis.k == 1 && basis.v >= 0 && !self.g_var && self.lk[basis.v] == 2 {
                 // A fixed distance from an `alloca`, which is memory then.
                 if self.lpro[basis.v] == 1 { self.lpro[basis.v] = 2; }
                 if self.lel[self.root(basis.v)] == 1 { self.redo = true; }
@@ -3177,7 +3213,7 @@ impl Gen {
         } else if op == 32 {
             self.do_store();
         } else if op == 33 {
-            if self.lk[d] == 2 { return; }
+            if self.lk[d] == 2 || self.lk[d] == 4 { return; }
             self.gep(true);
             if !self.ok { return; }
             if !self.g_var { self.load(0, self.g_base); }

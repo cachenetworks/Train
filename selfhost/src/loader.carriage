@@ -13,6 +13,7 @@ unsafe extern "C" fn loco_path_clear();
 unsafe extern "C" fn loco_path_push(byte: i32);
 unsafe extern "C" fn loco_file_open() -> i32;
 unsafe extern "C" fn loco_file_next() -> i32;
+unsafe extern "C" fn loco_file_next_buffered(limit: u64) -> i32;
 unsafe extern "C" fn loco_file_close();
 unsafe extern "C" fn loco_env_railway(index: i32) -> i32;
 
@@ -34,7 +35,8 @@ impl Table {
     pub fn add(&mut self, bytes: Vec<i64>) {
         self.starts.push(self.data.len() as i64);
         let mut i: u64 = 0;
-        while i < bytes.len() {
+        let n = bytes.len();
+        while i < n {
             self.data.push(bytes[i]);
             i += 1;
         }
@@ -53,9 +55,20 @@ impl Table {
 
     fn find(&self, bytes: Vec<i64>) -> i64 {
         let mut k: u64 = 0;
-        while k < self.size() {
-            let have = self.get(k);
-            if same(have, bytes) { return k as i64; }
+        let n = bytes.len();
+        let count = self.size();
+        // Compare against the existing table rather than allocating and
+        // copying every candidate. Retain the first sentinel and checked
+        // indexing, and require an exact match, not just a prefix.
+        while k < count {
+            let start = self.starts[k] as u64;
+            let mut i: u64 = 0;
+            while i < n {
+                let value = self.data[start + i];
+                if value == -1 || value != bytes[i] { break; }
+                i += 1;
+            }
+            if i == n && self.data[start + i] == -1 { return k as i64; }
             k += 1;
         }
         return -1;
@@ -67,9 +80,10 @@ pub fn new_table() -> Table {
 }
 
 fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
-    if a.len() != b.len() { return false; }
+    let n = a.len();
+    if n != b.len() { return false; }
     let mut i: u64 = 0;
-    while i < a.len() {
+    while i < n {
         if a[i] != b[i] { return false; }
         i += 1;
     }
@@ -320,14 +334,15 @@ struct Streamer { bytes: Vec<i64> }
 impl Streamer {
     fn batch(&mut self) -> bool {
         let mut i = 0;
-        while i < 128 {
-            let byte = unsafe("loco_file_next reads one byte of the open file") { loco_file_next() };
+        let mut remaining = lexer.max_source_bytes() + 1 - self.bytes.len();
+        while i < 128 && remaining > 0 {
+            let byte = unsafe("reads a full-stream byte within the remaining source budget") { loco_file_next_buffered(remaining) };
             if byte < 0 { return false; }
             self.bytes.push(byte as i64);
-            if self.bytes.len() > lexer.max_source_bytes() { return false; }
+            remaining -= 1;
             i += 1;
         }
-        true
+        remaining > 0
     }
 }
 

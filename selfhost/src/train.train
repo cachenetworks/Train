@@ -990,14 +990,19 @@ fn link_native(o: Opts, p: Proj, ir_path: Vec<i64>, rt: Vec<i64>, exe: Vec<i64>)
     let whole = if sources.size() == parts.size() { irlink.merge_preloaded_bytes(parts, sources) } else { irlink.merge_bytes(parts) };
     sys.remove(ir_path);
     if !whole.ok { return "`--backend native` needs the IR modules merged into one, which failed: {whole.why}"; }
-    let k = incremental.image_key(p.cache, parts, sources, whole.bytes);
-    let hit = incremental.get(p.cache, k);
+    // Skip by-value copies of merged IR and runtime data on the default,
+    // uncached path. The enabled path still hashes every semantic input.
+    let k: Vec<i64> = if p.cache.dir.len() > 0 {
+        incremental.image_key(p.cache, parts, sources, whole.bytes)
+    } else { Vec.new() };
+    let hit = if k.len() == 64 { incremental.get(p.cache, k) }
+              else { loader.Read { found: false, bytes: Vec.new() } };
     let mut image = hit.bytes;
     if !hit.found || image.len() < 64 || !sys.starts_with(image, Vec.from([127, 69, 76, 70, 2, 1])) {
         let built = native.build(whole.bytes);
         if !built.ok { return "the native back end cannot translate this program ({built.why}); use `--backend clang`"; }
         image = built.image;
-        incremental.put(p.cache, k, image);
+        if k.len() == 64 { incremental.put(p.cache, k, image); }
     }
     // A new file, so that an executable that is running is not written into.
     sys.remove(exe);

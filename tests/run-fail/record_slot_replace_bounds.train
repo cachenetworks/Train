@@ -1,0 +1,7 @@
+// panic: index out of bounds: the length is 1
+struct Row { a: u64, b: u64, c: u64, d: u64 }
+depart {
+    let mut v = Vec.from([Row { a: 1, b: 2, c: 3, d: 4 }]);
+    let index: u64 = 18446744073709551615;
+    v[index] = Row { a: 9, b: 8, c: 7, d: 6 };
+}

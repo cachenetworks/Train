@@ -2552,3 +2552,20 @@ redundant table loads from safe hot loops without custom pointer hoisting.
 Do not infer universal speed or broader ownership changes from this
 optimization. Retain benchmark code and safety checks and compare the same
 workloads with the same compiler profiles and repeated checksum-verified runs.
+
+
+## Candidate: native TLS address folding and bounded I/O
+
+Known local-exec TLS scalar addresses may use the native FS displacement
+encoding because the final TLS layout is fixed before functions are scanned.
+Constant offsets must fit signed disp32; a pointer used as a value, a
+dynamic address or an aggregate copy is materialized normally. The
+optimization does not remove any runtime check. Explicit fixture coverage
+includes narrow and wide accesses, escaped addresses, aggregate copies and
+independent worker TLS. Full-file buffer refills are bound by the existing
+source length limit and reject stream failures. Exact content fingerprints
+remain mandatory. The plain record replacement experiment reuses only the
+existing independently owned scalar box after the checked element lookup;
+other layouts retain the drop/copy path. The scalar field projection
+experiment was excluded from this candidate after mixed timings and an
+increase in native instructions.

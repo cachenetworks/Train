@@ -134,6 +134,65 @@ class Incremental(unittest.TestCase):
         self.assertEqual(len(after), 4)
         self.assertTrue(set(before) < set(after))
 
+    def test_module_name_prefixes_and_shared_dependency(self):
+        # The module table must compare whole names, including a candidate
+        # that is longer/shorter, and reuse the same dependency only once.
+        src = self.project / "src"
+        (src / "alpha.carriage").write_text(
+            "carriage alpha;\npub fn v() -> i64 { 7 }\n")
+        (src / "alphabet.carriage").write_text(
+            "carriage alphabet;\nboard alpha;\npub fn v() -> i64 { alpha.v() + 11 }\n")
+        (src / "alph.carriage").write_text(
+            "carriage alph;\nboard alpha;\npub fn v() -> i64 { alpha.v() + 23 }\n")
+        self.main.write_text(
+            "board alphabet;\nboard alph;\nboard alpha;\n"
+            "depart { say(alphabet.v() + alph.v() + alpha.v()); }\n")
+        self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, b"55\n")
+        self.assertEqual(self.train("depart", "-q").stdout, b"55\n")
+        records = self.records()
+        self.assertEqual(self.train("depart", "-q").stdout, b"55\n")
+        self.assertEqual(records, self.records())
+        (src / "alpha.carriage").write_text(
+            "carriage alpha;\npub fn v() -> i64 { 9 }\n")
+        self.assertEqual(self.train("depart", "-q").stdout, b"61\n")
+        self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, b"61\n")
+
+    def test_resolution_changes_without_editing_boarding_source(self):
+        # Old graph files can remain byte-identical while a newly created
+        # closer or platform-specific module changes what the same board means.
+        src = self.project / "src"
+        nested = src / "nested"
+        nested.mkdir()
+        self.main.write_text("board nested.entry;\ndepart { say(entry.v()); }\n")
+        (nested / "entry.carriage").write_text(
+            "carriage nested.entry;\nboard value;\npub fn v() -> i64 { value.n() }\n")
+        root_value = src / "value.carriage"
+        root_value.write_text("carriage value;\npub fn n() -> i64 { 1 }\n")
+        def expect(n):
+            want = f"{n}\n".encode()
+            self.assertEqual(self.train("depart", "-q").stdout, want)
+            self.assertEqual(self.run_train("depart", "--backend", "native", "-q").stdout, want)
+            before = self.records()
+            self.assertEqual(self.train("depart", "-q").stdout, want)
+            self.assertEqual(before, self.records())
+        expect(1)
+        closer = nested / "value.carriage"
+        closer.write_text("carriage value;\npub fn n() -> i64 { 2 }\n")
+        expect(2)
+        variant = nested / "value.linux.carriage"
+        variant.write_text("carriage value;\npub fn n() -> i64 { 3 }\n")
+        expect(3)
+        variant.unlink()
+        expect(2)
+        closer.unlink()
+        expect(1)
+        root_value.unlink()
+        inc = self.train("inspect", "--message-format", "json", success=False)
+        cold = self.run_train("inspect", "--backend", "native", "--message-format", "json", success=False)
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr),
+                         (cold.returncode, cold.stdout, cold.stderr))
+
     def test_corruption_and_symlink_fifo_hardlink(self):
         self.train("inspect", "-q")
         before = self.records()

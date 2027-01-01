@@ -5,6 +5,27 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.6] - 2027-01-01
+
+- Native Linux x86-64: fold known constant local-exec TLS scalar addresses
+  into FS-relative loads/stores; materialize all escaped, aggregate and
+  dynamic pointers as before. All checked vector/string paths retain
+  their handle/range checks and worker isolation.
+- Buffered full-file reads within the existing source cap and complete
+  executing-image SHA-256 with independent buffers and strict error checks.
+  Cache-disabled argument-copy avoidance and allocation-free table lookup
+  retain exact matching, diagnostics and fresh module resolution.
+- Reuse the existing owned box for an exact whole-record replacement of
+  eligible plain scalar-vector elements. Other layouts and ownership
+  operations retain the old path. Explicitly reject shipping the separate
+  scalar field-projection experiment: it showed no meaningful benefit.
+- Additional checked TLS, cache, module resolution, record replacement and
+  projection behavior regression tests. The experimental benchmark receipts
+  retain runtime losses alongside allocation gains.
+
+The integrated local correctness and performance evidence, including
+focused repeats of noisy comparisons, is recorded in BENCHMARKS.md.
+
 ## [2.5.5] - 2027-01-01
 
 ### Compiler and developer tooling
