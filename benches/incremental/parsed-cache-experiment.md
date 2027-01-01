@@ -47,3 +47,24 @@ probe. The first run was Linux x86-64 native. More fuzzing, both compiler
 backends, real performance and release gates are still needed. Do not assume
 that serializing an AST will be faster than parsing it: measure the warm
 private-edit path and small/large modules before retaining this design.
+
+## First timed cohorts
+
+Two pinned CPUs, 3 measured runs and 1 warmup in rotating four-variant
+cohorts, native target, release profile. Both fixtures compare against the
+already verified 2.5.10 original graph cache.
+
+| Fixture/core | Warm check before/after | Private-body check before/after |
+|---|---:|---:|
+| 48 modules × 12 functions CPU0 | 57.20 / 64.50 ms | 212.90 / 196.62 ms |
+| 48 × 12 CPU8 | 59.36 / 61.57 ms | 213.45 / 169.38 ms |
+| 24 × 80 CPU0 | 61.69 / 73.19 ms | 447.95 / 427.31 ms |
+| 24 × 80 CPU8 | 63.11 / 62.59 ms | 437.96 / 378.09 ms |
+
+The opt-in private-edit check improved about 5–21% versus the previous cache
+in these cohorts. Uncached timing remains faster on some small edits; large
+edited CPU8 is slightly faster than the uncached comparator, other cohorts
+show mixed results. No-op varies and sometimes gets slower. These are
+promising independent parsed-module results, not a claim of independent
+checked modules or object reuse, not a universal speed claim and not a release.
+Further reduce digest/serialization overhead and check cold/edited/test/build.

@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "tools": {
+    "baseline": {
+      "sha256": "931b5ed2b222d8021c253289bc8d2bdac54d11dc6d1f3542d4e70ec50dd0385e",
+      "version": "train 2.5.10\nLocomotive compiler 2.5.10"
+    },
+    "candidate": {
+      "sha256": "db7ee676a103028e31eb8d7d15e887257047f7e6cdd259c1df7d40a0501fa98f",
+      "version": "train 2.5.10\nLocomotive compiler 2.5.10"
+    }
+  },
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_affinity": [
+    0
+  ],
+  "backend": "native",
+  "additional_flags": [
+    "--release"
+  ],
+  "modules": 24,
+  "functions_per_module": 80,
+  "runs": 3,
+  "warmups": 1,
+  "measurements": {
+    "baseline-0": {
+      "check": {
+        "no-op": {
+          "samples_ms": [
+            400.770474,
+            452.590884,
+            424.771421
+          ],
+          "median_ms": 424.771421,
+          "p95_ms": 452.590884
+        },
+        "private-body": {
+          "samples_ms": [
+            411.711804,
+            391.170589,
+            409.820333
+          ],
+          "median_ms": 409.820333,
+          "p95_ms": 411.711804
+        }
+      }
+    },
+    "baseline-1": {
+      "check": {
+        "no-op": {
+          "samples_ms": [
+            58.875638,
+            64.694538,
+            61.693797
+          ],
+          "median_ms": 61.693797,
+          "p95_ms": 64.694538
+        },
+        "private-body": {
+          "samples_ms": [
+            519.301177,
+            447.950398,
+            430.307105
+          ],
+          "median_ms": 447.950398,
+          "p95_ms": 519.301177
+        }
+      }
+    },
+    "candidate-0": {
+      "check": {
+        "no-op": {
+          "samples_ms": [
+            439.940417,
+            463.998021,
+            382.701458
+          ],
+          "median_ms": 439.940417,
+          "p95_ms": 463.998021
+        },
+        "private-body": {
+          "samples_ms": [
+            384.223089,
+            458.0205,
+            399.724897
+          ],
+          "median_ms": 399.724897,
+          "p95_ms": 458.0205
+        }
+      }
+    },
+    "candidate-1": {
+      "check": {
+        "no-op": {
+          "samples_ms": [
+            88.511745,
+            73.189415,
+            66.807498
+          ],
+          "median_ms": 73.189415,
+          "p95_ms": 88.511745
+        },
+        "private-body": {
+          "samples_ms": [
+            439.839813,
+            387.822102,
+            427.312896
+          ],
+          "median_ms": 427.312896,
+          "p95_ms": 439.839813
+        }
+      }
+    }
+  }
+}
