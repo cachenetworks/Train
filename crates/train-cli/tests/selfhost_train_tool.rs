@@ -995,6 +995,44 @@ fn endless_recursion_ends_with_a_panic() {
     }
 }
 
+/// The Rust reference runtime must still panic when a Linux launcher lifts
+/// the soft stack limit, independently of the CI runner's inherited limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn rust_program_launched_with_unlimited_stack_panics() {
+    let hard = Command::new("sh").args(["-c", "ulimit -H -s"]).output().unwrap();
+    if !hard.status.success() || String::from_utf8_lossy(&hard.stdout).trim() != "unlimited" {
+        println!("skipped: this runner has a finite hard stack limit");
+        return;
+    }
+    let Some(tool) = tool() else { return };
+    let base = scratch("unlimited-stack");
+    write(
+        &base.join("deep.train"),
+        "fn f(n: i64) -> i64 { f(n + 1) + f(n + 2) }\ndepart { say(\"start\"); say(f(0)); }\n",
+    );
+    let command = command_in(Which::Rust, tool, &base, &["run", "deep.train"]);
+    // Pass every executable argument as a distinct shell positional value;
+    // the fixed launcher only changes the child's soft resource limit.
+    let mut launch = Command::new("sh");
+    launch
+        .args(["-c", "ulimit -S -s unlimited && exec \"$@\"", "train-stack-test"])
+        .arg(command.get_program())
+        .args(command.get_args())
+        .current_dir(&base);
+    for (name, value) in command.get_envs() {
+        if let Some(value) = value {
+            launch.env(name, value);
+        } else {
+            launch.env_remove(name);
+        }
+    }
+    let r = finish(launch);
+    assert_eq!((r.code, r.out.trim()), (101, "start"), "{}", r.err);
+    assert!(r.err.contains("train: panic: stack overflow"), "{}", r.err);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn a_library_for_other_languages_is_built_like_the_rust_tool() {
     let Some(tool) = tool() else { return };

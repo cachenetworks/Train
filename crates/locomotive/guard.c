@@ -62,6 +62,20 @@ void train_guard_thread(void) {
 }
 
 __attribute__((constructor)) static void install(void) {
+    // Executables launched from a compiler configured with an unlimited
+    // stack still need a finite guard. Otherwise endless recursion can
+    // exhaust process memory without reaching a diagnosable stack limit.
+    // Preserve any explicit finite limit, and never raise the hard limit.
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur == RLIM_INFINITY) {
+        limit.rlim_cur = 64 * 1024 * 1024;
+        if (limit.rlim_max < limit.rlim_cur) limit.rlim_cur = limit.rlim_max;
+        if (setrlimit(RLIMIT_STACK, &limit) != 0) {
+            static const char failed[] = "train: panic: cannot establish stack limit\n";
+            if (write(2, failed, sizeof failed - 1) < 0) _exit(102);
+            _exit(101);
+        }
+    }
     struct sigaction action = {0};
     action.sa_sigaction = overflowed;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;

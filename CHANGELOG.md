@@ -13,6 +13,10 @@ minor versions may contain breaking changes.
   and external links are always run; no independent AST/object cache yet.
 - Reuse decimal quotients and implement checked-semantics-preserving native
   full-width constant division by common positive decimal divisors.
+- The Rust reference executable runtime now establishes a 64 MiB soft stack
+  limit only when inherited unlimited, preserving explicit finite limits.
+  Endless recursion remains a checked stack-overflow panic instead of
+  exhausting memory; a Linux test explicitly launches with unlimited stack.
 - Experimental paired results and negative evidence are documented in
   benches/incremental, benches/decimal and benches/decimal-reciprocal.
   Integrated fixed-point, correctness, security and platform gates pending.
