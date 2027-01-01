@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 root=Path(__file__).resolve().parent
 fields=['exprs','stmts','lets','blocks','types','params','fns','items','field_inits','fors','pats','arms','field_decls','structs','variants','enums','closure_params','traits','impls']
 lines=['''carriage astsplice;
@@ -94,4 +95,4 @@ for f in fields:
 for f in ['wide','named','fn_names','fn_decls','struct_names','enum_names','trait_names','let_names','bound_names','gen_names','gen_spans','bound_spans','pat_names','pat_types']:
  lines.append(f'    for n in part.{f} {{ out.{f}.push(n); }}')
 lines.extend(['    for n in part.eids { out.eids.push(n + eid); }','    for n in part.bound_marks { out.bound_marks.push(n + bound); }','    for n in part.gen_marks { out.gen_marks.push(n + gen); }','    out.next_eid += part.next_eid;','    out','}'])
-(root/'src/astsplice.carriage').write_text('\n'.join(lines)+'\n')
+(Path(sys.argv[1]) if len(sys.argv)>1 else root/'src/astsplice.carriage').write_text('\n'.join(lines)+'\n')
