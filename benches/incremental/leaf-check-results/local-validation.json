@@ -1,0 +1,21 @@
+{
+  "base_for_actual_patch": "5571142eb1c6ce6ffc41d0e50eae7104777b6883",
+  "patch_sha256": "f46d328662d6f459629e9047d05cbc5393c2c455e20bc657dee5687f70727a43",
+  "toolchain": {
+    "native": "9ad9ebb66b55c731c82845aca09e6af0553ec9ddb5223ce9f12892bdbbd66671",
+    "clang": "489a95cb3e5b89b79570765a4bf0975738cb1378c343c703ea1cb633d59a4187"
+  },
+  "tests": {
+    "native": {
+      "passed": 16,
+      "failed": 0,
+      "seconds": 15.809
+    },
+    "clang": {
+      "passed": 16,
+      "failed": 0,
+      "seconds": 10.632
+    }
+  },
+  "status": "experimental, not a released cache or general checked-module reuse"
+}
