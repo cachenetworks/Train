@@ -192,3 +192,15 @@ until the integrated candidate has reproduced its compiler seed and full
 release gates.
 
 The checked scalar field-projection experiment (8eb9384) is retained in the separate experimental branch and receipts but intentionally **not included** in the integrated 2.5.6 candidate, because the timing benefit did not reproduce and native instruction count increased. Semantic regression fixtures remain.
+
+For an exact same-cohort release/candidate comparison, the runner accepts
+`--baseline-trainself`. Both compilers use the same sources, explicit
+backend and optimization flags, and the same independently expected output.
+It records each compiler and executable digest, individual rotating
+samples, allocation results and (where GNU time is available) peak RSS.
+
+```sh
+python3 run.py --baseline-trainself /path/to/released/trainself \
+  --trainself /path/to/candidate/trainself --typed-opt-flags --measure \
+  --cpu 0 --runs 7 --warmups 2 --valgrind valgrind --output paired.json
+```

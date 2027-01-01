@@ -37,6 +37,13 @@ class RunnerTest(unittest.TestCase):
         homes = {(key * key + key * 17 + 31337) % n for key in keys}
         self.assertLess(len(homes), len(keys))
 
+    def test_same_cohort_commands(self):
+        commands = run.train_commands("new", "old", "input.train", ["--opt-level", "2"])
+        self.assertEqual(commands["baseline-native"], ["old", "input.train", "--backend", "native"])
+        self.assertEqual(commands["train-native"], ["new", "input.train", "--backend", "native"])
+        self.assertEqual(commands["baseline-clang"][1:], commands["train-clang"][1:])
+        self.assertNotIn("baseline-clang", run.train_commands("new", None, "input.train", []))
+
     def test_helpers(self):
         self.assertEqual(run.rotate(["a", "b", "c"], 4), ["b", "c", "a"])
         self.assertEqual(run.p95(list(range(1, 21))), 19)

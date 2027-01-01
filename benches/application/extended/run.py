@@ -93,9 +93,19 @@ def portable_receipt(value, replacements):
     return value
 
 
+def train_commands(train, base, source, flags):
+    commands = {}
+    if base:
+        commands["baseline-native"] = [base, source, "--backend", "native"]
+        commands["baseline-clang"] = [base, source, "--backend", "clang", *flags]
+    commands["train-native"] = [train, source, "--backend", "native"]
+    commands["train-clang"] = [train, source, "--backend", "clang", *flags]
+    return commands
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--trainself", default=os.getenv("TRAINSELF", "trainself"))
+    p.add_argument("--baseline-trainself", help="Optional same-cohort older compiler; must support the selected flags")
     p.add_argument("--rustc", default=os.getenv("RUSTC", "rustc"))
     p.add_argument("--clang", default=os.getenv("TRAIN_CLANG", "clang"))
     p.add_argument("--output", type=Path, required=True)
@@ -117,6 +127,9 @@ def main():
             p.error("CPU affinity unavailable")
         os.sched_setaffinity(0, {args.cpu})
     train, rust, clang = map(resolve, (args.trainself, args.rustc, args.clang))
+    baseline = resolve(args.baseline_trainself) if args.baseline_trainself else None
+    if baseline and digest(baseline) == digest(train):
+        p.error("baseline and candidate compiler bytes must be distinct")
     gnu_time = shutil.which("time")
     if gnu_time:
         version = subprocess.run([gnu_time,"--version"],capture_output=True,text=True,timeout=10)
@@ -128,7 +141,10 @@ def main():
               "platform": platform.platform(), "processor": cpu_model(),
               "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
               "toolchain": {}, "workloads": {}}
-    for name, exe in (("trainself", train), ("rustc", rust), ("clang", clang)):
+    toolchains = [("trainself", train), ("rustc", rust), ("clang", clang)]
+    if baseline:
+        toolchains.append(("baseline_trainself", baseline))
+    for name, exe in toolchains:
         # Some released trainself versions have no --version; exact executable
         # digest identifies the compiler independently of that CLI support.
         v = subprocess.run([exe, "--version"], env=env, capture_output=True,
@@ -136,15 +152,14 @@ def main():
         result["toolchain"][name] = {"path": exe, "sha256": digest(exe),
                                     "version": "\n".join(line for line in v.stdout.strip().splitlines() if not line.startswith("InstalledDir:")) if v.returncode == 0 else None}
     replacements = {train:"<trainself>", rust:"<rustc>", clang:"<clang>", str(Path.home()):"<home>"}
+    if baseline:
+        replacements[baseline] = "<baseline_trainself>"
     with tempfile.TemporaryDirectory(prefix="train-extended-") as tmp:
         replacements[tmp] = "<work>"
         for name, cwd, tr, rs, expected in build_fixtures(Path(tmp)):
             flags = ["--opt-level", "2"] if args.typed_opt_flags else ["--link", "-O2"]
-            cmds = {
-                "train-native": [train, tr, "--backend", "native"],
-                "train-clang": [train, tr, "--backend", "clang", *flags],
-                "rust-checked": [rust, "-O", "-C", "overflow-checks=on", rs],
-            }
+            cmds = train_commands(train, baseline, tr, flags)
+            cmds["rust-checked"] = [rust, "-O", "-C", "overflow-checks=on", rs]
             if name == "utf8":
                 cmds["rust-owned-copy"] = [rust, "-O", "-C", "overflow-checks=on",
                                           "--cfg", "owned_scan", rs]
@@ -154,7 +169,7 @@ def main():
                 exe = cwd / label
                 cmd = command + ["-o", str(exe)]
                 _, compile_ms = call(cmd, cwd, env)
-                is_train = label.startswith("train")
+                is_train = label.startswith(("train", "baseline"))
                 proc, _ = call([str(exe)], cwd, {**env, "TRAIN_STATS": "1"} if is_train else env)
                 verify(proc, expected)
                 if is_train and "live strings=0 vecs=0 boxes=0" not in proc.stderr:
