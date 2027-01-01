@@ -545484,7 +545484,7 @@ L373679:
 @.str26096 = private unnamed_addr constant [6 x i8] c"token\00"
 @.str56045 = private unnamed_addr constant [6 x i8] c"T0032\00"
 @.str56051 = private unnamed_addr constant [14 x i8] c"cannot read `\00"
-@.str56695 = private unnamed_addr constant [7 x i8] c"2.5.11\00"
+@.str56695 = private unnamed_addr constant [7 x i8] c"2.5.12\00"
 @.str57036 = private unnamed_addr constant [13 x i8] c"core library\00"
 @.str57042 = private unnamed_addr constant [8 x i8] c"Railway\00"
 @.str57064 = private unnamed_addr constant [5 x i8] c"core\00"
