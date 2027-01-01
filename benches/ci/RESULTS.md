@@ -1,0 +1,3 @@
+# Checked optimized ticket compiler: local Linux result
+
+Source Train v2.5.8, Rust 1.101.0, CPU 0, three selected named tests twice in rotated order. Debug compiler 39.784/38.691 s, checked opt-level=1 4.231/3.833 s; median 9.73x speedup. All 57 optimized frontend tickets passed in 126.737 s. The optimized host compiler keeps debug assertions and overflow checks enabled; generated Train ticket compilation flags were unchanged. All debug Cargo tests must still run. Observed build times (13.17 s debug with reused dependencies, 36.98 s checked opt separate target) are not a fair cold-build comparison. Hosted end-to-end speedup is not yet measured. See full-paired.json for named ticket results and the compiler hashes.
