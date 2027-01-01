@@ -19,10 +19,7 @@ Existing packages / latest versions:
 
 The standard Railway library already provides vector, deque, map, set,
 hashing, order, math, random, and text. Avoid duplicating these APIs.
-The previous audit passed 21 Linux builds and selected runtime examples on an
-older compiler; this is not a fresh runtime validation of every existing
-package. The live search API returned HTTP 403 from the shell; the actual
-public Depot UI inventory was available and confirmed the list.
+A fresh 2.5.13 Linux LLVM audit verified all 21 published archive SHA-256 digests against their current version indexes, then used the actual Train resolver with an initially empty Depot to build and execute one independent import consumer per package (21/21). See [receipts](audit/depot-2.5.13.json) and [reproduction script](audit/check.py). This verifies installation and compilation, not all package behavior or live Discord/music-service integration.
 
 ## First batch
 
@@ -43,17 +40,40 @@ bash packages/essential/test.sh "$(command -v train)" native clang
 ```
 
 Linux x86-64 tests use the exact verified public Train 2.5.13 release, and
-Debian Clang 19.1.7. Windows and macOS gate results remain pending until the
-package-specific hosted workflow completes. No public Depot versions have
+Debian Clang 19.1.7. Hosted [Essential Depot packages](https://github.com/cachenetworks/Train/actions/runs/53175161492) passed Linux, Windows, Intel Mac and Apple Silicon Mac (SQLite Linux LLVM only). No public Depot versions have
 been created by this source-stage work.
+
+## Second batch (source candidates)
+
+| Package | Purpose | Linux verification |
+| --- | --- | --- |
+| validation 0.1.0 | Bounded input validators and field errors | 5 tickets per native/LLVM, local publish + consumer |
+| testing 0.1.0 | Reproducible integer property checks | 6 tickets per native/LLVM, local publish + consumer |
+| crypto 0.1.0 | System OpenSSL SHA-256, HMAC, private random bytes | 9 LLVM debug/release tickets, genuine C ABI, local publish + consumer |
+| http-server 0.1.0 | Bounded one-request HTTP/1.1 parser, routing, TCP via Depot net | 7 tickets per native/LLVM, five actual loopback exchanges each |
+| json 0.1.1 | Backward-compatible optional bounded parsing and duplicate-key rejection | 7 tickets per native/LLVM, local publish + consumer; no speed claim |
+
+The new game-physics 0.1.0 source is in GameKit, with 7 tickets per backend and a
+3D independent installed consumer. It is discrete translational/arena physics,
+not an unrestricted rigid-body engine. The second batch is not yet publicly
+published. JSON is an update candidate to the existing trainlang-owned package,
+not a new duplicate JSON library. Crypto uses OpenSSL 3, external system library
+linking on Linux LLVM only. HTTP server is intended for a trusted local client
+or trusted front end, not a public production TLS endpoint. No Windows/macOS
+runtime claim for the new system-library, HTTP-loopback or raylib bindings.
+
+Run the separate Linux tests after installing the system development libraries:
+
+```sh
+bash packages/essential/test.sh "$(command -v train)" clang --system
+bash packages/essential/test.sh "$(command -v train)" native clang --http
+```
 
 ## Next priorities
 
 - SQLite later: transaction/session API and other-platform testing; the first package uses one connection per operation and LLVM system-library linking.
-- HTTP server/router and bounded parsing; existing HTTP client and network
-  packages should be reused/improved, not replaced by incompatible duplicates.
-- More configuration/serialization, validation/testing helpers, logging
-  sinks, cryptographic bindings to vetted libraries, and package integration tests.
-- GameKit 2D/3D: the four headless libraries passed 13 tickets per backend and independent cube/simulation demos on Train 2.5.13. Optional raylib linked and passed its genuine C ABI/control fixtures; a new full graphical window check remains pending in hosted CI. See [GameKit](../gamekit/README.md).
+- HTTP server production features, including TLS and global I/O deadlines, require further design and verification. Existing HTTP client and networking libraries should be reused.
+- More application-relevant configuration/serialization formats, logging sinks, and package integration tests as actual gaps justify them.
+- GameKit 2D/3D: the four headless libraries passed 13 tickets per backend and independent cube/simulation demos on Train 2.5.13. Optional raylib linked and passed its genuine C ABI/control fixtures; the actual raylib graphical window/controls check passed for 2.5.13 in [hosted GameKit CI](https://github.com/cachenetworks/Train/actions/runs/53175161431). See [GameKit](../gamekit/README.md).
 - Recheck current Registry and ownership before publishing; versions are
   immutable. Test actual publish/fresh install in an isolated local registry.

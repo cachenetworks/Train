@@ -1,0 +1,12 @@
+board testing;
+
+depart {
+    match testing.check_range(String.from("square is nonnegative"), 42, -10000, 10000, 100, |x| x * x >= 0) {
+        Result.Ok(r) => {
+            assert(r.passed());
+            assert(r.checked == 100);
+            say("property passed");
+        }
+        Result.Err(e) => { say(e); assert(false); }
+    }
+}

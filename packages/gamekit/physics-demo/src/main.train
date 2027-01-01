@@ -1,0 +1,24 @@
+board game_math;
+board game_collision;
+board game_loop;
+board game_physics;
+depart {
+    let bounds = game_collision.Aabb3 { low: game_math.vec3(-10.0,0.0,-10.0), high: game_math.vec3(10.0,10.0,10.0) };
+    let mut body = game_physics.Body3 { position: game_math.vec3(0.0,2.0,0.0), velocity: game_math.vec3(1.0,0.0,2.0) };
+    let mut clock = match game_loop.fixed_step(10000000,100000000,10) { Option.Some(v)=>v,Option.None=>{assert(false);return;} };
+    let mut grounded = false;
+    for i in 0..100 {
+        let frame = clock.advance(10000000);
+        for j in 0..frame.steps {
+            let motion = match game_physics.step_in3(body, game_math.vec3(0.0,-9.81,0.0),clock.step_seconds(),0.0,game_math.vec3(0.5,0.5,0.5),bounds,0.0) {
+                Option.Some(v)=>v, Option.None=>{assert(false);return;}
+            };
+            body = motion.body;
+            grounded = motion.contact_y == 1 && body.velocity.y == 0.0;
+        }
+    }
+    assert(grounded && body.position.y==0.5);
+    assert(game_math.abs(body.position.x-1.0)<0.0000001);
+    assert(game_math.abs(body.position.z-2.0)<0.0000001);
+    say("3D fixed-step motion and grounded collision passed");
+}

@@ -1,0 +1,901 @@
+carriage json;
+
+// JSON for Train (RFC 8259).
+//
+// Reading: `json.parse(text)` gives a `Doc`. Train has no recursive types, so
+// the document is a table of nodes and a node is a number (`i64`): the root
+// is node 0, and -1 means "no such node". Every reader accepts -1 and
+// answers with an empty value, so lookups can be chained without checks:
+//
+//     let d = json.parse(reply);
+//     let name = d.as_string(d.get(d.get(d.root(), String.from("user")), String.from("name")));
+//     let same = d.text(String.from("user.name"));
+//
+// Writing: `json.object()` and `json.array()` build text piece by piece, and
+// `json.quote` escapes one string.
+board bytes;
+
+// The kinds of a node.
+pub fn null_kind() -> i64 { 0 }
+pub fn bool_kind() -> i64 { 1 }
+pub fn number_kind() -> i64 { 2 }
+pub fn string_kind() -> i64 { 3 }
+pub fn array_kind() -> i64 { 4 }
+pub fn object_kind() -> i64 { 5 }
+
+pub struct Doc {
+    // Whether the text was valid JSON. When it is not, `error` says why and
+    // `error_at` is the byte offset where reading stopped.
+    pub ok: bool,
+    pub error: String,
+    pub error_at: u64,
+    kind: Vec<i64>,
+    // A bool's value (0 or 1); for a number, string or key the range of
+    // `pool` that holds its text.
+    a: Vec<i64>,
+    b: Vec<i64>,
+    k0: Vec<i64>,
+    k1: Vec<i64>,
+    first: Vec<i64>,
+    last: Vec<i64>,
+    next: Vec<i64>,
+    count: Vec<i64>,
+    pool: Vec<u8>,
+}
+
+struct Parser {
+    src: Vec<u8>,
+    at: u64,
+    depth: u64,
+    depth_limit: u64,
+    node_limit: u64,
+    reject_duplicates: bool,
+    duplicate_work: u64,
+    d: Doc,
+}
+
+fn max_depth() -> u64 { 200 }
+
+impl Parser {
+    fn peek(&self) -> i64 {
+        if self.at < self.src.len() { return self.src[self.at] as i64; }
+        return -1;
+    }
+
+    fn ws(&mut self) {
+        while self.at < self.src.len() {
+            let c = self.src[self.at];
+            if c == 32 || c == 9 || c == 10 || c == 13 { self.at += 1; } else { break; }
+        }
+    }
+
+    fn node(&mut self, kind: i64) -> i64 {
+        let id = self.d.kind.len() as i64;
+        self.d.kind.push(kind);
+        self.d.a.push(0);
+        self.d.b.push(0);
+        self.d.k0.push(0);
+        self.d.k1.push(0);
+        self.d.first.push(-1);
+        self.d.last.push(-1);
+        self.d.next.push(-1);
+        self.d.count.push(0);
+        id
+    }
+
+    fn fail(&mut self, why: String) -> i64 {
+        if self.d.ok {
+            self.d.ok = false;
+            self.d.error = why;
+            self.d.error_at = self.at;
+        }
+        return -1;
+    }
+
+    fn word(&mut self, w: String) -> bool {
+        let mut i: u64 = 0;
+        while i < w.len() {
+            if self.at + i >= self.src.len() || self.src[self.at + i] != w.byte(i) { return false; }
+            i += 1;
+        }
+        self.at += w.len();
+        true
+    }
+
+    // Four hexadecimal digits at `at`, or -1.
+    fn hex4(&mut self) -> i64 {
+        let mut v: i64 = 0;
+        let mut i: u64 = 0;
+        while i < 4 {
+            if self.at >= self.src.len() { return -1; }
+            let h = bytes.hex_value(self.src[self.at]);
+            if h < 0 { return -1; }
+            v = v * 16 + h;
+            self.at += 1;
+            i += 1;
+        }
+        v
+    }
+
+    // A string starting at its opening quote. Its decoded bytes go to `pool`.
+    // The byte `k` places after the current one, or -1 past the end.
+    fn ahead(&self, k: u64) -> i64 {
+        if self.at + k >= self.src.len() { return -1; }
+        self.src[self.at + k] as i64
+    }
+
+    // Append the UTF-8 form of the character `cp` to the pool.
+    fn push_scalar(&mut self, cp: u32) {
+        if cp < 128 {
+            self.d.pool.push(cp as u8);
+        } else if cp < 2048 {
+            self.d.pool.push((192 + cp / 64) as u8);
+            self.d.pool.push((128 + cp % 64) as u8);
+        } else if cp < 65536 {
+            self.d.pool.push((224 + cp / 4096) as u8);
+            self.d.pool.push((128 + (cp / 64) % 64) as u8);
+            self.d.pool.push((128 + cp % 64) as u8);
+        } else {
+            self.d.pool.push((240 + cp / 262144) as u8);
+            self.d.pool.push((128 + (cp / 4096) % 64) as u8);
+            self.d.pool.push((128 + (cp / 64) % 64) as u8);
+            self.d.pool.push((128 + cp % 64) as u8);
+        }
+    }
+
+    fn string_into_pool(&mut self) -> bool {
+        self.at += 1;
+        loop {
+            if self.at >= self.src.len() {
+                self.fail(String.from("a string is not closed"));
+                return false;
+            }
+            let c = self.src[self.at];
+            if c == 34 {
+                self.at += 1;
+                return true;
+            }
+            if c < 32 {
+                self.fail(String.from("a control character inside a string must be escaped"));
+                return false;
+            }
+            if c != 92 {
+                let mut n: u64 = 1;
+                if c >= 128 { n = bytes.utf8_len(c, self.ahead(1), self.ahead(2), self.ahead(3)); }
+                if n == 0 {
+                    self.fail(String.from("the text is not UTF-8"));
+                    return false;
+                }
+                let mut k: u64 = 0;
+                while k < n {
+                    self.d.pool.push(self.src[self.at + k]);
+                    k += 1;
+                }
+                self.at += n;
+                continue;
+            }
+            self.at += 1;
+            if self.at >= self.src.len() {
+                self.fail(String.from("a string is not closed"));
+                return false;
+            }
+            let e = self.src[self.at];
+            self.at += 1;
+            if e == 34 || e == 92 || e == 47 { self.d.pool.push(e); }
+            else if e == 98 { self.d.pool.push(8); }
+            else if e == 102 { self.d.pool.push(12); }
+            else if e == 110 { self.d.pool.push(10); }
+            else if e == 114 { self.d.pool.push(13); }
+            else if e == 116 { self.d.pool.push(9); }
+            else if e == 117 {
+                let mut cp = self.hex4();
+                if cp < 0 {
+                    self.fail(String.from("`\\u` needs four hexadecimal digits"));
+                    return false;
+                }
+                if cp >= 55296 && cp < 56320 {
+                    // A high surrogate must be followed by a low one.
+                    let mut low: i64 = -1;
+                    if self.at + 1 < self.src.len() && self.src[self.at] == 92 && self.src[self.at + 1] == 117 {
+                        self.at += 2;
+                        low = self.hex4();
+                    }
+                    if low < 56320 || low > 57343 {
+                        self.fail(String.from("a `\\u` surrogate has no partner"));
+                        return false;
+                    }
+                    cp = 65536 + (cp - 55296) * 1024 + (low - 56320);
+                } else if cp >= 56320 && cp < 57344 {
+                    self.fail(String.from("a `\\u` surrogate has no partner"));
+                    return false;
+                }
+                self.push_scalar(cp as u32);
+            } else {
+                self.at -= 1;
+                self.fail(String.from("unknown escape in a string"));
+                return false;
+            }
+        }
+    }
+
+    fn digits(&mut self) -> bool {
+        if self.peek() < 48 || self.peek() > 57 { return false; }
+        while self.peek() >= 48 && self.peek() <= 57 { self.at += 1; }
+        true
+    }
+
+    fn number(&mut self) -> i64 {
+        let start = self.at;
+        if self.peek() == 45 { self.at += 1; }
+        if self.peek() == 48 {
+            self.at += 1;
+        } else if !self.digits() {
+            return self.fail(String.from("expected a value"));
+        }
+        if self.peek() == 46 {
+            self.at += 1;
+            if !self.digits() { return self.fail(String.from("a number needs digits after `.`")); }
+        }
+        if self.peek() == 101 || self.peek() == 69 {
+            self.at += 1;
+            if self.peek() == 43 || self.peek() == 45 { self.at += 1; }
+            if !self.digits() { return self.fail(String.from("a number needs digits in its exponent")); }
+        }
+        let id = self.node(2);
+        self.d.a[id as u64] = self.d.pool.len() as i64;
+        let mut i = start;
+        while i < self.at {
+            self.d.pool.push(self.src[i]);
+            i += 1;
+        }
+        self.d.b[id as u64] = self.d.pool.len() as i64;
+        id
+    }
+
+    fn append(&mut self, parent: i64, child: i64) {
+        let p = parent as u64;
+        if self.d.first[p] < 0 {
+            self.d.first[p] = child;
+        } else {
+            let l = self.d.last[p] as u64;
+            self.d.next[l] = child;
+        }
+        self.d.last[p] = child;
+        self.d.count[p] += 1;
+    }
+
+    fn value(&mut self) -> i64 {
+        self.ws();
+        if self.d.kind.len() >= self.node_limit { return self.fail(String.from("JSON node limit exceeded")); }
+        let c = self.peek();
+        if c < 0 { return self.fail(String.from("expected a value, found the end of the text")); }
+        if c == 34 {
+            let id = self.node(3);
+            let start = self.d.pool.len();
+            if !self.string_into_pool() { return -1; }
+            self.d.a[id as u64] = start as i64;
+            self.d.b[id as u64] = self.d.pool.len() as i64;
+            return id;
+        }
+        if c == 123 || c == 91 {
+            if self.depth >= self.depth_limit { return self.fail(String.from("arrays and objects are nested too deeply")); }
+            self.depth += 1;
+            let mut id: i64 = -1;
+            if c == 123 { id = self.object(); } else { id = self.array(); }
+            self.depth -= 1;
+            return id;
+        }
+        if c == 116 {
+            if !self.word(String.from("true")) { return self.fail(String.from("expected a value")); }
+            let id = self.node(1);
+            self.d.a[id as u64] = 1;
+            return id;
+        }
+        if c == 102 {
+            if !self.word(String.from("false")) { return self.fail(String.from("expected a value")); }
+            return self.node(1);
+        }
+        if c == 110 {
+            if !self.word(String.from("null")) { return self.fail(String.from("expected a value")); }
+            return self.node(0);
+        }
+        return self.number();
+    }
+
+    // Compare decoded key bytes, not escape spelling. This deliberately
+    // avoids unbounded quadratic work on adversarial wide objects: every
+    // sibling or byte comparison consumes the strict parser's shared budget.
+    fn unique_key(&mut self, parent: i64, start: u64, end: u64) -> bool {
+        if !self.reject_duplicates { return true; }
+        let mut child = self.d.first[parent as u64];
+        while child >= 0 {
+            if self.duplicate_work == 0 { self.fail(String.from("JSON duplicate-check work limit exceeded")); return false; }
+            self.duplicate_work -= 1;
+            let old_start = self.d.k0[child as u64] as u64;
+            let old_end = self.d.k1[child as u64] as u64;
+            if old_end - old_start == end - start {
+                let mut same = true;
+                let mut i: u64 = 0;
+                while i < end - start {
+                    if self.duplicate_work == 0 { self.fail(String.from("JSON duplicate-check work limit exceeded")); return false; }
+                    self.duplicate_work -= 1;
+                    if self.d.pool[old_start + i] != self.d.pool[start + i] { same = false; break; }
+                    i += 1;
+                }
+                if same { self.fail(String.from("duplicate JSON object key")); return false; }
+            }
+            child = self.d.next[child as u64];
+        }
+        return true;
+    }
+
+    fn object(&mut self) -> i64 {
+        let id = self.node(5);
+        self.at += 1;
+        self.ws();
+        if self.peek() == 125 {
+            self.at += 1;
+            return id;
+        }
+        loop {
+            self.ws();
+            if self.peek() != 34 { return self.fail(String.from("expected a key in double quotes")); }
+            let k0 = self.d.pool.len();
+            if !self.string_into_pool() { return -1; }
+            let k1 = self.d.pool.len();
+            if !self.unique_key(id, k0, k1) { return -1; }
+            self.ws();
+            if self.peek() != 58 { return self.fail(String.from("expected `:` after a key")); }
+            self.at += 1;
+            let v = self.value();
+            if v < 0 { return -1; }
+            self.d.k0[v as u64] = k0 as i64;
+            self.d.k1[v as u64] = k1 as i64;
+            self.append(id, v);
+            self.ws();
+            let d = self.peek();
+            if d == 44 {
+                self.at += 1;
+                continue;
+            }
+            if d == 125 {
+                self.at += 1;
+                break;
+            }
+            return self.fail(String.from("expected `,` or `}}` in an object"));
+        }
+        id
+    }
+
+    fn array(&mut self) -> i64 {
+        let id = self.node(4);
+        self.at += 1;
+        self.ws();
+        if self.peek() == 93 {
+            self.at += 1;
+            return id;
+        }
+        loop {
+            let v = self.value();
+            if v < 0 { return -1; }
+            self.append(id, v);
+            self.ws();
+            let d = self.peek();
+            if d == 44 {
+                self.at += 1;
+                continue;
+            }
+            if d == 93 {
+                self.at += 1;
+                break;
+            }
+            return self.fail(String.from("expected `,` or `]` in an array"));
+        }
+        id
+    }
+}
+
+fn empty() -> Doc {
+    Doc {
+        ok: true, error: String.new(), error_at: 0, kind: Vec.new(), a: Vec.new(), b: Vec.new(), k0: Vec.new(),
+        k1: Vec.new(), first: Vec.new(), last: Vec.new(), next: Vec.new(), count: Vec.new(), pool: Vec.new(),
+    }
+}
+
+// Parse a whole JSON text given as bytes.
+fn parse_configured(text: Vec<u8>, max_bytes: u64, max_nodes: u64, max_nesting: u64, reject_duplicates: bool, duplicate_work: u64) -> Doc {
+    let mut depth_limit = max_nesting;
+    if depth_limit > max_depth() { depth_limit = max_depth(); }
+    let mut p = Parser { src: text, at: 0, depth: 0, depth_limit: depth_limit, node_limit: max_nodes, reject_duplicates: reject_duplicates, duplicate_work: duplicate_work, d: empty() };
+    if p.src.len() > max_bytes {
+        p.fail(String.from("JSON input byte limit exceeded"));
+        return p.d;
+    }
+    let root = p.value();
+    if root >= 0 {
+        p.ws();
+        if p.at < p.src.len() { p.fail(String.from("unexpected text after the value")); }
+    }
+    p.d
+}
+
+// Compatibility parser: preserves the original last-key-wins lookup policy.
+pub fn parse_bytes(text: Vec<u8>) -> Doc {
+    parse_configured(text, 18446744073709551615, 18446744073709551615, max_depth(), false, 0)
+}
+
+// Bounded parser for untrusted input with configurable, document-wide limits.
+// For strict duplicate rejection, duplicate_work counts sibling and byte comparisons.
+// All limits are inclusive; max_nesting cannot exceed the original hard cap 200.
+pub fn parse_bytes_bounded(text: Vec<u8>, max_bytes: u64, max_nodes: u64, max_nesting: u64, reject_duplicates: bool, duplicate_work: u64) -> Doc {
+    parse_configured(text, max_bytes, max_nodes, max_nesting, reject_duplicates, duplicate_work)
+}
+pub fn parse_bounded(text: String, max_bytes: u64, max_nodes: u64, max_nesting: u64, reject_duplicates: bool, duplicate_work: u64) -> Doc {
+    // Reject huge Strings before converting them to a byte vector.
+    if text.len() > max_bytes {
+        let mut d = empty();
+        d.ok = false;
+        d.error = String.from("JSON input byte limit exceeded");
+        return d;
+    }
+    parse_configured(bytes.of(text), max_bytes, max_nodes, max_nesting, reject_duplicates, duplicate_work)
+}
+
+// Parse a whole JSON text. Look at `ok` before using the result.
+pub fn parse(text: String) -> Doc {
+    parse_bytes(bytes.of(text))
+}
+
+fn hex_digit(n: u8) -> char {
+    if n < 10 { return (48 + n) as char; }
+    (87 + n) as char
+}
+
+// Whether the byte `c` must be written as an escape inside a JSON string.
+fn escaped(c: u8) -> bool { c < 32 || c == 34 || c == 92 || c == 127 }
+
+// The escape for a byte that `escaped` accepts.
+fn escape(c: u8) -> String {
+    if c == 34 { return String.from("\\\""); }
+    if c == 92 { return String.from("\\\\"); }
+    if c == 10 { return String.from("\\n"); }
+    if c == 13 { return String.from("\\r"); }
+    if c == 9 { return String.from("\\t"); }
+    let mut out = String.from("\\u00");
+    out.push(hex_digit(c / 16));
+    out.push(hex_digit(c % 16));
+    out
+}
+
+// `s` as a JSON string literal, quotes included: `"`, `\` and control
+// characters are escaped.
+pub fn quote(s: String) -> String {
+    let mut out = String.from("\"");
+    let mut i: u64 = 0;
+    let mut clean: u64 = 0;
+    while i < s.len() {
+        let c = s.byte(i);
+        if escaped(c) {
+            out.push_str(s.slice(clean, i));
+            out.push_str(escape(c));
+            clean = i + 1;
+        }
+        i += 1;
+    }
+    out.push_str(s.slice(clean, s.len()));
+    out.push('"');
+    out
+}
+
+impl Doc {
+    // The root node: 0, or -1 when the text was not valid.
+    pub fn root(&self) -> i64 {
+        if self.ok && self.kind.len() > 0 { return 0; }
+        return -1;
+    }
+
+    fn valid(&self, node: i64) -> bool {
+        self.ok && node >= 0 && (node as u64) < self.kind.len()
+    }
+
+    // The kind of `node` (`json.string_kind()` and so on), or -1.
+    pub fn kind_of(&self, node: i64) -> i64 {
+        if !self.valid(node) { return -1; }
+        self.kind[node as u64]
+    }
+
+    pub fn exists(&self, node: i64) -> bool { self.valid(node) }
+    pub fn is_null(&self, node: i64) -> bool { self.kind_of(node) == 0 }
+    pub fn is_bool(&self, node: i64) -> bool { self.kind_of(node) == 1 }
+    pub fn is_number(&self, node: i64) -> bool { self.kind_of(node) == 2 }
+    pub fn is_string(&self, node: i64) -> bool { self.kind_of(node) == 3 }
+    pub fn is_array(&self, node: i64) -> bool { self.kind_of(node) == 4 }
+    pub fn is_object(&self, node: i64) -> bool { self.kind_of(node) == 5 }
+
+    // Bytes `from..to` of the pool as text. The parser only stores UTF-8.
+    fn pooled(&self, from: u64, to: u64) -> String {
+        let mut out = String.new();
+        let mut i = from;
+        while i < to {
+            let c = self.pool[i];
+            if c < 128 {
+                out.push(c as char);
+                i += 1;
+                continue;
+            }
+            let mut b1: i64 = -1;
+            let mut b2: i64 = -1;
+            let mut b3: i64 = -1;
+            if i + 1 < to { b1 = self.pool[i + 1] as i64; }
+            if i + 2 < to { b2 = self.pool[i + 2] as i64; }
+            if i + 3 < to { b3 = self.pool[i + 3] as i64; }
+            let n = bytes.utf8_len(c, b1, b2, b3);
+            if n == 0 {
+                out.push(65533 as u32 as char);
+                i += 1;
+            } else {
+                out.push(bytes.utf8_scalar(n, c, b1, b2, b3) as char);
+                i += n;
+            }
+        }
+        out
+    }
+
+    fn key_is(&self, c: u64, key: String) -> bool {
+        let from = self.k0[c] as u64;
+        let to = self.k1[c] as u64;
+        if to - from != key.len() { return false; }
+        let mut i: u64 = 0;
+        while i < key.len() {
+            if self.pool[from + i] != key.byte(i) { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    // The member of object `node` called `key`, or -1. When a key appears
+    // more than once, the last one counts.
+    pub fn get(&self, node: i64, key: String) -> i64 {
+        if !self.is_object(node) { return -1; }
+        let mut found: i64 = -1;
+        let mut c = self.first[node as u64];
+        while c >= 0 {
+            if self.key_is(c as u64, key) { found = c; }
+            c = self.next[c as u64];
+        }
+        found
+    }
+
+    // Element `i` of array `node` or member `i` of object `node`, or -1.
+    pub fn at(&self, node: i64, i: u64) -> i64 {
+        if !self.is_array(node) && !self.is_object(node) { return -1; }
+        let mut c = self.first[node as u64];
+        let mut k: u64 = 0;
+        while c >= 0 {
+            if k == i { return c; }
+            k += 1;
+            c = self.next[c as u64];
+        }
+        return -1;
+    }
+
+    // The first element or member of `node`, and the one after `child`; -1
+    // at the end. Walking with these is faster than `at` for long arrays.
+    pub fn first_child(&self, node: i64) -> i64 {
+        if !self.is_array(node) && !self.is_object(node) { return -1; }
+        self.first[node as u64]
+    }
+
+    pub fn next_sibling(&self, child: i64) -> i64 {
+        if !self.valid(child) { return -1; }
+        self.next[child as u64]
+    }
+
+    // How many elements an array or members an object has; 0 for the rest.
+    pub fn len(&self, node: i64) -> u64 {
+        if !self.is_array(node) && !self.is_object(node) { return 0; }
+        self.count[node as u64] as u64
+    }
+
+    // The key of a member of an object; empty for anything else.
+    pub fn key(&self, member: i64) -> String {
+        if !self.valid(member) { return String.new(); }
+        self.pooled(self.k0[member as u64] as u64, self.k1[member as u64] as u64)
+    }
+
+    // The value of a bool node; false for anything else.
+    pub fn as_bool(&self, node: i64) -> bool {
+        self.is_bool(node) && self.a[node as u64] == 1
+    }
+
+    // The text of a string node; empty for anything else.
+    pub fn as_string(&self, node: i64) -> String {
+        if !self.is_string(node) { return String.new(); }
+        self.pooled(self.a[node as u64] as u64, self.b[node as u64] as u64)
+    }
+
+    // A number exactly as it was written, such as `-1.50e3`; empty for
+    // anything else.
+    pub fn number_text(&self, node: i64) -> String {
+        if !self.is_number(node) { return String.new(); }
+        self.pooled(self.a[node as u64] as u64, self.b[node as u64] as u64)
+    }
+
+    // Whether a number node is written without a fraction or an exponent and
+    // fits in an `i64`.
+    pub fn is_int(&self, node: i64) -> bool {
+        if !self.is_number(node) { return false; }
+        let mut i = self.a[node as u64] as u64;
+        let end = self.b[node as u64] as u64;
+        let negative = self.pool[i] == 45;
+        if negative { i += 1; }
+        if end - i > 19 { return false; }
+        let mut v: u64 = 0;
+        while i < end {
+            let c = self.pool[i];
+            if c < 48 || c > 57 { return false; }
+            // 19 digits can pass an i64: stop before they overflow.
+            if v > 922337203685477580 { return false; }
+            v = v * 10 + (c - 48) as u64;
+            i += 1;
+        }
+        if negative { return v <= 9223372036854775808; }
+        v <= 9223372036854775807
+    }
+
+    // The value of a number node that `is_int`. A number with a fraction or
+    // an exponent gives `as_float` cut toward zero, and 0 when that does not
+    // fit. 0 for anything that is not a number.
+    pub fn as_int(&self, node: i64) -> i64 {
+        if !self.is_number(node) { return 0; }
+        if !self.is_int(node) {
+            let f = self.as_float(node);
+            if f > -9000000000000000000.0 && f < 9000000000000000000.0 { return f as i64; }
+            return 0;
+        }
+        let mut i = self.a[node as u64] as u64;
+        let end = self.b[node as u64] as u64;
+        let negative = self.pool[i] == 45;
+        if negative { i += 1; }
+        // Built as a negative number, which has room for the smallest i64.
+        let mut v: i64 = 0;
+        while i < end {
+            v = v * 10 - (self.pool[i] - 48) as i64;
+            i += 1;
+        }
+        if negative { return v; }
+        0 - v
+    }
+
+    // The value of a number node as a float; 0.0 for anything else. The
+    // result is the nearest float for numbers of up to 15 digits and may be
+    // off in the last place for longer ones.
+    pub fn as_float(&self, node: i64) -> f64 {
+        if !self.is_number(node) { return 0.0; }
+        let mut i = self.a[node as u64] as u64;
+        let end = self.b[node as u64] as u64;
+        let negative = self.pool[i] == 45;
+        if negative { i += 1; }
+        let mut v: f64 = 0.0;
+        let mut scale: i64 = 0;
+        let mut seen_dot = false;
+        while i < end {
+            let c = self.pool[i];
+            if c == 46 {
+                seen_dot = true;
+            } else if c >= 48 && c <= 57 {
+                v = v * 10.0 + (c - 48) as f64;
+                if seen_dot { scale -= 1; }
+            } else {
+                break;
+            }
+            i += 1;
+        }
+        if i < end {
+            // The exponent.
+            i += 1;
+            let mut minus = false;
+            if self.pool[i] == 45 { minus = true; i += 1; } else if self.pool[i] == 43 { i += 1; }
+            let mut e: i64 = 0;
+            while i < end {
+                if e < 100000 { e = e * 10 + (self.pool[i] - 48) as i64; }
+                i += 1;
+            }
+            if minus { scale -= e; } else { scale += e; }
+        }
+        let mut steps = scale;
+        if steps > 400 { steps = 400; }
+        if steps < -400 { steps = -400; }
+        while steps > 0 {
+            v = v * 10.0;
+            steps -= 1;
+        }
+        while steps < 0 {
+            v = v / 10.0;
+            steps += 1;
+        }
+        if negative { return 0.0 - v; }
+        v
+    }
+
+    // The node reached from the root by `path`: keys and array positions
+    // separated by `.`, as in `data.items.0.name`. -1 when a step is missing.
+    // A key that itself contains `.` needs `get`.
+    pub fn find(&self, path: String) -> i64 {
+        let mut node = self.root();
+        if path.len() == 0 { return node; }
+        let p = bytes.of(path);
+        let mut from: u64 = 0;
+        let mut i: u64 = 0;
+        while i <= p.len() {
+            if i == p.len() || p[i] == 46 {
+                let step = bytes.sub(p, from, i);
+                from = i + 1;
+                if self.is_array(node) {
+                    let n = bytes.decimal(step);
+                    if n < 0 { return -1; }
+                    node = self.at(node, n as u64);
+                } else {
+                    node = self.get(node, bytes.text(step));
+                }
+                if node < 0 { return -1; }
+            }
+            i += 1;
+        }
+        node
+    }
+
+    // Shorthands for a value at a path; see `find`.
+    pub fn text(&self, path: String) -> String { self.as_string(self.find(path)) }
+    pub fn int(&self, path: String) -> i64 { self.as_int(self.find(path)) }
+    pub fn flag(&self, path: String) -> bool { self.as_bool(self.find(path)) }
+    pub fn has(&self, path: String) -> bool { self.find(path) >= 0 }
+
+    // `node` and everything below it as compact JSON text.
+    pub fn write(&self, node: i64) -> String {
+        let mut out = String.new();
+        if !self.valid(node) { return out; }
+        // A walk without recursion: `stack` holds the next child to write of
+        // every open array or object.
+        let mut stack: Vec<i64> = Vec.new();
+        let mut owners: Vec<i64> = Vec.new();
+        let mut current = node;
+        loop {
+            // Write `current`; open it when it is a container.
+            let k = self.kind[current as u64];
+            let mut opened = false;
+            if k == 0 { out.push_str("null"); }
+            else if k == 1 { if self.a[current as u64] == 1 { out.push_str("true"); } else { out.push_str("false"); } }
+            else if k == 2 { out.push_str(self.number_text(current)); }
+            else if k == 3 { out.push_str(quote(self.pooled(self.a[current as u64] as u64, self.b[current as u64] as u64))); }
+            else {
+                if k == 4 { out.push('['); } else { out.push('{'); }
+                stack.push(self.first[current as u64]);
+                owners.push(current);
+                opened = true;
+            }
+            // Move to the next node to write, closing finished containers.
+            let mut moved = false;
+            while stack.len() > 0 {
+                let top = stack.len() - 1;
+                let child = stack[top];
+                let owner = owners[top];
+                if child < 0 {
+                    if self.kind[owner as u64] == 4 { out.push(']'); } else { out.push('}'); }
+                    stack.pop();
+                    owners.pop();
+                    continue;
+                }
+                if child != self.first[owner as u64] { out.push(','); }
+                if self.kind[owner as u64] == 5 {
+                    out.push_str(quote(self.pooled(self.k0[child as u64] as u64, self.k1[child as u64] as u64)));
+                    out.push(':');
+                }
+                stack[top] = self.next[child as u64];
+                current = child;
+                moved = true;
+                break;
+            }
+            if !moved { break; }
+            if opened { continue; }
+        }
+        out
+    }
+}
+
+// ---- writing ----
+
+// A JSON object under construction. Each `set_` method returns the object
+// with one more member; `end` gives the text. Keys are written in the order
+// they are set, and setting a key twice writes it twice.
+pub struct Object {
+    text: String,
+    empty: bool,
+}
+
+pub fn object() -> Object { Object { text: String.from("{{"), empty: true } }
+
+impl Object {
+    // A member whose value is JSON text already, such as the `end()` of
+    // another object or array. The text is not checked.
+    pub fn set_raw(self, key: String, value: String) -> Object {
+        let mut out = self;
+        if !out.empty { out.text.push(','); }
+        out.empty = false;
+        out.text.push_str(quote(key));
+        out.text.push(':');
+        out.text.push_str(value);
+        out
+    }
+
+    pub fn set_string(self, key: String, value: String) -> Object { self.set_raw(key, quote(value)) }
+
+    pub fn set_int(self, key: String, value: i64) -> Object {
+        let text: String = "{value}";
+        self.set_raw(key, text)
+    }
+
+    // A float; NaN and the infinities, which JSON cannot spell, become null.
+    pub fn set_float(self, key: String, value: f64) -> Object { self.set_raw(key, float_text(value)) }
+
+    pub fn set_bool(self, key: String, value: bool) -> Object {
+        if value { return self.set_raw(key, String.from("true")); }
+        self.set_raw(key, String.from("false"))
+    }
+
+    pub fn set_null(self, key: String) -> Object { self.set_raw(key, String.from("null")) }
+
+    pub fn end(self) -> String {
+        let mut out = self.text;
+        out.push('}');
+        out
+    }
+}
+
+// A JSON array under construction; see `Object`.
+pub struct Array {
+    text: String,
+    empty: bool,
+}
+
+pub fn array() -> Array { Array { text: String.from("["), empty: true } }
+
+impl Array {
+    pub fn add_raw(self, value: String) -> Array {
+        let mut out = self;
+        if !out.empty { out.text.push(','); }
+        out.empty = false;
+        out.text.push_str(value);
+        out
+    }
+
+    pub fn add_string(self, value: String) -> Array { self.add_raw(quote(value)) }
+
+    pub fn add_int(self, value: i64) -> Array {
+        let text: String = "{value}";
+        self.add_raw(text)
+    }
+
+    pub fn add_float(self, value: f64) -> Array { self.add_raw(float_text(value)) }
+
+    pub fn add_bool(self, value: bool) -> Array {
+        if value { return self.add_raw(String.from("true")); }
+        self.add_raw(String.from("false"))
+    }
+
+    pub fn add_null(self) -> Array { self.add_raw(String.from("null")) }
+
+    pub fn end(self) -> String {
+        let mut out = self.text;
+        out.push(']');
+        out
+    }
+}
+
+fn float_text(value: f64) -> String {
+    if value != value || value > 1.7976931348623157e308 || value < -1.7976931348623157e308 {
+        return String.from("null");
+    }
+    let text: String = "{value}";
+    text
+}

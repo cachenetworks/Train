@@ -1,0 +1,8 @@
+freight {
+    name: "crypto",
+    version: "0.1.0",
+    description: "OpenSSL-backed SHA-256, HMAC-SHA256 verification and private random bytes",
+    license: "MIT",
+    keywords: "crypto, sha256, hmac, random",
+    native { crypto: "lib:crypto" }
+}

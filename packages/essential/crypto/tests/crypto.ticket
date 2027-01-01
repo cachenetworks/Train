@@ -1,0 +1,38 @@
+board crypto;
+fn expect(result: Result<Vec<u8>, crypto.Error>, want: Vec<u8>) {
+    match result {
+        Result.Ok(actual) => {
+            assert(actual.len() == want.len());
+            for i in 0..want.len() { assert(actual[i] == want[i]); }
+        },
+        Result.Err(_) => assert(false),
+    };
+}
+fn test_sha_abc() { expect(crypto.sha256(Vec.from([97, 98, 99])), Vec.from([186, 120, 22, 191, 143, 1, 207, 234, 65, 65, 64, 222, 93, 174, 34, 35, 176, 3, 97, 163, 150, 23, 122, 156, 180, 16, 255, 97, 242, 0, 21, 173])); }
+fn test_sha_empty() { expect(crypto.sha256(Vec.new()), Vec.from([227, 176, 196, 66, 152, 252, 28, 20, 154, 251, 244, 200, 153, 111, 185, 36, 39, 174, 65, 228, 100, 155, 147, 76, 164, 149, 153, 27, 120, 82, 184, 85])); }
+fn test_sha_binary() { expect(crypto.sha256(Vec.from([0, 255, 1, 128])), Vec.from([237, 200, 31, 126, 78, 227, 88, 251, 145, 233, 75, 217, 189, 116, 7, 156, 61, 203, 163, 111, 64, 242, 200, 163, 110, 122, 224, 86, 122, 254, 204, 143])); }
+fn test_hmac_rfc4231() { expect(crypto.hmac_sha256(Vec.from([11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11]), Vec.from([72, 105, 32, 84, 104, 101, 114, 101])), Vec.from([176, 52, 76, 97, 216, 219, 56, 83, 92, 168, 175, 206, 175, 11, 241, 43, 136, 29, 194, 0, 201, 131, 61, 167, 38, 233, 55, 108, 46, 50, 207, 247])); }
+fn test_hmac_empty() { expect(crypto.hmac_sha256(Vec.new(), Vec.new()), Vec.from([182, 19, 103, 154, 8, 20, 217, 236, 119, 47, 149, 215, 120, 195, 95, 197, 255, 22, 151, 196, 147, 113, 86, 83, 198, 199, 18, 20, 66, 146, 197, 173])); }
+fn test_hmac_long_key() { expect(crypto.hmac_sha256(Vec.from([170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170]), Vec.from([84, 101, 115, 116, 32, 85, 115, 105, 110, 103, 32, 76, 97, 114, 103, 101, 114, 32, 84, 104, 97, 110, 32, 66, 108, 111, 99, 107, 45, 83, 105, 122, 101, 32, 75, 101, 121, 32, 45, 32, 72, 97, 115, 104, 32, 75, 101, 121, 32, 70, 105, 114, 115, 116])), Vec.from([96, 228, 49, 89, 30, 224, 182, 127, 13, 138, 38, 170, 203, 245, 183, 127, 142, 11, 198, 33, 55, 40, 197, 20, 5, 70, 4, 15, 14, 227, 127, 84])); }
+fn test_verify() {
+    let key: Vec<u8> = Vec.from([107, 101, 121]);
+    let msg: Vec<u8> = Vec.from([109, 101, 115, 115, 97, 103, 101]);
+    let tag: Vec<u8> = Vec.from([110, 158, 242, 155, 117, 255, 252, 91, 122, 186, 229, 39, 213, 143, 218, 219, 47, 228, 46, 114, 25, 1, 25, 118, 145, 115, 67, 6, 95, 88, 237, 74]);
+    match crypto.verify_hmac_sha256(key, msg, tag) { Result.Ok(b) => assert(b), _ => assert(false) };
+    let mut bad = tag;
+    bad[0] = 0;
+    match crypto.verify_hmac_sha256(key, msg, bad) { Result.Ok(b) => assert(!b), _ => assert(false) };
+    match crypto.verify_hmac_sha256(key, msg, Vec.new()) { Result.Ok(b) => assert(!b), _ => assert(false) };
+}
+fn test_random() {
+    match crypto.random_bytes(32) { Result.Ok(b) => assert(b.len() == 32), _ => assert(false) };
+    match crypto.random_bytes(1) { Result.Ok(b) => assert(b.len() == 1), _ => assert(false) };
+    match crypto.random_bytes(0) { Result.Err(crypto.Error.SizeLimit) => {}, _ => assert(false) };
+    match crypto.random_bytes(65537) { Result.Err(crypto.Error.SizeLimit) => {}, _ => assert(false) };
+}
+depart { test_sha_abc(); test_sha_empty(); test_sha_binary(); test_hmac_rfc4231(); test_hmac_empty(); test_hmac_long_key(); test_verify(); test_random(); test_size_limits(); }
+fn test_size_limits() {
+    let mut b: Vec<u8> = Vec.new();
+    for i in 0..1048577 { b.push(1); }
+    match crypto.hmac_sha256(b, Vec.new()) { Result.Err(crypto.Error.SizeLimit) => {}, _ => assert(false) };
+}

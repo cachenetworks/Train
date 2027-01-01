@@ -9,7 +9,7 @@ A portable, **headless** foundation for 2D and 3D games, written in Train. The p
 | game-render | CPU triangle rasterization, RGB target, depth buffer, camera projection |
 
 ## Build and run locally
-Use the released Train 2.5.13. Linux native and clang were both verified locally against 2.5.13: all 13 tickets per backend, local Depot registration, and both independent demos. Historical CI on 2.5.10 also passed Linux, Windows and macOS (Apple Silicon and Intel); the 2.5.13 CI recipe must be run before claiming current-version support on those other platforms. In the GameKit directory:
+Use the released Train 2.5.13. Linux native and clang were both verified locally against 2.5.13: all 13 tickets per backend, local Depot registration, and both independent demos. [Hosted 2.5.13 CI](https://github.com/cachenetworks/Train/actions/runs/53175161431) passed Linux, Windows and macOS (Apple Silicon and Intel) for the headless packages. In the GameKit directory:
 ```sh
 mkdir -p .local-depot
 export TRAIN_DEPOT="$PWD/.local-depot"
@@ -23,6 +23,16 @@ Local publication uses a private Depot; packages are not yet published to the pu
 
 The 3D cube demo outputs a 192 x 192 PPM image in both backends; the output is the same byte for byte on every tested platform. This is a software rasterizer, not a real-time windowed engine.
 
-The optional experimental package game-raylib binds window, input and 3D draw functions. Linux real-window tests passed historically on 2.5.10, while 2.5.13 has passed actual-library link and ABI fixture checks only ([details](RAYLIB_EXPERIMENT.md)).
+The optional experimental package game-raylib binds window, input and 3D draw functions. Linux real-window tests passed on 2.5.13 using Mesa/Xvfb; hardware graphics and Windows/macOS raylib windows remain untested ([details](RAYLIB_EXPERIMENT.md)).
 
 Next: near-plane clipping, texture loading, audio and physics integration.
+
+## Physics extension
+
+The separate `game-physics` package provides deterministic 2D/3D fixed-step
+translational motion, gravity, drag, arena boundaries, restitution and ground
+contacts using game-math and game-collision. Seven tickets passed per backend
+on Linux Train 2.5.13; `physics-demo` installs the package via Depot and
+demonstrates 3D grounded motion. General body-body collision and rotational
+dynamics are outside this initial package. Hosted cross-platform validation
+of the new package is pending.

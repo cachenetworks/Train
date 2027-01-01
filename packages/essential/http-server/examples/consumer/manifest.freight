@@ -1,0 +1,9 @@
+freight {
+    name: "http-smoke",
+    version: "0.1.0",
+    edition: "2026",
+    dependencies {
+        http-server: "0.1.0"
+        net: "0.1.1"
+    }
+}

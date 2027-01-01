@@ -1,0 +1,19 @@
+board validation;
+
+depart {
+    let mut problems = validation.errors();
+    assert(problems.record(String.from("profile.name"), validation.scalars_between(String.from("Ada"), 1, 80)));
+    assert(problems.record(String.from("age"), validation.int_between(200, 0, 130)));
+    assert(problems.record(String.from("profile.email"), validation.email(String.from("not-an-email"))));
+    assert(!problems.is_valid());
+    assert(!problems.truncated());
+    assert(problems.len() == 2);
+    let mut i: u64 = 0;
+    while i < problems.len() {
+        match problems.at(i) {
+            Option.Some(problem) => { say(problem.field); say(problem.code); },
+            Option.None => assert(false),
+        }
+        i += 1;
+    }
+}

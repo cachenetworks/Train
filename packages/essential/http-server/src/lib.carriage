@@ -1,0 +1,272 @@
+carriage http_server;
+board net;
+board bytes;
+
+pub struct Header { pub name: String, pub value: String }
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: Vec<Header>,
+    pub body: Vec<u8>,
+}
+struct Head {
+    method: String,
+    path: String,
+    query: String,
+    headers: Vec<Header>,
+    length: u64,
+    end: u64,
+}
+pub struct Route { pub method: String, pub path: String, pub id: u32 }
+
+pub fn max_header() -> u64 { 16384 }
+pub fn max_body() -> u64 { 65536 }
+pub fn max_response() -> u64 { 16384 }
+fn alpha(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+fn hex(b: u8) -> bool { digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) }
+fn token(b: u8) -> bool {
+    alpha(b) || digit(b) || b == 33 || b == 35 || b == 36 || b == 37 || b == 38 ||
+    b == 39 || b == 42 || b == 43 || b == 45 || b == 46 || b == 94 || b == 95 ||
+    b == 96 || b == 124 || b == 126
+}
+fn lower(s: String) -> String {
+    let mut v: Vec<u8> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if b >= 65 && b <= 90 { v.push(b + 32); } else { v.push(b); }
+        i += 1;
+    }
+    bytes.text(v)
+}
+fn method_ok(s: String) -> bool {
+    s == String.from("GET") || s == String.from("HEAD") || s == String.from("POST") ||
+    s == String.from("PUT") || s == String.from("PATCH") || s == String.from("DELETE") ||
+    s == String.from("OPTIONS")
+}
+// Conservative Host grammar: ASCII DNS labels or IPv4 spelling, optional decimal port.
+// IPv6 literals, userinfo, percent encoding and empty/dashed labels are not supported.
+fn host_ok(s: String) -> bool {
+    if s.len() == 0 || s.len() > 259 { return false; }
+    let mut i: u64 = 0;
+    let mut label: u64 = 0;
+    while i < s.len() && s.byte(i) != 58 {
+        let b = s.byte(i);
+        if b == 46 {
+            if label == 0 || s.byte(i - 1) == 45 { return false; }
+            label = 0;
+        } else {
+            if !alpha(b) && !digit(b) && b != 45 { return false; }
+            if label == 0 && b == 45 { return false; }
+            label += 1;
+            if label > 63 { return false; }
+        }
+        i += 1;
+    }
+    if i == 0 || label == 0 || i > 253 || s.byte(i - 1) == 45 { return false; }
+    if i == s.len() { return true; }
+    i += 1;
+    if i == s.len() { return false; }
+    let mut port: u64 = 0;
+    while i < s.len() {
+        if !digit(s.byte(i)) { return false; }
+        port = port * 10 + (s.byte(i) - 48) as u64;
+        if port > 65535 { return false; }
+        i += 1;
+    }
+    port > 0
+}
+fn target_ok(s: String) -> bool {
+    if s.len() == 0 || s.len() > 2048 || s.byte(0) != 47 { return false; }
+    if s.len() > 1 && s.byte(1) == 47 { return false; }
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if b == 37 {
+            if i + 2 >= s.len() || !hex(s.byte(i + 1)) || !hex(s.byte(i + 2)) { return false; }
+            i += 3;
+        } else {
+            // raw URI ASCII, never normalise, decode, or treat backslashes as slashes
+            if !alpha(b) && !digit(b) && b != 45 && b != 46 && b != 95 && b != 126 &&
+               b != 33 && b != 36 && b != 38 && b != 39 && b != 40 && b != 41 &&
+               b != 42 && b != 43 && b != 44 && b != 59 && b != 61 && b != 58 &&
+               b != 64 && b != 47 && b != 63 { return false; }
+            i += 1;
+        }
+    }
+    true
+}
+fn end_head(v: Vec<u8>) -> u64 {
+    let mut i: u64 = 0;
+    while i + 3 < v.len() && i + 4 <= max_header() {
+        if v[i] == 13 && v[i+1] == 10 && v[i+2] == 13 && v[i+3] == 10 { return i+4; }
+        i += 1;
+    }
+    0
+}
+fn line_end(s: String, start: u64) -> u64 {
+    let mut i = start;
+    while i + 1 < s.len() {
+        if s.byte(i) == 13 && s.byte(i+1) == 10 { return i; }
+        i += 1;
+    }
+    s.len()
+}
+fn parse_head(v: Vec<u8>, end: u64) -> Result<Head, String> {
+    let mut raw: Vec<u8> = Vec.new();
+    let mut i: u64 = 0;
+    while i < end {
+        let b = v[i];
+        if b == 13 {
+            if i+1 >= end || v[i+1] != 10 { return Result.Err(String.from("bare CR")); }
+        } else {
+            if b == 10 {
+                if i == 0 || v[i-1] != 13 { return Result.Err(String.from("bare LF")); }
+            } else {
+                if b != 9 && (b < 32 || b > 126) { return Result.Err(String.from("non-ASCII or control in headers")); }
+            }
+        }
+        raw.push(b);
+        i += 1;
+    }
+    let s = bytes.text(raw);
+    let stop = line_end(s, 0);
+    let mut a: u64 = 0;
+    while a < stop && s.byte(a) != 32 { a += 1; }
+    if a == 0 || a >= stop { return Result.Err(String.from("bad request line")); }
+    let mut b = a + 1;
+    while b < stop && s.byte(b) != 32 { b += 1; }
+    if b == a+1 || b >= stop { return Result.Err(String.from("bad request line")); }
+    let method = s.slice(0,a);
+    let target = s.slice(a+1,b);
+    if !method_ok(method) || !target_ok(target) || s.slice(b+1,stop) != String.from("HTTP/1.1") {
+        return Result.Err(String.from("unsupported method, target or HTTP version"));
+    }
+    let mut q: u64 = 0;
+    while q < target.len() && target.byte(q) != 63 { q += 1; }
+    let path = target.slice(0,q);
+    let mut query = String.new();
+    if q < target.len() { query = target.slice(q+1,target.len()); }
+    let mut headers: Vec<Header> = Vec.new();
+    let mut has_host = false;
+    let mut has_length = false;
+    let mut length: u64 = 0;
+    let mut pos = stop + 2;
+    while pos + 2 < end {
+        let e = line_end(s,pos);
+        if e == pos || e >= end || headers.len() >= 64 { return Result.Err(String.from("bad or excessive headers")); }
+        let mut colon = pos;
+        while colon < e && s.byte(colon) != 58 {
+            if !token(s.byte(colon)) { return Result.Err(String.from("invalid header name")); }
+            colon += 1;
+        }
+        if colon == pos || colon == e { return Result.Err(String.from("missing header colon")); }
+        let name = lower(s.slice(pos,colon));
+        let mut first = colon+1;
+        let mut last = e;
+        while first < last && (s.byte(first) == 32 || s.byte(first) == 9) { first += 1; }
+        while last > first && (s.byte(last-1) == 32 || s.byte(last-1) == 9) { last -= 1; }
+        let value = s.slice(first,last);
+        if name == String.from("transfer-encoding") || name == String.from("upgrade") ||
+           name == String.from("expect") || name == String.from("trailer") {
+            return Result.Err(String.from("unsupported framing or upgrade header"));
+        }
+        if name == String.from("host") {
+            if has_host || !host_ok(value) { return Result.Err(String.from("invalid or duplicate Host")); }
+            has_host = true;
+        }
+        if name == String.from("content-length") {
+            if has_length || value.len() == 0 { return Result.Err(String.from("duplicate or empty Content-Length")); }
+            has_length = true;
+            let mut j: u64 = 0;
+            while j < value.len() {
+                if !digit(value.byte(j)) { return Result.Err(String.from("invalid Content-Length")); }
+                length = length * 10 + (value.byte(j)-48) as u64;
+                if length > max_body() { return Result.Err(String.from("body exceeds limit")); }
+                j += 1;
+            }
+        }
+        headers.push(Header { name: name, value: value });
+        pos = e + 2;
+    }
+    if !has_host || pos+2 != end { return Result.Err(String.from("missing Host or malformed header end")); }
+    Result.Ok(Head { method: method, path: path, query: query, headers: headers, length: length, end: end })
+}
+fn finish(h: Head, v: Vec<u8>) -> Result<Request, String> {
+    if v.len() != h.end + h.length { return Result.Err(String.from("incomplete body or extra request bytes")); }
+    let mut body: Vec<u8> = Vec.new();
+    let mut i = h.end;
+    while i < v.len() { body.push(v[i]); i += 1; }
+    Result.Ok(Request { method: h.method, path: h.path, query: h.query, headers: h.headers, body: body })
+}
+pub fn parse_request(v: Vec<u8>) -> Result<Request, String> {
+    if v.len() > max_header() + max_body() { return Result.Err(String.from("request exceeds limit")); }
+    let e = end_head(v);
+    if e == 0 { return Result.Err(String.from("missing bounded header terminator")); }
+    match parse_head(v,e) {
+        Result.Ok(h) => finish(h,v),
+        Result.Err(err) => Result.Err(err),
+    }
+}
+pub fn route(req: Request, routes: Vec<Route>) -> Option<u32> {
+    let mut i: u64 = 0;
+    while i < routes.len() {
+        if routes[i].method == req.method && routes[i].path == req.path { return Option.Some(routes[i].id); }
+        i += 1;
+    }
+    Option.None
+}
+// Reads no more than 128 chunks, each with at most a 250ms idle wait.
+// A connection is never reusable; the caller must close it after one request.
+pub fn read_request(conn: net.Conn) -> Result<Request, String> {
+    let mut v: Vec<u8> = Vec.new();
+    let mut count: u64 = 0;
+    let mut end: u64 = 0;
+    while end == 0 {
+        if count >= 128 || v.len() >= max_header() { return Result.Err(String.from("header/read limit")); }
+        let d = conn.read(4096,250);
+        if !d.ok || d.closed { return Result.Err(String.from("connection closed or read timeout")); }
+        count += 1;
+        let mut i: u64 = 0;
+        while i < d.bytes.len() { v.push(d.bytes[i]); i += 1; }
+        end = end_head(v);
+    }
+    match parse_head(v,end) {
+        Result.Err(e) => Result.Err(e),
+        Result.Ok(h) => {
+            let need = h.end + h.length;
+            while v.len() < need {
+                if count >= 128 { return Result.Err(String.from("body read limit")); }
+                let d = conn.read(need-v.len(),250);
+                if !d.ok || d.closed { return Result.Err(String.from("connection closed or read timeout")); }
+                count += 1;
+                let mut i: u64 = 0;
+                while i < d.bytes.len() { v.push(d.bytes[i]); i += 1; }
+            }
+            finish(h,v)
+        },
+    }
+}
+pub fn response(status: u32, body: String, head_only: bool) -> Result<Vec<u8>, String> {
+    if body.len() > max_response() { return Result.Err(String.from("response exceeds limit")); }
+    let mut reason = String.new();
+    if status == 200 { reason = String.from("OK"); }
+    if status == 201 { reason = String.from("Created"); }
+    if status == 400 { reason = String.from("Bad Request"); }
+    if status == 404 { reason = String.from("Not Found"); }
+    if status == 413 { reason = String.from("Content Too Large"); }
+    if status == 500 { reason = String.from("Internal Server Error"); }
+    if reason.len() == 0 { return Result.Err(String.from("unsupported status")); }
+    let n = body.len();
+    let mut message: String = "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n";
+    if !head_only { message.push_str(body); }
+    Result.Ok(bytes.of(message))
+}
+pub fn send_response(conn: net.Conn, status: u32, body: String, head_only: bool) -> bool {
+    match response(status,body,head_only) {
+        Result.Ok(data) => conn.write(data),
+        Result.Err(_) => false,
+    }
+}

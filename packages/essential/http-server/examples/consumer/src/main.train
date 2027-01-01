@@ -1,0 +1,30 @@
+board http_server;
+board net;
+depart {
+    let mut listener = net.listen(String.from("127.0.0.1"),18357);
+    assert(listener.ok);
+    say("ready");
+    let mut conn = listener.accept(5000);
+    if conn.ok {
+        match http_server.read_request(conn) {
+            Result.Ok(req) => {
+                let head_only = req.method == String.from("HEAD");
+                let mut routes: Vec<http_server.Route> = Vec.new();
+                routes.push(http_server.Route { method: String.from("GET"), path: String.from("/health"), id: 1 });
+                routes.push(http_server.Route { method: String.from("HEAD"), path: String.from("/health"), id: 1 });
+                routes.push(http_server.Route { method: String.from("POST"), path: String.from("/echo"), id: 2 });
+                let size = req.body.len();
+                match http_server.route(req,routes) {
+                    Option.Some(id) => {
+                        if id == 1 { assert(http_server.send_response(conn,200,String.from("ok"),head_only)); }
+                        else { assert(http_server.send_response(conn,200,"bytes: {size}",false)); }
+                    },
+                    Option.None => assert(http_server.send_response(conn,404,String.from("not found"),head_only)),
+                }
+            },
+            Result.Err(_) => { http_server.send_response(conn,400,String.from("bad request"),false); },
+        }
+        conn.close();
+    } else { assert(false); }
+    listener.close();
+}

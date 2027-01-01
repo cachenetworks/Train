@@ -1,0 +1,5 @@
+freight {
+    name: "crypto-consumer",
+    version: "0.1.0",
+    dependencies { crypto: "0.1.0" }
+}

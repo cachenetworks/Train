@@ -1,0 +1,68 @@
+board game_math;
+board game_collision;
+board game_physics;
+fn test_motion2() {
+    let b = game_physics.Body2 { position: game_math.vec2(0.0, 0.0), velocity: game_math.vec2(2.0, 0.0) };
+    let r = match game_physics.step2(b, game_math.vec2(0.0, -8.0), 0.25, 0.0) { Option.Some(v) => v, Option.None => { assert(false); return; } };
+    assert(r.position.x == 0.5 && r.position.y == -0.5 && r.velocity.y == -2.0);
+    let d = match game_physics.step2(b, game_math.vec2(0.0, 0.0), 0.25, 4.0) { Option.Some(v) => v, Option.None => { assert(false); return; } };
+    assert(d.velocity.x == 1.0 && d.position.x == 0.25);
+}
+fn test_motion3() {
+    let b = game_physics.Body3 { position: game_math.vec3(0.0, 0.0, 0.0), velocity: game_math.vec3(0.0, 0.0, 2.0) };
+    let r = match game_physics.step3(b, game_math.vec3(0.0, -8.0, 0.0), 0.25, 0.0) { Option.Some(v) => v, Option.None => { assert(false); return; } };
+    assert(r.position.y == -0.5 && r.position.z == 0.5 && r.velocity.y == -2.0);
+}
+fn test_rest2() {
+    let bounds = game_collision.Aabb2 { low: game_math.vec2(-10.0, 0.0), high: game_math.vec2(10.0, 10.0) };
+    let mut b = game_physics.Body2 { position: game_math.vec2(0.0, 1.0), velocity: game_math.vec2(1.0, 0.0) };
+    for i in 0..4 {
+        let r = match game_physics.step_in2(b, game_math.vec2(0.0,-8.0),0.25,0.0,game_math.vec2(0.5,0.5),bounds,0.0) { Option.Some(v)=>v, Option.None=>{assert(false);return;} };
+        b = r.body;
+        assert(b.position.y == 0.5 && b.velocity.y == 0.0 && r.contact_y == 1);
+        assert(r.contact_x == 0);
+    }
+    assert(b.position.x == 1.0);
+}
+fn test_bounce3() {
+    let b = game_physics.Body3 { position: game_math.vec3(1.0, 1.0, 1.0), velocity: game_math.vec3(-8.0, -8.0, 12.0) };
+    let bounds = game_collision.Aabb3 { low: game_math.vec3(0.0, 0.0, 0.0), high: game_math.vec3(3.0, 3.0, 3.0) };
+    let r = match game_physics.step_in3(b, game_math.vec3(0.0,0.0,0.0),0.25,0.0,game_math.vec3(0.5,0.5,0.5),bounds,0.5) { Option.Some(v)=>v, Option.None=>{assert(false);return;} };
+    assert(r.body.position.x==0.5 && r.body.position.y==0.5 && r.body.position.z==2.5);
+    assert(r.body.velocity.x==4.0 && r.body.velocity.y==4.0 && r.body.velocity.z==-6.0);
+    assert(r.contact_x==1 && r.contact_y==1 && r.contact_z==-1);
+}
+fn test_move_away() {
+    let b = game_physics.Body2 { position: game_math.vec2(0.5, 0.5), velocity: game_math.vec2(0.0, 2.0) };
+    let bounds = game_collision.Aabb2 { low: game_math.vec2(0.0,0.0), high: game_math.vec2(3.0,3.0) };
+    let r=match game_physics.step_in2(b,game_math.vec2(0.0,0.0),0.25,0.0,game_math.vec2(0.5,0.5),bounds,1.0) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(r.body.velocity.y==2.0 && r.body.position.y==1.0 && r.contact_y==0);
+    assert(r.contact_x==1 && r.body.velocity.x==0.0);
+}
+fn test_invalid() {
+    let b = game_physics.Body2 { position: game_math.vec2(1.0, 1.0), velocity: game_math.vec2(0.0, 0.0) };
+    let a = game_math.vec2(0.0,0.0);
+    match game_physics.step2(b,a,0.0,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step2(b,a,0.26,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step2(b,a,0.25,-1.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step2(b,game_math.vec2(1000000000001.0,0.0),0.25,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let bounds=game_collision.Aabb2 {low:game_math.vec2(0.0,0.0),high:game_math.vec2(3.0,3.0)};
+    match game_physics.step_in2(b,a,0.25,0.0,game_math.vec2(1.5,0.0),bounds,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step_in2(b,a,0.25,0.0,game_math.vec2(0.0,0.0),bounds,1.1) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step_in2(b,a,0.25,0.0,game_math.vec2(1.1,0.0),bounds,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let large=game_physics.Body2 {position:game_math.vec2(1000000000000.0,0.0),velocity:game_math.vec2(4.0,0.0)};
+    match game_physics.step2(large,a,0.25,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+
+fn test_invalid3() {
+    let b=game_physics.Body3 {position:game_math.vec3(1.0,1.0,1.0),velocity:game_math.vec3(0.0,0.0,0.0)};
+    let g=game_math.vec3(0.0,-9.81,0.0);
+    let bounds=game_collision.Aabb3 {low:game_math.vec3(0.0,0.0,0.0),high:game_math.vec3(3.0,3.0,3.0)};
+    match game_physics.step3(b,g,0.25,1000001.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step_in3(b,g,0.25,0.0,game_math.vec3(0.0,0.0,-0.1),bounds,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step_in3(b,g,0.25,0.0,game_math.vec3(0.0,0.0,1.5),bounds,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_physics.step_in3(b,g,0.25,0.0,game_math.vec3(0.0,0.0,0.0),bounds,-1.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let inverted=game_collision.Aabb3 {low:game_math.vec3(0.0,0.0,4.0),high:game_math.vec3(3.0,3.0,3.0)};
+    match game_physics.step_in3(b,g,0.25,0.0,game_math.vec3(0.0,0.0,0.0),inverted,0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_motion2();test_motion3();test_rest2();test_bounce3();test_move_away();test_invalid();test_invalid3();}

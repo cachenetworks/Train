@@ -1,0 +1,97 @@
+board validation;
+board railway.text;
+
+fn pass(issue: Option<String>) {
+    match issue { Option.None => {}, Option.Some(code) => { say(code); assert(false); } }
+}
+fn expect(issue: Option<String>, expected: String) {
+    match issue { Option.None => assert(false), Option.Some(code) => assert(code == expected) }
+}
+
+fn test_length() {
+    pass(validation.bytes_between(String.from("é😀"), 6, 6));
+    pass(validation.scalars_between(String.from("é😀"), 2, 2));
+    pass(validation.scalars_between(String.new(), 0, 0));
+    expect(validation.bytes_between(String.from("é"), 0, 1), String.from("too_long"));
+    expect(validation.scalars_between(String.from("é"), 2, 4), String.from("too_short"));
+    expect(validation.scalars_between(String.from("é"), 0, 1), String.from("too_long"));
+    expect(validation.bytes_between(String.new(), 4, 3), String.from("invalid_range"));
+    expect(validation.scalars_between(String.new(), 7, 3), String.from("invalid_range"));
+    expect(validation.scalars_between(text.repeat(String.from("a"), 1048577), 0, 1048577), String.from("input_limit"));
+}
+fn test_range() {
+    pass(validation.int_between(-9223372036854775807 - 1, -9223372036854775807 - 1, 9223372036854775807));
+    pass(validation.uint_between(18446744073709551615, 0, 18446744073709551615));
+    expect(validation.int_between(10, -9, 9), String.from("out_of_range"));
+    expect(validation.uint_between(0, 1, 2), String.from("out_of_range"));
+    expect(validation.int_between(0, 1, -1), String.from("invalid_range"));
+    expect(validation.uint_between(0, 2, 1), String.from("invalid_range"));
+}
+fn test_identifier() {
+    pass(validation.identifier(String.from("_yes9")));
+    expect(validation.identifier(String.new()), String.from("invalid_identifier"));
+    expect(validation.identifier(String.from("1first")), String.from("invalid_identifier"));
+    expect(validation.identifier(String.from("this.is")), String.from("invalid_identifier"));
+    expect(validation.identifier(String.from("aé")), String.from("invalid_identifier"));
+    pass(validation.identifier(text.repeat(String.from("a"), 128)));
+    expect(validation.identifier(text.repeat(String.from("a"), 129)), String.from("invalid_identifier"));
+}
+fn check_email(s: String) { expect(validation.email(s), String.from("invalid_email")); }
+fn test_email() {
+    pass(validation.email(String.from("A.b+tag@example-site.test")));
+    pass(validation.email(String.from("x@a.b")));
+    check_email(String.from("a@example"));
+    check_email(String.from("a@@example.test"));
+    check_email(String.from("a..b@example.test"));
+    check_email(String.from(".a@example.test"));
+    check_email(String.from("a.@example.test"));
+    check_email(String.from("a@-example.test"));
+    check_email(String.from("a@example-.test"));
+    check_email(String.from("a@ex..test"));
+    check_email(String.from("a@example.test."));
+    check_email(String.from("a@ex_ample.test"));
+    check_email(String.from("a@例.test"));
+    check_email(String.from("a@example.test\n"));
+    check_email(String.from("a@example.test\0"));
+    check_email(String.from("a @example.test"));
+    check_email(String.from("a@127.0.0.1 "));
+    let mut long = text.repeat(String.from("a"), 65);
+    long.push_str(String.from("@example.test"));
+    check_email(long);
+    let mut domain = String.from("a@");
+    domain.push_str(text.repeat(String.from("b"), 64));
+    domain.push_str(String.from(".test"));
+    check_email(domain);
+}
+fn test_error_collection() {
+    let mut discarded = validation.errors();
+    assert(!discarded.record(String.from("field"), Option.Some(String.new())));
+    assert(discarded.len() == 0);
+    assert(!discarded.is_valid());
+    assert(discarded.truncated());
+    let mut e = validation.errors();
+    assert(e.is_valid());
+    assert(e.record(String.from("age"), validation.int_between(8, 0, 10)));
+    assert(e.is_valid());
+    assert(e.record(String.from("profile.email"), validation.email(String.from("bad"))));
+    assert(!e.is_valid());
+    assert(e.len() == 1);
+    match e.at(0) {
+        Option.Some(v) => { assert(v.field == String.from("profile.email")); assert(v.code == String.from("invalid_email")); },
+        Option.None => assert(false),
+    }
+    match e.at(1) { Option.None => {}, Option.Some(_) => assert(false) }
+    assert(!e.record(String.from("invalid\nname"), Option.Some(String.from("bad"))));
+    assert(e.truncated());
+    assert(e.len() == 1);
+    let mut i: u64 = 1;
+    while i < 64 {
+        assert(e.record(String.from("field"), Option.Some(String.from("bad"))));
+        i += 1;
+    }
+    assert(e.len() == 64);
+    assert(!e.record(String.from("field"), Option.Some(String.from("bad"))));
+    assert(e.len() == 64);
+    assert(!e.is_valid());
+}
+depart { test_length(); test_range(); test_identifier(); test_email(); test_error_collection(); }

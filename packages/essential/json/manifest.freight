@@ -1,0 +1,12 @@
+freight {
+    name: "json",
+    version: "0.1.1",
+    edition: "2026",
+    description: "Read and write JSON: a strict parser with a tree you can walk, and builders for objects and arrays",
+    license: "MIT",
+    keywords: "json, parser, serialization, data",
+
+    dependencies {
+        bytes: "^0.1.0"
+    }
+}

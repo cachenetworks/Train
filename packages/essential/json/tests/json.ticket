@@ -1,0 +1,72 @@
+board json;
+
+fn test_legacy_and_strict() {
+    let s = String.from("{{\"a\":1,\"\\u0061\":2}}");
+    let d = json.parse(s);
+    assert(d.ok);
+    assert(d.int(String.from("a")) == 2);
+    let d2 = json.parse_bounded(s, 100, 10, 10, true, 100);
+    assert(!d2.ok);
+    assert(d2.root() == -1);
+    assert(d2.error == String.from("duplicate JSON object key"));
+}
+fn test_limits() {
+    let s = String.from("[1,2]");
+    assert(json.parse_bounded(s, 5, 3, 1, false, 0).ok);
+    assert(!json.parse_bounded(s, 4, 3, 1, false, 0).ok);
+    assert(!json.parse_bounded(s, 5, 2, 1, false, 0).ok);
+    assert(!json.parse_bounded(s, 5, 3, 0, false, 0).ok);
+    assert(json.parse_bounded(String.from("null"), 4, 1, 0, true, 0).ok);
+    assert(!json.parse_bounded(String.from("null"), 4, 0, 0, true, 0).ok);
+}
+fn test_strict_distinct_keys() {
+    let s = String.from("{{\"a\":1,\"b\":{{\"a\":2}},\"é\":3}}");
+    assert(json.parse_bounded(s, 100, 10, 10, true, 100).ok);
+    assert(!json.parse_bounded(s, 100, 10, 10, true, 0).ok);
+    assert(!json.parse_bounded(String.from("{{\"é\":1,\"\\u00e9\":2}}"), 100, 10, 10, true, 100).ok);
+    assert(!json.parse_bounded(String.from("{{\"\":1,\"\":2}}"), 100, 10, 10, true, 100).ok);
+}
+fn test_strict_unicode_and_grammar() {
+    let d = json.parse(String.from("\"\\uD83D\\uDE82\""));
+    assert(d.ok);
+    assert(d.as_string(d.root()) == String.from("🚂"));
+    assert(!json.parse(String.from("\"\\uD800\"")).ok);
+    assert(!json.parse(String.from("\"\\uDC00\"")).ok);
+    assert(!json.parse(String.from("[1,]")).ok);
+    assert(!json.parse(String.from("01")).ok);
+    assert(!json.parse(String.from("1e+")).ok);
+    assert(!json.parse(String.from("true false")).ok);
+    assert(!json.parse_bytes(Vec.from([34 as u8, 192 as u8, 128 as u8, 34 as u8])).ok);
+}
+fn test_roundtrip() {
+    let s = json.object().set_string(String.from("x"), String.from("🚂\n")).set_int(String.from("i"), -42).end();
+    let d = json.parse_bounded(s, 100, 10, 10, true, 100);
+    assert(d.ok);
+    let d2 = json.parse(d.write(d.root()));
+    assert(d2.ok);
+    assert(d2.text(String.from("x")) == String.from("🚂\n"));
+    assert(d2.int(String.from("i")) == -42);
+}
+fn test_byte_limits_and_inclusive_budget() {
+    let one = Vec.from([91 as u8, 49 as u8, 93 as u8]);
+    assert(json.parse_bytes_bounded(one, 3, 2, 1, true, 0).ok);
+    assert(!json.parse_bytes_bounded(one, 2, 2, 1, true, 0).ok);
+    let s = String.from("{{\"a\":0,\"b\":1}}");
+    assert(json.parse_bounded(s, 100, 3, 1, true, 2).ok);
+    assert(!json.parse_bounded(s, 100, 3, 1, true, 1).ok);
+    let d = json.parse_bounded(s, 100, 3, 1, true, 1);
+    assert(d.error == String.from("JSON duplicate-check work limit exceeded"));
+}
+fn test_hard_nesting_cap() {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < 200 { s.push('['); i += 1; }
+    i = 0;
+    while i < 200 { s.push(']'); i += 1; }
+    assert(json.parse_bounded(s, 400, 200, 200, true, 0).ok);
+    let mut t = String.from("[");
+    t.push_str(s);
+    t.push(']');
+    assert(!json.parse_bounded(t, 402, 201, 201, true, 0).ok);
+}
+depart { test_legacy_and_strict(); test_limits(); test_strict_distinct_keys(); test_strict_unicode_and_grammar(); test_roundtrip(); test_byte_limits_and_inclusive_budget(); test_hard_nesting_cap(); }

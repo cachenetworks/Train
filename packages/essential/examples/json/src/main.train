@@ -1,0 +1,7 @@
+board json;
+depart {
+    let d = json.parse_bounded(String.from("{{\"name\":\"Ada\"}}"),
+                              4096, 100, 16, true, 10000);
+    assert(d.ok);
+    say(d.text(String.from("name")));
+}

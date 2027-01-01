@@ -1,0 +1,9 @@
+freight {
+    name: "game-physics",
+    version: "0.1.0",
+    description: "Fixed-step 2D and 3D translational motion and arena collisions",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, 2d, 3d, physics",
+    dependencies { game-math: "0.1.0", game-collision: "0.1.0" }
+}

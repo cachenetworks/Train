@@ -1,0 +1,80 @@
+board http_server;
+board bytes;
+fn parse(s: String) -> Result<http_server.Request,String> { http_server.parse_request(bytes.of(s)) }
+fn bad(s: String) {
+    match parse(s) { Result.Ok(_) => assert(false), Result.Err(_) => assert(true) }
+}
+fn test_get_route() {
+    match parse(String.from("GET /health?x=1 HTTP/1.1\r\nHoSt: localhost:1234\r\nX-Example:  hi \t\r\n\r\n")) {
+        Result.Ok(req) => {
+            assert(req.path == String.from("/health"));
+            assert(req.query == String.from("x=1"));
+            assert(req.headers[0].name == String.from("host"));
+            assert(req.headers[1].value == String.from("hi"));
+            let mut routes: Vec<http_server.Route> = Vec.new();
+            routes.push(http_server.Route { method: String.from("GET"), path: String.from("/health"), id: 42 });
+            match http_server.route(req,routes) { Option.Some(id) => assert(id == 42), Option.None => assert(false) }
+        },
+        Result.Err(_) => assert(false),
+    }
+}
+fn test_binary_body() {
+    let mut data = bytes.of(String.from("POST /data HTTP/1.1\r\nHost: example.test\r\nContent-Length: 3\r\n\r\n"));
+    data.push(0); data.push(255); data.push(10);
+    match http_server.parse_request(data) {
+        Result.Ok(req) => { assert(req.body.len() == 3); assert(req.body[1] == 255); },
+        Result.Err(_) => assert(false),
+    }
+}
+fn test_ambiguous_framing() {
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"));
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n"));
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1, 1\r\n\r\na"));
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +1\r\n\r\na"));
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\na"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+fn test_header_host_errors() {
+    bad(String.from("GET / HTTP/1.1\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost : x\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: user@x\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x:65536\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: -x.test\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x\r\n folded\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\nHost: x\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x\rX: y\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\r\n"));
+}
+fn test_target_errors() {
+    bad(String.from("GET http://x/ HTTP/1.1\r\nHost: x\r\n\r\n"));
+    bad(String.from("GET /x#frag HTTP/1.1\r\nHost: x\r\n\r\n"));
+    bad(String.from("GET /%ZZ HTTP/1.1\r\nHost: x\r\n\r\n"));
+    bad(String.from("GET //x HTTP/1.1\r\nHost: x\r\n\r\n"));
+    bad(String.from("GET / HTTP/1.0\r\nHost: x\r\n\r\n"));
+    bad(String.from("CONNECT / HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+fn test_limits() {
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999999999999999999\r\n\r\n"));
+    bad(String.from("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 65537\r\n\r\n"));
+    let mut s = String.from("GET / HTTP/1.1\r\nHost: x\r\nX: ");
+    let mut i: u64 = 0;
+    while i < http_server.max_header() { s.push('a'); i += 1; }
+    s.push_str(String.from("\r\n\r\n"));
+    bad(s);
+}
+fn test_response() {
+    match http_server.response(200,String.from("é"),false) {
+        Result.Ok(v) => assert(bytes.text(v) == String.from("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\nConnection: close\r\n\r\né")),
+        Result.Err(_) => assert(false),
+    }
+    match http_server.response(200,String.from("ok"),true) {
+        Result.Ok(v) => assert(bytes.text(v) == String.from("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 2\r\nConnection: close\r\n\r\n")),
+        Result.Err(_) => assert(false),
+    }
+    match http_server.response(101,String.new(),false) { Result.Ok(_) => assert(false), Result.Err(_) => assert(true) }
+}
+depart {
+    test_get_route(); test_binary_body(); test_ambiguous_framing();
+    test_header_host_errors(); test_target_errors(); test_limits(); test_response();
+}

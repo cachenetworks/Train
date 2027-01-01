@@ -39,9 +39,14 @@ jobs:
           echo "TRAIN=$T" >> "$GITHUB_ENV"
       - name: Independent packages and consumers
         run: bash packages/essential/test.sh "$TRAIN" ${{ matrix.backends }}
-      - name: SQLite on Linux LLVM
+      - name: SQLite and OpenSSL on Linux LLVM
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsqlite3-dev
-          bash packages/essential/test.sh "$TRAIN" clang --sqlite
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev libssl-dev
+          bash packages/essential/test.sh "$TRAIN" clang --system
+          cc -Wall -Wextra -Werror packages/essential/crypto/tests/openssl-abi.c -lcrypto -o "$RUNNER_TEMP/openssl-abi"
+          "$RUNNER_TEMP/openssl-abi"
+      - name: HTTP server real loopback (Linux)
+        if: runner.os == 'Linux'
+        run: bash packages/essential/test.sh "$TRAIN" native clang --http

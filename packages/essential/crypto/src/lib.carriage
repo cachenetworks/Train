@@ -1,0 +1,127 @@
+carriage crypto;
+
+// size_t is 64-bit on the supported target (Linux x86-64).
+unsafe extern "C" fn SHA256(data: Ptr<u8>, len: u64, out: Ptr<u8>) -> Ptr<u8>;
+unsafe extern "C" fn EVP_sha256() -> Ptr<u8>;
+unsafe extern "C" fn HMAC(md: Ptr<u8>, key: Ptr<u8>, keylen: i32, data: Ptr<u8>, len: u64, out: Ptr<u8>, outlen: Ptr<u32>) -> Ptr<u8>;
+unsafe extern "C" fn RAND_priv_bytes(out: Ptr<u8>, len: i32) -> i32;
+unsafe extern "C" fn CRYPTO_memcmp(a: Ptr<u8>, b: Ptr<u8>, len: u64) -> i32;
+unsafe extern "C" fn OPENSSL_cleanse(p: Ptr<u8>, len: u64);
+
+pub enum Error { SizeLimit, AllocationFailed, LibraryFailure }
+
+fn copy_in(b: Vec<u8>) -> Ptr<u8> {
+    let p: Ptr<u8> = Ptr.alloc(b.len() + 1);
+    if p.is_null() { return p; }
+    for i in 0..b.len() {
+        unsafe("copy one byte within the allocated buffer") { p.offset(i as i64).write(b[i]); };
+    }
+    p
+}
+
+fn copy_out(p: Ptr<u8>, n: u64) -> Vec<u8> {
+    let mut result: Vec<u8> = Vec.new();
+    for i in 0..n {
+        result.push(unsafe("read one byte of a successfully filled output buffer") { p.offset(i as i64).read() });
+    }
+    result
+}
+
+fn wipe_free(p: Ptr<u8>, n: u64) {
+    if !p.is_null() {
+        unsafe("owned allocated buffer; cleanse then free") {
+            OPENSSL_cleanse(p, n);
+            p.free();
+        };
+    }
+}
+
+pub fn sha256(data: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if data.len() > 16777216 { return Result.Err(Error.SizeLimit); }
+    let input = copy_in(data);
+    let out: Ptr<u8> = Ptr.alloc(32);
+    if input.is_null() || out.is_null() {
+        wipe_free(input, data.len());
+        wipe_free(out, 32);
+        return Result.Err(Error.AllocationFailed);
+    }
+    let ret = unsafe("OpenSSL SHA256 writes 32 bytes to caller output") { SHA256(input, data.len(), out) };
+    wipe_free(input, data.len());
+    if ret.is_null() {
+        wipe_free(out, 32);
+        return Result.Err(Error.LibraryFailure);
+    }
+    let result = copy_out(out, 32);
+    wipe_free(out, 32);
+    Result.Ok(result)
+}
+
+pub fn hmac_sha256(key: Vec<u8>, data: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if key.len() > 1048576 || data.len() > 16777216 { return Result.Err(Error.SizeLimit); }
+    let kp = copy_in(key);
+    let dp = copy_in(data);
+    let out: Ptr<u8> = Ptr.alloc(32);
+    let n: Ptr<u32> = Ptr.alloc(1);
+    if kp.is_null() || dp.is_null() || out.is_null() || n.is_null() {
+        wipe_free(kp, key.len());
+        wipe_free(dp, data.len());
+        wipe_free(out, 32);
+        if !n.is_null() { unsafe("allocated length slot") { n.free(); }; }
+        return Result.Err(Error.AllocationFailed);
+    }
+    let md = unsafe("OpenSSL returns a static SHA256 digest method") { EVP_sha256() };
+    let mut ret: Ptr<u8> = Ptr.null();
+    if !md.is_null() {
+        ret = unsafe("all input buffers valid and output sized for SHA256") { HMAC(md, kp, key.len() as i32, dp, data.len(), out, n) };
+    }
+    let mut ok = false;
+    if !ret.is_null() {
+        ok = unsafe("HMAC wrote the output length on success") { n.read() } == 32;
+    }
+    wipe_free(kp, key.len());
+    wipe_free(dp, data.len());
+    unsafe("length slot no longer needed") { n.free(); };
+    if !ok {
+        wipe_free(out, 32);
+        return Result.Err(Error.LibraryFailure);
+    }
+    let result = copy_out(out, 32);
+    wipe_free(out, 32);
+    Result.Ok(result)
+}
+
+// Length is public. Full-length comparison delegates to OpenSSL CRYPTO_memcmp.
+pub fn verify_hmac_sha256(key: Vec<u8>, data: Vec<u8>, expected: Vec<u8>) -> Result<bool, Error> {
+    if expected.len() != 32 { return Result.Ok(false); }
+    match hmac_sha256(key, data) {
+        Result.Err(e) => Result.Err(e),
+        Result.Ok(actual) => {
+            let a = copy_in(actual);
+            let b = copy_in(expected);
+            if a.is_null() || b.is_null() {
+                wipe_free(a, 32);
+                wipe_free(b, 32);
+                return Result.Err(Error.AllocationFailed);
+            }
+            let same = unsafe("OpenSSL constant-time compare of equal-length buffers") { CRYPTO_memcmp(a, b, 32) } == 0;
+            wipe_free(a, 32);
+            wipe_free(b, 32);
+            Result.Ok(same)
+        },
+    }
+}
+
+// Cryptographic random bytes, not authenticated data; no fallback RNG.
+pub fn random_bytes(count: u64) -> Result<Vec<u8>, Error> {
+    if count == 0 || count > 65536 { return Result.Err(Error.SizeLimit); }
+    let out: Ptr<u8> = Ptr.alloc(count);
+    if out.is_null() { return Result.Err(Error.AllocationFailed); }
+    let status = unsafe("buffer allocated for count bytes") { RAND_priv_bytes(out, count as i32) };
+    if status != 1 {
+        wipe_free(out, count);
+        return Result.Err(Error.LibraryFailure);
+    }
+    let result = copy_out(out, count);
+    wipe_free(out, count);
+    Result.Ok(result)
+}

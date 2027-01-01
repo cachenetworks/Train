@@ -1,0 +1,9 @@
+freight {
+    name: "validation",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Explicit bounded input validators and field-error collection",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "validation, input, forms, data",
+}

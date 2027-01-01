@@ -1,0 +1,133 @@
+board testing;
+
+fn always(x: i64) -> bool { x == x }
+fn positive(x: i64) -> bool { x > 0 }
+
+fn test_explicit_failure() {
+    match testing.check_values(String.from("positive"), Vec.from([1, 2, -3, 4]), positive) {
+        Result.Ok(r) => {
+            assert(!r.passed());
+            assert(r.checked == 3);
+            assert(r.label == String.from("positive"));
+            match r.failure {
+                Option.Some(f) => { assert(f.index == 2); assert(f.value == -3); }
+                Option.None => assert(false),
+            }
+            match r.seed {
+                Option.Some(_) => assert(false),
+                Option.None => {},
+            }
+        }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn test_boundary_and_zero() {
+    match testing.check_range(String.from("no zero"), 42, -5, 5, 20, |x| x != 0) {
+        Result.Ok(r) => {
+            assert(!r.passed());
+            assert(r.checked == 3);
+            match r.failure {
+                Option.Some(f) => { assert(f.index == 2); assert(f.value == 0); }
+                Option.None => assert(false),
+            }
+        }
+        Result.Err(_) => assert(false),
+    }
+    match testing.check_range(String.from("boundary"), 42, 10, 20, 2, |x| x < 20) {
+        Result.Ok(r) => { assert(!r.passed()); assert(r.checked == 2); }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn test_range_success_and_capture() {
+    let lo: i64 = -1000000000;
+    let hi: i64 = 1000000000;
+    match testing.check_range(String.from("bounded"), 987, lo, hi, 1000, |x| x >= lo && x <= hi) {
+        Result.Ok(r) => { assert(r.passed()); assert(r.checked == 1000); }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn test_seed_reproducible() {
+    let r1 = testing.check_range(String.from("sample"), 123, 1, 100, 100, |x| x == 1 || x == 100);
+    let r2 = testing.check_range(String.from("sample"), 123, 1, 100, 100, |x| x == 1 || x == 100);
+    match r1 {
+        Result.Ok(a) => match r2 {
+            Result.Ok(b) => {
+                assert(!a.passed());
+                assert(!b.passed());
+                assert(a.checked == 3);
+                assert(a.checked == b.checked);
+                match a.seed { Option.Some(seed) => assert(seed == 123), Option.None => assert(false), }
+                match a.failure {
+                    Option.Some(f) => match b.failure {
+                        Option.Some(g) => { assert(f.value == 10); assert(f.index == 2); assert(f.value == g.value); assert(f.index == g.index); }
+                        Option.None => assert(false),
+                    }
+                    Option.None => assert(false),
+                }
+            }
+            Result.Err(_) => assert(false),
+        }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn test_errors() {
+    match testing.check_range(String.from(""), 1, 0, 2, 1, always) {
+        Result.Err(e) => assert(e == String.from("invalid_label")),
+        Result.Ok(_) => assert(false),
+    }
+    match testing.check_range(String.from("range"), 1, 2, 1, 1, always) {
+        Result.Err(e) => assert(e == String.from("invalid_range")),
+        Result.Ok(_) => assert(false),
+    }
+    match testing.check_range(String.from("too large"), 1, -1000000001, 0, 1, always) {
+        Result.Err(e) => assert(e == String.from("invalid_range")),
+        Result.Ok(_) => assert(false),
+    }
+    match testing.check_range(String.from("count"), 1, 0, 2, 100001, always) {
+        Result.Err(e) => assert(e == String.from("invalid_case_count")),
+        Result.Ok(_) => assert(false),
+    }
+    let values: Vec<i64> = Vec.new();
+    match testing.check_values(String.from("empty"), values, always) {
+        Result.Err(e) => assert(e == String.from("invalid_case_count")),
+        Result.Ok(_) => assert(false),
+    }
+}
+
+fn test_limits_and_singleton() {
+    match testing.check_range(String.from("singleton"), 18446744073709551615, 7, 7, 100000, |x| x == 7) {
+        Result.Ok(r) => { assert(r.passed()); assert(r.checked == 100000); }
+        Result.Err(_) => assert(false),
+    }
+    match testing.check_range(String.from("one"), 0, 7, 8, 1, |x| x == 7) {
+        Result.Ok(r) => { assert(r.passed()); assert(r.checked == 1); }
+        Result.Err(_) => assert(false),
+    }
+    match testing.check_range(String.from("zero cases"), 0, 0, 1, 0, always) {
+        Result.Err(e) => assert(e == String.from("invalid_case_count")),
+        Result.Ok(_) => assert(false),
+    }
+    match testing.check_values(String.from("bad\nlabel"), Vec.from([1]), always) {
+        Result.Err(e) => assert(e == String.from("invalid_label")),
+        Result.Ok(_) => assert(false),
+    }
+    let mut label = String.new();
+    let mut i: u64 = 0;
+    while i < 129 { label.push('a'); i += 1; }
+    match testing.check_values(label, Vec.from([1]), always) {
+        Result.Err(e) => assert(e == String.from("invalid_label")),
+        Result.Ok(_) => assert(false),
+    }
+    let mut many: Vec<i64> = Vec.new();
+    i = 0;
+    while i < 100001 { many.push(1); i += 1; }
+    match testing.check_values(String.from("oversized"), many, always) {
+        Result.Err(e) => assert(e == String.from("invalid_case_count")),
+        Result.Ok(_) => assert(false),
+    }
+}
+depart { test_explicit_failure(); test_boundary_and_zero(); test_range_success_and_capture(); test_seed_reproducible(); test_errors(); test_limits_and_singleton(); }

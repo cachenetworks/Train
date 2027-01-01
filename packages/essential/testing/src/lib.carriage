@@ -1,0 +1,81 @@
+carriage testing;
+board railway.random;
+
+pub struct Failure {
+    pub value: i64,
+    pub index: u64,
+}
+
+pub struct Report {
+    pub label: String,
+    pub checked: u64,
+    pub seed: Option<u64>,
+    pub failure: Option<Failure>,
+}
+
+fn valid_label(label: String) -> bool {
+    if label.len() == 0 || label.len() > 128 { return false; }
+    let mut i: u64 = 0;
+    while i < label.len() {
+        let b = label.byte(i);
+        if b < 32 || b == 127 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn report(label: String, checked: u64, seed: Option<u64>, failure: Option<Failure>) -> Report {
+    Report { label: label, checked: checked, seed: seed, failure: failure }
+}
+
+// Exhaust an explicit list in order, stopping on the first false result.
+pub fn check_values(label: String, values: Vec<i64>, predicate: fn(i64) -> bool) -> Result<Report, String> {
+    if !valid_label(label) { return Result.Err(String.from("invalid_label")); }
+    if values.len() == 0 || values.len() > 100000 {
+        return Result.Err(String.from("invalid_case_count"));
+    }
+    let mut i: u64 = 0;
+    while i < values.len() {
+        let x = values[i];
+        if !predicate(x) {
+            return Result.Ok(report(label, i + 1, Option.None, Option.Some(Failure { value: x, index: i })));
+        }
+        i += 1;
+    }
+    Result.Ok(report(label, i, Option.None, Option.None))
+}
+
+// Directed boundaries first, then repeatable Railway samples. Limit ranges
+// conservatively to avoid checked signed overflow in the generator.
+pub fn check_range(label: String, seed: u64, low: i64, high: i64, cases: u64, predicate: fn(i64) -> bool) -> Result<Report, String> {
+    if !valid_label(label) { return Result.Err(String.from("invalid_label")); }
+    if cases == 0 || cases > 100000 { return Result.Err(String.from("invalid_case_count")); }
+    if low < -1000000000 || high > 1000000000 || low > high {
+        return Result.Err(String.from("invalid_range"));
+    }
+    let mut rng = random.seeded(seed);
+    let mut i: u64 = 0;
+    while i < cases {
+        let mut x = low;
+        if i == 1 { x = high; }
+        if i == 2 {
+            if low <= 0 && high >= 0 { x = 0; }
+            else { x = rng.between(low, high); }
+        }
+        if i >= 3 { x = rng.between(low, high); }
+        if !predicate(x) {
+            return Result.Ok(report(label, i + 1, Option.Some(seed), Option.Some(Failure { value: x, index: i })));
+        }
+        i += 1;
+    }
+    Result.Ok(report(label, i, Option.Some(seed), Option.None))
+}
+
+impl Report {
+    pub fn passed(&self) -> bool {
+        match self.failure {
+            Option.None => true,
+            Option.Some(_) => false,
+        }
+    }
+}

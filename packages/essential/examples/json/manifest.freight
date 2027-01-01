@@ -1,0 +1,6 @@
+freight {
+    name: "json-consumer",
+    version: "0.1.0",
+    edition: "2026",
+    dependencies { json: "0.1.1" }
+}

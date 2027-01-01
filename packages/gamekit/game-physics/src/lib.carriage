@@ -1,0 +1,72 @@
+carriage game_physics;
+board game_math;
+board game_collision;
+
+pub struct Body2 { pub position: game_math.Vec2, pub velocity: game_math.Vec2 }
+pub struct Body3 { pub position: game_math.Vec3, pub velocity: game_math.Vec3 }
+pub struct Motion2 { pub body: Body2, pub contact_x: i64, pub contact_y: i64 }
+pub struct Motion3 { pub body: Body3, pub contact_x: i64, pub contact_y: i64, pub contact_z: i64 }
+struct Axis { position: f64, velocity: f64, contact: i64 }
+
+// A practical finite range also keeps all intermediate calculations safe.
+fn bounded(x: f64) -> bool { game_math.finite(x) && game_math.abs(x) <= 1000000000000.0 }
+fn valid2(v: game_math.Vec2) -> bool { bounded(v.x) && bounded(v.y) }
+fn valid3(v: game_math.Vec3) -> bool { bounded(v.x) && bounded(v.y) && bounded(v.z) }
+fn settings(dt: f64, drag: f64) -> bool {
+    game_math.finite(dt) && dt > 0.0 && dt <= 0.25 &&
+    game_math.finite(drag) && drag >= 0.0 && drag <= 1000000.0
+}
+fn valid_bounce(restitution: f64) -> bool {
+    game_math.finite(restitution) && restitution >= 0.0 && restitution <= 1.0
+}
+fn velocity(v: f64, a: f64, dt: f64, drag: f64) -> f64 {
+    (v + a * dt) / (1.0 + drag * dt)
+}
+pub fn step2(body: Body2, acceleration: game_math.Vec2, dt: f64, drag: f64) -> Option<Body2> {
+    if !valid2(body.position) || !valid2(body.velocity) || !valid2(acceleration) || !settings(dt, drag) { return Option.None; }
+    let v = game_math.vec2(velocity(body.velocity.x, acceleration.x, dt, drag), velocity(body.velocity.y, acceleration.y, dt, drag));
+    let p = game_math.add2(body.position, game_math.scale2(v, dt));
+    if !valid2(v) || !valid2(p) { return Option.None; }
+    Option.Some(Body2 { position: p, velocity: v })
+}
+pub fn step3(body: Body3, acceleration: game_math.Vec3, dt: f64, drag: f64) -> Option<Body3> {
+    if !valid3(body.position) || !valid3(body.velocity) || !valid3(acceleration) || !settings(dt, drag) { return Option.None; }
+    let v = game_math.vec3(velocity(body.velocity.x, acceleration.x, dt, drag), velocity(body.velocity.y, acceleration.y, dt, drag), velocity(body.velocity.z, acceleration.z, dt, drag));
+    let p = game_math.add3(body.position, game_math.scale3(v, dt));
+    if !valid3(v) || !valid3(p) { return Option.None; }
+    Option.Some(Body3 { position: p, velocity: v })
+}
+fn axis(p: f64, v: f64, lo: f64, hi: f64, restitution: f64) -> Axis {
+    if p <= lo {
+        let next = if v < 0.0 { -v * restitution } else { v };
+        return Axis { position: lo, velocity: next, contact: 1 };
+    }
+    if p >= hi {
+        let next = if v > 0.0 { -v * restitution } else { v };
+        return Axis { position: hi, velocity: next, contact: -1 };
+    }
+    Axis { position: p, velocity: v, contact: 0 }
+}
+// Clamp the body centre to the arena inset by its half-extents. Collisions
+// reflect only the velocity component into the wall; tangential motion remains.
+pub fn step_in2(body: Body2, acceleration: game_math.Vec2, dt: f64, drag: f64, extent: game_math.Vec2, bounds: game_collision.Aabb2, restitution: f64) -> Option<Motion2> {
+    if !valid2(extent) || extent.x < 0.0 || extent.y < 0.0 || !valid2(bounds.low) || !valid2(bounds.high) || !valid_bounce(restitution) { return Option.None; }
+    let lo = game_math.add2(bounds.low, extent); let hi = game_math.sub2(bounds.high, extent);
+    if lo.x >= hi.x || lo.y >= hi.y { return Option.None; }
+    if body.position.x < lo.x || body.position.x > hi.x || body.position.y < lo.y || body.position.y > hi.y { return Option.None; }
+    let moved = match step2(body, acceleration, dt, drag) { Option.Some(v) => v, Option.None => { return Option.None; } };
+    let x = axis(moved.position.x, moved.velocity.x, lo.x, hi.x, restitution);
+    let y = axis(moved.position.y, moved.velocity.y, lo.y, hi.y, restitution);
+    Option.Some(Motion2 { body: Body2 { position: game_math.vec2(x.position,y.position), velocity: game_math.vec2(x.velocity,y.velocity) }, contact_x: x.contact, contact_y: y.contact })
+}
+pub fn step_in3(body: Body3, acceleration: game_math.Vec3, dt: f64, drag: f64, extent: game_math.Vec3, bounds: game_collision.Aabb3, restitution: f64) -> Option<Motion3> {
+    if !valid3(extent) || extent.x < 0.0 || extent.y < 0.0 || extent.z < 0.0 || !valid3(bounds.low) || !valid3(bounds.high) || !valid_bounce(restitution) { return Option.None; }
+    let lo = game_math.add3(bounds.low, extent); let hi = game_math.sub3(bounds.high, extent);
+    if lo.x >= hi.x || lo.y >= hi.y || lo.z >= hi.z { return Option.None; }
+    if body.position.x < lo.x || body.position.x > hi.x || body.position.y < lo.y || body.position.y > hi.y || body.position.z < lo.z || body.position.z > hi.z { return Option.None; }
+    let moved = match step3(body, acceleration, dt, drag) { Option.Some(v) => v, Option.None => { return Option.None; } };
+    let x = axis(moved.position.x, moved.velocity.x, lo.x, hi.x, restitution);
+    let y = axis(moved.position.y, moved.velocity.y, lo.y, hi.y, restitution);
+    let z = axis(moved.position.z, moved.velocity.z, lo.z, hi.z, restitution);
+    Option.Some(Motion3 { body: Body3 { position: game_math.vec3(x.position,y.position,z.position), velocity: game_math.vec3(x.velocity,y.velocity,z.velocity) }, contact_x: x.contact, contact_y: y.contact, contact_z: z.contact })
+}

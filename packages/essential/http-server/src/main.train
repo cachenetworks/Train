@@ -1,0 +1,8 @@
+board http_server;
+board bytes;
+depart {
+    match http_server.parse_request(bytes.of(String.from("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n"))) {
+        Result.Ok(req) => say(req.path),
+        Result.Err(e) => say(e),
+    }
+}

@@ -13,11 +13,12 @@ mkdir -p .local-depot
 # Git Bash: the tools need a Windows path.
 TRAIN_DEPOT="$(cd .local-depot && (pwd -W 2>/dev/null || pwd))"
 export TRAIN_DEPOT
-for p in game-math game-collision game-loop game-render; do
+for p in game-math game-collision game-loop game-render game-physics; do
   for backend in "$@"; do (cd "$p" && "$T" test --backend "$backend"); done
   (cd "$p" && "$T" publish --local)
 done
 for backend in "$@"; do
+  (cd physics-demo && "$T" depart -q --backend "$backend") | grep -qx '3D fixed-step motion and grounded collision passed'
   (cd demo && "$T" depart -q --backend "$backend") | grep -qx '3D simulation, collision and camera projection passed'
   (cd render-demo && "$T" depart -q --backend "$backend") > cube.ppm
   # The picture is the same on every platform and back end.

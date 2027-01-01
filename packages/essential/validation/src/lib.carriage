@@ -1,0 +1,163 @@
+carriage validation;
+
+// Option.None is success; Option.Some(code) describes a failed check.
+// Codes are stable ASCII strings, never copies of input values.
+fn fail(code: String) -> Option<String> { Option.Some(code) }
+
+pub fn bytes_between(value: String, min: u64, max: u64) -> Option<String> {
+    if min > max { return fail(String.from("invalid_range")); }
+    if value.len() < min { return fail(String.from("too_short")); }
+    if value.len() > max { return fail(String.from("too_long")); }
+    Option.None
+}
+
+// In a valid Train String, each non-continuation byte starts a scalar.
+// The byte cap bounds work even for extremely long input.
+pub fn scalars_between(value: String, min: u64, max: u64) -> Option<String> {
+    if min > max { return fail(String.from("invalid_range")); }
+    if value.len() > 1048576 { return fail(String.from("input_limit")); }
+    let mut n: u64 = 0;
+    let mut i: u64 = 0;
+    while i < value.len() {
+        let b = value.byte(i);
+        if b < 128 || b >= 192 {
+            n += 1;
+            if n > max { return fail(String.from("too_long")); }
+        }
+        i += 1;
+    }
+    if n < min { return fail(String.from("too_short")); }
+    Option.None
+}
+
+pub fn int_between(value: i64, min: i64, max: i64) -> Option<String> {
+    if min > max { return fail(String.from("invalid_range")); }
+    if value < min || value > max { return fail(String.from("out_of_range")); }
+    Option.None
+}
+
+pub fn uint_between(value: u64, min: u64, max: u64) -> Option<String> {
+    if min > max { return fail(String.from("invalid_range")); }
+    if value < min || value > max { return fail(String.from("out_of_range")); }
+    Option.None
+}
+
+fn alpha(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+fn alnum(b: u8) -> bool { alpha(b) || digit(b) }
+
+// [A-Za-z_][A-Za-z0-9_]* with a hard maximum of 128 bytes.
+pub fn identifier(value: String) -> Option<String> {
+    if value.len() == 0 || value.len() > 128 { return fail(String.from("invalid_identifier")); }
+    let first = value.byte(0);
+    if !alpha(first) && first != 95 { return fail(String.from("invalid_identifier")); }
+    let mut i: u64 = 1;
+    while i < value.len() {
+        let b = value.byte(i);
+        if !alnum(b) && b != 95 { return fail(String.from("invalid_identifier")); }
+        i += 1;
+    }
+    Option.None
+}
+
+// Field paths use dotted ASCII identifiers (e.g. profile.email).
+fn field_path(value: String) -> bool {
+    if value.len() == 0 || value.len() > 128 { return false; }
+    let mut at_start = true;
+    let mut i: u64 = 0;
+    while i < value.len() {
+        let b = value.byte(i);
+        if at_start {
+            if !alpha(b) && b != 95 { return false; }
+            at_start = false;
+        } else {
+            if b == 46 { at_start = true; }
+            else if !alnum(b) && b != 95 { return false; }
+        }
+        i += 1;
+    }
+    !at_start
+}
+
+fn local_byte(b: u8) -> bool {
+    // Conservative unquoted dot-atom subset; no comments or escapes.
+    alnum(b) || b == 95 || b == 45 || b == 43 || b == 37
+}
+
+pub fn email(value: String) -> Option<String> {
+    if value.len() < 5 || value.len() > 254 { return fail(String.from("invalid_email")); }
+    let mut i: u64 = 0;
+    let mut prev_dot = true;
+    while i < value.len() && value.byte(i) != 64 {
+        let b = value.byte(i);
+        if b == 46 {
+            if prev_dot { return fail(String.from("invalid_email")); }
+            prev_dot = true;
+        } else {
+            if !local_byte(b) { return fail(String.from("invalid_email")); }
+            prev_dot = false;
+        }
+        i += 1;
+    }
+    if prev_dot || i == 0 || i > 64 || i == value.len() { return fail(String.from("invalid_email")); }
+    i += 1;
+    let mut label: u64 = 0;
+    let mut saw_dot = false;
+    let mut last: u8 = 0;
+    while i < value.len() {
+        let b = value.byte(i);
+        if b == 46 {
+            if label == 0 || last == 45 { return fail(String.from("invalid_email")); }
+            saw_dot = true;
+            label = 0;
+        } else {
+            if !alnum(b) && b != 45 { return fail(String.from("invalid_email")); }
+            if label == 0 && b == 45 { return fail(String.from("invalid_email")); }
+            label += 1;
+            if label > 63 { return fail(String.from("invalid_email")); }
+        }
+        last = b;
+        i += 1;
+    }
+    if !saw_dot || label == 0 || last == 45 { return fail(String.from("invalid_email")); }
+    Option.None
+}
+
+pub struct FieldError {
+    pub field: String,
+    pub code: String,
+}
+
+pub struct Errors {
+    errors: Vec<FieldError>,
+    dropped: bool,
+}
+
+pub fn errors() -> Errors { Errors { errors: Vec.new(), dropped: false } }
+
+impl Errors {
+    pub fn len(&self) -> u64 { self.errors.len() }
+    pub fn is_valid(&self) -> bool { self.errors.len() == 0 && !self.dropped }
+    pub fn truncated(&self) -> bool { self.dropped }
+
+    pub fn at(&self, index: u64) -> Option<FieldError> {
+        if index >= self.errors.len() { return Option.None; }
+        Option.Some(self.errors[index])
+    }
+
+    // Returns true for success or successfully collected error.
+    // On overflow or invalid metadata returns false and marks truncation.
+    pub fn record(&mut self, field: String, issue: Option<String>) -> bool {
+        match issue {
+            Option.None => true,
+            Option.Some(code) => {
+                if self.errors.len() >= 64 || !field_path(field) || code.len() > 64 || !field_path(code) {
+                    self.dropped = true;
+                    return false;
+                }
+                self.errors.push(FieldError { field: field, code: code });
+                true
+            },
+        }
+    }
+}

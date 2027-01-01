@@ -1,0 +1,13 @@
+freight {
+    name: "http-server",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Bounded HTTP/1.1 one-request TCP server and exact method/path routing",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "http, server, routing, protocol",
+    dependencies {
+        net: "0.1.1"
+        bytes: "0.1.0"
+    }
+}

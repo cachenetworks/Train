@@ -1,0 +1,8 @@
+board crypto;
+depart {
+    let data: Vec<u8> = Vec.from([97,98,99]);
+    match crypto.sha256(data) {
+        Result.Ok(digest) => { assert(digest.len() == 32); assert(digest[0] == 186); say("SHA-256 succeeded"); },
+        Result.Err(_) => assert(false),
+    };
+}
