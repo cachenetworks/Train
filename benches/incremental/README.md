@@ -278,3 +278,24 @@ including valid-checksum malformed hints (truncated, huge, invalid edge/path,
 and incomplete graph), graph symlink recovery, change diagnostics, new closer
 and platform-specific file resolution, package/transitive changes, and fresh
 LLVM linking. A warm exact hit leaves the graph record unchanged.
+
+#### Initial paired release-profile timings, CPU 0
+
+Native-built baseline (trusted LLVM frontend cache prototype) and graph
+replay prototype each ran the same 48-module × 12-function fixture,
+3 measured + 1 warmup rotated runs. The LLVM target used Debian clang
+19.1.7. Every build executed and checked its result; every test actually ran.
+
+| warm opt-in, target | check before/after ms | test before/after ms | build before/after ms |
+|---|---:|---:|---:|
+| Native, no edit | 174.21 / 58.43 | 399.90 / 164.99 | 260.04 / 154.18 |
+| LLVM, no edit | 170.35 / 56.07 | 887.52 / 639.90 | 750.34 / 692.53 |
+| Native, private edit | 204.59 / 213.59 | 751.99 / 699.40 | 533.77 / 522.51 |
+| LLVM, private edit | 199.66 / 201.21 | 977.32 / 1008.49 | 781.45 / 836.88 |
+
+The no-edit graph path is promising (about 3× for check) while changed
+workloads have mixed overhead, especially LLVM builds. Both cache-disabled
+variants and every individual sample are in the raw JSON. These are initial
+prototype measurements from one pinned CPU, not a released claim. Additional
+graph-edge binding and independent repeat are pending; the benchmark is
+for the first source/test commit a9f37a3f8beed381099fc180eccec7c7ddbc732d.
