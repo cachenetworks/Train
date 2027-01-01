@@ -35,3 +35,16 @@ To test an installed native compiler:
   ./property
   trainself --backend native benches/decimal-reciprocal/native_decimal_direct.train --link benches/decimal-reciprocal/native_decimal_direct.ll -o direct
   ./direct
+
+## Initial measured performance (not integrated)
+
+Both 10+2 warmup paired native benchmark cohorts used the identical
+eight checked source workloads of staged 2.5.9. The new compiler
+was built by its own modified native backend, with two identical
+generations. Formatting improved 1.393× on CPU0 and 1.364× on CPU8.
+Other native results on CPU0 ranged 0.913×–1.069× (Collatz 0.913×,
+literal bulk 0.923×), and CPU8 ranged 0.973×–1.017×. The large CPU0
+losses did not repeat on CPU8; focused repeat and code layout inspection
+remain required. Same-source compiler IR generation had identical emitted
+IR with mixed timing: CPU0 13008.94→12586.87 ms; CPU8
+12534.86→12877.97 ms. These are not a compiler-wide speed claim.
