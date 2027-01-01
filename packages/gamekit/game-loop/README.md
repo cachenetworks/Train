@@ -1,0 +1,2 @@
+# game-loop
+Board with `board game_loop;`. Make a fixed step with `fixed_step(step_ns, max_frame_ns, max_steps)`. Advance using elapsed monotonic-clock nanoseconds. Process exactly Frame.steps simulation steps of step_seconds(), render with interpolation alpha in [0, 1), and monitor dropped_ns. The step must be 1..1e9 ns, the maximum frame must be >= the step and <=1e10 ns, and max_steps must be 1..10000. It does not sleep or own a rendering loop.

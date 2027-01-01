@@ -1,0 +1,10 @@
+freight {
+    name: "game-collision",
+    version: "0.1.0",
+    description: "2D and 3D collision queries",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, 2d, 3d",
+
+    dependencies { game-math: "0.1.0" }
+}

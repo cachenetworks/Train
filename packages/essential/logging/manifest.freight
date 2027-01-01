@@ -1,0 +1,8 @@
+freight {
+    name: "logging",
+    version: "0.1.0",
+    description: "Safe, structured single-line log formatting with levels and context",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "logging, logs, diagnostics, structured",
+}

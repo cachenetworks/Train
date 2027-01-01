@@ -1,0 +1,37 @@
+board sqlite;
+fn run(sql: str, params: Vec<sqlite.Value>, limit: i64) -> sqlite.Output {
+    match sqlite.execute(String.from("consumer.db"), String.from(sql), params, limit) {
+        Result.Ok(o) => o,
+        Result.Err(e) => { say(e.message); assert(false); sqlite.Output { rows: Vec.new(), columns: Vec.new(), changed: 0 } },
+    }
+}
+depart {
+    let no: Vec<sqlite.Value> = Vec.new();
+    run("create table if not exists records (name text, score integer)", no, 0);
+    run("delete from records", no, 0);
+    let mut input: Vec<sqlite.Value> = Vec.new();
+    input.push(sqlite.Value.Text(String.from("x'); DROP TABLE records; --")));
+    input.push(sqlite.Value.Integer(80));
+    let changed = run("insert into records values (?, ?)", input, 0);
+    assert(changed.changed == 1);
+    let mut p: Vec<sqlite.Value> = Vec.new();
+    p.push(sqlite.Value.Text(String.from("x'); DROP TABLE records; --")));
+    let selected = run("select score from records where name = ?", p, 3);
+    assert(selected.rows.len() == 1);
+    match selected.rows[0].values[0] { sqlite.Value.Integer(x) => assert(x == 80), _ => assert(false) };
+    match sqlite.execute(String.from("consumer.db"), String.from("delete from records returning score"), no, 10) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => assert(e.code == 21),
+    };
+    let retained = run("select count(*) from records", no, 1);
+    match retained.rows[0].values[0] { sqlite.Value.Integer(x) => assert(x == 1), _ => assert(false) };
+    run("create table if not exists parent(id integer primary key)", no, 0);
+    run("create table if not exists child(parent_id integer references parent(id))", no, 0);
+    run("delete from child", no, 0);
+    run("delete from parent", no, 0);
+    match sqlite.execute(String.from("consumer.db"), String.from("insert into child values (123)"), no, 0) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => assert(e.code == 19),
+    };
+    say("sqlite consumer passed");
+}

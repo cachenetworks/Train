@@ -1,0 +1,91 @@
+board sqlite;
+fn test_values() {
+    let mut params: Vec<sqlite.Value> = Vec.new();
+    params.push(sqlite.Value.Text(String.from("x'); DROP TABLE sample; --")));
+    params.push(sqlite.Value.Integer(-9223372036854775807));
+    params.push(sqlite.Value.Real(2.25));
+    params.push(sqlite.Value.Null);
+    params.push(sqlite.Value.Blob(Vec.from([0, 255, 128])));
+    params.push(sqlite.Value.TextBytes(Vec.from([65, 66])));
+    params.push(sqlite.Value.Text(String.from("")));
+    params.push(sqlite.Value.Blob(Vec.new()));
+    match sqlite.execute(String.from(":memory:"), String.from("select ? AS text, ?, ?, ?, ?, ?, ?, ?"), params, 1) {
+        Result.Ok(o) => {
+            assert(o.rows.len() == 1);
+            assert(o.changed == 0);
+            assert(o.columns[0] == String.from("text"));
+            let vals = o.rows[0].values;
+            assert(vals.len() == 8);
+            match vals[0] { sqlite.Value.TextBytes(b) => { assert(b.len() == 26); assert(b[0] == 120); }, _ => assert(false) };
+            match vals[1] { sqlite.Value.Integer(x) => assert(x == -9223372036854775807), _ => assert(false) };
+            match vals[2] { sqlite.Value.Real(x) => assert(x == 2.25), _ => assert(false) };
+            match vals[3] { sqlite.Value.Null => {}, _ => assert(false) };
+            match vals[4] { sqlite.Value.Blob(b) => assert(b.len() == 3 && b[0] == 0 && b[1] == 255 && b[2] == 128), _ => assert(false) };
+            match vals[5] { sqlite.Value.TextBytes(b) => assert(b.len() == 2 && b[0] == 65 && b[1] == 66), _ => assert(false) };
+            match vals[6] { sqlite.Value.TextBytes(b) => assert(b.len() == 0), _ => assert(false) };
+            match vals[7] { sqlite.Value.Blob(b) => assert(b.len() == 0), _ => assert(false) };
+        },
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+}
+fn expect_error(sql: String, limit: i64, want: i32) {
+    let params: Vec<sqlite.Value> = Vec.new();
+    match sqlite.execute(String.from(":memory:"), sql, params, limit) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => { assert(e.code == want); assert(e.message.len() > 0); },
+    };
+}
+fn test_invalid() {
+    expect_error(String.from("select ?"), 1, 25);
+    expect_error(String.from("select 1; select 2"), 1, 21);
+    expect_error(String.from("select 1\0; select 2"), 1, 21);
+    expect_error(String.from("select 1 union all select 2"), 1, 18);
+    expect_error(String.from("select 1"), 0, 18);
+    expect_error(String.from("nonsense"), 1, 1);
+    expect_error(String.from("select 1 where"), 1, 1);
+    expect_error(String.from(""), 1, 1);
+}
+fn test_file_open_error() {
+    let params: Vec<sqlite.Value> = Vec.new();
+    match sqlite.execute(String.from("/no-such-sqlite-directory-9cc915db/database"), String.from("select 1"), params, 1) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => assert(e.code != 0),
+    };
+}
+fn test_read_and_write() {
+    let params: Vec<sqlite.Value> = Vec.new();
+    match sqlite.execute(String.from(":memory:"), String.from("create table people(name text)"), params, 0) {
+        Result.Ok(o) => { assert(o.rows.len() == 0); assert(o.columns.len() == 0); },
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+    let params2: Vec<sqlite.Value> = Vec.new();
+    match sqlite.execute(String.from(":memory:"), String.from("select 1; \n\t"), params2, 1) {
+        Result.Ok(o) => assert(o.rows.len() == 1),
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+}
+
+fn test_text_bytes() {
+    let params: Vec<sqlite.Value> = Vec.new();
+    match sqlite.execute(String.from(":memory:"), String.from("select cast(x'410042' as text)"), params, 1) {
+        Result.Ok(o) => {
+            match o.rows[0].values[0] {
+                sqlite.Value.TextBytes(b) => {
+                    assert(b.len() == 3 && b[0] == 65 && b[1] == 0 && b[2] == 66);
+                    match sqlite.decode_text(b) { Option.None => {}, _ => assert(false) };
+                },
+                _ => assert(false),
+            };
+        },
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+    match sqlite.decode_text(Vec.from([104, 195, 169])) { Option.Some(s) => assert(s == String.from("hé")), _ => assert(false) };
+    match sqlite.decode_text(Vec.from([255])) { Option.None => {}, _ => assert(false) };
+    let mut bad: Vec<sqlite.Value> = Vec.new();
+    bad.push(sqlite.Value.TextBytes(Vec.from([0])));
+    match sqlite.execute(String.from(":memory:"), String.from("select ?"), bad, 1) {
+        Result.Err(e) => assert(e.code == 21),
+        _ => assert(false),
+    };
+}
+depart { test_values(); test_invalid(); test_file_open_error(); test_read_and_write(); test_text_bytes(); }

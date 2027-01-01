@@ -1,0 +1,271 @@
+carriage sqlite;
+
+// Public values never expose a connection, statement, or borrowed C address.
+pub enum Value { Null, Integer(i64), Real(f64), Text(String), TextBytes(Vec<u8>), Blob(Vec<u8>) }
+pub struct Row { pub values: Vec<Value> }
+pub struct Output { pub columns: Vec<String>, pub rows: Vec<Row>, pub changed: i64 }
+pub struct Error { pub code: i32, pub message: String }
+
+unsafe extern "C" fn sqlite3_open_v2(path: Ptr<u8>, out: Ptr<Ptr<u8>>, flags: i32, vfs: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_close(db: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_exec(db: Ptr<u8>, sql: str, callback: Ptr<u8>, arg: Ptr<u8>, error: Ptr<Ptr<u8>>) -> i32;
+unsafe extern "C" fn sqlite3_errmsg(db: Ptr<u8>) -> Ptr<u8>;
+unsafe extern "C" fn sqlite3_limit(db: Ptr<u8>, category: i32, limit: i32) -> i32;
+unsafe extern "C" fn sqlite3_stmt_readonly(stmt: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_busy_timeout(db: Ptr<u8>, ms: i32) -> i32;
+unsafe extern "C" fn sqlite3_prepare_v2(db: Ptr<u8>, sql: Ptr<u8>, n: i32, out: Ptr<Ptr<u8>>, tail: Ptr<Ptr<u8>>) -> i32;
+unsafe extern "C" fn sqlite3_finalize(stmt: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_bind_parameter_count(stmt: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_bind_null(stmt: Ptr<u8>, n: i32) -> i32;
+unsafe extern "C" fn sqlite3_bind_int64(stmt: Ptr<u8>, n: i32, v: i64) -> i32;
+unsafe extern "C" fn sqlite3_bind_double(stmt: Ptr<u8>, n: i32, v: f64) -> i32;
+unsafe extern "C" fn sqlite3_bind_text(stmt: Ptr<u8>, n: i32, p: Ptr<u8>, size: i32, destructor: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_bind_blob(stmt: Ptr<u8>, n: i32, p: Ptr<u8>, size: i32, destructor: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_step(stmt: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_column_count(stmt: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_column_name(stmt: Ptr<u8>, n: i32) -> Ptr<u8>;
+unsafe extern "C" fn sqlite3_column_type(stmt: Ptr<u8>, n: i32) -> i32;
+unsafe extern "C" fn sqlite3_column_int64(stmt: Ptr<u8>, n: i32) -> i64;
+unsafe extern "C" fn sqlite3_column_double(stmt: Ptr<u8>, n: i32) -> f64;
+unsafe extern "C" fn sqlite3_column_text(stmt: Ptr<u8>, n: i32) -> Ptr<u8>;
+unsafe extern "C" fn sqlite3_column_blob(stmt: Ptr<u8>, n: i32) -> Ptr<u8>;
+unsafe extern "C" fn sqlite3_column_bytes(stmt: Ptr<u8>, n: i32) -> i32;
+unsafe extern "C" fn sqlite3_total_changes64(db: Ptr<u8>) -> i64;
+
+fn err(code: i32, message: str) -> Error { Error { code: code, message: String.from(message) } }
+fn db_err(db: Ptr<u8>, code: i32) -> Error {
+    if db.is_null() { return err(code, "SQLite allocation failed"); }
+    let text = unsafe("SQLite error string lives until next database API call") { sqlite3_errmsg(db).text() };
+    match text { Option.Some(s) => Error { code: code, message: s }, Option.None => err(code, "SQLite error") }
+}
+fn has_nul(s: String) -> bool {
+    for i in 0..s.len() { if s.byte(i) == 0 { return true; } }
+    false
+}
+// Decode only conventional NUL-free UTF-8; use the bytes directly otherwise.
+pub fn decode_text(bytes: Vec<u8>) -> Option<String> {
+    if bytes.len() > 16777216 { return Option.None; }
+    let p: Ptr<u8> = Ptr.alloc(bytes.len() + 1);
+    if p.is_null() { return Option.None; }
+    for i in 0..bytes.len() {
+        if bytes[i] == 0 {
+            unsafe("temporary decode buffer") { p.free(); };
+            return Option.None;
+        }
+        unsafe("one byte in zero-terminated buffer") { p.offset(i as i64).write(bytes[i]); };
+    }
+    let result = unsafe("bounded zero-terminated buffer; text copies and validates") { p.text() };
+    unsafe("copied text does not reference buffer") { p.free(); };
+    result
+}
+fn bind_bytes(stmt: Ptr<u8>, n: i32, bytes: Vec<u8>, text: bool, keep: Ptr<Ptr<u8>>) -> i32 {
+    if bytes.len() > 16777216 { return 18; }
+    // Allocate even for zero bytes: NULL would bind SQL NULL instead of an empty value.
+    let p: Ptr<u8> = Ptr.alloc(bytes.len() + 1);
+    if p.is_null() { return 7; }
+    for i in 0..bytes.len() {
+        unsafe("one byte inside newly allocated buffer") { p.offset(i as i64).write(bytes[i]); };
+    }
+    unsafe("parameter slot belongs to allocated array") { keep.offset(n as i64 - 1).write(p); };
+    let no_destructor: Ptr<u8> = Ptr.null();
+    unsafe("SQLITE_STATIC: buffer retained until after statement finalization") {
+        if text { sqlite3_bind_text(stmt, n, p, bytes.len() as i32, no_destructor) }
+        else { sqlite3_bind_blob(stmt, n, p, bytes.len() as i32, no_destructor) }
+    }
+}
+fn bind_value(stmt: Ptr<u8>, n: i32, v: Value, keep: Ptr<Ptr<u8>>) -> i32 {
+    match v {
+        Value.Null => unsafe("valid prepared statement and checked parameter index") { sqlite3_bind_null(stmt, n) },
+        Value.Integer(x) => unsafe("valid prepared statement and checked parameter index") { sqlite3_bind_int64(stmt, n, x) },
+        Value.Real(x) => unsafe("valid prepared statement and checked parameter index") { sqlite3_bind_double(stmt, n, x) },
+        Value.Text(s) => {
+            if s.len() > 16777216 { return 18; }
+            if has_nul(s) { return 21; }
+            let mut bytes: Vec<u8> = Vec.new();
+            for i in 0..s.len() { bytes.push(s.byte(i)); }
+            bind_bytes(stmt, n, bytes, true, keep)
+        },
+        Value.TextBytes(b) => {
+            match decode_text(b) {
+                Option.Some(_) => bind_bytes(stmt, n, b, true, keep),
+                Option.None => 21,
+            }
+        },
+        Value.Blob(b) => bind_bytes(stmt, n, b, false, keep),
+    }
+}
+// Read one SQLite value while the current row is live. Text is always bytes:
+// this preserves embedded NULs and even invalid UTF-8 in existing databases.
+fn read_value(stmt: Ptr<u8>, n: i32, remaining: Ptr<i64>) -> Result<Value, Error> {
+    let kind = unsafe("valid statement positioned at a row") { sqlite3_column_type(stmt, n) };
+    if kind == 5 { return Result.Ok(Value.Null); }
+    if kind == 1 { return Result.Ok(Value.Integer(unsafe("valid integer column") { sqlite3_column_int64(stmt, n) })); }
+    if kind == 2 { return Result.Ok(Value.Real(unsafe("valid real column") { sqlite3_column_double(stmt, n) })); }
+    let mut p: Ptr<u8> = Ptr.null();
+    if kind == 3 { p = unsafe("live text pointer from row") { sqlite3_column_text(stmt, n) }; }
+    else { p = unsafe("live blob pointer from row") { sqlite3_column_blob(stmt, n) }; }
+    let len = unsafe("length of just-requested row value") { sqlite3_column_bytes(stmt, n) } as i64;
+    if len < 0 || len > unsafe("live result budget") { remaining.read() } { return Result.Err(err(18, "result byte limit exceeded")); }
+    if (len > 0 || kind == 3) && p.is_null() { return Result.Err(err(7, "SQLite column allocation failed")); }
+    unsafe("live result budget") { remaining.write(remaining.read() - len); };
+    let mut bytes: Vec<u8> = Vec.new();
+    for i in 0..len { bytes.push(unsafe("SQLite has len readable bytes until next step") { p.offset(i).read() }); }
+    if kind == 3 { Result.Ok(Value.TextBytes(bytes)) } else { Result.Ok(Value.Blob(bytes)) }
+}
+
+fn collect(db: Ptr<u8>, stmt: Ptr<u8>, params: Vec<Value>, max_rows: i64,
+    keep: Ptr<Ptr<u8>>) -> Result<Output, Error> {
+    let n = unsafe("live prepared statement") { sqlite3_bind_parameter_count(stmt) };
+    if n as i64 != params.len() as i64 { return Result.Err(err(25, "parameter count mismatch")); }
+    let mut param_budget: i64 = 16777216;
+    for i in 0..n as i64 {
+        let cost = match params[i] {
+            Value.Text(s) => s.len() as i64,
+            Value.TextBytes(b) => b.len() as i64,
+            Value.Blob(b) => b.len() as i64,
+            _ => 16,
+        };
+        if cost > param_budget { return Result.Err(err(18, "parameter byte limit exceeded")); }
+        param_budget -= cost;
+        let rc = bind_value(stmt, (i + 1) as i32, params[i], keep);
+        if rc == 21 { return Result.Err(err(21, "text parameter must be valid NUL-free UTF-8; use Blob for arbitrary bytes")); }
+        if rc == 18 { return Result.Err(err(18, "parameter byte limit exceeded")); }
+        if rc != 0 { return Result.Err(db_err(db, rc)); }
+    }
+    let count = unsafe("live prepared statement") { sqlite3_column_count(stmt) };
+    if count > 0 && unsafe("live statement") { sqlite3_stmt_readonly(stmt) } == 0 {
+        return Result.Err(err(21, "row-producing write statements are not supported"));
+    }
+    let mut columns: Vec<String> = Vec.new();
+    for i in 0..count as i64 {
+        let name = unsafe("column name copied before statement finalizes") { sqlite3_column_name(stmt, i as i32).text() };
+        match name {
+            Option.Some(s) => columns.push(s),
+            Option.None => { return Result.Err(err(7, "invalid or missing column name")); },
+        };
+    }
+    let mut rows: Vec<Row> = Vec.new();
+    let remaining: Ptr<i64> = Ptr.alloc(1);
+    if remaining.is_null() { return Result.Err(err(7, "result budget allocation failed")); }
+    unsafe("live budget") { remaining.write(16777216); };
+    while true {
+        let rc = unsafe("step valid prepared statement with bound parameters") { sqlite3_step(stmt) };
+        if rc == 101 {
+            unsafe("budget finished") { remaining.free(); };
+            let changed = unsafe("open database") { sqlite3_total_changes64(db) };
+            return Result.Ok(Output { columns: columns, rows: rows, changed: changed });
+        }
+        if rc != 100 { unsafe("budget finished") { remaining.free(); }; return Result.Err(db_err(db, rc)); }
+        if rows.len() as i64 >= max_rows { unsafe("budget finished") { remaining.free(); }; return Result.Err(err(18, "result row limit exceeded")); }
+        let mut values: Vec<Value> = Vec.new();
+        for i in 0..count as i64 {
+            if unsafe("live budget") { remaining.read() } < 16 { unsafe("budget finished") { remaining.free(); }; return Result.Err(err(18, "result byte limit exceeded")); }
+            unsafe("live budget") { remaining.write(remaining.read() - 16); };
+            match read_value(stmt, i as i32, remaining) {
+                Result.Ok(v) => values.push(v),
+                Result.Err(e) => { unsafe("budget finished") { remaining.free(); }; return Result.Err(e); },
+            };
+        }
+        rows.push(Row { values: values });
+    }
+    unsafe("budget finished") { remaining.free(); };
+    Result.Err(err(1, "unexpected end"))
+}
+
+fn prepare_and_run(db: Ptr<u8>, sql: String, params: Vec<Value>, rows: i64) -> Result<Output, Error> {
+    let c = sql.to_c();
+    if c.is_null() { return Result.Err(err(7, "SQL allocation failed")); }
+    let out: Ptr<Ptr<u8>> = Ptr.alloc(1);
+    if out.is_null() {
+        unsafe("temporary SQL buffer") { c.free(); };
+        return Result.Err(err(7, "statement slot allocation failed"));
+    }
+    let tail: Ptr<Ptr<u8>> = Ptr.alloc(1);
+    if tail.is_null() {
+        unsafe("temporary SQL buffer and slot") { c.free(); out.free(); };
+        return Result.Err(err(7, "tail slot allocation failed"));
+    }
+    let rc = unsafe("NUL-free SQL and valid out pointers") { sqlite3_prepare_v2(db, c, -1, out, tail) };
+    let stmt = unsafe("SQLite initialized output") { out.read() };
+    let rest = unsafe("SQLite initialized tail or left it null") { tail.read() };
+    let mut extra = false;
+    if rc == 0 && !rest.is_null() {
+        let mut i: i64 = 0;
+        while true {
+            let b = unsafe("tail points within NUL-terminated SQL") { rest.offset(i).read() };
+            if b == 0 { break; }
+            if b != 32 && b != 9 && b != 10 && b != 13 { extra = true; break; }
+            i += 1;
+        }
+    }
+    unsafe("SQL and out slots no longer needed") { c.free(); out.free(); tail.free(); };
+    let keep: Ptr<Ptr<u8>> = Ptr.alloc(params.len() + 1);
+    if keep.is_null() {
+        if !stmt.is_null() { unsafe("finalize statement after allocation failure") { sqlite3_finalize(stmt); }; }
+        return Result.Err(err(7, "parameter slot allocation failed"));
+    }
+    let param_count = params.len();
+    let mut result: Result<Output, Error> = Result.Err(err(1, "empty SQL statement"));
+    if rc != 0 { result = Result.Err(db_err(db, rc)); }
+    else if extra { result = Result.Err(err(21, "exactly one SQL statement is allowed")); }
+    else if !stmt.is_null() { result = collect(db, stmt, params, rows, keep); }
+    if !stmt.is_null() {
+        let frc = unsafe("finalize exactly once before releasing bound memory") { sqlite3_finalize(stmt) };
+        if frc != 0 {
+            match result { Result.Ok(_) => { result = Result.Err(db_err(db, frc)); }, Result.Err(_) => {} };
+        }
+    }
+    for i in 0..param_count {
+        let p = unsafe("allocated slot") { keep.offset(i as i64).read() };
+        if !p.is_null() { unsafe("statement finalized; buffer no longer referenced") { p.free(); }; }
+    }
+    unsafe("all slots processed") { keep.free(); };
+    result
+}
+
+// Every operation owns its connection and statement; no copyable raw handle.
+pub fn execute(path: String, sql: String, params: Vec<Value>, max_rows: i64) -> Result<Output, Error> {
+    if path.len() == 0 || path.len() > 1048576 || has_nul(path) || has_nul(sql) || sql.len() > 1048576 || params.len() > 1024 || max_rows < 0 || max_rows > 100000 {
+        return Result.Err(err(21, "invalid path, SQL or row limit"));
+    }
+    let c = path.to_c();
+    if c.is_null() { return Result.Err(err(7, "path allocation failed")); }
+    let out: Ptr<Ptr<u8>> = Ptr.alloc(1);
+    if out.is_null() {
+        unsafe("temporary path buffer") { c.free(); };
+        return Result.Err(err(7, "database slot allocation failed"));
+    }
+    let vfs: Ptr<u8> = Ptr.null();
+    // READWRITE | CREATE | FULLMUTEX. URI parsing is not enabled.
+    let rc = unsafe("NUL-free path and valid out pointer") { sqlite3_open_v2(c, out, 65542, vfs) };
+    let db = unsafe("SQLite initialized output or left null") { out.read() };
+    unsafe("temporary open buffers") { out.free(); c.free(); };
+    let mut result: Result<Output, Error> = Result.Err(db_err(db, rc));
+    if rc == 0 && db.is_null() { result = Result.Err(err(7, "database handle allocation failed")); }
+    if rc == 0 && !db.is_null() {
+        unsafe("connection-local downward resource limits") {
+            sqlite3_limit(db, 0, 16777216);
+            sqlite3_limit(db, 1, 1048576);
+            sqlite3_limit(db, 2, 256);
+            sqlite3_limit(db, 9, 1024);
+        };
+        let timeout = unsafe("valid connection; 2s busy timeout") { sqlite3_busy_timeout(db, 2000) };
+        if timeout == 0 {
+            let no_callback: Ptr<u8> = Ptr.null();
+            let no_error: Ptr<Ptr<u8>> = Ptr.null();
+            let foreign_keys = unsafe("trusted constant pragma with no callback or allocated error string") {
+                sqlite3_exec(db, "PRAGMA foreign_keys = ON", no_callback, no_callback, no_error)
+            };
+            if foreign_keys == 0 { result = prepare_and_run(db, sql, params, max_rows); }
+            else { result = Result.Err(db_err(db, foreign_keys)); }
+        }
+        else { result = Result.Err(db_err(db, timeout)); }
+    }
+    if !db.is_null() {
+        let closed = unsafe("all prepared statements finalized") { sqlite3_close(db) };
+        if closed != 0 {
+            match result { Result.Ok(_) => { result = Result.Err(err(closed, "SQLite close failed")); }, Result.Err(_) => {} };
+        }
+    }
+    result
+}

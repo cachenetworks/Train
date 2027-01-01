@@ -1,0 +1,129 @@
+carriage csv;
+
+// Limits are part of this API: both parser and writer enforce them.
+pub fn max_bytes() -> u64 { 8388608 }
+pub fn max_rows() -> u64 { 65536 }
+pub fn max_fields() -> u64 { 131072 }
+
+// Read CSV into rows of UTF-8 strings. The only control byte explicitly
+// rejected inside fields is NUL; CR is accepted inside quoted fields.
+pub fn parse(input: String) -> Result<Vec<Vec<String>>, String> {
+    let mut rows: Vec<Vec<String>> = Vec.new();
+    let n = input.len();
+    if n > max_bytes() { return Result.Err(String.from("CSV exceeds byte limit")); }
+    if n == 0 { return Result.Ok(rows); }
+    let mut at: u64 = 0;
+    let mut fields: u64 = 0;
+    let mut row: Vec<String> = Vec.new();
+    loop {
+        if fields >= max_fields() { return Result.Err(String.from("CSV exceeds field limit")); }
+        let mut field = String.new();
+        if at < n && input.byte(at) == 34 {
+            at += 1;
+            let mut start = at;
+            let mut closed = false;
+            while at < n {
+                let b = input.byte(at);
+                if b == 0 { return Result.Err("NUL at byte {at}"); }
+                if b == 34 {
+                    field.push_str(input.slice(start, at));
+                    at += 1;
+                    if at < n && input.byte(at) == 34 {
+                        field.push('"');
+                        at += 1;
+                        start = at;
+                    } else {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    at += 1;
+                }
+            }
+            if !closed { return Result.Err(String.from("unterminated quoted field")); }
+        } else {
+            let start = at;
+            while at < n {
+                let b = input.byte(at);
+                if b == 44 || b == 10 || b == 13 { break; }
+                if b == 34 { return Result.Err("unexpected quote at byte {at}"); }
+                if b == 0 { return Result.Err("NUL at byte {at}"); }
+                at += 1;
+            }
+            field = input.slice(start, at);
+        }
+        fields += 1;
+        row.push(field);
+        if at < n && input.byte(at) == 44 {
+            at += 1;
+        } else {
+            if at < n {
+                if input.byte(at) == 13 {
+                    if at + 1 >= n || input.byte(at + 1) != 10 {
+                        return Result.Err("bare CR at byte {at}");
+                    }
+                    at += 2;
+                } else {
+                    if input.byte(at) != 10 {
+                        return Result.Err("unexpected data after quoted field at byte {at}");
+                    }
+                    at += 1;
+                }
+            }
+            if rows.len() >= max_rows() { return Result.Err(String.from("CSV exceeds row limit")); }
+            rows.push(row);
+            if at == n { break; }
+            row = Vec.new();
+        }
+    }
+    Result.Ok(rows)
+}
+
+// Write canonical CSV: quote every field, double embedded quotes and use CRLF
+// between records. Every nonempty table ends with CRLF.
+pub fn serialize(rows: Vec<Vec<String>>) -> Result<String, String> {
+    if rows.len() > max_rows() { return Result.Err(String.from("CSV exceeds row limit")); }
+    let mut total: u64 = 0;
+    let mut fields: u64 = 0;
+    let mut out = String.new();
+    for row in rows {
+        if row.len() == 0 { return Result.Err(String.from("CSV row must have at least one field")); }
+        if row.len() > max_fields() - fields { return Result.Err(String.from("CSV exceeds field limit")); }
+        fields += row.len();
+        let mut first = true;
+        for field in row {
+            // At most eight MiB per field, then check quote expansion.
+            if field.len() > max_bytes() - total { return Result.Err(String.from("CSV exceeds byte limit")); }
+            let mut size = field.len() + 2;
+            if !first { size += 1; }
+            let mut i: u64 = 0;
+            while i < field.len() {
+                if field.byte(i) == 0 { return Result.Err(String.from("CSV field contains NUL")); }
+                if field.byte(i) == 34 { size += 1; }
+                i += 1;
+            }
+            if size > max_bytes() - total { return Result.Err(String.from("CSV exceeds byte limit")); }
+            total += size;
+            if !first { out.push(','); }
+            first = false;
+            out.push('"');
+            i = 0;
+            let mut start: u64 = 0;
+            while i < field.len() {
+                if field.byte(i) == 34 {
+                    out.push_str(field.slice(start, i));
+                    out.push('"');
+                    out.push('"');
+                    start = i + 1;
+                }
+                i += 1;
+            }
+            out.push_str(field.slice(start, field.len()));
+            out.push('"');
+        }
+        if max_bytes() - total < 2 { return Result.Err(String.from("CSV exceeds byte limit")); }
+        total += 2;
+        out.push_str("\r\n");
+    }
+    Result.Ok(out)
+}

@@ -1,0 +1,8 @@
+freight {
+    name:"gamekit-cube",
+    version:"0.1.0",
+    dependencies {
+        game-math:"0.1.0",
+        game-render:"0.1.0",
+    }
+}

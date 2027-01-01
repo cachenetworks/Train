@@ -1,0 +1,22 @@
+board game_render;
+board game_math;
+fn test_depth() {
+    let mut t=match game_render.target(16,16) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let a=game_math.vec3(-0.9,-0.9,-0.5);let b=game_math.vec3(0.9,-0.9,-0.5);let c=game_math.vec3(0.0,0.9,-0.5);
+    assert(t.triangle(a,b,c,game_render.rgb(255,0,0)));
+    assert(t.triangle(game_math.vec3(a.x,a.y,0.5),game_math.vec3(b.x,b.y,0.5),game_math.vec3(c.x,c.y,0.5),game_render.rgb(0,255,0)));
+    match t.pixel(8,8) {Option.Some(p)=>{assert(p.r==255);assert(p.g==0);},Option.None=>assert(false)}
+    t.clear(game_render.rgb(0,0,255));
+    match t.pixel(8,8) {Option.Some(p)=>assert(p.b==255),Option.None=>assert(false)}
+    assert(t.triangle(b,a,c,game_render.rgb(0,255,0)));
+    match t.pixel(8,8) {Option.Some(p)=>assert(p.g==255),Option.None=>assert(false)}
+}
+fn test_bounds_and_degenerate() {
+    match game_render.target(2049,1) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let mut t=match game_render.target(8,8) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let a=game_math.vec3(0.0,0.0,0.0);
+    assert(!t.triangle(a,a,a,game_render.rgb(1,2,3)));
+    assert(!t.triangle(a,game_math.vec3(1.0,0.0,2.0),game_math.vec3(0.0,1.0,0.0),game_render.rgb(1,2,3)));
+    match t.pixel(8,0) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_depth();test_bounds_and_degenerate();}

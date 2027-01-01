@@ -1,0 +1,187 @@
+carriage config;
+
+// A deliberately small, deterministic INI grammar. All offsets are byte
+// offsets; slices are only made at ASCII delimiters or string boundaries.
+struct Entry {
+    section: String,
+    key: String,
+    value: String,
+}
+
+pub struct Config {
+    sections: Vec<String>,
+    entries: Vec<Entry>,
+}
+
+impl Config {
+    pub fn len(&self) -> u64 { self.entries.len() }
+
+    pub fn section_count(&self) -> u64 { self.sections.len() }
+
+    pub fn has_section(&self, section: String) -> bool {
+        let mut i: u64 = 0;
+        while i < self.sections.len() {
+            if self.sections[i] == section { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // The empty section name selects entries preceding the first section.
+    pub fn get(&self, section: String, key: String) -> Option<String> {
+        let mut i: u64 = 0;
+        while i < self.entries.len() {
+            if self.entries[i].section == section && self.entries[i].key == key {
+                return Option.Some(self.entries[i].value);
+            }
+            i += 1;
+        }
+        Option.None
+    }
+
+    pub fn get_or(&self, section: String, key: String, fallback: String) -> String {
+        match self.get(section, key) {
+            Option.Some(value) => value,
+            Option.None => fallback,
+        }
+    }
+
+    // Only lowercase true and false are accepted.
+    pub fn get_bool(&self, section: String, key: String) -> Result<bool, String> {
+        match self.get(section, key) {
+            Option.None => Result.Err(String.from("missing key")),
+            Option.Some(v) => {
+                if v == String.from("true") { return Result.Ok(true); }
+                if v == String.from("false") { return Result.Ok(false); }
+                Result.Err(String.from("expected true or false"))
+            },
+        }
+    }
+
+    // Decimal unsigned integer; multiplication/addition are guarded before
+    // execution, so malformed or oversized values return an error.
+    pub fn get_u64(&self, section: String, key: String) -> Result<u64, String> {
+        match self.get(section, key) {
+            Option.None => Result.Err(String.from("missing key")),
+            Option.Some(v) => decimal(v),
+        }
+    }
+}
+
+fn decimal(v: String) -> Result<u64, String> {
+    if v.len() == 0 { return Result.Err(String.from("expected unsigned decimal")); }
+    let mut total: u64 = 0;
+    let max: u64 = 18446744073709551615;
+    let mut i: u64 = 0;
+    while i < v.len() {
+        let b = v.byte(i);
+        if b < 48 || b > 57 { return Result.Err(String.from("expected unsigned decimal")); }
+        let digit = (b - 48) as u64;
+        if total > (max - digit) / 10 { return Result.Err(String.from("unsigned decimal overflow")); }
+        total = total * 10 + digit;
+        i += 1;
+    }
+    Result.Ok(total)
+}
+
+fn whitespace(b: u8) -> bool { b == 32 || b == 9 }
+
+fn trim(s: String) -> String {
+    let mut first: u64 = 0;
+    let mut last = s.len();
+    while first < last && whitespace(s.byte(first)) { first += 1; }
+    while last > first && whitespace(s.byte(last - 1)) { last -= 1; }
+    s.slice(first, last)
+}
+
+// ASCII identifiers: [A-Za-z0-9_.-], 1–64 bytes.
+fn identifier(s: String) -> bool {
+    if s.len() == 0 || s.len() > 64 { return false; }
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if !((b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+             (b >= 48 && b <= 57) || b == 95 || b == 46 || b == 45) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn problem(line: u64, message: String) -> String {
+    "line {line}: {message}"
+}
+
+// Max 65536 bytes, 4096 bytes per line (without LF or CRLF), 128
+// named sections, 256 entries. Duplicate sections or keys are errors.
+// Only LF and CRLF line terminators and no ASCII controls other than
+// TAB in content. Whole-line # and ; comments; no interpolation.
+pub fn parse(input: String) -> Result<Config, String> {
+    if input.len() > 65536 { return Result.Err(String.from("configuration exceeds 65536 bytes")); }
+    let mut cfg = Config { sections: Vec.new(), entries: Vec.new() };
+    let mut section = String.new();
+    let mut at: u64 = 0;
+    let mut line_no: u64 = 1;
+    while at < input.len() {
+        let start = at;
+        while at < input.len() && input.byte(at) != 10 { at += 1; }
+        let mut end = at;
+        if at < input.len() {
+            if end > start && input.byte(end - 1) == 13 { end -= 1; }
+            at += 1;
+        }
+        if end - start > 4096 {
+            return Result.Err(problem(line_no, String.from("line exceeds 4096 bytes")));
+        }
+        let mut j = start;
+        while j < end {
+            let b = input.byte(j);
+            if (b < 32 && b != 9) || b == 127 {
+                return Result.Err(problem(line_no, String.from("invalid ASCII control character")));
+            }
+            j += 1;
+        }
+        let line = trim(input.slice(start, end));
+        if line.len() > 0 && line.byte(0) != 35 && line.byte(0) != 59 {
+            if line.byte(0) == 91 {
+                if line.len() < 3 || line.byte(line.len() - 1) != 93 {
+                    return Result.Err(problem(line_no, String.from("invalid section header")));
+                }
+                let name = trim(line.slice(1, line.len() - 1));
+                if !identifier(name) {
+                    return Result.Err(problem(line_no, String.from("invalid section name")));
+                }
+                if cfg.has_section(name) {
+                    return Result.Err(problem(line_no, String.from("duplicate section")));
+                }
+                if cfg.sections.len() >= 128 {
+                    return Result.Err(problem(line_no, String.from("too many sections")));
+                }
+                cfg.sections.push(name);
+                section = name;
+            } else {
+                let mut eq: u64 = 0;
+                while eq < line.len() && line.byte(eq) != 61 { eq += 1; }
+                if eq == line.len() {
+                    return Result.Err(problem(line_no, String.from("expected key=value")));
+                }
+                let key = trim(line.slice(0, eq));
+                if !identifier(key) {
+                    return Result.Err(problem(line_no, String.from("invalid key")));
+                }
+                match cfg.get(section, key) {
+                    Option.Some(_) => { return Result.Err(problem(line_no, String.from("duplicate key"))); },
+                    Option.None => {},
+                }
+                if cfg.entries.len() >= 256 {
+                    return Result.Err(problem(line_no, String.from("too many entries")));
+                }
+                let value = trim(line.slice(eq + 1, line.len()));
+                cfg.entries.push(Entry { section: section, key: key, value: value });
+            }
+        }
+        line_no += 1;
+    }
+    Result.Ok(cfg)
+}

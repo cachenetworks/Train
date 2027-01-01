@@ -1,0 +1,124 @@
+board logging;
+
+fn unwrap(r: Result<String, String>) -> String {
+    match r {
+        Result.Ok(s) => s,
+        Result.Err(_) => { assert(false); String.new() },
+    }
+}
+
+fn expect_error(r: Result<String, String>, expected: String) {
+    match r {
+        Result.Ok(_) => assert(false),
+        Result.Err(reason) => assert(reason == expected),
+    }
+}
+
+fn chars(n: u64, c: char) -> String {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < n { s.push(c); i += 1; }
+    s
+}
+
+fn test_simple() {
+    let mut fields: Vec<logging.Field> = Vec.new();
+    fields.push(logging.field(String.from("request_id"), String.from("a42")));
+    fields.push(logging.field(String.from("duration.ms"), String.from("18")));
+    let out = unwrap(logging.render(logging.info(), String.from("hello"), fields));
+    assert(out == String.from("level=INFO message=\"hello\" request_id=\"a42\" duration.ms=\"18\""));
+}
+
+fn test_injection_and_unicode() {
+    let mut message = String.from("fake");
+    message.push(10 as u8 as char);
+    message.push(13 as u8 as char);
+    message.push(27 as u8 as char);
+    message.push(0 as u8 as char);
+    message.push(127 as u8 as char);
+    message.push(34 as u8 as char);
+    message.push(92 as u8 as char);
+    message.push('é');
+    message.push(8232 as u32 as char);
+    let mut fields: Vec<logging.Field> = Vec.new();
+    fields.push(logging.field(String.from("data"), message));
+    let out = unwrap(logging.render(logging.warn(), message, fields));
+    assert(out == String.from("level=WARN message=\"fake\\x0A\\x0D\\x1B\\x00\\x7F\\\"\\\\\\xC3\\xA9\\xE2\\x80\\xA8\" data=\"fake\\x0A\\x0D\\x1B\\x00\\x7F\\\"\\\\\\xC3\\xA9\\xE2\\x80\\xA8\""));
+    let mut i: u64 = 0;
+    while i < out.len() {
+        assert(out.byte(i) >= 32 && out.byte(i) < 127);
+        i += 1;
+    }
+}
+
+fn test_malformed_keys() {
+    let invalid = Vec.from([String.from(""), String.from("level"), String.from("message"), String.from("9a"), String.from("a=b"), String.from("a b"), String.from("a\n"), String.from("é"), chars(65, 'x')]);
+    for s in invalid {
+        let mut fields: Vec<logging.Field> = Vec.new();
+        fields.push(logging.field(s, String.from("x")));
+        expect_error(logging.render(0, String.new(), fields), String.from("invalid field key"));
+    }
+}
+
+fn test_duplicate_keys() {
+    let mut f: Vec<logging.Field> = Vec.new();
+    f.push(logging.field(String.from("x"), String.from("1")));
+    f.push(logging.field(String.from("y"), String.from("2")));
+    f.push(logging.field(String.from("x"), String.from("3")));
+    expect_error(logging.render(0, String.new(), f), String.from("duplicate field key"));
+}
+
+fn test_limits() {
+    let f: Vec<logging.Field> = Vec.new();
+    expect_error(logging.render(1, chars(16385, 'a'), f), String.from("message too long"));
+    let mut big: Vec<logging.Field> = Vec.new();
+    big.push(logging.field(String.from("key"), chars(4097, 'z')));
+    expect_error(logging.render(1, String.new(), big), String.from("field value too long"));
+    let mut many: Vec<logging.Field> = Vec.new();
+    let mut i: u64 = 0;
+    while i < 33 {
+        many.push(logging.field(String.from("a"), String.new()));
+        i += 1;
+    }
+    expect_error(logging.render(1, String.new(), many), String.from("too many fields"));
+    let mut max: Vec<logging.Field> = Vec.new();
+    max.push(logging.field(chars(64, 'k'), chars(4096, 'z')));
+    let out = unwrap(logging.render(1, chars(16384, 'a'), max));
+    assert(out.len() == 20570);
+}
+
+fn test_levels_filter() {
+    let f: Vec<logging.Field> = Vec.new();
+    assert(logging.enabled(logging.trace(), logging.trace()));
+    assert(!logging.enabled(logging.warn(), logging.info()));
+    assert(logging.enabled(logging.warn(), logging.error()));
+    assert(!logging.enabled(logging.off(), logging.error()));
+    assert(!logging.enabled(99, logging.error()));
+    assert(!logging.enabled(logging.trace(), 5));
+    expect_error(logging.render(5, String.new(), f), String.from("invalid level"));
+    match logging.render_if(logging.info(), logging.debug(), String.new(), f) {
+        Result.Ok(Option.None) => {},
+        _ => assert(false),
+    }
+    match logging.render_if(logging.info(), logging.error(), String.new(), f) {
+        Result.Ok(Option.Some(line)) => assert(line == String.from("level=ERROR message=\"\"")),
+        _ => assert(false),
+    }
+    match logging.render_if(6, 0, String.new(), f) {
+        Result.Err(err) => assert(err == String.from("invalid threshold")),
+        _ => assert(false),
+    }
+    match logging.render_if(5, 6, String.new(), f) {
+        Result.Err(err) => assert(err == String.from("invalid level")),
+        _ => assert(false),
+    }
+}
+
+depart {
+    test_simple();
+    test_injection_and_unicode();
+    test_malformed_keys();
+    test_duplicate_keys();
+    test_limits();
+    test_levels_filter();
+}

@@ -1,0 +1,121 @@
+board csv;
+
+fn test_parse_basic() {
+    match csv.parse(String.from("a,b\r\n1,2\n3,\r\n")) {
+        Result.Ok(rows) => {
+            assert(rows.len() == 3);
+            assert(rows[0][0] == String.from("a"));
+            assert(rows[1][1] == String.from("2"));
+            assert(rows[2][1] == String.new());
+        },
+        Result.Err(_) => assert(false)
+    }
+}
+
+fn test_quoted_unicode() {
+    match csv.parse(String.from("\"a,b\",\"say \"\"hi\"\",🚂\r\n\",é")) {
+        Result.Ok(rows) => {
+            assert(rows.len() == 1);
+            assert(rows[0].len() == 3);
+            assert(rows[0][0] == String.from("a,b"));
+            assert(rows[0][1] == String.from("say \"hi\",🚂\r\n"));
+            assert(rows[0][2] == String.from("é"));
+        },
+        Result.Err(_) => assert(false)
+    }
+}
+
+fn bad(s: String) {
+    match csv.parse(s) { Result.Ok(_) => assert(false), Result.Err(_) => assert(true) }
+}
+fn test_malformed() {
+    bad(String.from("\"unfinished"));
+    bad(String.from("abc\"def"));
+    bad(String.from("\"abc\" "));
+    bad(String.from("a\rb"));
+    bad(String.from("a\0b"));
+}
+
+fn test_empty_and_roundtrip() {
+    match csv.parse(String.new()) { Result.Ok(rows) => assert(rows.len() == 0), Result.Err(_) => assert(false) }
+    match csv.parse(String.from("\n,\n\"\",\r\n")) {
+        Result.Ok(rows) => {
+            assert(rows.len() == 3);
+            assert(rows[0].len() == 1);
+            assert(rows[1].len() == 2);
+            assert(rows[2][1] == String.new());
+            match csv.serialize(rows) {
+                Result.Ok(encoded) => {
+                    assert(encoded == String.from("\"\"\r\n\"\",\"\"\r\n\"\",\"\"\r\n"));
+                    match csv.parse(encoded) {
+                        Result.Ok(decoded) => {
+                            assert(decoded.len() == 3);
+                            assert(decoded[2].len() == 2);
+                        },
+                        Result.Err(_) => assert(false)
+                    }
+                },
+                Result.Err(_) => assert(false)
+            }
+        },
+        Result.Err(_) => assert(false)
+    }
+}
+fn test_roundtrip_unicode_and_escapes() {
+    let mut rows: Vec<Vec<String>> = Vec.new();
+    rows.push(Vec.from([String.from("  café  "), String.from("a,b"), String.from("\"x\""), String.from("a\rb\nc")]));
+    rows.push(Vec.from([String.new()]));
+    match csv.serialize(rows) {
+        Result.Ok(encoded) => {
+            match csv.parse(encoded) {
+                Result.Ok(parsed) => {
+                    assert(parsed.len() == 2);
+                    assert(parsed[0][0] == String.from("  café  "));
+                    assert(parsed[0][1] == String.from("a,b"));
+                    assert(parsed[0][2] == String.from("\"x\""));
+                    assert(parsed[0][3] == String.from("a\rb\nc"));
+                    assert(parsed[1][0] == String.new());
+                },
+                Result.Err(_) => assert(false)
+            }
+        },
+        Result.Err(_) => assert(false)
+    }
+}
+fn test_reject_unserializable_rows() {
+    let mut rows: Vec<Vec<String>> = Vec.new();
+    let empty: Vec<String> = Vec.new();
+    rows.push(empty);
+    match csv.serialize(rows) { Result.Ok(_) => assert(false), Result.Err(_) => assert(true) }
+    let mut with_nul: Vec<Vec<String>> = Vec.new();
+    with_nul.push(Vec.from([String.from("a\0b")]));
+    match csv.serialize(with_nul) { Result.Ok(_) => assert(false), Result.Err(_) => assert(true) }
+}
+fn test_size_limit() {
+    let mut input = String.from("x");
+    while input.len() <= csv.max_bytes() {
+        let prev = input;
+        input.push_str(prev);
+    }
+    bad(input);
+}
+fn test_row_limit() {
+    let mut input = String.from("\n");
+    while input.len() < csv.max_rows() {
+        let prev = input;
+        input.push_str(prev);
+    }
+    input.push('\n');
+    bad(input);
+}
+fn test_field_limit() {
+    let mut input = String.from(",");
+    while input.len() < csv.max_fields() {
+        let prev = input;
+        input.push_str(prev);
+    }
+    bad(input);
+}
+depart {
+    test_parse_basic(); test_quoted_unicode(); test_malformed(); test_empty_and_roundtrip(); test_roundtrip_unicode_and_escapes(); test_reject_unserializable_rows(); test_size_limit(); test_row_limit(); test_field_limit();
+}

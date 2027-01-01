@@ -1,0 +1,9 @@
+freight {
+    name: "csv",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Bounded UTF-8 CSV parsing and serialization with escaped quotes and multiline fields",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "csv, data, serialization, parser"
+}

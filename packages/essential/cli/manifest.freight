@@ -1,0 +1,8 @@
+freight {
+    name: "cli",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Bounded schema-based command-line option and positional argument parser",
+    license: "MIT",
+    keywords: "cli, args, parser, flags",
+}

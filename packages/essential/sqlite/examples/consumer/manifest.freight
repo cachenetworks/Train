@@ -1,0 +1,5 @@
+freight {
+    name: "sqlite-consumer",
+    version: "0.1.0",
+    dependencies { sqlite: "0.1.0" }
+}

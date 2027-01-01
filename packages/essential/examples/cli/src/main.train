@@ -1,0 +1,30 @@
+board cli;
+
+depart {
+    let specs = Vec.from([
+        cli.flag(String.from("--verbose"), String.from("-v")),
+        cli.option(String.from("--output"), String.from("-o"), true),
+        cli.option(String.from("--count"), String.from("-n"), false)
+    ]);
+    // Normally this vector comes from your application's argument source.
+    // Exclude the executable name.
+    let args = Vec.from([String.from("-v"), String.from("--output=report.csv"),
+                         String.from("-n=-3"), String.from("--"), String.from("input.csv")]);
+    match cli.parse(args, specs) {
+        Result.Ok(p) => {
+            assert(p.has(String.from("--verbose")));
+            match p.get(String.from("--output")) {
+                Option.Some(output) => say(output),
+                Option.None => assert(false),
+            }
+            match p.get(String.from("--count")) {
+                Option.Some(n) => assert(n == String.from("-3")),
+                Option.None => assert(false),
+            }
+            let files = p.positionals();
+            assert(files.len() == 1);
+            say(files[0]);
+        }
+        Result.Err(e) => { say(e.code); assert(false); }
+    }
+}

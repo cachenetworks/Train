@@ -1,0 +1,9 @@
+freight {
+    name: "game-math",
+    version: "0.1.0",
+    description: "Portable 2D and 3D game math",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, 2d, 3d",
+
+}

@@ -1,0 +1,11 @@
+board logging;
+
+depart {
+    let mut fields: Vec<logging.Field> = Vec.new();
+    fields.push(logging.field(String.from("request_id"), String.from("a42")));
+    match logging.render_if(logging.info(), logging.warn(), String.from("request delayed"), fields) {
+        Result.Ok(Option.Some(line)) => say(line),
+        Result.Ok(Option.None) => {},
+        Result.Err(reason) => say(reason),
+    }
+}

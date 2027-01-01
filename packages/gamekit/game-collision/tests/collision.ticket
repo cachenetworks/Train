@@ -1,0 +1,28 @@
+board game_math;
+board game_collision;
+fn test_box() {
+    let a=game_collision.Aabb3 {low:game_math.vec3(-1.0,-1.0,-1.0),high:game_math.vec3(1.0,1.0,1.0)};
+    let b=game_collision.Aabb3 {low:game_math.vec3(1.0,1.0,1.0),high:game_math.vec3(2.0,2.0,2.0)};
+    assert(game_collision.overlap3(a,b));
+    let r=game_collision.Ray3 {origin:game_math.vec3(0.0,0.0,5.0),direction:game_math.vec3(0.0,0.0,-2.0)};
+    match game_collision.ray_aabb(r,a,10.0) {Option.Some(h)=>{assert(h.distance==4.0);assert(h.point.z==1.0);},Option.None=>assert(false)}
+    match game_collision.ray_aabb(r,a,3.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let m=game_collision.Ray3 {origin:game_math.vec3(2.0,0.0,5.0),direction:game_math.vec3(0.0,0.0,-1.0)};
+    match game_collision.ray_aabb(m,a,10.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+fn test_sphere() {
+    let s=game_collision.Sphere {center:game_math.vec3(0.0,0.0,0.0),radius:1.0};
+    let r=game_collision.Ray3 {origin:game_math.vec3(0.0,0.0,5.0),direction:game_math.vec3(0.0,0.0,-1.0)};
+    match game_collision.ray_sphere(r,s,10.0) {Option.Some(h)=>assert(game_math.abs(h.distance-4.0)<0.0000001),Option.None=>assert(false)}
+    let inside=game_collision.Ray3 {origin:game_math.vec3(0.0,0.0,0.0),direction:game_math.vec3(1.0,0.0,0.0)};
+    match game_collision.ray_sphere(inside,s,0.0) {Option.Some(h)=>assert(h.distance==0.0),Option.None=>assert(false)}
+    assert(game_collision.overlap_sphere(s,game_collision.Sphere {center:game_math.vec3(2.0,0.0,0.0),radius:1.0}));
+}
+fn test_rect_and_invalid() {
+    let a=game_collision.Aabb2 {low:game_math.vec2(0.0,0.0),high:game_math.vec2(1.0,1.0)};
+    let b=game_collision.Aabb2 {low:game_math.vec2(2.0,0.0),high:game_math.vec2(3.0,1.0)};
+    assert(!game_collision.overlap2(a,b));
+    match game_collision.sphere(game_math.vec3(0.0,0.0,0.0),-1.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_collision.ray(game_math.vec3(0.0,0.0,0.0),game_math.vec3(0.0,0.0,0.0)) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_box();test_sphere();test_rect_and_invalid();}

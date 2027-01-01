@@ -1,0 +1,72 @@
+// CPU rasterizer. NDC vertices use x/y/z in [-1,1]; no near-plane clipping.
+// Reject triangles with a vertex outside the depth interval; clip pixel bounds.
+carriage game_render;
+board game_math;
+pub struct Color { pub r:u8, pub g:u8, pub b:u8 }
+pub struct Target { width:u64, height:u64, pixels:Vec<Color>, depth:Vec<f64> }
+pub fn rgb(r:u8,g:u8,b:u8)->Color { Color {r:r,g:g,b:b} }
+pub fn target(width:u64,height:u64)->Option<Target> {
+    if width==0||height==0||width>2048||height>2048 {return Option.None;}
+    let mut p:Vec<Color>=Vec.new();
+    let mut d:Vec<f64>=Vec.new();
+    for i in 0..width*height { p.push(rgb(0,0,0));d.push(2.0); }
+    Option.Some(Target {width:width,height:height,pixels:p,depth:d})
+}
+fn edge(a:game_math.Vec3,b:game_math.Vec3,x:f64,y:f64)->f64 {
+    (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)
+}
+fn valid(v:game_math.Vec3)->bool {
+    game_math.finite3(v)&&v.z>=-1.0&&v.z<=1.0&&game_math.abs(v.x)<=1000000.0&&game_math.abs(v.y)<=1000000.0
+}
+fn screen(p:game_math.Vec3,w:u64,h:u64)->game_math.Vec3 {
+    game_math.vec3((p.x+1.0)*0.5*w as f64,(1.0-p.y)*0.5*h as f64,p.z)
+}
+fn clamp_pixel(x:f64,hi:u64)->u64 {
+    game_math.max(0.0,game_math.min(x,hi as f64)) as u64
+}
+impl Target {
+    pub fn width(&self)->u64 {self.width}
+    pub fn height(&self)->u64 {self.height}
+    pub fn clear(&mut self,color:Color) {
+        for i in 0..self.width*self.height {self.pixels[i]=color;self.depth[i]=2.0;}
+    }
+    pub fn pixel(&self,x:u64,y:u64)->Option<Color> {
+        if x>=self.width||y>=self.height {return Option.None;}
+        Option.Some(self.pixels[y*self.width+x])
+    }
+    pub fn triangle(&mut self,a:game_math.Vec3,b:game_math.Vec3,c:game_math.Vec3,color:Color)->bool {
+        if !valid(a)||!valid(b)||!valid(c) {return false;}
+        let p=screen(a,self.width,self.height);let q=screen(b,self.width,self.height);let r=screen(c,self.width,self.height);
+        let area=edge(p,q,r.x,r.y);
+        if !game_math.finite(area)||game_math.abs(area)<0.000000000001 {return false;}
+        let x0=clamp_pixel(game_math.min(p.x,game_math.min(q.x,r.x)),self.width);
+        let y0=clamp_pixel(game_math.min(p.y,game_math.min(q.y,r.y)),self.height);
+        let x1=clamp_pixel(game_math.max(p.x,game_math.max(q.x,r.x))+1.0,self.width);
+        let y1=clamp_pixel(game_math.max(p.y,game_math.max(q.y,r.y))+1.0,self.height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let sx=x as f64+0.5;let sy=y as f64+0.5;
+                let u=edge(q,r,sx,sy)/area;let v=edge(r,p,sx,sy)/area;let w=edge(p,q,sx,sy)/area;
+                if u>=0.0&&v>=0.0&&w>=0.0 {
+                    let z=u*p.z+v*q.z+w*r.z;
+                    let i=y*self.width+x;
+                    if z<self.depth[i] {self.depth[i]=z;self.pixels[i]=color;}
+                }
+            }
+        }
+        true
+    }
+    // Project a world triangle using a camera/model matrix before rasterizing.
+    // Callers must clip against the camera's near plane before passing straddling geometry.
+    pub fn world_triangle(&mut self,m:game_math.Mat4,a:game_math.Vec3,b:game_math.Vec3,c:game_math.Vec3,color:Color)->bool {
+        // A perspective point behind the camera has nonpositive w. Do not render it.
+        let wa=m.values[12]*a.x+m.values[13]*a.y+m.values[14]*a.z+m.values[15];
+        let wb=m.values[12]*b.x+m.values[13]*b.y+m.values[14]*b.z+m.values[15];
+        let wc=m.values[12]*c.x+m.values[13]*c.y+m.values[14]*c.z+m.values[15];
+        if !game_math.finite(wa)||!game_math.finite(wb)||!game_math.finite(wc)||wa<=0.0||wb<=0.0||wc<=0.0 {return false;}
+        let p=match game_math.transform_point(m,a) {Option.Some(v)=>v,Option.None=>{return false;}};
+        let q=match game_math.transform_point(m,b) {Option.Some(v)=>v,Option.None=>{return false;}};
+        let r=match game_math.transform_point(m,c) {Option.Some(v)=>v,Option.None=>{return false;}};
+        self.triangle(p,q,r,color)
+    }
+}

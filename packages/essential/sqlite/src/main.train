@@ -1,0 +1,14 @@
+board sqlite;
+depart {
+    let mut params: Vec<sqlite.Value> = Vec.new();
+    params.push(sqlite.Value.Integer(21));
+    match sqlite.execute(String.from(":memory:"), String.from("select ? * 2"), params, 1) {
+        Result.Ok(output) => {
+            match output.rows[0].values[0] {
+                sqlite.Value.Integer(number) => say(number),
+                _ => assert(false),
+            };
+        },
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+}

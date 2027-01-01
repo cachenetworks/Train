@@ -1,0 +1,7 @@
+freight {
+    name: "csv-consumer",
+    version: "0.1.0",
+    dependencies {
+        csv: "0.1.0"
+    }
+}

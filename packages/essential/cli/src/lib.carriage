@@ -1,0 +1,195 @@
+carriage cli;
+
+pub struct Spec {
+    name: String,
+    alias: String,
+    takes_value: bool,
+    required: bool,
+}
+
+pub struct Error {
+    pub code: String,
+    pub index: u64,
+    pub detail: String,
+}
+
+struct Entry {
+    name: String,
+    value: Option<String>,
+}
+
+pub struct Parsed {
+    entries: Vec<Entry>,
+    positional: Vec<String>,
+}
+
+// The alias is "" or a one-character short option, e.g. "-v".
+pub fn flag(name: String, alias: String) -> Spec {
+    Spec { name: name, alias: alias, takes_value: false, required: false }
+}
+
+pub fn option(name: String, alias: String, required: bool) -> Spec {
+    Spec { name: name, alias: alias, takes_value: true, required: required }
+}
+
+impl Parsed {
+    // Only the canonical long name is accepted by lookup methods.
+    pub fn has(&self, name: String) -> bool {
+        let mut i: u64 = 0;
+        while i < self.entries.len() {
+            if self.entries[i].name == name { return true; }
+            i += 1;
+        }
+        false
+    }
+
+    // None for absent options and flags; Some("") for explicit empty values.
+    pub fn get(&self, name: String) -> Option<String> {
+        let mut i: u64 = 0;
+        while i < self.entries.len() {
+            if self.entries[i].name == name { return self.entries[i].value; }
+            i += 1;
+        }
+        Option.None
+    }
+
+    pub fn positionals(&self) -> Vec<String> {
+        self.positional
+    }
+}
+
+fn error(code: str, index: u64, detail: String) -> Error {
+    Error { code: String.from(code), index: index, detail: detail }
+}
+
+fn alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn long_valid(s: String) -> bool {
+    if s.len() < 3 || s.len() > 66 { return false; }
+    if s.byte(0) != 45 || s.byte(1) != 45 || !alpha(s.byte(2)) { return false; }
+    let mut i: u64 = 3;
+    while i < s.len() {
+        let b = s.byte(i);
+        if !alpha(b) && !digit(b) && b != 45 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn short_valid(s: String) -> bool {
+    if s.len() == 0 { return true; }
+    if s.len() != 2 { return false; }
+    s.byte(0) == 45 && alpha(s.byte(1))
+}
+
+fn starts_option(s: String) -> bool {
+    s.len() > 1 && s.byte(0) == 45
+}
+
+fn equal_pos(s: String) -> u64 {
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if s.byte(i) == 61 { return i; }
+        i += 1;
+    }
+    s.len()
+}
+
+fn nul_free(s: String) -> bool {
+    let mut i: u64 = 0;
+    while i < s.len() {
+        if s.byte(i) == 0 { return false; }
+        i += 1;
+    }
+    true
+}
+
+pub fn parse(args: Vec<String>, specs: Vec<Spec>) -> Result<Parsed, Error> {
+    // Hard limits guard against pathological inputs and quadratic matching.
+    if specs.len() > 128 { return Result.Err(error("schema_limit", 128, String.new())); }
+    if args.len() > 4096 { return Result.Err(error("argument_limit", 4096, String.new())); }
+    let mut i: u64 = 0;
+    while i < specs.len() {
+        let item = specs[i];
+        if !long_valid(item.name) || !short_valid(item.alias) {
+            return Result.Err(error("invalid_schema", i, item.name));
+        }
+        let mut j: u64 = 0;
+        while j < i {
+            if specs[j].name == item.name ||
+            (item.alias.len() != 0 && specs[j].alias == item.alias) {
+                return Result.Err(error("duplicate_schema", i, item.name));
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut total: u64 = 0;
+    i = 0;
+    while i < args.len() {
+        let n = args[i].len();
+        if n > 65536 || n > 1048576 - total {
+            return Result.Err(error("byte_limit", i, String.new()));
+        }
+        if !nul_free(args[i]) {
+            return Result.Err(error("invalid_argument", i, String.new()));
+        }
+        total += n;
+        i += 1;
+    }
+    let mut parsed = Parsed { entries: Vec.new(), positional: Vec.new() };
+    let mut after = false;
+    i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if after || !starts_option(arg) {
+            parsed.positional.push(arg);
+        } else if arg == String.from("--") {
+            after = true;
+        } else {
+            let eq = equal_pos(arg);
+            let key = arg.slice(0, eq);
+            let attached = eq < arg.len();
+            let mut j: u64 = 0;
+            while j < specs.len() {
+                if specs[j].name == key || specs[j].alias == key { break; }
+                j += 1;
+            }
+            if j == specs.len() {
+                return Result.Err(error("unknown_option", i, key));
+            }
+            let item = specs[j];
+            if parsed.has(item.name) {
+                return Result.Err(error("duplicate_option", i, item.name));
+            }
+            let mut value: Option<String> = Option.None;
+            if item.takes_value {
+                if attached {
+                    value = Option.Some(arg.slice(eq + 1, arg.len()));
+                } else {
+                    if i + 1 >= args.len() || starts_option(args[i + 1]) {
+                        return Result.Err(error("missing_value", i, item.name));
+                    }
+                    i += 1;
+                    value = Option.Some(args[i]);
+                }
+            } else if attached {
+                return Result.Err(error("unexpected_value", i, item.name));
+            }
+            parsed.entries.push(Entry { name: item.name, value: value });
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < specs.len() {
+        if specs[i].required && !parsed.has(specs[i].name) {
+            return Result.Err(error("required_option", i, specs[i].name));
+        }
+        i += 1;
+    }
+    Result.Ok(parsed)
+}

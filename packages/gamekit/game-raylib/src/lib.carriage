@@ -1,0 +1,76 @@
+// Optional low-level raylib 5.5 C binding. Clang backend only.
+// All context actions must execute on the graphics-owning main thread.
+carriage game_raylib;
+
+extern "C" struct CColor { r: u8, g: u8, b: u8, a: u8 }
+extern "C" struct CVector3 { x: f32, y: f32, z: f32 }
+extern "C" struct CCamera3D {
+    position: CVector3,
+    target: CVector3,
+    up: CVector3,
+    fovy: f32,
+    projection: i32,
+}
+unsafe extern "C" fn InitWindow(width: i32, height: i32, title: str);
+unsafe extern "C" fn CloseWindow();
+unsafe extern "C" fn IsWindowReady() -> bool;
+unsafe extern "C" fn WindowShouldClose() -> bool;
+unsafe extern "C" fn SetTargetFPS(fps: i32);
+unsafe extern "C" fn GetFrameTime() -> f32;
+unsafe extern "C" fn IsKeyDown(key: i32) -> bool;
+unsafe extern "C" fn BeginDrawing();
+unsafe extern "C" fn EndDrawing();
+unsafe extern "C" fn ClearBackground(color: CColor);
+unsafe extern "C" fn BeginMode3D(camera: CCamera3D);
+unsafe extern "C" fn EndMode3D();
+unsafe extern "C" fn DrawCube(position: CVector3, width: f32, height: f32, length: f32, color: CColor);
+unsafe extern "C" fn DrawCubeWires(position: CVector3, width: f32, height: f32, length: f32, color: CColor);
+unsafe extern "C" fn DrawGrid(slices: i32, spacing: f32);
+unsafe extern "C" fn DrawText(text: str, x: i32, y: i32, size: i32, color: CColor);
+
+pub struct Color { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+pub struct Point3 { pub x: f32, pub y: f32, pub z: f32 }
+pub struct Camera { pub position: Point3, pub target: Point3, pub up: Point3, pub fovy: f32 }
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color { Color { r: r, g: g, b: b, a: a } }
+pub fn point(x: f32, y: f32, z: f32) -> Point3 { Point3 { x: x, y: y, z: z } }
+fn ccolor(c: Color) -> CColor { CColor { r: c.r, g: c.g, b: c.b, a: c.a } }
+fn cpoint(p: Point3) -> CVector3 { CVector3 { x: p.x, y: p.y, z: p.z } }
+pub fn key_w() -> i32 { 87 }
+pub fn key_a() -> i32 { 65 }
+pub fn key_s() -> i32 { 83 }
+pub fn key_d() -> i32 { 68 }
+pub fn key_left() -> i32 { 263 }
+pub fn key_right() -> i32 { 262 }
+pub unsafe fn open(width: i32, height: i32, title: str) -> bool {
+    unsafe("caller maintains raylib main-thread context and state sequencing") {
+        if width <= 0||height <= 0||width>4096||height>4096||IsWindowReady() { return false; }
+        InitWindow(width, height, title);
+        IsWindowReady()
+    }
+}
+pub unsafe fn close() {
+    unsafe("caller maintains raylib main-thread context and state sequencing") {
+        if IsWindowReady() { CloseWindow(); }
+    }
+}
+pub unsafe fn should_close() -> bool {
+    unsafe("caller maintains raylib main-thread context and state sequencing") {
+        if !IsWindowReady() { return true; }
+        WindowShouldClose()
+    }
+}
+pub unsafe fn target_fps(fps: i32) { unsafe("caller maintains raylib main-thread context and state sequencing") { if IsWindowReady() && fps>0 && fps <= 240 { SetTargetFPS(fps); } } }
+pub unsafe fn frame_time() -> f32 { unsafe("caller maintains raylib main-thread context and state sequencing") { GetFrameTime() } }
+pub unsafe fn key_down(key: i32) -> bool { unsafe("caller maintains raylib main-thread context and state sequencing") { IsKeyDown(key) } }
+pub unsafe fn begin_frame(color: Color) { unsafe("caller maintains raylib main-thread context and state sequencing") { BeginDrawing(); ClearBackground(ccolor(color)); } }
+pub unsafe fn end_frame() { unsafe("caller maintains raylib main-thread context and state sequencing") { EndDrawing(); } }
+pub unsafe fn begin_camera(c: Camera) {
+    unsafe("caller maintains raylib main-thread context and state sequencing") {
+        BeginMode3D(CCamera3D { position: cpoint(c.position), target: cpoint(c.target), up: cpoint(c.up), fovy: c.fovy, projection: 0 });
+    }
+}
+pub unsafe fn end_camera() { unsafe("caller maintains raylib main-thread context and state sequencing") { EndMode3D(); } }
+pub unsafe fn cube(pos: Point3, size: Point3, c: Color) { unsafe("caller maintains raylib main-thread context and state sequencing") { DrawCube(cpoint(pos), size.x, size.y, size.z, ccolor(c)); } }
+pub unsafe fn cube_wires(pos: Point3, size: Point3, c: Color) { unsafe("caller maintains raylib main-thread context and state sequencing") { DrawCubeWires(cpoint(pos), size.x, size.y, size.z, ccolor(c)); } }
+pub unsafe fn grid(slices: i32, spacing: f32) { unsafe("caller maintains raylib main-thread context and state sequencing") { DrawGrid(slices, spacing); } }
+pub unsafe fn text(value: str, x: i32, y: i32, size: i32, c: Color) { unsafe("caller maintains raylib main-thread context and state sequencing") { DrawText(value, x, y, size, ccolor(c)); } }

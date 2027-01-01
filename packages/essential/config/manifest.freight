@@ -1,0 +1,9 @@
+freight {
+    name: "config",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Bounded strict INI configuration parser with section and typed value lookup",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "configuration, ini, parser, settings",
+}

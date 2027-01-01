@@ -1,0 +1,87 @@
+carriage game_collision;
+board game_math;
+pub struct Aabb2 { pub low: game_math.Vec2, pub high: game_math.Vec2 }
+pub struct Aabb3 { pub low: game_math.Vec3, pub high: game_math.Vec3 }
+pub struct Sphere { pub center: game_math.Vec3, pub radius: f64 }
+pub struct Ray3 { pub origin: game_math.Vec3, pub direction: game_math.Vec3 }
+pub struct Hit { pub distance: f64, pub point: game_math.Vec3 }
+struct Range { lo: f64, hi: f64 }
+pub fn aabb2(low:game_math.Vec2,high:game_math.Vec2)->Option<Aabb2> {
+    if !game_math.finite2(low)||!game_math.finite2(high)||low.x>high.x||low.y>high.y { return Option.None; }
+    Option.Some(Aabb2 {low:low,high:high})
+}
+pub fn aabb3(low:game_math.Vec3,high:game_math.Vec3)->Option<Aabb3> {
+    if !game_math.finite3(low)||!game_math.finite3(high)||low.x>high.x||low.y>high.y||low.z>high.z { return Option.None; }
+    Option.Some(Aabb3 {low:low,high:high})
+}
+pub fn sphere(center:game_math.Vec3,radius:f64)->Option<Sphere> {
+    if !game_math.finite3(center)||!game_math.finite(radius)||radius<0.0 { return Option.None; }
+    Option.Some(Sphere {center:center,radius:radius})
+}
+pub fn overlap2(a:Aabb2,b:Aabb2)->bool {
+    match aabb2(a.low,a.high) { Option.None=>{return false;},Option.Some(_)=>{} }
+    match aabb2(b.low,b.high) { Option.None=>{return false;},Option.Some(_)=>{} }
+    a.low.x<=b.high.x&&a.high.x>=b.low.x&&a.low.y<=b.high.y&&a.high.y>=b.low.y
+}
+pub fn overlap3(a:Aabb3,b:Aabb3)->bool {
+    match aabb3(a.low,a.high) { Option.None=>{return false;},Option.Some(_)=>{} }
+    match aabb3(b.low,b.high) { Option.None=>{return false;},Option.Some(_)=>{} }
+    a.low.x<=b.high.x&&a.high.x>=b.low.x&&a.low.y<=b.high.y&&a.high.y>=b.low.y&&a.low.z<=b.high.z&&a.high.z>=b.low.z
+}
+pub fn ray(origin:game_math.Vec3,direction:game_math.Vec3)->Option<Ray3> {
+    if !game_math.finite3(origin) { return Option.None; }
+    match game_math.normalize3(direction) {
+        Option.Some(d)=>Option.Some(Ray3 {origin:origin,direction:d}),
+        Option.None=>Option.None,
+    }
+}
+fn hit(r:Ray3,t:f64)->Option<Hit> {
+    let p=game_math.add3(r.origin,game_math.scale3(r.direction,t));
+    if !game_math.finite(t)||!game_math.finite3(p) { return Option.None; }
+    Option.Some(Hit {distance:t,point:p})
+}
+fn slab(o:f64,d:f64,low:f64,high:f64,r:Range)->Option<Range> {
+    if d==0.0 {
+        if o<low||o>high { return Option.None; }
+        return Option.Some(r);
+    }
+    let a=(low-o)/d; let b=(high-o)/d;
+    let lo=game_math.max(r.lo,game_math.min(a,b));
+    let hi=game_math.min(r.hi,game_math.max(a,b));
+    if lo>hi { Option.None } else { Option.Some(Range {lo:lo,hi:hi}) }
+}
+pub fn ray_aabb(input:Ray3,b:Aabb3,max_distance:f64)->Option<Hit> {
+    if !game_math.finite(max_distance)||max_distance<0.0 { return Option.None; }
+    match aabb3(b.low,b.high) { Option.None=>{return Option.None;},Option.Some(_)=>{} }
+    let r=match ray(input.origin,input.direction) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let x=match slab(r.origin.x,r.direction.x,b.low.x,b.high.x,Range {lo:0.0,hi:max_distance}) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let y=match slab(r.origin.y,r.direction.y,b.low.y,b.high.y,x) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let z=match slab(r.origin.z,r.direction.z,b.low.z,b.high.z,y) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    hit(r,z.lo)
+}
+pub fn ray_sphere(input:Ray3,s:Sphere,max_distance:f64)->Option<Hit> {
+    if !game_math.finite(max_distance)||max_distance<0.0 { return Option.None; }
+    match sphere(s.center,s.radius) { Option.None=>{return Option.None;},Option.Some(_)=>{} }
+    let r=match ray(input.origin,input.direction) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let oc=game_math.sub3(r.origin,s.center);
+    let b=game_math.dot3(oc,r.direction);
+    let c=game_math.dot3(oc,oc)-s.radius*s.radius;
+    if !game_math.finite(b)||!game_math.finite(c) { return Option.None; }
+    if c<=0.0 { return hit(r,0.0); }
+    if b>=0.0 { return Option.None; }
+    let root=match game_math.sqrt(b*b-c) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let t=c/(-b+root);
+    if t<0.0||t>max_distance { return Option.None; }
+    hit(r,t)
+}
+pub fn overlap_sphere(a:Sphere,b:Sphere)->bool {
+    match sphere(a.center,a.radius) { Option.None=>{return false;},Option.Some(_)=>{} }
+    match sphere(b.center,b.radius) { Option.None=>{return false;},Option.Some(_)=>{} }
+    let d=game_math.sub3(a.center,b.center);
+    let m=game_math.max(game_math.max(game_math.abs(d.x),game_math.abs(d.y)),game_math.max(game_math.abs(d.z),game_math.max(a.radius,b.radius)));
+    if !game_math.finite(m) { return false; }
+    if m==0.0 { return true; }
+    let scaled=game_math.vec3(d.x/m,d.y/m,d.z/m);
+    let rad=a.radius/m+b.radius/m;
+    game_math.dot3(scaled,scaled)<=rad*rad
+}

@@ -1,0 +1,81 @@
+name: GameKit
+
+# The experimental game packages in packages/gamekit, with a released Train.
+
+on:
+  push:
+    branches: [main, staging/train-essential-packages]
+    paths: [packages/gamekit/**, .github/workflows/gamekit.yml]
+  pull_request:
+    paths: [packages/gamekit/**, .github/workflows/gamekit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TRAIN_VERSION: 2.5.13
+
+jobs:
+  headless:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: linux-x86_64.tar.gz, backends: native clang }
+          - { os: macos-latest, package: macos-aarch64.tar.gz, backends: clang }
+          - { os: macos-15-intel, package: macos-x86_64.tar.gz, backends: clang }
+          - { os: windows-latest, package: windows-x86_64.zip, backends: clang }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Train
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="train-$TRAIN_VERSION-${{ matrix.package }}"
+          gh release download "v$TRAIN_VERSION" --repo cachenetworks/Train --pattern "$name*"
+          openssl dgst -sha256 -r "$name" | cut -d' ' -f1 > got
+          cut -d' ' -f1 "$name.sha256" | tr -d '\r' | diff - got
+          case "$name" in *.zip) 7z x "$name" > /dev/null ;; *) tar -xzf "$name" ;; esac
+          echo "TRAIN=$PWD/train-$TRAIN_VERSION-$(sed -E 's/\.(tar\.gz|zip)$//' <<< '${{ matrix.package }}')/bin/train" >> "$GITHUB_ENV"
+      - run: bash packages/gamekit/tests/headless-check.sh "$TRAIN" ${{ matrix.backends }}
+
+  # A real window of the real raylib, drawn by Mesa's software renderer.
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RAYLIB: raylib-5.5_linux_amd64
+      RAYLIB_SHA256: 3d95ef03d5b38dfa55c0a16ca122d382134b078f0e5b270b52fe7eae0549c000
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang xvfb xdotool imagemagick libgl1-mesa-dri libglx-mesa0 libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6
+      - name: Fetch Train and raylib
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="train-$TRAIN_VERSION-linux-x86_64"
+          gh release download "v$TRAIN_VERSION" --repo cachenetworks/Train --pattern "$name.tar.gz*"
+          sha256sum --check "$name.tar.gz.sha256"
+          tar -xzf "$name.tar.gz"
+          gh release download 5.5 --repo raysan5/raylib --pattern "$RAYLIB.tar.gz"
+          echo "$RAYLIB_SHA256  $RAYLIB.tar.gz" | sha256sum --check
+          tar -xzf "$RAYLIB.tar.gz"
+          echo "TRAIN=$PWD/$name/bin/train" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$PWD/$RAYLIB/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/$RAYLIB/lib" >> "$GITHUB_ENV"
+      - name: The binding's ABI against raylib's own header
+        run: env -u LIBRARY_PATH -u LD_LIBRARY_PATH bash packages/gamekit/tests/raylib-abi-check.sh "$TRAIN" "$RAYLIB/include"
+      - name: A real window
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python3 packages/gamekit/tests/raylib-window-check.py "$TRAIN" shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gamekit-window
+          path: shots
+          if-no-files-found: ignore

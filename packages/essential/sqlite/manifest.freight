@@ -1,0 +1,8 @@
+freight {
+    name: "sqlite",
+    version: "0.1.0",
+    description: "SQLite statements with bound parameters and owned result rows",
+    license: "MIT",
+    keywords: "sqlite, database, sql",
+    native { sqlite: "lib:sqlite3" }
+}

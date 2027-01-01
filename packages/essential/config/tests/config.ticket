@@ -1,0 +1,121 @@
+board config;
+board railway.text;
+
+fn parsed(source: String) -> config.Config {
+    match config.parse(source) {
+        Result.Ok(cfg) => cfg,
+        Result.Err(e) => { say(e); assert(false); parsed(String.new()) },
+    }
+}
+
+fn check_error(source: String, prefix: String) {
+    match config.parse(source) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(e) => { assert(text.starts_with(e, prefix)); },
+    }
+}
+
+fn test_parse() {
+    let cfg = parsed(String.from("# banner\r\nroot = global\n empty=\n[ server ]\n host = café.example  \nport=8080\n enabled=true\nraw=x=y # literal;value\n[other]\nport=42"));
+    assert(cfg.len() == 7);
+    assert(cfg.section_count() == 2);
+    assert(cfg.has_section(String.from("server")));
+    assert(!cfg.has_section(String.from("Server")));
+    assert(cfg.get_or(String.new(), String.from("root"), String.new()) == String.from("global"));
+    assert(cfg.get_or(String.new(), String.from("empty"), String.from("fallback")) == String.new());
+    assert(cfg.get_or(String.from("server"), String.from("host"), String.new()) == String.from("café.example"));
+    assert(cfg.get_or(String.from("server"), String.from("raw"), String.new()) == String.from("x=y # literal;value"));
+    assert(cfg.get_or(String.from("none"), String.from("host"), String.from("fallback")) == String.from("fallback"));
+    match cfg.get_bool(String.from("server"), String.from("enabled")) {
+        Result.Ok(v) => { assert(v); },
+        Result.Err(_) => { assert(false); },
+    }
+    match cfg.get_u64(String.from("server"), String.from("port")) {
+        Result.Ok(v) => { assert(v == 8080); },
+        Result.Err(_) => { assert(false); },
+    }
+}
+
+fn test_empty() {
+    let cfg = parsed(String.from("\n ; hi\r\n\t# hey"));
+    assert(cfg.len() == 0);
+    assert(cfg.section_count() == 0);
+}
+
+fn test_errors() {
+    check_error(String.from("a=x\na=y"), String.from("line 2: duplicate key"));
+    check_error(String.from("[a]\nx=y\n[a]"), String.from("line 3: duplicate section"));
+    check_error(String.from("x\n"), String.from("line 1: expected"));
+    check_error(String.from("[bad"), String.from("line 1: invalid section"));
+    check_error(String.from("[]"), String.from("line 1: invalid section"));
+    check_error(String.from("[a]x"), String.from("line 1: invalid section"));
+    check_error(String.from("a b=x"), String.from("line 1: invalid key"));
+    check_error(String.from("ä=x"), String.from("line 1: invalid key"));
+    check_error(String.from("a=x\r"), String.from("line 1: invalid ASCII"));
+    check_error(String.from("# ignored\rnope\n"), String.from("line 1: invalid ASCII"));
+    check_error(String.from("a=x\t\n\r\n=y"), String.from("line 3: invalid key"));
+}
+
+fn test_controls_and_boundary() {
+    let mut bad = String.from("key=value");
+    bad.push(0 as u8 as char);
+    check_error(bad, String.from("line 1: invalid ASCII"));
+    let mut del = String.from("key=value");
+    del.push(127 as u8 as char);
+    check_error(del, String.from("line 1: invalid ASCII"));
+    let mut good = String.from("a=");
+    good.push_str(text.repeat(String.from("x"), 4094));
+    good.push_str(String.from("\r\n"));
+    let cfg = parsed(good);
+    assert(cfg.get_or(String.new(), String.from("a"), String.new()).len() == 4094);
+    match cfg.get(String.new(), String.from("missing")) {
+        Option.Some(_) => { assert(false); },
+        Option.None => {},
+    }
+}
+
+fn test_limits() {
+    check_error(text.repeat(String.from("x"), 65537), String.from("configuration exceeds"));
+    check_error(text.repeat(String.from("x"), 4097), String.from("line 1: line exceeds"));
+    let mut sections = String.new();
+    let mut n: u64 = 0;
+    while n < 129 { let row: String = "[s{n}]\n"; sections.push_str(row); n += 1; }
+    check_error(sections, String.from("line 129: too many sections"));
+    let mut entries = String.new();
+    n = 0;
+    while n < 257 { let row: String = "k{n}=v\n"; entries.push_str(row); n += 1; }
+    check_error(entries, String.from("line 257: too many entries"));
+}
+
+fn test_typed() {
+    let cfg = parsed(String.from("max=18446744073709551615\nover=18446744073709551616\nnumber=-1\nempty=\ntext=yes\nflag=false"));
+    match cfg.get_u64(String.new(), String.from("max")) {
+        Result.Ok(v) => { assert(v == 18446744073709551615); },
+        Result.Err(_) => { assert(false); },
+    }
+    match cfg.get_u64(String.new(), String.from("over")) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(e) => { assert(e == String.from("unsigned decimal overflow")); },
+    }
+    match cfg.get_u64(String.new(), String.from("number")) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(_) => {},
+    }
+    match cfg.get_u64(String.new(), String.from("empty")) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(_) => {},
+    }
+    match cfg.get_bool(String.new(), String.from("text")) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(_) => {},
+    }
+    match cfg.get_bool(String.new(), String.from("missing")) {
+        Result.Ok(_) => { assert(false); },
+        Result.Err(e) => { assert(e == String.from("missing key")); },
+    }
+    match cfg.get_bool(String.new(), String.from("flag")) {
+        Result.Ok(v) => { assert(!v); },
+        Result.Err(_) => { assert(false); },
+    }
+}
+depart { test_parse(); test_empty(); test_errors(); test_controls_and_boundary(); test_limits(); test_typed(); }

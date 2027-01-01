@@ -1,0 +1,158 @@
+board cli;
+
+fn schema() -> Vec<cli.Spec> {
+    Vec.from([
+        cli.flag(String.from("--verbose"), String.from("-v")),
+        cli.option(String.from("--output"), String.from("-o"), true),
+        cli.option(String.from("--count"), String.from("-n"), false)
+        ])
+}
+
+fn test_flags_options_positionals() {
+    let args = Vec.from([String.from("input.txt"), String.from("-v"),
+        String.from("--output"), String.from("my file.txt"), String.from("-n=-2"),
+        String.from("--"), String.from("-x"), String.from(""), String.from("🚂")]);
+    match cli.parse(args, schema()) {
+        Result.Ok(p) => {
+            assert(p.has(String.from("--verbose")));
+            assert(!p.has(String.from("-v")));
+            assert(!p.has(String.from("--bad")));
+            match p.get(String.from("--output")) {
+                Option.Some(v) => assert(v == String.from("my file.txt")),
+                Option.None => assert(false),
+            }
+            match p.get(String.from("--count")) {
+                Option.Some(v) => assert(v == String.from("-2")),
+                Option.None => assert(false),
+            }
+            match p.get(String.from("--verbose")) {
+                Option.Some(_) => assert(false),
+                Option.None => {}
+            }
+            let pos = p.positionals();
+            assert(pos.len() == 4);
+            assert(pos[0] == String.from("input.txt"));
+            assert(pos[1] == String.from("-x"));
+            assert(pos[2].len() == 0);
+            assert(pos[3] == String.from("🚂"));
+        }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn test_empty_equals_unicode() {
+    match cli.parse(Vec.from([String.from("--output="), String.from("--count=🚂=x"), String.from("-")]), schema()) {
+        Result.Ok(p) => {
+            match p.get(String.from("--output")) {
+                Option.Some(v) => assert(v.len() == 0),
+                Option.None => assert(false),
+            }
+            match p.get(String.from("--count")) {
+                Option.Some(v) => assert(v == String.from("🚂=x")),
+                Option.None => assert(false),
+            }
+            assert(p.positionals()[0] == String.from("-"));
+        }
+        Result.Err(_) => assert(false),
+    }
+}
+
+fn expect_error(args: Vec<String>, expected: String, index: u64) {
+    match cli.parse(args, schema()) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => { assert(e.code == expected); assert(e.index == index); }
+    }
+}
+
+fn test_failures() {
+    expect_error(Vec.from([String.from("--bogus")]), String.from("unknown_option"), 0);
+    expect_error(Vec.from([String.from("--输出")]), String.from("unknown_option"), 0);
+    expect_error(Vec.from([String.from("-o")]), String.from("missing_value"), 0);
+    expect_error(Vec.from([String.from("-o"), String.from("--")]), String.from("missing_value"), 0);
+    expect_error(Vec.from([String.from("--output"), String.from("-v")]), String.from("missing_value"), 0);
+    expect_error(Vec.from([String.from("-v=yes")]), String.from("unexpected_value"), 0);
+    expect_error(Vec.from([String.from("-v"), String.from("--verbose")]), String.from("duplicate_option"), 1);
+    expect_error(Vec.from([String.from("--output=x"), String.from("-o=y")]), String.from("duplicate_option"), 1);
+    expect_error(Vec.from([String.from("x")]), String.from("required_option"), 1);
+    expect_error(Vec.from([String.from("-vo")]), String.from("unknown_option"), 0);
+}
+
+fn test_bad_schema() {
+    let empty: Vec<String> = Vec.new();
+    match cli.parse(empty, Vec.from([cli.flag(String.from("--"), String.new())])) {
+        Result.Err(e) => assert(e.code == String.from("invalid_schema")),
+        Result.Ok(_) => assert(false),
+    }
+    match cli.parse(empty, Vec.from([cli.flag(String.from("--foo"), String.from("-a")), cli.flag(String.from("--bar"), String.from("-a"))])) {
+        Result.Err(e) => assert(e.code == String.from("duplicate_schema")),
+        Result.Ok(_) => assert(false),
+    }
+    match cli.parse(empty, Vec.from([cli.flag(String.from("--a"), String.from("-🚂"))])) {
+        Result.Err(e) => assert(e.code == String.from("invalid_schema")),
+        Result.Ok(_) => assert(false),
+    }
+}
+
+fn test_limits() {
+    let mut args: Vec<String> = Vec.new();
+    let mut i: u64 = 0;
+    while i < 4097 { args.push(String.new()); i += 1; }
+    expect_error(args, String.from("argument_limit"), 4096);
+    let mut oversized = String.new();
+    i = 0;
+    while i < 65537 { oversized.push('a'); i += 1; }
+    expect_error(Vec.from([oversized]), String.from("byte_limit"), 0);
+}
+depart {}
+
+fn test_empty_and_terminator() {
+    let empty: Vec<String> = Vec.new();
+    let no_specs: Vec<cli.Spec> = Vec.new();
+    match cli.parse(empty, no_specs) {
+        Result.Ok(p) => {
+            assert(p.positionals().len() == 0);
+            assert(!p.has(String.from("--missing")));
+            match p.get(String.from("--missing")) {
+                Option.None => {}
+                Option.Some(_) => assert(false),
+            }
+        }
+        Result.Err(_) => assert(false),
+    }
+    match cli.parse(Vec.from([String.from("--"), String.from("--"), String.from("-a")]), no_specs) {
+        Result.Ok(p) => {
+            let pos = p.positionals();
+            assert(pos.len() == 2);
+            assert(pos[0] == String.from("--"));
+            assert(pos[1] == String.from("-a"));
+        }
+        Result.Err(_) => assert(false),
+    }
+}
+fn test_schema_limits() {
+    let empty: Vec<String> = Vec.new();
+    let mut specs: Vec<cli.Spec> = Vec.new();
+    let mut i: u64 = 0;
+    while i < 129 { specs.push(cli.flag(String.from("--x"), String.new())); i += 1; }
+    match cli.parse(empty, specs) {
+        Result.Err(e) => { assert(e.code == String.from("schema_limit")); assert(e.index == 128); }
+        Result.Ok(_) => assert(false),
+    }
+    match cli.parse(empty, Vec.from([cli.flag(String.from("--foo"), String.from("-a")), cli.flag(String.from("--foo"), String.from("-b"))])) {
+        Result.Err(e) => assert(e.code == String.from("duplicate_schema")),
+        Result.Ok(_) => assert(false),
+    }
+}
+
+fn test_aggregate_and_nul_limits() {
+    let mut chunk = String.new();
+    let mut i: u64 = 0;
+    while i < 65536 { chunk.push('a'); i += 1; }
+    let mut args: Vec<String> = Vec.new();
+    i = 0;
+    while i < 17 { args.push(chunk); i += 1; }
+    expect_error(args, String.from("byte_limit"), 16);
+    let mut bad = String.from("a");
+    bad.push('\0');
+    expect_error(Vec.from([bad]), String.from("invalid_argument"), 0);
+}

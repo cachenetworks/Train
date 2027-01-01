@@ -1,0 +1,14 @@
+board csv;
+depart {
+    let raw = String.from("name,notes\r\nAda,\"hello, world\"\r\n");
+    match csv.parse(raw) {
+        Result.Ok(rows) => {
+            assert(rows[1][0] == String.from("Ada"));
+            match csv.serialize(rows) {
+                Result.Ok(output) => say(output),
+                Result.Err(e) => { say(e); assert(false); }
+            }
+        },
+        Result.Err(e) => { say(e); assert(false); }
+    }
+}

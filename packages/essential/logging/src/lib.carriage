@@ -1,0 +1,124 @@
+carriage logging;
+
+// Levels are ordered from most verbose to least verbose.
+pub fn trace() -> u64 { 0 }
+pub fn debug() -> u64 { 1 }
+pub fn info() -> u64 { 2 }
+pub fn warn() -> u64 { 3 }
+pub fn error() -> u64 { 4 }
+pub fn off() -> u64 { 5 }
+
+pub struct Field {
+    pub key: String,
+    pub value: String,
+}
+
+pub fn field(key: String, value: String) -> Field {
+    Field { key: key, value: value }
+}
+
+fn label(level: u64) -> String {
+    if level == 0 { return String.from("TRACE"); }
+    if level == 1 { return String.from("DEBUG"); }
+    if level == 2 { return String.from("INFO"); }
+    if level == 3 { return String.from("WARN"); }
+    String.from("ERROR")
+}
+
+fn valid_key(key: String) -> bool {
+    if key.len() == 0 || key.len() > 64 { return false; }
+    if key == String.from("level") || key == String.from("message") { return false; }
+    let mut i: u64 = 0;
+    while i < key.len() {
+        let b = key.byte(i);
+        let alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+        let digit = b >= 48 && b <= 57;
+        if !(alpha || b == 95 || (i > 0 && (digit || b == 45 || b == 46))) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn hex(n: u8) -> char {
+    if n < 10 { return (n as u32 + 48) as char; }
+    (n as u32 + 65 - 10) as char
+}
+
+// Produce one quoted, ASCII-only value. Escaping every non-ASCII byte
+// prevents Unicode line separation and terminal-control spoofing, while
+// retaining the complete original UTF-8 byte sequence as \xHH escapes.
+fn quote(s: String) -> String {
+    let mut out = String.new();
+    out.push(34 as u8 as char);
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if b == 34 || b == 92 {
+            out.push(92 as u8 as char);
+            out.push(b as char);
+        } else if b < 32 || b >= 127 {
+            out.push(92 as u8 as char);
+            out.push('x');
+            out.push(hex(b / 16));
+            out.push(hex(b % 16));
+        } else {
+            out.push(b as char);
+        }
+        i += 1;
+    }
+    out.push(34 as u8 as char);
+    out
+}
+
+// Deterministic ASCII-only line without a trailing newline.
+// Input limits: message 16 KiB, <=32 fields, <=64-byte keys,
+// <=4 KiB values. Duplicates and reserved keys are rejected.
+pub fn render(level: u64, message: String, fields: Vec<Field>) -> Result<String, String> {
+    if level > 4 { return Result.Err(String.from("invalid level")); }
+    if message.len() > 16384 { return Result.Err(String.from("message too long")); }
+    if fields.len() > 32 { return Result.Err(String.from("too many fields")); }
+    let mut i: u64 = 0;
+    while i < fields.len() {
+        if !valid_key(fields[i].key) { return Result.Err(String.from("invalid field key")); }
+        if fields[i].value.len() > 4096 { return Result.Err(String.from("field value too long")); }
+        let mut j: u64 = 0;
+        while j < i {
+            if fields[i].key == fields[j].key { return Result.Err(String.from("duplicate field key")); }
+            j += 1;
+        }
+        i += 1;
+    }
+
+    let mut out = String.from("level=");
+    out.push_str(label(level));
+    out.push_str(" message=");
+    out.push_str(quote(message));
+    let mut k: u64 = 0;
+    while k < fields.len() {
+        out.push(' ');
+        out.push_str(fields[k].key);
+        out.push('=');
+        out.push_str(quote(fields[k].value));
+        k += 1;
+    }
+    Result.Ok(out)
+}
+
+// Check threshold independently so expensive message/context construction
+// can be skipped. Invalid thresholds/levels are never considered enabled.
+pub fn enabled(minimum: u64, level: u64) -> bool {
+    minimum <= 4 && level <= 4 && level >= minimum
+}
+
+// None means filtered; a bad threshold or level is always an error.
+pub fn render_if(minimum: u64, level: u64, message: String, fields: Vec<Field>) -> Result<Option<String>, String> {
+    if minimum > 5 { return Result.Err(String.from("invalid threshold")); }
+    if level > 4 { return Result.Err(String.from("invalid level")); }
+    if !enabled(minimum, level) { return Result.Ok(Option.None); }
+    match render(level, message, fields) {
+        Result.Ok(line) => Result.Ok(Option.Some(line)),
+        Result.Err(reason) => Result.Err(reason),
+    }
+}

@@ -1,0 +1,9 @@
+freight {
+    name: "game-loop",
+    version: "0.1.0",
+    description: "Deterministic fixed-step game timing",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, 2d, 3d",
+
+}

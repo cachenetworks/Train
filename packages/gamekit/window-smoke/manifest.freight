@@ -1,0 +1,7 @@
+freight {
+    name: "gamekit-window-smoke",
+    version: "0.1.0",
+    dependencies {
+        game-raylib { path:"../game-raylib", version:"0.1.0" }
+    }
+}

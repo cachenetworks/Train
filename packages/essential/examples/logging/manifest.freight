@@ -1,0 +1,5 @@
+freight {
+    name: "logging-consumer",
+    version: "0.1.0",
+    dependencies { logging: "0.1.0" }
+}
