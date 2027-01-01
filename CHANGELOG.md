@@ -5,6 +5,21 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.11] - 2027-01-01 (candidate)
+
+- Independently cache parsed module AST records with bounded structural
+  validation, exact source fingerprints, and fresh whole-program semantic
+  checking. Malformed records fall back to parsing. Checked-module and
+  general LLVM object reuse are not implemented. The cache remains opt-in.
+- Native scalar LLVM funnel shift lowering supports i32/i64 constant and
+  dynamic amounts, including zero and full-width wrapping. Reuse this
+  lowering in the portable grouped SHA-256 round schedule.
+- Paired experimental warm check timings improved 23–33%, with small
+  private edits 19–20% and large edits 13–17% faster. Native hash throughput
+  improved 1.45–1.48×. Evidence and rejected experiments are retained in
+  benches/incremental/cache-next-experiment.md; final exact-source
+  bootstrap, safety, performance and hosted gates remain mandatory.
+
 ## [2.5.10] - 2027-01-01 (candidate)
 
 - Extend opt-in trusted Linux x86-64 positive whole-project incremental

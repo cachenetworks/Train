@@ -13,22 +13,26 @@ The default remains a fresh compile; `--no-incremental` overrides
 `--incremental` if it appears later on the command line. `train clean`
 removes the local cache together with the other build output.
 
-This implementation supports the Linux x86-64 native executable backend.
-Clang, debug information, shared libraries, LLVM CPU/LTO/PGO profiles and
-speedometer measurements bypass the cache. No user-wide shared cache,
-per-module/object reuse, cached parsing or executable/test-result caching of
-external projects is provided. The whole-project native *executable image*
-can be reused, but tests still execute each time.
+This implementation supports the Linux x86-64 native executable backend and
+ordinary LLVM (Clang) frontend checking and release IR. Debug information,
+shared libraries, LLVM CPU/LTO/PGO profiles and speedometer measurements bypass
+the corresponding cache path. No user-wide shared cache, independently checked
+module or general object reuse, or cached test outcomes are provided. The
+whole-project native *executable image* can be reused; external links and
+tests still execute each time.
 
-A fresh loader reads and parses all imports. Only successful typecheck
-markers and generated IR are cached; failures and diagnostics are always
-computed from current inputs. The fingerprint includes the actual executing
+A fresh loader resolves and fingerprints current imports. Bounded, independently
+encoded parsed AST records for small modules may be reused after exact source
+and compiler fingerprint checks; malformed records fall back to parsing.
+Successful whole-project typecheck markers and generated IR are cached; changed
+projects are semantically checked afresh and failures/diagnostics are computed
+from current inputs. The fingerprint includes the actual executing
 compiler image, target/backend-related switches, effective request and
 ordered graph, source and core bytes, package identity and manifests,
 Freight lock and dependency metadata. Native images additionally include the
 exact input IR/runtime snapshots and freshly merged IR. Caching is conservative:
 even semantically harmless metadata/source changes may invalidate it.
-This does not cache a parsed module or reuse an object file independently.
+Parsed module reuse is not independently checked module or object-file reuse.
 
 Records live below `build/.train-incremental-v1/`. The Linux cache opens
 each ancestor without following symlinks, requires an owner-only cache
