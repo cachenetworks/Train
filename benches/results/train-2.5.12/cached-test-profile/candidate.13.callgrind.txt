@@ -1,0 +1,63 @@
+--------------------------------------------------------------------------------
+Profile data file '<workspace>/cache-regression-profile/candidate.13.callgrind' (creator: callgrind-3.24.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 1805198126
+Trigger: Program termination
+Profiled target:  <workspace>/perf2512-native/train test --backend native --release --incremental (PID 13, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       80
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                     
+--------------------------------------------------------------------------------
+5,636,591,086 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                      file:function
+--------------------------------------------------------------------------------
+1,373,311,323 (24.36%)  ???:sha.compress [<workspace>/perf2512-native/train]
+  308,539,236 ( 5.47%)  ???:rt_vec_pushk [<workspace>/perf2512-native/train]
+  215,980,109 ( 3.83%)  ???:mt_1161_find [<workspace>/perf2512-native/train]
+  208,625,426 ( 3.70%)  ???:mt_1161_lfind [<workspace>/perf2512-native/train]
+  167,047,382 ( 2.96%)  ???:mt_1161_same [<workspace>/perf2512-native/train]
+  157,210,535 ( 2.79%)  ???:mt_1161_word [<workspace>/perf2512-native/train]
+  127,065,666 ( 2.25%)  ???:rt_wconvert [<workspace>/perf2512-native/train]
+  123,235,186 ( 2.19%)  ???:mt_1161_hash [<workspace>/perf2512-native/train]
+  111,081,935 ( 1.97%)  ???:mt_1161_opnd [<workspace>/perf2512-native/train]
+  108,188,490 ( 1.92%)  ???:mt_1161_skip [<workspace>/perf2512-native/train]
+  101,519,790 ( 1.80%)  ???:mt_1161_lhash [<workspace>/perf2512-native/train]
+  100,953,737 ( 1.79%)  ???:mt_1161_ty [<workspace>/perf2512-native/train]
+  100,860,516 ( 1.79%)  ???:mt_1161_allocate [<workspace>/perf2512-native/train]
+   99,371,458 ( 1.76%)  ???:mt_1080_get [<workspace>/perf2512-native/train]
+   97,602,526 ( 1.73%)  ???:fn_native.ident [<workspace>/perf2512-native/train]
+   96,511,154 ( 1.71%)  ???:mt_1161_eol [<workspace>/perf2512-native/train]
+   91,754,157 ( 1.63%)  ???:fn_irlink.merge_as [<workspace>/perf2512-native/train]
+   85,996,194 ( 1.53%)  ???:mt_1161_attempt [<workspace>/perf2512-native/train]
+   85,027,013 ( 1.51%)  ???:fn_sys.sha_add [<workspace>/perf2512-native/train]
+   76,496,919 ( 1.36%)  ???:cp_elem [<workspace>/perf2512-native/train]
+   75,080,218 ( 1.33%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/x86_64-linux-gnu/libc.so.6]
+   71,860,488 ( 1.27%)  ???:mt_1161_name [<workspace>/perf2512-native/train]
+   70,362,867 ( 1.25%)  ???:mt_1161_inline'2 [<workspace>/perf2512-native/train]
+   68,094,912 ( 1.21%)  ???:mt_1165_find_sym [<workspace>/perf2512-native/train]
+   65,953,484 ( 1.17%)  ???:dr_elem [<workspace>/perf2512-native/train]
+   59,756,222 ( 1.06%)  ???:mt_1161_emit_line'2 [<workspace>/perf2512-native/train]
+   56,979,039 ( 1.01%)  ???:mt_1161_inline [<workspace>/perf2512-native/train]
+   55,202,969 ( 0.98%)  ???:mt_1158_emit [<workspace>/perf2512-native/train]
+   45,467,757 ( 0.81%)  ???:mt_1161_call_head [<workspace>/perf2512-native/train]
+   42,340,248 ( 0.75%)  ./malloc/./malloc/malloc.c:free [/usr/lib/x86_64-linux-gnu/libc.so.6]
+   38,103,823 ( 0.68%)  ???:mt_1158_big [<workspace>/perf2512-native/train]
+   36,636,301 ( 0.65%)  ???:mt_1161_ladd [<workspace>/perf2512-native/train]
+
+--------------------------------------------------------------------------------
+The following files chosen for auto-annotation could not be found:
+--------------------------------------------------------------------------------
+  ./malloc/./malloc/malloc.c
+

@@ -1978,7 +1978,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.5.11",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.5.12",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1996,7 +1996,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.5.11",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.5.12",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {

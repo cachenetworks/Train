@@ -1,0 +1,37 @@
+--------------------------------------------------------------------------------
+Profile data file 'sort-profile/callgrind-clang.out' (creator: callgrind-3.24.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 363628502
+Trigger: Program termination
+Profiled target:  <workspace>/sort-profile/sort-clang (PID 5, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       90
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                     
+--------------------------------------------------------------------------------
+1,580,277,078 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                    file:function
+--------------------------------------------------------------------------------
+304,579,643 (19.27%)  ???:main [<workspace>/sort-profile/sort-clang]
+203,109,380 (12.85%)  ???:tr_record_box_alloc [<workspace>/sort-profile/sort-clang]
+162,750,004 (10.30%)  ???:rt_record_box_mem [<workspace>/sort-profile/sort-clang]
+152,000,000 ( 9.62%)  ???:rt_vec_push [<workspace>/sort-profile/sort-clang]
+137,156,331 ( 8.68%)  ???:rt_record_box_free [<workspace>/sort-profile/sort-clang]
+136,500,000 ( 8.64%)  ???:rt_vec_drop_elem [<workspace>/sort-profile/sort-clang]
+109,250,000 ( 6.91%)  ???:rt_vec_pushk [<workspace>/sort-profile/sort-clang]
+ 78,582,584 ( 4.97%)  ???:0x0000000000162840 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+ 66,505,168 ( 4.21%)  ???:rt_vec_room [<workspace>/sort-profile/sort-clang]
+ 42,001,623 ( 2.66%)  ???:rt_vec_free [<workspace>/sort-profile/sort-clang]
+ 41,737,532 ( 2.64%)  ???:0x00000000000a0e60 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+

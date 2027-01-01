@@ -1,0 +1,421 @@
+{
+  "workload": "<workspace>/push-experiment/pair",
+  "expected_stdout": "250000 458994699 0",
+  "cpu_affinity": "8",
+  "hardware": "AMD EPYC 9V45 96-Core Processor",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "runs": 10,
+  "warmups": 1,
+  "executables": {
+    "baseline-clang": {
+      "sha256": "f539d08e686479ef6b2b2d6286c44bd5c997b3a51cf1a89a9629d698b7193a13",
+      "median_ms": 127.0205855,
+      "min_ms": 121.567445,
+      "max_ms": 144.361807,
+      "runs_ms": [
+        127.277283,
+        144.361807,
+        132.055956,
+        133.829578,
+        135.509964,
+        126.487382,
+        124.891478,
+        126.763888,
+        123.090339,
+        121.567445
+      ]
+    },
+    "kind-clang": {
+      "sha256": "c9a1c2a9d6233abf68e6a4628c661c75875e70d1021095adcf4217828c039288",
+      "median_ms": 124.27833100000001,
+      "min_ms": 117.615418,
+      "max_ms": 147.984684,
+      "runs_ms": [
+        118.815829,
+        118.167092,
+        138.513688,
+        128.67488,
+        142.346527,
+        123.637277,
+        117.615418,
+        147.984684,
+        117.82183,
+        124.919385
+      ]
+    },
+    "drop-clang": {
+      "sha256": "33f5f48e6b4d066468694f750c65e7744ee7105a9e6d38e47081b3f8499a801b",
+      "median_ms": 114.72520700000001,
+      "min_ms": 110.607449,
+      "max_ms": 132.353617,
+      "runs_ms": [
+        132.353617,
+        110.607449,
+        114.819646,
+        118.594275,
+        114.630768,
+        112.014341,
+        111.63726,
+        117.814014,
+        111.31785,
+        115.816643
+      ]
+    },
+    "baseline-native": {
+      "sha256": "fabd0cec8a30661db6b39af05693ba3c71c3656ece320259447f0781ab61ce53",
+      "median_ms": 182.453669,
+      "min_ms": 173.807288,
+      "max_ms": 243.357577,
+      "runs_ms": [
+        177.601403,
+        183.892999,
+        184.381282,
+        219.730511,
+        243.357577,
+        178.522371,
+        181.948127,
+        182.959211,
+        176.49206,
+        173.807288
+      ]
+    },
+    "kind-native": {
+      "sha256": "0810253ca5ef09ed535a469ec8f42e02789ffa10de0ac43ef4a4237dd315f8ed",
+      "median_ms": 171.5802675,
+      "min_ms": 166.425895,
+      "max_ms": 191.055568,
+      "runs_ms": [
+        169.377397,
+        174.301637,
+        178.644758,
+        172.323689,
+        166.425895,
+        167.631132,
+        170.836846,
+        172.491579,
+        167.299549,
+        191.055568
+      ]
+    },
+    "drop-native": {
+      "sha256": "f14aa1ff28ff7cb892548efa02515850cc8852d6bbebcfca4694bc25f567dd86",
+      "median_ms": 163.86905050000001,
+      "min_ms": 152.171338,
+      "max_ms": 184.361522,
+      "runs_ms": [
+        161.305945,
+        167.806164,
+        180.175495,
+        161.42048,
+        164.853395,
+        167.228829,
+        162.884706,
+        156.326529,
+        152.171338,
+        184.361522
+      ]
+    }
+  },
+  "measurements": [
+    {
+      "round": 0,
+      "executable": "baseline-clang",
+      "wall_ms": 127.277283
+    },
+    {
+      "round": 0,
+      "executable": "kind-clang",
+      "wall_ms": 118.815829
+    },
+    {
+      "round": 0,
+      "executable": "drop-clang",
+      "wall_ms": 132.353617
+    },
+    {
+      "round": 0,
+      "executable": "baseline-native",
+      "wall_ms": 177.601403
+    },
+    {
+      "round": 0,
+      "executable": "kind-native",
+      "wall_ms": 169.377397
+    },
+    {
+      "round": 0,
+      "executable": "drop-native",
+      "wall_ms": 161.305945
+    },
+    {
+      "round": 1,
+      "executable": "kind-clang",
+      "wall_ms": 118.167092
+    },
+    {
+      "round": 1,
+      "executable": "drop-clang",
+      "wall_ms": 110.607449
+    },
+    {
+      "round": 1,
+      "executable": "baseline-native",
+      "wall_ms": 183.892999
+    },
+    {
+      "round": 1,
+      "executable": "kind-native",
+      "wall_ms": 174.301637
+    },
+    {
+      "round": 1,
+      "executable": "drop-native",
+      "wall_ms": 167.806164
+    },
+    {
+      "round": 1,
+      "executable": "baseline-clang",
+      "wall_ms": 144.361807
+    },
+    {
+      "round": 2,
+      "executable": "drop-clang",
+      "wall_ms": 114.819646
+    },
+    {
+      "round": 2,
+      "executable": "baseline-native",
+      "wall_ms": 184.381282
+    },
+    {
+      "round": 2,
+      "executable": "kind-native",
+      "wall_ms": 178.644758
+    },
+    {
+      "round": 2,
+      "executable": "drop-native",
+      "wall_ms": 180.175495
+    },
+    {
+      "round": 2,
+      "executable": "baseline-clang",
+      "wall_ms": 132.055956
+    },
+    {
+      "round": 2,
+      "executable": "kind-clang",
+      "wall_ms": 138.513688
+    },
+    {
+      "round": 3,
+      "executable": "baseline-native",
+      "wall_ms": 219.730511
+    },
+    {
+      "round": 3,
+      "executable": "kind-native",
+      "wall_ms": 172.323689
+    },
+    {
+      "round": 3,
+      "executable": "drop-native",
+      "wall_ms": 161.42048
+    },
+    {
+      "round": 3,
+      "executable": "baseline-clang",
+      "wall_ms": 133.829578
+    },
+    {
+      "round": 3,
+      "executable": "kind-clang",
+      "wall_ms": 128.67488
+    },
+    {
+      "round": 3,
+      "executable": "drop-clang",
+      "wall_ms": 118.594275
+    },
+    {
+      "round": 4,
+      "executable": "kind-native",
+      "wall_ms": 166.425895
+    },
+    {
+      "round": 4,
+      "executable": "drop-native",
+      "wall_ms": 164.853395
+    },
+    {
+      "round": 4,
+      "executable": "baseline-clang",
+      "wall_ms": 135.509964
+    },
+    {
+      "round": 4,
+      "executable": "kind-clang",
+      "wall_ms": 142.346527
+    },
+    {
+      "round": 4,
+      "executable": "drop-clang",
+      "wall_ms": 114.630768
+    },
+    {
+      "round": 4,
+      "executable": "baseline-native",
+      "wall_ms": 243.357577
+    },
+    {
+      "round": 5,
+      "executable": "drop-native",
+      "wall_ms": 167.228829
+    },
+    {
+      "round": 5,
+      "executable": "baseline-clang",
+      "wall_ms": 126.487382
+    },
+    {
+      "round": 5,
+      "executable": "kind-clang",
+      "wall_ms": 123.637277
+    },
+    {
+      "round": 5,
+      "executable": "drop-clang",
+      "wall_ms": 112.014341
+    },
+    {
+      "round": 5,
+      "executable": "baseline-native",
+      "wall_ms": 178.522371
+    },
+    {
+      "round": 5,
+      "executable": "kind-native",
+      "wall_ms": 167.631132
+    },
+    {
+      "round": 6,
+      "executable": "baseline-clang",
+      "wall_ms": 124.891478
+    },
+    {
+      "round": 6,
+      "executable": "kind-clang",
+      "wall_ms": 117.615418
+    },
+    {
+      "round": 6,
+      "executable": "drop-clang",
+      "wall_ms": 111.63726
+    },
+    {
+      "round": 6,
+      "executable": "baseline-native",
+      "wall_ms": 181.948127
+    },
+    {
+      "round": 6,
+      "executable": "kind-native",
+      "wall_ms": 170.836846
+    },
+    {
+      "round": 6,
+      "executable": "drop-native",
+      "wall_ms": 162.884706
+    },
+    {
+      "round": 7,
+      "executable": "kind-clang",
+      "wall_ms": 147.984684
+    },
+    {
+      "round": 7,
+      "executable": "drop-clang",
+      "wall_ms": 117.814014
+    },
+    {
+      "round": 7,
+      "executable": "baseline-native",
+      "wall_ms": 182.959211
+    },
+    {
+      "round": 7,
+      "executable": "kind-native",
+      "wall_ms": 172.491579
+    },
+    {
+      "round": 7,
+      "executable": "drop-native",
+      "wall_ms": 156.326529
+    },
+    {
+      "round": 7,
+      "executable": "baseline-clang",
+      "wall_ms": 126.763888
+    },
+    {
+      "round": 8,
+      "executable": "drop-clang",
+      "wall_ms": 111.31785
+    },
+    {
+      "round": 8,
+      "executable": "baseline-native",
+      "wall_ms": 176.49206
+    },
+    {
+      "round": 8,
+      "executable": "kind-native",
+      "wall_ms": 167.299549
+    },
+    {
+      "round": 8,
+      "executable": "drop-native",
+      "wall_ms": 152.171338
+    },
+    {
+      "round": 8,
+      "executable": "baseline-clang",
+      "wall_ms": 123.090339
+    },
+    {
+      "round": 8,
+      "executable": "kind-clang",
+      "wall_ms": 117.82183
+    },
+    {
+      "round": 9,
+      "executable": "baseline-native",
+      "wall_ms": 173.807288
+    },
+    {
+      "round": 9,
+      "executable": "kind-native",
+      "wall_ms": 191.055568
+    },
+    {
+      "round": 9,
+      "executable": "drop-native",
+      "wall_ms": 184.361522
+    },
+    {
+      "round": 9,
+      "executable": "baseline-clang",
+      "wall_ms": 121.567445
+    },
+    {
+      "round": 9,
+      "executable": "kind-clang",
+      "wall_ms": 124.919385
+    },
+    {
+      "round": 9,
+      "executable": "drop-clang",
+      "wall_ms": 115.816643
+    }
+  ]
+}

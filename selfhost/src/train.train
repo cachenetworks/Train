@@ -756,13 +756,10 @@ fn find_clang() -> Vec<i64> {
 }
 
 // Whether it is known that no clang can be run: none is named, PATH can be
-// read and has none, and (Windows) none is in the working directory, which
-// cmd.exe searches first, or at the default install.
+// read and has none, and (Windows) none is at the default install.
 fn clang_missing() -> bool {
     if clang_available() { return false; }
-    let path = sys.env(sys.b(String.from("PATH")));
-    if !path.ok { return false; }
-    !(windows() && sys.is_file(sys.b(String.from("clang.exe"))))
+    sys.env(sys.b(String.from("PATH"))).ok
 }
 
 fn find_rt() -> Vec<i64> {
@@ -1182,7 +1179,9 @@ fn on_path(name: Vec<i64>) -> Vec<i64> {
         if i == path.text.len() || path.text[i] == split {
             let mut full = file;
             if dir.len() > 0 { full = sys.join_native(dir, file); }
-            if sys.is_file(full) { return full; }
+            // An empty entry is the working directory on Unix. On Windows it
+            // is only a stray `;`, and a project must not supply programs.
+            if (dir.len() > 0 || !windows()) && sys.is_file(full) { return full; }
             dir = Vec.new();
         } else {
             dir.push(path.text[i]);
@@ -1312,6 +1311,8 @@ fn cmd_debug(o: Opts) {
         if windows() && !has_separator(program) { why = String.from("program not found"); }
         tool_error("could not start `{shown}`: {why}");
     }
+    // Windows looks for a bare name in the working directory first.
+    if windows() && !has_separator(program) { program = on_path(program); }
     run_exe(program, args);
 }
 

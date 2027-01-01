@@ -554,10 +554,22 @@ pub fn vec_free(h: i64) -> i64 {
     let mut i = 0;
     // Plain words own nothing.
     if plain(ek) { i = n; }
-    while i < n {
-        // Dropping an element can move the table, so the slot is found again.
-        vec_drop_elem(ek, peek(at(peek(at(v_slot(h), 2)), i)));
-        i += 1;
+    // Boxed elements all use the same kind. Dispatch that category once,
+    // but read the current hook and slot on every iteration: a drop callback
+    // may move the table or change the hook. Keep the original panic path.
+    if ek >= 1000 && ek < 1000000 {
+        while i < n {
+            let w = peek(at(peek(at(v_slot(h), 2)), i));
+            if st(12) == 0 { m_prefix(); m_drop_hook(); die(); }
+            unsafe("calls the live drop hook for this owned element") { tr_call2v(st(12), ek, w); };
+            i += 1;
+        }
+    } else {
+        while i < n {
+            // Dropping an element can move the table, so the slot is found again.
+            vec_drop_elem(ek, peek(at(peek(at(v_slot(h), 2)), i)));
+            i += 1;
+        }
     }
     let o = v_slot(h);
     if peek(at(o, 1)) != -2 {
@@ -605,8 +617,16 @@ pub fn vec_set(h: i64, i: i64, x: i64) -> i64 {
 
 // `vec_push` that also records the element kind.
 pub fn vec_pushk(h: i64, x: i64, ek: i64) -> i64 {
-    poke(at(vec_obj(h), 3), ek);
-    vec_push(h, x)
+    // The live-slot check and room check are the same as vec_push.
+    // Record the element kind and append without looking up the handle twice.
+    let o = vec_obj(h);
+    poke(at(o, 3), ek);
+    let n = peek(o);
+    let need = n + 1;
+    if need > peek(at(o, 1)) { vec_room(o, need); }
+    poke(at(peek(at(o, 2)), n), x);
+    poke(o, need);
+    0
 }
 
 // Overwrite element `i` with an owned word, dropping the old element.

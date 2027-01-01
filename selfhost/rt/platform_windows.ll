@@ -261,9 +261,38 @@ other:
   ret i32 0
 }
 
-; The tools do not lift the stack limit here, so there is nothing to lower
-; for a program they start.
+declare i32 @GetEnvironmentVariableA(ptr, ptr, i32)
+declare i32 @SetEnvironmentVariableA(ptr, ptr)
+
+@tr_no_cwd = private unnamed_addr constant [35 x i8] c"NoDefaultCurrentDirectoryInExePath\00"
+@tr_no_cwd_on = private unnamed_addr constant [2 x i8] c"1\00"
+@tr_no_cwd_ours = internal global i1 false
+
+; Called before (1) and after (0) a command runs. The tools do not lift the
+; stack limit here, so there is nothing to lower. But cmd.exe looks for a bare
+; name such as `clang` or `curl` in the working directory before PATH, so a
+; project could hold a program of that name and have it run. This variable
+; turns that off. It is taken back, unless the user had set it, so that the
+; programs of the user do not see it.
 define void @tr_child_stack(i32 %start) {
+entry:
+  %on = icmp ne i32 %start, 0
+  br i1 %on, label %before, label %after
+before:
+  %n = call i32 @GetEnvironmentVariableA(ptr @tr_no_cwd, ptr null, i32 0)
+  %unset = icmp eq i32 %n, 0
+  store i1 %unset, ptr @tr_no_cwd_ours, align 1
+  br i1 %unset, label %set, label %done
+set:
+  %s = call i32 @SetEnvironmentVariableA(ptr @tr_no_cwd, ptr @tr_no_cwd_on)
+  br label %done
+after:
+  %ours = load i1, ptr @tr_no_cwd_ours, align 1
+  br i1 %ours, label %clear, label %done
+clear:
+  %c = call i32 @SetEnvironmentVariableA(ptr @tr_no_cwd, ptr null)
+  br label %done
+done:
   ret void
 }
 

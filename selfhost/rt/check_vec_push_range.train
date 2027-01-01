@@ -1,0 +1,3 @@
+// A forged vector handle must be refused before an append or kind write.
+board rt;
+depart { rt.vec_pushk(-1, 42, 0); }

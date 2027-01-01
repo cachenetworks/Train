@@ -40,6 +40,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--candidate", type=Path, required=True)
+    p.add_argument("--runtime-only", action="store_true", help="require identical compiler binaries and distinct runtime IR")
     p.add_argument("--rustc", default="rustc")
     p.add_argument("--clang", default=os.getenv("TRAIN_CLANG", "clang"))
     p.add_argument("--runs", type=int, default=7)
@@ -52,7 +53,17 @@ def main():
     if not (1 <= args.runs <= 100 and 0 <= args.warmups <= 20):
         p.error("invalid runs/warmups")
     base, new = (x.resolve(strict=True) for x in (args.baseline, args.candidate))
-    if sha(base) == sha(new):
+    runtimes = {label: compiler.parent / "rt" for label, compiler in (("baseline", base), ("candidate", new))}
+    runtime_hashes = {label: {f.name: sha(f) for f in sorted(rt.glob("*.ll"))}
+                      for label, rt in runtimes.items()}
+    if args.runtime_only:
+        if sha(base) != sha(new) or not all("rt.ll" in x for x in runtime_hashes.values()):
+            p.error("runtime-only mode requires identical compiler bytes and runtime files")
+        if runtime_hashes["baseline"].keys() != runtime_hashes["candidate"].keys():
+            p.error("runtime file sets must be identical")
+        if runtime_hashes["baseline"] == runtime_hashes["candidate"]:
+            p.error("runtime-only mode requires changed runtime bytes")
+    elif sha(base) == sha(new):
         p.error("baseline and candidate bytes must differ")
     single, workers = cpus(args.cpu), cpus(args.worker_cpus)
     allowed = os.sched_getaffinity(0)
@@ -62,9 +73,11 @@ def main():
     clang = Path(shutil.which(args.clang) or args.clang).resolve(strict=True)
     env = {**os.environ, "TRAIN_CLANG": str(clang)}
     env.pop("TRAIN_STATS", None)
+    env.pop("TRAIN_RT", None)
     report = {"schema": 1, "platform": platform.platform(),
               "cpu_model": next(line.split(":",1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")),
               "baseline_sha256": sha(base), "candidate_sha256": sha(new),
+              "runtime_only": args.runtime_only, "runtime_sha256": runtime_hashes,
               "rust_version": subprocess.check_output([str(rust), "--version"], text=True).strip(),
               "clang_version": subprocess.check_output([str(clang), "--version"], env=env, text=True).splitlines()[0],
               "runs": args.runs, "warmups": args.warmups, "workloads": {}}
@@ -101,8 +114,9 @@ def main():
             affinity = ",".join(map(str,pins))
             cmds = {}
             for label, compiler in (("baseline",base),("candidate",new)):
-                cmds[f"{label}-native"] = [str(compiler),str(tr),"--backend","native"]
-                cmds[f"{label}-clang"] = [str(compiler),str(tr),"--backend","clang","--opt-level","2"]
+                rt_flags = ["--rt", str(runtimes[label])] if args.runtime_only else []
+                cmds[f"{label}-native"] = [str(compiler),str(tr),"--backend","native",*rt_flags]
+                cmds[f"{label}-clang"] = [str(compiler),str(tr),"--backend","clang","--opt-level","2",*rt_flags]
             cmds["rust-checked"]=[str(rust), "-O","-C","overflow-checks=on",*rust_extra,str(rs)]
             entries = {}
             for label, command in cmds.items():

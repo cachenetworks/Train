@@ -1,0 +1,63 @@
+--------------------------------------------------------------------------------
+Profile data file '<workspace>/cache-regression-profile/baseline.9.callgrind' (creator: callgrind-3.24.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 1832790641
+Trigger: Program termination
+Profiled target:  <workspace>/rebuilt2511-native/train test --backend native --release --incremental (PID 9, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       80
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                     
+--------------------------------------------------------------------------------
+5,940,319,273 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                      file:function
+--------------------------------------------------------------------------------
+1,370,030,697 (23.06%)  ???:sha.compress [<workspace>/rebuilt2511-native/train]
+  274,049,462 ( 4.61%)  ???:rt_vec_push [<workspace>/rebuilt2511-native/train]
+  226,388,686 ( 3.81%)  ???:rt_vec_pushk [<workspace>/rebuilt2511-native/train]
+  212,192,241 ( 3.57%)  ???:mt_1161_find [<workspace>/rebuilt2511-native/train]
+  203,589,753 ( 3.43%)  ???:mt_1161_lfind [<workspace>/rebuilt2511-native/train]
+  164,101,244 ( 2.76%)  ???:mt_1161_same [<workspace>/rebuilt2511-native/train]
+  162,065,335 ( 2.73%)  ???:rt_vec_room [<workspace>/rebuilt2511-native/train]
+  154,388,538 ( 2.60%)  ???:mt_1161_word [<workspace>/rebuilt2511-native/train]
+  125,190,390 ( 2.11%)  ???:rt_wconvert [<workspace>/rebuilt2511-native/train]
+  121,046,014 ( 2.04%)  ???:mt_1161_hash [<workspace>/rebuilt2511-native/train]
+  109,123,362 ( 1.84%)  ???:mt_1161_opnd [<workspace>/rebuilt2511-native/train]
+  106,304,002 ( 1.79%)  ???:mt_1161_skip [<workspace>/rebuilt2511-native/train]
+   99,651,045 ( 1.68%)  ???:mt_1161_lhash [<workspace>/rebuilt2511-native/train]
+   99,171,070 ( 1.67%)  ???:mt_1161_ty [<workspace>/rebuilt2511-native/train]
+   99,116,887 ( 1.67%)  ???:mt_1161_allocate [<workspace>/rebuilt2511-native/train]
+   98,053,594 ( 1.65%)  ???:mt_1080_get [<workspace>/rebuilt2511-native/train]
+   95,852,926 ( 1.61%)  ???:fn_native.ident [<workspace>/rebuilt2511-native/train]
+   94,929,298 ( 1.60%)  ???:mt_1161_eol [<workspace>/rebuilt2511-native/train]
+   90,301,429 ( 1.52%)  ???:fn_irlink.merge_as [<workspace>/rebuilt2511-native/train]
+   84,870,943 ( 1.43%)  ???:mt_1161_attempt [<workspace>/rebuilt2511-native/train]
+   83,767,069 ( 1.41%)  ???:fn_sys.sha_add [<workspace>/rebuilt2511-native/train]
+   76,496,919 ( 1.29%)  ???:cp_elem [<workspace>/rebuilt2511-native/train]
+   74,997,022 ( 1.26%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/x86_64-linux-gnu/libc.so.6]
+   70,568,723 ( 1.19%)  ???:mt_1161_name [<workspace>/rebuilt2511-native/train]
+   68,939,117 ( 1.16%)  ???:mt_1161_inline'2 [<workspace>/rebuilt2511-native/train]
+   68,094,912 ( 1.15%)  ???:mt_1165_find_sym [<workspace>/rebuilt2511-native/train]
+   65,953,484 ( 1.11%)  ???:dr_elem [<workspace>/rebuilt2511-native/train]
+   58,560,890 ( 0.99%)  ???:mt_1161_emit_line'2 [<workspace>/rebuilt2511-native/train]
+   55,992,872 ( 0.94%)  ???:mt_1161_inline [<workspace>/rebuilt2511-native/train]
+   54,406,957 ( 0.92%)  ???:mt_1158_emit [<workspace>/rebuilt2511-native/train]
+   44,824,243 ( 0.75%)  ???:mt_1161_call_head [<workspace>/rebuilt2511-native/train]
+   42,337,581 ( 0.71%)  ./malloc/./malloc/malloc.c:free [/usr/lib/x86_64-linux-gnu/libc.so.6]
+
+--------------------------------------------------------------------------------
+The following files chosen for auto-annotation could not be found:
+--------------------------------------------------------------------------------
+  ./malloc/./malloc/malloc.c
+

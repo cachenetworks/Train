@@ -1,0 +1,38 @@
+--------------------------------------------------------------------------------
+Profile data file 'sort-profile/callgrind-native.out' (creator: callgrind-3.24.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 472226305
+Trigger: Program termination
+Profiled target:  <workspace>/sort-profile/sort-native (PID 6, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       90
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                     
+--------------------------------------------------------------------------------
+3,199,409,687 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                    file:function
+--------------------------------------------------------------------------------
+911,285,787 (28.48%)  ???:fn_sorted [<workspace>/sort-profile/sort-native]
+387,843,745 (12.12%)  ???:tr_record_box_alloc [<workspace>/sort-profile/sort-native]
+246,750,000 ( 7.71%)  ???:rt_record_box_mem [<workspace>/sort-profile/sort-native]
+236,250,000 ( 7.38%)  ???:rt_vec_drop_elem [<workspace>/sort-profile/sort-native]
+218,500,000 ( 6.83%)  ???:rt_vec_push [<workspace>/sort-profile/sort-native]
+200,156,386 ( 6.26%)  ???:tr_record_box_release [<workspace>/sort-profile/sort-native]
+180,500,000 ( 5.64%)  ???:rt_vec_pushk [<workspace>/sort-profile/sort-native]
+136,500,000 ( 4.27%)  ???:dr_elem [<workspace>/sort-profile/sort-native]
+128,258,512 ( 4.01%)  ???:rt_vec_room [<workspace>/sort-profile/sort-native]
+115,502,192 ( 3.61%)  ???:rt_vec_free [<workspace>/sort-profile/sort-native]
+ 93,010,428 ( 2.91%)  ???:fn_before [<workspace>/sort-profile/sort-native]
+ 91,113,749 ( 2.85%)  ???:main [<workspace>/sort-profile/sort-native]
+

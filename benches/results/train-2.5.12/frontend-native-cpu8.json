@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu_affinity": [
+    8
+  ],
+  "source_commit": "5571142eb1c6ce6ffc41d0e50eae7104777b6883",
+  "source_sha256": "195ab8e517ec83cfdca8848e021a57dd007411270d6fd3591e047c9dbf977d74",
+  "runs": 3,
+  "warmups": 1,
+  "labels": {
+    "baseline": {
+      "compiler_sha256": "301ab0c7be0699d384f2429257d33fabd448cabe43e2e6b18d64796638f399be",
+      "output_sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "samples_ms": [
+        4926.811674,
+        4965.734016,
+        4587.817973
+      ],
+      "median_ms": 4926.811674,
+      "p95_ms": 4965.734016
+    },
+    "candidate": {
+      "compiler_sha256": "1f68465930d6a5e464358ba4e619517c68dafbdb26e858eca5224fafd7bd22a2",
+      "output_sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "samples_ms": [
+        5259.231605,
+        5041.203555,
+        4614.709032
+      ],
+      "median_ms": 5041.203555,
+      "p95_ms": 5259.231605
+    }
+  }
+}

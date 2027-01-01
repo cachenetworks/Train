@@ -254,7 +254,8 @@ twice, path dependencies, native inputs other than system libraries, a dependenc
 A package archive is an uncompressed POSIX ustar file. It holds
 `manifest.freight` and the `.carriage`/`.train` files under `src/`. The client
 writes the same bytes for the same package: entries are sorted, mtimes are 0,
-modes are 0644, and owners are 0. Every archive is limited to 10 MiB of content.
+modes are 0644, and owners are 0. Every archive is limited to 10 MiB of content
+and 4,096 files.
 
 Entries must be regular files with relative paths. Each `/`-separated
 component starts with a letter, digit or `_`, and contains only letters,

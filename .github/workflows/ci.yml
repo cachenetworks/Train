@@ -54,14 +54,22 @@ jobs:
           "$TRAIN" assemble --release
       - name: Link-safe cleanup and Depot staging (Rust CLI)
         run: python scripts/train_clean_links_check.py "${{ runner.os == 'Windows' && 'target/debug/train.exe' || 'target/debug/train' }}"
-      # Each ticket recompiles the front end with the debug-profile trainc; on
-      # Windows that takes over 20 minutes, and the tickets are not platform
-      # specific, so they run on Linux only.
+      # Keep all standard debug-profile Cargo and acceptance checks above.
+      # The frontend tickets recompile the frontend repeatedly, so use a
+      # checked optimized host compiler here. Generated Train ticket flags
+      # are unchanged; overflow checks and debug assertions remain enabled.
+      - name: Build checked optimized frontend ticket compiler
+        if: runner.os == 'Linux'
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true'
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: 'true'
+        run: cargo build --locked --release -p train-cli --bin train
       - name: Train frontend tickets
         if: runner.os == 'Linux'
         shell: bash
         working-directory: selfhost
-        run: ../target/debug/train test
+        run: ../target/release/train test
 
   msrv:
     runs-on: ubuntu-latest

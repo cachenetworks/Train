@@ -1,0 +1,58 @@
+{
+  "source_commit": "c0c17b3d0576ae274743e7f1d5531c9be8bfadaa",
+  "source_tree": "83e8e97e791aac7f4ffd993162f534c6d915a461",
+  "seed_sha256": "9b4444b792848081c23cee71f0a37588894523c76377bfa39c71b9ca080e90e2",
+  "runtime_seed_sha256": "ccfefac8a357f4c2234e08028a33ab82b2de6b027be763d87d824caa4594efef",
+  "toolchain": {
+    "native": {
+      "trainself": "1f68465930d6a5e464358ba4e619517c68dafbdb26e858eca5224fafd7bd22a2",
+      "train": "9056a8412d2c5c130ad9fab238ded475f357da1c74d010866bbf7156337a8924",
+      "trainfmt": "33ceefc9007ede18fd100f3a9b24a089de0dd858bb7fbcfc392247acd705da39",
+      "trainlint": "e23d2631aaaf2e30157a9ef471fa25915f8de71d776a6aa901fb5ffa0513a757",
+      "trainlsp": "890d249cbb74d754446ba1ed0f4c5793e7677b629642878a0741c258d5905b44"
+    },
+    "clang": {
+      "trainself": "3480d2b328614632134d4a27a7b94b6bca7ce369c3f702515c702b8d2dfc9249",
+      "train": "65103ecd65106279f33ac76b234fda60caeb9000987d93c96b8332f21dbbcf54",
+      "trainfmt": "e1c221f82da321f66246491e214e0706726bc5eead5fa5b669f953ac2cb38d4c",
+      "trainlint": "49b030e5b15620500b78f03060a74d33a0721f2c10b60beb9062e7e9688d03f0",
+      "trainlsp": "86b8cb1ab7628c5d520743e1dcefe1a8c94abb76dfd63e1db58633601532f0b5"
+    }
+  },
+  "log_excerpts": {
+    "helgrind-clang-task_cancel_owned.log": "1 of 1 cases pass (clang under helgrind)",
+    "helgrind-native-task_cancel_owned.log": "1 of 1 cases pass (native under helgrind)",
+    "utf8-clang.log": "256 exact widths and fallback, checked guarded source and contents\nrange: checked panic\nfreed: checked panic",
+    "rust-runtime.log": "     Running tests/selfhost_rt.rs (<workspace>/fix259/target/debug/build/locomotive/e26cdb4182bb2f84/out/selfhost_rt-e26cdb4182bb2f84)\n\nrunning 2 tests\ntest llvm_checked_arithmetic_matches_train ... ok\ntest train_runtime_matches_expected_output ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s\n",
+    "suite-native.log": "284 of 284 cases pass (native)",
+    "tools-native.log": "tool check [linux]: 134 passed, 0 failed",
+    "incremental-native.log": "...............\n----------------------------------------------------------------------\nRan 15 tests in 14.634s\n\nOK",
+    "rust-cli.log": "test speedtest_reports_like_the_rust_tool ... ok\ntest a_source_file_runs_without_a_project ... ok\ntest tickets_run_like_the_rust_tool ... ok\ntest trainfmt_formats_a_project_like_train_fmt ... ok\ntest repl_evaluates_like_the_rust_tool ... ok\n\ntest result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 156.84s\n",
+    "mem-native-vector_uniform_storage.log": "1 of 1 cases pass (native under memcheck)",
+    "hash-clang.log": "native: checked cache helpers and table boundaries passed\nnative: independent SHA-256 vectors and 13 exact executable fingerprints passed\nclang: checked cache helpers and table boundaries passed\nclang: independent SHA-256 vectors and 13 exact executable fingerprints passed",
+    "mem-clang-lifetimes.log": "1 of 1 cases pass (clang under memcheck)",
+    "mem-clang-vector_uniform_storage.log": "1 of 1 cases pass (clang under memcheck)",
+    "tools-clang.log": "tool check [linux]: 134 passed, 0 failed",
+    "drd-native-task_cancel_owned.log": "1 of 1 cases pass (native under drd)",
+    "utf8-native.log": "256 exact widths and fallback, checked guarded source and contents\nrange: checked panic\nfreed: checked panic",
+    "mem-clang-record_field_projection.log": "2 of 2 cases pass (clang under memcheck)",
+    "mem-clang-record_box_slab.log": "1 of 1 cases pass (clang under memcheck)",
+    "mem-native-record_field_projection.log": "2 of 2 cases pass (native under memcheck)",
+    "mem-native-lifetimes.log": "1 of 1 cases pass (native under memcheck)",
+    "drd-clang-tasks_stress.log": "1 of 1 cases pass (clang under drd)",
+    "suite-clang.log": "555 of 555 cases pass (clang)",
+    "incremental-clang.log": "...............\n----------------------------------------------------------------------\nRan 15 tests in 9.772s\n\nOK",
+    "drd-clang-task_cancel_owned.log": "1 of 1 cases pass (clang under drd)",
+    "version-native.log": "train 2.5.12\nLocomotive compiler 2.5.12",
+    "hash-native.log": "native: checked cache helpers and table boundaries passed\nnative: independent SHA-256 vectors and 13 exact executable fingerprints passed\nclang: checked cache helpers and table boundaries passed\nclang: independent SHA-256 vectors and 13 exact executable fingerprints passed",
+    "helgrind-clang-tasks_stress.log": "1 of 1 cases pass (clang under helgrind)",
+    "drd-native-tasks_stress.log": "1 of 1 cases pass (native under drd)",
+    "version-clang.log": "train 2.5.12\nLocomotive compiler 2.5.12",
+    "rustfmt.log": "",
+    "helgrind-native-tasks_stress.log": "1 of 1 cases pass (native under helgrind)",
+    "mem-native-record_box_slab.log": "1 of 1 cases pass (native under memcheck)",
+    "native-bootstrap": "generation 1: compiler 4730386 bytes, runtime 381587 bytes of IR\ngeneration 2: compiler 4730386 bytes, runtime 381587 bytes of IR\nfixed point: the rebuilt compiler rebuilds itself to identical bytes\nseeds are current\ninstalled: <workspace>/perf2512-native/trainself\ninstalled: <workspace>/perf2512-native/trainfmt\ninstalled: <workspace>/perf2512-native/trainlint\ninstalled: <workspace>/perf2512-native/train\ninstalled: <workspace>/perf2512-native/trainlsp",
+    "clang-bootstrap": "fixed point: compiler 18942746 bytes, runtime 381587 bytes of IR\nseeds updated\ninstalled: <workspace>/perf2512-clang/trainself\ninstalled: <workspace>/perf2512-clang/trainfmt\ninstalled: <workspace>/perf2512-clang/trainlint\ninstalled: <workspace>/perf2512-clang/train\ninstalled: <workspace>/perf2512-clang/trainlsp"
+  },
+  "status": "local correctness and focused safety verified; actual paired performance and hosted workflows pending"
+}
