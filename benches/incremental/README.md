@@ -244,3 +244,17 @@ tested workload, but multiple compiler phases dominate actual builds.
 Every sample and both tool identities are in
 `results/train-file-io-native-tool-cpu0.json` and
 `results/train-file-io-clang-tool-cpu0.json`.
+
+### Experimental LLVM frontend reuse (not a released claim)
+
+On the existing trusted Linux x86-64 opt-in cache path, `--backend clang
+--incremental` also enables positive whole-project checks and release IR
+reuse. Backend, release profile, flags, compiler image, all resolved source
+and package fingerprints, and speculative-IR mode are distinct cache inputs.
+Debug-info builds, library outputs, explicit LLVM profiles, other platforms
+and default/no-incremental mode remain uncached. Every successful clang build
+still invokes clang and links against fresh runtime and native inputs; neither
+external object files nor test outcomes are cached. This is **not** independent
+parsed/checked module reuse or general clang object reuse. The regression
+suite checks cache namespaces, untouched debug cache, error parity, ticket
+rebuilds, and a real tracing clang wrapper confirming every link call.

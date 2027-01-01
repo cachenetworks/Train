@@ -498,7 +498,7 @@ fn cache_manifest(root: Vec<i64>, name: String) -> Vec<i64> {
 }
 
 fn project_cache(o: Opts, p: Proj) -> incremental.Cache {
-    if !o.incremental || !o.native || o.lib || o.debug_info || profiles.chosen(o.llvm_profile) || !native_target() || p.root.len() == 0 {
+    if !o.incremental || o.lib || o.debug_info || profiles.chosen(o.llvm_profile) || !native_target() || p.root.len() == 0 {
         return incremental.off();
     }
     // Read the actual running Linux image, not a mutable pathname supplied
@@ -526,6 +526,7 @@ fn project_cache(o: Opts, p: Proj) -> incremental.Cache {
     incremental.field(lock_hash);
     incremental.field(o.target);
     sys.sha_add_u64(if o.has_target { 1 } else { 0 });
+    sys.sha_add_u64(if o.native { 1 } else { 0 });
     sys.sha_add_u64(if o.release { 1 } else { 0 });
     sys.sha_add_u64(o.opt_level as u64);
     sys.sha_add_u64(if o.strict { 1 } else { 0 });
@@ -696,7 +697,7 @@ fn try_entry(o: Opts, p: Proj, entry: Vec<i64>, want_ir: bool) -> driver.Built {
         tool_error("cannot read `{shown}`: {why}");
     }
     // One front-end pass: with debug information when the IR is wanted.
-    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else if want_ir && o.release && !o.native { driver.compile_release(request(p, entry), Vec.new(), p.libs) } else { driver.compile_incremental(request(p, entry), !want_ir, Vec.new(), p.libs, loader.new_table(), loader.new_table(), p.cache) };
+    let mut built = if want_ir && o.debug_info && !o.native { driver.compile_debug(request(p, entry), Vec.new(), p.libs) } else if want_ir && o.release && !o.native { driver.compile_release_overlay(request(p, entry), Vec.new(), p.libs, loader.new_table(), loader.new_table(), p.cache) } else { driver.compile_incremental(request(p, entry), !want_ir, Vec.new(), p.libs, loader.new_table(), loader.new_table(), p.cache) };
     show_diags(o, p, built, p.root.len() > 0);
     if !built.ok || (o.strict && built.list.len() > 0) {
         cancelled(o, built.list.len());
@@ -1491,7 +1492,7 @@ fn build_ticket(o: Opts, p: Proj, ticket: Vec<i64>, text: Vec<i64>, want_ir: boo
     keys.add(loader.path_key(entry, false));
     sources.add(text);
     if want_ir && o.release && !o.native {
-        driver.compile_release_overlay(request(p, entry), ticket, p.libs, keys, sources)
+        driver.compile_release_overlay(request(p, entry), ticket, p.libs, keys, sources, p.cache)
     } else {
         driver.compile_incremental(request(p, entry), !want_ir, ticket, p.libs, keys, sources, p.cache)
     }
@@ -3016,7 +3017,7 @@ fn help() {
     say("    --dry-run                  Show what `repair` would change without writing");
     say("    --check                    Report unformatted files without changing them (fmt)");
     say("    --locked                   Fail if freight.lock would change");
-    say("    --incremental              Opt in to trusted local Linux native build cache");
+    say("    --incremental              Opt in to trusted local Linux incremental cache");
     say("    --no-incremental           Ignore local incremental records (default)");
     say("    --affected-source FILE     Test tickets whose fresh source graph includes FILE");
 

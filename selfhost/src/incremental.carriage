@@ -49,15 +49,16 @@ pub fn image_key(c: Cache, paths: loader.Table, sources: loader.Table, merged: V
     sys.sha_hex()
 }
 
-pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader.Table, names: loader.Table, check_only: bool, raw: bool, no_core: bool) -> Vec<i64> {
+pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader.Table, names: loader.Table, check_only: bool, raw: bool, no_core: bool, speculate: bool) -> Vec<i64> {
     if c.dir.len() == 0 { return Vec.new(); }
     sys.sha_start();
     field(c.salt);
-    field(sys.b(String.from("frontend-v1")));
+    field(sys.b(String.from("frontend-v2")));
     field(request);
     sys.sha_add_u64(if check_only { 1 } else { 0 });
     sys.sha_add_u64(if raw { 1 } else { 0 });
     sys.sha_add_u64(if no_core { 1 } else { 0 });
+    sys.sha_add_u64(if speculate { 1 } else { 0 });
     sys.sha_add_u64(paths.size());
     let mut i: u64 = 0;
     while i < paths.size() {

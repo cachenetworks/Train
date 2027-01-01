@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -72,6 +73,60 @@ class Incremental(unittest.TestCase):
         self.assertEqual(before, self.records())
         self.run_train("clean")
         self.assertFalse(self.cache.exists())
+
+    def test_clang_frontend_only_cache(self):
+        clang = os.environ.get("TRAIN_CLANG") or shutil.which("clang")
+        if not clang:
+            self.skipTest("clang unavailable")
+        clang = str(Path(clang).resolve())
+        trace = self.root / "clang.log"
+        wrapper = self.root / "clang-wrapper"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            + "printf '%s\\n' \"$*\" >> " + shlex.quote(str(trace)) + "\n"
+            + "exec " + shlex.quote(clang) + " \"$@\"\n"
+        )
+        wrapper.chmod(0o700)
+        env = {"TRAIN_CLANG": str(wrapper)}
+        def run(command, *args, **kwargs):
+            return self.run_train(command, "--backend", "clang", "--incremental", *args, env=env, **kwargs)
+        # Positive checking and release IR can be reused. Debug information,
+        # objects, linked executables and test outcomes remain uncached.
+        run("inspect", "-q")
+        check = self.records()
+        self.assertEqual(len(check), 1)
+        self.assertEqual(len(next(iter(check.values()))[1]), 129)
+        run("inspect", "-q")
+        self.assertEqual(check, self.records())
+        for profile in ((), ("--release",)):
+            first = run("depart", "-q", *profile)
+            self.assertEqual(first.stdout, b"42\n")
+            before = self.records()
+            self.assertEqual(len(before), 2 if profile else 1)
+            count = len([x for x in trace.read_text().splitlines() if " -o " in x])
+            second = run("depart", "-q", *profile)
+            self.assertEqual(second.stdout, first.stdout)
+            self.assertEqual(before, self.records())
+            self.assertGreater(len([x for x in trace.read_text().splitlines() if " -o " in x]), count)
+            cold = run("depart", "-q", *profile, "--no-incremental")
+            self.assertEqual(first.stdout, cold.stdout)
+            self.assertEqual(before, self.records())
+        self.assertEqual(len(self.records()), 2)
+        self.assertTrue(all(not data[129:].startswith(b"\x7fELF") for _, data in self.records().values()))
+        # Backend and profile are separate cache namespaces.
+        self.train("inspect", "-q")
+        self.assertEqual(len(self.records()), 3)
+        (self.project / "tests/check.ticket").write_text("depart { assert(2 + 2 == 4); }\n")
+        run("test", "--release")
+        ticket = self.records()
+        run("test", "--release")
+        self.assertEqual(ticket, self.records())
+        self.main.write_text('depart { let wrong: i64 = "oops"; }\n')
+        inc = run("inspect", "--message-format", "json", success=False)
+        cold = run("inspect", "--message-format", "json", "--no-incremental", success=False)
+        self.assertEqual((inc.returncode, inc.stdout, inc.stderr), (cold.returncode, cold.stdout, cold.stderr))
+        self.assertNotEqual(inc.returncode, 0)
+        self.assertEqual(ticket, self.records())
 
     def test_fresh_diagnostics_and_source_change(self):
         self.train("inspect", "-q")
