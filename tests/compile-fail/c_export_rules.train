@@ -1,4 +1,4 @@
-// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
+// error: T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085 T0085
 // What a C export cannot be: text, generics, reserved and C names.
 pub extern "C" fn text(s: str) {}
 pub extern "C" fn make() -> String { String.new() }
@@ -25,4 +25,7 @@ pub extern "C" fn mkdirat() {}
 pub extern "C" fn renameat() {}
 // The buffered SHA runtime imports the C stdio read primitive.
 pub extern "C" fn fread() {}
+// The Windows executable lookup hardening calls these platform APIs.
+pub extern "C" fn GetEnvironmentVariableA() {}
+pub extern "C" fn SetEnvironmentVariableA() {}
 depart {}
