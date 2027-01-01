@@ -1,0 +1,43 @@
+name: Bench 2.5.12 (temporary)
+on:
+  push:
+    branches: [ci/bench-2512]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: base, ref: 8660f354f84c994149a757cd7fddad26cbe9d456 }
+          - { name: cand, ref: 61b652bc4 }
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 45
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends clang libc6-dev python3 ca-certificates git
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git config --global --add safe.directory "$PWD" && git checkout -q ${{ matrix.ref }}
+      - run: python3 scripts/trainself_bootstrap.py --install "$PWD/clang-${{ matrix.name }}"
+      - run: python3 scripts/trainself_bootstrap.py --from-trainself "$PWD/clang-${{ matrix.name }}/trainself" --install "$PWD/native-${{ matrix.name }}"
+      - run: tar -czf tools.tar.gz clang-${{ matrix.name }} native-${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "tools-${{ matrix.name }}", path: tools.tar.gz }
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+        kind: [native, clang]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: a }
+      - run: for t in a/*/tools.tar.gz; do tar -xzf "$t"; done
+      - run: taskset -c 2 python3 benches/incremental/paired_control.py --baseline ${{ matrix.kind }}-base --candidate ${{ matrix.kind }}-cand --backend ${{ matrix.kind }} --report r-${{ matrix.kind }}-${{ matrix.machine }}.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "r-${{ matrix.kind }}-${{ matrix.machine }}", path: "r-*.json" }
