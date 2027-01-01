@@ -1,0 +1,23 @@
+// Headless 3D demo: one second of 100 Hz movement, raycast and camera projection.
+board game_math;
+board game_collision;
+board game_loop;
+depart {
+    let mut clock=match game_loop.fixed_step(10000000,100000000,10) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let mut position=game_math.vec3(0.0,0.0,0.0);
+    for i in 0..100 {
+        let frame=clock.advance(10000000);
+        for j in 0..frame.steps {
+            position=game_math.add3(position,game_math.scale3(game_math.vec3(0.0,0.0,1.0),clock.step_seconds()));
+        }
+    }
+    let box=game_collision.Aabb3 {low:game_math.vec3(-1.0,-1.0,3.0),high:game_math.vec3(1.0,1.0,4.0)};
+    let r=game_collision.Ray3 {origin:position,direction:game_math.vec3(0.0,0.0,1.0)};
+    let h=match game_collision.ray_aabb(r,box,10.0) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(game_math.abs(h.distance-2.0)<0.0000001);
+    let view=match game_math.look_at(game_math.vec3(0.0,0.0,8.0),position,game_math.vec3(0.0,1.0,0.0)) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let projection=match game_math.perspective(1.0,1.7777777777777777,0.1,100.0) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let screen=match game_math.transform_point(game_math.mul4(projection,view),h.point) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(game_math.abs(screen.x)<0.0000001);assert(game_math.abs(screen.y)<0.0000001); assert(screen.z>=-1.0&&screen.z<=1.0);
+    say("3D simulation, collision and camera projection passed");
+}

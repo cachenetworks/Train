@@ -1,0 +1,2 @@
+# game-math
+Board with `board game_math;`. Float64 vectors and quaternions, row-major matrices multiplying column vectors, right-handed view, clip depth -1 to +1. Angles are radians. Functions returning Option reject invalid input or degenerate geometry; raw arithmetic can produce nonfinite values with extreme inputs. Normalization rescales before squaring; sin_cos uses polynomial approximation for |angle| <= 1,000,000 radians (not a replacement for correctly rounded libm). Use ordinary game-world scales. See tests for vector, rotation, camera and transform examples.

@@ -1,0 +1,9 @@
+freight {
+    name: "gamekit-demo",
+    version: "0.1.0",
+    dependencies {
+        game-math: "0.1.0",
+        game-collision: "0.1.0",
+        game-loop: "0.1.0",
+    }
+}

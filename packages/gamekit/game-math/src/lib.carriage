@@ -1,0 +1,139 @@
+// Portable game math, right-handed coordinates. Angles in radians.
+carriage game_math;
+pub struct Vec2 { pub x: f64, pub y: f64 }
+pub struct Vec3 { pub x: f64, pub y: f64, pub z: f64 }
+pub struct Quat { pub x: f64, pub y: f64, pub z: f64, pub w: f64 }
+pub struct Trig { pub sin: f64, pub cos: f64 }
+pub struct Mat4 { pub values: [f64; 16] }
+
+pub fn finite(x: f64) -> bool { x == x && x - x == 0.0 }
+pub fn abs(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+pub fn max(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+pub fn min(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+pub fn sqrt(x: f64) -> Option<f64> {
+    if !finite(x) || x < 0.0 { return Option.None; }
+    if x == 0.0 { return Option.Some(0.0); }
+    let mut a = x;
+    let mut s = 1.0;
+    while a > 4.0 { a = a * 0.25; s = s * 2.0; }
+    while a < 1.0 { a = a * 4.0; s = s * 0.5; }
+    let mut r = 1.0;
+    for i in 0..8 { r = (r + a / r) * 0.5; }
+    Option.Some(r * s)
+}
+pub fn sin_cos(angle: f64) -> Option<Trig> {
+    if !finite(angle) || abs(angle) > 1000000.0 { return Option.None; }
+    let pi = 3.141592653589793;
+    let tau = 6.283185307179586;
+    let turns = (angle / tau) as i64;
+    let mut x = angle - turns as f64 * tau;
+    if x > pi { x = x - tau; }
+    if x < -pi { x = x + tau; }
+    let mut sign = 1.0;
+    if x > pi * 0.5 { x = pi - x; sign = -1.0; }
+    if x < -pi * 0.5 { x = -pi - x; sign = -1.0; }
+    let z = x*x;
+    let sine = x * (1.0 + z * (-1.0/6.0 + z * (1.0/120.0 + z * (-1.0/5040.0 + z * (1.0/362880.0 + z * (-1.0/39916800.0 + z/6227020800.0))))));
+    let cosine = 1.0 + z * (-1.0/2.0 + z * (1.0/24.0 + z * (-1.0/720.0 + z * (1.0/40320.0 + z * (-1.0/3628800.0 + z * (1.0/479001600.0 - z/87178291200.0))))));
+    Option.Some(Trig { sin: sine, cos: cosine * sign })
+}
+pub fn vec2(x: f64, y: f64) -> Vec2 { Vec2 { x: x, y: y } }
+pub fn vec3(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x: x, y: y, z: z } }
+pub fn finite2(a: Vec2) -> bool { finite(a.x) && finite(a.y) }
+pub fn finite3(a: Vec3) -> bool { finite(a.x) && finite(a.y) && finite(a.z) }
+pub fn add2(a: Vec2,b: Vec2) -> Vec2 { vec2(a.x+b.x,a.y+b.y) }
+pub fn sub2(a: Vec2,b: Vec2) -> Vec2 { vec2(a.x-b.x,a.y-b.y) }
+pub fn scale2(a: Vec2,s: f64) -> Vec2 { vec2(a.x*s,a.y*s) }
+pub fn dot2(a: Vec2,b: Vec2) -> f64 { a.x*b.x+a.y*b.y }
+pub fn lerp2(a: Vec2,b: Vec2,t: f64) -> Vec2 { add2(a,scale2(sub2(b,a),t)) }
+pub fn normalize2(a: Vec2) -> Option<Vec2> {
+    if !finite2(a) { return Option.None; }
+    let m = max(abs(a.x),abs(a.y));
+    if m == 0.0 { return Option.None; }
+    let b = vec2(a.x/m,a.y/m);
+    match sqrt(dot2(b,b)) { Option.Some(n) => Option.Some(scale2(b,1.0/n)), Option.None => Option.None }
+}
+pub fn add3(a: Vec3,b: Vec3) -> Vec3 { vec3(a.x+b.x,a.y+b.y,a.z+b.z) }
+pub fn sub3(a: Vec3,b: Vec3) -> Vec3 { vec3(a.x-b.x,a.y-b.y,a.z-b.z) }
+pub fn scale3(a: Vec3,s: f64) -> Vec3 { vec3(a.x*s,a.y*s,a.z*s) }
+pub fn dot3(a: Vec3,b: Vec3) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+pub fn cross3(a: Vec3,b: Vec3) -> Vec3 { vec3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x) }
+pub fn lerp3(a: Vec3,b: Vec3,t: f64) -> Vec3 { add3(a,scale3(sub3(b,a),t)) }
+pub fn normalize3(a: Vec3) -> Option<Vec3> {
+    if !finite3(a) { return Option.None; }
+    let m = max(max(abs(a.x),abs(a.y)),abs(a.z));
+    if m == 0.0 { return Option.None; }
+    let b = vec3(a.x/m,a.y/m,a.z/m);
+    match sqrt(dot3(b,b)) { Option.Some(n) => Option.Some(scale3(b,1.0/n)), Option.None => Option.None }
+}
+pub fn quat(x: f64,y: f64,z: f64,w: f64) -> Quat { Quat { x:x,y:y,z:z,w:w } }
+pub fn identity_quat() -> Quat { quat(0.0,0.0,0.0,1.0) }
+pub fn normalize_quat(q: Quat) -> Option<Quat> {
+    if !finite(q.x)||!finite(q.y)||!finite(q.z)||!finite(q.w) { return Option.None; }
+    let m = max(max(abs(q.x),abs(q.y)),max(abs(q.z),abs(q.w)));
+    if m == 0.0 { return Option.None; }
+    let a = quat(q.x/m,q.y/m,q.z/m,q.w/m);
+    match sqrt(a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w) {
+        Option.Some(n) => Option.Some(quat(a.x/n,a.y/n,a.z/n,a.w/n)),
+        Option.None => Option.None,
+    }
+}
+pub fn axis_angle(axis: Vec3, radians: f64) -> Option<Quat> {
+    let a = match normalize3(axis) { Option.Some(v) => v, Option.None => { return Option.None; } };
+    let t = match sin_cos(radians*0.5) { Option.Some(v) => v, Option.None => { return Option.None; } };
+    normalize_quat(quat(a.x*t.sin,a.y*t.sin,a.z*t.sin,t.cos))
+}
+pub fn mul_quat(a: Quat,b: Quat) -> Quat {
+    quat(a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+         a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+         a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
+         a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z)
+}
+pub fn rotate3(q: Quat,v: Vec3) -> Option<Vec3> {
+    if !finite3(v) { return Option.None; }
+    let a = match normalize_quat(q) { Option.Some(n) => n, Option.None => { return Option.None; } };
+    let u = vec3(a.x,a.y,a.z);
+    let t = scale3(cross3(u,v),2.0);
+    let r = add3(add3(v,scale3(t,a.w)),cross3(u,t));
+    if finite3(r) { Option.Some(r) } else { Option.None }
+}
+pub fn identity4() -> Mat4 { Mat4 { values: [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0] } }
+pub fn translate4(v: Vec3) -> Mat4 { Mat4 { values: [1.0,0.0,0.0,v.x, 0.0,1.0,0.0,v.y, 0.0,0.0,1.0,v.z, 0.0,0.0,0.0,1.0] } }
+pub fn scale4(v: Vec3) -> Mat4 { Mat4 { values: [v.x,0.0,0.0,0.0, 0.0,v.y,0.0,0.0, 0.0,0.0,v.z,0.0, 0.0,0.0,0.0,1.0] } }
+pub fn mul4(a: Mat4,b: Mat4) -> Mat4 {
+    let mut v = [0.0;16];
+    for row in 0..4 {
+        for col in 0..4 {
+            let mut s = 0.0;
+            for k in 0..4 { s = s + a.values[row*4+k]*b.values[k*4+col]; }
+            v[row*4+col] = s;
+        }
+    }
+    Mat4 { values: v }
+}
+pub fn transform_point(m: Mat4,p: Vec3) -> Option<Vec3> {
+    let x=m.values[0]*p.x+m.values[1]*p.y+m.values[2]*p.z+m.values[3];
+    let y=m.values[4]*p.x+m.values[5]*p.y+m.values[6]*p.z+m.values[7];
+    let z=m.values[8]*p.x+m.values[9]*p.y+m.values[10]*p.z+m.values[11];
+    let w=m.values[12]*p.x+m.values[13]*p.y+m.values[14]*p.z+m.values[15];
+    if !finite(w)||w==0.0 { return Option.None; }
+    let v=vec3(x/w,y/w,z/w);
+    if finite3(v) { Option.Some(v) } else { Option.None }
+}
+pub fn look_at(eye: Vec3,target: Vec3,up: Vec3) -> Option<Mat4> {
+    let f=match normalize3(sub3(eye,target)) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let r=match normalize3(cross3(up,f)) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let u=cross3(f,r);
+    let dx = -dot3(r,eye); let dy = -dot3(u,eye); let dz = -dot3(f,eye);
+    if !finite(dx)||!finite(dy)||!finite(dz) { return Option.None; }
+    Option.Some(Mat4 { values: [r.x,r.y,r.z,dx, u.x,u.y,u.z,dy, f.x,f.y,f.z,dz, 0.0,0.0,0.0,1.0] })
+}
+pub fn perspective(fov_y: f64,aspect: f64,near: f64,far: f64) -> Option<Mat4> {
+    if !finite(fov_y)||!finite(aspect)||!finite(near)||!finite(far)||fov_y<=0.0||fov_y>=3.141592653589793||aspect<=0.0||near<=0.0||far<=near { return Option.None; }
+    let t=match sin_cos(fov_y*0.5) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+    let f=t.cos/t.sin;
+    let a=f/aspect; let b=-(far+near)/(far-near); let c=-2.0*near*(far/(far-near));
+    if !finite(a)||!finite(f)||!finite(b)||!finite(c) { return Option.None; }
+    Option.Some(Mat4 { values: [a,0.0,0.0,0.0, 0.0,f,0.0,0.0, 0.0,0.0,b,c, 0.0,0.0,-1.0,0.0] })
+}

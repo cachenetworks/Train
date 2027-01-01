@@ -1,0 +1,22 @@
+carriage game_loop;
+// Integer nanosecond timing avoids accumulated fractional drift.
+// Cap the catch-up work; dropped time never modifies the simulation timestep.
+pub struct FixedStep { step_ns:u64, max_frame_ns:u64, max_steps:u64, remainder_ns:u64 }
+pub struct Frame { pub steps:u64, pub alpha:f64, pub dropped_ns:u64 }
+pub fn fixed_step(step_ns:u64,max_frame_ns:u64,max_steps:u64)->Option<FixedStep> {
+    // Bound configuration to keep all additions and multiplications checked.
+    if step_ns==0||step_ns>1000000000||max_frame_ns<step_ns||max_frame_ns>10000000000||max_steps==0||max_steps>10000 { return Option.None; }
+    Option.Some(FixedStep {step_ns:step_ns,max_frame_ns:max_frame_ns,max_steps:max_steps,remainder_ns:0})
+}
+impl FixedStep {
+    pub fn step_seconds(&self)->f64 { self.step_ns as f64 / 1000000000.0 }
+    pub fn advance(&mut self,elapsed_ns:u64)->Frame {
+        let frame=if elapsed_ns>self.max_frame_ns {self.max_frame_ns} else {elapsed_ns};
+        let available=self.remainder_ns+frame;
+        let whole=available/self.step_ns;
+        let steps=if whole>self.max_steps {self.max_steps} else {whole};
+        self.remainder_ns=available%self.step_ns;
+        Frame {steps:steps,alpha:self.remainder_ns as f64 / self.step_ns as f64,dropped_ns:(elapsed_ns-frame)+(whole-steps)*self.step_ns}
+    }
+    pub fn reset(&mut self) { self.remainder_ns=0; }
+}

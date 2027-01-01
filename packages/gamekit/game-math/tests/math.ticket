@@ -1,0 +1,36 @@
+board game_math;
+fn close(a: f64,b: f64) -> bool { game_math.abs(a-b)<0.0000001 }
+fn test_vectors() {
+    let a=game_math.vec3(1.0,0.0,0.0); let b=game_math.vec3(0.0,1.0,0.0);
+    let c=game_math.cross3(a,b); assert(close(c.z,1.0));
+    assert(close(game_math.dot3(a,b),0.0));
+    let n=match game_math.normalize3(game_math.vec3(3.0,4.0,0.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(n.x,0.6)); assert(close(n.y,0.8));
+    match game_math.normalize3(game_math.vec3(0.0,0.0,0.0)) { Option.None=>{},Option.Some(_)=>assert(false) }
+}
+fn test_large_and_small() {
+    let a=match game_math.normalize3(game_math.vec3(1e300,1e300,0.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(game_math.dot3(a,a),1.0));
+    let b=match game_math.normalize2(game_math.vec2(1e-300,1e-300)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(game_math.dot2(b,b),1.0));
+}
+fn test_rotation() {
+    let q=match game_math.axis_angle(game_math.vec3(0.0,0.0,1.0),1.5707963267948966) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    let r=match game_math.rotate3(q,game_math.vec3(1.0,0.0,0.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(r.x,0.0)); assert(close(r.y,1.0)); assert(close(r.z,0.0));
+}
+fn test_transforms() {
+    let m=game_math.mul4(game_math.translate4(game_math.vec3(1.0,2.0,3.0)),game_math.scale4(game_math.vec3(2.0,3.0,4.0)));
+    let p=match game_math.transform_point(m,game_math.vec3(1.0,1.0,1.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(p.x,3.0)); assert(close(p.y,5.0)); assert(close(p.z,7.0));
+}
+fn test_camera() {
+    let view=match game_math.look_at(game_math.vec3(0.0,0.0,5.0),game_math.vec3(0.0,0.0,0.0),game_math.vec3(0.0,1.0,0.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    let proj=match game_math.perspective(1.5707963267948966,1.0,1.0,10.0) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    let p=match game_math.transform_point(game_math.mul4(proj,view),game_math.vec3(0.0,0.0,4.0)) { Option.Some(v)=>v,Option.None=>{assert(false); return;} };
+    assert(close(p.z,-1.0));
+    match game_math.perspective(0.0,1.0,1.0,10.0) { Option.None=>{},Option.Some(_)=>assert(false) }
+}
+depart {
+    test_vectors(); test_large_and_small(); test_rotation(); test_transforms(); test_camera();
+}

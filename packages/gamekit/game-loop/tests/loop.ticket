@@ -1,0 +1,18 @@
+board game_loop;
+fn test_accumulate() {
+    let mut c=match game_loop.fixed_step(10000000,100000000,8) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let a=c.advance(5000000); assert(a.steps==0);assert(a.alpha==0.5);
+    let b=c.advance(25000000); assert(b.steps==3);assert(b.alpha==0.0);assert(b.dropped_ns==0);
+    assert(c.step_seconds()==0.01);
+}
+fn test_catchup() {
+    let mut c=match game_loop.fixed_step(10000000,100000000,3) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let a=c.advance(205000000); assert(a.steps==3);assert(a.dropped_ns==175000000);assert(a.alpha==0.0);
+    let b=c.advance(5000000);assert(b.alpha==0.5);c.reset();
+    let d=c.advance(0);assert(d.alpha==0.0);
+}
+fn test_invalid() {
+    match game_loop.fixed_step(0,100,10) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_loop.fixed_step(100,50,10) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_accumulate();test_catchup();test_invalid();}

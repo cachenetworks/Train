@@ -1,0 +1,23 @@
+# Train GameKit (experimental 0.1.0)
+A portable, **headless** foundation for 2D and 3D games, written in Train. The packages are independent of any windowing, renderer, physics engine or operating-system API. No GPU, audio, or input bindings yet.
+
+| Package | Features |
+|---|---|
+| game-math | Vec2/Vec3 arithmetic, dot/cross, interpolation, normalization, quaternion rotations, matrices, camera view and perspective projection |
+| game-collision | 2D and 3D axis-aligned box overlap, sphere overlap, 3D ray/box and ray/sphere queries |
+| game-loop | nanosecond fixed-step simulation, interpolation alpha, bounded catch-up, dropped-time reporting |
+
+## Build and run locally
+Use Train 2.5.9 or later (Linux native and clang tested for this version). In the GameKit directory:
+```sh
+mkdir -p .local-depot
+export TRAIN_DEPOT="$PWD/.local-depot"
+for pkg in game-math game-collision game-loop; do
+  (cd "$pkg" && train test --backend native && train test --backend clang && train publish --local) || exit 1
+done
+cd demo
+train run --backend native
+```
+Local publication uses a private Depot; packages are not yet published to the public registry. On a graphics-enabled project, use the fixed timestep for simulation updates, alpha for render interpolation, and the camera matrices for projection. The demo performs these calculations without a window.
+
+Next: a separate rendering/window/input binding (start with a small maintained C API such as raylib), actual rendered cube, texture loading, audio, physics integration, and platform CI. Do not advertise GPU support until a real executable opens a window and renders.

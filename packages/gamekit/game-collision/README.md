@@ -1,0 +1,2 @@
+# game-collision
+Board with `board game_collision;` and `board game_math;`. Box and sphere touching counts as overlap. Rays normalize their directions, so hit distance is in world units; queries return the first hit within inclusive maximum distance, including zero when starting inside. Invalid/nonfinite, degenerate ray or unsupported extreme-coordinate calculations return None or false. Intended for ordinary game-world scales. Discrete geometric queries only, not a continuous rigid-body solver.
