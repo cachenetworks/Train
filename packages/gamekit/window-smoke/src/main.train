@@ -1,0 +1,23 @@
+board game_raylib;
+depart {
+    unsafe("raylib context is opened, used and closed on the main thread") {
+        assert(game_raylib.open(320,240,"Train GameKit window smoke"));
+        game_raylib.target_fps(30);
+        for i in 0..3 {
+            game_raylib.begin_frame(game_raylib.rgba(20,25,40,255));
+            game_raylib.begin_camera(game_raylib.Camera {
+                position:game_raylib.point(3.0,3.0,4.0),
+                target:game_raylib.point(0.0,0.0,0.0),
+                up:game_raylib.point(0.0,1.0,0.0),
+                fovy:60.0,
+            });
+            game_raylib.cube(game_raylib.point(0.0,0.0,0.0),game_raylib.point(1.0,1.0,1.0),game_raylib.rgba(60,140,230,255));
+            game_raylib.end_camera();
+            game_raylib.text("Train 3D",10,10,20,game_raylib.rgba(255,255,255,255));
+            game_raylib.end_frame();
+        }
+        game_raylib.close();
+        assert(game_raylib.should_close());
+    };
+    say("real window and 3D frames passed");
+}

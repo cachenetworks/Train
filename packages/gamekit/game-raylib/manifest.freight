@@ -1,0 +1,9 @@
+freight {
+    name: "game-raylib",
+    version: "0.1.0",
+    description: "Experimental optional raylib 5.5 window, input and 3D rendering binding",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, 3d, graphics, raylib",
+    native { raylib: "lib:raylib" }
+}
