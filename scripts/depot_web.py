@@ -34,6 +34,7 @@ session's CSRF token. Sessions are kept in memory, so a restart signs
 everyone out.
 """
 
+import functools
 import hashlib
 import html
 import os
@@ -77,12 +78,15 @@ esc = html.escape
 
 # ---- Markdown ---------------------------------------------------------------------
 
-_FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)\s*$")
-_HEADING_RE = re.compile(r" {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+# Anyone can publish a README and every view renders it, so the work must grow
+# with the length of the text only: no pattern may have two neighbouring parts
+# that match the same characters, and spans have a greatest length.
+_FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)$")
+_HEADING_RE = re.compile(r" {0,3}(#{1,6})\s+(.*)$")
 _RULE_RE = re.compile(r" {0,3}([-*_])( *\1){2,} *$")
 _ITEM_RE = re.compile(r"( {0,3})([-*+]|[0-9]{1,9}[.)])( +)(.*)$")
-_TABLE_RULE_RE = re.compile(r" *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$")
-_LINK_RE = re.compile(r"(!?)\[([^\]\n]{1,300})\]\(\s*([^()\s]{1,500})(?:\s+&quot;[^\n]*?&quot;)?\s*\)")
+_TABLE_RULE_RE = re.compile(r":?-+:?")
+_LINK_RE = re.compile(r"(!?)\[([^\]\n]{1,300})\]\(\s*([^()\s]{1,500})(?:\s+&quot;[^\n]{0,300}?&quot;)?\s*\)")
 _AUTOLINK_RE = re.compile(r"(?<![\w/\x00])(https?://[^\s<>\x00]{3,300})")
 _SAFE_TARGET_RE = re.compile(r"(https?://|mailto:)[^\s\x00]+$")
 
@@ -103,7 +107,7 @@ def _inline(text):
         return keep("<code>" + esc(match.group(2).strip(), quote=True) + "</code>")
 
     text = text.replace("\x00", "")
-    text = re.sub(r"(`+)(.+?)\1(?!`)", code, text)
+    text = re.sub(r"(?<!`)(`{1,20})(?!`)(.{1,1000}?)(?<!`)\1(?!`)", code, text)
     text = esc(text, quote=True)
 
     def link(match):
@@ -129,11 +133,11 @@ def _inline(text):
         return keep(f'<a href="{shown}" rel="nofollow noopener">{shown}</a>') + esc(tail)
 
     text = _AUTOLINK_RE.sub(autolink, text)
-    text = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", r"<strong>\1</strong>", text)
-    text = re.sub(r"\*(?=[^\s*])(.+?)(?<=[^\s*])\*", r"<em>\1</em>", text)
-    text = re.sub(r"(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)", r"<em>\1</em>", text)
-    text = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"<del>\1</del>", text)
+    text = re.sub(r"\*\*(?=\S)(.{1,500}?)(?<=\S)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"(?<!\w)__(?=\S)(.{1,500}?)(?<=\S)__(?!\w)", r"<strong>\1</strong>", text)
+    text = re.sub(r"\*(?=[^\s*])(.{1,500}?)(?<=[^\s*])\*", r"<em>\1</em>", text)
+    text = re.sub(r"(?<!\w)_(?=[^\s_])(.{1,500}?)(?<=[^\s_])_(?!\w)", r"<em>\1</em>", text)
+    text = re.sub(r"~~(?=\S)(.{1,500}?)(?<=\S)~~", r"<del>\1</del>", text)
     return re.sub(r"\x00([0-9]+)\x00", lambda m: kept[int(m.group(1))], text)
 
 
@@ -144,6 +148,11 @@ def _cells(line):
     if line.endswith("|") and not line.endswith("\\|"):
         line = line[:-1]
     return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
+
+
+def _table_rule(line):
+    """Whether `line` is the `|---|:--:|` line under a table's header."""
+    return all(_TABLE_RULE_RE.fullmatch(cell) for cell in _cells(line))
 
 
 def _blocks(lines, depth, ids):
@@ -168,12 +177,13 @@ def _blocks(lines, depth, ids):
         heading = _HEADING_RE.match(line)
         if heading:
             level = min(len(heading.group(1)) + 1, 6)  # the page's own title is the h1
-            slug = _slug(heading.group(2))
+            title = heading.group(2).rstrip().rstrip("#").rstrip()
+            slug = _slug(title)
             anchor = ""
             if slug and slug not in ids:
                 ids.add(slug)
                 anchor = f' id="{slug}"'
-            out.append(f"<h{level}{anchor}>{_inline(heading.group(2))}</h{level}>")
+            out.append(f"<h{level}{anchor}>{_inline(title)}</h{level}>")
             i += 1
             continue
         if _RULE_RE.match(line):
@@ -224,7 +234,7 @@ def _blocks(lines, depth, ids):
             tag = "ol" if ordered else "ul"
             out.append(f"<{tag}>" + "".join(items) + f"</{tag}>")
             continue
-        if "|" in line and i + 1 < n and "-" in lines[i + 1] and _TABLE_RULE_RE.match(lines[i + 1]):
+        if "|" in line and i + 1 < n and "-" in lines[i + 1] and _table_rule(lines[i + 1]):
             header = _cells(line)
             rows = []
             i += 2
@@ -256,10 +266,11 @@ def _blocks(lines, depth, ids):
     return "\n".join(out)
 
 
+@functools.lru_cache(maxsize=64)
 def render_markdown(text):
     """A README as HTML. Raw HTML in the text is shown as text, never run."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4)
-    return _blocks(text.split("\n")[:20000], 0, set())
+    return _blocks([line.rstrip() for line in text.split("\n")[:20000]], 0, set())
 
 
 # ---- small helpers -----------------------------------------------------------------

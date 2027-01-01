@@ -15,6 +15,9 @@ minor versions may contain breaking changes.
 - Security: a hostile package with thousands of small files or a deeply nested
   manifest could hang the client. Packages are limited to 4,096 files, and
   reading one with 1,000 files takes 0.09 s instead of 11 s.
+- Security: a hostile README could tie up the registry website
+  (`scripts/depot_web.py`); rendering now takes time in proportion to its
+  length. Anyone who runs a registry should update both server files.
 - Appending to a vector looks its slot up once instead of twice, and dropping
   a vector of boxed elements picks the kind of element once. Each live slot
   and hook is still read again on every callback; no ownership, overflow or

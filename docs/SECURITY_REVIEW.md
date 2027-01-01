@@ -87,6 +87,19 @@ registry or publisher that the project depends on.
 4,096 files and tables nested more than five deep.
 `scripts/trainself_registry_check.py` serves both packages.
 
+### F6: A README could tie up the registry website (fixed, 2027-01-01)
+
+Some patterns of the Markdown renderer backtracked: a heading or a table line
+with many spaces took time that grew with the square or the cube of its
+length. Anyone with an account could publish a README that kept the server
+busy for minutes on every view. The upload check compared each file name with
+all the others, which a publisher could use in the same way.
+
+**Fix:** the patterns no longer overlap and spans have a greatest length, the
+last 64 rendered READMEs are kept, and an archive holds at most 4,096 files.
+`scripts/depot_test.py` renders ten hostile READMEs of the greatest size.
+trainlang.xyz was updated before this was published.
+
 ### Reviewed without findings
 
 - **Unsafe Rust.** No crate contains `unsafe` code, and every crate root now
