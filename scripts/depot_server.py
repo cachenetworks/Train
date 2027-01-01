@@ -102,6 +102,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 API_PREFIX = "/depot/api/v1/"
 MAX_PACKAGE_BYTES = 10 * 1024 * 1024
 MAX_README_BYTES = 256 * 1024
+MAX_PACKAGE_FILES = 4096
 MAX_JSON_REQUEST_BYTES = 4096
 MAX_OWNERS = 20
 MAX_TOKENS_PER_ACCOUNT = 50
@@ -366,13 +367,15 @@ def parse_archive(data):
 
     Rejects anything that is not a plain tar of regular files with safe
     relative paths: symlinks, hard links, devices, absolute or `..` paths,
-    duplicates, and more than MAX_PACKAGE_BYTES of content.
+    duplicates, more than MAX_PACKAGE_FILES files and more than
+    MAX_PACKAGE_BYTES of content.
     """
     try:
         tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:")
     except (tarfile.TarError, EOFError, ValueError):
         raise _bad("body is not a tar archive")
     files, total = {}, 0
+    spelled = {}  # lower-case path -> path, so that each member is compared once
     try:
         for member in tar:
             if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
@@ -380,9 +383,11 @@ def parse_archive(data):
             _check_member_path(member.name)
             if member.name in files:
                 raise _bad(f"archive member `{member.name}` appears twice")
-            for other in files:
-                if other.lower() == member.name.lower():
-                    raise _bad(f"archive members `{other}` and `{member.name}` differ only in letter case")
+            other = spelled.setdefault(member.name.lower(), member.name)
+            if other != member.name:
+                raise _bad(f"archive members `{other}` and `{member.name}` differ only in letter case")
+            if len(files) >= MAX_PACKAGE_FILES:
+                raise _bad(f"archive has more than {MAX_PACKAGE_FILES} files")
             if member.size < 0 or total + member.size > MAX_PACKAGE_BYTES:
                 raise _bad("archive contents are larger than 10 MiB")
             total += member.size

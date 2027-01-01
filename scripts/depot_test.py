@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 
@@ -284,6 +285,19 @@ class Packages(Case):
         os.remove(os.path.join(self.dir.name, "catalog.json"))
         self.assertEqual(self.depot.catalog(), {})
 
+    def test_the_number_of_files_is_limited(self):
+        alice = self.account("alice")
+        most = depot_server.MAX_PACKAGE_FILES
+        many = {f"src/m{k}.train": "" for k in range(most - 1)}  # and the manifest and src/lib.carriage
+        status, reply = self.publish(alice, "geo", "1.0.0", files=many)
+        self.assertEqual(status, 400)
+        self.assertIn(f"more than {most} files", reply["error"])
+        many.popitem()
+        self.assertEqual(self.publish(alice, "geo", "1.0.0", files=many)[0], 201)
+        status, reply = self.publish(alice, "geo", "1.0.1", files={"src/A.train": "", "src/a.train": ""})
+        self.assertEqual(status, 400)
+        self.assertIn("differ only in letter case", reply["error"])
+
     def test_duplicate_manifest_keys_are_refused(self):
         alice = self.account("alice")
         data = archive('freight { name: "geo", version: "1.0.0", name: "evil" }')
@@ -311,6 +325,24 @@ class Markdown(unittest.TestCase):
         for piece in ['<h3 id="use">Use</h3>', "<ul><li>a</li><li><strong>b</strong></li></ul>", "<ol><li>x</li></ol>",
                       "<th>h</th>", "<td>c</td>", "<blockquote><p>q</p></blockquote>", "<code>code</code>", "<em>em</em>"]:
             self.assertIn(piece, out)
+
+
+    def test_hostile_text_takes_linear_time(self):
+        # Each of these took minutes or longer when the patterns could backtrack.
+        size = depot_server.MAX_README_BYTES
+        hostile = ["# a" + " " * size + "x", "```" + " " * size + "!", "a|b\n-" + " " * size + "x", "**a " * (size // 4),
+                   "*a " * (size // 3), " __a" * (size // 4), " _a" * (size // 3), "~~a " * (size // 4),
+                   ('[a](b "' + "x" * 20) * (size // 27), "[" * size]
+        for text in hostile:
+            start = time.process_time()
+            depot_web.render_markdown(text)
+            self.assertLess(time.process_time() - start, 20, text[:12])
+
+    def test_headings_and_tables_keep_their_forms(self):
+        out = depot_web.render_markdown("# A b ##  \n\n##\tC#\n\na|b\n:-: | --\n1|2\n\n``x ` y``\n\nc|d\n- | x\n")
+        for piece in ['<h2 id="a-b">A b</h2>', '<h3 id="c">C</h3>', "<th>a</th><th>b</th>", "<td>1</td><td>2</td>", "<code>x ` y</code>"]:
+            self.assertIn(piece, out)
+        self.assertEqual(out.count("<table>"), 1)
 
 
 class Website(Case):
