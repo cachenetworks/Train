@@ -1,0 +1,270 @@
+carriage astsplice;
+
+// A module-local parser arena has no references to another module. Rebase its
+// ids when appending it to the program arena, leaving source spans untouched.
+// This is a prerequisite for independently cached parsed modules, not a cache.
+board ast;
+board token;
+
+fn id(n: u32, base: u32) -> u32 {
+    if n == ast.none_id() { n } else { n + base }
+}
+
+fn ids(numbers: Vec<u32>, base: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec.new();
+    for n in numbers { out.push(id(n, base)); }
+    out
+}
+
+struct Offsets {
+    exprs: u32,
+    stmts: u32,
+    lets: u32,
+    blocks: u32,
+    types: u32,
+    params: u32,
+    fns: u32,
+    items: u32,
+    field_inits: u32,
+    fors: u32,
+    pats: u32,
+    arms: u32,
+    field_decls: u32,
+    structs: u32,
+    variants: u32,
+    enums: u32,
+    closure_params: u32,
+    traits: u32,
+    impls: u32,
+}
+
+fn parts(xs: Vec<ast.StrPart>, base: u32) -> Vec<ast.StrPart> {
+    let mut out: Vec<ast.StrPart> = Vec.new();
+    for x in xs {
+        match x {
+            ast.StrPart.Lit(s, cps) => { out.push(ast.StrPart.Lit(s, cps)); },
+            ast.StrPart.Hole(e) => { out.push(ast.StrPart.Hole(id(e, base))); },
+        }
+    }
+    out
+}
+
+fn ekind(kind: ast.EKind, off: Offsets) -> ast.EKind {
+    match kind {
+        ast.EKind.Int(a, b) => ast.EKind.Int(a, b),
+        ast.EKind.Float(a) => ast.EKind.Float(a),
+        ast.EKind.Char(a) => ast.EKind.Char(a),
+        ast.EKind.Bool(a) => ast.EKind.Bool(a),
+        ast.EKind.Str(a) => ast.EKind.Str(parts(a, off.exprs)),
+        ast.EKind.Ident(a) => ast.EKind.Ident(a),
+        ast.EKind.Unary(a, b) => ast.EKind.Unary(a, id(b, off.exprs)),
+        ast.EKind.Binary(a, b, c) => ast.EKind.Binary(a, id(b, off.exprs), id(c, off.exprs)),
+        ast.EKind.Assign(a, b) => ast.EKind.Assign(id(a, off.exprs), id(b, off.exprs)),
+        ast.EKind.AssignOp(a, b, c) => ast.EKind.AssignOp(a, id(b, off.exprs), id(c, off.exprs)),
+        ast.EKind.Call(a, b) => ast.EKind.Call(a, ids(b, off.exprs)),
+        ast.EKind.MethodCall(a, b, c) => ast.EKind.MethodCall(id(a, off.exprs), b, ids(c, off.exprs)),
+        ast.EKind.Field(a, b) => ast.EKind.Field(id(a, off.exprs), b),
+        ast.EKind.Index(a, b) => ast.EKind.Index(id(a, off.exprs), id(b, off.exprs)),
+        ast.EKind.Cast(a, b) => ast.EKind.Cast(id(a, off.exprs), id(b, off.types)),
+        ast.EKind.If(a, b, c) => ast.EKind.If(id(a, off.exprs), id(b, off.blocks), id(c, off.exprs)),
+        ast.EKind.While(a, b) => ast.EKind.While(id(a, off.exprs), id(b, off.blocks)),
+        ast.EKind.Loop(a) => ast.EKind.Loop(id(a, off.blocks)),
+        ast.EKind.Block(a) => ast.EKind.Block(id(a, off.blocks)),
+        ast.EKind.Return(a) => ast.EKind.Return(id(a, off.exprs)),
+        ast.EKind.Break => ast.EKind.Break,
+        ast.EKind.Continue => ast.EKind.Continue,
+        ast.EKind.StructLit(a, b, c) => ast.EKind.StructLit(a, b, ids(c, off.field_inits)),
+        ast.EKind.ArrayLit(a) => ast.EKind.ArrayLit(ids(a, off.exprs)),
+        ast.EKind.ArrayRepeat(a, b) => ast.EKind.ArrayRepeat(id(a, off.exprs), b),
+        ast.EKind.Match(a, b) => ast.EKind.Match(id(a, off.exprs), ids(b, off.arms)),
+        ast.EKind.For(a) => ast.EKind.For(id(a, off.fors)),
+        ast.EKind.Closure(a, b) => ast.EKind.Closure(ids(a, off.closure_params), id(b, off.exprs)),
+        ast.EKind.Try(a) => ast.EKind.Try(id(a, off.exprs)),
+        ast.EKind.Track(a) => ast.EKind.Track(id(a, off.blocks)),
+        ast.EKind.Task(a, b, c) => ast.EKind.Task(a, b, ids(c, off.exprs)),
+        ast.EKind.Bad => ast.EKind.Bad,
+    }
+}
+fn ikind(kind: ast.IKind, off: Offsets) -> ast.IKind {
+    match kind {
+        ast.IKind.Signal(a, b) => ast.IKind.Signal(a, id(b, off.types)),
+        ast.IKind.FnItem(a) => ast.IKind.FnItem(id(a, off.fns)),
+        ast.IKind.DepartItem(a) => ast.IKind.DepartItem(id(a, off.blocks)),
+        ast.IKind.BoardItem(a) => ast.IKind.BoardItem(a),
+        ast.IKind.CarriageItem(a) => ast.IKind.CarriageItem(a),
+        ast.IKind.StructItem(a) => ast.IKind.StructItem(id(a, off.structs)),
+        ast.IKind.EnumItem(a) => ast.IKind.EnumItem(id(a, off.enums)),
+        ast.IKind.TraitItem(a) => ast.IKind.TraitItem(id(a, off.traits)),
+        ast.IKind.ImplItem(a) => ast.IKind.ImplItem(id(a, off.impls)),
+    }
+}
+fn patkind(kind: ast.PatKind, off: Offsets) -> ast.PatKind {
+    match kind {
+        ast.PatKind.Wild => ast.PatKind.Wild,
+        ast.PatKind.Ident(a) => ast.PatKind.Ident(a),
+        ast.PatKind.Int(a, b, c) => ast.PatKind.Int(a, b, c),
+        ast.PatKind.Bool(a) => ast.PatKind.Bool(a),
+        ast.PatKind.Char(a) => ast.PatKind.Char(a),
+        ast.PatKind.Variant(a, b, c) => ast.PatKind.Variant(a, b, ids(c, off.pats)),
+    }
+}
+fn skind(kind: ast.SKind, off: Offsets) -> ast.SKind {
+    match kind {
+        ast.SKind.Let(a) => ast.SKind.Let(id(a, off.lets)),
+        ast.SKind.ExprStmt(a) => ast.SKind.ExprStmt(id(a, off.exprs)),
+    }
+}
+// A pristine parsed module has exactly one pair of generic-name marks and
+// no resolved core declarations; all arenas are local until this splice.
+pub fn append(shared: ast.Ast, part: ast.Ast) -> ast.Ast {
+    let mut out = shared;
+    let off = Offsets {
+        exprs: out.exprs.len() as u32,
+        stmts: out.stmts.len() as u32,
+        lets: out.lets.len() as u32,
+        blocks: out.blocks.len() as u32,
+        types: out.types.len() as u32,
+        params: out.params.len() as u32,
+        fns: out.fns.len() as u32,
+        items: out.items.len() as u32,
+        field_inits: out.field_inits.len() as u32,
+        fors: out.fors.len() as u32,
+        pats: out.pats.len() as u32,
+        arms: out.arms.len() as u32,
+        field_decls: out.field_decls.len() as u32,
+        structs: out.structs.len() as u32,
+        variants: out.variants.len() as u32,
+        enums: out.enums.len() as u32,
+        closure_params: out.closure_params.len() as u32,
+        traits: out.traits.len() as u32,
+        impls: out.impls.len() as u32,
+    };
+    let eid = out.next_eid;
+    let gen = out.gen_names.len();
+    let bound = out.bound_names.len();
+    for node in part.exprs {
+        let mut n = node;
+        n.kind = ekind(n.kind, off);
+        out.exprs.push(n);
+    }
+    for node in part.stmts {
+        let mut n = node;
+        n.kind = skind(n.kind, off);
+        out.stmts.push(n);
+    }
+    for node in part.lets {
+        let mut n = node;
+        n.ty = id(n.ty, off.types);
+        n.init = id(n.init, off.exprs);
+        out.lets.push(n);
+    }
+    for node in part.blocks {
+        let mut n = node;
+        n.stmts = ids(n.stmts, off.stmts);
+        n.tail = id(n.tail, off.exprs);
+        out.blocks.push(n);
+    }
+    for node in part.types {
+        let mut n = node;
+        n.args = ids(n.args, off.types);
+        n.elem = id(n.elem, off.types);
+        out.types.push(n);
+    }
+    for node in part.params {
+        let mut n = node;
+        n.ty = id(n.ty, off.types);
+        out.params.push(n);
+    }
+    for node in part.fns {
+        let mut n = node;
+        n.params = ids(n.params, off.params);
+        n.ret = id(n.ret, off.types);
+        n.body = id(n.body, off.blocks);
+        out.fns.push(n);
+    }
+    for node in part.items {
+        let mut n = node;
+        n.kind = ikind(n.kind, off);
+        out.items.push(n);
+    }
+    for node in part.field_inits {
+        let mut n = node;
+        n.value = id(n.value, off.exprs);
+        out.field_inits.push(n);
+    }
+    for node in part.fors {
+        let mut n = node;
+        n.start = id(n.start, off.exprs);
+        n.end = id(n.end, off.exprs);
+        n.iterable = id(n.iterable, off.exprs);
+        n.body = id(n.body, off.blocks);
+        out.fors.push(n);
+    }
+    for node in part.pats {
+        let mut n = node;
+        n.kind = patkind(n.kind, off);
+        out.pats.push(n);
+    }
+    for node in part.arms {
+        let mut n = node;
+        n.pat = id(n.pat, off.pats);
+        n.body = id(n.body, off.exprs);
+        out.arms.push(n);
+    }
+    for node in part.field_decls {
+        let mut n = node;
+        n.ty = id(n.ty, off.types);
+        out.field_decls.push(n);
+    }
+    for node in part.structs {
+        let mut n = node;
+        n.fields = ids(n.fields, off.field_decls);
+        out.structs.push(n);
+    }
+    for node in part.variants {
+        let mut n = node;
+        n.fields = ids(n.fields, off.types);
+        out.variants.push(n);
+    }
+    for node in part.enums {
+        let mut n = node;
+        n.variants = ids(n.variants, off.variants);
+        out.enums.push(n);
+    }
+    for node in part.closure_params {
+        let mut n = node;
+        n.ty = id(n.ty, off.types);
+        out.closure_params.push(n);
+    }
+    for node in part.traits {
+        let mut n = node;
+        n.methods = ids(n.methods, off.fns);
+        out.traits.push(n);
+    }
+    for node in part.impls {
+        let mut n = node;
+        n.trait_ty = id(n.trait_ty, off.types);
+        n.ty = id(n.ty, off.types);
+        n.methods = ids(n.methods, off.fns);
+        out.impls.push(n);
+    }
+    for n in part.wide { out.wide.push(n); }
+    for n in part.named { out.named.push(n); }
+    for n in part.fn_names { out.fn_names.push(n); }
+    for n in part.fn_decls { out.fn_decls.push(n); }
+    for n in part.struct_names { out.struct_names.push(n); }
+    for n in part.enum_names { out.enum_names.push(n); }
+    for n in part.trait_names { out.trait_names.push(n); }
+    for n in part.let_names { out.let_names.push(n); }
+    for n in part.bound_names { out.bound_names.push(n); }
+    for n in part.gen_names { out.gen_names.push(n); }
+    for n in part.gen_spans { out.gen_spans.push(n); }
+    for n in part.bound_spans { out.bound_spans.push(n); }
+    for n in part.pat_names { out.pat_names.push(n); }
+    for n in part.pat_types { out.pat_types.push(n); }
+    for n in part.eids { out.eids.push(n + eid); }
+    for n in part.bound_marks { out.bound_marks.push(n + bound); }
+    for n in part.gen_marks { out.gen_marks.push(n + gen); }
+    out.next_eid += part.next_eid;
+    out
+}

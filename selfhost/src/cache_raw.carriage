@@ -1,0 +1,124 @@
+carriage cache_raw;
+
+// Records use the project tool's already-open, owner-private, no-follow
+// directory handle. This module does not open paths from cached payloads.
+// It is deliberately independent of loader/sys to avoid a module cycle.
+unsafe extern "C" fn loco_fs_pick(which: i32);
+unsafe extern "C" fn loco_fs_clear();
+unsafe extern "C" fn loco_fs_push(byte: i32);
+unsafe extern "C" fn loco_fs_clock() -> i64;
+unsafe extern "C" fn loco_fs_cache_read_open() -> i64;
+unsafe extern "C" fn loco_fs_cache_next() -> i32;
+unsafe extern "C" fn loco_fs_cache_read_close() -> i32;
+unsafe extern "C" fn loco_fs_cache_write_open() -> i32;
+unsafe extern "C" fn loco_fs_cache_put(byte: i32);
+unsafe extern "C" fn loco_fs_cache_write_close();
+unsafe extern "C" fn loco_sha_init();
+unsafe extern "C" fn loco_sha_byte(byte: i32);
+unsafe extern "C" fn loco_sha_finish();
+unsafe extern "C" fn loco_sha_hex(index: i32) -> i32;
+
+fn bytes(s: String) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < s.len() { out.push(s.byte(i) as i64); i += 1; }
+    out
+}
+
+fn field(data: Vec<i64>) {
+    let mut n = data.len();
+    let mut i: u64 = 0;
+    while i < 8 {
+        unsafe("hashes field length") { loco_sha_byte((n % 256) as i32); };
+        n /= 256; i += 1;
+    }
+    for byte in data { unsafe("hashes field bytes") { loco_sha_byte(byte as i32); }; }
+}
+
+fn digest_finish() -> Vec<i64> {
+    unsafe("finalizes cache digest") { loco_sha_finish(); };
+    let mut out: Vec<i64> = Vec.new();
+    let mut i: i32 = 0;
+    while i < 64 { out.push(unsafe("reads a digest digit") { loco_sha_hex(i) } as i64); i += 1; }
+    out
+}
+
+fn digest(data: Vec<i64>) -> Vec<i64> {
+    unsafe("starts cache digest") { loco_sha_init(); };
+    field(data);
+    digest_finish()
+}
+
+pub fn module_key(salt: Vec<i64>, src: Vec<i64>) -> Vec<i64> {
+    if salt.len() != 64 { return Vec.new(); }
+    unsafe("starts cache digest") { loco_sha_init(); };
+    field(salt);
+    field(bytes(String.from("parsed-module-arena-v1")));
+    field(src);
+    digest_finish()
+}
+
+fn name(which: i32, value: Vec<i64>) {
+    unsafe("selects cache name buffer") { loco_fs_pick(which); loco_fs_clear(); };
+    for b in value { unsafe("writes a generated cache name") { loco_fs_push(b as i32); }; }
+}
+
+fn part(data: Vec<i64>, lo: u64, hi: u64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec.new();
+    let mut i = lo;
+    while i < hi { out.push(data[i]); i += 1; }
+    out
+}
+
+fn eq(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
+    true
+}
+
+pub struct Hit { pub found: bool, pub bytes: Vec<i64> }
+
+pub fn get(key: Vec<i64>) -> Hit {
+    let miss = Hit { found: false, bytes: Vec.new() };
+    if key.len() != 64 { return miss; }
+    name(0, key);
+    let size = unsafe("opens cached bytes relative to pinned private directory") { loco_fs_cache_read_open() };
+    if size < 0 { return miss; }
+    if size < 129 || size > 4194433 {
+        unsafe("closes unexpected-sized cache record") { loco_fs_cache_read_close(); };
+        return miss;
+    }
+    let mut out: Vec<i64> = Vec.new();
+    while out.len() < size as u64 {
+        let b = unsafe("reads cache byte") { loco_fs_cache_next() };
+        if b < 0 { break; }
+        out.push(b as i64);
+    }
+    let closed = unsafe("checks record EOF and closes it") { loco_fs_cache_read_close() };
+    if closed != 1 || out.len() != size as u64 || out[128] != 10 || !eq(part(out,0,64),key) { return miss; }
+    let val = part(out,129,out.len());
+    if !eq(part(out,64,128),digest(val)) { return miss; }
+    Hit { found: true, bytes: val }
+}
+
+pub fn put(key: Vec<i64>, data: Vec<i64>) {
+    if key.len() != 64 || data.len() == 0 || data.len() > 4194304 { return; }
+    let sum = digest(data);
+    let mut tries: u64 = 0;
+    while tries < 10 {
+        tries += 1;
+        let tick = unsafe("reads monotonic time") { loco_fs_clock() };
+        let temp = bytes(".tmp-{tick}");
+        name(0,key);
+        name(1,temp);
+        if unsafe("opens unique temporary cache record") { loco_fs_cache_write_open() } == 1 {
+            for b in key { unsafe("writes key") { loco_fs_cache_put(b as i32); }; }
+            for b in sum { unsafe("writes checksum") { loco_fs_cache_put(b as i32); }; }
+            unsafe("writes payload separator") { loco_fs_cache_put(10); };
+            for b in data { unsafe("writes payload") { loco_fs_cache_put(b as i32); }; }
+            unsafe("atomically installs complete record") { loco_fs_cache_write_close(); };
+            return;
+        }
+    }
+}

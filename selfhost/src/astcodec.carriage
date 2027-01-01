@@ -1,0 +1,1275 @@
+carriage astcodec;
+// Versioned, bounded module-local syntax tree codec. A record contains only
+// successful parsing results, never diagnostics or resolved/checked trees.
+board ast;
+board token;
+board lexer;
+
+pub fn source_limit() -> u64 { 262144 }
+fn payload_limit() -> u64 { 4194304 }
+fn magic() -> Vec<i64> { Vec.from([84, 82, 65, 83, 84, 49]) }
+
+struct Writer { bytes: Vec<i64>, ok: bool }
+impl Writer {
+    fn byte(&mut self, b: i64) {
+        if self.bytes.len() < payload_limit() { self.bytes.push(b); }
+        else { self.ok = false; }
+    }
+    fn word(&mut self, value: u64) {
+        let mut n = value;
+        while n >= 128 {
+            self.byte((n % 128 + 128) as i64); n /= 128;
+        }
+        self.byte(n as i64);
+    }
+    fn small(&mut self, n: u32) { self.word(n as u64); }
+    fn flag(&mut self, n: bool) { self.byte(if n { 1 } else { 0 }); }
+    fn span(&mut self, n: token.Span) { self.word(n.start); self.word(n.end); }
+    fn text(&mut self, s: String) {
+        self.word(s.len());
+        let mut i: u64 = 0;
+        while self.ok && i < s.len() { self.byte(s.byte(i) as i64); i += 1; }
+    }
+}
+struct Reader { bytes: Vec<i64>, at: u64, ok: bool, source: u64 }
+impl Reader {
+    fn byte(&mut self) -> i64 {
+        if !self.ok || self.at >= self.bytes.len() { self.ok = false; return 0; }
+        let b = self.bytes[self.at]; self.at += 1;
+        if b < 0 || b > 255 { self.ok = false; return 0; }
+        b
+    }
+    fn word(&mut self) -> u64 {
+        if !self.ok { return 0; }
+        let mut result: u64 = 0;
+        let mut scale: u64 = 1;
+        let mut i: u64 = 0;
+        while i < 10 {
+            let b = self.byte();
+            if !self.ok { return 0; }
+            let n = (b % 128) as u64;
+            if n > (18446744073709551615 - result) / scale { self.ok = false; return 0; }
+            result += n * scale;
+            if b < 128 {
+                if i > 0 && n == 0 { self.ok = false; return 0; }
+                return result;
+            }
+            if i == 9 { self.ok = false; return 0; }
+            scale *= 128; i += 1;
+        }
+        self.ok = false; 0
+    }
+    fn small(&mut self) -> u32 {
+        let n = self.word();
+        if n > 4294967295 { self.ok = false; return 0; }
+        n as u32
+    }
+    fn flag(&mut self) -> bool {
+        let n = self.byte();
+        if n > 1 { self.ok = false; }
+        n == 1
+    }
+    fn span(&mut self) -> token.Span {
+        let a = self.word(); let b = self.word();
+        if a > b || b > self.source { self.ok = false; }
+        token.Span { start: a, end: b }
+    }
+    fn count(&mut self) -> u64 {
+        let n = self.word();
+        if !self.ok || self.at > self.bytes.len() || n > 262144 || n > self.bytes.len() - self.at {
+            self.ok = false; return 0;
+        }
+        n
+    }
+    fn text(&mut self) -> String {
+        let n = self.count();
+        if !self.ok { return String.new(); }
+        let end = self.at + n;
+        let mut s = String.new();
+        while self.ok && self.at < end {
+            let first = self.byte();
+            let width = lexer.utf8_width(first);
+            if width - 1 > end - self.at { self.ok = false; return String.new(); }
+            let b = if width >= 2 { self.byte() } else { 0 };
+            let c = if width >= 3 { self.byte() } else { 0 };
+            let d = if width >= 4 { self.byte() } else { 0 };
+            let cp = lexer.decode_utf8(first, b, c, d);
+            if cp < 0 { self.ok = false; return String.new(); }
+            s.push(cp as u32 as char);
+        }
+        s
+    }
+}
+
+impl Writer {
+    fn list_arm(&mut self, ns: Vec<ast.Arm>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.arm(n); } }
+    }
+    fn list_blocknode(&mut self, ns: Vec<ast.BlockNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.blocknode(n); } }
+    }
+    fn list_closureparam(&mut self, ns: Vec<ast.ClosureParam>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.closureparam(n); } }
+    }
+    fn list_enumdecl(&mut self, ns: Vec<ast.EnumDecl>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.enumdecl(n); } }
+    }
+    fn list_expr(&mut self, ns: Vec<ast.Expr>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.expr(n); } }
+    }
+    fn list_fielddecl(&mut self, ns: Vec<ast.FieldDecl>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.fielddecl(n); } }
+    }
+    fn list_fieldinit(&mut self, ns: Vec<ast.FieldInit>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.fieldinit(n); } }
+    }
+    fn list_fnnode(&mut self, ns: Vec<ast.FnNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.fnnode(n); } }
+    }
+    fn list_fornode(&mut self, ns: Vec<ast.ForNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.fornode(n); } }
+    }
+    fn list_implblock(&mut self, ns: Vec<ast.ImplBlock>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.implblock(n); } }
+    }
+    fn list_item(&mut self, ns: Vec<ast.Item>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.item(n); } }
+    }
+    fn list_letnode(&mut self, ns: Vec<ast.LetNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.letnode(n); } }
+    }
+    fn list_paramnode(&mut self, ns: Vec<ast.ParamNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.paramnode(n); } }
+    }
+    fn list_pat(&mut self, ns: Vec<ast.Pat>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.pat(n); } }
+    }
+    fn list_stmt(&mut self, ns: Vec<ast.Stmt>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.stmt(n); } }
+    }
+    fn list_strpart(&mut self, ns: Vec<ast.StrPart>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.strpart(n); } }
+    }
+    fn list_text(&mut self, ns: Vec<String>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.text(n); } }
+    }
+    fn list_structdecl(&mut self, ns: Vec<ast.StructDecl>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.structdecl(n); } }
+    }
+    fn list_traitdecl(&mut self, ns: Vec<ast.TraitDecl>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.traitdecl(n); } }
+    }
+    fn list_typenode(&mut self, ns: Vec<ast.TypeNode>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.typenode(n); } }
+    }
+    fn list_variantdecl(&mut self, ns: Vec<ast.VariantDecl>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.variantdecl(n); } }
+    }
+    fn list_flag(&mut self, ns: Vec<bool>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.flag(n); } }
+    }
+    fn list_span(&mut self, ns: Vec<token.Span>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.span(n); } }
+    }
+    fn list_small(&mut self, ns: Vec<u32>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.small(n); } }
+    }
+    fn list_word(&mut self, ns: Vec<u64>) {
+        self.word(ns.len());
+        for n in ns { if self.ok { self.word(n); } }
+    }
+    fn arm(&mut self, node: ast.Arm) {
+        self.small(node.pat);
+        self.small(node.body);
+        self.span(node.span);
+    }
+    fn binop(&mut self, node: ast.BinOp) {
+        match node {
+            ast.BinOp.Add => { self.word(0); },
+            ast.BinOp.Sub => { self.word(1); },
+            ast.BinOp.Mul => { self.word(2); },
+            ast.BinOp.Div => { self.word(3); },
+            ast.BinOp.Rem => { self.word(4); },
+            ast.BinOp.Eq => { self.word(5); },
+            ast.BinOp.Ne => { self.word(6); },
+            ast.BinOp.Lt => { self.word(7); },
+            ast.BinOp.Le => { self.word(8); },
+            ast.BinOp.Gt => { self.word(9); },
+            ast.BinOp.Ge => { self.word(10); },
+            ast.BinOp.And => { self.word(11); },
+            ast.BinOp.Or => { self.word(12); },
+        }
+    }
+    fn binding(&mut self, node: ast.Binding) {
+        match node {
+            ast.Binding.Value => { self.word(0); },
+            ast.Binding.Move => { self.word(1); },
+            ast.Binding.Shared => { self.word(2); },
+            ast.Binding.Exclusive => { self.word(3); },
+        }
+    }
+    fn blocknode(&mut self, node: ast.BlockNode) {
+        self.text(node.unsafe_reason);
+        self.list_small(node.stmts);
+        self.flag(node.has_tail);
+        self.small(node.tail);
+        self.span(node.span);
+    }
+    fn closureparam(&mut self, node: ast.ClosureParam) {
+        self.text(node.name);
+        self.flag(node.has_ty);
+        self.small(node.ty);
+        self.span(node.span);
+    }
+    fn ekind(&mut self, node: ast.EKind) {
+        match node {
+            ast.EKind.Int(v0, v1) => { self.word(0); self.word(v0); self.word(v1); },
+            ast.EKind.Float(v0) => { self.word(1); self.text(v0); },
+            ast.EKind.Char(v0) => { self.word(2); self.small(v0); },
+            ast.EKind.Bool(v0) => { self.word(3); self.flag(v0); },
+            ast.EKind.Str(v0) => { self.word(4); self.list_strpart(v0); },
+            ast.EKind.Ident(v0) => { self.word(5); self.text(v0); },
+            ast.EKind.Unary(v0, v1) => { self.word(6); self.unop(v0); self.small(v1); },
+            ast.EKind.Binary(v0, v1, v2) => { self.word(7); self.binop(v0); self.small(v1); self.small(v2); },
+            ast.EKind.Assign(v0, v1) => { self.word(8); self.small(v0); self.small(v1); },
+            ast.EKind.AssignOp(v0, v1, v2) => { self.word(9); self.binop(v0); self.small(v1); self.small(v2); },
+            ast.EKind.Call(v0, v1) => { self.word(10); self.text(v0); self.list_small(v1); },
+            ast.EKind.MethodCall(v0, v1, v2) => { self.word(11); self.small(v0); self.text(v1); self.list_small(v2); },
+            ast.EKind.Field(v0, v1) => { self.word(12); self.small(v0); self.text(v1); },
+            ast.EKind.Index(v0, v1) => { self.word(13); self.small(v0); self.small(v1); },
+            ast.EKind.Cast(v0, v1) => { self.word(14); self.small(v0); self.small(v1); },
+            ast.EKind.If(v0, v1, v2) => { self.word(15); self.small(v0); self.small(v1); self.small(v2); },
+            ast.EKind.While(v0, v1) => { self.word(16); self.small(v0); self.small(v1); },
+            ast.EKind.Loop(v0) => { self.word(17); self.small(v0); },
+            ast.EKind.Block(v0) => { self.word(18); self.small(v0); },
+            ast.EKind.Return(v0) => { self.word(19); self.small(v0); },
+            ast.EKind.Break => { self.word(20); },
+            ast.EKind.Continue => { self.word(21); },
+            ast.EKind.StructLit(v0, v1, v2) => { self.word(22); self.text(v0); self.text(v1); self.list_small(v2); },
+            ast.EKind.ArrayLit(v0) => { self.word(23); self.list_small(v0); },
+            ast.EKind.ArrayRepeat(v0, v1) => { self.word(24); self.small(v0); self.word(v1); },
+            ast.EKind.Match(v0, v1) => { self.word(25); self.small(v0); self.list_small(v1); },
+            ast.EKind.For(v0) => { self.word(26); self.small(v0); },
+            ast.EKind.Closure(v0, v1) => { self.word(27); self.list_small(v0); self.small(v1); },
+            ast.EKind.Try(v0) => { self.word(28); self.small(v0); },
+            ast.EKind.Track(v0) => { self.word(29); self.small(v0); },
+            ast.EKind.Task(v0, v1, v2) => { self.word(30); self.text(v0); self.text(v1); self.list_small(v2); },
+            ast.EKind.Bad => { self.word(31); },
+        }
+    }
+    fn enumdecl(&mut self, node: ast.EnumDecl) {
+        self.flag(node.public);
+        self.text(node.name);
+        self.list_text(node.generics);
+        self.list_small(node.variants);
+        self.span(node.span);
+    }
+    fn expr(&mut self, node: ast.Expr) {
+        self.ekind(node.kind);
+        self.span(node.span);
+    }
+    fn fielddecl(&mut self, node: ast.FieldDecl) {
+        self.flag(node.public);
+        self.text(node.name);
+        self.small(node.ty);
+        self.span(node.span);
+    }
+    fn fieldinit(&mut self, node: ast.FieldInit) {
+        self.text(node.name);
+        self.small(node.value);
+        self.span(node.span);
+    }
+    fn fnnode(&mut self, node: ast.FnNode) {
+        self.flag(node.public);
+        self.flag(node.is_unsafe);
+        self.flag(node.variadic);
+        self.flag(node.is_foreign);
+        self.flag(node.is_async);
+        self.flag(node.exported);
+        self.text(node.name);
+        self.list_text(node.generics);
+        self.small(node.receiver);
+        self.span(node.receiver_span);
+        self.list_small(node.params);
+        self.flag(node.has_ret);
+        self.small(node.ret);
+        self.small(node.body);
+        self.span(node.span);
+    }
+    fn fornode(&mut self, node: ast.ForNode) {
+        self.text(node.name);
+        self.flag(node.is_range);
+        self.flag(node.inclusive);
+        self.small(node.start);
+        self.small(node.end);
+        self.small(node.iterable);
+        self.small(node.body);
+        self.span(node.span);
+    }
+    fn ikind(&mut self, node: ast.IKind) {
+        match node {
+            ast.IKind.Signal(v0, v1) => { self.word(0); self.text(v0); self.small(v1); },
+            ast.IKind.FnItem(v0) => { self.word(1); self.small(v0); },
+            ast.IKind.DepartItem(v0) => { self.word(2); self.small(v0); },
+            ast.IKind.BoardItem(v0) => { self.word(3); self.text(v0); },
+            ast.IKind.CarriageItem(v0) => { self.word(4); self.text(v0); },
+            ast.IKind.StructItem(v0) => { self.word(5); self.small(v0); },
+            ast.IKind.EnumItem(v0) => { self.word(6); self.small(v0); },
+            ast.IKind.TraitItem(v0) => { self.word(7); self.small(v0); },
+            ast.IKind.ImplItem(v0) => { self.word(8); self.small(v0); },
+        }
+    }
+    fn implblock(&mut self, node: ast.ImplBlock) {
+        self.list_text(node.generics);
+        self.flag(node.has_trait);
+        self.small(node.trait_ty);
+        self.small(node.ty);
+        self.list_small(node.methods);
+        self.span(node.span);
+    }
+    fn item(&mut self, node: ast.Item) {
+        self.ikind(node.kind);
+        self.span(node.span);
+    }
+    fn letnode(&mut self, node: ast.LetNode) {
+        self.binding(node.binding);
+        self.flag(node.mutable);
+        self.text(node.name);
+        self.flag(node.has_ty);
+        self.small(node.ty);
+        self.small(node.init);
+        self.text(node.task);
+        self.word(node.slot);
+        self.span(node.span);
+    }
+    fn paramnode(&mut self, node: ast.ParamNode) {
+        self.text(node.name);
+        self.flag(node.mutable);
+        self.small(node.ty);
+        self.span(node.span);
+    }
+    fn pat(&mut self, node: ast.Pat) {
+        self.patkind(node.kind);
+        self.span(node.span);
+    }
+    fn patkind(&mut self, node: ast.PatKind) {
+        match node {
+            ast.PatKind.Wild => { self.word(0); },
+            ast.PatKind.Ident(v0) => { self.word(1); self.text(v0); },
+            ast.PatKind.Int(v0, v1, v2) => { self.word(2); self.flag(v0); self.word(v1); self.word(v2); },
+            ast.PatKind.Bool(v0) => { self.word(3); self.flag(v0); },
+            ast.PatKind.Char(v0) => { self.word(4); self.small(v0); },
+            ast.PatKind.Variant(v0, v1, v2) => { self.word(5); self.list_text(v0); self.flag(v1); self.list_small(v2); },
+        }
+    }
+    fn skind(&mut self, node: ast.SKind) {
+        match node {
+            ast.SKind.Let(v0) => { self.word(0); self.small(v0); },
+            ast.SKind.ExprStmt(v0) => { self.word(1); self.small(v0); },
+        }
+    }
+    fn stmt(&mut self, node: ast.Stmt) {
+        self.skind(node.kind);
+        self.span(node.span);
+    }
+    fn strpart(&mut self, node: ast.StrPart) {
+        match node {
+            ast.StrPart.Lit(v0, v1) => { self.word(0); self.text(v0); self.list_small(v1); },
+            ast.StrPart.Hole(v0) => { self.word(1); self.small(v0); },
+        }
+    }
+    fn structdecl(&mut self, node: ast.StructDecl) {
+        self.flag(node.public);
+        self.flag(node.extern_c);
+        self.flag(node.is_union);
+        self.text(node.name);
+        self.list_text(node.generics);
+        self.list_small(node.fields);
+        self.span(node.span);
+    }
+    fn traitdecl(&mut self, node: ast.TraitDecl) {
+        self.flag(node.public);
+        self.text(node.name);
+        self.list_small(node.methods);
+        self.list_flag(node.defaults);
+        self.span(node.span);
+    }
+    fn typenode(&mut self, node: ast.TypeNode) {
+        self.text(node.module);
+        self.text(node.name);
+        self.list_small(node.args);
+        self.flag(node.is_array);
+        self.small(node.elem);
+        self.word(node.arr_len);
+        self.span(node.span);
+    }
+    fn unop(&mut self, node: ast.UnOp) {
+        match node {
+            ast.UnOp.Neg => { self.word(0); },
+            ast.UnOp.Not => { self.word(1); },
+        }
+    }
+    fn variantdecl(&mut self, node: ast.VariantDecl) {
+        self.text(node.name);
+        self.list_small(node.fields);
+        self.span(node.span);
+    }
+}
+impl Reader {
+    fn list_arm(&mut self) -> Vec<ast.Arm> {
+        let n = self.count();
+        let mut out: Vec<ast.Arm> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.arm()); i += 1; }
+        out
+    }
+    fn list_blocknode(&mut self) -> Vec<ast.BlockNode> {
+        let n = self.count();
+        let mut out: Vec<ast.BlockNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.blocknode()); i += 1; }
+        out
+    }
+    fn list_closureparam(&mut self) -> Vec<ast.ClosureParam> {
+        let n = self.count();
+        let mut out: Vec<ast.ClosureParam> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.closureparam()); i += 1; }
+        out
+    }
+    fn list_enumdecl(&mut self) -> Vec<ast.EnumDecl> {
+        let n = self.count();
+        let mut out: Vec<ast.EnumDecl> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.enumdecl()); i += 1; }
+        out
+    }
+    fn list_expr(&mut self) -> Vec<ast.Expr> {
+        let n = self.count();
+        let mut out: Vec<ast.Expr> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.expr()); i += 1; }
+        out
+    }
+    fn list_fielddecl(&mut self) -> Vec<ast.FieldDecl> {
+        let n = self.count();
+        let mut out: Vec<ast.FieldDecl> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.fielddecl()); i += 1; }
+        out
+    }
+    fn list_fieldinit(&mut self) -> Vec<ast.FieldInit> {
+        let n = self.count();
+        let mut out: Vec<ast.FieldInit> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.fieldinit()); i += 1; }
+        out
+    }
+    fn list_fnnode(&mut self) -> Vec<ast.FnNode> {
+        let n = self.count();
+        let mut out: Vec<ast.FnNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.fnnode()); i += 1; }
+        out
+    }
+    fn list_fornode(&mut self) -> Vec<ast.ForNode> {
+        let n = self.count();
+        let mut out: Vec<ast.ForNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.fornode()); i += 1; }
+        out
+    }
+    fn list_implblock(&mut self) -> Vec<ast.ImplBlock> {
+        let n = self.count();
+        let mut out: Vec<ast.ImplBlock> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.implblock()); i += 1; }
+        out
+    }
+    fn list_item(&mut self) -> Vec<ast.Item> {
+        let n = self.count();
+        let mut out: Vec<ast.Item> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.item()); i += 1; }
+        out
+    }
+    fn list_letnode(&mut self) -> Vec<ast.LetNode> {
+        let n = self.count();
+        let mut out: Vec<ast.LetNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.letnode()); i += 1; }
+        out
+    }
+    fn list_paramnode(&mut self) -> Vec<ast.ParamNode> {
+        let n = self.count();
+        let mut out: Vec<ast.ParamNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.paramnode()); i += 1; }
+        out
+    }
+    fn list_pat(&mut self) -> Vec<ast.Pat> {
+        let n = self.count();
+        let mut out: Vec<ast.Pat> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.pat()); i += 1; }
+        out
+    }
+    fn list_stmt(&mut self) -> Vec<ast.Stmt> {
+        let n = self.count();
+        let mut out: Vec<ast.Stmt> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.stmt()); i += 1; }
+        out
+    }
+    fn list_strpart(&mut self) -> Vec<ast.StrPart> {
+        let n = self.count();
+        let mut out: Vec<ast.StrPart> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.strpart()); i += 1; }
+        out
+    }
+    fn list_text(&mut self) -> Vec<String> {
+        let n = self.count();
+        let mut out: Vec<String> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.text()); i += 1; }
+        out
+    }
+    fn list_structdecl(&mut self) -> Vec<ast.StructDecl> {
+        let n = self.count();
+        let mut out: Vec<ast.StructDecl> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.structdecl()); i += 1; }
+        out
+    }
+    fn list_traitdecl(&mut self) -> Vec<ast.TraitDecl> {
+        let n = self.count();
+        let mut out: Vec<ast.TraitDecl> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.traitdecl()); i += 1; }
+        out
+    }
+    fn list_typenode(&mut self) -> Vec<ast.TypeNode> {
+        let n = self.count();
+        let mut out: Vec<ast.TypeNode> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.typenode()); i += 1; }
+        out
+    }
+    fn list_variantdecl(&mut self) -> Vec<ast.VariantDecl> {
+        let n = self.count();
+        let mut out: Vec<ast.VariantDecl> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.variantdecl()); i += 1; }
+        out
+    }
+    fn list_flag(&mut self) -> Vec<bool> {
+        let n = self.count();
+        let mut out: Vec<bool> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.flag()); i += 1; }
+        out
+    }
+    fn list_span(&mut self) -> Vec<token.Span> {
+        let n = self.count();
+        let mut out: Vec<token.Span> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.span()); i += 1; }
+        out
+    }
+    fn list_small(&mut self) -> Vec<u32> {
+        let n = self.count();
+        let mut out: Vec<u32> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.small()); i += 1; }
+        out
+    }
+    fn list_word(&mut self) -> Vec<u64> {
+        let n = self.count();
+        let mut out: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while self.ok && i < n { out.push(self.word()); i += 1; }
+        out
+    }
+    fn arm(&mut self) -> ast.Arm {
+        let v0 = self.small();
+        let v1 = self.small();
+        let v2 = self.span();
+        ast.Arm { pat: v0, body: v1, span: v2 }
+    }
+    fn binop(&mut self) -> ast.BinOp {
+        match self.word() {
+            0 => { ast.BinOp.Add },
+            1 => { ast.BinOp.Sub },
+            2 => { ast.BinOp.Mul },
+            3 => { ast.BinOp.Div },
+            4 => { ast.BinOp.Rem },
+            5 => { ast.BinOp.Eq },
+            6 => { ast.BinOp.Ne },
+            7 => { ast.BinOp.Lt },
+            8 => { ast.BinOp.Le },
+            9 => { ast.BinOp.Gt },
+            10 => { ast.BinOp.Ge },
+            11 => { ast.BinOp.And },
+            12 => { ast.BinOp.Or },
+            _ => { self.ok = false; ast.BinOp.Add },
+        }
+    }
+    fn binding(&mut self) -> ast.Binding {
+        match self.word() {
+            0 => { ast.Binding.Value },
+            1 => { ast.Binding.Move },
+            2 => { ast.Binding.Shared },
+            3 => { ast.Binding.Exclusive },
+            _ => { self.ok = false; ast.Binding.Value },
+        }
+    }
+    fn blocknode(&mut self) -> ast.BlockNode {
+        let v0 = self.text();
+        let v1 = self.list_small();
+        let v2 = self.flag();
+        let v3 = self.small();
+        let v4 = self.span();
+        ast.BlockNode { unsafe_reason: v0, stmts: v1, has_tail: v2, tail: v3, span: v4 }
+    }
+    fn closureparam(&mut self) -> ast.ClosureParam {
+        let v0 = self.text();
+        let v1 = self.flag();
+        let v2 = self.small();
+        let v3 = self.span();
+        ast.ClosureParam { name: v0, has_ty: v1, ty: v2, span: v3 }
+    }
+    fn ekind(&mut self) -> ast.EKind {
+        match self.word() {
+            0 => { let v0 = self.word(); let v1 = self.word(); ast.EKind.Int(v0, v1) },
+            1 => { let v0 = self.text(); ast.EKind.Float(v0) },
+            2 => { let v0 = self.small(); ast.EKind.Char(v0) },
+            3 => { let v0 = self.flag(); ast.EKind.Bool(v0) },
+            4 => { let v0 = self.list_strpart(); ast.EKind.Str(v0) },
+            5 => { let v0 = self.text(); ast.EKind.Ident(v0) },
+            6 => { let v0 = self.unop(); let v1 = self.small(); ast.EKind.Unary(v0, v1) },
+            7 => { let v0 = self.binop(); let v1 = self.small(); let v2 = self.small(); ast.EKind.Binary(v0, v1, v2) },
+            8 => { let v0 = self.small(); let v1 = self.small(); ast.EKind.Assign(v0, v1) },
+            9 => { let v0 = self.binop(); let v1 = self.small(); let v2 = self.small(); ast.EKind.AssignOp(v0, v1, v2) },
+            10 => { let v0 = self.text(); let v1 = self.list_small(); ast.EKind.Call(v0, v1) },
+            11 => { let v0 = self.small(); let v1 = self.text(); let v2 = self.list_small(); ast.EKind.MethodCall(v0, v1, v2) },
+            12 => { let v0 = self.small(); let v1 = self.text(); ast.EKind.Field(v0, v1) },
+            13 => { let v0 = self.small(); let v1 = self.small(); ast.EKind.Index(v0, v1) },
+            14 => { let v0 = self.small(); let v1 = self.small(); ast.EKind.Cast(v0, v1) },
+            15 => { let v0 = self.small(); let v1 = self.small(); let v2 = self.small(); ast.EKind.If(v0, v1, v2) },
+            16 => { let v0 = self.small(); let v1 = self.small(); ast.EKind.While(v0, v1) },
+            17 => { let v0 = self.small(); ast.EKind.Loop(v0) },
+            18 => { let v0 = self.small(); ast.EKind.Block(v0) },
+            19 => { let v0 = self.small(); ast.EKind.Return(v0) },
+            20 => { ast.EKind.Break },
+            21 => { ast.EKind.Continue },
+            22 => { let v0 = self.text(); let v1 = self.text(); let v2 = self.list_small(); ast.EKind.StructLit(v0, v1, v2) },
+            23 => { let v0 = self.list_small(); ast.EKind.ArrayLit(v0) },
+            24 => { let v0 = self.small(); let v1 = self.word(); ast.EKind.ArrayRepeat(v0, v1) },
+            25 => { let v0 = self.small(); let v1 = self.list_small(); ast.EKind.Match(v0, v1) },
+            26 => { let v0 = self.small(); ast.EKind.For(v0) },
+            27 => { let v0 = self.list_small(); let v1 = self.small(); ast.EKind.Closure(v0, v1) },
+            28 => { let v0 = self.small(); ast.EKind.Try(v0) },
+            29 => { let v0 = self.small(); ast.EKind.Track(v0) },
+            30 => { let v0 = self.text(); let v1 = self.text(); let v2 = self.list_small(); ast.EKind.Task(v0, v1, v2) },
+            31 => { ast.EKind.Bad },
+            _ => { self.ok = false; ast.EKind.Int(0, 0) },
+        }
+    }
+    fn enumdecl(&mut self) -> ast.EnumDecl {
+        let v0 = self.flag();
+        let v1 = self.text();
+        let v2 = self.list_text();
+        let v3 = self.list_small();
+        let v4 = self.span();
+        ast.EnumDecl { public: v0, name: v1, generics: v2, variants: v3, span: v4 }
+    }
+    fn expr(&mut self) -> ast.Expr {
+        let v0 = self.ekind();
+        let v1 = self.span();
+        ast.Expr { kind: v0, span: v1 }
+    }
+    fn fielddecl(&mut self) -> ast.FieldDecl {
+        let v0 = self.flag();
+        let v1 = self.text();
+        let v2 = self.small();
+        let v3 = self.span();
+        ast.FieldDecl { public: v0, name: v1, ty: v2, span: v3 }
+    }
+    fn fieldinit(&mut self) -> ast.FieldInit {
+        let v0 = self.text();
+        let v1 = self.small();
+        let v2 = self.span();
+        ast.FieldInit { name: v0, value: v1, span: v2 }
+    }
+    fn fnnode(&mut self) -> ast.FnNode {
+        let v0 = self.flag();
+        let v1 = self.flag();
+        let v2 = self.flag();
+        let v3 = self.flag();
+        let v4 = self.flag();
+        let v5 = self.flag();
+        let v6 = self.text();
+        let v7 = self.list_text();
+        let v8 = self.small();
+        let v9 = self.span();
+        let v10 = self.list_small();
+        let v11 = self.flag();
+        let v12 = self.small();
+        let v13 = self.small();
+        let v14 = self.span();
+        ast.FnNode { public: v0, is_unsafe: v1, variadic: v2, is_foreign: v3, is_async: v4, exported: v5, name: v6, generics: v7, receiver: v8, receiver_span: v9, params: v10, has_ret: v11, ret: v12, body: v13, span: v14 }
+    }
+    fn fornode(&mut self) -> ast.ForNode {
+        let v0 = self.text();
+        let v1 = self.flag();
+        let v2 = self.flag();
+        let v3 = self.small();
+        let v4 = self.small();
+        let v5 = self.small();
+        let v6 = self.small();
+        let v7 = self.span();
+        ast.ForNode { name: v0, is_range: v1, inclusive: v2, start: v3, end: v4, iterable: v5, body: v6, span: v7 }
+    }
+    fn ikind(&mut self) -> ast.IKind {
+        match self.word() {
+            0 => { let v0 = self.text(); let v1 = self.small(); ast.IKind.Signal(v0, v1) },
+            1 => { let v0 = self.small(); ast.IKind.FnItem(v0) },
+            2 => { let v0 = self.small(); ast.IKind.DepartItem(v0) },
+            3 => { let v0 = self.text(); ast.IKind.BoardItem(v0) },
+            4 => { let v0 = self.text(); ast.IKind.CarriageItem(v0) },
+            5 => { let v0 = self.small(); ast.IKind.StructItem(v0) },
+            6 => { let v0 = self.small(); ast.IKind.EnumItem(v0) },
+            7 => { let v0 = self.small(); ast.IKind.TraitItem(v0) },
+            8 => { let v0 = self.small(); ast.IKind.ImplItem(v0) },
+            _ => { self.ok = false; ast.IKind.Signal(String.new(), 0) },
+        }
+    }
+    fn implblock(&mut self) -> ast.ImplBlock {
+        let v0 = self.list_text();
+        let v1 = self.flag();
+        let v2 = self.small();
+        let v3 = self.small();
+        let v4 = self.list_small();
+        let v5 = self.span();
+        ast.ImplBlock { generics: v0, has_trait: v1, trait_ty: v2, ty: v3, methods: v4, span: v5 }
+    }
+    fn item(&mut self) -> ast.Item {
+        let v0 = self.ikind();
+        let v1 = self.span();
+        ast.Item { kind: v0, span: v1 }
+    }
+    fn letnode(&mut self) -> ast.LetNode {
+        let v0 = self.binding();
+        let v1 = self.flag();
+        let v2 = self.text();
+        let v3 = self.flag();
+        let v4 = self.small();
+        let v5 = self.small();
+        let v6 = self.text();
+        let v7 = self.word();
+        let v8 = self.span();
+        ast.LetNode { binding: v0, mutable: v1, name: v2, has_ty: v3, ty: v4, init: v5, task: v6, slot: v7, span: v8 }
+    }
+    fn paramnode(&mut self) -> ast.ParamNode {
+        let v0 = self.text();
+        let v1 = self.flag();
+        let v2 = self.small();
+        let v3 = self.span();
+        ast.ParamNode { name: v0, mutable: v1, ty: v2, span: v3 }
+    }
+    fn pat(&mut self) -> ast.Pat {
+        let v0 = self.patkind();
+        let v1 = self.span();
+        ast.Pat { kind: v0, span: v1 }
+    }
+    fn patkind(&mut self) -> ast.PatKind {
+        match self.word() {
+            0 => { ast.PatKind.Wild },
+            1 => { let v0 = self.text(); ast.PatKind.Ident(v0) },
+            2 => { let v0 = self.flag(); let v1 = self.word(); let v2 = self.word(); ast.PatKind.Int(v0, v1, v2) },
+            3 => { let v0 = self.flag(); ast.PatKind.Bool(v0) },
+            4 => { let v0 = self.small(); ast.PatKind.Char(v0) },
+            5 => { let v0 = self.list_text(); let v1 = self.flag(); let v2 = self.list_small(); ast.PatKind.Variant(v0, v1, v2) },
+            _ => { self.ok = false; ast.PatKind.Wild },
+        }
+    }
+    fn skind(&mut self) -> ast.SKind {
+        match self.word() {
+            0 => { let v0 = self.small(); ast.SKind.Let(v0) },
+            1 => { let v0 = self.small(); ast.SKind.ExprStmt(v0) },
+            _ => { self.ok = false; ast.SKind.Let(0) },
+        }
+    }
+    fn stmt(&mut self) -> ast.Stmt {
+        let v0 = self.skind();
+        let v1 = self.span();
+        ast.Stmt { kind: v0, span: v1 }
+    }
+    fn strpart(&mut self) -> ast.StrPart {
+        match self.word() {
+            0 => { let v0 = self.text(); let v1 = self.list_small(); ast.StrPart.Lit(v0, v1) },
+            1 => { let v0 = self.small(); ast.StrPart.Hole(v0) },
+            _ => { self.ok = false; ast.StrPart.Lit(String.new(), Vec.new()) },
+        }
+    }
+    fn structdecl(&mut self) -> ast.StructDecl {
+        let v0 = self.flag();
+        let v1 = self.flag();
+        let v2 = self.flag();
+        let v3 = self.text();
+        let v4 = self.list_text();
+        let v5 = self.list_small();
+        let v6 = self.span();
+        ast.StructDecl { public: v0, extern_c: v1, is_union: v2, name: v3, generics: v4, fields: v5, span: v6 }
+    }
+    fn traitdecl(&mut self) -> ast.TraitDecl {
+        let v0 = self.flag();
+        let v1 = self.text();
+        let v2 = self.list_small();
+        let v3 = self.list_flag();
+        let v4 = self.span();
+        ast.TraitDecl { public: v0, name: v1, methods: v2, defaults: v3, span: v4 }
+    }
+    fn typenode(&mut self) -> ast.TypeNode {
+        let v0 = self.text();
+        let v1 = self.text();
+        let v2 = self.list_small();
+        let v3 = self.flag();
+        let v4 = self.small();
+        let v5 = self.word();
+        let v6 = self.span();
+        ast.TypeNode { module: v0, name: v1, args: v2, is_array: v3, elem: v4, arr_len: v5, span: v6 }
+    }
+    fn unop(&mut self) -> ast.UnOp {
+        match self.word() {
+            0 => { ast.UnOp.Neg },
+            1 => { ast.UnOp.Not },
+            _ => { self.ok = false; ast.UnOp.Neg },
+        }
+    }
+    fn variantdecl(&mut self) -> ast.VariantDecl {
+        let v0 = self.text();
+        let v1 = self.list_small();
+        let v2 = self.span();
+        ast.VariantDecl { name: v0, fields: v1, span: v2 }
+    }
+}
+pub fn encode(part: ast.Ast, source: u64) -> Vec<i64> {
+    if source > source_limit() { return Vec.new(); }
+    let mut w = Writer { bytes: magic(), ok: true };
+
+    w.list_expr(part.exprs);
+    w.list_stmt(part.stmts);
+    w.list_letnode(part.lets);
+    w.list_blocknode(part.blocks);
+    w.list_typenode(part.types);
+    w.list_paramnode(part.params);
+    w.list_fnnode(part.fns);
+    w.list_item(part.items);
+    w.list_fieldinit(part.field_inits);
+    w.list_fornode(part.fors);
+    w.list_pat(part.pats);
+    w.list_arm(part.arms);
+    w.list_fielddecl(part.field_decls);
+    w.list_structdecl(part.structs);
+    w.list_variantdecl(part.variants);
+    w.list_enumdecl(part.enums);
+    w.list_closureparam(part.closure_params);
+    w.list_traitdecl(part.traits);
+    w.list_implblock(part.impls);
+    w.list_span(part.wide);
+    w.list_span(part.named);
+    w.list_span(part.fn_names);
+    w.list_span(part.fn_decls);
+    w.list_span(part.struct_names);
+    w.list_span(part.enum_names);
+    w.list_span(part.trait_names);
+    w.list_span(part.let_names);
+    w.list_text(part.bound_names);
+    w.list_text(part.gen_names);
+    w.list_word(part.bound_marks);
+    w.list_word(part.gen_marks);
+    w.list_span(part.gen_spans);
+    w.list_span(part.bound_spans);
+    w.list_span(part.pat_names);
+    w.list_span(part.pat_types);
+    w.list_small(part.eids);
+    w.small(part.next_eid);
+    if w.ok { w.bytes } else { Vec.new() }
+}
+
+pub struct Decoded { pub ok: bool, pub tree: ast.Ast }
+
+pub fn decode(bytes: Vec<i64>, source: u64) -> Decoded {
+    let miss = Decoded { ok: false, tree: ast.new_ast() };
+    if source > source_limit() || bytes.len() < 6 || bytes.len() > payload_limit() { return miss; }
+    let m = magic();
+    let mut i: u64 = 0;
+    while i < m.len() {
+        if bytes[i] != m[i] { return miss; }
+        i += 1;
+    }
+    let mut r = Reader { bytes: bytes, at: 6, ok: true, source: source };
+    let mut tree = ast.new_ast();
+    tree.exprs = r.list_expr();
+    tree.stmts = r.list_stmt();
+    tree.lets = r.list_letnode();
+    tree.blocks = r.list_blocknode();
+    tree.types = r.list_typenode();
+    tree.params = r.list_paramnode();
+    tree.fns = r.list_fnnode();
+    tree.items = r.list_item();
+    tree.field_inits = r.list_fieldinit();
+    tree.fors = r.list_fornode();
+    tree.pats = r.list_pat();
+    tree.arms = r.list_arm();
+    tree.field_decls = r.list_fielddecl();
+    tree.structs = r.list_structdecl();
+    tree.variants = r.list_variantdecl();
+    tree.enums = r.list_enumdecl();
+    tree.closure_params = r.list_closureparam();
+    tree.traits = r.list_traitdecl();
+    tree.impls = r.list_implblock();
+    tree.wide = r.list_span();
+    tree.named = r.list_span();
+    tree.fn_names = r.list_span();
+    tree.fn_decls = r.list_span();
+    tree.struct_names = r.list_span();
+    tree.enum_names = r.list_span();
+    tree.trait_names = r.list_span();
+    tree.let_names = r.list_span();
+    tree.bound_names = r.list_text();
+    tree.gen_names = r.list_text();
+    tree.bound_marks = r.list_word();
+    tree.gen_marks = r.list_word();
+    tree.gen_spans = r.list_span();
+    tree.bound_spans = r.list_span();
+    tree.pat_names = r.list_span();
+    tree.pat_types = r.list_span();
+    tree.eids = r.list_small();
+    tree.next_eid = r.small();
+    if !r.ok || r.at != r.bytes.len() || !valid(tree) || !acyclic(tree) { return miss; }
+    Decoded { ok: true, tree: tree }
+}
+
+fn ref(n: u32, limit: u64) -> bool { (n as u64) < limit }
+fn optional(n: u32, limit: u64) -> bool { n == ast.none_id() || ref(n, limit) }
+fn refs(ns: Vec<u32>, limit: u64) -> bool {
+    for n in ns { if !ref(n, limit) { return false; } }
+    true
+}
+
+fn valid(t: ast.Ast) -> bool {
+    if t.wide.len() != t.exprs.len() || t.named.len() != t.exprs.len() ||
+        t.eids.len() != t.exprs.len() || t.fn_names.len() != t.fns.len() ||
+        t.fn_decls.len() != t.fns.len() || t.let_names.len() != t.lets.len() ||
+        t.struct_names.len() != t.structs.len() || t.enum_names.len() != t.enums.len() ||
+        t.trait_names.len() != t.traits.len() || t.pat_names.len() != t.pats.len() ||
+        t.pat_types.len() != t.pats.len() || t.gen_names.len() != t.gen_spans.len() ||
+        t.bound_names.len() != t.bound_spans.len() || t.bound_marks.len() != 1 ||
+        t.gen_marks.len() != 1 || t.bound_marks[0] != 0 || t.gen_marks[0] != 0 { return false; }
+    if t.next_eid > 1048576 { return false; }
+    let mut first = true;
+    let mut prev: u32 = 0;
+    for n in t.eids {
+        if n >= t.next_eid || (!first && n <= prev) { return false; }
+        first = false; prev = n;
+    }
+    for n in t.exprs {
+        let ok = match n.kind {
+            ast.EKind.Str(parts) => { let mut good = true; for p in parts {
+                match p { ast.StrPart.Hole(id) => { good = good && ref(id,t.exprs.len()); }, _ => {} }
+            } good },
+            ast.EKind.Unary(_, a) => ref(a,t.exprs.len()),
+            ast.EKind.Binary(_,a,b) => ref(a,t.exprs.len()) && ref(b,t.exprs.len()),
+            ast.EKind.Assign(a,b) => ref(a,t.exprs.len()) && ref(b,t.exprs.len()),
+            ast.EKind.AssignOp(_,a,b) => ref(a,t.exprs.len()) && ref(b,t.exprs.len()),
+            ast.EKind.Call(_,a) => refs(a,t.exprs.len()),
+            ast.EKind.MethodCall(a,_,b) => ref(a,t.exprs.len()) && refs(b,t.exprs.len()),
+            ast.EKind.Field(a,_) => ref(a,t.exprs.len()),
+            ast.EKind.Index(a,b) => ref(a,t.exprs.len()) && ref(b,t.exprs.len()),
+            ast.EKind.Cast(a,b) => ref(a,t.exprs.len()) && ref(b,t.types.len()),
+            ast.EKind.If(a,b,c) => ref(a,t.exprs.len()) && ref(b,t.blocks.len()) && optional(c,t.exprs.len()),
+            ast.EKind.While(a,b) => ref(a,t.exprs.len()) && ref(b,t.blocks.len()),
+            ast.EKind.Loop(a) => ref(a,t.blocks.len()),
+            ast.EKind.Block(a) => ref(a,t.blocks.len()),
+            ast.EKind.Return(a) => optional(a,t.exprs.len()),
+            ast.EKind.StructLit(_,_,a) => refs(a,t.field_inits.len()),
+            ast.EKind.ArrayLit(a) => refs(a,t.exprs.len()),
+            ast.EKind.ArrayRepeat(a,_) => ref(a,t.exprs.len()),
+            ast.EKind.Match(a,b) => ref(a,t.exprs.len()) && refs(b,t.arms.len()),
+            ast.EKind.For(a) => ref(a,t.fors.len()),
+            ast.EKind.Closure(a,b) => refs(a,t.closure_params.len()) && ref(b,t.exprs.len()),
+            ast.EKind.Try(a) => ref(a,t.exprs.len()),
+            ast.EKind.Track(a) => ref(a,t.blocks.len()),
+            ast.EKind.Task(_,_,a) => refs(a,t.exprs.len()),
+            ast.EKind.Bad => false,
+            ast.EKind.Char(a) => a <= 1114111 && !(a >= 55296 && a <= 57343),
+            _ => true,
+        };
+        if !ok { return false; }
+    }
+    for n in t.stmts {
+        let ok = match n.kind {
+            ast.SKind.Let(a) => ref(a,t.lets.len()),
+            ast.SKind.ExprStmt(a) => ref(a,t.exprs.len()),
+        };
+        if !ok { return false; }
+    }
+    for n in t.lets { if !optional(n.ty,t.types.len()) || (n.has_ty && !ref(n.ty,t.types.len())) || !ref(n.init,t.exprs.len()) { return false; } }
+    for n in t.blocks { if !refs(n.stmts,t.stmts.len()) || !optional(n.tail,t.exprs.len()) || (n.has_tail && !ref(n.tail,t.exprs.len())) { return false; } }
+    for n in t.types { if !refs(n.args,t.types.len()) || !optional(n.elem,t.types.len()) || (n.is_array && !ref(n.elem,t.types.len())) { return false; } }
+    for n in t.params { if !ref(n.ty,t.types.len()) { return false; } }
+    for n in t.fns { if !refs(n.params,t.params.len()) || !optional(n.ret,t.types.len()) || !optional(n.body,t.blocks.len()) || (n.has_ret && !ref(n.ret,t.types.len())) || n.receiver > 3 { return false; } }
+    for n in t.items {
+        let ok = match n.kind {
+            ast.IKind.Signal(_,a) => ref(a,t.types.len()),
+            ast.IKind.FnItem(a) => ref(a,t.fns.len()),
+            ast.IKind.DepartItem(a) => ref(a,t.blocks.len()),
+            ast.IKind.StructItem(a) => ref(a,t.structs.len()),
+            ast.IKind.EnumItem(a) => ref(a,t.enums.len()),
+            ast.IKind.TraitItem(a) => ref(a,t.traits.len()),
+            ast.IKind.ImplItem(a) => ref(a,t.impls.len()),
+            _ => true,
+        };
+        if !ok { return false; }
+    }
+    for n in t.field_inits { if !ref(n.value,t.exprs.len()) { return false; } }
+    for n in t.fors {
+        if !optional(n.start,t.exprs.len()) || !optional(n.end,t.exprs.len()) ||
+            !optional(n.iterable,t.exprs.len()) || !ref(n.body,t.blocks.len()) { return false; }
+    }
+    for n in t.pats {
+        match n.kind {
+            ast.PatKind.Variant(_,_,a) => { if !refs(a,t.pats.len()) { return false; } },
+            ast.PatKind.Char(a) => { if a > 1114111 || (a >= 55296 && a <= 57343) { return false; } },
+            _ => {},
+        }
+    }
+    for n in t.arms { if !ref(n.pat,t.pats.len()) || !ref(n.body,t.exprs.len()) { return false; } }
+    for n in t.field_decls { if !ref(n.ty,t.types.len()) { return false; } }
+    for n in t.structs { if !refs(n.fields,t.field_decls.len()) { return false; } }
+    for n in t.variants { if !refs(n.fields,t.types.len()) { return false; } }
+    for n in t.enums { if !refs(n.variants,t.variants.len()) { return false; } }
+    for n in t.closure_params { if !optional(n.ty,t.types.len()) || (n.has_ty && !ref(n.ty,t.types.len())) { return false; } }
+    for n in t.traits { if !refs(n.methods,t.fns.len()) || n.defaults.len() != n.methods.len() { return false; } }
+    for n in t.impls { if !ref(n.ty,t.types.len()) || !optional(n.trait_ty,t.types.len()) || (n.has_trait && !ref(n.trait_ty,t.types.len())) || !refs(n.methods,t.fns.len()) { return false; } }
+    true
+}
+
+
+
+struct Graph {
+    starts: Vec<u64>,
+    edges: Vec<u64>,
+    degree: Vec<u64>,
+    ok: bool,
+}
+
+impl Graph {
+    fn begin(&mut self) { self.starts.push(self.edges.len()); }
+    fn link(&mut self, base: u64, n: u32) {
+        if n == ast.none_id() { return; }
+        let at = base + n as u64;
+        if at >= self.degree.len() || self.edges.len() >= 1048576 {
+            self.ok = false; return;
+        }
+        self.edges.push(at);
+        self.degree[at] += 1;
+    }
+    fn links(&mut self, base: u64, ns: Vec<u32>) {
+        for n in ns { self.link(base,n); }
+    }
+    fn finish(&mut self, nodes: u64) -> bool {
+        self.starts.push(self.edges.len());
+        if !self.ok || self.starts.len() != nodes + 1 { return false; }
+        let mut ready: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < nodes {
+            if self.degree[i] == 0 { ready.push(i); }
+            i += 1;
+        }
+        let mut visited: u64 = 0;
+        while visited < ready.len() {
+            let n = ready[visited];
+            visited += 1;
+            let mut e = self.starts[n];
+            while e < self.starts[n+1] {
+                let child = self.edges[e];
+                if self.degree[child] == 0 { return false; }
+                self.degree[child] -= 1;
+                if self.degree[child] == 0 { ready.push(child); }
+                e += 1;
+            }
+        }
+        visited == nodes
+    }
+}
+
+// All accepted arena references form a DAG; reject a structurally valid
+// but cyclic payload rather than allowing recursive compiler traversal.
+fn acyclic(t: ast.Ast) -> bool {
+    let mut nodes: u64 = 0;
+    let exprs = nodes; nodes += t.exprs.len();
+    let stmts = nodes; nodes += t.stmts.len();
+    let lets = nodes; nodes += t.lets.len();
+    let blocks = nodes; nodes += t.blocks.len();
+    let types = nodes; nodes += t.types.len();
+    let params = nodes; nodes += t.params.len();
+    let fns = nodes; nodes += t.fns.len();
+    let items = nodes; nodes += t.items.len();
+    let field_inits = nodes; nodes += t.field_inits.len();
+    let fors = nodes; nodes += t.fors.len();
+    let pats = nodes; nodes += t.pats.len();
+    let arms = nodes; nodes += t.arms.len();
+    let field_decls = nodes; nodes += t.field_decls.len();
+    let structs = nodes; nodes += t.structs.len();
+    let variants = nodes; nodes += t.variants.len();
+    let enums = nodes; nodes += t.enums.len();
+    let closure_params = nodes; nodes += t.closure_params.len();
+    let traits = nodes; nodes += t.traits.len();
+    let impls = nodes; nodes += t.impls.len();
+    if nodes > 131072 { return false; }
+    let mut degree: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < nodes { degree.push(0); i += 1; }
+    let mut g = Graph { starts: Vec.new(), edges: Vec.new(), degree: degree, ok: true };
+    for n in t.exprs {
+        g.begin();
+        match n.kind {
+            ast.EKind.Str(parts) => { for p in parts { match p { ast.StrPart.Hole(id) => { g.link(exprs,id); }, _ => {} } } },
+            ast.EKind.Unary(_,a) => { g.link(exprs,a); },
+            ast.EKind.Binary(_,a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Assign(a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.AssignOp(_,a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Call(_,a) => { g.links(exprs,a); },
+            ast.EKind.MethodCall(a,_,b) => { g.link(exprs,a); g.links(exprs,b); },
+            ast.EKind.Field(a,_) => { g.link(exprs,a); },
+            ast.EKind.Index(a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Cast(a,b) => { g.link(exprs,a); g.link(types,b); },
+            ast.EKind.If(a,b,c) => { g.link(exprs,a); g.link(blocks,b); g.link(exprs,c); },
+            ast.EKind.While(a,b) => { g.link(exprs,a); g.link(blocks,b); },
+            ast.EKind.Loop(a) => { g.link(blocks,a); },
+            ast.EKind.Block(a) => { g.link(blocks,a); },
+            ast.EKind.Return(a) => { g.link(exprs,a); },
+            ast.EKind.StructLit(_,_,a) => { g.links(field_inits,a); },
+            ast.EKind.ArrayLit(a) => { g.links(exprs,a); },
+            ast.EKind.ArrayRepeat(a,_) => { g.link(exprs,a); },
+            ast.EKind.Match(a,b) => { g.link(exprs,a); g.links(arms,b); },
+            ast.EKind.For(a) => { g.link(fors,a); },
+            ast.EKind.Closure(a,b) => { g.links(closure_params,a); g.link(exprs,b); },
+            ast.EKind.Try(a) => { g.link(exprs,a); },
+            ast.EKind.Track(a) => { g.link(blocks,a); },
+            ast.EKind.Task(_,_,a) => { g.links(exprs,a); },
+            _ => {},
+        }
+    }
+    for n in t.stmts {
+        g.begin();
+        match n.kind { ast.SKind.Let(a) => { g.link(lets,a); }, ast.SKind.ExprStmt(a) => { g.link(exprs,a); } }
+    }
+    for n in t.lets {
+        g.begin();
+        g.link(types,n.ty); g.link(exprs,n.init);
+    }
+    for n in t.blocks {
+        g.begin();
+        g.links(stmts,n.stmts); g.link(exprs,n.tail);
+    }
+    for n in t.types {
+        g.begin();
+        g.links(types,n.args); g.link(types,n.elem);
+    }
+    for n in t.params {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.fns {
+        g.begin();
+        g.links(params,n.params); g.link(types,n.ret); g.link(blocks,n.body);
+    }
+    for n in t.items {
+        g.begin();
+        match n.kind {
+            ast.IKind.Signal(_,a) => { g.link(types,a); },
+            ast.IKind.FnItem(a) => { g.link(fns,a); },
+            ast.IKind.DepartItem(a) => { g.link(blocks,a); },
+            ast.IKind.StructItem(a) => { g.link(structs,a); },
+            ast.IKind.EnumItem(a) => { g.link(enums,a); },
+            ast.IKind.TraitItem(a) => { g.link(traits,a); },
+            ast.IKind.ImplItem(a) => { g.link(impls,a); },
+            _ => {},
+        }
+    }
+    for n in t.field_inits {
+        g.begin();
+        g.link(exprs,n.value);
+    }
+    for n in t.fors {
+        g.begin();
+        g.link(exprs,n.start); g.link(exprs,n.end); g.link(exprs,n.iterable); g.link(blocks,n.body);
+    }
+    for n in t.pats {
+        g.begin();
+        match n.kind { ast.PatKind.Variant(_,_,a) => { g.links(pats,a); }, _ => {} }
+    }
+    for n in t.arms {
+        g.begin();
+        g.link(pats,n.pat); g.link(exprs,n.body);
+    }
+    for n in t.field_decls {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.structs {
+        g.begin();
+        g.links(field_decls,n.fields);
+    }
+    for n in t.variants {
+        g.begin();
+        g.links(types,n.fields);
+    }
+    for n in t.enums {
+        g.begin();
+        g.links(variants,n.variants);
+    }
+    for n in t.closure_params {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.traits {
+        g.begin();
+        g.links(fns,n.methods);
+    }
+    for n in t.impls {
+        g.begin();
+        g.link(types,n.trait_ty); g.link(types,n.ty); g.links(fns,n.methods);
+    }
+    g.finish(nodes)
+}
+

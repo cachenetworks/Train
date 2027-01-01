@@ -1,0 +1,58 @@
+board loader;
+board lexer;
+board parser;
+board astcodec;
+board ast;
+
+fn same(a: Vec<i64>, b: Vec<i64>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: u64 = 0;
+    while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
+    true
+}
+
+fn roundtrip(path: String) -> bool {
+    let read = loader.read_file(loader.bytes(path));
+    assert(read.found);
+    let size = read.bytes.len();
+    let lexed = lexer.lex(read.bytes);
+    if lexed.diags.len() > 0 { return false; }
+    let parsed = parser.parse(lexed.tokens);
+    if parsed.diags.len() != 0 { return false; }
+    let wire = astcodec.encode(parsed.ast,size);
+    if wire.len() == 0 { say("oversized {path}"); return false; }
+    let decoded = astcodec.decode(wire,size);
+    if !decoded.ok { say("decode refused {path}"); return false; }
+    let again = astcodec.encode(decoded.tree,size);
+    assert(same(wire,again));
+    let mut bad = wire;
+    bad.push(0);
+    assert(!astcodec.decode(bad,size).ok);
+    true
+}
+
+fn malformed() {
+    let src = loader.bytes(String.from("depart {{ say(1); }}"));
+    let lexed = lexer.lex(src);
+    let parsed = parser.parse(lexed.tokens);
+    assert(parsed.diags.len() == 0);
+    let size = src.len();
+    let good = astcodec.encode(parsed.ast, size);
+    assert(astcodec.decode(good, size).ok);
+    let mut cycle = parsed.ast;
+    let span = cycle.exprs[0].span;
+    cycle.exprs[0] = ast.Expr { kind: ast.EKind.Unary(ast.UnOp.Neg,0), span: span };
+    assert(!astcodec.decode(astcodec.encode(cycle,size),size).ok);
+    cycle.exprs[0] = ast.Expr { kind: ast.EKind.Unary(ast.UnOp.Neg,999999), span: span };
+    assert(!astcodec.decode(astcodec.encode(cycle,size),size).ok);
+    assert(!astcodec.decode(Vec.from([84,82,65,83,84,49,255,255,255,255,255,255,255,255,255,255]),size).ok);
+    assert(!astcodec.decode(Vec.from([84,82,65,83,84,49,128,0]),size).ok);
+    assert(!astcodec.decode(good,size-1).ok);
+    say("malformed, cyclic and out-of-range records refused");
+}
+depart {
+    malformed();
+    let mut n: u64 = 0;
+    // GENERATED_CALLS
+    say("roundtrip accepted {n} / 150");
+}

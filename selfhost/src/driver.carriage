@@ -336,7 +336,7 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
             }
         }
     }
-    let out = loader.load_with(request, ov_keys, ov_srcs, fold);
+    let out = loader.load_cached(request, ov_keys, ov_srcs, fold, cache.salt);
     let count = out.names.size();
     let mut m: u64 = 0;
     while m < count {
