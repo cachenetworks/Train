@@ -3497,6 +3497,11 @@ impl Gen {
             if self.lhint[d] < 0 && a.k == 1 && self.lk[a.v] == 1 { self.lhint[d] = a.v; }
         }
         let bits = self.bits(t);
+        if t == 5 && op >= 53 && op <= 56 && o.k == 0 &&
+            (o.v == 10 || o.v == 10000 || (o.v == 100 && (op == 53 || op == 55))) {
+            self.decimal_div(op, d, a, o.v);
+            return;
+        }
         if t == 5 && (op == 53 || op == 55) && o.k == 0 && o.v > 0 && o.v <= 1073741824 {
             // Unsigned division by a power of two.
             let mut k: i64 = 0;
@@ -3594,6 +3599,70 @@ impl Gen {
             self.ir(0, 1, 211, 7, 0);
         }
         self.canon(bits);
+        self.keep(d);
+    }
+
+    // Full-width constant division for the common decimal divisors.
+    // For d=10 and 10000 choose M=ceil(2^(64+s)/d). Over the respective
+    // positive input magnitude bound, n*(M*d-2^(64+s)) < 2^(64+s),
+    // so the high product followed by a shift gives floor(n/d).
+    // The signed constants are odd, so for negative n the arithmetic
+    // right shift differs from truncation by one, corrected by subtracting
+    // the sign mask. d=100 unsigned uses M=floor(2^64/d); its high product
+    // underestimates by at most one, and the residual determines correction.
+    // All divisors are positive and nonzero; the LLVM operations cannot
+    // overflow or trap. The original checked surrounding arithmetic is kept.
+    fn decimal_div(&mut self, op: i64, d: i64, a: Opnd, divisor: i64) {
+        let signed = op == 54 || op == 56;
+        let rem = op == 55 || op == 56;
+        self.load(0, a);
+        // r11 preserves the original input; rax, rcx, rdx and r11 are
+        // scratch registers reserved from allocation (see D-094).
+        self.ir(0, 1, 137, 0, 11);
+        if divisor == 100 {
+            self.mov_imm(1, 184467440737095516);
+            self.ir(0, 1, 247, 4, 1); // mul rcx, quotient estimate in rdx
+            self.ir(0, 1, 105, 0, 2); self.d32(100); // rax = q*100
+            self.ir(0, 1, 41, 0, 11); // r11 = original - q*100
+            if rem {
+                self.ir(0, 1, 137, 11, 0);
+                self.ir(0, 1, 131, 5, 0); self.b(100); // candidate r-100
+                self.ir(0, 1, 131, 7, 11); self.b(100); // cmp remainder,100
+                self.ir(0, 1, 3840 + 66, 0, 11); // cmovb rax,r11
+            } else {
+                self.ir(0, 1, 131, 7, 11); self.b(100);
+                self.b(245); // cmc; carry iff estimate needs incrementing
+                self.ir(0, 1, 131, 2, 2); self.b(0); // adc rdx,0
+                self.ir(0, 1, 137, 2, 0);
+            }
+            self.keep(d);
+            return;
+        }
+        let mut magic: i64 = 7378697629483820647;
+        let mut shift: i64 = 2;
+        if divisor == 10000 {
+            magic = 3777893186295716171; shift = 11;
+        }
+        if !signed {
+            if divisor == 10 { magic = -3689348814741910323; shift = 3; }
+            else { magic = -3335171328526686932; shift = 13; }
+        }
+        self.mov_imm(1, magic);
+        if signed { self.ir(0, 1, 247, 5, 1); } // imul rcx
+        else { self.ir(0, 1, 247, 4, 1); } // mul rcx
+        if signed {
+            self.ir(0, 1, 193, 7, 2); self.b(shift);
+            self.ir(0, 1, 137, 11, 0);
+            self.ir(0, 1, 193, 7, 0); self.b(63);
+            self.ir(0, 1, 41, 0, 2); // q -= sign
+        } else {
+            self.ir(0, 1, 193, 5, 2); self.b(shift);
+        }
+        if rem {
+            self.ir(0, 1, 105, 2, 2); self.d32(divisor);
+            self.ir(0, 1, 137, 11, 0);
+            self.ir(0, 1, 41, 2, 0); // r = input - q*divisor
+        } else { self.ir(0, 1, 137, 2, 0); }
         self.keep(d);
     }
 
