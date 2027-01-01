@@ -973,7 +973,7 @@ pub fn decode(bytes: Vec<i64>, source: u64) -> Decoded {
     tree.pat_types = r.list_span();
     tree.eids = r.list_small();
     tree.next_eid = r.small();
-    if !r.ok || r.at != r.bytes.len() || !valid(tree) { return miss; }
+    if !r.ok || r.at != r.bytes.len() || !valid(tree) || !acyclic(tree) { return miss; }
     Decoded { ok: true, tree: tree }
 }
 
@@ -993,7 +993,13 @@ fn valid(t: ast.Ast) -> bool {
         t.pat_types.len() != t.pats.len() || t.gen_names.len() != t.gen_spans.len() ||
         t.bound_names.len() != t.bound_spans.len() || t.bound_marks.len() != 1 ||
         t.gen_marks.len() != 1 || t.bound_marks[0] != 0 || t.gen_marks[0] != 0 { return false; }
-    for n in t.eids { if n >= t.next_eid { return false; } }
+    if t.next_eid > 1048576 { return false; }
+    let mut first = true;
+    let mut prev: u32 = 0;
+    for n in t.eids {
+        if n >= t.next_eid || (!first && n <= prev) { return false; }
+        first = false; prev = n;
+    }
     for n in t.exprs {
         let ok = match n.kind {
             ast.EKind.Str(parts) => { let mut good = true; for p in parts {
@@ -1074,5 +1080,196 @@ fn valid(t: ast.Ast) -> bool {
     for n in t.traits { if !refs(n.methods,t.fns.len()) || n.defaults.len() != n.methods.len() { return false; } }
     for n in t.impls { if !ref(n.ty,t.types.len()) || !optional(n.trait_ty,t.types.len()) || (n.has_trait && !ref(n.trait_ty,t.types.len())) || !refs(n.methods,t.fns.len()) { return false; } }
     true
+}
+
+
+
+struct Graph {
+    starts: Vec<u64>,
+    edges: Vec<u64>,
+    degree: Vec<u64>,
+    ok: bool,
+}
+
+impl Graph {
+    fn begin(&mut self) { self.starts.push(self.edges.len()); }
+    fn link(&mut self, base: u64, n: u32) {
+        if n == ast.none_id() { return; }
+        let at = base + n as u64;
+        if at >= self.degree.len() || self.edges.len() >= 1048576 {
+            self.ok = false; return;
+        }
+        self.edges.push(at);
+        self.degree[at] += 1;
+    }
+    fn links(&mut self, base: u64, ns: Vec<u32>) {
+        for n in ns { self.link(base,n); }
+    }
+    fn finish(&mut self, nodes: u64) -> bool {
+        self.starts.push(self.edges.len());
+        if !self.ok || self.starts.len() != nodes + 1 { return false; }
+        let mut ready: Vec<u64> = Vec.new();
+        let mut i: u64 = 0;
+        while i < nodes {
+            if self.degree[i] == 0 { ready.push(i); }
+            i += 1;
+        }
+        let mut visited: u64 = 0;
+        while visited < ready.len() {
+            let n = ready[visited];
+            visited += 1;
+            let mut e = self.starts[n];
+            while e < self.starts[n+1] {
+                let child = self.edges[e];
+                if self.degree[child] == 0 { return false; }
+                self.degree[child] -= 1;
+                if self.degree[child] == 0 { ready.push(child); }
+                e += 1;
+            }
+        }
+        visited == nodes
+    }
+}
+
+// All accepted arena references form a DAG; reject a structurally valid
+// but cyclic payload rather than allowing recursive compiler traversal.
+fn acyclic(t: ast.Ast) -> bool {
+    let mut nodes: u64 = 0;
+    let exprs = nodes; nodes += t.exprs.len();
+    let stmts = nodes; nodes += t.stmts.len();
+    let lets = nodes; nodes += t.lets.len();
+    let blocks = nodes; nodes += t.blocks.len();
+    let types = nodes; nodes += t.types.len();
+    let params = nodes; nodes += t.params.len();
+    let fns = nodes; nodes += t.fns.len();
+    let items = nodes; nodes += t.items.len();
+    let field_inits = nodes; nodes += t.field_inits.len();
+    let fors = nodes; nodes += t.fors.len();
+    let pats = nodes; nodes += t.pats.len();
+    let arms = nodes; nodes += t.arms.len();
+    let field_decls = nodes; nodes += t.field_decls.len();
+    let structs = nodes; nodes += t.structs.len();
+    let variants = nodes; nodes += t.variants.len();
+    let enums = nodes; nodes += t.enums.len();
+    let closure_params = nodes; nodes += t.closure_params.len();
+    let traits = nodes; nodes += t.traits.len();
+    let impls = nodes; nodes += t.impls.len();
+    if nodes > 131072 { return false; }
+    let mut degree: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    while i < nodes { degree.push(0); i += 1; }
+    let mut g = Graph { starts: Vec.new(), edges: Vec.new(), degree: degree, ok: true };
+    for n in t.exprs {
+        g.begin();
+        match n.kind {
+            ast.EKind.Str(parts) => { for p in parts { match p { ast.StrPart.Hole(id) => { g.link(exprs,id); }, _ => {} } } },
+            ast.EKind.Unary(_,a) => { g.link(exprs,a); },
+            ast.EKind.Binary(_,a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Assign(a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.AssignOp(_,a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Call(_,a) => { g.links(exprs,a); },
+            ast.EKind.MethodCall(a,_,b) => { g.link(exprs,a); g.links(exprs,b); },
+            ast.EKind.Field(a,_) => { g.link(exprs,a); },
+            ast.EKind.Index(a,b) => { g.link(exprs,a); g.link(exprs,b); },
+            ast.EKind.Cast(a,b) => { g.link(exprs,a); g.link(types,b); },
+            ast.EKind.If(a,b,c) => { g.link(exprs,a); g.link(blocks,b); g.link(exprs,c); },
+            ast.EKind.While(a,b) => { g.link(exprs,a); g.link(blocks,b); },
+            ast.EKind.Loop(a) => { g.link(blocks,a); },
+            ast.EKind.Block(a) => { g.link(blocks,a); },
+            ast.EKind.Return(a) => { g.link(exprs,a); },
+            ast.EKind.StructLit(_,_,a) => { g.links(field_inits,a); },
+            ast.EKind.ArrayLit(a) => { g.links(exprs,a); },
+            ast.EKind.ArrayRepeat(a,_) => { g.link(exprs,a); },
+            ast.EKind.Match(a,b) => { g.link(exprs,a); g.links(arms,b); },
+            ast.EKind.For(a) => { g.link(fors,a); },
+            ast.EKind.Closure(a,b) => { g.links(closure_params,a); g.link(exprs,b); },
+            ast.EKind.Try(a) => { g.link(exprs,a); },
+            ast.EKind.Track(a) => { g.link(blocks,a); },
+            ast.EKind.Task(_,_,a) => { g.links(exprs,a); },
+            _ => {},
+        }
+    }
+    for n in t.stmts {
+        g.begin();
+        match n.kind { ast.SKind.Let(a) => { g.link(lets,a); }, ast.SKind.ExprStmt(a) => { g.link(exprs,a); } }
+    }
+    for n in t.lets {
+        g.begin();
+        g.link(types,n.ty); g.link(exprs,n.init);
+    }
+    for n in t.blocks {
+        g.begin();
+        g.links(stmts,n.stmts); g.link(exprs,n.tail);
+    }
+    for n in t.types {
+        g.begin();
+        g.links(types,n.args); g.link(types,n.elem);
+    }
+    for n in t.params {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.fns {
+        g.begin();
+        g.links(params,n.params); g.link(types,n.ret); g.link(blocks,n.body);
+    }
+    for n in t.items {
+        g.begin();
+        match n.kind {
+            ast.IKind.Signal(_,a) => { g.link(types,a); },
+            ast.IKind.FnItem(a) => { g.link(fns,a); },
+            ast.IKind.DepartItem(a) => { g.link(blocks,a); },
+            ast.IKind.StructItem(a) => { g.link(structs,a); },
+            ast.IKind.EnumItem(a) => { g.link(enums,a); },
+            ast.IKind.TraitItem(a) => { g.link(traits,a); },
+            ast.IKind.ImplItem(a) => { g.link(impls,a); },
+            _ => {},
+        }
+    }
+    for n in t.field_inits {
+        g.begin();
+        g.link(exprs,n.value);
+    }
+    for n in t.fors {
+        g.begin();
+        g.link(exprs,n.start); g.link(exprs,n.end); g.link(exprs,n.iterable); g.link(blocks,n.body);
+    }
+    for n in t.pats {
+        g.begin();
+        match n.kind { ast.PatKind.Variant(_,_,a) => { g.links(pats,a); }, _ => {} }
+    }
+    for n in t.arms {
+        g.begin();
+        g.link(pats,n.pat); g.link(exprs,n.body);
+    }
+    for n in t.field_decls {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.structs {
+        g.begin();
+        g.links(field_decls,n.fields);
+    }
+    for n in t.variants {
+        g.begin();
+        g.links(types,n.fields);
+    }
+    for n in t.enums {
+        g.begin();
+        g.links(variants,n.variants);
+    }
+    for n in t.closure_params {
+        g.begin();
+        g.link(types,n.ty);
+    }
+    for n in t.traits {
+        g.begin();
+        g.links(fns,n.methods);
+    }
+    for n in t.impls {
+        g.begin();
+        g.link(types,n.trait_ty); g.link(types,n.ty); g.links(fns,n.methods);
+    }
+    g.finish(nodes)
 }
 
