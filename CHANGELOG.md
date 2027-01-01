@@ -19,6 +19,8 @@ minor versions may contain breaking changes.
 
 ## [2.5.12] - 2027-01-01
 
+- Security: both compiler frontends reserve the Windows environment APIs
+  used by the runtime, preventing user exports from shadowing them.
 - Security: a path given to `trainself` on Linux and macOS could run a shell
   command (`$(..)` or backticks in a directory name). Paths are now quoted so
   that the shell does not read into them.
