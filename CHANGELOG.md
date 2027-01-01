@@ -11,6 +11,7 @@ minor versions may contain breaking changes.
   mutable short bindings, and contextual checked Result propagation.
 - Implemented independently within Train's own checked AST, with no new reserved
   identifiers and no change to the existing syntax or safety semantics.
+- Inspector also supports name-first procedure and short binding name spans.
 - Formatter, REPL, editor and Rust reference support; no general multi-return or
   named tuple syntax, and no claim of Odin compatibility.
 - Release requires exact compiler bootstrap, platform verification, correctness,
@@ -27,6 +28,9 @@ minor versions may contain breaking changes.
 - Both frontends lower the alternatives to existing checked Train AST
   nodes. Preserve original minus expressions, type checking, ownership,
   checked arithmetic and bounds. Formatter and editor treatment updated.
+- Inspector uses exact parser-recorded function and binding name spans for
+  every alternate spelling. Unused-mutability advice matches the spelling;
+  a `var` repair changes only the introductory token to `const`.
 - Five equivalent programs emit byte-identical LLVM IR; safety and
   compatibility cases cover both self-hosted and reference compilers.
   Local exact compiler bootstraps and two independent performance cohorts
