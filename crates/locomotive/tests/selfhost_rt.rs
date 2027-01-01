@@ -32,11 +32,23 @@ fn train_runtime_matches_expected_output() {
     let mut objects = Vec::new();
     for source in ["mem.ll", platform, "check_panic.ll"] {
         let object = work.join(source).with_extension("o");
+        let input = if source == "mem.ll" {
+            // rt_* is reserved for the self-host runtime ABI, not Train C
+            // exports. Retarget only the fallback symbol for the reference
+            // compiler; the optimized helper's instructions are unchanged.
+            let input = work.join(source);
+            let mem = std::fs::read_to_string(rt.join(source)).unwrap();
+            assert_eq!(mem.matches("@rt_str_push_bytes").count(), 2);
+            std::fs::write(&input, mem.replace("@rt_str_push_bytes", "@reference_str_push_bytes")).unwrap();
+            input
+        } else {
+            rt.join(source)
+        };
         let built = Command::new(&clang)
             .arg("-c")
             .arg("-O1")
             .arg("-Wno-override-module")
-            .arg(rt.join(source))
+            .arg(input)
             .arg("-o")
             .arg(&object)
             .output()
@@ -44,9 +56,24 @@ fn train_runtime_matches_expected_output() {
         assert!(built.status.success(), "clang rejected {source}: {}", String::from_utf8_lossy(&built.stderr));
         objects.push(object);
     }
+    // trainself gives the runtime a flat C ABI (rt_str_push_bytes). The
+    // Rust reference instead compiles normal carriage functions as local
+    // module-qualified symbols. Export a bridge from the same Train source
+    // for the hand-written LLVM fast path; do not stub its checked fallback.
+    std::fs::copy(rt.join("rt.carriage"), work.join("rt.carriage")).unwrap();
+    let reference_source = |name: &str, source: &str| {
+        let path = work.join(name);
+        let bridge = r#"
+pub extern "C" fn reference_str_push_bytes(h: i64, from: i64, n: i64) -> i64 {
+    rt.str_push_bytes(h, from, n)
+}
+"#;
+        std::fs::write(&path, format!("{source}\n{bridge}")).unwrap();
+        path
+    };
     let exe = work.join(locomotive::exe_name("rt_check"));
     let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
-    build.arg(rt.join("check.train"));
+    build.arg(reference_source("check.train", &std::fs::read_to_string(rt.join("check.train")).unwrap()));
     for object in &objects {
         build.arg("--link").arg(object);
     }
@@ -68,7 +95,7 @@ fn train_runtime_matches_expected_output() {
         ("check_str_freed.train", "use of a freed String"),
     ] {
         let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
-        build.arg(rt.join(source));
+        build.arg(reference_source(source, &std::fs::read_to_string(rt.join(source)).unwrap()));
         for object in &objects {
             build.arg("--link").arg(object);
         }
@@ -79,6 +106,52 @@ fn train_runtime_matches_expected_output() {
         assert_eq!(text(&ran.stderr), format!("train: panic: {message}\n"));
         assert_eq!(ran.status.code(), Some(101));
     }
+    // Exercise the real LLVM helper from a Rust-compiled reference runtime:
+    // a small immutable byte run, the capacity-growth path, and the >256 byte
+    // fallback. A successful link alone would not validate the forwarding ABI.
+    let probe = r#"
+board rt;
+unsafe extern "C" fn rt_str_push_const_run(h: i64, source: i64, n: i64) -> i64;
+fn check_run(n: i64) {
+    let src = rt.str_new();
+    let dst = rt.str_new();
+    let mut i = 0;
+    while i < n {
+        rt.str_push_byte(src, i % 127);
+        i += 1;
+    }
+    assert(unsafe("src is a distinct live byte buffer") {
+        rt_str_push_const_run(dst, rt.raw_string_addr(src), n)
+    } == 0);
+    assert(rt.str_equal(src, dst) == 1);
+    assert(unsafe("src is a distinct live byte buffer") {
+        rt_str_push_const_run(dst, rt.raw_string_addr(src), n)
+    } == 0);
+    let doubled = rt.str_copy(src);
+    rt.str_push_handle(doubled, src);
+    assert(rt.str_equal(doubled, dst) == 1);
+    rt.str_free(src);
+    rt.str_free(dst);
+    rt.str_free(doubled);
+}
+depart {
+    rt.set_hooks(0, 0);
+    rt.runtime_init();
+    check_run(1);
+    check_run(31);
+    check_run(257);
+}
+"#;
+    let source = reference_source("check_const_run.train", probe);
+    let mut build = Command::new(env!("CARGO_BIN_EXE_trainc"));
+    build.arg(source);
+    for object in &objects {
+        build.arg("--link").arg(object);
+    }
+    let built = build.arg("-o").arg(&exe).output().unwrap();
+    assert!(built.status.success(), "trainc rejected const-run probe: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&exe).output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{}", String::from_utf8_lossy(&ran.stderr));
     let _ = std::fs::remove_dir_all(&work);
 }
 
