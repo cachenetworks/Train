@@ -1,0 +1,125 @@
+carriage game_audio;
+board game_math;
+
+// Keep validated bytes, not an expanded float allocation. Only the parser
+// constructs a Wave; offsets and layout cannot be forged by consumers.
+pub struct Wave {
+    bytes: Vec<u8>,
+    start: u64,
+    frame_count: u64,
+    rate: u64,
+    channel_count: u64,
+    width: u64,
+}
+pub struct Stereo { pub left: f64, pub right: f64 }
+pub fn max_bytes() -> u64 { 16777216 }
+pub fn max_chunks() -> u64 { 4096 }
+
+struct Reader { bytes: Vec<u8> }
+impl Reader {
+    fn tag(&self,p: u64, a:u8, c:u8, d:u8, e:u8) -> bool {
+        self.bytes[p]==a && self.bytes[p+1]==c && self.bytes[p+2]==d && self.bytes[p+3]==e
+    }
+    fn u16le(&self,p:u64)->u64 {
+        self.bytes[p] as u64 + (self.bytes[p+1] as u64)*256
+    }
+    fn u32le(&self,p:u64)->u64 {
+        self.u16le(p)+self.u16le(p+2)*65536
+    }
+}
+pub fn decode(b: Vec<u8>) -> Result<Wave,String> {
+    let n=b.len();
+    if n<12 || n>max_bytes() {return Result.Err(String.from("invalid WAV size"));}
+    let reader=Reader {bytes:b};
+    if !reader.tag(0,82,73,70,70) || !reader.tag(8,87,65,86,69) {return Result.Err(String.from("expected RIFF WAVE"));}
+    if reader.u32le(4)!=n-8 {return Result.Err(String.from("RIFF size mismatch"));}
+    let mut p:u64=12;
+    let mut chunks:u64=0;
+    let mut fmt=false;
+    let mut data=false;
+    let mut channels:u64=0;
+    let mut rate:u64=0;
+    let mut width:u64=0;
+    let mut align:u64=0;
+    let mut start:u64=0;
+    let mut count:u64=0;
+    while p<n {
+        if chunks>=max_chunks() || n-p<8 {return Result.Err(String.from("invalid chunk header or chunk limit"));}
+        chunks+=1;
+        let size=reader.u32le(p+4);
+        let body=p+8;
+        if size>n-body {return Result.Err(String.from("truncated chunk"));}
+        let next=body+size;
+        let pad=size%2;
+        if pad>n-next {return Result.Err(String.from("missing chunk pad"));}
+        if reader.tag(p,102,109,116,32) {
+            if fmt || data || size!=16 {return Result.Err(String.from("unsupported or duplicate PCM format"));}
+            if reader.u16le(body)!=1 {return Result.Err(String.from("only integer PCM is supported"));}
+            channels=reader.u16le(body+2);
+            rate=reader.u32le(body+4);
+            let byte_rate=reader.u32le(body+8);
+            align=reader.u16le(body+12);
+            let bits=reader.u16le(body+14);
+            if channels<1 || channels>2 || rate<1 || rate>384000 {return Result.Err(String.from("invalid channels or sample rate"));}
+            if bits!=8 && bits!=16 && bits!=24 && bits!=32 {return Result.Err(String.from("unsupported sample depth"));}
+            width=bits/8;
+            if align!=channels*width || byte_rate!=rate*align {return Result.Err(String.from("inconsistent PCM layout"));}
+            fmt=true;
+        } else if reader.tag(p,100,97,116,97) {
+            if !fmt || data {return Result.Err(String.from("missing format or duplicate data"));}
+            if size%align!=0 {return Result.Err(String.from("partial PCM frame"));}
+            start=body;
+            count=size/align;
+            data=true;
+        }
+        p=next+pad;
+    }
+    if !fmt || !data {return Result.Err(String.from("missing format or data"));}
+    Result.Ok(Wave {bytes:reader.bytes,start:start,frame_count:count,rate:rate,channel_count:channels,width:width})
+}
+impl Wave {
+    pub fn frames(&self)->u64 {self.frame_count}
+    pub fn channels(&self)->u64 {self.channel_count}
+    pub fn sample_rate(&self)->u64 {self.rate}
+    pub fn bits_per_sample(&self)->u64 {self.width*8}
+    pub fn duration_seconds(&self)->f64 {self.frame_count as f64 / self.rate as f64}
+    // Normalized PCM range [-1,1), decoded one sample at a time.
+    pub fn sample(&self,frame:u64,channel:u64)->Option<f64> {
+        if frame>=self.frame_count || channel>=self.channel_count {return Option.None;}
+        let p=self.start+(frame*self.channel_count+channel)*self.width;
+        let mut value:u64=0;
+        let mut scale:u64=1;
+        for i in 0..self.width {
+            value+=self.bytes[p+i] as u64 * scale;
+            scale*=256;
+        }
+        let half=scale/2;
+        if self.width==1 {return Option.Some((value as f64-half as f64)/half as f64);}
+        if value>=half {return Option.Some((value as f64-scale as f64)/half as f64);}
+        Option.Some(value as f64/half as f64)
+    }
+}
+fn bounded(x:f64)->bool {game_math.finite(x) && game_math.abs(x)<=1000000000000.0}
+fn valid_gain(near:f64,far:f64)->bool {bounded(near)&&bounded(far)&&near>=0.0&&far>near}
+fn gains(distance:f64,pan:f64,near:f64,far:f64)->Stereo {
+    let gain=if distance<=near {1.0} else if distance>=far {0.0} else {(far-distance)/(far-near)};
+    let p=game_math.max(-1.0,game_math.min(1.0,pan));
+    // Linear pan: centered signal is half level per channel.
+    Stereo {left:gain*(1.0-p)*0.5,right:gain*(1.0+p)*0.5}
+}
+// Input delta is relative source position; right is listener right direction.
+// At the same position use centered gain. An invalid orientation fails closed.
+pub fn spatial2(delta:game_math.Vec2,right:game_math.Vec2,near:f64,far:f64)->Option<Stereo> {
+    if !bounded(delta.x)||!bounded(delta.y)||!valid_gain(near,far) {return Option.None;}
+    let r=match game_math.normalize2(right) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let distance=match game_math.sqrt(game_math.dot2(delta,delta)) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let pan=match game_math.normalize2(delta) {Option.Some(v)=>game_math.dot2(v,r),Option.None=>0.0};
+    Option.Some(gains(distance,pan,near,far))
+}
+pub fn spatial3(delta:game_math.Vec3,right:game_math.Vec3,near:f64,far:f64)->Option<Stereo> {
+    if !bounded(delta.x)||!bounded(delta.y)||!bounded(delta.z)||!valid_gain(near,far) {return Option.None;}
+    let r=match game_math.normalize3(right) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let distance=match game_math.sqrt(game_math.dot3(delta,delta)) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let pan=match game_math.normalize3(delta) {Option.Some(v)=>game_math.dot3(v,r),Option.None=>0.0};
+    Option.Some(gains(distance,pan,near,far))
+}

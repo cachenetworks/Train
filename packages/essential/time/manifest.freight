@@ -1,0 +1,12 @@
+freight {
+    name: "time",
+    version: "0.1.2",
+    edition: "2026",
+    description: "Clocks, timers, sleeping and UTC dates",
+    license: "MIT",
+    keywords: "time, clock, date, sleep, timer",
+
+    dependencies {
+        libc: "^0.2.0"
+    }
+}

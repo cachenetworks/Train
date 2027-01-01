@@ -1,0 +1,11 @@
+board compression;
+depart {
+    let data: Vec<u8> = Vec.from([0,1,2,255]);
+    match compression.gzip_compress(data, 6) {
+        Result.Ok(packed) => match compression.gzip_decompress(packed, 4) {
+            Result.Ok(raw) => { assert(raw.len() == 4); assert(raw[3] == 255); say("gzip roundtrip passed"); },
+            Result.Err(_) => assert(false)
+        },
+        Result.Err(_) => assert(false)
+    };
+}

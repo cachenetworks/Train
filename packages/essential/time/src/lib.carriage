@@ -1,0 +1,268 @@
+carriage time;
+
+board libc;
+
+// Clocks and UTC dates. There are no time zones here: every date
+// is UTC.
+
+// Seconds since 1970-01-01 00:00:00 UTC.
+pub fn now() -> i64 { libc.unix_seconds() }
+
+// Milliseconds since 1970-01-01 00:00:00 UTC.
+pub fn now_ms() -> i64 {
+    let c = libc.clock(false);
+    c.seconds * 1000 + c.nanoseconds / 1000000
+}
+
+// Milliseconds on a clock that never jumps: for measuring how long
+// something took. Only the difference of two readings means anything.
+pub fn ticks_ms() -> i64 {
+    let c = libc.clock(true);
+    c.seconds * 1000 + c.nanoseconds / 1000000
+}
+
+pub fn sleep_ms(milliseconds: u64) { libc.sleep_ms(milliseconds); }
+pub fn sleep(seconds: u64) { libc.sleep_ms(seconds * 1000); }
+
+// A stopwatch.
+pub struct Timer {
+    started: i64,
+}
+
+pub fn timer() -> Timer { Timer { started: ticks_ms() } }
+
+impl Timer {
+    // Milliseconds since the timer was made or last reset.
+    pub fn elapsed_ms(&self) -> i64 { ticks_ms() - self.started }
+
+    pub fn reset(&mut self) { self.started = ticks_ms(); }
+}
+
+// A moment in UTC.
+pub struct Date {
+    pub year: i64,
+    // 1 to 12.
+    pub month: i64,
+    // 1 to 31.
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+    // 0 is Sunday, 6 is Saturday.
+    pub weekday: i64,
+}
+
+fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b;
+    if a % b != 0 && a < 0 { return q - 1; }
+    q
+}
+
+// The UTC date of a count of seconds since 1970.
+pub fn date(unix: i64) -> Date {
+    let days = floor_div(unix, 86400);
+    let rest = unix - days * 86400;
+    // Days to a civil date, after Howard Hinnant's algorithm.
+    let z = days + 719468;
+    let era = floor_div(z, 146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let mut month = mp + 3;
+    if mp >= 10 { month = mp - 9; }
+    let mut year = yoe + era * 400;
+    if month <= 2 { year += 1; }
+    let mut weekday = (days + 4) % 7;
+    if weekday < 0 { weekday += 7; }
+    Date { year: year, month: month, day: day, hour: rest / 3600, minute: (rest % 3600) / 60, second: rest % 60, weekday: weekday }
+}
+
+// Seconds since 1970 of a UTC date. Fields out of range carry over, so
+// month 13 is January of the next year.
+pub fn unix(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+    let carry = floor_div(month - 1, 12);
+    let mut y = year + carry;
+    let m = month - carry * 12;
+    if m <= 2 { y -= 1; }
+    let era = floor_div(y, 400);
+    let yoe = y - era * 400;
+    let mut mp = m - 3;
+    if m <= 2 { mp = m + 9; }
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    days * 86400 + hour * 3600 + minute * 60 + second
+}
+
+fn two(out: String, n: i64) -> String {
+    let mut o = out;
+    if n < 10 { o.push('0'); }
+    let t: String = "{n}";
+    o.push_str(t);
+    o
+}
+
+impl Date {
+    // `2026-12-22T10:05:09Z` (ISO 8601 / RFC 3339).
+    pub fn iso(&self) -> String {
+        let y = self.year;
+        let mut out = String.new();
+        if y >= 0 && y < 1000 { out.push('0'); }
+        if y >= 0 && y < 100 { out.push('0'); }
+        if y >= 0 && y < 10 { out.push('0'); }
+        let t: String = "{y}";
+        out.push_str(t);
+        out.push('-');
+        out = two(out, self.month);
+        out.push('-');
+        out = two(out, self.day);
+        out.push('T');
+        out = two(out, self.hour);
+        out.push(':');
+        out = two(out, self.minute);
+        out.push(':');
+        out = two(out, self.second);
+        out.push('Z');
+        out
+    }
+
+    // `2026-12-22`.
+    pub fn day_text(&self) -> String { self.iso().slice(0, 10) }
+
+    // `10:05:09`.
+    pub fn clock_text(&self) -> String { self.iso().slice(11, 19) }
+
+    pub fn unix(&self) -> i64 { unix(self.year, self.month, self.day, self.hour, self.minute, self.second) }
+}
+
+// The current UTC time as `2026-12-22T10:05:09Z`.
+pub fn now_iso() -> String { date(now()).iso() }
+
+pub struct Parsed {
+    pub ok: bool,
+    pub unix: i64,
+}
+
+fn digits(s: String, from: u64, n: u64) -> i64 {
+    if from + n > s.len() { return -1; }
+    let mut v: i64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        let c = s.byte(from + i);
+        if c < 48 || c > 57 { return -1; }
+        v = v * 10 + (c - 48) as i64;
+        i += 1;
+    }
+    v
+}
+
+// Read `2026-12-22T10:05:09Z`, with an optional fraction of a second
+// (ignored) and either `Z` or an offset such as `+02:00`. Also a bare date,
+// `2026-12-22`, which means midnight UTC.
+pub fn parse_iso(s: String) -> Parsed {
+    let bad = Parsed { ok: false, unix: 0 };
+    if s.len() < 10 { return bad; }
+    let y = digits(s, 0, 4);
+    let mo = digits(s, 5, 2);
+    let d = digits(s, 8, 2);
+    if y < 0 || mo < 1 || mo > 12 || d < 1 || d > 31 || s.byte(4) != 45 || s.byte(7) != 45 { return bad; }
+    if s.len() == 10 { return Parsed { ok: true, unix: unix(y, mo, d, 0, 0, 0) }; }
+    if s.len() < 20 || (s.byte(10) != 84 && s.byte(10) != 116 && s.byte(10) != 32) { return bad; }
+    let h = digits(s, 11, 2);
+    let mi = digits(s, 14, 2);
+    let sec = digits(s, 17, 2);
+    if h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 60 || s.byte(13) != 58 || s.byte(16) != 58 { return bad; }
+    let mut i: u64 = 19;
+    if i < s.len() && s.byte(i) == 46 {
+        i += 1;
+        let start = i;
+        while i < s.len() && s.byte(i) >= 48 && s.byte(i) <= 57 { i += 1; }
+        if i == start { return bad; }
+    }
+    if i >= s.len() { return bad; }
+    let mut offset: i64 = 0;
+    let z = s.byte(i);
+    if z == 90 || z == 122 {
+        if i + 1 != s.len() { return bad; }
+    } else if z == 43 || z == 45 {
+        if i + 6 != s.len() { return bad; }
+        let oh = digits(s, i + 1, 2);
+        let om = digits(s, i + 4, 2);
+        if oh < 0 || oh > 23 || om < 0 || om > 59 || s.byte(i + 3) != 58 { return bad; }
+        offset = oh * 3600 + om * 60;
+        if z == 45 { offset = 0 - offset; }
+    } else {
+        return bad;
+    }
+    Parsed { ok: true, unix: unix(y, mo, d, h, mi, sec) - offset }
+}
+
+// A strictly validated timestamp, expressed as UTC whole seconds plus
+// nanoseconds within that second (always non-negative).
+pub struct Timestamp {
+    pub ok: bool,
+    pub unix: i64,
+    pub nanosecond: i64,
+    pub offset_minutes: i64,
+}
+
+fn calendar_days(year: i64, month: i64) -> i64 {
+    if month == 2 {
+        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { return 29; }
+        return 28;
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30; }
+    31
+}
+
+// Bounded RFC 3339 subset, with an explicit known offset, 1–9 fractional
+// digits when present, and Gregorian validation. Leap seconds and the
+// unknown-offset sentinel -00:00 are rejected; POSIX seconds cannot
+// distinguish leap seconds. Existing parse_iso remains unchanged.
+pub fn parse_timestamp(s: String) -> Timestamp {
+    let bad = Timestamp { ok: false, unix: 0, nanosecond: 0, offset_minutes: 0 };
+    let n = s.len();
+    if n < 20 || n > 35 { return bad; }
+    let y = digits(s, 0, 4);
+    let mo = digits(s, 5, 2);
+    let d = digits(s, 8, 2);
+    if y < 1 || mo < 1 || mo > 12 || d < 1 || d > calendar_days(y, mo) || s.byte(4) != 45 || s.byte(7) != 45 { return bad; }
+    if s.byte(10) != 84 && s.byte(10) != 116 { return bad; }
+    let h = digits(s, 11, 2);
+    let mi = digits(s, 14, 2);
+    let sec = digits(s, 17, 2);
+    if h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 59 || s.byte(13) != 58 || s.byte(16) != 58 { return bad; }
+    let mut i: u64 = 19;
+    let mut nanos: i64 = 0;
+    if s.byte(i) == 46 {
+        i += 1;
+        let start = i;
+        while i < n && s.byte(i) >= 48 && s.byte(i) <= 57 {
+            if i - start == 9 { return bad; }
+            nanos = nanos * 10 + (s.byte(i) - 48) as i64;
+            i += 1;
+        }
+        let mut count = i - start;
+        if count == 0 { return bad; }
+        while count < 9 { nanos = nanos * 10; count += 1; }
+    }
+    if i >= n { return bad; }
+    let mut offset: i64 = 0;
+    let z = s.byte(i);
+    if z == 90 || z == 122 {
+        if i + 1 != n { return bad; }
+    } else if z == 43 || z == 45 {
+        if i + 6 != n || s.byte(i + 3) != 58 { return bad; }
+        let oh = digits(s, i + 1, 2);
+        let om = digits(s, i + 4, 2);
+        if oh < 0 || oh > 23 || om < 0 || om > 59 { return bad; }
+        offset = oh * 60 + om;
+        if z == 45 {
+            if offset == 0 { return bad; }
+            offset = 0 - offset;
+        }
+    } else { return bad; }
+    Timestamp { ok: true, unix: unix(y, mo, d, h, mi, sec) - offset * 60, nanosecond: nanos, offset_minutes: offset }
+}

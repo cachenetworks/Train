@@ -1,0 +1,142 @@
+carriage compression;
+
+// z_stream ABI for Linux x86-64 (LP64); layout checked against zlib.h.
+extern "C" struct Stream {
+    next_in: Ptr<u8>, avail_in: u32, total_in: u64,
+    next_out: Ptr<u8>, avail_out: u32, total_out: u64,
+    msg: Ptr<u8>, state: Ptr<u8>, zalloc: Ptr<u8>, zfree: Ptr<u8>, opaque: Ptr<u8>,
+    data_type: i32, adler: u64, reserved: u64
+}
+unsafe extern "C" fn zlibVersion() -> Ptr<u8>;
+unsafe extern "C" fn deflateInit2_(s: Ptr<Stream>, level: i32, method: i32, window: i32, mem: i32, strategy: i32, version: Ptr<u8>, size: i32) -> i32;
+unsafe extern "C" fn deflateBound(s: Ptr<Stream>, n: u64) -> u64;
+unsafe extern "C" fn deflate(s: Ptr<Stream>, flush: i32) -> i32;
+unsafe extern "C" fn deflateEnd(s: Ptr<Stream>) -> i32;
+unsafe extern "C" fn inflateInit2_(s: Ptr<Stream>, window: i32, version: Ptr<u8>, size: i32) -> i32;
+unsafe extern "C" fn inflate(s: Ptr<Stream>, flush: i32) -> i32;
+unsafe extern "C" fn inflateEnd(s: Ptr<Stream>) -> i32;
+
+pub enum Error { SizeLimit, InvalidLevel, AllocationFailed, InvalidData, TrailingData, LibraryFailure }
+
+fn copy_in(data: Vec<u8>) -> Ptr<u8> {
+    let p: Ptr<u8> = Ptr.alloc(data.len() + 1);
+    if p.is_null() { return p; }
+    for i in 0..data.len() {
+        unsafe("copy bounded byte") { p.offset(i as i64).write(data[i]); };
+    }
+    p
+}
+
+fn copy_out(p: Ptr<u8>, n: u64) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec.new();
+    for i in 0..n {
+        v.push(unsafe("zlib reports these bytes written") { p.offset(i as i64).read() });
+    }
+    v
+}
+
+fn release(p: Ptr<u8>) {
+    if !p.is_null() { unsafe("allocated buffer no longer used") { p.free(); }; }
+}
+
+fn stream_init(input: Ptr<u8>, n: u32, out: Ptr<u8>, cap: u32) -> Ptr<Stream> {
+    let s: Ptr<Stream> = Ptr.alloc(1);
+    if !s.is_null() {
+        unsafe("initialize whole z_stream; null allocators select zlib defaults") {
+            s.write(Stream { next_in: input, avail_in: n, total_in: 0,
+                next_out: out, avail_out: cap, total_out: 0,
+                msg: Ptr.null(), state: Ptr.null(), zalloc: Ptr.null(), zfree: Ptr.null(), opaque: Ptr.null(),
+                data_type: 0, adler: 0, reserved: 0 });
+        };
+    }
+    s
+}
+
+fn compress(data: Vec<u8>, level: i32, window: i32) -> Result<Vec<u8>, Error> {
+    if level < -1 || level > 9 { return Result.Err(Error.InvalidLevel); }
+    if data.len() > 16777216 { return Result.Err(Error.SizeLimit); }
+    let cap = data.len() + data.len() / 8 + 1024;
+    let input = copy_in(data);
+    let output: Ptr<u8> = Ptr.alloc(cap);
+    let s = stream_init(input, data.len() as u32, output, cap as u32);
+    if input.is_null() || output.is_null() || s.is_null() {
+        release(input);
+        release(output);
+        if !s.is_null() { unsafe("uninitialized zlib state") { s.free(); }; }
+        return Result.Err(Error.AllocationFailed);
+    }
+    // deflateInit2_ validates the linked version and stream size.
+    let init = unsafe("valid stream and library-owned version string") {
+        deflateInit2_(s, level, 8, window, 8, 0, zlibVersion(), (s.offset(1).addr() - s.addr()) as i32)
+    };
+    if init != 0 {
+        unsafe("init failed; no successful zlib state") { s.free(); };
+        release(input); release(output);
+        return Result.Err(Error.LibraryFailure);
+    }
+    // Check the library's actual upper bound before writing anything.
+    let bound = unsafe("initialized deflater") { deflateBound(s, data.len()) };
+    let mut status: i32 = -2;
+    if bound <= cap { status = unsafe("bounded input/output, Z_FINISH") { deflate(s, 4) }; }
+    let snapshot = unsafe("stream allocated until end") { s.read() };
+    let ended = unsafe("release deflater state") { deflateEnd(s) };
+    unsafe("release stream storage") { s.free(); };
+    release(input);
+    if status != 1 || ended != 0 || snapshot.total_in != data.len() || snapshot.total_out > cap {
+        release(output);
+        return Result.Err(Error.LibraryFailure);
+    }
+    let result = copy_out(output, snapshot.total_out);
+    release(output);
+    Result.Ok(result)
+}
+
+fn decompress(data: Vec<u8>, max_output: u64, window: i32) -> Result<Vec<u8>, Error> {
+    if max_output > 16777216 || data.len() > 20971520 { return Result.Err(Error.SizeLimit); }
+    if data.len() == 0 { return Result.Err(Error.InvalidData); }
+    // One extra byte distinguishes exact-limit success from overflow.
+    let cap = max_output + 1;
+    let input = copy_in(data);
+    let output: Ptr<u8> = Ptr.alloc(cap);
+    let s = stream_init(input, data.len() as u32, output, cap as u32);
+    if input.is_null() || output.is_null() || s.is_null() {
+        release(input); release(output);
+        if !s.is_null() { unsafe("uninitialized zlib state") { s.free(); }; }
+        return Result.Err(Error.AllocationFailed);
+    }
+    let init = unsafe("valid stream and library-owned version string") {
+        inflateInit2_(s, window, zlibVersion(), (s.offset(1).addr() - s.addr()) as i32)
+    };
+    if init != 0 {
+        unsafe("init failed; no successful zlib state") { s.free(); };
+        release(input); release(output);
+        return Result.Err(Error.LibraryFailure);
+    }
+    let status = unsafe("bounded input/output, Z_FINISH; no further output allowed") { inflate(s, 4) };
+    let snapshot = unsafe("stream allocated until end") { s.read() };
+    let ended = unsafe("release inflater state") { inflateEnd(s) };
+    unsafe("release stream storage") { s.free(); };
+    release(input);
+    if snapshot.total_out > max_output {
+        release(output);
+        return Result.Err(Error.SizeLimit);
+    }
+    if status != 1 || ended != 0 {
+        release(output);
+        if status == -4 || ended != 0 { return Result.Err(Error.LibraryFailure); }
+        return Result.Err(Error.InvalidData);
+    }
+    // Reject concatenated members and all suffix bytes, not just corrupt ones.
+    if snapshot.avail_in != 0 || snapshot.total_in != data.len() {
+        release(output);
+        return Result.Err(Error.TrailingData);
+    }
+    let result = copy_out(output, snapshot.total_out);
+    release(output);
+    Result.Ok(result)
+}
+
+pub fn zlib_compress(data: Vec<u8>, level: i32) -> Result<Vec<u8>, Error> { compress(data, level, 15) }
+pub fn gzip_compress(data: Vec<u8>, level: i32) -> Result<Vec<u8>, Error> { compress(data, level, 31) }
+pub fn zlib_decompress(data: Vec<u8>, max_output: u64) -> Result<Vec<u8>, Error> { decompress(data, max_output, 15) }
+pub fn gzip_decompress(data: Vec<u8>, max_output: u64) -> Result<Vec<u8>, Error> { decompress(data, max_output, 31) }

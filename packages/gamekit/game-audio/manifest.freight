@@ -1,0 +1,9 @@
+freight {
+    name: "game-audio",
+    version: "0.1.0",
+    description: "Bounded integer PCM WAV reading and 2D/3D spatial audio gains",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, audio, wav, pcm",
+    dependencies { game-math: "0.1.0" }
+}

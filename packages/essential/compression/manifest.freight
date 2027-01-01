@@ -1,0 +1,8 @@
+freight {
+    name: "compression",
+    version: "0.1.0",
+    description: "Bounded zlib and gzip compression using system zlib",
+    license: "MIT",
+    keywords: "compression, gzip, zlib",
+    native { z: "lib:z" }
+}

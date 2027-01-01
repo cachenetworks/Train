@@ -1,0 +1,64 @@
+board compression;
+fn expect(result: Result<Vec<u8>, compression.Error>, want: Vec<u8>) {
+    match result {
+        Result.Ok(actual) => {
+            assert(actual.len() == want.len());
+            for i in 0..want.len() { assert(actual[i] == want[i]); }
+        },
+        Result.Err(_) => assert(false)
+    };
+}
+fn roundtrip_zlib(data: Vec<u8>, level: i32) {
+    match compression.zlib_compress(data, level) {
+        Result.Ok(c) => expect(compression.zlib_decompress(c, data.len()), data),
+        Result.Err(_) => assert(false)
+    };
+}
+fn roundtrip_gzip(data: Vec<u8>, level: i32) {
+    match compression.gzip_compress(data, level) {
+        Result.Ok(c) => expect(compression.gzip_decompress(c, data.len()), data),
+        Result.Err(_) => assert(false)
+    };
+}
+fn test_external() {
+    expect(compression.zlib_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 22]), 7), Vec.from([0, 1, 2, 255, 0, 0, 19]));
+    expect(compression.gzip_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0, 0]), 7), Vec.from([0, 1, 2, 255, 0, 0, 19]));
+}
+fn test_roundtrip() {
+    let mut data: Vec<u8> = Vec.new();
+    for i in 0..5000 { data.push((i % 256) as u8); }
+    roundtrip_zlib(data, -1);
+    roundtrip_zlib(data, 0);
+    roundtrip_gzip(data, 9);
+    roundtrip_gzip(Vec.new(), 6);
+    roundtrip_zlib(Vec.new(), 6);
+}
+fn test_limits() {
+    let mut data: Vec<u8> = Vec.new();
+    for i in 0..100000 { data.push(1); }
+    match compression.gzip_compress(data, 9) {
+        Result.Ok(c) => match compression.gzip_decompress(c, 99999) {
+            Result.Err(compression.Error.SizeLimit) => {}, _ => assert(false)
+        },
+        _ => assert(false)
+    };
+    match compression.gzip_decompress(Vec.new(), 16777217) { Result.Err(compression.Error.SizeLimit) => {}, _ => assert(false) };
+    match compression.zlib_compress(Vec.new(), 10) { Result.Err(compression.Error.InvalidLevel) => {}, _ => assert(false) };
+    match compression.gzip_compress(Vec.new(), -2) { Result.Err(compression.Error.InvalidLevel) => {}, _ => assert(false) };
+}
+fn test_invalid() {
+    match compression.gzip_decompress(Vec.new(), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.gzip_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.gzip_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 149, 24, 75, 118, 7, 0, 0, 0]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.zlib_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.zlib_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 23]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.gzip_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 22]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+    match compression.zlib_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0, 0]), 100) { Result.Err(compression.Error.InvalidData) => {}, _ => assert(false) };
+}
+fn test_trailing() {
+    match compression.gzip_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0, 0, 31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0, 0]), 100) { Result.Err(compression.Error.TrailingData) => {}, _ => assert(false) };
+    match compression.gzip_decompress(Vec.from([31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 99, 96, 100, 250, 207, 192, 32, 12, 0, 148, 24, 75, 118, 7, 0, 0, 0, 0]), 100) { Result.Err(compression.Error.TrailingData) => {}, _ => assert(false) };
+    match compression.zlib_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 22, 120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 22]), 100) { Result.Err(compression.Error.TrailingData) => {}, _ => assert(false) };
+    match compression.zlib_decompress(Vec.from([120, 156, 99, 96, 100, 250, 207, 192, 32, 12, 0, 4, 38, 1, 22, 0]), 100) { Result.Err(compression.Error.TrailingData) => {}, _ => assert(false) };
+}
+depart { test_external(); test_roundtrip(); test_limits(); test_invalid(); test_trailing(); }

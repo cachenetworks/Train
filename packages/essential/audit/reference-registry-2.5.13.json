@@ -1,0 +1,125 @@
+{
+  "scope": "Private loopback reference Depot server from exact public Train v2.5.13, seeded with verified official published bytes/libc/net/json/time archives; synthetic local owner and token. No public publication. Released Train Linux x86-64 clang publisher and independent fresh resolver. All candidates accepted, archive SHA-256 and README bytes independently verified.",
+  "entries": [
+    {
+      "name": "csv",
+      "version": "0.1.0",
+      "sha256": "7fcf66ad8563a86d3cf599c48b6b9803d5bc390907a11b6e32efff76ed7d8873",
+      "accepted": true
+    },
+    {
+      "name": "config",
+      "version": "0.1.0",
+      "sha256": "c3e8c17f720f98099cf20dc81a3606844af092eafea8c188603c91fb5dc939c6",
+      "accepted": true
+    },
+    {
+      "name": "cli",
+      "version": "0.1.0",
+      "sha256": "ced7ee111291715facaf2ffb7733051afc2436879c51c2ecb247295f9600b32a",
+      "accepted": true
+    },
+    {
+      "name": "logging",
+      "version": "0.1.0",
+      "sha256": "879bd1657d41c53d05e176ab4710aaaf3a57b6f2c328247204e3182733e45ffa",
+      "accepted": true
+    },
+    {
+      "name": "sqlite",
+      "version": "0.1.0",
+      "sha256": "e1180a0924304b54c781ef5aa4dba955319aabd4c1cbddcce277f15805466b93",
+      "accepted": true
+    },
+    {
+      "name": "validation",
+      "version": "0.1.0",
+      "sha256": "38a6ca2b3e4057378013ac4cc2fea8e4f9aded72e2f5471bf2efa4fc57bd7ebf",
+      "accepted": true
+    },
+    {
+      "name": "testing",
+      "version": "0.1.0",
+      "sha256": "7f512b7dd0a39bf4bc82cfc19d49c15ff8b2b675cdd609c7f9c7a8177028ab3a",
+      "accepted": true
+    },
+    {
+      "name": "crypto",
+      "version": "0.1.0",
+      "sha256": "6d6808dd36b0d895f4f1758381fa8bb490d548feb67c6f3ee79cdc918d53b6b7",
+      "accepted": true
+    },
+    {
+      "name": "http-server",
+      "version": "0.1.0",
+      "sha256": "cb82eb7c3154c6a2fbd65a38d7e082f8647bfd07d212bee5a3f0a6e7a0caf29f",
+      "accepted": true
+    },
+    {
+      "name": "json",
+      "version": "0.1.1",
+      "sha256": "d21434619378561ffa929b6627b02daf81ef1d2cdf791b890f0207025c9552fa",
+      "accepted": true
+    },
+    {
+      "name": "compression",
+      "version": "0.1.0",
+      "sha256": "53b512c94adde39bbb2e9dd3abe6e0ccec2752d19d9e20414261b3da0cc6adbc",
+      "accepted": true
+    },
+    {
+      "name": "time",
+      "version": "0.1.2",
+      "sha256": "63a2b7a588bb724a5dbb7f718a8c91c85f033f3464f1becbe8066a31e7894bf2",
+      "accepted": true
+    },
+    {
+      "name": "game-math",
+      "version": "0.1.0",
+      "sha256": "d40f91ff900eb50fb8cbc62d1ce6945724475fae4f1ac33baa9f6209575f813f",
+      "accepted": true
+    },
+    {
+      "name": "game-collision",
+      "version": "0.1.0",
+      "sha256": "2f5ff140a6ee37cd740c4a3f005218e8a162c30c3a10562d9a5600aa8368329c",
+      "accepted": true
+    },
+    {
+      "name": "game-loop",
+      "version": "0.1.0",
+      "sha256": "9a420889779c47272e3fa31f1aa893c589764948aded9abf383579903512a520",
+      "accepted": true
+    },
+    {
+      "name": "game-render",
+      "version": "0.1.0",
+      "sha256": "73329df77464abdd39bc4518a4cfdd4778ee464a6c7823faf746536b91b70ee5",
+      "accepted": true
+    },
+    {
+      "name": "game-physics",
+      "version": "0.1.0",
+      "sha256": "eb34a4209e4de6dcf065bee7bf0f785e8e700768917772184c5eee0fe1b2f85c",
+      "accepted": true
+    },
+    {
+      "name": "game-audio",
+      "version": "0.1.0",
+      "sha256": "4886557b96e4d18b911358657a8e430c452e619b0d2771c1cd91e6da1efe8f9d",
+      "accepted": true
+    },
+    {
+      "name": "game-raylib",
+      "version": "0.1.0",
+      "sha256": "dbb951c8f17f37c11622eaa3db496b6433bdc90b5bbb4e0234ef3fd2ea0d9682",
+      "accepted": true
+    }
+  ],
+  "fresh_remote_consumers": [
+    "csv",
+    "time",
+    "compression",
+    "game-audio"
+  ]
+}

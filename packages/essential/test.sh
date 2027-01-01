@@ -11,7 +11,7 @@ cd "$TMP"
 mkdir -p .home .depot
 export TRAIN_HOME="$(cd .home && (pwd -W 2>/dev/null || pwd))"
 export TRAIN_DEPOT="$(cd .depot && (pwd -W 2>/dev/null || pwd))"
-packages=(csv config cli logging validation testing json)
+packages=(csv config cli logging validation testing json time)
 if [[ "${*: -1}" == "--http" ]]; then
   (cd http-server && "$T" publish --local --backend "$1")
   for backend in "${@:1:$#-1}"; do
@@ -21,7 +21,7 @@ if [[ "${*: -1}" == "--http" ]]; then
   exit 0
 fi
 if [[ "${*: -1}" == "--system" ]]; then
-  packages=(sqlite crypto)
+  packages=(sqlite crypto compression)
   set -- clang
 fi
 for pkg in "${packages[@]}"; do

@@ -55,8 +55,7 @@ been created by this source-stage work.
 
 The new game-physics 0.1.0 source is in GameKit, with 7 tickets per backend and a
 3D independent installed consumer. It is discrete translational/arena physics,
-not an unrestricted rigid-body engine. The second batch is not yet publicly
-published. JSON is an update candidate to the existing trainlang-owned package,
+not an unrestricted rigid-body engine. Both [Essential packages](https://github.com/cachenetworks/Train/actions/runs/53182465253) and [GameKit](https://github.com/cachenetworks/Train/actions/runs/53182465328) hosted CI workflows passed. The second batch is not yet publicly published. JSON is an update candidate to the existing trainlang-owned package,
 not a new duplicate JSON library. Crypto uses OpenSSL 3, external system library
 linking on Linux LLVM only. HTTP server is intended for a trusted local client
 or trusted front end, not a public production TLS endpoint. No Windows/macOS
@@ -68,6 +67,19 @@ Run the separate Linux tests after installing the system development libraries:
 bash packages/essential/test.sh "$(command -v train)" clang --system
 bash packages/essential/test.sh "$(command -v train)" native clang --http
 ```
+
+## Third batch (source candidates)
+
+| Package | Purpose | Linux verification |
+| --- | --- | --- |
+| compression 0.1.0 | Bounded zlib/gzip using actual system zlib | 5 LLVM debug/release tickets, C ABI check, local publish + consumer |
+| time 0.1.2 | Strict timestamp/calendar parsing, nanosecond precision and known offsets | 6 tickets per native/LLVM, local publish + consumer |
+| game-audio 0.1.0 | Bounded WAV PCM decoding and 2D/3D spatial gain calculations | Native/LLVM ticket and independent consumer, no device playback |
+
+Compression is Linux x86-64 LLVM only. Time is a backward-compatible update
+to the existing trainlang-owned package; new strict parsing is opt-in,
+and existing permissive parsing remains unchanged. Game audio is headless.
+The entire collection remains source-stage candidates until publication.
 
 ## Next priorities
 
