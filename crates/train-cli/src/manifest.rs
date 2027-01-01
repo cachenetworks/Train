@@ -119,7 +119,11 @@ impl P {
     }
 
     /// Parse `{ entries }` into a flat map; nested tables become `table.key`.
-    fn table(&mut self, prefix: &str, out: &mut BTreeMap<String, String>) -> Result<(), String> {
+    /// The registry allows the same depth, which also bounds the recursion.
+    fn table(&mut self, prefix: &str, depth: usize, out: &mut BTreeMap<String, String>) -> Result<(), String> {
+        if depth > 4 {
+            return Err(format!("line {}: tables are nested too deeply", self.line()));
+        }
         self.expect('{')?;
         loop {
             let line = self.line();
@@ -130,7 +134,7 @@ impl P {
             };
             let full = if prefix.is_empty() { key } else { format!("{prefix}.{key}") };
             match self.toks.get(self.pos).map(|t| &t.0) {
-                Some(Tok::Punct('{')) => self.table(&full, out)?,
+                Some(Tok::Punct('{')) => self.table(&full, depth + 1, out)?,
                 Some(Tok::Punct(':')) => {
                     self.pos += 1;
                     let line = self.line();
@@ -160,7 +164,7 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
         _ => return Err("line 1: a manifest starts with `freight {`".into()),
     }
     let mut map = BTreeMap::new();
-    p.table("", &mut map)?;
+    p.table("", 0, &mut map)?;
     if p.pos < p.toks.len() {
         return Err(format!("line {}: unexpected content after the closing `}}`", p.line()));
     }
@@ -236,6 +240,12 @@ mod tests {
         assert_eq!(m.name, "my-application");
         assert_eq!(m.license.as_deref(), Some("MIT"));
         assert_eq!(m.dependencies.len(), 2);
+    }
+
+    #[test]
+    fn deep_tables_are_rejected() {
+        let err = parse(&format!("freight {{ {}", "a { ".repeat(100_000))).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
     }
 
     #[test]

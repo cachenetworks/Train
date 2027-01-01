@@ -12,6 +12,9 @@ board sys;
 // Largest package archive, and largest total file content, the Depot accepts.
 pub fn max_archive_bytes() -> u64 { 10485760 }
 
+// Most files a package may hold; every path is compared with the others.
+fn max_files() -> u64 { 4096 }
+
 fn block() -> u64 { 512 }
 
 pub struct File {
@@ -91,33 +94,38 @@ fn windows_device(c: Vec<i64>) -> bool {
     false
 }
 
-fn same_letters(a: Vec<i64>, b: Vec<i64>) -> bool {
-    if a.len() != b.len() { return false; }
-    let mut i: u64 = 0;
-    while i < a.len() {
-        if upper(a[i]) != upper(b[i]) { return false; }
-        i += 1;
-    }
-    true
+// The paths of the members so far.
+struct Members {
+    seen: Vec<Vec<i64>>,
 }
 
-// An empty string when `path` is safe and no member in `seen` has the same
-// path or one differing only in letter case (the two would overwrite each
-// other on a case-insensitive file system), else the error.
-fn check_member(path: Vec<i64>, seen: Vec<Vec<i64>>) -> String {
-    let unsafe_path = safe_member_path(path);
-    if unsafe_path.len() > 0 { return unsafe_path; }
-    let shown = sys.t(path);
-    let mut k: u64 = 0;
-    while k < seen.len() {
-        if sys.eq(seen[k], path) { return "archive member `{shown}` appears twice"; }
-        if same_letters(seen[k], path) {
-            let other = sys.t(seen[k]);
-            return "archive members `{other}` and `{shown}` differ only in letter case";
+impl Members {
+    // Add `path`. An empty string when it is safe and no earlier member has
+    // the same path or one differing only in letter case (the two would
+    // overwrite each other on a case-insensitive file system), else the error.
+    fn add(&mut self, path: Vec<i64>) -> String {
+        let unsafe_path = safe_member_path(path);
+        if unsafe_path.len() > 0 { return unsafe_path; }
+        let most = max_files();
+        if self.seen.len() >= most { return "archive has more than {most} files"; }
+        let mut k: u64 = 0;
+        while k < self.seen.len() {
+            // Compared in place: a path given to a function is copied.
+            let mut i: u64 = 0;
+            if self.seen[k].len() == path.len() {
+                while i < path.len() && upper(self.seen[k][i]) == upper(path[i]) { i += 1; }
+            }
+            if i == path.len() {
+                let shown = sys.t(path);
+                if sys.eq(self.seen[k], path) { return "archive member `{shown}` appears twice"; }
+                let other = sys.t(self.seen[k]);
+                return "archive members `{other}` and `{shown}` differ only in letter case";
+            }
+            k += 1;
         }
-        k += 1;
+        self.seen.push(path);
+        String.new()
     }
-    String.new()
 }
 
 // Paths a package may contain: `manifest.freight` and
@@ -210,13 +218,12 @@ pub fn write(files: Vec<File>) -> Archive {
         }
         k += 1;
     }
-    let mut seen: Vec<Vec<i64>> = Vec.new();
+    let mut members = Members { seen: Vec.new() };
     let mut m: u64 = 0;
     while m < order.len() {
         let p = files[order[m]].path;
-        let bad_member = check_member(p, seen);
+        let bad_member = members.add(p);
         if bad_member.len() > 0 { return Archive { ok: false, err: bad_member, bytes: Vec.new() }; }
-        seen.push(p);
         m += 1;
     }
     let mut out: Vec<i64> = Vec.new();
@@ -346,6 +353,7 @@ fn text_field(data: Vec<i64>, from: u64, to: u64) -> Field {
 // safety rules above. Files in archive order.
 pub fn read(data: Vec<i64>) -> Files {
     let mut out: Vec<File> = Vec.new();
+    let mut members = Members { seen: Vec.new() };
     let mut pos: u64 = 0;
     let mut total: u64 = 0;
     loop {
@@ -353,42 +361,39 @@ pub fn read(data: Vec<i64>) -> Files {
         let remaining = data.len() - pos;
         if remaining == 0 { break; }
         if remaining < block() { return files_fail(String.from("archive is truncated")); }
+        // The header on its own: a call that is given `data` copies all of it.
+        let mut head: Vec<i64> = Vec.new();
         let mut zero = true;
         let mut b: u64 = 0;
         while b < block() {
-            if data[pos + b] != 0 { zero = false; break; }
+            head.push(data[pos + b]);
+            if data[pos + b] != 0 { zero = false; }
             b += 1;
         }
         if zero { break; }
         // The header checksum, with its own field counted as spaces.
-        let stored = octal(data, pos + 148, pos + 156);
+        let stored = octal(head, 148, 156);
         if !stored.ok { return files_fail(String.from("archive header checksum is corrupt")); }
         let mut sum: u64 = 0;
         b = 0;
         while b < block() {
-            if b >= 148 && b < 156 { sum += 32; } else { sum += data[pos + b] as u64; }
+            if b >= 148 && b < 156 { sum += 32; } else { sum += head[b] as u64; }
             b += 1;
         }
         if stored.value != sum { return files_fail(String.from("archive header checksum is corrupt")); }
-        let typeflag = data[pos + 156];
+        let typeflag = head[156];
         if typeflag != 48 && typeflag != 0 {
             return files_fail(String.from("archive member is not a regular file; links, devices and directories are rejected"));
         }
-        let name = text_field(data, pos, pos + 100);
+        let name = text_field(head, 0, 100);
         if !name.ok { return files_fail(String.from("archive header is not UTF-8")); }
-        let prefix = text_field(data, pos + 345, pos + 500);
+        let prefix = text_field(head, 345, 500);
         if !prefix.ok { return files_fail(String.from("archive header is not UTF-8")); }
         let mut path = name.text;
         if prefix.text.len() > 0 { path = sys.cat(sys.cat(prefix.text, sys.b(String.from("/"))), name.text); }
-        let mut seen: Vec<Vec<i64>> = Vec.new();
-        let mut k: u64 = 0;
-        while k < out.len() {
-            seen.push(out[k].path);
-            k += 1;
-        }
-        let bad_member = check_member(path, seen);
+        let bad_member = members.add(path);
         if bad_member.len() > 0 { return files_fail(bad_member); }
-        let size = octal(data, pos + 124, pos + 136);
+        let size = octal(head, 124, 136);
         if !size.ok { return files_fail(String.from("archive header has an invalid size")); }
         if size.value > max_archive_bytes() || total + size.value > max_archive_bytes() {
             return files_fail(String.from("archive contents are larger than 10 MiB"));
@@ -397,7 +402,13 @@ pub fn read(data: Vec<i64>) -> Files {
         let start = pos + block();
         let end = start + size.value;
         if end > data.len() { return files_fail(String.from("archive is truncated")); }
-        out.push(File { path: path, data: sys.sub(data, start, end) });
+        let mut content: Vec<i64> = Vec.new();
+        let mut at = start;
+        while at < end {
+            content.push(data[at]);
+            at += 1;
+        }
+        out.push(File { path: path, data: content });
         pos = end + padding(size.value);
     }
     Files { ok: true, err: String.new(), files: out }

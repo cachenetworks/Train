@@ -5,6 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Security: a path given to `trainself` on Linux and macOS could run a shell
+  command (`$(..)` or backticks in a directory name). Paths are now quoted so
+  that the shell does not read into them.
+- Security: on Windows the tools no longer run a `clang.exe`, `curl.exe` or
+  debugger that lies in the project directory.
+- Security: a hostile package with thousands of small files or a deeply nested
+  manifest could hang the client. Packages are limited to 4,096 files, and
+  reading one with 1,000 files takes 0.09 s instead of 11 s.
+
 ## [2.5.11] - 2027-01-01
 
 - Independently cache parsed module AST records with bounded structural

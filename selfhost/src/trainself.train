@@ -355,9 +355,19 @@ fn set_text(bytes: Vec<i64>) {
 fn quoted(command: Vec<i64>, bytes: Vec<i64>) -> Vec<i64> {
     let mut out = command;
     out.push(32);
-    out.push(34);
-    out = join(out, bytes);
-    out.push(34);
+    if windows() {
+        out.push(34);
+        out = join(out, bytes);
+        out.push(34);
+        return out;
+    }
+    // Between double quotes the shell would still run `$(..)`.
+    out.push(39);
+    for c in bytes {
+        if c == 39 { out = join(out, Vec.from([39, 92, 39])); }
+        out.push(c);
+    }
+    out.push(39);
     out
 }
 
@@ -1107,9 +1117,7 @@ depart {
     let mut command: Vec<i64> = Vec.new();
     // cmd.exe strips one pair of quotes around the whole line.
     if windows() { command.push(34); }
-    command.push(34);
-    command = join(command, clang);
-    command.push(34);
+    command = quoted(command, clang);
     if opt_level >= 0 {
         command = join(command, Vec.from([32, 45, 79, 48 + opt_level]));
         command = join(command, sys.b(String.from(" -Wno-override-module")));
@@ -1136,9 +1144,7 @@ depart {
     // " -lws2_32"
     if windows() { command = join(command, Vec.from([32, 45, 108, 119, 115, 50, 95, 51, 50])); }
     command = join(command, k_out_flag());
-    command.push(34);
-    command = join(command, out_path);
-    command.push(34);
+    command = quoted(command, out_path);
     if windows() { command.push(34); }
     set_text(command);
     let status = unsafe("runs clang on the IR and the runtime") { loco_run() };
