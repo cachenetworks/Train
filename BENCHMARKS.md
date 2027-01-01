@@ -660,3 +660,29 @@ no-edit native builds improve 1.57x and tests 1.37x with explicit
 `--incremental`. Fresh/edited projects still incur overhead. See
 [`benches/incremental/README.md`](benches/incremental/README.md) and the
 final raw receipts there.
+
+### Integrated 2.5.6 candidate: core runtime checks
+
+Exact integrated versioned source staged at
+`f7c4ee3709826850f20c7fa1bd81acb912f8adfc` (seed independently reproduced
+by native and clang bootstraps; not yet released). Two CPU-pinned cohorts
+(0 and 8), 10 rotated measured runs and two checksum-verified warmups.
+
+- All eight original workloads beat checked Rust 1.85.1 on the candidate's
+  clang O2 profile in both cohorts (1.16–2.54x across the observed medians).
+  Ordinary Rust remains faster for Collatz and other profiles differ.
+- Same-cohort native comparison with the actual, checksummed released
+  2.5.5 Linux package: string-literal bulk 1.13–1.17x, integer formatting
+  1.02–1.05x and UTF-8 bulk 1.03–1.04x. Other workload medians 0.964–1.022x.
+  All outputs match their independent expected values; the minor mixed
+  changes are reported, not hidden.
+- Local core suite: 267/267 native and 528/528 clang; exact seed fixed points,
+  focused TLS/record memory and worker race checking, tool parity, Depot
+  and incremental checks passed. The unchanged instruction gate shows
+  zero regressions at the 5% threshold. Hosted gates remain required.
+
+Raw receipts:
+`benches/results/train-2.5.6-candidate-checked-rust-cpu0.json`,
+`benches/results/train-2.5.6-candidate-checked-rust-cpu8.json`,
+`benches/results/train-2.5.5-vs-2.5.6-native-cpu0.json`,
+`benches/results/train-2.5.5-vs-2.5.6-native-cpu8.json`.
