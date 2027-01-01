@@ -7,6 +7,7 @@ carriage loader;
 board token;
 board lexer;
 board ast;
+board astsplice;
 board parser;
 
 unsafe extern "C" fn loco_path_clear();
@@ -511,14 +512,14 @@ impl Loader {
         self.marks.push(shared.fors.len());
         self.marks.push(shared.closure_params.len());
         self.dep_starts.push(self.deps.len());
-        let out = parser.parse_into(shared, lexed.tokens);
+        let out = parser.parse(lexed.tokens);
         k = 0;
         while k < out.diags.len() {
             let d = out.diags[k];
             self.pass(d, m);
             k += 1;
         }
-        let a = out.ast;
+        let a = astsplice.append(shared, out.ast);
         let first_item = self.marks[m * 8 + 3];
         let name = self.names.get(m);
         let is_entry = m == 0;
