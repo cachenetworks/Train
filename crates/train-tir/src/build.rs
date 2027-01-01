@@ -493,9 +493,25 @@ impl<'a> Builder<'a> {
                 self.eval_temp(ty, Rvalue::Binary(*op, ops[0].clone(), ops[1].clone()), span)
             }
             ExprKind::Assign { op, target, value } => {
-                // The value is evaluated before the target's index expressions.
-                let v = self.expr(value);
+                // `expr` may return a deferred read of a place. Freeze it at
+                // its evaluation point if locating the target can change the
+                // source, or if the RHS itself has a checked index whose
+                // failure must precede the target's index expressions.
+                let mut v = self.expr(value);
+                let at = self.cur.0 as usize;
+                let stmt = self.body.blocks[at].stmts.len();
+                let blocks = self.body.blocks.len();
                 let p = self.place_of(target).expect("assignment target is a place");
+                if let Operand::Copy(source) = &v {
+                    let rhs_checked_index = source.proj.iter().any(|x| matches!(x, Proj::Index(_)));
+                    let target_index = p.proj.iter().any(|x| matches!(x, Proj::Index(_)));
+                    if self.written_since(source, at, stmt, blocks) || (rhs_checked_index && target_index) {
+                        let t = Place::local(self.temp(self.body.place_ty(self.info, source)));
+                        let copy = StmtKind::Assign(t.clone(), Rvalue::Use(v));
+                        self.body.blocks[at].stmts.insert(stmt, Statement { kind: copy, span: value.span });
+                        v = Operand::Copy(t);
+                    }
+                }
                 if self.info.explicit_moves && (op.is_some() || !p.proj.is_empty()) {
                     self.push(StmtKind::Read(p.local), target.span);
                 }

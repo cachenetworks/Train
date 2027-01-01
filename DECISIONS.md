@@ -2569,3 +2569,15 @@ existing independently owned scalar box after the checked element lookup;
 other layouts retain the drop/copy path. The scalar field projection
 experiment was excluded from this candidate after mixed timings and an
 increase in native instructions.
+
+## Reference assignment evaluation order (2027-01-01)
+
+An indexed assignment evaluates its right-hand value before locating the
+left-hand target (Specification §6.1). The Rust reference's TIR expression
+lowering may return a deferred place operand. Insert a temporary snapshot at
+the RHS's evaluation point if target-index operations can write a local it
+reads, using the existing written-since analysis, or if a checked RHS index
+must precede a target index. Preserve the no-extra-copy path where possible.
+Test a scalar local, a replaced record/vector, owned record text, compound
+assignment and RHS panic precedence, on the reference and both self-hosted
+backends.

@@ -1,0 +1,8 @@
+// panic: index out of bounds: the length is 1
+depart {
+    let v = Vec.from([1]);
+    let mut target = Vec.from([0]);
+    let i: u64 = 1;
+    // The target's assertion must never be evaluated after the RHS traps.
+    target[{ assert(false); 0 }] = v[i];
+}

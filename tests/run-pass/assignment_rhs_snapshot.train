@@ -1,0 +1,17 @@
+// Assignment reads its RHS before a target index can replace its owner.
+struct Boxed { label: String }
+depart {
+    let mut value: i64 = 9;
+    let mut a = [1, 2];
+    a[{ value = 20; 1 }] = value;
+    say(a[1]);
+    let mut v = Vec.from([10, 20]);
+    v[{ v = Vec.from([30, 40]); 0 }] = v[1];
+    say(v[0]);
+    let mut delta: i64 = 3;
+    v[{ delta = 7; 0 }] += delta;
+    say(v[0]);
+    let mut owned = Vec.from([Boxed { label: String.from("old") }]);
+    owned[{ owned = Vec.from([Boxed { label: String.from("new") }]); 0 }] = owned[0];
+    say(owned[0].label);
+}
