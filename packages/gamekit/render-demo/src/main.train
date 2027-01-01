@@ -1,0 +1,35 @@
+board game_math;
+board game_render;
+
+depart {
+    let mut t=match game_render.target(192,192) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    t.clear(game_render.rgb(20,25,40));
+    let view=match game_math.look_at(game_math.vec3(4.0,3.0,5.0),game_math.vec3(0.0,0.0,0.0),game_math.vec3(0.0,1.0,0.0)) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let proj=match game_math.perspective(0.8,1.0,0.1,30.0) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let m=game_math.mul4(proj,view);
+    let a=game_math.vec3(-1.0,-1.0,-1.0); let b=game_math.vec3(1.0,-1.0,-1.0);
+    let c=game_math.vec3(1.0,1.0,-1.0); let d=game_math.vec3(-1.0,1.0,-1.0);
+    let e=game_math.vec3(-1.0,-1.0,1.0); let f=game_math.vec3(1.0,-1.0,1.0);
+    let g=game_math.vec3(1.0,1.0,1.0); let h=game_math.vec3(-1.0,1.0,1.0);
+    assert(t.world_triangle(m,a,b,c,game_render.rgb(150,70,100)));
+    assert(t.world_triangle(m,a,c,d,game_render.rgb(150,70,100)));
+    assert(t.world_triangle(m,e,f,g,game_render.rgb(55,125,220)));
+    assert(t.world_triangle(m,e,g,h,game_render.rgb(55,125,220)));
+    assert(t.world_triangle(m,a,d,h,game_render.rgb(90,60,150)));
+    assert(t.world_triangle(m,a,h,e,game_render.rgb(90,60,150)));
+    assert(t.world_triangle(m,b,c,g,game_render.rgb(32,85,156)));
+    assert(t.world_triangle(m,b,g,f,game_render.rgb(32,85,156)));
+    assert(t.world_triangle(m,d,c,g,game_render.rgb(110,205,245)));
+    assert(t.world_triangle(m,d,g,h,game_render.rgb(110,205,245)));
+    assert(t.world_triangle(m,a,b,f,game_render.rgb(25,55,99)));
+    assert(t.world_triangle(m,a,f,e,game_render.rgb(25,55,99)));
+    say("P3"); say("192 192"); say("255");
+    for y in 0..t.height() {
+        for x in 0..t.width() {
+            match t.pixel(x,y) {
+                Option.Some(p)=>{let r=p.r;let g=p.g;let b=p.b;say("{r} {g} {b}");},
+                Option.None=>assert(false),
+            }
+        }
+    }
+}
