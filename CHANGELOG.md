@@ -5,6 +5,15 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.9] - 2027-01-01
+
+- Group adjacent literal Unicode scalar pushes on the same bare owned String
+  local into a bounded checked runtime operation; preserve all ownership,
+  live-handle, capacity and range checks. Dynamic, borrowed, custom, debug
+  and unsafe paths remain unchanged.
+- Retain the candidate and rejected experiment benchmark receipts; require
+  exact correction, performance, bootstrap and hosted platform gates.
+
 ## [2.5.8] - 2027-01-01
 
 - Optional compact name-first procedures, bounded grouped parameters, inferred
