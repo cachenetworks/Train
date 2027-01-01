@@ -1,0 +1,9 @@
+# Combined cache prototype measurements
+
+The candidate adds independently parsed AST records, native scalar LLVM funnel shifts, and an eight-round SHA-256 schedule. Both baseline and candidate use version 2.5.10 during the experiment; tool digests and compiler backend are recorded in the raw JSON files. The release candidate will be rebuilt and tested separately.
+
+On Linux with pinned CPU 0 and 8, warm opt-in check medians improved by 23–33% on small/large projects with both native and LLVM modes. Private-body edits improved by 19–20% on the small fixture and 13–17% on the large fixture. Small private edit checks still cost more than uncached checks; LLVM large uncached CPU 8 had a variable slower measurement and needs an isolated repeat. These are local developer-check measurements, not compiled-program throughput or checked-module reuse.
+
+The separate early graph-reject variant passed 15 integration tests but did not consistently improve timing. Its native small private edit on CPU 0 was an outlier (155.5 to 350.0 ms), CPU 8 was unchanged; large native edits and LLVM edits were mixed. The change is **not** included in the combined candidate. Raw negative measurements are retained. No cache hit may be accepted on a quick stamp alone.
+
+Native SHA throughput (four 8 MiB fingerprints, equal input and independent oracle) improved from 265.71/267.59 ms to 179.88/184.55 ms with the funnel shift and eight-round group. LLVM also improved by approximately 10%. The generic instruction lowering was verified across 800 cases per backend. Parsed AST records round-tripped all 150 fixture modules and failed closed on malformed/cyclic/out-of-range records. Whole-program semantic checking and exact content fingerprints remain authoritative; this does not implement general checked-module or object reuse.
