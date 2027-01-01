@@ -4,6 +4,24 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
 ## [Unreleased]
+## [2.5.12] - 2027-01-01 (candidate)
+
+- Avoid duplicate live-vector slot lookups during typed append, preserve
+  capacity/materialization checks, and dispatch boxed-element category once
+  when dropping a vector. Re-read each live slot and hook on every callback;
+  no ownership, overflow or bounds checks are removed.
+- Experimental paired record sorting showed 10–14% lower median times in
+  real-workload comparisons. Sorting still trails checked Rust. Other
+  runtime changes are mixed and must be retested with exact rebuilt tools.
+- Retain original 16-cell allocator slabs after rejecting larger sparse
+  slabs that retained 3.86× as much peak heap in a direct stress fixture.
+- Use a checked optimized Rust host compiler for the unchanged Linux
+  frontend ticket suite. Local selected tests ran 9.7× faster and all 57
+  passed; existing debug Cargo/acceptance checks remain unchanged.
+- Candidate requires regenerated compiler/runtime seeds, exact correctness,
+  memory/race and paired performance results, and all hosted release gates.
+
+
 
 ## [2.5.11] - 2027-01-01 (candidate)
 
