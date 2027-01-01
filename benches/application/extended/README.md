@@ -190,3 +190,5 @@ See `../../results/train-tls-native-paired-cpu0.json` and
 `../../results/train-tls-native-paired-cpu8.json`. These remain experimental
 until the integrated candidate has reproduced its compiler seed and full
 release gates.
+
+The checked scalar field-projection experiment (8eb9384) is retained in the separate experimental branch and receipts but intentionally **not included** in the integrated 2.5.6 candidate, because the timing benefit did not reproduce and native instruction count increased. Semantic regression fixtures remain.
