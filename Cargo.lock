@@ -976,6 +976,7 @@ dependencies = [
  "train-ast",
  "train-diagnostics",
  "train-fmt",
+ "train-lexer",
  "ureq",
 ]
 

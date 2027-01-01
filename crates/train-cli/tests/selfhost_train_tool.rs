@@ -3000,6 +3000,7 @@ fn repl_evaluates_like_the_rust_tool() {
         // (Inputs that do not parse are left out: the Train-written parser
         // recovers from syntax errors differently from trainc's.)
         b"board nowhere;\nlet z: bool = 1\nfn twice(n: i64) -> i64 { n * 2 }\ntwice(true)\ntwice(4)\n",
+        b"function twice(n: i64): i64 { n * 2 }\nfunc four(n i64) i64 { twice(twice(n)) }\ni64 add(i64 x) { x + 1 }\ndef ident(n: i64) -> i64 { n }\nvar v: i64 = 1\nv++\nv--\nfour(v)\nadd(ident(v))\nlet function = 4\nfunction + 1\n",
         b"",
     ];
     for input in sessions {
