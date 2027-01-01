@@ -1,0 +1,28 @@
+// Every worker owns its own checked string slots and destination buffers.
+async fn worker(n: u64) -> u64 {
+    let mut s = String.new();
+    for i in 0..n {
+        s.push('é');
+        s.push('€');
+        s.push('🚂');
+    }
+    if n == 0 { return s.len(); }
+    assert(s.byte(0) == 195);
+    assert(s.byte(s.len() - 1) == 130);
+    s.len()
+}
+depart {
+    let keeping = String.from("main");
+    track {
+        let a = worker(0);
+        let b = worker(100);
+        let c = worker(75);
+        let d = worker(32);
+    }
+    assert(a == 0);
+    assert(b == 900);
+    assert(c == 675);
+    assert(d == 288);
+    assert(keeping == String.from("main"));
+    say(a + b + c + d);
+}

@@ -1,0 +1,105 @@
+// Merge only adjacent, literal pushes to the same owned String local.
+struct Counter { n: i64 }
+impl Counter { fn next(&mut self) -> char { self.n += 1; '€' } }
+struct Other { n: u64 }
+impl Other { fn push(&mut self, c: char) { self.n += 1; } }
+depart {
+    let mut text = String.new();
+    text.push('a'); text.push('\0'); text.push('é'); text.push('€');
+    text.push('🚂'); text.push('"'); text.push('\\'); text.push('\n');
+    text.push('\u{10ffff}');
+    let want: Vec<u8> = Vec.from([97,0,195,169,226,130,172,240,159,154,130,34,92,10,244,143,191,191]);
+    assert(text.len() == want.len());
+    for i in 0..want.len() { assert(text.byte(i) == want[i]); }
+    let mut other = String.new();
+    text.push('x'); other.push('y'); text.push('z');
+    assert(other == String.from("y"));
+    let before = text.len();
+    let mut c = Counter { n: 0 };
+    text.push('a'); text.push(c.next()); text.push('b');
+    assert(c.n == 1);
+    assert(text.slice(before, text.len()) == String.from("a€b"));
+    let mut other_type = Other { n: 0 };
+    other_type.push('a'); other_type.push('b');
+    assert(other_type.n == 2);
+    {
+        let borrowed = &mut text;
+        borrowed.push('m');
+        borrowed.push('n');
+    }
+    assert(text.slice(text.len() - 2, text.len()) == String.from("mn"));
+    let mut long = String.new();
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    long.push('x');
+    assert(long.len() == 70);
+    assert(long.byte(69) == 120);
+    say("adjacent UTF-8 pushes ok");
+}

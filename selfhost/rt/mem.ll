@@ -597,6 +597,88 @@ grow:
   ret i64 0
 }
 
+; A bounded compiler-generated immutable UTF-8 run. Like the scalar
+; append fast path, validate the live slot and capacity before any write.
+; The source is a constant with exactly n meaningful bytes. Copy whole
+; unaligned words then an exact 4/2/1 tail: no speculative overread/write.
+; Clang folds the constant width after inlining. Native keeps the same
+; bounds and uses the counted copy without repeated runtime calls.
+declare i64 @rt_str_push_bytes(i64, i64, i64)
+
+define i64 @rt_str_push_const_run(i64 %h, i64 %from, i64 %n) {
+entry:
+  %slot = call i64 @tr_str_slot(i64 %h)
+  %o = inttoptr i64 %slot to ptr
+  %len = load i64, ptr %o, align 8
+  %capp = getelementptr i64, ptr %o, i64 1
+  %cap = load i64, ptr %capp, align 8
+  %remain = sub i64 %cap, %len
+  %positive = icmp sgt i64 %n, 0
+  %bounded = icmp ule i64 %n, 256
+  %valid = and i1 %positive, %bounded
+  %fits = icmp uge i64 %remain, %n
+  %fast = and i1 %valid, %fits
+  br i1 %fast, label %copy, label %fallback
+fallback:
+  %result = call i64 @rt_str_push_bytes(i64 %h, i64 %from, i64 %n)
+  ret i64 %result
+copy:
+  %src = inttoptr i64 %from to ptr
+  %bufp = getelementptr i64, ptr %o, i64 2
+  %buf = load i64, ptr %bufp, align 8
+  %addr = add i64 %buf, %len
+  %dst = inttoptr i64 %addr to ptr
+  br label %words
+words:
+  %offset = phi i64 [ 0, %copy ], [ %next, %word ]
+  %left = sub i64 %n, %offset
+  %whole = icmp uge i64 %left, 8
+  br i1 %whole, label %word, label %tail4
+word:
+  %sp = getelementptr i8, ptr %src, i64 %offset
+  %dp = getelementptr i8, ptr %dst, i64 %offset
+  %data = load i64, ptr %sp, align 1
+  store i64 %data, ptr %dp, align 1
+  %next = add i64 %offset, 8
+  br label %words
+tail4:
+  %four = icmp uge i64 %left, 4
+  br i1 %four, label %copy4, label %tail2
+copy4:
+  %sp4 = getelementptr i8, ptr %src, i64 %offset
+  %dp4 = getelementptr i8, ptr %dst, i64 %offset
+  %data4 = load i32, ptr %sp4, align 1
+  store i32 %data4, ptr %dp4, align 1
+  %next4 = add i64 %offset, 4
+  br label %tail2
+tail2:
+  %off2 = phi i64 [ %offset, %tail4 ], [ %next4, %copy4 ]
+  %left2 = sub i64 %n, %off2
+  %two = icmp uge i64 %left2, 2
+  br i1 %two, label %copy2, label %tail1
+copy2:
+  %sp2 = getelementptr i8, ptr %src, i64 %off2
+  %dp2 = getelementptr i8, ptr %dst, i64 %off2
+  %data2 = load i16, ptr %sp2, align 1
+  store i16 %data2, ptr %dp2, align 1
+  %next2 = add i64 %off2, 2
+  br label %tail1
+tail1:
+  %off1 = phi i64 [ %off2, %tail2 ], [ %next2, %copy2 ]
+  %one = icmp ult i64 %off1, %n
+  br i1 %one, label %copy1, label %done
+copy1:
+  %sp1 = getelementptr i8, ptr %src, i64 %off1
+  %dp1 = getelementptr i8, ptr %dst, i64 %off1
+  %data1 = load i8, ptr %sp1, align 1
+  store i8 %data1, ptr %dp1, align 1
+  br label %done
+done:
+  %newlen = add i64 %len, %n
+  store i64 %newlen, ptr %o, align 8
+  ret i64 0
+}
+
 ; Write an ASCII pair from a bounded index, preserving byte order even on
 ; a big-endian target: the 16-bit value is loaded and stored in native order.
 @tr_decimal_pairs = private unnamed_addr constant [200 x i8] c"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"

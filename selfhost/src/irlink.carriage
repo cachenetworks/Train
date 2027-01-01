@@ -302,6 +302,7 @@ impl Linker {
         if m == 1 { return self.inline_name(k, loader.bytes(String.from("rt_str_push_char"))); }
         if m != 3 { return false; }
         self.inline_name(k, loader.bytes(String.from("rt_raw_string_byte"))) ||
+        self.inline_name(k, loader.bytes(String.from("rt_str_push_const_run"))) ||
             self.inline_name(k, loader.bytes(String.from("tr_str_try_append_char"))) ||
             self.inline_name(k, loader.bytes(String.from("tr_utf8_write"))) ||
             self.inline_name(k, loader.bytes(String.from("tr_str_slot")))
