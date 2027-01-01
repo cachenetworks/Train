@@ -1,0 +1,335 @@
+--- a/selfhost/src/check.carriage
++++ b/selfhost/src/check.carriage
+@@ -474,10 +474,51 @@
+     failed: bool,
+ }
+ 
++// Positive, opt-in cache of independent scalar leaf bodies. A group is a
++// bounded contiguous set within one resolved module; its key includes every
++// actual primitive signature and expression, not global arena indexes.
++struct LeafShape {
++    pub key: Vec<i64>, pub ids: Vec<u32>, pub result: u32,
++}
++struct LeafGroup {
++    pub key: LeafBytes, pub ids: Vec<u32>, pub functions: Vec<u64>,
++    pub roots: Vec<u64>, pub returns: Vec<u32>, pub mod_index: u64,
++}
++fn leaf_group(m: u64) -> LeafGroup {
++    LeafGroup { key: LeafBytes { data: Vec.new() }, ids: Vec.new(), functions: Vec.new(), roots: Vec.new(), returns: Vec.new(), mod_index: m }
++}
++fn leaf_scalar(ty: Ty) -> bool { int_type(ty) || ty == Ty.Bool || ty == Ty.Char }
++fn leaf_code(c: u32) -> bool { c == 1 || c == 2 || (c >= 4 && c <= 11) }
++struct LeafBytes { data: Vec<i64> }
++impl LeafBytes {
++    fn word(&mut self, n: u64) {
++        let mut v = n;
++        let mut i: u64 = 0;
++        while i < 8 { self.data.push((v % 256) as i64); v /= 256; i += 1; }
++    }
++    fn text(&mut self, t: String) {
++        self.word(t.len());
++        let mut i: u64 = 0;
++        while i < t.len() { self.data.push(t.byte(i) as i64); i += 1; }
++    }
++    fn byte(&mut self, v: i64) { self.data.push(v); }
++    fn len(&self) -> u64 { self.data.len() }
++}
++fn leaf_bin(op: ast.BinOp) -> i64 {
++    match op { ast.BinOp.Add => 0, ast.BinOp.Sub => 1, ast.BinOp.Mul => 2,
++        ast.BinOp.Div => 3, ast.BinOp.Rem => 4, ast.BinOp.Eq => 5, ast.BinOp.Ne => 6,
++        ast.BinOp.Lt => 7, ast.BinOp.Le => 8, ast.BinOp.Gt => 9, ast.BinOp.Ge => 10,
++        ast.BinOp.And => 11, ast.BinOp.Or => 12 }
++}
++fn leaf_miss() -> LeafShape { LeafShape { key: Vec.new(), ids: Vec.new(), result: 0 } }
++fn leaf_no_io(_salt: Vec<i64>, _shape: Vec<i64>, _payload: Vec<i64>) -> Vec<i64> { Vec.new() }
++
+ struct Checker {
+     tree: ast.Ast,
+     diags: Vec<token.Diag>,
+     functions: Vec<Signature>,
++    leaf_salt: Vec<i64>,
++    leaf_io: fn(Vec<i64>, Vec<i64>, Vec<i64>) -> Vec<i64>,
+     // The C symbols of the `pub extern "C"` functions.
+     exports: Vec<String>,
+     methods: Vec<Method>,
+@@ -1410,6 +1451,104 @@
+         }
+     }
+ 
++    // Refuse everything except a pure single tail expression involving
++    // primitive parameters, integer/bool/char literals and builtin ops.
++    // In particular, no calls, casts, assignments, globals, control flow,
++    // generic/foreign/async/unsafe function, aliases, moves or captures.
++    fn leaf_shape(&self, i: u64) -> LeafShape {
++        let sig = self.functions[i];
++        if sig.foreign || sig.unsafe_fn || sig.is_async || self.generic_of(i) != ast.none_id() || !leaf_scalar(sig.ret) { return leaf_miss(); }
++        let f = self.tree.fns[sig.node as u64];
++        if f.receiver != 0 || f.exported || f.generics.len() != 0 || f.params.len() != sig.params.len() || f.params.len() > 32 { return leaf_miss(); }
++        let block = self.tree.blocks[f.body as u64];
++        if block.stmts.len() != 0 || !block.has_tail || block.unsafe_reason.len() != 0 { return leaf_miss(); }
++        let mut key = LeafBytes { data: Vec.new() };
++        key.text(f.name);
++        key.word(ty_code(sig.ret) as u64);
++        key.word(f.params.len());
++        let mut names: Vec<String> = Vec.new();
++        let mut k: u64 = 0;
++        while k < f.params.len() {
++            if !leaf_scalar(sig.params[k]) { return leaf_miss(); }
++            let p = self.tree.params[f.params[k] as u64];
++            for n in names { if n == p.name { return leaf_miss(); } }
++            if p.name.len() > 256 { return leaf_miss(); }
++            key.text(p.name);
++            key.word(ty_code(sig.params[k]) as u64);
++            key.byte(if p.mutable { 1 } else { 0 });
++            names.push(p.name);
++            k += 1;
++        }
++        let mut stack = Vec.from([block.tail]);
++        let mut ids: Vec<u32> = Vec.new();
++        while stack.len() > 0 {
++            if ids.len() >= 128 { return leaf_miss(); }
++            let id = stack[stack.len() - 1]; stack.pop();
++            if id as u64 >= self.tree.exprs.len() || has_id(ids, id) { return leaf_miss(); }
++            ids.push(id);
++            match self.tree.exprs[id as u64].kind {
++                ast.EKind.Int(lo, hi) => { key.byte(1); key.word(lo); key.word(hi); },
++                ast.EKind.Bool(v) => { key.byte(2); key.byte(if v { 1 } else { 0 }); },
++                ast.EKind.Char(v) => { key.byte(3); key.word(v as u64); },
++                ast.EKind.Ident(n) => {
++                    let mut found = false;
++                    let mut pi: u64 = 0;
++                    while pi < names.len() { if names[pi] == n { found = true; break; } pi += 1; }
++                    if !found { return leaf_miss(); }
++                    key.byte(4); key.word(pi);
++                },
++                ast.EKind.Unary(op, child) => { key.byte(5); key.byte(if op == ast.UnOp.Neg { 0 } else { 1 }); stack.push(child); },
++                ast.EKind.Binary(op, lhs, rhs) => { key.byte(6); key.byte(leaf_bin(op)); stack.push(rhs); stack.push(lhs); },
++                _ => { return leaf_miss(); },
++            }
++        }
++        LeafShape { key: key.data, ids: ids, result: ty_code(sig.ret) }
++    }
++
++    fn leaf_groups(&self) -> Vec<LeafGroup> {
++        let mut groups: Vec<LeafGroup> = Vec.new();
++        if self.leaf_salt.len() != 64 || self.want_shown || self.raw_ok || self.no_core || self.diags.len() != 0 { return groups; }
++        let mut g = leaf_group(0);
++        let mut i: u64 = 0;
++        while i < self.functions.len() {
++            let m = lookup_mod(self.fn_mod, self.functions[i].node);
++            let leaf = self.leaf_shape(i);
++            if leaf.ids.len() != 0 {
++                if g.mod_index != m || g.functions.len() >= 64 || g.ids.len() + leaf.ids.len() > 4096 || g.key.len() + leaf.key.len() > 262144 {
++                    if g.functions.len() > 0 { groups.push(g); }
++                    g = leaf_group(m);
++                }
++                g.key.word(leaf.key.len());
++                for v in leaf.key { g.key.byte(v); }
++                g.functions.push(i);
++                g.roots.push(g.ids.len()); g.returns.push(leaf.result);
++                for id in leaf.ids { g.ids.push(id); }
++            }
++            i += 1;
++        }
++        if g.functions.len() > 0 { groups.push(g); }
++        groups
++    }
++
++    fn use_leaf_group(&mut self, g: LeafGroup) -> bool {
++        let p = self.leaf_io(self.leaf_salt, g.key.data, Vec.new());
++        if p.len() != g.ids.len() { return false; }
++        for v in p { if v < 0 || v > 11 || !leaf_code(v as u32) { return false; } }
++        let mut i: u64 = 0;
++        while i < g.roots.len() { if p[g.roots[i]] != g.returns[i] as i64 { return false; } i += 1; }
++        i = 0;
++        while i < g.ids.len() { self.types[g.ids[i] as u64] = p[i] as u32; i += 1; }
++        true
++    }
++
++    fn put_leaf_group(&self, g: LeafGroup) {
++        let mut payload: Vec<i64> = Vec.new();
++        for id in g.ids { let t = self.types[id as u64]; if !leaf_code(t) { return; } payload.push(t as i64); }
++        let mut i: u64 = 0;
++        while i < g.roots.len() { if payload[g.roots[i]] != g.returns[i] as i64 { return; } i += 1; }
++        self.leaf_io(self.leaf_salt, g.key.data, payload);
++    }
++
+     fn check_fn(&mut self, index: u64) {
+         let sig = self.functions[index];
+         if sig.foreign { return; }
+@@ -5787,11 +5926,37 @@
+             self.cur_mod = 0;
+             self.diag(String.from("T0012"), String.from("missing depart entry point"), token.Span { start: 0, end: 0 });
+         }
++        // Always register and validate all actual signatures first. Only
++        // independent positive scalar bodies may skip the body checker.
++        // Misses retain the original check order and diagnostic behavior.
++        let groups = self.leaf_groups();
++        let mut skipped: Vec<bool> = Vec.new();
++        let mut hits: Vec<bool> = Vec.new();
++        if groups.len() > 0 {
++            let mut si: u64 = 0;
++            while si < self.functions.len() { skipped.push(false); si += 1; }
++            for g in groups {
++                let hit = self.use_leaf_group(g);
++                hits.push(hit);
++                if hit { for f in g.functions { skipped[f] = true; } }
++            }
++        }
+         i = 0;
+         while i < self.functions.len() {
+-            self.check_fn(i);
++            if i < skipped.len() && skipped[i] {
++                let sig = self.functions[i];
++                self.cur_mod = lookup_mod(self.fn_mod, sig.node);
++                self.cur_body = sig.node as u64;
++                self.ret = sig.ret;
++                self.unsafe_depth = 0;
++                self.locals = Vec.new();
++            } else { self.check_fn(i); }
+             i += 1;
+         }
++        if self.diags.len() == 0 {
++            let mut ci: u64 = 0;
++            while ci < groups.len() { if !hits[ci] { self.put_leaf_group(groups[ci]); } ci += 1; }
++        }
+         self.check_trait_defaults();
+         i = 0;
+         while i < self.methods.len() {
+@@ -5872,6 +6037,14 @@
+ }
+ 
+ fn check_with_flags(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool, raw_ok: bool, no_core: bool, loaded: bool) -> Typed {
++    check_with_leaf(tree, resolved, marks, owners, names, want_shown, raw_ok, no_core, loaded, Vec.new(), leaf_no_io)
++}
++
++pub fn check_program_leaf_flags(tree: ast.Ast, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, raw_ok: bool, no_core: bool, salt: Vec<i64>, leaf_io: fn(Vec<i64>, Vec<i64>, Vec<i64>) -> Vec<i64>) -> Typed {
++    check_with_leaf(tree, true, marks, owners, names, false, raw_ok, no_core, true, salt, leaf_io)
++}
++
++fn check_with_leaf(tree: ast.Ast, resolved: bool, marks: Vec<u64>, owners: Vec<u64>, names: Vec<String>, want_shown: bool, raw_ok: bool, no_core: bool, loaded: bool, leaf_salt: Vec<i64>, leaf_io: fn(Vec<i64>, Vec<i64>, Vec<i64>) -> Vec<i64>) -> Typed {
+     let mut types: Vec<u32> = Vec.new();
+     let mut shown: Vec<String> = Vec.new();
+     let mut n: u64 = 0;
+@@ -5887,6 +6060,8 @@
+         tree: tree,
+         diags: Vec.new(),
+         functions: Vec.new(),
++        leaf_salt: leaf_salt,
++        leaf_io: leaf_io,
+         exports: Vec.new(),
+         methods: Vec.new(),
+         traits: Vec.new(),
+--- a/selfhost/src/driver.carriage
++++ b/selfhost/src/driver.carriage
+@@ -19,6 +19,7 @@
+ board clib;
+ board incremental;
+ board parsedcache;
++board cache_raw;
+ 
+ // The libraries a compile uses, found once per run (`find_libs`).
+ pub struct Libs {
+@@ -419,7 +420,7 @@
+         module_names.push(loader.text(out.names.get(mn)));
+         mn += 1;
+     }
+-    let checked = check.check_program_flags(program, resolved.marks, resolved.owners, module_names, found.unstable_raw, found.no_core);
++    let checked = check.check_program_leaf_flags(program, resolved.marks, resolved.owners, module_names, found.unstable_raw, found.no_core, cache.salt, |salt: Vec<i64>, shape: Vec<i64>, payload: Vec<i64>| cache_raw.leaf_io(salt, shape, payload));
+     // What name resolution let pass (T0033) is reported with the checker's.
+     let mut errors = resolved.diags;
+     let mut efiles = resolved.files;
+--- a/selfhost/src/cache_raw.carriage
++++ b/selfhost/src/cache_raw.carriage
+@@ -122,3 +122,24 @@
+         }
+     }
+ }
++
++// Independent typed leaf groups have their own namespace. The actual
++// checker supplies a complete bounded shape with primitive signatures.
++pub fn leaf_io(salt: Vec<i64>, shape: Vec<i64>, payload: Vec<i64>) -> Vec<i64> {
++    if salt.len() != 64 || shape.len() == 0 || shape.len() > 524288 { return Vec.new(); }
++    unsafe("starts cache digest") { loco_sha_init(); };
++    field(salt); field(bytes(String.from("checked-leaf-group-v1"))); field(shape);
++    let key = digest_finish();
++    let magic = Vec.from([84, 82, 76, 69, 65, 70, 49, 10]);
++    if payload.len() == 0 {
++        let hit = get(key);
++        if hit.found && hit.bytes.len() > magic.len() && eq(part(hit.bytes, 0, magic.len()), magic) {
++            return part(hit.bytes, magic.len(), hit.bytes.len());
++        }
++    } else {
++        let mut record = magic;
++        for b in payload { record.push(b); }
++        put(key, record);
++    }
++    Vec.new()
++}
+--- a/scripts/train_incremental_check.py
++++ b/scripts/train_incremental_check.py
+@@ -43,7 +43,7 @@
+     def train(self, command, *args, **kwargs):
+         return self.run_train(command, "--backend", "native", "--incremental", *args, **kwargs)
+ 
+-    def records(self, directory=None, *, graphs=False, parsed=False):
++    def records(self, directory=None, *, graphs=False, parsed=False, leaf=False):
+         directory = directory or self.cache
+         if not directory.exists():
+             return {}
+@@ -60,7 +60,8 @@
+             payload = data[129:]
+             is_graph = payload.startswith(b"TRGRAPH1")
+             is_parsed = payload.startswith(b"TRAST1")
+-            if (graphs and is_graph) or (parsed and is_parsed) or (not graphs and not parsed and not is_graph and not is_parsed):
++            is_leaf = payload.startswith(b"TRLEAF1\n")
++            if (graphs and is_graph) or (parsed and is_parsed) or (leaf and is_leaf) or (not graphs and not parsed and not leaf and not is_graph and not is_parsed and not is_leaf):
+                 out[p.name] = (p.stat().st_mtime_ns, data)
+         return out
+ 
+@@ -190,6 +191,45 @@
+         self.assertEqual(record.read_bytes(), valid)
+         self.assertEqual(before, self.records())
+ 
++    def test_independent_checked_scalar_leaf_groups(self):
++        util = self.project / "src/util.carriage"
++        other = self.project / "src/other.carriage"
++        util.write_text("carriage util;\npub fn f(a: i64, b: i64) -> i64 { a * 2 + b }\npub fn good(a: u64) -> bool { a > 2 }\n")
++        other.write_text("carriage other;\npub fn g(a: i64) -> i64 { a + 5 }\n")
++        self.main.write_text("board util;\nboard other;\ndepart { say(util.f(9, other.g(3))); say(util.good(9)); }\n")
++        def warm(): return self.train("depart", "--release", "-q")
++        def cold(): return self.run_train("depart", "--backend", "native", "--no-incremental", "--release", "-q")
++        expected = b"26\ntrue\n"
++        self.assertEqual(warm().stdout, expected)
++        first = self.records(leaf=True)
++        self.assertGreaterEqual(len(first), 2)
++        self.assertEqual(warm().stdout, expected)
++        self.assertEqual(first, self.records(leaf=True))
++        # A changed entry module changes global arena indexes, so the two
++        # unchanged leaf groups must be remapped and the executable must agree.
++        self.main.write_text("board util;\nboard other;\ndepart { let k = 2; let n = k * 4; say(util.f(9, other.g(3)) + n); say(util.good(9)); }\n")
++        a = warm(); b = cold()
++        self.assertEqual(a.stdout, b"34\ntrue\n")
++        self.assertEqual((a.stdout, a.stderr), (b.stdout, b.stderr))
++        self.assertTrue(all(self.records(leaf=True)[k] == v for k,v in first.items()))
++        # Make whole-project positive lookup miss, then corrupt every leaf
++        # record with a valid envelope but invalid type codes/counts.
++        for k in list(self.records()) + list(self.records(graphs=True)):
++            (self.cache/k).unlink()
++        for k, (_, data) in first.items():
++            payload = b"TRLEAF1\n" + (b"\xff" * (len(data[129:]) - 8))
++            digest = hashlib.sha256(len(payload).to_bytes(8, "little") + payload).hexdigest()
++            (self.cache/k).write_bytes(k.encode()+digest.encode()+b"\n"+payload)
++        a=warm(); b=cold(); self.assertEqual((a.stdout,a.stderr),(b.stdout,b.stderr))
++        for k, (_, data) in first.items(): self.assertEqual((self.cache/k).read_bytes(),data)
++        # A changed signature/body is not allowed to reuse an old proof. The
++        # warm diagnostic must exactly match the ordinary cold checker.
++        util.write_text("carriage util;\npub fn f(a: i64, b: i64) -> i64 { true }\npub fn good(a: u64) -> bool { a > 2 }\n")
++        a = self.train("inspect", "--message-format", "json", success=False)
++        b = self.run_train("inspect", "--backend", "native", "--no-incremental", "--message-format", "json", success=False)
++        self.assertNotEqual(a.returncode,0)
++        self.assertEqual((a.returncode,a.stdout,a.stderr),(b.returncode,b.stdout,b.stderr))
++
+     def test_independent_parsed_module_records_and_corruption(self):
+         util = self.project / "src/util.carriage"
+         support = self.project / "src/support.carriage"
