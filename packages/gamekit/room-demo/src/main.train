@@ -3,68 +3,68 @@ board game_collision;
 board game_loop;
 board game_raylib;
 
-fn render_point(p:game_math.Vec3)->game_raylib.Point3 {
-    game_raylib.point(p.x as f32,p.y as f32,p.z as f32)
+fn render_point(p: game_math.Vec3) -> game_raylib.Point3 {
+    game_raylib.point(p.x as f32, p.y as f32, p.z as f32)
 }
-fn inside_wall(p:game_math.Vec3)->bool {
+fn inside_wall(p: game_math.Vec3) -> bool {
     // Pad the wall's footprint by the player's radius.
-    p.x>=-1.3&&p.x<=1.3&&p.z>=-1.3&&p.z<=1.3
+    p.x >= -1.3 && p.x <= 1.3 && p.z >= -1.3 && p.z <= 1.3
 }
 depart {
     unsafe("raylib window and drawing calls stay on the main thread with balanced lifecycle") {
-        if !game_raylib.open(800,450,"Train GameKit 3D") {say("window initialization failed");return;}
+        if !game_raylib.open(800, 450, "Train GameKit 3D") { say("window initialization failed"); return; }
         game_raylib.target_fps(60);
-        let fixed=match game_loop.fixed_step(10000000,100000000,10) {Option.Some(v)=>v,Option.None=>{game_raylib.close();return;}};
-        let mut clock=fixed;
-        let mut pos=game_math.vec3(0.0,1.4,5.0);
-        let mut angle=0.0;
-        let wall_box=game_collision.Aabb3 {low:game_math.vec3(-1.0,0.0,-1.0),high:game_math.vec3(1.0,2.0,1.0)};
-        let target_box=game_collision.Aabb3 {low:game_math.vec3(2.5,0.0,-4.5),high:game_math.vec3(3.5,1.0,-3.5)};
+        let fixed = match game_loop.fixed_step(10000000, 100000000, 10) { Option.Some(v) => v, Option.None => { game_raylib.close(); return; } };
+        let mut clock = fixed;
+        let mut pos = game_math.vec3(0.0, 1.4, 5.0);
+        let mut angle = 0.0;
+        let wall_box = game_collision.Aabb3 { low: game_math.vec3(-1.0, 0.0, -1.0), high: game_math.vec3(1.0, 2.0, 1.0) };
+        let target_box = game_collision.Aabb3 { low: game_math.vec3(2.5, 0.0, -4.5), high: game_math.vec3(3.5, 1.0, -3.5) };
         while !game_raylib.should_close() {
-            let raw_dt=game_raylib.frame_time() as f64;
-            let dt = if game_math.finite(raw_dt) {game_math.min(0.1,game_math.max(0.0,raw_dt))} else {0.0};
-            let frame=clock.advance((dt*1000000000.0) as u64);
+            let raw_dt = game_raylib.frame_time() as f64;
+            let dt = if game_math.finite(raw_dt) { game_math.min(0.1, game_math.max(0.0, raw_dt)) } else { 0.0 };
+            let frame = clock.advance((dt * 1000000000.0) as u64);
             for i in 0..frame.steps {
-                let h=clock.step_seconds();
-                if game_raylib.key_down(game_raylib.key_left()) {angle-=h*2.0;}
-                if game_raylib.key_down(game_raylib.key_right()) {angle+=h*2.0;}
-                if angle>6.283185307179586 {angle-=6.283185307179586;}
-                if angle < -6.283185307179586 {angle+=6.283185307179586;}
-                let t=match game_math.sin_cos(angle) {Option.Some(v)=>v,Option.None=>{game_raylib.close();return;}};
-                let forward=game_math.vec3(t.sin,0.0,-t.cos);
-                let right=game_math.vec3(t.cos,0.0,t.sin);
-                let mut move=game_math.vec3(0.0,0.0,0.0);
-                if game_raylib.key_down(game_raylib.key_w()) {move=game_math.add3(move,forward);}
-                if game_raylib.key_down(game_raylib.key_s()) {move=game_math.sub3(move,forward);}
-                if game_raylib.key_down(game_raylib.key_d()) {move=game_math.add3(move,right);}
-                if game_raylib.key_down(game_raylib.key_a()) {move=game_math.sub3(move,right);}
+                let h = clock.step_seconds();
+                if game_raylib.key_down(game_raylib.key_left()) { angle -= h * 2.0; }
+                if game_raylib.key_down(game_raylib.key_right()) { angle += h * 2.0; }
+                if angle>6.283185307179586 { angle -= 6.283185307179586; }
+                if angle < -6.283185307179586 { angle += 6.283185307179586; }
+                let t = match game_math.sin_cos(angle) { Option.Some(v) => v, Option.None => { game_raylib.close(); return; } };
+                let forward = game_math.vec3(t.sin, 0.0, -t.cos);
+                let right = game_math.vec3(t.cos, 0.0, t.sin);
+                let mut move = game_math.vec3(0.0, 0.0, 0.0);
+                if game_raylib.key_down(game_raylib.key_w()) { move = game_math.add3(move, forward); }
+                if game_raylib.key_down(game_raylib.key_s()) { move = game_math.sub3(move, forward); }
+                if game_raylib.key_down(game_raylib.key_d()) { move = game_math.add3(move, right); }
+                if game_raylib.key_down(game_raylib.key_a()) { move = game_math.sub3(move, right); }
                 match game_math.normalize3(move) {
-                    Option.Some(v)=>{
-                        let p=game_math.add3(pos,game_math.scale3(v,3.0*h));
-                        if !inside_wall(p)&&game_math.abs(p.x)<7.5&&game_math.abs(p.z)<7.5 {pos=p;}
+                    Option.Some(v) => {
+                        let p = game_math.add3(pos, game_math.scale3(v, 3.0 * h));
+                        if !inside_wall(p) && game_math.abs(p.x)<7.5 && game_math.abs(p.z)<7.5 { pos = p; }
                     },
-                    Option.None=>{},
+                    Option.None => {},
                 }
             }
-            let trig=match game_math.sin_cos(angle) {Option.Some(v)=>v,Option.None=>{game_raylib.close();return;}};
-            let forward=game_math.vec3(trig.sin,-0.12,-trig.cos);
-            let ray=game_collision.Ray3 {origin:pos,direction:forward};
-            let hit=match game_collision.ray_aabb(ray,target_box,12.0) {
-                Option.Some(t)=> {
-                    match game_collision.ray_aabb(ray,wall_box,t.distance) {Option.Some(_)=>false,Option.None=>true}
+            let trig = match game_math.sin_cos(angle) { Option.Some(v) => v, Option.None => { game_raylib.close(); return; } };
+            let forward = game_math.vec3(trig.sin, -0.12, -trig.cos);
+            let ray = game_collision.Ray3 { origin: pos, direction: forward };
+            let hit = match game_collision.ray_aabb(ray, target_box, 12.0) {
+                Option.Some(t) => {
+                    match game_collision.ray_aabb(ray, wall_box, t.distance) { Option.Some(_) => false, Option.None => true }
                 },
-                Option.None=>false,
+                Option.None => false,
             };
-            let color=if hit {game_raylib.rgba(78,232,164,255)} else {game_raylib.rgba(238,172,67,255)};
-            game_raylib.begin_frame(game_raylib.rgba(18,26,43,255));
-            game_raylib.begin_camera(game_raylib.Camera {position:render_point(pos),target:render_point(game_math.add3(pos,forward)),up:game_raylib.point(0.0,1.0,0.0),fovy:65.0});
-            game_raylib.grid(16,1.0);
-            game_raylib.cube(game_raylib.point(0.0,1.0,0.0),game_raylib.point(2.0,2.0,2.0),game_raylib.rgba(56,103,175,255));
-            game_raylib.cube_wires(game_raylib.point(0.0,1.0,0.0),game_raylib.point(2.0,2.0,2.0),game_raylib.rgba(150,205,250,255));
-            game_raylib.cube(game_raylib.point(3.0,0.5,-4.0),game_raylib.point(1.0,1.0,1.0),color);
+            let color = if hit { game_raylib.rgba(78, 232, 164, 255) } else { game_raylib.rgba(238, 172, 67, 255) };
+            game_raylib.begin_frame(game_raylib.rgba(18, 26, 43, 255));
+            game_raylib.begin_camera(game_raylib.Camera { position: render_point(pos), target: render_point(game_math.add3(pos, forward)), up: game_raylib.point(0.0, 1.0, 0.0), fovy: 65.0 });
+            game_raylib.grid(16, 1.0);
+            game_raylib.cube(game_raylib.point(0.0, 1.0, 0.0), game_raylib.point(2.0, 2.0, 2.0), game_raylib.rgba(56, 103, 175, 255));
+            game_raylib.cube_wires(game_raylib.point(0.0, 1.0, 0.0), game_raylib.point(2.0, 2.0, 2.0), game_raylib.rgba(150, 205, 250, 255));
+            game_raylib.cube(game_raylib.point(3.0, 0.5, -4.0), game_raylib.point(1.0, 1.0, 1.0), color);
             game_raylib.end_camera();
-            game_raylib.text("Train GameKit | WASD move | arrows turn | ESC quit",20,20,18,game_raylib.rgba(230,235,245,255));
-            game_raylib.text("+",395,215,20,game_raylib.rgba(230,235,245,255));
+            game_raylib.text("Train GameKit | WASD move | arrows turn | ESC quit", 20, 20, 18, game_raylib.rgba(230, 235, 245, 255));
+            game_raylib.text("+", 395, 215, 20, game_raylib.rgba(230, 235, 245, 255));
             game_raylib.end_frame();
         }
         game_raylib.close();
