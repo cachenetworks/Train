@@ -19,7 +19,12 @@ minor versions may contain breaking changes.
   exhausting memory; a Linux test explicitly launches with unlimited stack.
 - Experimental paired results and negative evidence are documented in
   benches/incremental, benches/decimal and benches/decimal-reciprocal.
-  Integrated fixed-point, correctness, security and platform gates pending.
+  Integrated native formatting improved 1.45–1.48×; all eight checked Rust
+  LLVM comparisons passed both pinned cohorts. The opt-in warm cache gains
+  come with mixed edited-project costs, including slower LLVM private edits;
+  the default remains uncached. See BENCHMARKS.md for all wins and losses.
+  Exact fixed-point, correctness and focused safety checks passed locally;
+  hosted platform gates remain mandatory.
 
 ## [2.5.9] - 2027-01-01
 
