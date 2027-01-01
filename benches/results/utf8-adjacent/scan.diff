@@ -1,0 +1,97 @@
+--- perf259/selfhost/src/llvm.carriage	2027-01-01 13:53:34.124544823 +1100
++++ perf259-scan-experiment/llvm.carriage	2027-01-01 14:10:03.063484755 +1100
+@@ -6049,27 +6049,25 @@
+ 
+     // Recognize only a checked builtin push of a Unicode scalar literal on
+     // a plain owned local. No arbitrary receiver/argument is evaluated early.
+-    fn literal_push(&self, sid: u32) -> LiteralPush {
++    fn literal_push_expr(&self, e: u32) -> LiteralPush {
+         let none = LiteralPush { local: ast.none_id(), cp: 0 };
+-        match self.tree.stmts[sid as u64].kind {
+-            ast.SKind.ExprStmt(e) => {
+-                match self.tree.exprs[e as u64].kind {
+-                    ast.EKind.MethodCall(recv, name, args) => {
+-                        if name != String.from("push") || args.len() != 1 { return none; }
+-                        if self.types[recv as u64] != 3 || self.emeth_index(3, name) != ast.none_id() { return none; }
++        match self.tree.exprs[e as u64].kind {
++            ast.EKind.MethodCall(recv, name, args) => {
++                // Test cheap type and arity predicates before allocating
++                // a comparison string or searching the method table.
++                if args.len() != 1 || self.types[recv as u64] != 3 { return none; }
++                if name != String.from("push") { return none; }
++                match self.tree.exprs[args[0] as u64].kind {
++                    ast.EKind.Char(cp) => {
++                        if cp > 1114111 || (cp >= 55296 && cp <= 57343) { return none; }
+                         match self.tree.exprs[recv as u64].kind {
+                             ast.EKind.Ident(n) => {
+                                 let li = self.find_local(n);
+                                 if li == ast.none_id() { return none; }
+                                 let l = self.locals[li as u64];
+-                                if !l.owned || l.inline_len != 0 || l.value.kind != 3 { return none; }
+-                                match self.tree.exprs[args[0] as u64].kind {
+-                                    ast.EKind.Char(cp) => {
+-                                        if cp > 1114111 || (cp >= 55296 && cp <= 57343) { return none; }
+-                                        return LiteralPush { local: li, cp: cp };
+-                                    },
+-                                    _ => {},
+-                                }
++                                if !l.owned || l.inline_len != 0 || l.value.kind != 3 ||
++                                    self.emeth_index(3, name) != ast.none_id() { return none; }
++                                return LiteralPush { local: li, cp: cp };
+                             },
+                             _ => {},
+                         }
+@@ -6082,16 +6080,22 @@
+         none
+     }
+ 
++    fn literal_push(&self, sid: u32) -> LiteralPush {
++        match self.tree.stmts[sid as u64].kind {
++            ast.SKind.ExprStmt(e) => self.literal_push_expr(e),
++            _ => LiteralPush { local: ast.none_id(), cp: 0 },
++        }
++    }
++
+     // Adjacent literal pushes have no externally observable intermediate
+     // operation. Keep the checked slot lookup/reservation and exact UTF-8
+     // byte order, but append a bounded constant only once. Never cross any
+     // other statement, receiver, debug/unsafe boundary or generic context.
+-    fn literal_push_run(&mut self, block: u32, at: u64, sid: u32) -> u64 {
+-        if self.lib || self.loc.debug || self.tnames.len() != 0 { return 0; }
+-        let first = self.literal_push(sid);
++    fn literal_push_run(&mut self, block: u32, at: u64, e: u32) -> u64 {
++        let first = self.literal_push_expr(e);
+         if first.local == ast.none_id() { return 0; }
+         let b = self.tree.blocks[block as u64];
+-        if b.unsafe_reason.len() != 0 || at + 1 >= b.stmts.len() { return 0; }
++        if at + 1 >= b.stmts.len() { return 0; }
+         let mut count: u64 = 1;
+         let mut cps: Vec<u32> = Vec.from([first.cp]);
+         while count < 64 && at + count < b.stmts.len() {
+@@ -6110,15 +6114,24 @@
+         let base = self.locals.len();
+         let tw = self.tail_want;
+         self.tail_want = ast.none_id();
++        let group_literals = !self.lib && !self.loc.debug && self.tnames.len() == 0 && b.unsafe_reason.len() == 0;
++        let total = b.stmts.len();
+         let mut index: u64 = 0;
+         let mut skip: u64 = 0;
+         for sid in b.stmts.slice(0, b.stmts.len()) {
+             let at = index;
+             index += 1;
+             if skip > 0 { skip -= 1; continue; }
+-            let grouped = self.literal_push_run(id, at, sid);
+-            if grouped > 0 { skip = grouped - 1; continue; }
+             let stmt = self.tree.stmts[sid as u64];
++            if group_literals && index < total {
++                match stmt.kind {
++                    ast.SKind.ExprStmt(e) => {
++                        let grouped = self.literal_push_run(id, at, e);
++                        if grouped > 0 { skip = grouped - 1; continue; }
++                    },
++                    _ => {},
++                }
++            }
+             let smark = self.pending.len();
+             if self.dsp != 0 {
+                 // An expression statement's span may begin before its expression.
