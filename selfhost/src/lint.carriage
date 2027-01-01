@@ -19,9 +19,9 @@ carriage lint;
 // and the caller reports the file as unsupported instead of printing lints
 // that might differ; no known input does.
 //
-// Name spans are not stored in the arena, so they are recovered from the
-// token stream: the identifier after `let [mut]`, `fn`, `struct`, `enum`,
-// `trait` or `signal`.
+// Function and local declaration names use the parser-recorded source span.
+// Generated task bindings and other items without a precise span recover
+// their name from the token stream.
 board token;
 board ast;
 board loader;
@@ -255,6 +255,24 @@ impl Linter {
         let mut i = self.tok_ix(from);
         let limit = i + 12;
         if which == 6 { i += 1; }
+        // Lowered task handles can lack a recorded name span. In the
+        // alternate immutable binding spelling, the name follows const.
+        if which == 4 && i + 1 < self.toks.len() {
+            match self.toks[i].kind {
+                token.TokKind.Ident(n) => {
+                    if n == String.from("const") {
+                        let t = self.toks[i + 1];
+                        match t.kind {
+                            token.TokKind.Ident(name) => {
+                                return Found { ok: true, start: t.span.start, end: t.span.end };
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         if which <= 3 || which == 4 {
             // Find the keyword.
             let mut seen = false;
@@ -312,6 +330,29 @@ impl Linter {
             self.unsupported(String.from("a declaration's name does not match its tokens"));
         }
         f
+    }
+
+    // Parser-recorded spans stay precise for contextual aliases, type-first
+    // declarations and repeated names. Validate against the original token,
+    // rather than guessing from a word that might occur in a comment.
+    // Lowered nodes can carry the whole declaration span, so fall back to
+    // the original token recovery for those nodes only.
+    fn recorded_name(&mut self, span: token.Span, from: u64, which: u32, name: String) -> Found {
+        let i = self.tok_ix(span.start);
+        if i < self.toks.len() {
+            let t = self.toks[i];
+            if t.span.start == span.start && t.span.end == span.end {
+                match t.kind {
+                    token.TokKind.Ident(n) => {
+                        if n == name {
+                            return Found { ok: true, start: span.start, end: span.end };
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.locate(from, which, name)
     }
 
     // ---- exact expression extents ----
@@ -655,7 +696,7 @@ impl Linter {
 
     fn function(&mut self, id: u64) {
         let f = self.a.fns[id];
-        let nm = self.locate(f.span.start, 0, f.name);
+        let nm = self.recorded_name(self.a.fn_names[id], f.span.start, 0, f.name);
         self.check_fn_name(f.name, nm);
         let mut names: Vec<String> = Vec.new();
         let mut k: u64 = 0;
@@ -746,6 +787,19 @@ impl Linter {
     // L0002, with the fix that deletes `mut` and the whitespace after it.
     fn unused_mut(&mut self, v: Var, name: String) {
         let head = self.bytes(v.let_start, v.name_start);
+        // Alternate surface spellings need advice that matches the source.
+        // The parser has already established that this binding is mutable.
+        // Replace only the contextual var token; keep comments and spacing.
+        if has_prefix(head, Vec.from([118, 97, 114])) {
+            let msg: String = "variable `{name}` is mutable but never changed";
+            self.warn_fix(2, msg, v.name_start, v.name_end, String.from("replace `var` with `const`"), v.let_start, v.let_start + 3, String.from("const"));
+            return;
+        }
+        if !has_prefix(head, Vec.from([108, 101, 116])) {
+            let msg: String = "variable `{name}` is mutable but never changed";
+            self.warn(2, msg, v.name_start, v.name_end, String.from("use an immutable `let` binding"));
+            return;
+        }
         // `head.find("mut")`
         let mut at: i64 = -1;
         let mut i: u64 = 0;
@@ -806,7 +860,7 @@ impl Linter {
         // source: it is tracked but never linted, as in trainc.
         let mut f = Found { ok: false, start: l.span.start, end: l.span.start };
         // So does every binding a lowering generates (`@handle`, `@input`).
-        if !ast.has_prefix(l.name, String.from("@")) { f = self.locate(l.span.start, 4, l.name); }
+        if !ast.has_prefix(l.name, String.from("@")) { f = self.recorded_name(self.a.let_names[li], l.span.start, 4, l.name); }
         self.vars.push(Var {
             name: l.name,
             name_start: f.start,
