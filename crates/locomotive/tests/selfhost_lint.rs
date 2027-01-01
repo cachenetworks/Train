@@ -159,6 +159,11 @@ const SNIPPETS: &[&str] = &[
     "depart { let myValue = 1; say(myValue); }",
     "fn ok() -> bool { true }\ndepart { let b = ok(); if b == true { say(1); } if ok() != true { say(2); } }",
     "depart { let f: fn(i64) -> i64 = |x| x + 1; say(f(2)); }",
+    // Contextual declarations retain exact name spans and lint semantics.
+    "i64 BadName(i64 a) { return a; }\ndepart { i64 BadName = 1; say(BadName); }",
+    "function BadName(x: i64): i64 { return x; }\nfunc OtherName(x i64) i64 { return x; }\ndef ThirdName(x: i64) -> i64 { return x; }\ndepart { var /* mut stays in comment */ MixedCase = 1; const StillUnused = 2; say(MixedCase); }",
+    "fn function() {}\ndepart { let var = 1; var const = 2; const def = 3; const++; say(var + const + def); }",
+    "async fn worker(n: i64) -> i64 { n }\ndepart { const TaskHandle = spawn worker(1); say(await TaskHandle); }",
     // Closure statements, lowered by both parsers to hidden bindings and a
     // block per call: captures count as uses, hidden names are never linted.
     "depart { let k = 3; let unused = 4; let add = |x| x + k; say(add(1)); say(add(2)); }",

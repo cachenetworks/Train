@@ -52,6 +52,18 @@ fn unused_mut() {
 }
 
 #[test]
+fn alternate_mutability_advice() {
+    let src = "depart { var /* mut stays in comment */ x = 4; say(x); }";
+    assert_eq!(codes(src), vec!["L0002"]);
+    assert_eq!(fixed(src), "depart { const /* mut stays in comment */ x = 4; say(x); }");
+    let typed = "depart { i64 x = 4; say(x); }";
+    let lints = run(typed);
+    assert_eq!(lints[0].diagnostic.help.as_deref(), Some("use an immutable `let` binding"));
+    assert!(lints[0].fix.is_none());
+    assert_eq!(codes("depart { var x = 4; x++; say(x); }"), Vec::<&str>::new());
+}
+
+#[test]
 fn naming() {
     assert_eq!(codes("fn DoIt() {}\ndepart { DoIt(); }"), vec!["L0003"]);
     assert_eq!(codes("struct point { x: i32 }\ndepart {}"), vec!["L0004"]);

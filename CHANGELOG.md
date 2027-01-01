@@ -15,6 +15,9 @@ minor versions may contain breaking changes.
 - Both frontends lower the alternatives to existing checked Train AST
   nodes. Preserve original minus expressions, type checking, ownership,
   checked arithmetic and bounds. Formatter and editor treatment updated.
+- Inspector uses exact parser-recorded function and binding name spans for
+  every alternate spelling. Unused-mutability advice matches the spelling;
+  a `var` repair changes only the introductory token to `const`.
 - Five equivalent programs emit byte-identical LLVM IR; safety and
   compatibility cases cover both self-hosted and reference compilers.
   Local exact compiler bootstraps and two independent performance cohorts
