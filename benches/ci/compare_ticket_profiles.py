@@ -29,9 +29,18 @@ def run(label, selected):
     print(label,'filtered' if selected else 'all',len(names),f'{wall:.3f}s',flush=True)
     return {'wall_s':wall,'tickets':rows}
 report={'source_commit':a.source_commit,'cpu':a.cpu,'profiles':{k:{'sha256':hashlib.sha256(v.read_bytes()).hexdigest(),'runs':[]} for k,v in bins.items()},'flags':{'debug':'default Cargo dev','checked-opt':'Cargo release opt-level=1, debug-assertions=true, overflow-checks=true'},'selected':expected}
+def checkpoint():
+    # Partial evidence is deliberately distinct from the final complete report.
+    partial=a.report.with_suffix('.partial.json')
+    temp=partial.with_suffix('.tmp')
+    temp.write_text(json.dumps(report,indent=2)+'\n')
+    temp.replace(partial)
 for order in [('debug','checked-opt'),('checked-opt','debug')]:
-    for k in order: report['profiles'][k]['runs'].append(run(k,filters))
+    for k in order:
+        report['profiles'][k]['runs'].append(run(k,filters))
+        checkpoint()
 for k in bins: report['profiles'][k]['median_s']=statistics.median(x['wall_s'] for x in report['profiles'][k]['runs'])
+checkpoint()
 report['full_checked_opt']=run('checked-opt',[])
 a.report.write_text(json.dumps(report,indent=2)+'\n')
 print('median selected speedup',report['profiles']['debug']['median_s']/report['profiles']['checked-opt']['median_s'],flush=True)

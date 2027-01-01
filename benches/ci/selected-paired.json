@@ -1,0 +1,95 @@
+{
+  "source_commit": "ada0989b689323fdb9522f5c5f5d7b214deec67c",
+  "cpu": 0,
+  "profiles": {
+    "debug": {
+      "sha256": "3f99e7a87da77a3f24ac00d465a48c392ee3a9dcc43c8c8e017c6ad4f8921937",
+      "runs": [
+        {
+          "wall_s": 39.783549751,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "wall_s": 38.69141042,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        }
+      ],
+      "median_s": 39.237480085499996
+    },
+    "checked-opt": {
+      "sha256": "3a788aa7ea4c0e56c4a48c9152fe23eea6fe5ae49372901f5373fa827dbcbd35",
+      "runs": [
+        {
+          "wall_s": 4.230923027,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "wall_s": 3.832839117,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        }
+      ],
+      "median_s": 4.031881072
+    }
+  },
+  "flags": {
+    "debug": "default Cargo dev",
+    "checked-opt": "Cargo release opt-level=1, debug-assertions=true, overflow-checks=true"
+  },
+  "selected": [
+    "tests/check.ticket::test_missing_entry_point",
+    "tests/lexer.ticket::test_keyword_brace_eof",
+    "tests/parser.ticket::test_fn_and_depart"
+  ]
+}
