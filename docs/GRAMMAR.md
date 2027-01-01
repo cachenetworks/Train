@@ -132,7 +132,7 @@ value, and `x--y` still parses exactly as `x - -y`. Existing explicit moves,
 loans, typed conversions, overflow and bounds checks are unchanged. All
 syntax remains Train, with braces, Train types, and statement semicolons.
 
-### Compact name-first forms (candidate)
+### Compact name-first forms
 
 See [the compact notation RFC](rfcs/0006-compact-syntax.md). `name :: proc`
 is a function declaration; grouped parameters are bounded and each becomes

@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.5.8] - 2027-01-01 (candidate)
+## [2.5.8] - 2027-01-01
 
 - Optional compact name-first procedures, bounded grouped parameters, inferred
   mutable short bindings, and contextual checked Result propagation.

@@ -1,4 +1,4 @@
-# Compact contextual syntax (candidate)
+# Compact contextual syntax
 
 This independent Train design adds an optional, compact name-first surface
 notation inspired by the readability of Odin-style declarations. It does not
