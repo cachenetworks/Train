@@ -1,0 +1,328 @@
+{
+  "source_commit": "ada0989b689323fdb9522f5c5f5d7b214deec67c",
+  "cpu": 0,
+  "profiles": {
+    "debug": {
+      "sha256": "3f99e7a87da77a3f24ac00d465a48c392ee3a9dcc43c8c8e017c6ad4f8921937",
+      "runs": [
+        {
+          "wall_s": 39.783549751,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "wall_s": 38.69141042,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        }
+      ],
+      "median_s": 39.237480085499996
+    },
+    "checked-opt": {
+      "sha256": "3a788aa7ea4c0e56c4a48c9152fe23eea6fe5ae49372901f5373fa827dbcbd35",
+      "runs": [
+        {
+          "wall_s": 4.230923027,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        },
+        {
+          "wall_s": 3.832839117,
+          "tickets": [
+            {
+              "ticket": "tests/check.ticket::test_missing_entry_point",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+              "status": "passed"
+            },
+            {
+              "ticket": "tests/parser.ticket::test_fn_and_depart",
+              "status": "passed"
+            }
+          ]
+        }
+      ],
+      "median_s": 4.031881072
+    }
+  },
+  "flags": {
+    "debug": "default Cargo dev",
+    "checked-opt": "Cargo release opt-level=1, debug-assertions=true, overflow-checks=true"
+  },
+  "selected": [
+    "tests/check.ticket::test_missing_entry_point",
+    "tests/lexer.ticket::test_keyword_brace_eof",
+    "tests/parser.ticket::test_fn_and_depart"
+  ],
+  "full_checked_opt": {
+    "wall_s": 126.737197264,
+    "tickets": [
+      {
+        "ticket": "tests/check.ticket::test_missing_entry_point",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_inference_and_forward_calls",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_signed_and_unsigned_ranges",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_scope_and_assignment",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_call_and_return_mismatches",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_array_and_float_accepted",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_conditional_and_operator_errors",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_conditional_move",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_while_loop_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_while_loop_rejects_cross_iteration_move",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_loop_with_break_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_break_outside_loop_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_char_type_and_comparison",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_struct_literal_and_field_access",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_struct_missing_field_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_enum_payload_match_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_match_non_exhaustive_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_string_build_and_len_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_string_immutable_push_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_vec_from_and_len_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_vec_immutable_push_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_index_non_vec_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_range_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_slice_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_vec_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_string_elements_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_string_slice_needs_core",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_element_type_checked",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_non_collection_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_slice_write_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_slice_push_rejects",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_slice_arity_checked",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_for_array_accepts",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_cast_literal_out_of_range",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_cast_rejects_string",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/check.ticket::test_cast_chain_is_accepted",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_keyword_brace_eof",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_integer_underscores",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_operators",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_unterminated_string_reports",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_bad_char_reports",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/lexer.ticket::test_scalars",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_fn_and_depart",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_precedence",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_method_chain",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_if_else_tail",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_recovery_reports",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_struct_decl",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_enum_decl",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_struct_literal",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_array_literals",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_for_range",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_match_arms",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_trait_decl",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_impl_block",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_closures",
+        "status": "passed"
+      },
+      {
+        "ticket": "tests/parser.ticket::test_interpolated_string",
+        "status": "passed"
+      }
+    ]
+  }
+}
