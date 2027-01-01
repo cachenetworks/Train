@@ -244,3 +244,83 @@ tested workload, but multiple compiler phases dominate actual builds.
 Every sample and both tool identities are in
 `results/train-file-io-native-tool-cpu0.json` and
 `results/train-file-io-clang-tool-cpu0.json`.
+
+### Experimental LLVM frontend reuse (not a released claim)
+
+On the existing trusted Linux x86-64 opt-in cache path, `--backend clang
+--incremental` also enables positive whole-project checks and release IR
+reuse. Backend, release profile, flags, compiler image, all resolved source
+and package fingerprints, and speculative-IR mode are distinct cache inputs.
+Debug-info builds, library outputs, explicit LLVM profiles, other platforms
+and default/no-incremental mode remain uncached. Every successful clang build
+still invokes clang and links against fresh runtime and native inputs; neither
+external object files nor test outcomes are cached. This is **not** independent
+parsed/checked module reuse or general clang object reuse. The regression
+suite checks cache namespaces, untouched debug cache, error parity, ticket
+rebuilds, and a real tracing clang wrapper confirming every link call.
+
+### Experimental import graph replay (not yet released)
+
+The trusted Linux local cache can now save a bounded, checksummed hint of the
+import names and graph edges discovered by a successful frontend. On a
+subsequent request the hint is only used to replay import names through the
+ordinary resolver, reading every newly resolved source. A cached positive
+check/IR result is returned ONLY when the existing content-addressed key
+matches the fresh resolved paths, names, complete source bytes, core, flags,
+and project/toolchain context. Missing or newly shadowing files, source
+changes, corrupt hints and absent positive records all fall back to the
+ordinary parser. No cached filename is interpreted as a filesystem path.
+The v2 key also binds exact dependency indices and starts (including diagnostic order). There is no independently cached parsed or checked AST yet; no test result or
+external object is cached. A miss may repeat source reads and must be measured.
+
+The actual native-built project tool passed 14 incremental regression checks,
+including valid-checksum malformed hints (truncated, huge, invalid edge/path,
+and incomplete graph), graph symlink recovery, change diagnostics, new closer
+and platform-specific file resolution, package/transitive changes, and fresh
+LLVM linking. A warm exact hit leaves the graph record unchanged.
+
+#### Initial paired release-profile timings, CPU 0
+
+Native-built baseline (trusted LLVM frontend cache prototype) and graph
+replay prototype each ran the same 48-module × 12-function fixture,
+3 measured + 1 warmup rotated runs. The LLVM target used Debian clang
+19.1.7. Every build executed and checked its result; every test actually ran.
+
+| warm opt-in, target | check before/after ms | test before/after ms | build before/after ms |
+|---|---:|---:|---:|
+| Native, no edit | 174.21 / 58.43 | 399.90 / 164.99 | 260.04 / 154.18 |
+| LLVM, no edit | 170.35 / 56.07 | 887.52 / 639.90 | 750.34 / 692.53 |
+| Native, private edit | 204.59 / 213.59 | 751.99 / 699.40 | 533.77 / 522.51 |
+| LLVM, private edit | 199.66 / 201.21 | 977.32 / 1008.49 | 781.45 / 836.88 |
+
+The no-edit graph path is promising (about 3× for check) while changed
+workloads have mixed overhead, especially LLVM builds. Both cache-disabled
+variants and every individual sample are in the raw JSON. These are initial
+prototype measurements from one pinned CPU, not a released claim. Additional
+graph-edge binding passed all 14 checks, including a valid-checksum duplicate
+edge that would otherwise replay the same file set. The benchmark above is
+for the first source/test commit a9f37a3f8beed381099fc180eccec7c7ddbc732d.
+
+#### Independent paired repeat with graph-edge binding, CPU 8
+
+Same 48-module × 12-function release-profile fixture, 3 measured + 1
+warmup, same paired toolchain comparison. Baseline SHA256
+f1c17872c7098eb8e5ae66d3fda5c4168e1fdb5ccbcabf8b509750a7637ad6b8;
+edge-bound candidate SHA256
+144e2d4cf17c7c917470510ae53977734be74de20738cea0ca621fc06f99017f.
+The exact source/test commit is f98b5c50d33d2a894dcdfd3d6b984c3b589fe010.
+
+| warm opt-in, target | check before/after ms | test before/after ms | build before/after ms |
+|---|---:|---:|---:|
+| Native, no edit | 168.83 / 55.45 | 400.27 / 164.15 | 263.06 / 155.05 |
+| LLVM, no edit | 170.62 / 59.15 | 876.90 / 669.66 | 742.79 / 624.86 |
+| Native, private edit | 202.96 / 204.26 | 701.43 / 676.03 | 518.51 / 540.27 |
+| LLVM, private edit | 202.83 / 221.09 | 1023.00 / 941.79 | 815.68 / 850.89 |
+
+No-edit check gain repeated (3.04× native, 2.88× LLVM); native tests
+2.44× and builds 1.70×. All 14 incremental checks passed again,
+including the duplicate-edge attack. Edits retain mixed costs,
+up to about 9% in this small cohort, so default-off remains important.
+This remains whole-project reuse, not independently cached checked
+modules or external objects. All raw measurements, including cache-disabled
+variants, are in results/train-graph-v2-paired-{native,clang}-cpu8.json.

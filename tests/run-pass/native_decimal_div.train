@@ -1,0 +1,45 @@
+// An independent quotient/remainder identity tests the full-width decimal
+// divisors without using division to compute the expected quotient.
+fn unsigned_pair(n: u64, d: u64, q: u64, r: u64) {
+    assert(r < d);
+    assert(q * d + r == n);
+}
+fn signed_pair(n: i64, d: i64, q: i64, r: i64) {
+    assert(r > -d && r < d);
+    if n < 0 { assert(r <= 0 && q <= 0); }
+    else { assert(r >= 0 && q >= 0); }
+    assert(q * d + r == n);
+}
+fn unsigned(n: u64) {
+    unsigned_pair(n, 10, n / 10, n % 10);
+    unsigned_pair(n, 100, n / 100, n % 100);
+    unsigned_pair(n, 10000, n / 10000, n % 10000);
+}
+fn signed(n: i64) {
+    signed_pair(n, 10, n / 10, n % 10);
+    signed_pair(n, 100, n / 100, n % 100);
+    signed_pair(n, 10000, n / 10000, n % 10000);
+}
+depart {
+    let max: u64 = 18446744073709551615;
+    let high: i64 = 9223372036854775807;
+    let low: i64 = -9223372036854775808;
+    unsigned(0); unsigned(max); unsigned(max - 1);
+    signed(0); signed(low); signed(high); signed(low + 1); signed(high - 1);
+    for i in 0..10001 {
+        let n = i as u64;
+        unsigned(n); unsigned(max - n);
+        signed(i as i64); signed(0 - i as i64);
+        signed(low + i as i64); signed(high - i as i64);
+    }
+    let mut state: u64 = 137911;
+    for _ in 0..100000 {
+        state = (state * 48271) % 2147483647;
+        let n = state * 4294967296;
+        state = (state * 48271) % 2147483647;
+        let value = n + state;
+        unsigned(value); unsigned(max - value);
+        signed(value as i64); signed(0 - value as i64);
+    }
+    say("full-width decimal division ok");
+}

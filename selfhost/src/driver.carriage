@@ -280,8 +280,8 @@ pub fn compile_incremental(request: Vec<i64>, check_only: bool, shown: Vec<i64>,
     compile_full(request, check_only, shown, found, ov_keys, ov_srcs, false, false, false, cache)
 }
 
-pub fn compile_release_overlay(request: Vec<i64>, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table) -> Built {
-    compile_full(request, false, shown, found, ov_keys, ov_srcs, false, false, true, incremental.off())
+pub fn compile_release_overlay(request: Vec<i64>, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, cache: incremental.Cache) -> Built {
+    compile_full(request, false, shown, found, ov_keys, ov_srcs, false, false, true, cache)
 }
 
 fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Libs, ov_keys: loader.Table, ov_srcs: loader.Table, fold: bool, debug: bool, speculate: bool, cache: incremental.Cache) -> Built {
@@ -299,6 +299,42 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         if found.at_core { acc.add(found.code, found.message, found.help, String.new(), Vec.new(), 1, found.start, found.end, true); }
         else { acc.add(found.code, found.message, found.help, String.new(), Vec.new(), 0, 0, 0, true); }
         return done(acc, false, String.new());
+    }
+    // Fast positive-result lookup: replay old import names through the SAME
+    // resolver against fresh files, then verify the exact checked snapshot.
+    // A missing/new closer carriage, changed source, bad hint, or absent
+    // content-addressed record always falls through to the ordinary parser.
+    let gkey: Vec<i64> = if cache.dir.len() > 0 {
+        incremental.graph_key(cache, request, shown, check_only, found.unstable_raw, found.no_core, speculate, fold)
+    } else { Vec.new() };
+    if gkey.len() == 64 {
+        let hint = incremental.get_graph(cache, gkey);
+        if hint.ok {
+            let fresh = loader.replay_graph(request, ov_keys, ov_srcs, fold, hint);
+            if fresh.ok {
+                let count = fresh.names.size();
+                let mut paths = loader.new_table();
+                let mut m: u64 = 0;
+                while m < count {
+                    if m == 0 && shown.len() > 0 { paths.add(shown); } else { paths.add(fresh.paths.get(m)); }
+                    m += 1;
+                }
+                paths.add(found.core_path);
+                let mut srcs = fresh.srcs;
+                srcs.add(found.core);
+                let fk = incremental.source_key(cache, request, paths, srcs, fresh.names, hint.deps, hint.starts, check_only,
+                                                found.unstable_raw, found.no_core, speculate);
+                let hit = incremental.get(cache, fk);
+                if hit.found {
+                    let fast = Acc { lines: Vec.new(), list: Vec.new(), paths: paths, srcs: srcs, modules: count, ranks: fresh.ranks };
+                    if check_only && hit.bytes.len() == 0 { return done(fast, true, String.new()); }
+                    if !check_only && hit.bytes.len() > 0 {
+                        let ir = loader.text_between(hit.bytes, 0, hit.bytes.len());
+                        if sys.eq(sys.b(ir), hit.bytes) { return done(fast, true, ir); }
+                    }
+                }
+            }
+        }
     }
     let out = loader.load_with(request, ov_keys, ov_srcs, fold);
     let count = out.names.size();
@@ -337,15 +373,21 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
     // Train passes owned tables by value. When caching is disabled, do not
     // copy whole source/path snapshots just to return an empty cache key.
     let k: Vec<i64> = if cache.dir.len() > 0 {
-        incremental.source_key(cache, request, acc.paths, acc.srcs, out.names, check_only, found.unstable_raw, found.no_core)
+        incremental.source_key(cache, request, acc.paths, acc.srcs, out.names, out.deps, out.dep_starts, check_only, found.unstable_raw, found.no_core, speculate)
     } else { Vec.new() };
     let hit = if k.len() == 64 { incremental.get(cache, k) }
               else { loader.Read { found: false, bytes: Vec.new() } };
     if hit.found {
-        if check_only && hit.bytes.len() == 0 { return done(acc, true, String.new()); }
+        if check_only && hit.bytes.len() == 0 {
+            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+            return done(acc, true, String.new());
+        }
         if !check_only && hit.bytes.len() > 0 {
             let ir = loader.text_between(hit.bytes, 0, hit.bytes.len());
-            if sys.eq(sys.b(ir), hit.bytes) { return done(acc, true, ir); }
+            if sys.eq(sys.b(ir), hit.bytes) {
+                if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+                return done(acc, true, ir);
+            }
         }
     }
 
@@ -393,7 +435,10 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
     }
     if errors.len() > 0 { return done(acc, false, String.new()); }
     if check_only {
-        if k.len() == 64 { incremental.put(cache, k, Vec.new()); }
+        if k.len() == 64 {
+            incremental.put(cache, k, Vec.new());
+            if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+        }
         return done(acc, true, String.new());
     }
 
@@ -427,7 +472,10 @@ fn compile_full(request: Vec<i64>, check_only: bool, shown: Vec<i64>, found: Lib
         i += 1;
     }
     if generated.diags.len() > 0 { return done(acc, false, String.new()); }
-    if k.len() == 64 { incremental.put(cache, k, sys.b(generated.code)); }
+    if k.len() == 64 {
+        incremental.put(cache, k, sys.b(generated.code));
+        if gkey.len() == 64 { incremental.put_graph(cache, gkey, out.names, out.deps, out.dep_starts); }
+    }
     let mut built = done(acc, true, generated.code);
     if found.library {
         built.exports = clib.exports(program);

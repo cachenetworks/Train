@@ -708,25 +708,30 @@ chunks:
   %large = icmp sle i64 %v, -10000
   br i1 %large, label %four, label %tail
 four:
-  %r = srem i64 %v, 10000
+  ; Positive divisor, truncated quotient: q*d is in the signed input's
+  ; range, and subtracting it leaves a nonpositive remainder of width < 10000.
+  %next = sdiv i64 %v, 10000
+  %chunk_floor = mul i64 %next, 10000
+  %r = sub i64 %v, %chunk_floor
   %abs = sub i64 0, %r
   %hi = udiv i64 %abs, 100
-  %lo = urem i64 %abs, 100
+  %pair_floor = mul i64 %hi, 100
+  %lo = sub i64 %abs, %pair_floor
   %at4 = sub i64 %cursor, 4
   %at2 = sub i64 %cursor, 2
   %p4 = getelementptr i8, ptr %p, i64 %at4
   %p2 = getelementptr i8, ptr %p, i64 %at2
   call void @tr_decimal_pair(ptr %p4, i64 %hi)
   call void @tr_decimal_pair(ptr %p2, i64 %lo)
-  %next = sdiv i64 %v, 10000
   br label %chunks
 tail:
   %mag = sub i64 0, %v
   %has_pair = icmp uge i64 %mag, 100
   br i1 %has_pair, label %last_pair, label %leading
 last_pair:
-  %low_pair = urem i64 %mag, 100
   %top_pair = udiv i64 %mag, 100
+  %tail_floor = mul i64 %top_pair, 100
+  %low_pair = sub i64 %mag, %tail_floor
   %last2 = sub i64 %cursor, 2
   %p_last2 = getelementptr i8, ptr %p, i64 %last2
   call void @tr_decimal_pair(ptr %p_last2, i64 %low_pair)

@@ -5,6 +5,18 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.10] - 2027-01-01 (candidate)
+
+- Extend opt-in trusted Linux x86-64 positive whole-project incremental
+  checks and release frontend IR to LLVM; replay bounded import graph hints
+  only after exact fresh resolution and content/edge fingerprinting. Tests
+  and external links are always run; no independent AST/object cache yet.
+- Reuse decimal quotients and implement checked-semantics-preserving native
+  full-width constant division by common positive decimal divisors.
+- Experimental paired results and negative evidence are documented in
+  benches/incremental, benches/decimal and benches/decimal-reciprocal.
+  Integrated fixed-point, correctness, security and platform gates pending.
+
 ## [2.5.9] - 2027-01-01
 
 - Group adjacent literal Unicode scalar pushes on the same bare owned String
