@@ -1,0 +1,5 @@
+freight {
+    name: "game-mesh-demo",
+    version: "0.1.0",
+    dependencies { game-mesh: "0.1.0" }
+}

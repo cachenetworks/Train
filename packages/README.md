@@ -9,7 +9,7 @@ and does not change the language, its compiler, or its runtime.
 - [GameKit](gamekit/README.md): 2D/3D math, collision, rendering, game timing
   and physics, with an experimental raylib window/input binding.
 
-All 19 candidates were accepted by a private loopback reference Depot, including verified archive hashes and README bytes; four independent fresh registry consumers passed. See [the private verification receipts](essential/audit/reference-registry-2.5.13.json). The collection contains **source candidates**, not public Depot releases.
+All 24 candidates were accepted by a private loopback reference Depot, including verified archive hashes and README bytes; eleven independent fresh registry consumers passed. See [the expansion private verification receipts](essential/audit/reference-registry-2.5.13-expansion.json). The [earlier 19-candidate receipt](essential/audit/reference-registry-2.5.13.json) describes the previous candidate batch. The collection contains **source candidates**, not public Depot releases.
 The existing official registry is at <https://trainlang.xyz/depot/>.
 
 ## Use the candidates privately
@@ -32,7 +32,7 @@ mkdir -p "$TRAIN_DEPOT"
 ```
 
 GameKit packages with dependencies should be installed in dependency order:
-game-math, game-collision, game-loop, game-render, game-physics, game-audio. See individual
+game-math, game-collision, game-loop, game-render, game-physics, game-audio, game-ecs, game-mesh, game-animation; game-image and game-raylib are optional system-library packages. See individual
 READMEs for native system libraries and supported platforms. The system
 library packages require the LLVM backend and the specified system
 development libraries. Do not install candidate updates into a production

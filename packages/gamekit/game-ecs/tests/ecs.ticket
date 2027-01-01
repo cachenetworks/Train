@@ -1,0 +1,70 @@
+board game_ecs;
+fn test_world() {
+    match game_ecs.world(0) { Option.None=>{},Option.Some(_)=>assert(false) }
+    match game_ecs.world(65537) { Option.None=>{},Option.Some(_)=>assert(false) }
+    let mut w=match game_ecs.world(2) { Option.Some(v)=>v,Option.None=>{assert(false);return;} };
+    let a=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let b=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(a.slot()==0 && b.slot()==1 && a.revision()==1 && w.count()==2 && w.limit()==2);
+    match w.spawn(){Option.None=>{},Option.Some(_)=>assert(false)}
+    assert(w.set_mask(a,7));
+    assert(w.despawn(a) && !w.despawn(a) && !w.contains(a) && w.count()==1);
+    assert(!w.set_mask(a,1) && !w.set_component(a,0,true));
+    let c=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(c.slot()==a.slot() && c.revision()==2 && !w.contains(a) && w.contains(c));
+    match w.mask(c){Option.Some(v)=>assert(v==0),Option.None=>assert(false)}
+    match w.mask(a){Option.None=>{},Option.Some(_)=>assert(false)}
+}
+fn test_queries() {
+    let mut w=match game_ecs.world(4) { Option.Some(v)=>v,Option.None=>{assert(false);return;} };
+    let a=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};let b=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};let c=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};let d=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(w.set_component(a,0,true));
+    assert(w.set_component(a,31,true));
+    assert(w.set_component(a,31,true));
+    match w.mask(a){Option.Some(v)=>assert(v==2147483649),Option.None=>assert(false)}
+    assert(w.set_mask(b,3) && w.set_mask(c,1) && w.set_mask(d,2));
+    assert(!w.set_mask(a,4294967296) && !w.set_component(a,32,true));
+    match w.query(1,2) {
+       Option.Some(v)=>{assert(v.len()==2 && v[0].slot()==0 && v[1].slot()==2);},
+       Option.None=>assert(false)
+    }
+    match w.query(1,1){Option.Some(v)=>assert(v.len()==0),Option.None=>assert(false)}
+    match w.query(4294967296,0){Option.None=>{},Option.Some(_)=>assert(false)}
+    assert(w.set_component(a,31,false) && w.set_component(a,31,false));
+    match w.mask(a){Option.Some(v)=>assert(v==1),Option.None=>assert(false)}
+    assert(w.despawn(c));
+    match w.query(0,0){Option.Some(v)=>assert(v.len()==3 && v[2].slot()==3),Option.None=>assert(false)}
+}
+fn test_reuse() {
+    let mut w=match game_ecs.world(1) { Option.Some(v)=>v,Option.None=>{assert(false);return;} };
+    let old=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(w.despawn(old));
+    for i in 0..1000 {
+        let e=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+        assert(e.slot()==0 && e.revision()==(i as u64)+2 && !w.contains(old));
+        assert(w.despawn(e));
+    }
+    assert(w.count()==0);
+}
+fn test_recycle_order() {
+    let mut w=match game_ecs.world(128) { Option.Some(v)=>v,Option.None=>{assert(false);return;} };
+    let mut originals: Vec<game_ecs.Entity>=Vec.new();
+    for i in 0..128 {
+        let e=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+        originals.push(e);
+        assert(w.set_mask(e,4294967295));
+    }
+    let snapshot=match w.query(4294967295,0){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(snapshot.len()==128);
+    for i in 0..128 { assert(w.despawn(originals[i as u64])); }
+    for i in 0..128 {
+        let e=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+        assert(e.slot()==127-(i as u64) && !w.contains(snapshot[i as u64]));
+        match w.mask(e){Option.Some(v)=>assert(v==0),Option.None=>assert(false)}
+    }
+    assert(w.count()==128);
+    match game_ecs.component(0){Option.Some(v)=>assert(v==1),Option.None=>assert(false)}
+    match game_ecs.component(31){Option.Some(v)=>assert(v==2147483648),Option.None=>assert(false)}
+    match game_ecs.component(32){Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_world();test_queries();test_reuse();test_recycle_order();}

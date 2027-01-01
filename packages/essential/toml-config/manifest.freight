@@ -1,0 +1,9 @@
+freight {
+    name: "toml-config",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Bounded configuration parser for a strict documented TOML subset",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "configuration, toml, parser, settings",
+}

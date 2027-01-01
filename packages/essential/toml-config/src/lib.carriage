@@ -1,0 +1,288 @@
+carriage toml_config;
+
+pub fn string_kind() -> i64 { 1 }
+pub fn integer_kind() -> i64 { 2 }
+pub fn boolean_kind() -> i64 { 3 }
+pub fn array_kind() -> i64 { 4 }
+
+pub struct Scalar {
+    pub kind: i64,
+    pub text: String,
+    pub integer: i64,
+    pub boolean: bool,
+}
+
+pub struct Value {
+    pub kind: i64,
+    pub scalar: Scalar,
+    pub items: Vec<Scalar>,
+}
+
+struct Entry { key: String, value: Value }
+pub struct Config { entries: Vec<Entry>, tables: Vec<String> }
+
+impl Config {
+    pub fn len(&self) -> u64 { self.entries.len() }
+    pub fn get(&self, dotted_key: String) -> Option<Value> {
+        let mut i: u64 = 0;
+        while i < self.entries.len() {
+            if self.entries[i].key == dotted_key { return Option.Some(self.entries[i].value); }
+            i += 1;
+        }
+        Option.None
+    }
+    pub fn has_table(&self, dotted_key: String) -> bool {
+        let mut i: u64 = 0;
+        while i < self.tables.len() {
+            if self.tables[i] == dotted_key { return true; }
+            i += 1;
+        }
+        false
+    }
+}
+
+fn ws(b: u8) -> bool { b == 32 || b == 9 }
+fn trim(s: String) -> String {
+    let mut a: u64 = 0;
+    let mut b = s.len();
+    while a < b && ws(s.byte(a)) { a += 1; }
+    while b > a && ws(s.byte(b-1)) { b -= 1; }
+    s.slice(a,b)
+}
+fn letter(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45
+}
+// True only for a strict dotted-path ancestor.
+fn ancestor(a: String, b: String) -> bool {
+    if a.len() >= b.len() || b.byte(a.len()) != 46 { return false; }
+    let mut i:u64=0;
+    while i<a.len() {
+        if a.byte(i)!=b.byte(i) { return false; }
+        i+=1;
+    }
+    true
+}
+fn dotted(s: String) -> Result<String,String> {
+    let mut path=String.new();
+    let mut at:u64=0;
+    let mut count:u64=0;
+    while at < s.len() {
+        while at<s.len() && ws(s.byte(at)) { at+=1; }
+        let start=at;
+        while at<s.len() && letter(s.byte(at)) { at+=1; }
+        if at==start || at-start>64 || count>=8 { return Result.Err(String.from("invalid bare dotted key")); }
+        if count>0 { path.push('.'); }
+        path.push_str(s.slice(start,at));
+        count+=1;
+        while at<s.len() && ws(s.byte(at)) { at+=1; }
+        if at==s.len() { return Result.Ok(path); }
+        if s.byte(at)!=46 { return Result.Err(String.from("invalid dotted separator")); }
+        at+=1;
+    }
+    Result.Err(String.from("empty or trailing dotted key"))
+}
+fn blank() -> Scalar { Scalar { kind:0,text:String.new(),integer:0,boolean:false } }
+fn number(s:String) -> Result<i64,String> {
+    let mut i:u64=0;
+    let mut neg=false;
+    if s.len()==0 { return Result.Err(String.from("expected decimal integer")); }
+    if s.byte(0)==45 || s.byte(0)==43 { neg=s.byte(0)==45; i+=1; }
+    if i==s.len() { return Result.Err(String.from("expected digits")); }
+    if s.byte(i)==48 && i+1<s.len() { return Result.Err(String.from("leading zero")); }
+    let mut n:u64=0;
+    let mut max:u64=9223372036854775807;
+    if neg { max+=1; }
+    let mut prev_digit=false;
+    while i<s.len() {
+        let c=s.byte(i);
+        if c==95 {
+            if !prev_digit || i+1==s.len() { return Result.Err(String.from("misplaced integer underscore")); }
+            prev_digit=false;
+        } else {
+            if c<48 || c>57 { return Result.Err(String.from("unsupported scalar")); }
+            let digit=(c-48) as u64;
+            if n>(max-digit)/10 { return Result.Err(String.from("integer overflow")); }
+            n=n*10+digit;
+            prev_digit=true;
+        }
+        i+=1;
+    }
+    if neg {
+        if n==9223372036854775808 { return Result.Ok(-9223372036854775807-1); }
+        return Result.Ok(0-(n as i64));
+    }
+    Result.Ok(n as i64)
+}
+
+struct ReadScalar { val:Scalar, at:u64 }
+fn scalar(s:String,start:u64) -> Result<ReadScalar,String> {
+    let mut at=start;
+    while at<s.len() && ws(s.byte(at)) { at+=1; }
+    if at==s.len() { return Result.Err(String.from("missing value")); }
+    let q=s.byte(at);
+    if q==34 || q==39 {
+        at+=1;
+        let mut out=String.new();
+        let mut segment=at;
+        while at<s.len() {
+            let c=s.byte(at);
+            if c==q {
+                out.push_str(s.slice(segment,at));
+                return Result.Ok(ReadScalar { val:Scalar {kind:1,text:out,integer:0,boolean:false},at:at+1 });
+            }
+            if q==34 && c==92 {
+                out.push_str(s.slice(segment,at));
+                at+=1;
+                if at==s.len() { return Result.Err(String.from("incomplete escape")); }
+                let e=s.byte(at);
+                if e==34 { out.push(34 as u8 as char); }
+                else if e==92 { out.push(92 as u8 as char); }
+                else if e==98 { out.push(8 as u8 as char); }
+                else if e==116 { out.push(9 as u8 as char); }
+                else if e==110 { out.push(10 as u8 as char); }
+                else if e==102 { out.push(12 as u8 as char); }
+                else if e==114 { out.push(13 as u8 as char); }
+                else { return Result.Err(String.from("unsupported string escape")); }
+                at+=1;
+                segment=at;
+            } else { at+=1; }
+        }
+        return Result.Err(String.from("unterminated string"));
+    }
+    let a=at;
+    while at<s.len() && !ws(s.byte(at)) && s.byte(at)!=44 && s.byte(at)!=93 && s.byte(at)!=35 { at+=1; }
+    let token=s.slice(a,at);
+    if token==String.from("true") || token==String.from("false") {
+        return Result.Ok(ReadScalar { val: Scalar {kind:3,text:String.new(),integer:0,boolean:token==String.from("true")},at:at });
+    }
+    match number(token) {
+        Result.Ok(n) => Result.Ok(ReadScalar { val:Scalar {kind:2,text:String.new(),integer:n,boolean:false},at:at }),
+        Result.Err(e) => Result.Err(e),
+    }
+}
+fn finish(s:String, start:u64) -> bool {
+    let mut at=start;
+    while at<s.len() && ws(s.byte(at)) { at+=1; }
+    at==s.len() || s.byte(at)==35
+}
+fn value(s:String) -> Result<Value,String> {
+    if s.len()==0 { return Result.Err(String.from("missing value")); }
+    if s.byte(0)!=91 {
+        match scalar(s,0) {
+            Result.Err(e) => { return Result.Err(e); },
+            Result.Ok(v) => {
+                if !finish(s,v.at) { return Result.Err(String.from("trailing scalar data")); }
+                return Result.Ok(Value {kind:v.val.kind,scalar:v.val,items:Vec.new()});
+            },
+        }
+    }
+    let mut at:u64=1;
+    let mut items:Vec<Scalar> = Vec.new();
+    while at<s.len() {
+        while at<s.len() && ws(s.byte(at)) { at+=1; }
+        if at<s.len() && s.byte(at)==93 {
+            if !finish(s,at+1) { return Result.Err(String.from("trailing array data")); }
+            return Result.Ok(Value {kind:4,scalar:blank(),items:items});
+        }
+        if at>=s.len() || items.len()>=128 { return Result.Err(String.from("array incomplete or exceeds 128 items")); }
+        match scalar(s,at) {
+            Result.Err(e) => { return Result.Err(e); },
+            Result.Ok(v) => { items.push(v.val); at=v.at; },
+        }
+        while at<s.len() && ws(s.byte(at)) { at+=1; }
+        if at<s.len() && s.byte(at)==93 { continue; }
+        if at==s.len() || s.byte(at)!=44 { return Result.Err(String.from("expected array comma or close")); }
+        at+=1;
+    }
+    Result.Err(String.from("unterminated array"))
+}
+impl Config {
+fn table_conflict(&self, name:String) -> bool {
+    let mut i:u64=0;
+    while i<self.entries.len() {
+        let k=self.entries[i].key;
+        if k==name || ancestor(k,name) || ancestor(name,k) { return true; }
+        i+=1;
+    }
+    i=0;
+    while i<self.tables.len() {
+        if self.tables[i]==name || ancestor(name,self.tables[i]) { return true; }
+        i+=1;
+    }
+    false
+}
+fn entry_conflict(&self,path:String) -> bool {
+    let mut i:u64=0;
+    while i<self.entries.len() {
+        let k=self.entries[i].key;
+        if k==path || ancestor(k,path) || ancestor(path,k) { return true; }
+        i+=1;
+    }
+    i=0;
+    while i<self.tables.len() {
+        if self.tables[i]==path || ancestor(path,self.tables[i]) { return true; }
+        i+=1;
+    }
+    false
+}
+}
+fn issue(line:u64,e:String) -> String { "line {line}: {e}" }
+
+pub fn parse(input:String) -> Result<Config,String> {
+    if input.len()>65536 { return Result.Err(String.from("configuration exceeds 65536 bytes")); }
+    let mut cfg=Config { entries:Vec.new(),tables:Vec.new() };
+    let mut section=String.new();
+    let mut at:u64=0;
+    let mut line_no:u64=1;
+    while at<input.len() {
+        let a=at;
+        while at<input.len() && input.byte(at)!=10 { at+=1; }
+        let mut end=at;
+        if at<input.len() {
+            if end>a && input.byte(end-1)==13 { end-=1; }
+            at+=1;
+        }
+        if end-a>4096 { return Result.Err(issue(line_no,String.from("line exceeds 4096 bytes"))); }
+        let mut j=a;
+        while j<end {
+            let b=input.byte(j);
+            if (b<32 && b!=9) || b==127 { return Result.Err(issue(line_no,String.from("invalid ASCII control"))); }
+            j+=1;
+        }
+        let line=trim(input.slice(a,end));
+        if line.len()>0 && line.byte(0)!=35 {
+            if line.byte(0)==91 {
+                let mut close:u64=1;
+                while close<line.len() && line.byte(close)!=93 { close+=1; }
+                if close==line.len() || !finish(line,close+1) { return Result.Err(issue(line_no,String.from("invalid table header"))); }
+                match dotted(line.slice(1,close)) {
+                    Result.Err(e) => { return Result.Err(issue(line_no,e)); },
+                    Result.Ok(name) => {
+                        if cfg.tables.len()>=128 || cfg.table_conflict(name) { return Result.Err(issue(line_no,String.from("table conflict or limit"))); }
+                        cfg.tables.push(name);
+                        section=name;
+                    },
+                }
+            } else {
+                let mut eq:u64=0;
+                while eq<line.len() && line.byte(eq)!=61 { eq+=1; }
+                if eq==line.len() { return Result.Err(issue(line_no,String.from("expected key = value"))); }
+                let mut path=String.new();
+                match dotted(line.slice(0,eq)) {
+                    Result.Err(e) => { return Result.Err(issue(line_no,e)); },
+                    Result.Ok(key) => {
+                        if section.len()>0 { path=section; path.push('.'); }
+                        path.push_str(key);
+                    },
+                }
+                if cfg.entries.len()>=256 || cfg.entry_conflict(path) { return Result.Err(issue(line_no,String.from("key conflict or limit"))); }
+                match value(trim(line.slice(eq+1,line.len()))) {
+                    Result.Err(e) => { return Result.Err(issue(line_no,e)); },
+                    Result.Ok(v) => { cfg.entries.push(Entry {key:path,value:v}); },
+                }
+            }
+        }
+        line_no+=1;
+    }
+    Result.Ok(cfg)
+}

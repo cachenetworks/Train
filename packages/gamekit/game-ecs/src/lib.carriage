@@ -1,0 +1,95 @@
+carriage game_ecs;
+
+// Handles belong to one world, never persist across world reconstruction.
+pub struct Entity { index: u64, generation: u64 }
+impl Entity {
+    pub fn slot(&self) -> u64 { self.index }
+    pub fn revision(&self) -> u64 { self.generation }
+}
+struct Slot { generation: u64, alive: bool, mask: u64, next: u64 }
+pub struct World { slots: Vec<Slot>, capacity: u64, free: u64, live: u64 }
+pub fn world(capacity: u64) -> Option<World> {
+    if capacity == 0 || capacity > 65536 { return Option.None; }
+    Option.Some(World { slots: Vec.new(), capacity: capacity, free: 65536, live: 0 })
+}
+pub fn component(id: u64) -> Option<u64> {
+    if id >= 32 { return Option.None; }
+    let mut bit: u64 = 1;
+    for i in 0..id { bit *= 2; }
+    Option.Some(bit)
+}
+fn matches(mask: u64, required: u64, excluded: u64) -> bool {
+    let mut m = mask;
+    let mut r = required;
+    let mut e = excluded;
+    while r != 0 || e != 0 {
+        if r % 2 == 1 && m % 2 == 0 { return false; }
+        if e % 2 == 1 && m % 2 == 1 { return false; }
+        m /= 2; r /= 2; e /= 2;
+    }
+    true
+}
+impl World {
+    pub fn count(&self) -> u64 { self.live }
+    pub fn limit(&self) -> u64 { self.capacity }
+    pub fn contains(&self, entity: Entity) -> bool {
+        if entity.index >= self.slots.len() { return false; }
+        self.slots[entity.index].alive && self.slots[entity.index].generation == entity.generation
+    }
+    pub fn spawn(&mut self) -> Option<Entity> {
+        if self.free != 65536 {
+            let idx = self.free;
+            let gen = self.slots[idx].generation;
+            self.free = self.slots[idx].next;
+            self.slots[idx] = Slot { generation: gen, alive: true, mask: 0, next: 65536 };
+            self.live += 1;
+            return Option.Some(Entity { index: idx, generation: gen });
+        }
+        if self.slots.len() >= self.capacity { return Option.None; }
+        let idx = self.slots.len();
+        self.slots.push(Slot { generation: 1, alive: true, mask: 0, next: 65536 });
+        self.live += 1;
+        Option.Some(Entity { index: idx, generation: 1 })
+    }
+    pub fn despawn(&mut self, entity: Entity) -> bool {
+        if !self.contains(entity) { return false; }
+        let idx = entity.index;
+        self.live -= 1;
+        // A generation is never wrapped. Retire the slot on exhaustion.
+        if entity.generation == 4294967295 {
+            self.slots[idx] = Slot { generation: entity.generation, alive: false, mask: 0, next: 65536 };
+        } else {
+            self.slots[idx] = Slot { generation: entity.generation + 1, alive: false, mask: 0, next: self.free };
+            self.free = idx;
+        }
+        true
+    }
+    pub fn mask(&self, entity: Entity) -> Option<u64> {
+        if !self.contains(entity) { return Option.None; }
+        Option.Some(self.slots[entity.index].mask)
+    }
+    pub fn set_mask(&mut self, entity: Entity, mask: u64) -> bool {
+        if mask > 4294967295 || !self.contains(entity) { return false; }
+        self.slots[entity.index].mask = mask;
+        true
+    }
+    pub fn set_component(&mut self, entity: Entity, id: u64, enabled: bool) -> bool {
+        if !self.contains(entity) { return false; }
+        let bit = match component(id) { Option.Some(v) => v, Option.None => { return false; } };
+        let old = self.slots[entity.index].mask;
+        let has = (old / bit) % 2 == 1;
+        if enabled && !has { self.slots[entity.index].mask = old + bit; }
+        if !enabled && has { self.slots[entity.index].mask = old - bit; }
+        true
+    }
+    pub fn query(&self, required: u64, excluded: u64) -> Option<Vec<Entity>> {
+        if required > 4294967295 || excluded > 4294967295 { return Option.None; }
+        let mut result: Vec<Entity> = Vec.new();
+        for i in 0..self.slots.len() {
+            if self.slots[i].alive && matches(self.slots[i].mask, required, excluded) {
+                result.push(Entity { index: i, generation: self.slots[i].generation });
+            }
+        }
+        Option.Some(result)
+    }
+}

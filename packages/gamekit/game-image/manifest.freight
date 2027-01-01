@@ -1,0 +1,9 @@
+freight {
+    name: "game-image",
+    version: "0.1.0",
+    description: "Bounded PNG asset decode into RGBA8 using system libpng",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, image, png, texture",
+    native { png16: "lib:png16", z: "lib:z" }
+}

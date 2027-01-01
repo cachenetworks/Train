@@ -1,7 +1,7 @@
 # sqlite
 
 Version 0.1.0 provides SQLite-backed single-statement execution and materialized
-query results. It uses the system SQLite library, not a bundled or reimplemented
+query results and atomic batches of parameterized writes. It uses the system SQLite library, not a bundled or reimplemented
 database engine. The wrapper is MIT licensed; SQLite itself is public domain
 ([SQLite copyright](https://sqlite.org/copyright.html)).
 
@@ -34,7 +34,7 @@ train depart --release --backend clang
 The last command uses a manifest that resolves the published package through
 the Depot (not a source-path dependency), creates a local `consumer.db`
 fixture, inserts a bound SQL-injection-shaped string, reads the score, tests foreign-key enforcement, verifies
-a rejected row-producing DELETE does not remove the row, and prints success.
+a rejected row-producing DELETE does not remove the row, checks atomic batch commit and rollback, and prints success.
 Run it in an isolated test directory; it clears the fixture's `records` table.
 
 ## Example
@@ -80,6 +80,12 @@ does not sanitize arbitrary SQL, SQL identifiers, or untrusted filenames.
   `Output.rows`: vector of rows containing owned `Value` vectors;
   `Output.changed`: SQLite's total changes on the brief operation connection,
   including trigger changes (not necessarily just rows directly modified).
+- `Statement { sql: String, params: Vec<Value> }` describes one trusted,
+  parameterized write.
+- `transaction(path: String, statements: Vec<Statement>) -> Result<i64, Error>`
+  commits a bounded batch of ordinary writes and returns the total change
+  count (including trigger writes). SQL errors, bound input errors, result
+  restrictions and failed commit roll back database writes using SQLite.
 - `Error.code`: SQLite result code or corresponding wrapper rejection
   (e.g. 21 misuse, 25 parameter mismatch, 18 size limit).
   `Error.message`: owned, copied string; no raw error pointer escapes.
@@ -90,7 +96,8 @@ Each call opens its own read/write/create connection, prepares and executes
 one statement, finalizes it, frees bound buffers, and closes the connection.
 It exposes no copyable native handles. Parameter buffers passed as SQLITE_STATIC
 remain live through finalization; all results are copied before stepping again.
-There is no persistent session, transaction API, or connection pooling yet.
+There is no persistent session or connection pooling. The separate atomic
+write batch API owns a single connection for all statements.
 Foreign-key enforcement is enabled at the start of every operation. SQLite's
 per-connection settings do not otherwise persist across calls; ordinary writes
 use SQLite's autocommit semantics. Explicit BEGIN cannot be used to span calls:
@@ -115,3 +122,48 @@ loading and is not a sandbox. Use Blob for arbitrary data and do not interpolate
 strings into SQL. Memory safety at the FFI boundary relies on SQLite's ABI and
 contract; this code has been tested on Linux x86_64 and not audited on other
 architectures.
+
+
+## Atomic write batches
+
+```train
+board sqlite;
+depart {
+    let mut args: Vec<sqlite.Value> = Vec.new();
+    args.push(sqlite.Value.Integer(7));
+    let mut batch: Vec<sqlite.Statement> = Vec.new();
+    batch.push(sqlite.Statement {
+        sql: String.from("insert into items(id) values (?)"),
+        params: args,
+    });
+    batch.push(sqlite.Statement {
+        sql: String.from("delete from items where id = 5"),
+        params: Vec.new(),
+    });
+    // items must already exist; use execute to create schema before the batch.
+    match sqlite.transaction(String.from("app.db"), batch) {
+        Result.Ok(changed) => say(changed),
+        Result.Err(e) => say(e.message),
+    };
+}
+```
+
+The batch accepts 1–64 statements on one connection, with a combined 16 MiB
+SQL/parameter payload budget and existing per-statement limits. It accepts only
+INSERT, UPDATE, DELETE and REPLACE as the initial standalone ASCII keyword
+(case-insensitive, optional leading ASCII whitespace, required following
+whitespace); other constructs, including leading comments, CTEs, transaction
+commands, PRAGMA, ATTACH, DDL and query rows/RETURNING, are rejected. SQLite
+prepares each statement and rejects extra statement text. The wrapper begins
+an immediate transaction, checks transaction state after each statement,
+commits once, and rolls back on statement or commit error (including deferred
+foreign-key failure and partial OR FAIL writes). OR IGNORE is SQLite's
+ordinary successful conflict handling, not an error.
+
+Use trusted SQL and ordinary SQLite transactional tables; nontransactional
+virtual tables, application-defined functions, external side effects and
+arbitrary custom triggers are outside the atomicity contract. This is not a
+sandbox. Schema creation and reads use execute separately; this API does not
+return query rows or expose a persistent connection. Database I/O errors are
+reported; in the event of severe system/storage failures normal SQLite
+durability/recovery guarantees apply.

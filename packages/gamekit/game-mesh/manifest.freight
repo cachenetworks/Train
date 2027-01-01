@@ -1,0 +1,9 @@
+freight {
+    name: "game-mesh",
+    version: "0.1.0",
+    description: "Bounded Wavefront OBJ triangle mesh loading for 3D games",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, mesh, obj, 3d",
+    dependencies { game-math: "0.1.0" }
+}

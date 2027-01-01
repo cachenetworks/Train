@@ -1,0 +1,60 @@
+board game_math;
+board game_mesh;
+board game_ecs;
+board game_animation;
+board game_render;
+
+fn render_count(mesh: game_mesh.Mesh, world: game_ecs.World,
+                animation: game_animation.Track, at: u64) -> u64 {
+    let offset=match animation.sample3(at,false,game_animation.Ease.Linear) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+    let mut target=match game_render.target(96,96) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+    target.clear(game_render.rgb(5,8,13));
+    let view=match game_math.look_at(game_math.vec3(4.0,3.0,5.0),game_math.vec3(0.0,0.0,0.0),game_math.vec3(0.0,1.0,0.0)) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+    let proj=match game_math.perspective(0.8,1.0,0.1,30.0) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+    let entities=match world.query(1,2) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+    assert(entities.len()==1);
+    for i in 0..entities.len() {
+        assert(world.contains(entities[i]));
+        let m=game_math.mul4(game_math.mul4(proj,view),game_math.translate4(offset));
+        for j in 0..mesh.triangle_count() {
+            let tri=match mesh.triangle(j) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+            let a=match mesh.vertex(tri.a) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+            let b=match mesh.vertex(tri.b) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+            let c=match mesh.vertex(tri.c) {Option.Some(v)=>v,Option.None=>{assert(false);return 0;}};
+            assert(target.world_triangle(m,a,b,c,game_render.rgb(40,140,220)));
+        }
+    }
+    let mut sum:u64=0;
+    let mut count:u64=0;
+    for y in 0..target.height() {
+        for x in 0..target.width() {
+            match target.pixel(x,y) {
+                Option.Some(p)=> {
+                    if p.r==40 && p.g==140 && p.b==220 {sum+=x;count+=1;}
+                },
+                Option.None=>assert(false)
+            }
+        }
+    }
+    assert(count>100);
+    sum/count
+}
+depart {
+    let obj=String.from("v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nf 1 2 3\nf 1 3 4\nf 5 6 7\nf 5 7 8\nf 1 4 8\nf 1 8 5\nf 2 3 7\nf 2 7 6\nf 4 3 7\nf 4 7 8\nf 1 2 6\nf 1 6 5");
+    let mesh=match game_mesh.parse_obj(obj) {Result.Ok(v)=>v,Result.Err(e)=>{say(e);assert(false);return;}};
+    assert(mesh.vertex_count()==8 && mesh.triangle_count()==12);
+    let mut world=match game_ecs.world(4) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let visible=match world.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let hidden=match world.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(world.set_mask(visible,1));
+    assert(world.set_mask(hidden,3));
+    let mut anim=game_animation.motion_track();
+    assert(anim.push3(0,game_math.vec3(-0.8,0.0,0.0)));
+    assert(anim.push3(1000000000,game_math.vec3(0.8,0.0,0.0)));
+    let left=render_count(mesh,world,anim,0);
+    let right=render_count(mesh,world,anim,1000000000);
+    assert(right>left+10);
+    assert(world.despawn(visible));
+    assert(!world.contains(visible));
+    say("OBJ scene, entity visibility, animation and rasterization passed");
+}

@@ -1,0 +1,126 @@
+carriage game_image;
+
+// png_image's message is an opaque 64-byte write-only region represented
+// by 16 u32 fields. Offset and size are checked against actual png.h.
+extern "C" struct PngImage {
+    opaque: Ptr<u8>, version: u32, width: u32, height: u32,
+    format: u32, flags: u32, colormap_entries: u32, warning_or_error: u32,
+    m0: u32,
+    m1: u32,
+    m2: u32,
+    m3: u32,
+    m4: u32,
+    m5: u32,
+    m6: u32,
+    m7: u32,
+    m8: u32,
+    m9: u32,
+    m10: u32,
+    m11: u32,
+    m12: u32,
+    m13: u32,
+    m14: u32,
+    m15: u32
+}
+unsafe extern "C" fn png_image_begin_read_from_memory(image: Ptr<PngImage>, memory: Ptr<u8>, size: u64) -> i32;
+unsafe extern "C" fn png_image_finish_read(image: Ptr<PngImage>, bg: Ptr<u8>, out: Ptr<u8>, stride: i32, cmap: Ptr<u8>) -> i32;
+unsafe extern "C" fn crc32(crc: u64, data: Ptr<u8>, size: u32) -> u64;
+unsafe extern "C" fn png_image_free(image: Ptr<PngImage>);
+pub enum Error { InvalidPng, SizeLimit, UnsupportedChunk, AllocationFailed, LibraryFailure }
+pub struct Pixel { pub r:u8, pub g:u8, pub b:u8, pub a:u8 }
+pub struct Image { w:u64, h:u64, rgba:Vec<u8> }
+impl Image {
+    pub fn width(&self)->u64 {self.w}
+    pub fn height(&self)->u64 {self.h}
+    pub fn pixel(&self,x:u64,y:u64)->Option<Pixel> {
+        if x>=self.w || y>=self.h {return Option.None;}
+        let p=(y*self.w+x)*4;
+        Option.Some(Pixel{r:self.rgba[p],g:self.rgba[p+1],b:self.rgba[p+2],a:self.rgba[p+3]})
+    }
+    pub fn rgba_bytes(&self)->Vec<u8> {
+        let mut out:Vec<u8>=Vec.new();
+        for i in 0..self.rgba.len() {out.push(self.rgba[i]);}
+        out
+    }
+}
+struct Reader { bytes:Vec<u8> }
+impl Reader {
+    fn tag(&self,p:u64,a:u8,b:u8,c:u8,d:u8)->bool {
+        self.bytes[p]==a && self.bytes[p+1]==b && self.bytes[p+2]==c && self.bytes[p+3]==d
+    }
+    fn be32(&self,p:u64)->u64 {
+        self.bytes[p] as u64*16777216 + self.bytes[p+1] as u64*65536 + self.bytes[p+2] as u64*256 + self.bytes[p+3] as u64
+    }
+}
+fn free(p:Ptr<u8>) {
+    if !p.is_null() {unsafe("release allocated bytes") {p.free();};}
+}
+fn free_image(p:Ptr<PngImage>) {
+    unsafe("initialized png_image") { png_image_free(p);p.free(); };
+}
+// Conservative PNG subset: only core image chunks plus color-space
+// metadata and simple transparency. No arbitrary compressed metadata.
+pub fn decode_png(data:Vec<u8>)->Result<Image,Error> {
+    let n=data.len();
+    if n>16777216 {return Result.Err(Error.SizeLimit);}
+    if n<45 {return Result.Err(Error.InvalidPng);}
+    let r=Reader{bytes:data};
+    if !r.tag(0,137,80,78,71)||!r.tag(4,13,10,26,10)||r.be32(8)!=13||!r.tag(12,73,72,68,82) {return Result.Err(Error.InvalidPng);}
+    let w=r.be32(16);let h=r.be32(20);
+    if w==0||h==0 {return Result.Err(Error.InvalidPng);}
+    if w>4096||h>4096||w*h>4194304 {return Result.Err(Error.SizeLimit);}
+    let mut p:u64=33;let mut chunks:u64=1;let mut seen_idat=false;let mut seen_end=false;
+    while p<n {
+        if chunks>=4096||n-p<12 {return Result.Err(Error.InvalidPng);}
+        let size=r.be32(p);
+        if size>n-p-12 {return Result.Err(Error.InvalidPng);}
+        let next=p+12+size;let t=p+4;
+        if r.tag(t,73,68,65,84) {seen_idat=true;}
+        else if r.tag(t,73,69,78,68) {
+            if !seen_idat||size!=0||next!=n {return Result.Err(Error.InvalidPng);}
+            seen_end=true;
+        } else {
+            if seen_idat {return Result.Err(Error.InvalidPng);}
+            let allowed=(r.tag(t,80,76,84,69)&&size<=768)||(r.tag(t,116,82,78,83)&&size<=256)
+                ||(r.tag(t,115,82,71,66)&&size==1)||(r.tag(t,103,65,77,65)&&size==4)||(r.tag(t,99,72,82,77)&&size==32);
+            if !allowed {return Result.Err(Error.UnsupportedChunk);}
+        }
+        p=next;chunks+=1;
+    }
+    if !seen_end {return Result.Err(Error.InvalidPng);}
+    let input:Ptr<u8>=Ptr.alloc(n);let output:Ptr<u8>=Ptr.alloc(w*h*4);let img:Ptr<PngImage>=Ptr.alloc(1);
+    if input.is_null()||output.is_null()||img.is_null() {
+        free(input);free(output);if !img.is_null(){unsafe("uninitialized allocation"){img.free();};}
+        return Result.Err(Error.AllocationFailed);
+    }
+    for i in 0..n {unsafe("copy bounded input"){input.offset(i as i64).write(r.bytes[i]);};}
+    unsafe("initialize png_image with PNG_IMAGE_VERSION 1") {
+        img.write(PngImage{opaque:Ptr.null(),version:1,width:0,height:0,format:0,flags:0,colormap_entries:0,warning_or_error:0,m0: 0, m1: 0, m2: 0, m3: 0, m4: 0, m5: 0, m6: 0, m7: 0, m8: 0, m9: 0, m10: 0, m11: 0, m12: 0, m13: 0, m14: 0, m15: 0});
+    };
+    // libpng simplified read may ignore IEND CRC; independently check the
+    // complete chunk stream with zlib before handing any bytes to libpng.
+    let mut q:u64=8;
+    while q<n {
+        let size=r.be32(q);
+        let actual=unsafe("validated chunk range with four-byte type"){crc32(0,input.offset((q+4) as i64),(size+4) as u32)};
+        if actual!=r.be32(q+8+size) {
+            free_image(img);free(input);free(output);return Result.Err(Error.InvalidPng);
+        }
+        q+=12+size;
+    }
+    let begun=unsafe("libpng receives initialized structure and bounded input"){png_image_begin_read_from_memory(img,input,n)};
+    let mut state=unsafe("read libpng image state"){img.read()};
+    if begun!=1||state.width as u64!=w||state.height as u64!=h||state.warning_or_error!=0 {
+        free_image(img);free(input);free(output);return Result.Err(Error.InvalidPng);
+    }
+    state.format=3; // PNG_FORMAT_RGBA
+    unsafe("preserve library opaque state and request RGBA8"){img.write(state);};
+    let done=unsafe("validated dimensions, RGBA8 buffer, positive stride"){png_image_finish_read(img,Ptr.null(),output,(w*4) as i32,Ptr.null())};
+    let result=unsafe("inspect decoder status"){img.read()};
+    free_image(img);free(input);
+    if done!=1||result.warning_or_error!=0 {free(output);return Result.Err(Error.LibraryFailure);}
+    let mut rgba:Vec<u8>=Vec.new();
+    for i in 0..w*h*4 {rgba.push(unsafe("libpng filled RGBA buffer"){output.offset(i as i64).read()});}
+    free(output);
+    Result.Ok(Image{w:w,h:h,rgba:rgba})
+}

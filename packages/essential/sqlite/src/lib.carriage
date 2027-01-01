@@ -5,9 +5,12 @@ pub enum Value { Null, Integer(i64), Real(f64), Text(String), TextBytes(Vec<u8>)
 pub struct Row { pub values: Vec<Value> }
 pub struct Output { pub columns: Vec<String>, pub rows: Vec<Row>, pub changed: i64 }
 pub struct Error { pub code: i32, pub message: String }
+// Trusted SQL text plus separate bound values.
+pub struct Statement { pub sql: String, pub params: Vec<Value> }
 
 unsafe extern "C" fn sqlite3_open_v2(path: Ptr<u8>, out: Ptr<Ptr<u8>>, flags: i32, vfs: Ptr<u8>) -> i32;
 unsafe extern "C" fn sqlite3_close(db: Ptr<u8>) -> i32;
+unsafe extern "C" fn sqlite3_get_autocommit(db: Ptr<u8>) -> i32;
 unsafe extern "C" fn sqlite3_exec(db: Ptr<u8>, sql: str, callback: Ptr<u8>, arg: Ptr<u8>, error: Ptr<Ptr<u8>>) -> i32;
 unsafe extern "C" fn sqlite3_errmsg(db: Ptr<u8>) -> Ptr<u8>;
 unsafe extern "C" fn sqlite3_limit(db: Ptr<u8>, category: i32, limit: i32) -> i32;
@@ -223,11 +226,8 @@ fn prepare_and_run(db: Ptr<u8>, sql: String, params: Vec<Value>, rows: i64) -> R
     result
 }
 
-// Every operation owns its connection and statement; no copyable raw handle.
-pub fn execute(path: String, sql: String, params: Vec<Value>, max_rows: i64) -> Result<Output, Error> {
-    if path.len() == 0 || path.len() > 1048576 || has_nul(path) || has_nul(sql) || sql.len() > 1048576 || params.len() > 1024 || max_rows < 0 || max_rows > 100000 {
-        return Result.Err(err(21, "invalid path, SQL or row limit"));
-    }
+// A connection is internal and always closed by its caller.
+fn open_db(path: String) -> Result<Ptr<u8>, Error> {
     let c = path.to_c();
     if c.is_null() { return Result.Err(err(7, "path allocation failed")); }
     let out: Ptr<Ptr<u8>> = Ptr.alloc(1);
@@ -236,36 +236,151 @@ pub fn execute(path: String, sql: String, params: Vec<Value>, max_rows: i64) -> 
         return Result.Err(err(7, "database slot allocation failed"));
     }
     let vfs: Ptr<u8> = Ptr.null();
-    // READWRITE | CREATE | FULLMUTEX. URI parsing is not enabled.
     let rc = unsafe("NUL-free path and valid out pointer") { sqlite3_open_v2(c, out, 65542, vfs) };
     let db = unsafe("SQLite initialized output or left null") { out.read() };
     unsafe("temporary open buffers") { out.free(); c.free(); };
-    let mut result: Result<Output, Error> = Result.Err(db_err(db, rc));
-    if rc == 0 && db.is_null() { result = Result.Err(err(7, "database handle allocation failed")); }
-    if rc == 0 && !db.is_null() {
-        unsafe("connection-local downward resource limits") {
-            sqlite3_limit(db, 0, 16777216);
-            sqlite3_limit(db, 1, 1048576);
-            sqlite3_limit(db, 2, 256);
-            sqlite3_limit(db, 9, 1024);
+    if rc != 0 || db.is_null() {
+        let e = if rc != 0 { db_err(db, rc) } else { err(7, "database handle allocation failed") };
+        if !db.is_null() { unsafe("failed connection") { sqlite3_close(db); }; }
+        return Result.Err(e);
+    }
+    unsafe("connection-local downward resource limits") {
+        sqlite3_limit(db, 0, 16777216);
+        sqlite3_limit(db, 1, 1048576);
+        sqlite3_limit(db, 2, 256);
+        sqlite3_limit(db, 9, 1024);
+    };
+    let timeout = unsafe("valid connection; 2s busy timeout") { sqlite3_busy_timeout(db, 2000) };
+    let mut setup = timeout;
+    if setup == 0 { setup = internal_sql(db, "PRAGMA foreign_keys = ON"); }
+    if setup != 0 {
+        let e = db_err(db, setup);
+        unsafe("setup failed") { sqlite3_close(db); };
+        return Result.Err(e);
+    }
+    Result.Ok(db)
+}
+fn internal_sql(db: Ptr<u8>, sql: str) -> i32 {
+    let no_callback: Ptr<u8> = Ptr.null();
+    let no_error: Ptr<Ptr<u8>> = Ptr.null();
+    unsafe("internal constant SQL, no callback or allocated error string") {
+        sqlite3_exec(db, sql, no_callback, no_callback, no_error)
+    }
+}
+fn valid_path(path: String) -> bool {
+    path.len() > 0 && path.len() <= 1048576 && !has_nul(path)
+}
+fn valid_sql(sql: String, params: Vec<Value>) -> bool {
+    sql.len() <= 1048576 && !has_nul(sql) && params.len() <= 1024
+}
+pub fn execute(path: String, sql: String, params: Vec<Value>, max_rows: i64) -> Result<Output, Error> {
+    if !valid_path(path) || !valid_sql(sql, params) || max_rows < 0 || max_rows > 100000 {
+        return Result.Err(err(21, "invalid path, SQL or row limit"));
+    }
+    match open_db(path) {
+        Result.Err(e) => Result.Err(e),
+        Result.Ok(db) => {
+            let result = prepare_and_run(db, sql, params, max_rows);
+            let closed = unsafe("all prepared statements finalized") { sqlite3_close(db) };
+            if closed != 0 { return Result.Err(err(closed, "SQLite close failed")); }
+            result
+        },
+    }
+}
+// Deliberately restricted batch grammar: one ordinary data-write statement,
+// starting with an admitted ASCII keyword. Leading comments and CTEs are
+// rejected rather than treating this as a general SQL tokenizer.
+fn batch_write(sql: String) -> bool {
+    let mut i: i64 = 0;
+    while i < sql.len() as i64 {
+        let b = sql.byte(i as u64);
+        if b != 32 && b != 9 && b != 10 && b != 13 { break; }
+        i += 1;
+    }
+    let start = i;
+    while i < sql.len() as i64 {
+        let b = sql.byte(i as u64);
+        if b >= 65 && b <= 90 {
+            // Compare ASCII case-insensitively without constructing a substring.
+            i += 1;
+        } else if b >= 97 && b <= 122 { i += 1; }
+        else { break; }
+    }
+    let n = i - start;
+    if n > 7 || n == 0 || i >= sql.len() as i64 { return false; }
+    let sep = sql.byte(i as u64);
+    if sep != 32 && sep != 9 && sep != 10 && sep != 13 { return false; }
+    let mut bytes: Vec<u8> = Vec.new();
+    for j in start..i {
+        let b = sql.byte(j as u64);
+        bytes.push(if b >= 65 && b <= 90 { b + 32 } else { b });
+    }
+    match decode_text(bytes) {
+        Option.Some(w) => w == String.from("insert") || w == String.from("update") || w == String.from("delete") || w == String.from("replace"),
+        Option.None => false,
+    }
+}
+fn run_batch(db: Ptr<u8>, statements: Vec<Statement>) -> Result<i64, Error> {
+    let begin = internal_sql(db, "BEGIN IMMEDIATE");
+    if begin != 0 { return Result.Err(db_err(db, begin)); }
+    for i in 0..statements.len() {
+        let s = statements[i];
+        match prepare_and_run(db, s.sql, s.params, 0) {
+            Result.Err(e) => {
+                if unsafe("live transaction connection") { sqlite3_get_autocommit(db) } == 0 {
+                    internal_sql(db, "ROLLBACK");
+                }
+                return Result.Err(e);
+            },
+            Result.Ok(_) => {},
         };
-        let timeout = unsafe("valid connection; 2s busy timeout") { sqlite3_busy_timeout(db, 2000) };
-        if timeout == 0 {
-            let no_callback: Ptr<u8> = Ptr.null();
-            let no_error: Ptr<Ptr<u8>> = Ptr.null();
-            let foreign_keys = unsafe("trusted constant pragma with no callback or allocated error string") {
-                sqlite3_exec(db, "PRAGMA foreign_keys = ON", no_callback, no_callback, no_error)
+        if unsafe("live transaction connection") { sqlite3_get_autocommit(db) } != 0 {
+            return Result.Err(err(21, "transaction ended unexpectedly"));
+        }
+    }
+    let changed = unsafe("live transaction connection") { sqlite3_total_changes64(db) };
+    let commit = internal_sql(db, "COMMIT");
+    if commit != 0 {
+        let e = db_err(db, commit);
+        if unsafe("live transaction connection") { sqlite3_get_autocommit(db) } == 0 {
+            internal_sql(db, "ROLLBACK");
+        }
+        return Result.Err(e);
+    }
+    Result.Ok(changed)
+}
+// Atomic ordinary writes on a single connection. No SQL transaction controls,
+// PRAGMA, ATTACH, DDL, SELECT, CTE, or RETURNING are accepted.
+pub fn transaction(path: String, statements: Vec<Statement>) -> Result<i64, Error> {
+    if !valid_path(path) || statements.len() == 0 || statements.len() > 64 {
+        return Result.Err(err(21, "invalid path or transaction batch size"));
+    }
+    let mut budget: i64 = 16777216;
+    for i in 0..statements.len() {
+        let s = statements[i];
+        if !valid_sql(s.sql, s.params) || !batch_write(s.sql) {
+            return Result.Err(err(21, "transaction accepts only INSERT UPDATE DELETE REPLACE"));
+        }
+        budget -= s.sql.len() as i64;
+        for j in 0..s.params.len() {
+            let cost = match s.params[j] {
+                Value.Text(t) => t.len() as i64,
+                Value.TextBytes(b) => b.len() as i64,
+                Value.Blob(b) => b.len() as i64,
+                _ => 16,
             };
-            if foreign_keys == 0 { result = prepare_and_run(db, sql, params, max_rows); }
-            else { result = Result.Err(db_err(db, foreign_keys)); }
+            if cost > budget { return Result.Err(err(18, "transaction input budget exceeded")); }
+            budget -= cost;
         }
-        else { result = Result.Err(db_err(db, timeout)); }
+        if budget < 0 { return Result.Err(err(18, "transaction input budget exceeded")); }
     }
-    if !db.is_null() {
-        let closed = unsafe("all prepared statements finalized") { sqlite3_close(db) };
-        if closed != 0 {
-            match result { Result.Ok(_) => { result = Result.Err(err(closed, "SQLite close failed")); }, Result.Err(_) => {} };
-        }
+    match open_db(path) {
+        Result.Err(e) => Result.Err(e),
+        Result.Ok(db) => {
+            let result = run_batch(db, statements);
+            let closed = unsafe("all batch statements finalized; close also rolls back open transaction") { sqlite3_close(db) };
+            if closed != 0 { return Result.Err(err(closed, "SQLite close failed")); }
+            result
+        },
     }
-    result
 }

@@ -1,0 +1,60 @@
+board game_animation;
+board game_math;
+fn test_clamp_and_loop() {
+    let mut t=game_animation.motion_track();
+    match t.sample3(0,false,game_animation.Ease.Linear) {Option.None=>{},Option.Some(_)=>assert(false)}
+    assert(t.push3(0,game_math.vec3(2.0,3.0,4.0)));
+    match t.sample3(1000,true,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==2.0),Option.None=>assert(false)}
+    assert(t.push3(100,game_math.vec3(12.0,5.0,6.0)));
+    assert(t.push3(300,game_math.vec3(16.0,9.0,10.0)));
+    assert(t.duration_ns()==300 && t.len()==3);
+    match t.sample3(50,false,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==7.0 && v.y==4.0 && v.z==5.0),Option.None=>assert(false)}
+    match t.sample3(200,false,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==14.0 && v.y==7.0),Option.None=>assert(false)}
+    match t.sample3(300,false,game_animation.Ease.Step) {Option.Some(v)=>assert(v.x==16.0),Option.None=>assert(false)}
+    match t.sample3(18446744073709551615,false,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==16.0),Option.None=>assert(false)}
+    match t.sample3(300,true,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==2.0),Option.None=>assert(false)}
+    match t.sample3(350,true,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==7.0),Option.None=>assert(false)}
+}
+fn test_easing() {
+    match game_animation.ease(0.25,game_animation.Ease.Smooth) {Option.Some(v)=>assert(v==0.15625),Option.None=>assert(false)}
+    match game_animation.ease(0.75,game_animation.Ease.Step) {Option.Some(v)=>assert(v==0.0),Option.None=>assert(false)}
+    match game_animation.ease(1.0,game_animation.Ease.Step) {Option.Some(v)=>assert(v==1.0),Option.None=>assert(false)}
+    match game_animation.ease(-1.0,game_animation.Ease.Linear) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_animation.ease(1.00001,game_animation.Ease.Smooth) {Option.None=>{},Option.Some(_)=>assert(false)}
+    let zero=0.0;
+    match game_animation.ease(zero/zero,game_animation.Ease.Linear) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_animation.ease(1.0/zero,game_animation.Ease.Linear) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+fn test_projection_and_invalid() {
+    let mut t=game_animation.motion_track();
+    assert(!t.push2(1,game_math.vec2(0.0,0.0)));
+    assert(!t.push3(0,game_math.vec3(1000000000001.0,0.0,0.0)));
+    let zero=0.0;
+    assert(!t.push3(0,game_math.vec3(zero/zero,0.0,0.0)));
+    assert(t.len()==0);
+    assert(t.push2(0,game_math.vec2(0.0,0.0)));
+    assert(!t.push2(0,game_math.vec2(1.0,0.0)));
+    assert(!t.push2(game_animation.max_duration_ns()+1,game_math.vec2(1.0,0.0)));
+    assert(t.push2(4,game_math.vec2(4.0,8.0)));
+    assert(!t.push2(3,game_math.vec2(1.0,0.0)));
+    match t.sample2(1,false,game_animation.Ease.Smooth) {Option.Some(v)=>assert(v.x==0.625 && v.y==1.25),Option.None=>assert(false)}
+    match t.sample3(4,false,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.z==0.0),Option.None=>assert(false)}
+}
+fn test_capacity() {
+    let mut t=game_animation.motion_track();
+    for i in 0..4096 { assert(t.push2(i as u64,game_math.vec2(i as f64,0.0))); }
+    assert(t.len()==game_animation.max_keys());
+    assert(!t.push2(4096,game_math.vec2(4096.0,0.0)));
+    match t.sample2(2049,false,game_animation.Ease.Linear) {Option.Some(v)=>assert(v.x==2049.0),Option.None=>assert(false)}
+}
+fn test_quaternion() {
+    let a=game_math.identity_quat();
+    let b=game_math.quat(0.0,0.0,1.0,0.0);
+    let q=match game_animation.nlerp(a,b,0.5) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(game_math.abs(q.z*q.z+q.w*q.w-1.0)<0.000000001);
+    match game_math.rotate3(q,game_math.vec3(1.0,0.0,0.0)) {Option.Some(v)=>assert(game_math.abs(v.x)<0.000000001 && game_math.abs(v.y-1.0)<0.000000001),Option.None=>assert(false)}
+    match game_animation.nlerp(a,game_math.quat(0.0,0.0,0.0,-1.0),0.5) {Option.Some(v)=>assert(v.w==1.0),Option.None=>assert(false)}
+    match game_animation.nlerp(a,game_math.quat(0.0,0.0,0.0,0.0),0.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+    match game_animation.nlerp(a,b,2.0) {Option.None=>{},Option.Some(_)=>assert(false)}
+}
+depart {test_clamp_and_loop();test_easing();test_projection_and_invalid();test_capacity();test_quaternion();}

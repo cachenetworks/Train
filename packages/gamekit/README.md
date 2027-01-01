@@ -39,3 +39,20 @@ dynamics are outside this initial package. Hosted [second batch CI](https://gith
 ## Audio extension
 
 The separate `game-audio` package decodes bounded RIFF/WAVE integer PCM and provides sample access, duration, and 2D/3D attenuation and stereo pan helpers. Linux native and LLVM tests and an independently installed consumer passed; actual audio device playback, mixing, and HRTF are not included.
+
+## Expansion: scene construction
+
+| Package | Scope |
+| --- | --- |
+| game-mesh | Bounded Wavefront OBJ indexed triangle loader (triangles only; validates but does not retain UVs/normals) |
+| game-ecs | Generation-tagged entity registry and component-presence masks; application stores component values |
+| game-animation | Bounded 2D/3D keyframe tracks, easing, loop/clamp and quaternion nlerp |
+| game-image | Bounded real libpng RGBA8 texture decoding; Linux x86-64 LLVM only |
+
+The headless scene consumer combines the mesh loader, entity visibility,
+animation, camera matrices and software rasterization. This is an integrated
+scene test, not a complete game engine. GPU textures, full ECS component
+storage, skeletal animation and audio playback are not implemented. The
+image package additionally requires libpng and zlib development libraries;
+run `bash packages/gamekit/tests/image-check.sh /path/to/train` from the
+repository root on Linux. The other new game packages are portable Train.

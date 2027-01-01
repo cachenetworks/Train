@@ -1,0 +1,95 @@
+carriage game_animation;
+board game_math;
+
+pub enum Ease { Step, Linear, Smooth }
+struct Key { at: u64, pos: game_math.Vec3 }
+
+pub struct Track {
+    keys: Vec<Key>,
+}
+
+pub fn max_keys() -> u64 { 4096 }
+pub fn max_duration_ns() -> u64 { 1000000000000000 }
+
+pub fn motion_track() -> Track {
+    Track {keys: Vec.new()}
+}
+
+fn valid_pos(v: game_math.Vec3) -> bool {
+    game_math.finite3(v) && game_math.abs(v.x)<=1000000000000.0 && game_math.abs(v.y)<=1000000000000.0 && game_math.abs(v.z)<=1000000000000.0
+}
+
+// Easing only accepts finite progress on the closed unit interval.
+pub fn ease(t:f64, mode:Ease) -> Option<f64> {
+    if !game_math.finite(t) || t < 0.0 || t > 1.0 { return Option.None; }
+    match mode {
+        Ease.Step => Option.Some(if t == 1.0 { 1.0 } else { 0.0 }),
+        Ease.Linear => Option.Some(t),
+        Ease.Smooth => Option.Some(t*t*(3.0-2.0*t))
+    }
+}
+
+impl Track {
+    pub fn len(&self) -> u64 { self.keys.len() }
+    pub fn duration_ns(&self) -> u64 {
+        if self.keys.len()==0 { 0 } else { self.keys[self.keys.len()-1].at }
+    }
+
+    // Invalid insertion does not modify the track.
+    pub fn push3(&mut self,at:u64,pos:game_math.Vec3) -> bool {
+        let n=self.keys.len();
+        if n>=max_keys() || at>max_duration_ns() || !valid_pos(pos) { return false; }
+        if n==0 {
+            if at != 0 { return false; }
+        } else {
+            if at <= self.keys[n-1].at { return false; }
+        }
+        self.keys.push(Key { at:at, pos:pos });
+        true
+    }
+    pub fn push2(&mut self,at:u64,pos:game_math.Vec2) -> bool {
+        self.push3(at,game_math.vec3(pos.x,pos.y,0.0))
+    }
+
+    // Clamp or wrap a nonnegative nanosecond clock. A one-key track is constant.
+    pub fn sample3(&self,at:u64,looped:bool,mode:Ease) -> Option<game_math.Vec3> {
+        let n=self.keys.len();
+        if n==0 { return Option.None; }
+        if n==1 { return Option.Some(self.keys[0].pos); }
+        let duration=self.duration_ns();
+        let t=if looped {at%duration} else {if at>=duration {duration} else {at}};
+        if t==duration { return Option.Some(self.keys[n-1].pos); }
+        let mut lo:u64=0;
+        let mut hi=n-1;
+        while hi-lo>1 {
+            let mid=lo+(hi-lo)/2;
+            if self.keys[mid].at<=t {lo=mid;} else {hi=mid;}
+        }
+        let left=self.keys[lo];
+        let right=self.keys[hi];
+        let frac=(t-left.at) as f64 / (right.at-left.at) as f64;
+        let a=match ease(frac,mode) { Option.Some(v)=>v,Option.None=>{return Option.None;} };
+        Option.Some(game_math.lerp3(left.pos,right.pos,a))
+    }
+    pub fn sample2(&self,at:u64,looped:bool,mode:Ease) -> Option<game_math.Vec2> {
+        match self.sample3(at,looped,mode) {
+            Option.Some(v)=>Option.Some(game_math.vec2(v.x,v.y)),
+            Option.None=>Option.None
+        }
+    }
+}
+
+// Shortest-hemisphere normalized interpolation of two orientations.
+// nlerp is inexpensive; it does not guarantee constant angular velocity.
+pub fn nlerp(a:game_math.Quat,b:game_math.Quat,t:f64) -> Option<game_math.Quat> {
+    if !game_math.finite(t) || t<0.0 || t>1.0 { return Option.None; }
+    let x=match game_math.normalize_quat(a) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let y=match game_math.normalize_quat(b) {Option.Some(v)=>v,Option.None=>{return Option.None;}};
+    let sign=if x.x*y.x+x.y*y.y+x.z*y.z+x.w*y.w<0.0 {-1.0} else {1.0};
+    if t==0.0 {return Option.Some(x);}
+    game_math.normalize_quat(game_math.quat(
+        (1.0-t)*x.x+t*sign*y.x,
+        (1.0-t)*x.y+t*sign*y.y,
+        (1.0-t)*x.z+t*sign*y.z,
+        (1.0-t)*x.w+t*sign*y.w))
+}

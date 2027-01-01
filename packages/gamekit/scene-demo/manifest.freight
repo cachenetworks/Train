@@ -1,0 +1,11 @@
+freight {
+    name: "gamekit-scene-demo",
+    version: "0.1.0",
+    dependencies {
+        game-math: "0.1.0",
+        game-mesh: "0.1.0",
+        game-ecs: "0.1.0",
+        game-animation: "0.1.0",
+        game-render: "0.1.0"
+    }
+}

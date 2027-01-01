@@ -1,0 +1,105 @@
+board toml_config;
+board railway.text;
+
+fn parse(s:String) -> toml_config.Config {
+    match toml_config.parse(s) {
+        Result.Ok(c) => c,
+        Result.Err(e) => { say(e); assert(false); parse(String.new()) },
+    }
+}
+fn get(c:toml_config.Config,k:String) -> toml_config.Value {
+    match c.get(k) {
+        Option.Some(v) => v,
+        Option.None => { assert(false); get(c,k) },
+    }
+}
+fn bad(s:String) {
+    match toml_config.parse(s) {
+        Result.Ok(_) => { say(s); assert(false); },
+        Result.Err(_) => {},
+    }
+}
+
+fn test_scalars() {
+    let c=parse(String.from("name = \"café # hi\" # comment\nflag=true\nmin=-9223372036854775808\nmax=+9_223_372_036_854_775_807\nzero=-0\nliteral='x\\n'\nesc=\"a\\t\\n\\r\\\"\\\\b\""));
+    assert(c.len()==7);
+    assert(get(c,String.from("name")).scalar.text==String.from("café # hi"));
+    assert(get(c,String.from("flag")).scalar.boolean);
+    assert(get(c,String.from("min")).scalar.integer==-9223372036854775807-1);
+    assert(get(c,String.from("max")).scalar.integer==9223372036854775807);
+    assert(get(c,String.from("zero")).scalar.integer==0);
+    assert(get(c,String.from("literal")).scalar.text==String.from("x\\n"));
+    assert(get(c,String.from("esc")).scalar.text==String.from("a\t\n\r\"\\b"));
+}
+fn test_tables_and_arrays() {
+    let c=parse(String.from("# config\r\n[server] # comment\nport = 8080\n[server.tls]\nenabled = false\nvalues = [1, true, 'a,#]', \"x\", ]\nempty=[]\n[database]\n settings . pool = 42"));
+    assert(c.has_table(String.from("server")));
+    assert(c.has_table(String.from("server.tls")));
+    assert(get(c,String.from("server.port")).scalar.integer==8080);
+    assert(!get(c,String.from("server.tls.enabled")).scalar.boolean);
+    let arr=get(c,String.from("server.tls.values"));
+    assert(arr.kind==toml_config.array_kind());
+    assert(arr.items.len()==4);
+    assert(arr.items[0].integer==1);
+    assert(arr.items[1].boolean);
+    assert(arr.items[2].text==String.from("a,#]"));
+    assert(get(c,String.from("database.settings.pool")).scalar.integer==42);
+    assert(get(c,String.from("server.tls.empty")).items.len()==0);
+}
+fn test_conflicts() {
+    bad(String.from("x=1\nx=2"));
+    bad(String.from("a=1\na.b=2"));
+    bad(String.from("a.b=1\na=2"));
+    bad(String.from("a.b=1\n[a]"));
+    bad(String.from("[a]\n[a]"));
+    bad(String.from("a=1\n[a.b]"));
+    bad(String.from("[a.b]\n[a]"));
+    bad(String.from("[a]\nb.c=1\n[a.b]"));
+    bad(String.from("[a]\n[a.b]\n[a.b]"));
+}
+fn test_bad() {
+    bad(String.from("x=01"));
+    bad(String.from("x=0_1"));
+    bad(String.from("x=+_1"));
+    bad(String.from("x=1__2"));
+    bad(String.from("x=1_"));
+    bad(String.from("x=9223372036854775808"));
+    bad(String.from("x=-9223372036854775809"));
+    bad(String.from("x=1.5"));
+    bad(String.from("x=2027-01-01"));
+    bad(String.from("x=TRUE"));
+    bad(String.from("x=\"no"));
+    bad(String.from("x=\"\\u0001\""));
+    bad(String.from("x=\"s\"junk"));
+    bad(String.from("x=[1 2]"));
+    bad(String.from("x=[1,,2]"));
+    bad(String.from("x=[1,"));
+    bad(String.from("x=[[1]]"));
+    let mut inline=String.from("x="); inline.push(123 as u8 as char); inline.push_str(String.from("a=1")); inline.push(125 as u8 as char); bad(inline);
+    bad(String.from("[[a]]"));
+    bad(String.from("a . =1"));
+    bad(String.from("\"key\"=1"));
+    bad(String.from("a=1\r"));
+    let mut ctrl=String.from("x=\""); ctrl.push(127 as u8 as char); ctrl.push(34 as u8 as char); bad(ctrl);
+}
+fn test_limits() {
+    bad(text.repeat(String.from("x"),65537));
+    bad(text.repeat(String.from("x"),4097));
+    let mut input=String.new();
+    let mut i:u64=0;
+    while i<257 { let row:String="k{i}=1\n"; input.push_str(row); i+=1; }
+    bad(input);
+    let mut tab=String.new();
+    i=0;
+    while i<129 { let row:String="[table{i}]\n"; tab.push_str(row); i+=1; }
+    bad(tab);
+    let mut arr=String.from("a=[");
+    i=0;
+    while i<129 { arr.push_str(String.from("1,")); i+=1; }
+    arr.push(']'); bad(arr);
+    bad(String.from("a.b.c.d.e.f.g.h.i=1"));
+    let mut long= text.repeat(String.from("x"),65); long.push_str(String.from("=1")); bad(long);
+    let mut good=String.from("x=\""); good.push_str(text.repeat(String.from("x"),4092)); good.push(34 as u8 as char);
+    let cfg=parse(good); assert(get(cfg,String.from("x")).scalar.text.len()==4092);
+}
+depart { test_scalars(); test_tables_and_arrays(); test_conflicts(); test_bad(); test_limits(); }

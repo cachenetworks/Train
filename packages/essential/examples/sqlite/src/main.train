@@ -33,5 +33,25 @@ depart {
         Result.Ok(_) => assert(false),
         Result.Err(e) => assert(e.code == 19),
     };
+    run("create table if not exists tx_items (id integer primary key)", no, 0);
+    run("delete from tx_items", no, 0);
+    let mut args: Vec<sqlite.Value> = Vec.new();
+    args.push(sqlite.Value.Integer(7));
+    let mut batch: Vec<sqlite.Statement> = Vec.new();
+    batch.push(sqlite.Statement { sql: String.from("insert into tx_items values (?)"), params: args });
+    batch.push(sqlite.Statement { sql: String.from("insert into tx_items values (8)"), params: Vec.new() });
+    match sqlite.transaction(String.from("consumer.db"), batch) {
+        Result.Ok(n) => assert(n == 2),
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+    let mut fail: Vec<sqlite.Statement> = Vec.new();
+    fail.push(sqlite.Statement { sql: String.from("insert into tx_items values (9)"), params: Vec.new() });
+    fail.push(sqlite.Statement { sql: String.from("insert into tx_items values (7)"), params: Vec.new() });
+    match sqlite.transaction(String.from("consumer.db"), fail) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => assert(e.code == 19),
+    };
+    let tx = run("select count(*) from tx_items", no, 1);
+    match tx.rows[0].values[0] { sqlite.Value.Integer(x) => assert(x == 2), _ => assert(false) };
     say("sqlite consumer passed");
 }

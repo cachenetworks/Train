@@ -1,0 +1,1 @@
+freight { name: "ecs-demo", version: "0.1.0", dependencies { game-ecs: "0.1.0" } }

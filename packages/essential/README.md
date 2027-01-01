@@ -89,3 +89,17 @@ The entire collection remains source-stage candidates until publication.
 - GameKit 2D/3D: the four headless libraries passed 13 tickets per backend and independent cube/simulation demos on Train 2.5.13. Optional raylib linked and passed its genuine C ABI/control fixtures; the actual raylib graphical window/controls check passed for 2.5.13 in [hosted GameKit CI](https://github.com/cachenetworks/Train/actions/runs/53175161431). See [GameKit](../gamekit/README.md).
 - Recheck current Registry and ownership before publishing; versions are
   immutable. Test actual publish/fresh install in an isolated local registry.
+
+## Expansion: application libraries
+
+- **toml-config 0.1.0**: bounded TOML configuration subset (bare/dotted keys,
+  tables, integers, booleans, quoted strings, single-line scalar arrays). It
+  deliberately rejects unsupported TOML syntax; it is not full TOML support.
+- **SQLite 0.1.0 candidate enhancement**: atomic batches of up to 64
+  parameterized DML statements with bounded input, real transaction
+  commit/rollback verification, and deferred foreign-key tests. SQL transaction
+  controls and arbitrary query results are not supported by the batch API.
+  Still Linux LLVM only; no public version has been replaced.
+
+GameKit gains OBJ triangle meshes, a generation-tagged entity registry,
+keyframe animation and bounded PNG decoding; see [GameKit](../gamekit/README.md).

@@ -44,6 +44,12 @@ jobs:
           case "$name" in *.zip) 7z x "$name" > /dev/null ;; *) tar -xzf "$name" ;; esac
           echo "TRAIN=$PWD/train-$TRAIN_VERSION-$(sed -E 's/\.(tar\.gz|zip)$//' <<< '${{ matrix.package }}')/bin/train" >> "$GITHUB_ENV"
       - run: bash packages/gamekit/tests/headless-check.sh "$TRAIN" ${{ matrix.backends }}
+      - name: PNG decoding with real system libpng (Linux LLVM)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpng-dev zlib1g-dev
+          bash packages/gamekit/tests/image-check.sh "$TRAIN"
 
   # A real window of the real raylib, drawn by Mesa's software renderer.
   window:

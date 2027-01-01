@@ -1,0 +1,190 @@
+carriage game_mesh;
+board game_math;
+
+pub struct Triangle { pub a:u64, pub b:u64, pub c:u64 }
+pub struct Mesh {
+    positions:Vec<game_math.Vec3>,
+    triangles:Vec<Triangle>,
+}
+impl Mesh {
+    pub fn vertex_count(&self)->u64 { self.positions.len() }
+    pub fn triangle_count(&self)->u64 { self.triangles.len() }
+    pub fn vertex(&self,index:u64)->Option<game_math.Vec3> {
+        if index>=self.positions.len(){return Option.None;}
+        Option.Some(self.positions[index])
+    }
+    pub fn triangle(&self,index:u64)->Option<Triangle> {
+        if index>=self.triangles.len(){return Option.None;}
+        Option.Some(self.triangles[index])
+    }
+}
+pub fn max_bytes()->u64 { 4194304 }
+pub fn max_entries()->u64 { 65536 }
+fn digit(b:u8)->bool {b>=48 && b<=57}
+fn blank(b:u8)->bool {b==32 || b==9}
+
+// A bounded, locale-independent decimal/scientific coordinate parser.
+fn number(s:String)->Option<f64> {
+    let n=s.len();
+    if n==0 || n>32 {return Option.None;}
+    let mut i:u64=0;
+    let mut sign=1.0;
+    if s.byte(i)==45 || s.byte(i)==43 {
+        if s.byte(i)==45 {sign=-1.0;} i+=1;
+    }
+    let mut digits:u64=0;
+    let mut decimals:u64=0;
+    let mut dot=false;
+    let mut value=0.0;
+    while i<n {
+        let c=s.byte(i);
+        if digit(c) {
+            if digits>=18{return Option.None;}
+            value=value*10.0+(c-48) as f64;
+            digits+=1;
+            if dot {decimals+=1;}
+        } else {
+            if c==46 && !dot {dot=true;} else {break;}
+        }
+        i+=1;
+    }
+    if digits==0{return Option.None;}
+    let mut exponent:i64=0;
+    if i<n && (s.byte(i)==101 || s.byte(i)==69) {
+        i+=1;
+        let mut neg=false;
+        if i<n && (s.byte(i)==45 || s.byte(i)==43){
+            neg=s.byte(i)==45;i+=1;
+        }
+        let start=i;
+        while i<n && digit(s.byte(i)){
+            exponent=exponent*10+(s.byte(i)-48) as i64;
+            if exponent>12{return Option.None;}
+            i+=1;
+        }
+        if i==start{return Option.None;}
+        if neg{exponent= -exponent;}
+    }
+    if i!=n{return Option.None;}
+    let scale=exponent-decimals as i64;
+    if scale<0 {for k in 0..(-scale) as u64 {value=value/10.0;}}
+    else {for k in 0..scale as u64 {value=value*10.0;}}
+    if value>1000000000.0 || !game_math.finite(value){return Option.None;}
+    Option.Some(value*sign)
+}
+
+fn resolve(s:String,count:u64)->Option<u64> {
+    let n=s.len();
+    if n==0 || n>7{return Option.None;}
+    let mut i:u64=0;
+    let negative=s.byte(0)==45;
+    if negative{i+=1;}
+    if i==n{return Option.None;}
+    let mut v:u64=0;
+    while i<n {
+        let c=s.byte(i);
+        if !digit(c){return Option.None;}
+        v=v*10+(c-48) as u64;
+        if v>max_entries(){return Option.None;}
+        i+=1;
+    }
+    if v==0 || v>count{return Option.None;}
+    if negative { Option.Some(count-v) } else { Option.Some(v-1) }
+}
+// position, position/texcoord, position//normal, position/texcoord/normal.
+fn reference(s:String,positions:u64,tex:u64,norm:u64)->Option<u64> {
+    let mut i:u64=0;
+    let n=s.len();
+    while i<n && s.byte(i)!=47 {i+=1;}
+    let v=match resolve(s.slice(0,i),positions){Option.Some(x)=>x,Option.None=>return Option.None};
+    if i==n{return Option.Some(v);}
+    let start=i+1;
+    i=start;
+    while i<n && s.byte(i)!=47 {i+=1;}
+    if i==n || i>start {
+        match resolve(s.slice(start,i),tex){Option.Some(_)=>{},Option.None=>return Option.None}
+    }
+    if i==n{return Option.Some(v);}
+    match resolve(s.slice(i+1,n),norm){Option.Some(_)=>Option.Some(v),Option.None=>Option.None}
+}
+
+pub fn parse_obj(input:String)->Result<Mesh,String> {
+    let mut vertices:Vec<game_math.Vec3>=Vec.new();
+    let mut tris:Vec<Triangle>=Vec.new();
+    if input.len()>max_bytes(){return Result.Err(String.from("OBJ byte limit"));}
+    let mut tex:u64=0;
+    let mut norm:u64=0;
+    let mut at:u64=0;
+    let mut line:u64=0;
+    while at<input.len(){
+        line+=1;
+        let start=at;
+        while at<input.len() && input.byte(at)!=10 {
+            let b=input.byte(at);
+            if b<32 && b!=9 && b!=13{return Result.Err("OBJ control byte at line {line}");}
+            at+=1;
+            if at-start>4096{return Result.Err("OBJ line limit at line {line}");}
+        }
+        let mut end=at;
+        if end>start && input.byte(end-1)==13 && at<input.len(){end-=1;}
+        if at<input.len(){at+=1;}
+        let mut cursor=start;
+        let mut fields:Vec<String>=Vec.new();
+        while cursor<end {
+            while cursor<end && blank(input.byte(cursor)){cursor+=1;}
+            if cursor==end || input.byte(cursor)==35{break;}
+            let b=cursor;
+            while cursor<end && !blank(input.byte(cursor)) && input.byte(cursor)!=35 {
+                let c=input.byte(cursor);
+                if c<33 || c>126{return Result.Err("OBJ invalid token at line {line}");}
+                cursor+=1;
+            }
+            if fields.len()>=8{return Result.Err("OBJ token limit at line {line}");}
+            fields.push(input.slice(b,cursor));
+            if cursor<end && input.byte(cursor)==35{break;}
+        }
+        if fields.len()==0{continue;}
+        let key=fields[0];
+        if key==String.from("v") || key==String.from("vn") || key==String.from("vt") {
+            let count=fields.len()-1;
+            if key==String.from("vt"){
+                if count<1 || count>3{return Result.Err("Invalid texture coordinate at line {line}");}
+            } else {
+                if count!=3{return Result.Err("Expected 3 coordinates at line {line}");}
+            }
+            let mut vals:Vec<f64>=Vec.new();
+            for k in 1..fields.len(){
+                match number(fields[k]){Option.Some(x)=>vals.push(x),Option.None=>return Result.Err("Invalid coordinate at line {line}")}
+            }
+            if key==String.from("v"){
+                if vertices.len()>=max_entries(){return Result.Err(String.from("OBJ vertex limit"));}
+                vertices.push(game_math.vec3(vals[0],vals[1],vals[2]));
+            } else {
+                if key==String.from("vn"){
+                    if norm>=max_entries(){return Result.Err(String.from("OBJ normal limit"));}
+                    norm+=1;
+                } else {
+                    if tex>=max_entries(){return Result.Err(String.from("OBJ texture coordinate limit"));}
+                    tex+=1;
+                }
+            }
+        } else {
+            if key==String.from("f"){
+                if fields.len()!=4{return Result.Err("Expected triangulated face at line {line}");}
+                if tris.len()>=max_entries(){return Result.Err(String.from("OBJ face limit"));}
+                let a=match reference(fields[1],vertices.len(),tex,norm){Option.Some(v)=>v,Option.None=>return Result.Err("Invalid face reference at line {line}")};
+                let b=match reference(fields[2],vertices.len(),tex,norm){Option.Some(v)=>v,Option.None=>return Result.Err("Invalid face reference at line {line}")};
+                let c=match reference(fields[3],vertices.len(),tex,norm){Option.Some(v)=>v,Option.None=>return Result.Err("Invalid face reference at line {line}")};
+                if a==b || b==c || a==c{return Result.Err("Repeated vertex at line {line}");}
+                tris.push(Triangle{a:a,b:b,c:c});
+            } else {
+                if key!=String.from("o") && key!=String.from("g") && key!=String.from("s"){
+                    return Result.Err("Unsupported OBJ statement at line {line}");
+                }
+                // Names and smoothing metadata are ignored, never interpreted as paths.
+            }
+        }
+    }
+    if vertices.len()==0 || tris.len()==0{return Result.Err(String.from("OBJ requires vertices and triangle faces"));}
+    Result.Ok(Mesh{positions:vertices,triangles:tris})
+}

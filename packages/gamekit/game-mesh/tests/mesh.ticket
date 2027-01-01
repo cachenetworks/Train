@@ -1,0 +1,66 @@
+board game_mesh;
+fn reject(s:String){
+    match game_mesh.parse_obj(s){Result.Err(_)=>{},Result.Ok(_)=>assert(false)}
+}
+fn cube()->String{
+    String.from("# eight vertices, triangulated cube\nv -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nf 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 4 8 7\nf 4 7 3\nf 1 5 8\nf 1 8 4\nf 2 3 7\nf 2 7 6")
+}
+fn test_cube(){
+    let m=match game_mesh.parse_obj(cube()){Result.Ok(x)=>x,Result.Err(e)=>{say(e);assert(false);return;}};
+    assert(m.vertex_count()==8 && m.triangle_count()==12);
+    match m.vertex(7){Option.Some(v)=>assert(v.x== -1.0 && v.y==1.0 && v.z==1.0),Option.None=>assert(false)}
+    match m.triangle(11){Option.Some(t)=>assert(t.a==1 && t.b==6 && t.c==5),Option.None=>assert(false)}
+    match m.vertex(8){Option.None=>{},Option.Some(_)=>assert(false)}
+    match m.triangle(12){Option.None=>{},Option.Some(_)=>assert(false)}
+}
+fn test_attributes_and_offsets(){
+    let s=String.from("o triangle\r\nv +0.0 -.5 1e+1\r\nv 1. 0 0\r\nv 0 2E-1 0\r\nvt 0 0\r\nvt .2 1\r\nvt 1\r\nvn 0 0 1\r\ns off\r\nf -3/-3/-1 -2/-2/-1 -1/-1/-1 # face\r\nf 1//1 2//1 3//1\r\nf 1/1 2/2 3/3\r\n");
+    let m=match game_mesh.parse_obj(s){Result.Ok(x)=>x,Result.Err(e)=>{say(e);assert(false);return;}};
+    assert(m.triangle_count()==3);
+    match m.vertex(0){Option.Some(v)=>assert(v.x==0.0 && v.y== -0.5 && v.z==10.0),Option.None=>assert(false)}
+    match m.vertex(2){Option.Some(v)=>assert(v.y>0.199999 && v.y<0.200001),Option.None=>assert(false)}
+    match m.triangle(0){Option.Some(t)=>assert(t.a==0 && t.b==1 && t.c==2),Option.None=>assert(false)}
+}
+fn face(s:String)->String {
+    let mut a=String.from("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n");
+    a.push_str(s);a
+}
+fn test_malformed(){
+    reject(String.from(""));reject(String.from("v 1 2 3"));
+    reject(face(String.from("f 0 2 3")));
+    reject(face(String.from("f -4 2 3")));
+    reject(face(String.from("f 1 2 4")));
+    reject(face(String.from("f 1 2 2")));
+    reject(face(String.from("f 1 2 3 1")));
+    reject(face(String.from("f 1/2 2/1 3/1")));
+    reject(face(String.from("f 1//2 2//1 3//1")));
+    reject(face(String.from("f 1/ 2 3")));
+    reject(face(String.from("f 1/1/ 2 3")));
+    reject(face(String.from("f 1/1/1/1 2 3")));
+    reject(face(String.from("f 1 2 3\nmtllib anything")));
+    reject(face(String.from("f 1 2 3\nusemtl red")));
+    reject(face(String.from("f 1 2 3\nv 0e9999 0 0")));
+    reject(face(String.from("f 1 2 3\nv nan 0 0")));
+    reject(face(String.from("f 1 2 3\nv . 0 0")));
+    reject(face(String.from("f 1 2 3\nv 1000000001 0 0")));
+    reject(face(String.from("f 1 2 3\nv 1e 0 0")));
+    reject(face(String.from("f 1 2 3\nv 1.0.0 0 0")));
+    reject(face(String.from("f 1 2 3\nv 1 2 3 4")));
+}
+fn test_line_limit(){
+    let mut large=String.from("#");
+    for i in 0..4096{large.push('x');}
+    reject(large);
+}
+fn test_entry_limit(){
+    let mut s=String.new();
+    for i in 0..game_mesh.max_entries()+1{s.push_str(String.from("v 0 0 0\n"));}
+    match game_mesh.parse_obj(s){Result.Err(e)=>assert(e==String.from("OBJ vertex limit")),Result.Ok(_)=>assert(false)}
+}
+depart {
+    test_entry_limit();
+    test_cube();
+    test_attributes_and_offsets();
+    test_malformed();
+    test_line_limit();
+}

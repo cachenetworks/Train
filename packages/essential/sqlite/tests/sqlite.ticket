@@ -88,4 +88,106 @@ fn test_text_bytes() {
         _ => assert(false),
     };
 }
-depart { test_values(); test_invalid(); test_file_open_error(); test_read_and_write(); test_text_bytes(); }
+fn run(path: String, sql: str, max_rows: i64) -> sqlite.Output {
+    match sqlite.execute(path, String.from(sql), Vec.new(), max_rows) {
+        Result.Ok(o) => o,
+        Result.Err(e) => { say(e.message); assert(false); sqlite.Output { rows: Vec.new(), columns: Vec.new(), changed: 0 } },
+    }
+}
+fn count(path: String) -> i64 {
+    let o = run(path, "select count(*) from items", 1);
+    match o.rows[0].values[0] { sqlite.Value.Integer(v) => v, _ => { assert(false); -1 } }
+}
+fn statement(sql: str, value: i64) -> sqlite.Statement {
+    let mut params: Vec<sqlite.Value> = Vec.new();
+    params.push(sqlite.Value.Integer(value));
+    sqlite.Statement { sql: String.from(sql), params: params }
+}
+fn bare(sql: str) -> sqlite.Statement { sqlite.Statement { sql: String.from(sql), params: Vec.new() } }
+fn expect_batch_error(path: String, batch: Vec<sqlite.Statement>, code: i32) {
+    match sqlite.transaction(path, batch) {
+        Result.Ok(_) => assert(false),
+        Result.Err(e) => { say(e.message); assert(e.code == code); },
+    };
+}
+fn test_transaction_commit_rollback() {
+    let path = String.from("transaction-commit.db");
+    run(path, "create table if not exists items (id integer primary key)", 0);
+    run(path, "delete from items", 0);
+    let mut batch: Vec<sqlite.Statement> = Vec.new();
+    batch.push(statement("  INSERT into items values (?)", 1));
+    batch.push(statement("insert into items values (?)", 2));
+    match sqlite.transaction(path, batch) {
+        Result.Ok(n) => assert(n == 2),
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+    assert(count(path) == 2);
+    let mut fail: Vec<sqlite.Statement> = Vec.new();
+    fail.push(statement("insert into items values (?)", 3));
+    fail.push(statement("insert or fail into items values (?)", 1));
+    expect_batch_error(path, fail, 19);
+    assert(count(path) == 2);
+    let mut partial: Vec<sqlite.Statement> = Vec.new();
+    partial.push(bare("INSERT OR FAIL INTO items VALUES (3), (1)"));
+    expect_batch_error(path, partial, 19);
+    assert(count(path) == 2);
+    let mut rollback: Vec<sqlite.Statement> = Vec.new();
+    rollback.push(statement("insert into items values (?)", 3));
+    rollback.push(statement("insert or rollback into items values (?)", 1));
+    expect_batch_error(path, rollback, 19);
+    assert(count(path) == 2);
+    let mut malformed: Vec<sqlite.Statement> = Vec.new();
+    malformed.push(statement("insert into items values (?)", 3));
+    malformed.push(bare("UPDATE items SET"));
+    expect_batch_error(path, malformed, 1);
+    assert(count(path) == 2);
+}
+fn test_transaction_controls() {
+    let path = String.from("transaction-controls.db");
+    run(path, "create table if not exists items (id integer primary key)", 0);
+    run(path, "delete from items", 0);
+    let controls = Vec.from([String.from("COMMIT"), String.from("ROLLBACK"), String.from("PRAGMA foreign_keys=OFF"), String.from("SAVEPOINT x"), String.from("/*comment*/ INSERT into items values (1)"), String.from("ATTACH DATABASE ':memory:' AS a"), String.from("WITH c AS (select 1) DELETE FROM items"), String.from("CREATE TABLE extra(x)"), String.from("SELECT 1")]);
+    for i in 0..controls.len() {
+        let mut b: Vec<sqlite.Statement> = Vec.new();
+        b.push(statement("insert into items values (?)", 1));
+        b.push(sqlite.Statement { sql: controls[i], params: Vec.new() });
+        expect_batch_error(path, b, 21);
+        assert(count(path) == 0);
+    }
+    let mut extra: Vec<sqlite.Statement> = Vec.new();
+    extra.push(statement("insert into items values (?)", 1));
+    extra.push(bare("insert into items values (2); COMMIT"));
+    expect_batch_error(path, extra, 21);
+    assert(count(path) == 0);
+    let mut returning: Vec<sqlite.Statement> = Vec.new();
+    returning.push(statement("insert into items values (?)", 1));
+    returning.push(bare("delete from items returning id"));
+    expect_batch_error(path, returning, 21);
+    assert(count(path) == 0);
+    let empty: Vec<sqlite.Statement> = Vec.new();
+    expect_batch_error(path, empty, 21);
+    let mut large: Vec<sqlite.Statement> = Vec.new();
+    for i in 0..65 { large.push(statement("insert into items values (?)", i)); }
+    expect_batch_error(path, large, 21);
+    assert(count(path) == 0);
+}
+fn test_transaction_deferred_fk() {
+    let path = String.from("transaction-fk.db");
+    run(path, "create table if not exists parent(id integer primary key)", 0);
+    run(path, "create table if not exists items(id integer references parent(id) deferrable initially deferred)", 0);
+    run(path, "delete from items", 0);
+    run(path, "delete from parent", 0);
+    let mut invalid: Vec<sqlite.Statement> = Vec.new();
+    invalid.push(statement("insert into items values (?)", 7));
+    expect_batch_error(path, invalid, 19);
+    assert(count(path) == 0);
+    let mut valid: Vec<sqlite.Statement> = Vec.new();
+    valid.push(statement("insert into items values (?)", 7));
+    valid.push(statement("insert into parent values (?)", 7));
+    match sqlite.transaction(path, valid) {
+        Result.Ok(n) => assert(n == 2),
+        Result.Err(e) => { say(e.message); assert(false); },
+    };
+    assert(count(path) == 1);
+}
+depart { test_values(); test_invalid(); test_file_open_error(); test_read_and_write(); test_text_bytes(); test_transaction_commit_rollback(); test_transaction_controls(); test_transaction_deferred_fk(); }

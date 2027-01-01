@@ -1,0 +1,16 @@
+board game_ecs;
+depart {
+    let mut w=match game_ecs.world(1024) {Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let player=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    let enemy=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    // Position=bit 0, velocity=bit 1, disabled=bit 2.
+    assert(w.set_mask(player,3) && w.set_mask(enemy,7));
+    let moving=match w.query(3,4){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(moving.len()==1 && moving[0].slot()==player.slot());
+    assert(w.despawn(player));
+    let replacement=match w.spawn(){Option.Some(v)=>v,Option.None=>{assert(false);return;}};
+    assert(replacement.slot()==player.slot() && !w.contains(moving[0]));
+    assert(w.set_component(replacement,0,true));
+    match w.query(3,4){Option.Some(v)=>assert(v.len()==0),Option.None=>assert(false)}
+    say("ECS entity lifecycle and component queries passed");
+}

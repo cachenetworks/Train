@@ -1,0 +1,12 @@
+board game_animation;
+board game_math;
+depart {
+    let mut t=game_animation.motion_track();
+    assert(t.push3(0,game_math.vec3(0.0,0.0,0.0)));
+    assert(t.push3(2000000000,game_math.vec3(8.0,4.0,2.0)));
+    match t.sample3(1000000000,false,game_animation.Ease.Smooth) {
+        Option.Some(v)=>assert(v.x==4.0 && v.y==2.0 && v.z==1.0),
+        Option.None=>assert(false)
+    }
+    say("3D keyframe and animation sampling passed");
+}

@@ -1,0 +1,23 @@
+board toml_config;
+depart {
+    match toml_config.parse(String.from("[server]\nport=8080\nenabled=true")) {
+        Result.Ok(cfg) => {
+            match cfg.get(String.from("server.port")) {
+                Option.Some(v) => {
+                    assert(v.kind == toml_config.integer_kind());
+                    assert(v.scalar.integer == 8080);
+                },
+                Option.None => { assert(false); },
+            };
+            match cfg.get(String.from("server.enabled")) {
+                Option.Some(v) => {
+                    assert(v.kind == toml_config.boolean_kind());
+                    assert(v.scalar.boolean);
+                },
+                Option.None => { assert(false); },
+            };
+        },
+        Result.Err(e) => { say(e); assert(false); },
+    };
+    say("TOML config passed");
+}

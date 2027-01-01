@@ -1,0 +1,9 @@
+freight {
+    name: "game-animation",
+    version: "0.1.0",
+    description: "Bounded keyframe motion tracks and quaternion interpolation",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "game, animation, 2d, 3d",
+    dependencies { game-math: "0.1.0" }
+}

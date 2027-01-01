@@ -13,11 +13,15 @@ mkdir -p .local-depot
 # Git Bash: the tools need a Windows path.
 TRAIN_DEPOT="$(cd .local-depot && (pwd -W 2>/dev/null || pwd))"
 export TRAIN_DEPOT
-for p in game-math game-collision game-loop game-render game-physics game-audio; do
+for p in game-math game-collision game-loop game-render game-physics game-audio game-ecs game-mesh game-animation; do
   for backend in "$@"; do (cd "$p" && "$T" test --backend "$backend"); done
   (cd "$p" && "$T" publish --local)
 done
 for backend in "$@"; do
+  (cd animation-demo && "$T" depart -q --backend "$backend") | grep -qx '3D keyframe and animation sampling passed'
+  (cd scene-demo && "$T" depart -q --backend "$backend") | grep -qx 'OBJ scene, entity visibility, animation and rasterization passed'
+  (cd mesh-demo && "$T" depart -q --backend "$backend") | grep -qx 'OBJ tetrahedron and indexed triangles passed'
+  (cd ecs-demo && "$T" depart -q --backend "$backend") | grep -qx 'ECS entity lifecycle and component queries passed'
   (cd audio-demo && "$T" depart -q --backend "$backend") | grep -qx 'PCM silence and 3D spatial gains passed'
   (cd physics-demo && "$T" depart -q --backend "$backend") | grep -qx '3D fixed-step motion and grounded collision passed'
   (cd demo && "$T" depart -q --backend "$backend") | grep -qx '3D simulation, collision and camera projection passed'
