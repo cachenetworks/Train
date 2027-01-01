@@ -270,7 +270,7 @@ matches the fresh resolved paths, names, complete source bytes, core, flags,
 and project/toolchain context. Missing or newly shadowing files, source
 changes, corrupt hints and absent positive records all fall back to the
 ordinary parser. No cached filename is interpreted as a filesystem path.
-There is no independently cached parsed or checked AST yet; no test result or
+The v2 key also binds exact dependency indices and starts (including diagnostic order). There is no independently cached parsed or checked AST yet; no test result or
 external object is cached. A miss may repeat source reads and must be measured.
 
 The actual native-built project tool passed 14 incremental regression checks,
@@ -297,5 +297,7 @@ The no-edit graph path is promising (about 3× for check) while changed
 workloads have mixed overhead, especially LLVM builds. Both cache-disabled
 variants and every individual sample are in the raw JSON. These are initial
 prototype measurements from one pinned CPU, not a released claim. Additional
-graph-edge binding and independent repeat are pending; the benchmark is
+graph-edge binding passed all 14 checks, including a valid-checksum duplicate
+edge that would otherwise replay the same file set. Independent timing repeat
+is pending; the benchmark above is
 for the first source/test commit a9f37a3f8beed381099fc180eccec7c7ddbc732d.

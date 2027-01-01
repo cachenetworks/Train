@@ -159,6 +159,10 @@ class Incremental(unittest.TestCase):
             b"TRGRAPH1" + word(0xffffffff),
             b"TRGRAPH1" + word(1) + word(4) + b"main" + word(1) + word(9),
             b"TRGRAPH1" + word(1) + word(4) + b"main" + word(0),
+            # Duplicate edge leaves the loaded file set identical. Binding
+            # edges to the positive record must still reject and repair it.
+            b"TRGRAPH1" + word(2) + word(4) + b"main" + word(2) + word(1) + word(1)
+            + word(4) + b"util" + word(0),
         ):
             set_payload(payload)
             self.train("inspect", "-q")

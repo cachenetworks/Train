@@ -49,11 +49,11 @@ pub fn image_key(c: Cache, paths: loader.Table, sources: loader.Table, merged: V
     sys.sha_hex()
 }
 
-pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader.Table, names: loader.Table, check_only: bool, raw: bool, no_core: bool, speculate: bool) -> Vec<i64> {
+pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader.Table, names: loader.Table, deps: Vec<u64>, starts: Vec<u64>, check_only: bool, raw: bool, no_core: bool, speculate: bool) -> Vec<i64> {
     if c.dir.len() == 0 { return Vec.new(); }
     sys.sha_start();
     field(c.salt);
-    field(sys.b(String.from("frontend-v2")));
+    field(sys.b(String.from("frontend-v3")));
     field(request);
     sys.sha_add_u64(if check_only { 1 } else { 0 });
     sys.sha_add_u64(if raw { 1 } else { 0 });
@@ -72,6 +72,12 @@ pub fn source_key(c: Cache, request: Vec<i64>, paths: loader.Table, srcs: loader
         field(names.get(i));
         i += 1;
     }
+    // Bind the exact graph, including diagnostic file ranks, to the positive
+    // record. Different edges with the same loaded file set cannot hit.
+    sys.sha_add_u64(deps.len());
+    for edge in deps { sys.sha_add_u64(edge); }
+    sys.sha_add_u64(starts.len());
+    for start in starts { sys.sha_add_u64(start); }
     sys.sha_hex()
 }
 
