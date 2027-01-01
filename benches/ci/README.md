@@ -1,0 +1,5 @@
+# Frontend ticket compiler-profile experiment
+
+This isolated experiment measures a checked, optimized Rust host compiler without changing the generated Train test profile or skipping any case. It is not yet a CI workflow change.
+
+At exact Train v2.5.8, build the default Cargo dev compiler and a separate release compiler with `CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`, each with separate `CARGO_TARGET_DIR` and `cargo build --locked -p train-cli` (the second adds `--release`). Record cold build wall time. On a quiet Linux machine run `compare_ticket_profiles.py --source <exact checkout> --source-commit ada0989b689323fdb9522f5c5f5d7b214deec67c --debug <debug train> --checked-opt <release train> --report <output JSON> --cpu 0`. The 3 selected tests are rotated twice for each profile, then every one of the 57 named frontend tickets must pass under the optimized checked compiler. Test outcomes are never cached. All existing debug-profile Cargo tests must remain in CI. A local speedup alone does not establish a hosted workflow speedup.
