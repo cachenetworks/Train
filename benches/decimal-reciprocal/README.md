@@ -48,3 +48,32 @@ losses did not repeat on CPU8; focused repeat and code layout inspection
 remain required. Same-source compiler IR generation had identical emitted
 IR with mixed timing: CPU0 13008.94→12586.87 ms; CPU8
 12534.86→12877.97 ms. These are not a compiler-wide speed claim.
+
+## Focused repeat and additive runtime trial
+
+The previous Collatz loss did not repeat across 15 measured + 3 warmup
+rotated runs on CPU0/8 (0.997× / 1.026×). Literal bulk was 0.980× /
+0.949× on those cohorts. Exact compiled files had identical 81,976-byte
+sizes. Disassembly showed identical normalized instruction sequences for
+Collatz fn_steps and literal mt_3_byte, rt_sv_handle, rt_str_len,
+rt_str_push_bytes and rt_str_push_value; runtime function addresses
+shifted due to changed emitted decimal operations. This is evidence of
+changed layout, not proof of a specific microarchitectural cause.
+
+A separate same-source 2×2 experiment tested the original 2.5.9 compiler
+or reciprocal compiler, each with original runtime or decimal-quotient
+reuse runtime. 15 measured + 3 warmup rotated runs; every workload matched
+its independent expected checksum.
+
+| workload / CPU | original | runtime only | reciprocal only | both (ms) |
+|---|---:|---:|---:|---:|
+| Formatting / 0 | 132.734 | 96.432 | 95.509 | 90.661 |
+| Formatting / 8 | 132.596 | 94.741 | 95.911 | 90.504 |
+| Literal bulk / 0 | 9.335 | 9.455 | 9.327 | 9.592 |
+| Literal bulk / 8 | 8.649 | 8.806 | 8.718 | 8.748 |
+
+The combined variant showed formatting about 1.46× faster, roughly 5–6%
+better than either alone; literal bulk at most about 2.7% slower in this
+cohort. Literal timings are short and vary, so retain all samples and
+recheck the integrated toolchain; make no claim of uniform speedup.
+These are isolated experiments, not final integrated correctness checks.
