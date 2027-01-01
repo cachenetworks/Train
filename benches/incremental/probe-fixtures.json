@@ -1,0 +1,602 @@
+[
+  {
+    "path": "selfhost/src/report.carriage",
+    "sha256": "ae14832b49a61d1086a7ead99d3948377aec1c8d558b4283fbfaebcf09267701"
+  },
+  {
+    "path": "selfhost/src/native.carriage",
+    "sha256": "374510c1cc28c0738c07c9516b778fc3382520f6d98e3571be964dc26abecc2b"
+  },
+  {
+    "path": "selfhost/src/manual.carriage",
+    "sha256": "8cb8302020a1f3e8b0566b799e8bb584e991e3ebf10a9be1d1829d02e9ba4766"
+  },
+  {
+    "path": "selfhost/src/render.carriage",
+    "sha256": "c7579597d4a96781ee9b465ba860fcfcd88ba1be23ecb7766fa088f42c052a08"
+  },
+  {
+    "path": "selfhost/src/clib.carriage",
+    "sha256": "6f9ebf82387d99b20ccfffcdba4a5e16dc23e4fbb67edb00e5a9225e1eb5af7a"
+  },
+  {
+    "path": "selfhost/src/registry.carriage",
+    "sha256": "ae653c2045476cd576e07b11730745a791432fc6168bd46be3d0d403499510cd"
+  },
+  {
+    "path": "selfhost/src/lsp_text.carriage",
+    "sha256": "633e3930bf9feedd89b3789aa55908ecf441300fd27748134134c6ddbac10fbc"
+  },
+  {
+    "path": "selfhost/src/incremental.carriage",
+    "sha256": "5c4bf4d7394ca6298029e7267e61c5e7013e8bff0abe14bf86dd86a8d9f98b80"
+  },
+  {
+    "path": "selfhost/src/lsp_names.carriage",
+    "sha256": "a3aac91317ce9d1e0166fa39ac0e1fe58af019b906012a6433a8e79d45881fd3"
+  },
+  {
+    "path": "selfhost/src/scopes.carriage",
+    "sha256": "e0f2def2557eab667e8870046e461d9ad6e157726e711db83197393fd925628e"
+  },
+  {
+    "path": "selfhost/src/bind.carriage",
+    "sha256": "242a3a988e82b39d34c7f4a1cb425c2636a18d1e01262d5564dcc827c7e11678"
+  },
+  {
+    "path": "selfhost/src/lsp_front.carriage",
+    "sha256": "4912eea235276c825877997fbfa69068abb880221c77ef10c3db5a25614303f8"
+  },
+  {
+    "path": "selfhost/src/irlink.carriage",
+    "sha256": "95d2ee28e828d833d92da693d3dc954c15c38948707ea6ce71b9d1d40d21e908"
+  },
+  {
+    "path": "selfhost/src/input.carriage",
+    "sha256": "37853b1981326e8d7272eaba00fe888541290c980f209dc058c0d7a3f863d1a5"
+  },
+  {
+    "path": "selfhost/src/prelude.carriage",
+    "sha256": "b9188ff55c935668e1a771020a776d13a6a4392d4eb4ed720aee45b0d985bc9c"
+  },
+  {
+    "path": "selfhost/src/project.carriage",
+    "sha256": "0e6006cc8ace06ab377e7b0b727c7e33af6ac1edfa085731a4a1a4639795984b"
+  },
+  {
+    "path": "selfhost/src/lsp_complete.carriage",
+    "sha256": "4b7332bfec9ffbf15ca101e39d14bc522999296a3a54bef3e5a9de7753141e50"
+  },
+  {
+    "path": "selfhost/src/fmt.carriage",
+    "sha256": "242c03384f15e4f6da0d4473c0656555e4ca941e6c59305283e811eb1bcb4b00"
+  },
+  {
+    "path": "selfhost/src/sys.carriage",
+    "sha256": "811ed744781ece2280c414e7777351a6669f596aea765ff05153c365b10db1db"
+  },
+  {
+    "path": "selfhost/src/parser.carriage",
+    "sha256": "cf5a384963b619d6899ce75eb794003f7139a7743acd0b798134bdd6993e8df4"
+  },
+  {
+    "path": "selfhost/src/fmtrun.carriage",
+    "sha256": "133115d48ce35deaba8461553d5a4856ce9eb12ef58618c1d40fc9f66519fdb0"
+  },
+  {
+    "path": "selfhost/src/profiles.carriage",
+    "sha256": "0dd4c9010433f27b85d95ca8e78fa571359723e0806973a4cedf180b316805b7"
+  },
+  {
+    "path": "selfhost/src/freight.carriage",
+    "sha256": "f85723f5b90ba2f32a2d3494bcad7fb5e17cafc9df84e9b12a1511d57a34675a"
+  },
+  {
+    "path": "selfhost/src/tar.carriage",
+    "sha256": "4b5660039ed4d3d81bde67c89cdea2d633f11964766fd95aab83e0a00b688c45"
+  },
+  {
+    "path": "selfhost/src/lsp_fmt.carriage",
+    "sha256": "daa628f606a1622e364b143ac259e277e836b347874f726f612fa9fa37022303"
+  },
+  {
+    "path": "selfhost/src/token.carriage",
+    "sha256": "eea5421f44c2d5aaea9fdf8d3ccc68d309d909d1a1adeca786eea4c325ccb94e"
+  },
+  {
+    "path": "selfhost/src/lint.carriage",
+    "sha256": "bf7e4fa4c05d96926bbf89426ac92695cf1a8a8349d0e824c9d9dbd3e0bc411d"
+  },
+  {
+    "path": "selfhost/src/ast.carriage",
+    "sha256": "40ae3e8b127d492e9e1f13d7ab37d82327fa8daa7df9f2118c256a7ce8da4bfb"
+  },
+  {
+    "path": "selfhost/src/lsp_json.carriage",
+    "sha256": "e695263b00fa63578ebe8392ccbbf677e1886afaab7bcc77ca66fe8f7764db0f"
+  },
+  {
+    "path": "selfhost/src/manifest.carriage",
+    "sha256": "a17b268542ef5bd007b4c0a33ffa52b8c6259ef8d77c26223c33cc054e81a1a2"
+  },
+  {
+    "path": "selfhost/src/libs.carriage",
+    "sha256": "8d368ad87ce30f8d32e1ac4e64331293ebb2b3f734be79735a6c9cf304fada52"
+  },
+  {
+    "path": "selfhost/src/driver.carriage",
+    "sha256": "ac863954b08e1b2e19e684fd47c5613dc735774c17ef06291e62848d86737fc7"
+  },
+  {
+    "path": "selfhost/src/loader.carriage",
+    "sha256": "fb64603216985ff8b4a560c81a135cac2ebe868c962238847f5379704c4e0cbd"
+  },
+  {
+    "path": "selfhost/src/lexer.carriage",
+    "sha256": "57ada13188d688774ebf6e6ac2316e28e74b811306606398837463d81218f7cd"
+  },
+  {
+    "path": "selfhost/src/modules.carriage",
+    "sha256": "6c9eeca6e9507ffe3fb319b0c0c340d6cebd14ff39245cc731932a3dcb617181"
+  },
+  {
+    "path": "tests/run-pass/tasks.train",
+    "sha256": "1700a635df868b5baa321b63fe7cbef97e8abfeb72b29bf736b840e558a6258c"
+  },
+  {
+    "path": "tests/run-pass/vector_plain_words.train",
+    "sha256": "4f34d950d76974389b6d25b7d64b0fb39f417eacd712d90419547dc9964c7d8a"
+  },
+  {
+    "path": "tests/run-pass/float_text_stored.train",
+    "sha256": "022e27973c46c1109c5e646bf213271fd47478579bec1d7b3d423ec8b2af91c7"
+  },
+  {
+    "path": "tests/run-pass/railway_text_order.train",
+    "sha256": "9feb4f87b4ed481cba6ab7f29d107be8038b46d0a6262a185033f441464d23ae"
+  },
+  {
+    "path": "tests/run-pass/control_flow.train",
+    "sha256": "1d065dcf638f750a2d756dab913558cd2764ad2d94e1818bdd460a54a65893f5"
+  },
+  {
+    "path": "tests/run-pass/floats.train",
+    "sha256": "b923e0f0ba541dd2211007994c14c1851ae0aa97ef9d68e7b25772d0e7cd2c90"
+  },
+  {
+    "path": "tests/run-pass/arrays.train",
+    "sha256": "7249aa810eb02f91400a11c2475a18ff3dcac2c76539ff5cb1228f42ef4dcdb0"
+  },
+  {
+    "path": "tests/run-pass/utf8_adjacent_push_workers.train",
+    "sha256": "b16612eda1a58a4f8501a7e15e328a473508ec4082712fc8f6c227b559eee1ab"
+  },
+  {
+    "path": "tests/run-pass/widen_byte.train",
+    "sha256": "121f881c896b94db25e965bbd22ea2b2cb39cd7ab51b2bd6e7c5d771cd86ac4d"
+  },
+  {
+    "path": "tests/run-pass/structs_enums.train",
+    "sha256": "dd2163fbc13f7baf9a2e49c0fabb98f8b5d432d8c6c3b60b826ea8d1fffeee10"
+  },
+  {
+    "path": "tests/run-pass/tasks_floats.train",
+    "sha256": "d787f0b3de18d9a16e22b96f5bacf4fdea1593e4a229699abfd1c293566bd67e"
+  },
+  {
+    "path": "tests/run-pass/foreign_floats.train",
+    "sha256": "f811a81b322e67e6bb11d2a355928e677cfabfbb1dfd5b4dae0da03ede27e174"
+  },
+  {
+    "path": "tests/run-pass/railway.train",
+    "sha256": "c4b3056ff7748b56fd6a23ba7d7053fae8c31691524ba254a17bbefcb9562c60"
+  },
+  {
+    "path": "tests/run-pass/c_callbacks.train",
+    "sha256": "575e7f19dc7b07f2cd77ed2f020462929c80336acd89c374b3ec1cb5cd316957"
+  },
+  {
+    "path": "tests/run-pass/nested_patterns.train",
+    "sha256": "3208f2cb909e180453dcbb07bba01558dca266f1ada59d467336cd3248de9829"
+  },
+  {
+    "path": "tests/run-pass/tasks_wide.train",
+    "sha256": "5bb76ab3e9795fbaeaedfefb039402c69374a72d0938ef7aafb3b9153deb896b"
+  },
+  {
+    "path": "tests/run-pass/record_slot_replace.train",
+    "sha256": "027b8a73eba2dda99670364cb65b2bb683b5731f7abe1a9895b409738176bb7c"
+  },
+  {
+    "path": "tests/run-pass/closures_stored.train",
+    "sha256": "a405cd93a5dee17f2695836eab566e2e377badff0dd649ef47749b83e4e21035"
+  },
+  {
+    "path": "tests/run-pass/script_line.train",
+    "sha256": "f287a4963372d03508d6d9418c59986bef68c25c8ac412cd2b20b6272cd9a255"
+  },
+  {
+    "path": "tests/run-pass/c_unions.train",
+    "sha256": "dc27d0a9347a6182d61135e8cef117412bbfa150941a38ead1d7aec97b362d3d"
+  },
+  {
+    "path": "tests/run-pass/array_eq_aggregates.train",
+    "sha256": "085d8f4653d1e052ab1ea5eb947014177e7a13b470acbc3eca8c6217ac155466"
+  },
+  {
+    "path": "tests/run-pass/register_pressure.train",
+    "sha256": "eb06488365603c2d3fe231fde71c8d2117887e9a7844e428f72d7564bce75b40"
+  },
+  {
+    "path": "tests/run-pass/generic_methods_more.train",
+    "sha256": "c7870cbe52a4f7166c2f5fe26a8ec976260b1c8c6e071586fe3015bceb68ab2a"
+  },
+  {
+    "path": "tests/run-pass/literal_bulk.train",
+    "sha256": "fcab724111e847b64c5b1fa0ae63f6b337360230f4c66c46937120e319bd0054"
+  },
+  {
+    "path": "tests/run-pass/syntax_alternatives.train",
+    "sha256": "8be46b1c1f457f4d8c3fd34fb3dc7999079b7b93edef37dbab7385b15dde274d"
+  },
+  {
+    "path": "tests/run-pass/tasks_flow_ok.train",
+    "sha256": "8374b2e2d92803dfc9789b9ec274518288e5d3f873f7d6a2d1fe4b33880c0eb7"
+  },
+  {
+    "path": "tests/run-pass/call_accumulator.train",
+    "sha256": "229906e9b810d1dd2afa2d46aa5b282bdf31f86c0a471b8671fc8a0be868eb65"
+  },
+  {
+    "path": "tests/run-pass/record_vector_scope_transfer.train",
+    "sha256": "189d98f563f8e4e71afb971513e73e6d6d85d784cdc063e25a1aa4486793ab80"
+  },
+  {
+    "path": "tests/run-pass/string_byte_checked.train",
+    "sha256": "01f3eb456a87c8b2f8d2c53c7ab9b3776f5eda6d8bcb2beadc3300bd14fb2703"
+  },
+  {
+    "path": "tests/run-pass/assignment_rhs_snapshot.train",
+    "sha256": "6df7e08fd301e5ce323a12d8172f63b61cc7db0932fb248e6008ccf47d086ecc"
+  },
+  {
+    "path": "tests/run-pass/string_buffer_reuse.train",
+    "sha256": "38662b3f75b482498b4f3df3320763cef6ebd68339d1128091fb883aaaf61a45"
+  },
+  {
+    "path": "tests/run-pass/unsafe_methods.train",
+    "sha256": "f297a4cf729ea47f43c8aa0c4cd2889308142146e066b1be75bf9a6c65c18b3b"
+  },
+  {
+    "path": "tests/run-pass/evaluation_order.train",
+    "sha256": "44b0984d1986596ef99a8fddce09f50ce71bdf509548acfa44271e1cb06e82cb"
+  },
+  {
+    "path": "tests/run-pass/hello.train",
+    "sha256": "0e298dab56cebde3e4dd1d86b27c7be88835cc2ea898a4293c8ca8c96b8e3b5b"
+  },
+  {
+    "path": "tests/run-pass/u64_const_pow2_div.train",
+    "sha256": "69028b9784795f976b8b7ca201bc137aeaeec0d9a69f4d469e2f78e1e4e0c9dc"
+  },
+  {
+    "path": "tests/run-pass/vector_uniform_storage.train",
+    "sha256": "ba1bd3f285448f8f808add328e63eb2ce8d774ea068071e9cd330c7fb767a4a1"
+  },
+  {
+    "path": "tests/run-pass/const_umul.train",
+    "sha256": "725f54229d4018a27da3a2def2c420b9efb06cc157e02108c2d090a5e349e087"
+  },
+  {
+    "path": "tests/run-pass/inline_bool_array.train",
+    "sha256": "be1a917b5351af784cfd785b156b3656e4c7b2ea30c25bfc17cad78d5461ce00"
+  },
+  {
+    "path": "tests/run-pass/generic_types.train",
+    "sha256": "9a7a97d8026159104c15ab097072c13669891951b6a6843002d13d2df215d36d"
+  },
+  {
+    "path": "tests/run-pass/vec_from_array_value.train",
+    "sha256": "e2007924f15f18ff62f71995e7bd62a243e14c5b5a3db75ce5c715a5c637a84c"
+  },
+  {
+    "path": "tests/run-pass/expected_types_reach_literals.train",
+    "sha256": "e2c09973ee30da6a2ea170641261ddf68c2faf0b6bd0053e7a36495d06f0b864"
+  },
+  {
+    "path": "tests/run-pass/cast_compare.train",
+    "sha256": "83d0cde9351e76e96f503ea496183632c428d99e29138e542daf74e038389687"
+  },
+  {
+    "path": "tests/run-pass/interpolation_typed.train",
+    "sha256": "0051daf8cb0ad69dbbe93fa8d3b6c934692bfd7d096fc4cd6012fbd31347857d"
+  },
+  {
+    "path": "tests/run-pass/large_frame.train",
+    "sha256": "6a9783eceff2564dbb2c211c909d69210b19a1250e0ea4a0875e5bbb8cba06f9"
+  },
+  {
+    "path": "tests/run-pass/wide_values.train",
+    "sha256": "2d491b2f8b11a480adeafe811f2c38bc2d94ec590f59434e231da4bea1657589"
+  },
+  {
+    "path": "tests/run-pass/futures.train",
+    "sha256": "251c519486d041d144dbe309c6eb4876f5dad44e040dd07849bd778774974aeb"
+  },
+  {
+    "path": "tests/run-pass/array_generic_enum.train",
+    "sha256": "bc73b5cf79ad3ad721e47ec4529e25eda1c5103020350a57d256a15b7269c26a"
+  },
+  {
+    "path": "tests/run-pass/enum_eq_float_payload.train",
+    "sha256": "3c231484675ada836edeec0917d78e5e7b61af8091d4c6192a4bbe1cc7ba9a85"
+  },
+  {
+    "path": "tests/run-pass/syntax_compact_once.train",
+    "sha256": "0c3743852db40519fd116b880eb957e162d5f745bcaefc056d94d68dd77ee5b3"
+  },
+  {
+    "path": "tests/run-pass/scalar_cast.train",
+    "sha256": "61a776d0a6718c528bfa833419f4c2442f3da1adcfacd6e0b1f8f6880a8c077e"
+  },
+  {
+    "path": "tests/run-pass/chars.train",
+    "sha256": "5b9a4dbc8648a40f5412a4e8322b694a88000e1aa121b6b09c773baab7ca2d5c"
+  },
+  {
+    "path": "tests/run-pass/struct_literal_in_condition.train",
+    "sha256": "ec93035f718a5f0ae7a221d790a77b3b79e05f803f4689c50cfde91da185a022"
+  },
+  {
+    "path": "tests/run-pass/closures_generic.train",
+    "sha256": "757d85298a73fc0574fe3c6dba8dcb5974d9e01704ac17576f258fedf4175009"
+  },
+  {
+    "path": "tests/run-pass/float_formats.train",
+    "sha256": "2ee77d3b88ea944164cfd175179982e61ab8cde9780f470e4446263f3108596b"
+  },
+  {
+    "path": "tests/run-pass/call_value.train",
+    "sha256": "11087451e464d7737fc5dcc958bcbc2836f615bcd02489a079ba9289eda720e1"
+  },
+  {
+    "path": "tests/run-pass/packed_bool_fill.train",
+    "sha256": "dcb9045a6623dd90592d4ccf0e11914123ba8e61ed34980c2f1cb28d70385115"
+  },
+  {
+    "path": "tests/run-pass/tasks_scalars.train",
+    "sha256": "7078de82b7406d7f5dbd471ba8f6f814d5befe16aea5d8669469c368d0f48835"
+  },
+  {
+    "path": "tests/run-pass/generics.train",
+    "sha256": "a8c38bf03a2095b11710fba5700ece0f72c323a92a71d460a0a42d03ed145286"
+  },
+  {
+    "path": "tests/run-pass/native_decimal_div.train",
+    "sha256": "f92bafbcf7ca9a60622609dfd7481b7ba778c27325ad71a26e198f0f43bfa8d0"
+  },
+  {
+    "path": "tests/run-pass/closures_first_class.train",
+    "sha256": "05baf3815f7c77560e5c2a760950732a1e648b11f7171322478d28ebff3ca2d5"
+  },
+  {
+    "path": "tests/run-pass/foreign_text.train",
+    "sha256": "094e6d0bef4df940089c3d814e91d32d5e6d40b0f6f830b2ede05dddd4358c5b"
+  },
+  {
+    "path": "tests/run-pass/tasks_spawn.train",
+    "sha256": "5df4682cdb06ba8b65363eebf82dda9d7c329b280ae50b507dafaef290f8f5af"
+  },
+  {
+    "path": "tests/run-pass/generic_methods.train",
+    "sha256": "d3cf43374f7a747ea68d184fc8d3906d5870a23ea2f96f0c07827f3940086361"
+  },
+  {
+    "path": "tests/run-pass/utf8_adjacent_push.train",
+    "sha256": "4f30862a4084c5326a7ed447a2268da885a6c5784ec2f08ca7ea334e8bc4607b"
+  },
+  {
+    "path": "tests/run-pass/advanced.train",
+    "sha256": "b38b1319fdae5297bffbf3a5c29d0fe1840d9013739657eee0d0da96d11df2d0"
+  },
+  {
+    "path": "tests/run-pass/closures_first_class.train",
+    "sha256": "05baf3815f7c77560e5c2a760950732a1e648b11f7171322478d28ebff3ca2d5"
+  },
+  {
+    "path": "tests/run-pass/foreign_text.train",
+    "sha256": "094e6d0bef4df940089c3d814e91d32d5e6d40b0f6f830b2ede05dddd4358c5b"
+  },
+  {
+    "path": "tests/run-pass/tasks_spawn.train",
+    "sha256": "5df4682cdb06ba8b65363eebf82dda9d7c329b280ae50b507dafaef290f8f5af"
+  },
+  {
+    "path": "tests/run-pass/generic_methods.train",
+    "sha256": "d3cf43374f7a747ea68d184fc8d3906d5870a23ea2f96f0c07827f3940086361"
+  },
+  {
+    "path": "tests/run-pass/utf8_adjacent_push.train",
+    "sha256": "4f30862a4084c5326a7ed447a2268da885a6c5784ec2f08ca7ea334e8bc4607b"
+  },
+  {
+    "path": "tests/run-pass/advanced.train",
+    "sha256": "b38b1319fdae5297bffbf3a5c29d0fe1840d9013739657eee0d0da96d11df2d0"
+  },
+  {
+    "path": "tests/run-pass/shadowing_and_blocks.train",
+    "sha256": "da21e8f718273aa0dd2390b083fc1a123ef74e4e5528c39854ac5cd367eb74f8"
+  },
+  {
+    "path": "tests/run-pass/snapshot_length.train",
+    "sha256": "5fb909e01504a37a675ee9368e92ea7f11def3a543b83d7347d331a3f0fbdcec"
+  },
+  {
+    "path": "tests/run-pass/closures_local_expansion.train",
+    "sha256": "23079f54f1d48fb583a672921c14ae8719960e96c3a37857a73fb03a6dc17f2a"
+  },
+  {
+    "path": "tests/run-pass/string_traits.train",
+    "sha256": "236e6b26b7651d29a80b32654acd61c561449c0fd112840769647df04ab3b75e"
+  },
+  {
+    "path": "tests/run-pass/traits.train",
+    "sha256": "8e5a9fc56fcfb94bbb81b77500b5022ef9c763b3bb4e3ceca77df19dbb12faa9"
+  },
+  {
+    "path": "tests/run-pass/scalar_leaf_call.train",
+    "sha256": "f72997a146458ea473d675061d58f1d7bb89804084ae588da153416f717bbe3c"
+  },
+  {
+    "path": "tests/run-pass/value_semantics.train",
+    "sha256": "12e990bea152cfaeccb94f7ae28be368666ed38bd35922ee208cc4c9dda59170"
+  },
+  {
+    "path": "tests/run-pass/closures_contextual.train",
+    "sha256": "3215810619f5d487a6fdddeb995c2851906630580c420d80a3613a040d733536"
+  },
+  {
+    "path": "tests/run-pass/railway_collections.train",
+    "sha256": "038176bebcacd27aaec122f12b8881210421495d98a912c30ba8ff04af6cc751"
+  },
+  {
+    "path": "tests/run-pass/process_secret.train",
+    "sha256": "348662356100ed4c21ac320879363e18d816203cc1141908cf4540d1cf47c1b6"
+  },
+  {
+    "path": "tests/run-pass/say_whole_lines.train",
+    "sha256": "fabd7cbd868fa16a3e4eef087a51e3998a222a80718f350324cf6574d7844515"
+  },
+  {
+    "path": "tests/run-pass/collections.train",
+    "sha256": "52deeb35390e0552fbe3e879182d0d279fe25f7029ac9236dbde387f2c76c4c7"
+  },
+  {
+    "path": "tests/run-pass/c_structs.train",
+    "sha256": "b3d8e3c36599d1259272a4bf3147a54db6df4e0c933e35bc030e7c4cafe96558"
+  },
+  {
+    "path": "tests/run-pass/trait_defaults.train",
+    "sha256": "794d2bab5753125e4da2462f03159415143b38af5f867009e749d3a763023d6c"
+  },
+  {
+    "path": "tests/run-pass/c_arrays.train",
+    "sha256": "cd726faf999f26c0d15be0c3463c1397b9d8b2e3c9f8d476a2a3324259a32db3"
+  },
+  {
+    "path": "tests/run-pass/syntax_original_names.train",
+    "sha256": "67011c7397b5a7bc894bf624c329e32700792ca4e24559f990a0594f3dc1d330"
+  },
+  {
+    "path": "tests/run-pass/optimiser_edges.train",
+    "sha256": "da6c414036f139afe2612daf37a8147349aef9a2f1768300e0b6b04435fc93c6"
+  },
+  {
+    "path": "tests/run-pass/pointers.train",
+    "sha256": "99e643cfe114980cd19e70ab1e9479440f9a4bbcf779ebd7df11d7dc13003697"
+  },
+  {
+    "path": "tests/run-pass/format_text_edges.train",
+    "sha256": "d7adf384847402c743bb5bb74a692c90d18282e561b821f8368b19453ee53df0"
+  },
+  {
+    "path": "tests/run-pass/scalar_specialization.train",
+    "sha256": "128ecab525891650ab36fdddeeb79a901b8d72e8082723d2412e59b22794a4d6"
+  },
+  {
+    "path": "tests/run-pass/syntax_compact.train",
+    "sha256": "f434371a7c68caec7ae1362ad46ed6802841521aba638d535ac94cd432c0e85f"
+  },
+  {
+    "path": "tests/run-pass/ownership.train",
+    "sha256": "add883bbc90b423414b60452c36c31b9c6aecf8f0970f3f889f19b441d9e86c4"
+  },
+  {
+    "path": "tests/run-pass/output_buffer.train",
+    "sha256": "974e726da1c3d03475c1c0e18cf23144f06555413935c60e26ea656eabe129aa"
+  },
+  {
+    "path": "tests/run-pass/core_slice_raw_named.train",
+    "sha256": "b80df87a1e7f245f6d0f296de36860b507c7eb745aab6f4307fe05a794d4f167"
+  },
+  {
+    "path": "tests/run-pass/string_byte.train",
+    "sha256": "20a0cc7c6c92bfe41095298f784f63705a5a267b833c326dff6dd49ff3d4e44b"
+  },
+  {
+    "path": "tests/run-pass/conversions_equality.train",
+    "sha256": "3b90abb955f7ea53bc14d1cd16c2f5544b4f25a4905fe4640a9fb883b27281f9"
+  },
+  {
+    "path": "tests/run-pass/syntax_familiar_operators.train",
+    "sha256": "454874d45adc54b4a6f7fd472f0aa35884bb2d3f5c0d020afdf71b40ca541cba"
+  },
+  {
+    "path": "tests/run-pass/c_variadic.train",
+    "sha256": "15190677120f1dc6b003e1e976230d5bfe52ef85c328769cda7f663f88634f63"
+  },
+  {
+    "path": "tests/run-pass/tasks_handles.train",
+    "sha256": "3704a6cefce54879a13f00f27f44f97a27eb220bc03a90b4f7f040d9eae07056"
+  },
+  {
+    "path": "tests/run-pass/tasks_stress.train",
+    "sha256": "06a523ebd2add7f307955e614be344d2ee93880e44206a6f687c09eab2c41c08"
+  },
+  {
+    "path": "tests/run-pass/record_box_slab.train",
+    "sha256": "6be28f7dfac37b7e03cb95783efdae8a46bb114e1100de10d49303a0a4cbc404"
+  },
+  {
+    "path": "tests/run-pass/u64_spec_assign.train",
+    "sha256": "02bb477e44bae958ed4c76ea6cf2f8c83ed6b052c24521ca5bdc221221f473ac"
+  },
+  {
+    "path": "tests/run-pass/scalar_interpolation_reserve.train",
+    "sha256": "16aec90f4bdc14125151c2f1053e238c730b8694c2804f474fad00626bdd932f"
+  },
+  {
+    "path": "tests/run-pass/aggregate_range_argument.train",
+    "sha256": "34a307ea33cbdd44d78de2666a7e935b3fb5e86df9f65cb3255e0ce45f34c84f"
+  },
+  {
+    "path": "tests/run-pass/foreign.train",
+    "sha256": "345fb17a0c479e2d88c3f0e4329567e9de856c3a3132f348d9a89a5f18d19c8a"
+  },
+  {
+    "path": "tests/run-pass/inline_struct_array.train",
+    "sha256": "69013c9cc45dd03d06275cc129b53e04408262421a7a3e769832b18ff0d24a18"
+  },
+  {
+    "path": "tests/run-pass/record_field_projection.train",
+    "sha256": "f5958b4d080dd2cffd57124726f16eefb33228f4f04aaa29932c832e6f3dae2b"
+  },
+  {
+    "path": "tests/run-pass/tasks_closure_handle.train",
+    "sha256": "a0064c00ae038efa7f6ebbb25d2a5e7f7d6324d46a1620e456cd6fb13755153f"
+  },
+  {
+    "path": "tests/run-pass/integers.train",
+    "sha256": "09b9da10e544cc19b86ad9534d6e26ee96e6eea0533f14fa9188e3fecc80cbb3"
+  },
+  {
+    "path": "tests/run-pass/raw_name_shadowed.train",
+    "sha256": "159f5f7d3ea73bd582f1f6fe06b71f98db8baf07ab9d36264216b73eeb0634d5"
+  },
+  {
+    "path": "tests/run-pass/store_expected_type.train",
+    "sha256": "cdb6a84f98bf4e6ab8d357522de17176a5479c50ff59d13c1401541969828b15"
+  },
+  {
+    "path": "tests/run-pass/aggregate_range_cache.train",
+    "sha256": "aeb6b0ff854e8a60d899ca99419f116d85bbc2fcc5a87345093b5a77cfa3a39d"
+  },
+  {
+    "path": "tests/run-pass/signals_fifo.train",
+    "sha256": "22f7b41949b2dc5fdcc3e543ab44171238b683f09a4e933e8a42a44774a424e6"
+  },
+  {
+    "path": "tests/run-pass/lifetimes.train",
+    "sha256": "e13179e0a169da8dcf449d5f97a2721d75b792d396addd27385e5c26248e1491"
+  }
+]
