@@ -259,7 +259,7 @@ parsed/checked module reuse or general clang object reuse. The regression
 suite checks cache namespaces, untouched debug cache, error parity, ticket
 rebuilds, and a real tracing clang wrapper confirming every link call.
 
-### Experimental import graph replay (not yet released or timed)
+### Experimental import graph replay (not yet released)
 
 The trusted Linux local cache can now save a bounded, checksummed hint of the
 import names and graph edges discovered by a successful frontend. On a
@@ -298,6 +298,29 @@ workloads have mixed overhead, especially LLVM builds. Both cache-disabled
 variants and every individual sample are in the raw JSON. These are initial
 prototype measurements from one pinned CPU, not a released claim. Additional
 graph-edge binding passed all 14 checks, including a valid-checksum duplicate
-edge that would otherwise replay the same file set. Independent timing repeat
-is pending; the benchmark above is
+edge that would otherwise replay the same file set. The benchmark above is
 for the first source/test commit a9f37a3f8beed381099fc180eccec7c7ddbc732d.
+
+#### Independent paired repeat with graph-edge binding, CPU 8
+
+Same 48-module × 12-function release-profile fixture, 3 measured + 1
+warmup, same paired toolchain comparison. Baseline SHA256
+f1c17872c7098eb8e5ae66d3fda5c4168e1fdb5ccbcabf8b509750a7637ad6b8;
+edge-bound candidate SHA256
+144e2d4cf17c7c917470510ae53977734be74de20738cea0ca621fc06f99017f.
+The exact source/test commit is f98b5c50d33d2a894dcdfd3d6b984c3b589fe010.
+
+| warm opt-in, target | check before/after ms | test before/after ms | build before/after ms |
+|---|---:|---:|---:|
+| Native, no edit | 168.83 / 55.45 | 400.27 / 164.15 | 263.06 / 155.05 |
+| LLVM, no edit | 170.62 / 59.15 | 876.90 / 669.66 | 742.79 / 624.86 |
+| Native, private edit | 202.96 / 204.26 | 701.43 / 676.03 | 518.51 / 540.27 |
+| LLVM, private edit | 202.83 / 221.09 | 1023.00 / 941.79 | 815.68 / 850.89 |
+
+No-edit check gain repeated (3.04× native, 2.88× LLVM); native tests
+2.44× and builds 1.70×. All 14 incremental checks passed again,
+including the duplicate-edge attack. Edits retain mixed costs,
+up to about 9% in this small cohort, so default-off remains important.
+This remains whole-project reuse, not independently cached checked
+modules or external objects. All raw measurements, including cache-disabled
+variants, are in results/train-graph-v2-paired-{native,clang}-cpu8.json.
