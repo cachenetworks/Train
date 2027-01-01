@@ -5,6 +5,18 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.9] - 2027-01-01
+
+- Group adjacent literal Unicode scalar pushes on the same bare owned String
+  local into a bounded checked runtime operation; preserve all ownership,
+  live-handle, capacity and range checks. Dynamic, borrowed, custom, debug
+  and unsafe paths remain unchanged.
+- Two exact native benchmark cohorts improved the UTF-8 workload
+  2.87–2.94×. All eight LLVM workloads beat checked Rust in both cohorts.
+  Whole-compiler generation has a small measured overhead; rejected
+  scanner alternatives and all timing losses are retained in BENCHMARKS.md.
+- Exact correction, bootstrap and hosted platform gates remain mandatory.
+
 ## [2.5.8] - 2027-01-01
 
 - Optional compact name-first procedures, bounded grouped parameters, inferred

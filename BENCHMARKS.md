@@ -825,3 +825,41 @@ Receipts: `benches/incremental/results/train-2.5.7-vs-2.5.8-frontend-{native,cla
 `benches/results/train-2.5.7-vs-2.5.8-native-cpu{0,8}.json`,
 `benches/results/train-2.5.8-candidate-checked-rust-cpu{0,8}.json`, and
 `benches/results/train-2.5.7-vs-2.5.8-native-binary-equivalence.json`.
+
+## Train 2.5.9 candidate: checked UTF-8 literal-run optimization
+
+The exact candidate compiled from 053b750842cdaff79931f0fa369248e956916b78
+was compared to the corrected staged 2.5.8 on the same Linux x86-64 host.
+See benches/results/utf8-adjacent/exact259-* for unrounded samples,
+compiler hashes, checksums, and source/flag information. Native paired runtime
+(10 measured, 2 warmup, rotating order) improved UTF-8 2.867× on CPU0 and
+2.944× on CPU8. Other native workload ratios ranged 0.956–1.072× and
+0.978–1.029× respectively; retain losses rather than claim all native wins.
+LLVM -O2 beat equivalently overflow-checked Rust 1.101.0 on all eight
+original workloads, 1.09–3.12× and 1.11–3.09×; ordinary Rust still wins Collatz.
+
+Compiler latency is measured separately (same complete 2.5.8 compiler
+source, 7+1 frontend checks, 3+1 full IR emission per cohort):
+
+| target compiler | CPU0 before / after ms | CPU8 before / after ms |
+| --- | ---: | ---: |
+| Native-built frontend | 4437.96 / 4433.19 | 4610.87 / 4613.27 |
+| Clang-built frontend | 3240.82 / 3324.46 | 3342.97 / 3422.14 |
+| Native-built IR generation | 12442.12 / 13004.14 | 12196.12 / 12457.35 |
+| Clang-built IR generation | 9586.04 / 9888.41 | 9452.44 / 9628.39 |
+
+The text runtime gain comes with a small measured whole-compiler IR
+generation cost (1.9–4.5% in the initial pair). Balanced three-way repeat
+varied (native CPU8 nearly equal; other cohorts around 0.8–3.0% slower).
+Alternative scan/fused emitters produced identical output IR but had no
+consistent compiler-speed gain, so are NOT included. Their raw results
+and experimental diffs remain in the evidence directory; this is not
+a claim of faster compilation. The native runtime benefit is narrow, and
+both ownership and the runtime checks remain enabled.
+
+Local exact source: 554 LLVM +283 native compiler cases, 134 native and
+134 LLVM installed tool checks, 30 reference CLI cases, 738 Inspector
+comparisons with zero unsupported, both fixed points, guarded widths,
+invalid/freed-handle traps, fmt and Clippy passed. All hosted checks and
+platform archives are required on the exact release tree after preceding
+2.5.8 publication.

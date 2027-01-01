@@ -102,6 +102,7 @@ jobs:
       - run: python3 scripts/trainself_tool_check.py inst
       - run: python3 scripts/train_syntax_equivalence_check.py inst/trainself
       - run: python3 scripts/train_compact_equivalence_check.py inst/trainself
+      - run: python3 scripts/train_utf8_runs_check.py inst
       - run: python3 scripts/check_opt_levels.py inst/trainself inst/train
       - run: python3 scripts/trainself_address_scalar_check.py inst/trainself
       - run: python3 scripts/trainself_tls_address_check.py inst/trainself
