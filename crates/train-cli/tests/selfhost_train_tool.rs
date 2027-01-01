@@ -1940,7 +1940,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             false,
             with(&["inspect", "--core", "oldcore"]),
             vec![],
-            "core library 9.0.0 supports trainc 9, but this is trainc 2.5.7",
+            "core library 9.0.0 supports trainc 9, but this is trainc 2.5.8",
         ),
         (false, with(&["inspect", "--core", "named"]), vec![], "`name` is \"kernel\", expected \"core\""),
         (false, with(&["inspect", "--core", "keyed"]), vec![], "line 4: unknown key `colour`"),
@@ -1958,7 +1958,7 @@ fn libraries_are_found_and_checked_like_the_rust_tool() {
             true,
             with(&["inspect", "--railway", "oldrail"]),
             vec![],
-            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.5.7",
+            "Railway 0.1.0 supports trainc 0.9 or 0.8, but this is trainc 2.5.8",
         ),
         (true, with(&["test", "--railway", "oldrail"]), vec![], "Railway 0.1.0 supports trainc 0.9 or 0.8"),
     ] {
@@ -3001,6 +3001,7 @@ fn repl_evaluates_like_the_rust_tool() {
         // recovers from syntax errors differently from trainc's.)
         b"board nowhere;\nlet z: bool = 1\nfn twice(n: i64) -> i64 { n * 2 }\ntwice(true)\ntwice(4)\n",
         b"function twice(n: i64): i64 { n * 2 }\nfunc four(n i64) i64 { twice(twice(n)) }\ni64 add(i64 x) { x + 1 }\ndef ident(n: i64) -> i64 { n }\nvar v: i64 = 1\nv++\nv--\nfour(v)\nadd(ident(v))\nlet function = 4\nfunction + 1\n",
+        b"sum :: proc(a, b: i64) -> i64 { a + b }\nx := sum(2, 3)\nx\nx++\nx\nlet proc = 7\nproc + 1\n",
         b"",
     ];
     for input in sessions {

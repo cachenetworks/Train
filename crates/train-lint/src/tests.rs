@@ -61,6 +61,9 @@ fn alternate_mutability_advice() {
     assert_eq!(lints[0].diagnostic.help.as_deref(), Some("use an immutable `let` binding"));
     assert!(lints[0].fix.is_none());
     assert_eq!(codes("depart { var x = 4; x++; say(x); }"), Vec::<&str>::new());
+    let short = run("depart { x := 4; say(x); }");
+    assert_eq!(short[0].diagnostic.help.as_deref(), Some("use an immutable `let` binding"));
+    assert!(short[0].fix.is_none());
 }
 
 #[test]

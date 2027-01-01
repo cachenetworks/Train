@@ -14,7 +14,7 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status:** the source version is v2.5.7 (see the
+> **Status:** the source version is v2.5.8 (see the
 > [changelog](CHANGELOG.md)). Since v2.0.0 "Autonomous Locomotive" the language is self-hosting: on Linux x86-64, macOS and Windows x86-64 the
 > toolchain is written in Train and installs with no Rust (other platforms: [PLATFORMS](docs/PLATFORMS.md)). It is a stable toolchain for a
 > growing language subset (integers, floats, booleans, characters, functions, control flow, modules,
@@ -46,6 +46,26 @@ surface syntax also supports familiar C-family, TypeScript,
 Python-inspired and Go-style declarations without changing the type system.
 See the [syntax options RFC](docs/rfcs/0005-contextual-syntax.md) for examples
 and limits. The alternatives are still Train, not other-language source code.
+
+The compact alternative is independently implemented in Train, inspired by
+name-first declarations, with grouped parameters and checked error propagation:
+
+```train
+quotient :: proc(a, b: f32) -> Result<f32, str> {
+    if b == 0.0 { return Result.Err("zero divisor"); }
+    Result.Ok(a / b)
+}
+calculate :: proc() -> Result<f32, str> {
+    first := quotient(18.0, 3.0) or_return;
+    Result.Ok(first + 2.0)
+}
+depart {
+    match calculate() { Ok(value) => say(value), Err(reason) => say(reason) }
+}
+```
+
+See the [compact notation RFC](docs/rfcs/0006-compact-syntax.md). It is
+optional Train syntax, not general Odin compatibility or multi-return tuples.
 
 ## Quick start
 

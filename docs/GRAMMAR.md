@@ -132,6 +132,15 @@ value, and `x--y` still parses exactly as `x - -y`. Existing explicit moves,
 loans, typed conversions, overflow and bounds checks are unchanged. All
 syntax remains Train, with braces, Train types, and statement semicolons.
 
+### Compact name-first forms
+
+See [the compact notation RFC](rfcs/0006-compact-syntax.md). `name :: proc`
+is a function declaration; grouped parameters are bounded and each becomes
+a normal parameter. `name := expr;` is an inferred mutable binding. The
+contextual postfix `or_return` on a non-block-like operand is the original
+checked Result propagation (`?`). None of these spellings reserves the new
+words globally, changes the AST type system or permits untyped multi-returns.
+
 ## Collection syntax
 
 `String`, `Vec<T>` and `Slice<T>` use the existing named type and generic

@@ -790,3 +790,38 @@ slower: see unrounded raw receipts. No checks were relaxed.
 Raw receipts: `benches/incremental/results/train-2.5.6-vs-2.5.7-frontend-{native,clang}-cpu{0,8}.json`,
 `benches/results/train-2.5.6-vs-2.5.7-native-cpu{0,8}.json`,
 `benches/results/train-2.5.7-candidate-checked-rust-cpu{0,8}.json`.
+
+### 2.5.8 compact syntax: equivalent output and unchanged native code
+
+The independent compact syntax candidate (source and exact regenerated seed
+`2e233f73`) passed 833 compiler cases (281 native, 552 clang), 134 installed
+tool checks for each of the two bootstraps, 30 reference CLI end-to-end
+tests, and the contextual syntax equivalence scripts. Both bootstraps reached
+a fixed point and emitted the exact same compiler IR seed.
+
+On the same source checkout, alternating 11 timed frontend checks after two
+warmups:
+
+| CPU | compiler backing | 2.5.7 median ms | 2.5.8 median ms |
+| --- | --- | ---: | ---: |
+| 0 | native | 4686.40 | 4720.87 |
+| 0 | clang | 3476.78 | 3388.08 |
+| 8 | native | 4734.99 | 4567.97 |
+| 8 | clang | 3481.10 | 3408.18 |
+
+No material frontend slowdown was observed. The eight original benchmark
+programs compiled to byte-identical native executables across 2.5.7 and
+2.5.8, including the UTF-8 fixture (the observed wall-time ratios ranged
+from 0.931–1.016x, with identical bytes proving no generated-code regression).
+Checked Rust 1.101.0 versus Train clang 19 -O2: across both CPU-pinned
+cohorts of ten timed runs plus two warmups, all eight expected checksums
+matched and Train was 1.18–2.73x faster. Ordinary unchecked Rust still
+won Collatz (0.948–0.954x); native backend losses and all other individual
+timings remain in the receipts. These small workloads do not prove
+universal language superiority or claim that larger application losses
+were fixed in this syntax-focused patch.
+
+Receipts: `benches/incremental/results/train-2.5.7-vs-2.5.8-frontend-{native,clang}-cpu{0,8}.json`,
+`benches/results/train-2.5.7-vs-2.5.8-native-cpu{0,8}.json`,
+`benches/results/train-2.5.8-candidate-checked-rust-cpu{0,8}.json`, and
+`benches/results/train-2.5.7-vs-2.5.8-native-binary-equivalence.json`.

@@ -35,7 +35,9 @@ fn is_item(src: &str) -> bool {
     // expression begins with a local named `function` or `i64`.
     let (tokens, _) = train_lexer::lex(train_diagnostics::FileId(0), src);
     let token = |i: usize| tokens.get(i).map(|t| &t.kind);
-    matches!((token(0), token(1), token(2)),
+    matches!((token(0), token(1), token(2), token(3)),
+        (Some(T::Ident(_)), Some(T::ColonColon), Some(T::Ident(n)), Some(T::LParen | T::Lt)) if n == "proc")
+        || matches!((token(0), token(1), token(2)),
         (Some(T::Ident(n)), Some(T::Ident(_)), Some(T::LParen | T::Lt))
             if matches!(n.as_str(), "function" | "func" | "def"))
         || matches!((token(0), token(1), token(2)),

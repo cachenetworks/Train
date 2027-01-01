@@ -5,6 +5,19 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.8] - 2027-01-01
+
+- Optional compact name-first procedures, bounded grouped parameters, inferred
+  mutable short bindings, and contextual checked Result propagation.
+- Implemented independently within Train's own checked AST, with no new reserved
+  identifiers and no change to the existing syntax or safety semantics.
+- Inspector also supports name-first procedure and short binding name spans.
+- Formatter, REPL, editor and Rust reference support; no general multi-return or
+  named tuple syntax, and no claim of Odin compatibility.
+- Release requires exact compiler bootstrap, platform verification, correctness,
+  memory/race and performance gates.
+
+
 ## [2.5.7] - 2027-01-01
 
 - Contextual syntax alternatives: C-family type-first declarations and
