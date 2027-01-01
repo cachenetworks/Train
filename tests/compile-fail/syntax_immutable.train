@@ -1,0 +1,5 @@
+// error: T0022
+depart {
+    const value: i64 = 2;
+    value += 1;
+}

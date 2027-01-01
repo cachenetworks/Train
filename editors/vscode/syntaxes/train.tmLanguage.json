@@ -111,7 +111,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(fn|function|def|func)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*(?:<|\\())",
           "captures": {
             "1": {
               "name": "keyword.other.fn.train"
@@ -120,6 +120,21 @@
               "name": "entity.name.function.train"
             }
           }
+        },
+        {
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|char|str)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "support.type.primitive.train"
+            },
+            "2": {
+              "name": "entity.name.function.train"
+            }
+          }
+        },
+        {
+          "match": "\\b(var|const)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[:=])",
+          "name": "keyword.other.contextual.train"
         },
         {
           "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",

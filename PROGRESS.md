@@ -1,6 +1,6 @@
 # Progress
 
-**Current source version:** 2.5.6 (see the [changelog](CHANGELOG.md)), with native TLS address folding, bounded file/hash reads and checked record-allocation improvements and corrected reference assignment evaluation order. Before it: 2.5.5, with explicit LLVM profiles, checked native code generation improvements and opt-in native incremental builds. Before it: 2.5.4, with application-style text and record-vector optimizations and hardened cleanup. Before it: 2.5.3, with checked
+**Current source version:** 2.5.7 (see the [changelog](CHANGELOG.md)), with contextual alternative syntax and preserved Train semantics. Before it: 2.5.6, with native TLS address folding, bounded file/hash reads and checked record-allocation improvements and corrected reference assignment evaluation order. Before it: 2.5.5, with explicit LLVM profiles, checked native code generation improvements and opt-in native incremental builds. Before it: 2.5.4, with application-style text and record-vector optimizations and hardened cleanup. Before it: 2.5.3, with checked
 scalar and aggregate fast paths, bounded text storage, and reproducible
 LLVM-release benchmark comparisons. Before it: 2.5.2, with bulk array and
 text improvements and more validation; 2.5.1

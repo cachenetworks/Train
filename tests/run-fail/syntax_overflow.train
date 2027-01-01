@@ -1,0 +1,6 @@
+// panic: attempt to add with overflow
+u8 add(u8 x) { return x + 1; }
+depart {
+    u8 x = 255;
+    say(add(x));
+}

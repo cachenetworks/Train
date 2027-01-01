@@ -1,0 +1,2 @@
+// error: T0081
+depart { i64 x = 0; const a = &mut x; const b = &x; }

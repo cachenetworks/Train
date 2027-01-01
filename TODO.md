@@ -300,3 +300,8 @@ and stage 0; see the open items below for what v2.0.0 still lacks.
 
 - [x] Deploy the registry at trainlang.xyz (running as its own service behind `/depot/`; checked on 2026-12-22: it answers the documented protocol, and the server was updated to this repository's `scripts/depot_server.py`)
 - [ ] *Proposed* Package signing for Depot (deferred in D-099: it needs a signature check in the Train-written client and a key-distribution design; the owner decides whether to take it up)
+
+## Contextual syntax options
+- [ ] Verify alternative spellings in both compilers, preserve canonical syntax,
+  contextual identifier usage, diagnostic parity, formatter and tooling behavior;
+  bootstrap exact seeds and pass full release validation (RFC 0005).

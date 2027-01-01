@@ -1,0 +1,19 @@
+// All intros are contextual, and the type-first spelling uses Train types.
+function js(n: i64) -> i64 { n + 1 }
+def python(i64 n) -> i64 { return n + 1; }
+func go(n: i64) -> i64 { n + 1 }
+i64 c(i64 n) { return n + 1; }
+fn rust(n: i64) -> i64 { n + 1 }
+fn function(n: i64) -> i64 { n + 1 }
+depart {
+    i64 count = 0;
+    var x: i64 = 2;
+    const y = 3;
+    x += 1;
+    let var = 1;
+    let const = 2;
+    let def = 3;
+    count += js(10) + python(10) + go(10) + c(10) + rust(10) + function(10);
+    say(count);
+    say(x + y + var + const + def);
+}

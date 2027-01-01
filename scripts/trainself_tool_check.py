@@ -676,6 +676,9 @@ def check_repl(c):
     c.same("train repl", (code, out.split("\n")[:3]), (0, ["42", "400", "hi 20"]))
     code, out, err = c.run("train", ["repl"], work, env, stdin=session.replace(b"\n", b"\r\n"))
     c.same("train repl: CRLF input", (code, out.split("\n")[:3]), (0, ["42", "400", "hi 20"]))
+    syntax = b'function twice(n: i64): i64 { n * 2 }\nfunc four(n i64) i64 { twice(twice(n)) }\ni64 add(i64 x) { x + 1 }\ndef ident(n: i64) -> i64 { n }\nvar v: i64 = 1\nv++\nv--\nfour(v)\nadd(ident(v))\nlet function = 4\nfunction + 1\n'
+    code, out, err = c.run("train", ["repl"], work, env, stdin=syntax)
+    c.same("train repl: alternative syntax", (code, out.split("\n")[:3], err), (0, ["4", "2", "5"], ""))
     c.ok("train repl: the work directory is removed", os.listdir(tmp) == [], os.listdir(tmp))
 
 

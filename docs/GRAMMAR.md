@@ -101,6 +101,37 @@ The restriction does not reach into parentheses, brackets or the braces of a
 block: `if { let p = P { a: 1 }; p.a == 1 } { }`.
 Elsewhere, `Name {` starts a struct literal only when followed by `}` or `field:`.
 
+## Contextual alternative syntax
+
+The spellings below lower to the same `fn`, `let`, and compound-assignment
+AST nodes. They may be mixed in a Train source file. Existing `fn`, `let`,
+and `let mut` remain the canonical styles. `function`, `def`, `func`, `var`,
+and `const` are contextual, not reserved identifiers.
+
+```ebnf
+fn_intro     = "fn" | "function" | "def" | "func" ;
+prefix_type  = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+             | "f32" | "f64" | "bool" | "char" | "str" ;
+c_fn_decl    = [ "pub" ] prefix_type IDENT "(" [ params ] ")" block ;
+c_param      = [ "mut" ] prefix_type IDENT ;
+js_binding   = ( "var" | "const" ) IDENT [ ":" type ] "=" expr ";" ;
+c_binding    = prefix_type IDENT "=" expr ";" ;
+postfix_stmt = IDENT ( "+" "+" | "-" "-" ) ";" ;
+```
+
+Ordinary function/method introductions also accept `function`, `def`, and
+`func`. C-style return type comes first; type-first parameters can appear in
+normal signatures. `function f(x: i64): i64` accepts the colon return type,
+and `func f(x i64) i64` accepts Go's parameter and result order. `func`
+chooses name-first order for parameters without a colon. The existing arrow
+return and colon parameter forms remain available. `var` and C-style locals
+are mutable, `const` is a block-scoped immutable binding (not compile-time
+constant evaluation). Postfix operations apply to a named local as a
+statement only, with checked arithmetic. They have no old/new expression
+value, and `x--y` still parses exactly as `x - -y`. Existing explicit moves,
+loans, typed conversions, overflow and bounds checks are unchanged. All
+syntax remains Train, with braces, Train types, and statement semicolons.
+
 ## Collection syntax
 
 `String`, `Vec<T>` and `Slice<T>` use the existing named type and generic

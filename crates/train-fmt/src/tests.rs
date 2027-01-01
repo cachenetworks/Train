@@ -88,3 +88,8 @@ fn railway_sources_are_formatted() {
         assert_eq!(format(&src).unwrap(), src, "{}", e.path().display());
     }
 }
+
+#[test]
+fn contextual_postfix_spacing() {
+    assert_eq!(f("depart { var x=1; x + +; x --; say(x--1); }"), "depart { var x = 1; x++; x--; say(x - -1); }\n");
+}

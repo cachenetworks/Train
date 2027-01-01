@@ -7,6 +7,7 @@
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::Command;
+use train_lexer::TokenKind as T;
 
 const MARKER: &str = "\u{1}platform-output\u{1}";
 
@@ -25,8 +26,21 @@ pub enum Outcome {
 
 fn is_item(src: &str) -> bool {
     let first = src.split_whitespace().next().unwrap_or("");
-    matches!(first, "fn" | "struct" | "enum" | "impl" | "trait" | "board" | "pub" | "async" | "signal")
+    if matches!(first, "fn" | "struct" | "enum" | "impl" | "trait" | "board" | "pub" | "async" | "signal")
         || src.starts_with("unsafe extern")
+    {
+        return true;
+    }
+    // The new introductions are contextual, including when a user's
+    // expression begins with a local named `function` or `i64`.
+    let (tokens, _) = train_lexer::lex(train_diagnostics::FileId(0), src);
+    let token = |i: usize| tokens.get(i).map(|t| &t.kind);
+    matches!((token(0), token(1), token(2)),
+        (Some(T::Ident(n)), Some(T::Ident(_)), Some(T::LParen | T::Lt))
+            if matches!(n.as_str(), "function" | "func" | "def"))
+        || matches!((token(0), token(1), token(2)),
+            (Some(T::Ident(n)), Some(T::Ident(_)), Some(T::LParen))
+                if matches!(n.as_str(), "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "char" | "str"))
 }
 
 impl Session {

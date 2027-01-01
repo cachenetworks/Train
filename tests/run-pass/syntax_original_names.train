@@ -1,0 +1,12 @@
+// Aliases must never be newly reserved names.
+fn var(n: i64) -> i64 { n }
+fn const(n: i64) -> i64 { n }
+fn func(n: i64) -> i64 { n }
+fn def(n: i64) -> i64 { n }
+struct function { var: i64, const: i64 }
+depart {
+    let mut var = 4;
+    var += 1;
+    let x = function { var: var, const: 3 };
+    say(const(func(def(x.var + x.const))));
+}

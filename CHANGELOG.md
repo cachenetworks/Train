@@ -5,6 +5,21 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+## [2.5.7] - 2027-01-01
+
+- Contextual syntax alternatives: C-family type-first declarations and
+  named-local standalone postfix increment/decrement; TypeScript-style
+  function signature returns; Python-inspired `def` and Go-style `func`.
+  Also block-scoped mutable `var` and immutable `const`. Canonical `fn`,
+  `let` and `let mut` remain available; no new reserved identifiers.
+- Both frontends lower the alternatives to existing checked Train AST
+  nodes. Preserve original minus expressions, type checking, ownership,
+  checked arithmetic and bounds. Formatter and editor treatment updated.
+- Five equivalent programs emit byte-identical LLVM IR; safety and
+  compatibility cases cover both self-hosted and reference compilers.
+  Local exact compiler bootstraps and two independent performance cohorts
+  passed; see BENCHMARKS.md. Hosted platform verification remains mandatory.
+
 ## [2.5.6] - 2027-01-01
 
 - Native Linux x86-64: fold known constant local-exec TLS scalar addresses

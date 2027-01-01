@@ -759,3 +759,34 @@ reference snapshots reads affected by target index evaluation, and preserves
 RHS checked-index panic order. The self-hosted compiler source and seed are
 unchanged from the measured candidate; two targeted assignment fixtures run
 on both native and LLVM backends in addition to the original record fixture.
+
+### 2.5.7 syntax candidate, identical-input frontend and runtime comparisons
+
+The alternate syntax lowers to existing checked Train ASTs. The installed
+2.5.7 compiler bootstraps to the same exact seed via both LLVM and native
+paths. A five-style equivalent program produces byte-identical LLVM IR
+and the same results, with checked overflow, immutable bindings and zero
+live allocations. This is not a claim of a distinct faster dialect.
+
+`benches/incremental/compare_frontends.py` checks the same exact 2.5.6
+compiler source tree from commit 866528de0c287e2a888eb65d9438c0fe912ccef5,
+with the same core/Railway input, 11 measurements and two warmups, rotating
+order and pinning the host CPU. Median milliseconds (baseline/candidate):
+
+| Compiler build | CPU 0 | CPU 8 |
+|---|---:|---:|
+| Native | 4377.92 / 4390.78 | 4479.21 / 4498.18 |
+| Clang | 3269.71 / 3305.97 | 3351.35 / 3342.69 |
+
+The largest observed frontend median slowdown is 1.11%; there is no
+material regression in these two same-input cohorts. Runtime native paired
+2.5.6 vs 2.5.7 benchmark medians range from 0.985–1.037× on CPU 0 and
+0.994–1.012× on CPU 8. All original eight checksummed LLVM O2 workloads
+beat equivalently checked Rust 1.101.0 in two independent CPU-pinned
+10-measurement / 2-warmup rotations (1.10–2.69×). Ordinary unchecked Rust
+still wins Collatz, and several native/backend/application results remain
+slower: see unrounded raw receipts. No checks were relaxed.
+
+Raw receipts: `benches/incremental/results/train-2.5.6-vs-2.5.7-frontend-{native,clang}-cpu{0,8}.json`,
+`benches/results/train-2.5.6-vs-2.5.7-native-cpu{0,8}.json`,
+`benches/results/train-2.5.7-candidate-checked-rust-cpu{0,8}.json`.

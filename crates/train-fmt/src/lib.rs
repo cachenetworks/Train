@@ -214,7 +214,10 @@ impl<'a> Printer<'a> {
                     && !prev.is_some_and(|p| matches!(p.kind, K::LBrace));
                 self.newline(blank);
             } else if let Some(p) = prev {
-                if !self.at_line_start() && self.space(before, p, t, end) {
+                if !self.at_line_start()
+                    && (beside_comment || !self.postfix_operator(i))
+                    && self.space(before, p, t, end)
+                {
                     self.out.push(' ');
                 }
             }
@@ -240,6 +243,17 @@ impl<'a> Printer<'a> {
         }
         self.out.push('\n');
         self.out
+    }
+
+    // Token-level recognition of `name++/--;` only; never alter `a--b`.
+    fn postfix_operator(&self, i: usize) -> bool {
+        let k = &self.tokens[i].kind;
+        if !matches!(k, K::Plus | K::Minus) {
+            return false;
+        }
+        let at = |n: usize| self.tokens.get(n).map(|t| &t.kind);
+        (i > 0 && matches!(at(i - 1), Some(K::Ident(_))) && at(i + 1) == Some(k) && at(i + 2) == Some(&K::Semi))
+            || (i > 1 && matches!(at(i - 2), Some(K::Ident(_))) && at(i - 1) == Some(k) && at(i + 1) == Some(&K::Semi))
     }
 
     /// Index of each opening bracket's matching closer.

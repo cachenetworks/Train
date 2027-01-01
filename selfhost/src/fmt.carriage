@@ -33,6 +33,7 @@ fn t_colon_colon() -> i64 { 19 }
 fn t_dot() -> i64 { 20 }
 fn t_dot_dot() -> i64 { 21 }
 fn t_dot_dot_eq() -> i64 { 22 }
+fn t_plus() -> i64 { 25 }
 fn t_minus() -> i64 { 26 }
 fn t_lt() -> i64 { 33 }
 fn t_gt() -> i64 { 35 }
@@ -311,6 +312,15 @@ impl Printer {
         }
     }
 
+    // Recognize only the standalone postfix pair, never subtraction of a negation.
+    fn postfix_operator(&self, i: u64) -> bool {
+        let k = self.tags[i];
+        let n = self.tags.len();
+        if k != t_plus() && k != t_minus() { return false; }
+        (i > 0 && i + 2 < n && self.tags[i - 1] == 1 && self.tags[i + 1] == k && self.tags[i + 2] == t_semi()) ||
+            (i > 1 && i + 1 < n && self.tags[i - 2] == 1 && self.tags[i - 1] == k && self.tags[i + 1] == t_semi())
+    }
+
     fn run(&mut self) {
         self.match_closers();
         let count = self.tags.len();
@@ -345,7 +355,7 @@ impl Printer {
                 let blank = self.trailing > 1 && tag != t_rbrace() && prev != t_lbrace();
                 self.newline(blank);
             } else if prev >= 0 {
-                if !self.at_line_start() && space(before, prev, tag, end < t_start) {
+                if !self.at_line_start() && (self.beside || !self.postfix_operator(i)) && space(before, prev, tag, end < t_start) {
                     self.out.push(32);
                 }
             }
