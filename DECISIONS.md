@@ -2580,6 +2580,16 @@ existing declaration and checked compound-assignment nodes, preserving the
 ownership and arithmetic model. Do not introduce implicit casts, platform-
 dependent C integer aliases, Python indentation or JS hoisting. See RFC 0005.
 
+## D-127: Limits and program lookup found by the second security review (2027-01-01)
+
+A package holds at most 4,096 files. The largest official package has far
+fewer, and the limit bounds the comparison of every path with the others, so
+no hash table is needed. On Windows the tools turn off cmd.exe's lookup in the
+working directory with `NoDefaultCurrentDirectoryInExePath` around each
+command instead of resolving `clang` and `curl` themselves: one place covers
+every command, and the variable is taken back so that the user's programs do
+not see it. A value set by the user stays.
+
 ## Reference assignment evaluation order (2027-01-01)
 
 An indexed assignment evaluates its right-hand value before locating the

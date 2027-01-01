@@ -462,6 +462,14 @@ def check_backends(c):
         c.same("trainself --backend native on Windows", (code, out), (1, "trainself: `--backend native` produces Linux x86-64 executables only and this is another platform; use `--backend clang`\n"))
         code, out, err = c.run("train", ["depart", "-q", "--backend", "clang"], demo)
         c.same("train --backend clang on Windows", (code, out, err), (0, HELLO, ""))
+    planted = os.path.join(demo, "clang.exe")
+    if c.win and not c.wine:
+        # cmd.exe would run a program of the project's own directory first.
+        code, out, err = c.run("trainself", ["hi.train", "-o", "hi.exe"], work)
+        c.same("a program to plant as clang.exe", (code, err), (0, ""))
+        shutil.move(os.path.join(work, "hi.exe"), planted)
+        code, out, err = c.run("train", ["depart", "-q"], demo, {"TRAIN_CLANG": None})
+        c.same("a clang.exe in the project is not run", (code, out, err), (0, HELLO, ""))
     # No clang anywhere: PATH has only an empty directory (under Wine the
     # Windows PATH comes from WINEPATH, and `wine` itself needs PATH).
     empty = fresh(os.path.join(work, "empty"))
@@ -494,6 +502,14 @@ def check_backends(c):
             (code, out),
             (1, "trainself: clang not found: it turns the LLVM IR into an executable. Install LLVM so that `clang` is on PATH, set TRAIN_CLANG or pass --clang PATH (`--emit-ir` needs no clang)\n"),
         )
+        # A path is never a command: the shell must not read into it.
+        odd = os.path.join(work, "it's $(touch ran) `touch ran`")
+        os.makedirs(odd)
+        out_file = os.path.join(odd, "hi")
+        code, out, err = c.run("trainself", ["hi.train", "--backend", "clang", "-o", out_file], work)
+        ran = c.run(out_file, [], work) if code == 0 else (code, out, err)
+        c.same("trainself: a path with shell characters", ran, (0, "hi\n", ""))
+        c.ok("trainself: a path runs no command", not os.path.exists(os.path.join(work, "ran")))
 
 
 CALL_LIBRARY = """import ctypes, sys

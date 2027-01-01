@@ -4,24 +4,31 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0,
 minor versions may contain breaking changes.
 
 ## [Unreleased]
-## [2.5.12] - 2027-01-01 (candidate)
 
-- Avoid duplicate live-vector slot lookups during typed append, preserve
-  capacity/materialization checks, and dispatch boxed-element category once
-  when dropping a vector. Re-read each live slot and hook on every callback;
-  no ownership, overflow or bounds checks are removed.
-- Experimental paired record sorting showed 10–14% lower median times in
-  real-workload comparisons. Sorting still trails checked Rust. Other
-  runtime changes are mixed and must be retested with exact rebuilt tools.
-- Retain original 16-cell allocator slabs after rejecting larger sparse
-  slabs that retained 3.86× as much peak heap in a direct stress fixture.
-- Use a checked optimized Rust host compiler for the unchanged Linux
-  frontend ticket suite. Local selected tests ran 9.7× faster and all 57
-  passed; existing debug Cargo/acceptance checks remain unchanged.
-- Candidate requires regenerated compiler/runtime seeds, exact correctness,
-  memory/race and paired performance results, and all hosted release gates.
+## [2.5.12] - 2027-01-01
 
-
+- Security: a path given to `trainself` on Linux and macOS could run a shell
+  command (`$(..)` or backticks in a directory name). Paths are now quoted so
+  that the shell does not read into them.
+- Security: on Windows the tools no longer run a `clang.exe`, `curl.exe` or
+  debugger that lies in the project directory.
+- Security: a hostile package with thousands of small files or a deeply nested
+  manifest could hang the client. Packages are limited to 4,096 files, and
+  reading one with 1,000 files takes 0.09 s instead of 11 s.
+- Appending to a vector looks its slot up once instead of twice, and dropping
+  a vector of boxed elements picks the kind of element once. Each live slot
+  and hook is still read again on every callback; no ownership, overflow or
+  bounds check is removed.
+- Sorting records is 13–15% faster in the paired application benchmark and
+  still trails checked Rust. Other runtime results are mixed.
+- `train test` after a small edit is 1.3–3.0% faster with the native back end
+  and unchanged with clang, measured against an identical control copy on
+  four machines each (benches/results/train-2.5.12/paired-control). An
+  earlier single run that showed an 11% loss did not repeat.
+- Larger allocator slabs were tried and rejected: they kept 3.86 times as
+  much peak memory in a stress test.
+- CI runs the frontend tickets with an optimized Rust host compiler that
+  keeps debug assertions and overflow checks.
 
 ## [2.5.11] - 2027-01-01
 

@@ -54,6 +54,39 @@ updated `freight.lock`.
 **Residual:** checksums are not signatures. The first resolution of a
 package trusts the Depot's contents at that moment.
 
+### F3: A path could run a shell command in `trainself` (fixed, 2027-01-01)
+
+On Linux and macOS `trainself` put the paths it gives to clang between double
+quotes. The shell still runs `$(..)` and backticks there, so building in, or
+writing to, a directory with such a name ran the command in it. `train` quotes
+its own commands with single quotes and was not affected.
+
+**Fix:** single quotes, with `'` escaped. `scripts/trainself_tool_check.py`
+builds into a directory whose name holds `'`, `$(..)` and backticks.
+
+### F4: Windows ran a `clang.exe` or `curl.exe` of the project (fixed, 2027-01-01)
+
+`cmd.exe` looks for a bare name in the working directory before `PATH`. The
+Train-written tools start `clang` and `curl` through it, so `train assemble`
+in a downloaded project ran a `clang.exe` placed next to the manifest.
+
+**Fix:** the tools set `NoDefaultCurrentDirectoryInExePath` while a command
+runs, `train debug` starts the debugger by its full path, and an empty `PATH`
+entry no longer means the working directory on Windows. The tool check plants
+a `clang.exe` in a project on the Windows runners.
+
+### F5: A package could hang or crash the client (fixed, 2027-01-01)
+
+Reading an archive copied all of it several times for each file, and each path
+was compared with every earlier one. 18,000 empty files, within the 10 MiB
+limit, kept `train` busy for longer than any test waited. A manifest with
+100,000 nested tables did the same. The package has to come from a hostile
+registry or publisher that the project depends on.
+
+**Fix:** the reader takes each header once, and both clients refuse more than
+4,096 files and tables nested more than five deep.
+`scripts/trainself_registry_check.py` serves both packages.
+
 ### Reviewed without findings
 
 - **Unsafe Rust.** No crate contains `unsafe` code, and every crate root now

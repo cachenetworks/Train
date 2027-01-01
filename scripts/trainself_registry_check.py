@@ -7,6 +7,7 @@ BIN is the directory containing train (train.exe on Windows) and trainself.
 No Rust, public registry, real account, or external package is needed.
 """
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -14,10 +15,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.request
 
+import depot_server
 from depot_server import Depot, make_server
 
 
@@ -180,6 +183,38 @@ class RegistryCheck:
         self.run(package, second, "yank", "0.4.0", error="no token for")
         self.check(self.document("units")["latest"] == "0.4.0", "unauthenticated yank changed the registry")
 
+    def check_hostile_registry(self, depot):
+        """Archives this server refuses, as a hostile registry would send them."""
+        def archive(files):
+            out = io.BytesIO()
+            with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+                for path, text in files.items():
+                    info = tarfile.TarInfo(path)
+                    info.size = len(text)
+                    tar.addfile(info, io.BytesIO(text))
+            return out.getvalue()
+
+        def manifest(name):
+            return b'freight { name: "%s", version: "1.0.0", ' % name.encode()
+
+        depot.create_account("hostile", "local test password 123")
+        many = {"manifest.freight": manifest("crowd") + b"}", "src/lib.carriage": b"carriage crowd;\n"}
+        many.update({f"src/m{k}.train": b"" for k in range(18000)})
+        deep = {"manifest.freight": manifest("deep") + b"a { " * 100000, "src/lib.carriage": b"carriage deep;\n"}
+        real = depot_server.parse_archive
+        for name, files, error in (("crowd", many, "more than 4096 files"), ("deep", deep, "nested too deeply")):
+            plain = archive({"manifest.freight": manifest(name) + b"}", "src/lib.carriage": files["src/lib.carriage"]})
+            depot_server.parse_archive = lambda data: real(plain)
+            try:
+                depot.publish_archive("hostile", name, "1.0.0", archive(files))
+            finally:
+                depot_server.parse_archive = real
+            app = self.work / ("app " + name)
+            write(app / "manifest.freight",
+                  'freight { name: "app", version: "0.1.0", dependencies { %s: "^1.0.0" } }\n' % name)
+            write(app / "src/main.train", "depart { }\n")
+            self.run(app, self.work / (name + " home"), "inspect", "-q", error=error)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -199,6 +234,7 @@ def main():
         try:
             check = RegistryCheck(bin_dir, work, f"http://127.0.0.1:{server.server_port}", args.backend)
             check.check_lifecycle(depot, depot_data)
+            check.check_hostile_registry(depot)
             print(f"Depot client check [{sys.platform}]: {check.passed} passed")
         finally:
             server.shutdown()

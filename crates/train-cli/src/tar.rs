@@ -9,6 +9,9 @@
 /// Largest package archive, and largest total file content, the Depot accepts.
 pub const MAX_ARCHIVE_BYTES: usize = 10 * 1024 * 1024;
 
+/// Most files a package may hold; every path is compared with the others.
+const MAX_FILES: usize = 4096;
+
 const BLOCK: usize = 512;
 const MAX_PATH: usize = 255;
 
@@ -52,6 +55,9 @@ fn windows_device(component: &str) -> bool {
 /// overwrite each other on a case-insensitive file system).
 fn check_member(path: &str, seen: &[&str]) -> Result<(), String> {
     safe_member_path(path)?;
+    if seen.len() >= MAX_FILES {
+        return Err(format!("archive has more than {MAX_FILES} files"));
+    }
     for other in seen {
         if *other == path {
             return Err(format!("archive member `{path}` appears twice"));
@@ -259,6 +265,17 @@ mod tests {
         // Cut the last entry's data block (and the end marker) off: truncated.
         let good = write(&sample()).unwrap();
         assert!(read(&good[..good.len() - 1024 - BLOCK]).unwrap_err().contains("truncated"));
+    }
+
+    #[test]
+    fn too_many_files_are_rejected() {
+        let many = |n: usize| (0..n).map(|k| (format!("src/m{k}.train"), Vec::new())).collect::<Vec<_>>();
+        let mut archive = write(&many(MAX_FILES)).unwrap();
+        assert_eq!(read(&archive).unwrap().len(), MAX_FILES);
+        assert!(write(&many(MAX_FILES + 1)).unwrap_err().contains("more than 4096 files"));
+        archive.truncate(archive.len() - 2 * BLOCK);
+        archive.extend(write(&[("src/last.train".to_string(), Vec::new())]).unwrap());
+        assert!(read(&archive).unwrap_err().contains("more than 4096 files"));
     }
 
     #[test]
