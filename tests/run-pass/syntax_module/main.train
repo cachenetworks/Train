@@ -1,0 +1,12 @@
+board helper;
+trait Increment { function bump(&self, x: i64): i64; }
+struct Counter { n: i64 }
+impl Increment for Counter {
+    func bump(&self, x i64) i64 { return self.n + x; }
+}
+async function worker(n: i64): i64 { return n + 1; }
+depart {
+    const c = Counter { n: 2 };
+    say(c.bump(helper.value()));
+    say(await worker(10));
+}
