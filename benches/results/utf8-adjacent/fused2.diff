@@ -1,0 +1,155 @@
+--- perf259/selfhost/src/llvm.carriage	2027-01-01 13:53:34.124544823 +1100
++++ perf259-fused2-experiment/src/llvm.carriage	2027-01-01 14:26:26.573620328 +1100
+@@ -6017,61 +6017,75 @@
+ 
+     // A direct assignment from a current-block record-vector owner, with no
+     // later source use, can transfer its handle instead of copying each box.
+-    fn scope_record_assign(&mut self, e: u32, block: u32, sid: u32, base: u64) -> bool {
+-        if self.lib || self.loc.debug { return false; }
++    fn scope_statement(&mut self, e: u32, block: u32, sid: u32, base: u64, at: u64) -> u64 {
++        if self.lib || self.loc.debug { return 0; }
+         match self.tree.exprs[e as u64].kind {
+             ast.EKind.Assign(target, rhs) => {
+                 let li = self.scope_record_source(rhs, base);
+-                if li == ast.none_id() { return false; }
++                if li == ast.none_id() { return 0; }
+                 let src = self.locals[li as u64];
+                 let b = self.tree.blocks[block as u64];
+-                if b.unsafe_reason.len() != 0 { return false; }
++                if b.unsafe_reason.len() != 0 { return 0; }
+                 match self.tree.exprs[target as u64].kind {
+                     ast.EKind.Ident(name) => {
+                         let di = self.find_local(name);
+-                        if di == ast.none_id() || di == li { return false; }
++                        if di == ast.none_id() || di == li { return 0; }
+                         let dst = self.locals[di as u64];
+                         if !dst.owned || dst.value.kind != 4 || dst.inline_len != 0 ||
+                             dst.value.ecode != src.value.ecode || dst.value.code == src.value.code ||
+-                            !self.scope_record_suffix(b, sid, src.name) { return false; }
++                            !self.scope_record_suffix(b, sid, src.name) { return 0; }
+                         let v = self.ld(src.value);
+                         let dl = self.drop_line(dst.value); self.line(dl);
+                         self.line("  store i64 {v}, ptr {dst.value.code}");
+                         let kl = self.kill_line(src.value); self.line(kl);
+-                        true
++                        1
+                     },
+-                    _ => false,
++                    _ => 0,
+                 }
+             },
+-            _ => false,
++            ast.EKind.MethodCall(recv, name, args) => {
++                if args.len() != 1 || self.types[recv as u64] != 3 || self.tnames.len() != 0 { return 0; }
++                let first = self.literal_push_known(recv, name, args[0]);
++                if first.local == ast.none_id() { return 0; }
++                self.literal_push_run(block, at, first)
++            },
++            _ => 0,
+         }
+     }
+ 
+     // Recognize only a checked builtin push of a Unicode scalar literal on
+     // a plain owned local. No arbitrary receiver/argument is evaluated early.
++    fn literal_push_known(&self, recv: u32, name: String, arg: u32) -> LiteralPush {
++        let none = LiteralPush { local: ast.none_id(), cp: 0 };
++        if name != String.from("push") { return none; }
++        match self.tree.exprs[arg as u64].kind {
++            ast.EKind.Char(cp) => {
++                if cp > 1114111 || (cp >= 55296 && cp <= 57343) { return none; }
++                match self.tree.exprs[recv as u64].kind {
++                    ast.EKind.Ident(n) => {
++                        let li = self.find_local(n);
++                        if li == ast.none_id() { return none; }
++                        let l = self.locals[li as u64];
++                        if !l.owned || l.inline_len != 0 || l.value.kind != 3 ||
++                            self.emeth_index(3, name) != ast.none_id() { return none; }
++                        return LiteralPush { local: li, cp: cp };
++                    },
++                    _ => {},
++                }
++            },
++            _ => {},
++        }
++        none
++    }
++
+     fn literal_push(&self, sid: u32) -> LiteralPush {
+         let none = LiteralPush { local: ast.none_id(), cp: 0 };
+         match self.tree.stmts[sid as u64].kind {
+             ast.SKind.ExprStmt(e) => {
+                 match self.tree.exprs[e as u64].kind {
+                     ast.EKind.MethodCall(recv, name, args) => {
+-                        if name != String.from("push") || args.len() != 1 { return none; }
+-                        if self.types[recv as u64] != 3 || self.emeth_index(3, name) != ast.none_id() { return none; }
+-                        match self.tree.exprs[recv as u64].kind {
+-                            ast.EKind.Ident(n) => {
+-                                let li = self.find_local(n);
+-                                if li == ast.none_id() { return none; }
+-                                let l = self.locals[li as u64];
+-                                if !l.owned || l.inline_len != 0 || l.value.kind != 3 { return none; }
+-                                match self.tree.exprs[args[0] as u64].kind {
+-                                    ast.EKind.Char(cp) => {
+-                                        if cp > 1114111 || (cp >= 55296 && cp <= 57343) { return none; }
+-                                        return LiteralPush { local: li, cp: cp };
+-                                    },
+-                                    _ => {},
+-                                }
+-                            },
+-                            _ => {},
++                        if args.len() == 1 && self.types[recv as u64] == 3 {
++                            return self.literal_push_known(recv, name, args[0]);
+                         }
+                     },
+                     _ => {},
+@@ -6086,21 +6100,21 @@
+     // operation. Keep the checked slot lookup/reservation and exact UTF-8
+     // byte order, but append a bounded constant only once. Never cross any
+     // other statement, receiver, debug/unsafe boundary or generic context.
+-    fn literal_push_run(&mut self, block: u32, at: u64, sid: u32) -> u64 {
+-        if self.lib || self.loc.debug || self.tnames.len() != 0 { return 0; }
+-        let first = self.literal_push(sid);
+-        if first.local == ast.none_id() { return 0; }
++    fn literal_push_run(&mut self, block: u32, at: u64, first: LiteralPush) -> u64 {
++        // Reach this only for a real literal push candidate, and allocate
++        // its codepoint vector only once two same-local pushes are found.
+         let b = self.tree.blocks[block as u64];
+         if b.unsafe_reason.len() != 0 || at + 1 >= b.stmts.len() { return 0; }
+-        let mut count: u64 = 1;
+-        let mut cps: Vec<u32> = Vec.from([first.cp]);
++        let second = self.literal_push(b.stmts[at + 1]);
++        if second.local != first.local { return 0; }
++        let mut count: u64 = 2;
++        let mut cps: Vec<u32> = Vec.from([first.cp, second.cp]);
+         while count < 64 && at + count < b.stmts.len() {
+             let next = self.literal_push(b.stmts[at + count]);
+             if next.local != first.local { break; }
+             cps.push(next.cp);
+             count += 1;
+         }
+-        if count < 2 { return 0; }
+         self.append_literal_bytes(self.locals[first.local as u64].value, cps, true);
+         count
+     }
+@@ -6116,8 +6130,6 @@
+             let at = index;
+             index += 1;
+             if skip > 0 { skip -= 1; continue; }
+-            let grouped = self.literal_push_run(id, at, sid);
+-            if grouped > 0 { skip = grouped - 1; continue; }
+             let stmt = self.tree.stmts[sid as u64];
+             let smark = self.pending.len();
+             if self.dsp != 0 {
+@@ -6131,7 +6143,11 @@
+                 self.dset(dcid, dat);
+             }
+             match stmt.kind {
+-                ast.SKind.ExprStmt(e) => { if !self.scope_record_assign(e, id, sid, base) { self.expr(e); } }
++                ast.SKind.ExprStmt(e) => {
++                    let handled = self.scope_statement(e, id, sid, base, at);
++                    if handled == 0 { self.expr(e); }
++                    else if handled > 1 { skip = handled - 1; continue; }
++                }
+                 ast.SKind.Let(i) => {
+                     if self.inline_bool_let(id, i) || self.inline_struct_let(id, i) {
+                         self.flush_to(smark);
