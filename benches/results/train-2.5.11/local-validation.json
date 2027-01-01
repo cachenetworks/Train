@@ -44,10 +44,10 @@
     "rust-cli": "PASS",
     "inspector": "PASS",
     "legacy": "PASS",
-    "formatter": "PASS"
+    "formatter": "PASS",
+    "lsp": "PASS"
   },
   "pending": [
-    "LSP if not yet present in statuses",
     "paired final runtime/compiler/project timing",
     "five exact hosted workflows and four package checks"
   ],
@@ -79,6 +79,7 @@
     "formatter": "   Compiling locomotive v2.5.11 (<workspace>/perf2511/crates/locomotive)\n    Finished `release` profile [optimized] target(s) in 0.80s\n     Running tests/selfhost_fmt.rs (<workspace>/cargo-target/release/build/locomotive/f932deaff1a289f3/out/selfhost_fmt-f932deaff1a289f3)\n\nrunning 1 test\ntest trainfmt_matches_the_rust_formatter ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 48.94s\n\n",
     "memory-race-final": "1 of 1 cases pass (native under memcheck)\n2 of 2 cases pass (native under memcheck)\n1 of 1 cases pass (native under memcheck)\n1 of 1 cases pass (native under memcheck)\n1 of 1 cases pass (native under helgrind)\n1 of 1 cases pass (native under drd)\n1 of 1 cases pass (clang under memcheck)\n2 of 2 cases pass (clang under memcheck)\n1 of 1 cases pass (clang under memcheck)\n1 of 1 cases pass (clang under memcheck)\n1 of 1 cases pass (clang under helgrind)\n1 of 1 cases pass (clang under drd)\npassed\n",
     "bootstrap-native": "generation 1: compiler 4730385 bytes, runtime 373953 bytes of IR\ngeneration 2: compiler 4730385 bytes, runtime 373953 bytes of IR\nfixed point: the rebuilt compiler rebuilds itself to identical bytes\nseeds are current\ninstalled: <workspace>/perf2511-native/trainself\ninstalled: <workspace>/perf2511-native/trainfmt\ninstalled: <workspace>/perf2511-native/trainlint\ninstalled: <workspace>/perf2511-native/train\ninstalled: <workspace>/perf2511-native/trainlsp\n",
-    "bootstrap-clang": "fixed point: compiler 18942746 bytes, runtime 373953 bytes of IR\nseeds updated\ninstalled: <workspace>/perf2511-clang/trainself\ninstalled: <workspace>/perf2511-clang/trainfmt\ninstalled: <workspace>/perf2511-clang/trainlint\ninstalled: <workspace>/perf2511-clang/train\ninstalled: <workspace>/perf2511-clang/trainlsp\n"
+    "bootstrap-clang": "fixed point: compiler 18942746 bytes, runtime 373953 bytes of IR\nseeds updated\ninstalled: <workspace>/perf2511-clang/trainself\ninstalled: <workspace>/perf2511-clang/trainfmt\ninstalled: <workspace>/perf2511-clang/trainlint\ninstalled: <workspace>/perf2511-clang/train\ninstalled: <workspace>/perf2511-clang/trainlsp\n",
+    "lsp": "   Compiling locomotive v2.5.11 (<workspace>/perf2511/crates/locomotive)\n    Finished `release` profile [optimized] target(s) in 1.62s\n     Running tests/selfhost_lsp.rs (<workspace>/cargo-target/release/build/locomotive/d3d84f6d7546b19b/out/selfhost_lsp-d3d84f6d7546b19b)\n\nrunning 3 tests\ntest navigation has been running for over 60 seconds\ntest packages_and_libraries has been running for over 60 seconds\ntest trainlsp_answers_like_signal has been running for over 60 seconds\ntest packages_and_libraries ... ok\n   Compiling train-lsp v2.5.11 (<workspace>/perf2511/crates/train-lsp)\n    Finished `release` profile [optimized] target(s) in 0.85s\ntest navigation ... ok\ntest trainlsp_answers_like_signal ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 80.34s\n\n"
   }
 }
