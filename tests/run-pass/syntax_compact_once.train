@@ -1,0 +1,25 @@
+// Propagation must evaluate its operand once and skip later code on failure.
+struct Tracker { n: i64 }
+impl Tracker {
+    track_result :: proc(&mut self, succeed: bool) -> Result<i64, i64> {
+        self.n += 1;
+        if succeed { Result.Ok(self.n) } else { Result.Err(9) }
+    }
+}
+collect :: proc() -> Result<i64, i64> {
+    tracker := Tracker { n: 0 };
+    a := tracker.track_result(true) or_return;
+    b := tracker.track_result(true) or_return;
+    assert(tracker.n == 2);
+    Result.Ok(a + b)
+}
+stop :: proc() -> Result<i64, i64> {
+    tracker := Tracker { n: 0 };
+    a := tracker.track_result(false) or_return;
+    assert(false);
+    Result.Ok(a)
+}
+depart {
+    match collect() { Ok(v) => say(v), Err(e) => say(e) }
+    match stop() { Ok(v) => say(v), Err(e) => say(e) }
+}

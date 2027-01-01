@@ -93,3 +93,11 @@ fn railway_sources_are_formatted() {
 fn contextual_postfix_spacing() {
     assert_eq!(f("depart { var x=1; x + +; x --; say(x--1); }"), "depart { var x = 1; x++; x--; say(x - -1); }\n");
 }
+
+#[test]
+fn compact_spellings() {
+    assert_eq!(
+        f("f::proc(a,b:i64)->i64{a+b} depart {x:=f(1,2);say(x);}"),
+        "f :: proc(a, b: i64) -> i64 { a + b } depart { x := f(1, 2); say(x); }\n"
+    );
+}

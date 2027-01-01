@@ -312,6 +312,23 @@ impl Printer {
         }
     }
 
+    fn is_proc_token(&self, i: u64) -> bool {
+        if i >= self.tags.len() || self.tags[i] != 1 || self.ends[i] - self.starts[i] != 4 { return false; }
+        let p = self.starts[i] as u64;
+        self.at(p) == 112 && self.at(p + 1) == 114 && self.at(p + 2) == 111 && self.at(p + 3) == 99
+    }
+
+    // -1: unchanged spacing, 0: join, 1: add space.
+    fn compact_space(&self, i: u64) -> i64 {
+        let tag = self.tags[i];
+        let n = self.tags.len();
+        if i > 0 && i + 1 < n && self.tags[i - 1] == 1 && tag == t_colon() && self.tags[i + 1] == 30 { return 1; }
+        if i > 1 && self.tags[i - 2] == 1 && self.tags[i - 1] == t_colon() && tag == 30 { return 0; }
+        if i > 0 && self.tags[i - 1] == 1 && tag == t_colon_colon() && self.is_proc_token(i + 1) { return 1; }
+        if i > 1 && self.tags[i - 2] == 1 && self.tags[i - 1] == t_colon_colon() && self.is_proc_token(i) { return 1; }
+        -1
+    }
+
     // Recognize only the standalone postfix pair, never subtraction of a negation.
     fn postfix_operator(&self, i: u64) -> bool {
         let k = self.tags[i];
@@ -355,9 +372,10 @@ impl Printer {
                 let blank = self.trailing > 1 && tag != t_rbrace() && prev != t_lbrace();
                 self.newline(blank);
             } else if prev >= 0 {
-                if !self.at_line_start() && (self.beside || !self.postfix_operator(i)) && space(before, prev, tag, end < t_start) {
-                    self.out.push(32);
-                }
+                let ordinary = (self.beside || !self.postfix_operator(i)) && space(before, prev, tag, end < t_start);
+                let special = if self.beside { -1 } else { self.compact_space(i) };
+                let spaced = if special < 0 { ordinary } else { special == 1 };
+                if !self.at_line_start() && spaced { self.out.push(32); }
             }
             let mut k = t_start;
             while k < t_end {

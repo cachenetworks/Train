@@ -214,10 +214,9 @@ impl<'a> Printer<'a> {
                     && !prev.is_some_and(|p| matches!(p.kind, K::LBrace));
                 self.newline(blank);
             } else if let Some(p) = prev {
-                if !self.at_line_start()
-                    && (beside_comment || !self.postfix_operator(i))
-                    && self.space(before, p, t, end)
-                {
+                let ordinary = (beside_comment || !self.postfix_operator(i)) && self.space(before, p, t, end);
+                let spaced = if beside_comment { ordinary } else { self.compact_space(i).unwrap_or(ordinary) };
+                if !self.at_line_start() && spaced {
                     self.out.push(' ');
                 }
             }
@@ -243,6 +242,32 @@ impl<'a> Printer<'a> {
         }
         self.out.push('\n');
         self.out
+    }
+
+    // Keep short bindings and name-first procedure definitions readable.
+    fn compact_space(&self, i: usize) -> Option<bool> {
+        let at = |n: usize| self.tokens.get(n).map(|t| &t.kind);
+        if i > 0 && matches!(at(i - 1), Some(K::Ident(_))) && at(i) == Some(&K::Colon) && at(i + 1) == Some(&K::Eq) {
+            return Some(true);
+        }
+        if i > 1 && matches!(at(i - 2), Some(K::Ident(_))) && at(i - 1) == Some(&K::Colon) && at(i) == Some(&K::Eq) {
+            return Some(false);
+        }
+        if i > 0
+            && matches!(at(i - 1), Some(K::Ident(_)))
+            && at(i) == Some(&K::ColonColon)
+            && matches!(at(i + 1), Some(K::Ident(n)) if n == "proc")
+        {
+            return Some(true);
+        }
+        if i > 1
+            && matches!(at(i - 2), Some(K::Ident(_)))
+            && at(i - 1) == Some(&K::ColonColon)
+            && matches!(at(i), Some(K::Ident(n)) if n == "proc")
+        {
+            return Some(true);
+        }
+        None
     }
 
     // Token-level recognition of `name++/--;` only; never alter `a--b`.
