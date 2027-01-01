@@ -1,0 +1,26 @@
+{
+  "baseline-dense": {
+    "allocations": 258,
+    "frees": 258,
+    "allocated_bytes": 241664,
+    "peak_heap_bytes": 237568
+  },
+  "baseline-sparse": {
+    "allocations": 20482,
+    "frees": 20482,
+    "allocated_bytes": 16420864,
+    "peak_heap_bytes": 3299968
+  },
+  "slab-dense": {
+    "allocations": 67,
+    "frees": 67,
+    "allocated_bytes": 236320,
+    "peak_heap_bytes": 232224
+  },
+  "slab-sparse": {
+    "allocations": 4099,
+    "frees": 4099,
+    "allocated_bytes": 12751648,
+    "peak_heap_bytes": 12746752
+  }
+}
