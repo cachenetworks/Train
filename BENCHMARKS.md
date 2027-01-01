@@ -961,3 +961,8 @@ positive controls, fmt/clippy passed. The Rust reference executable
 unlimited-stack regression explicitly verifies a checked panic. Hosted
 platform/archive verification remains required before release.
 
+
+
+## 2.5.13 exact paired results
+
+See [the paired benchmark report and raw samples](benches/results/train-2.5.13/summary.md). The read-only vector benchmark improves 11.1–13.3x, frontend latency falls 13–24%, and application sorting improves about 4.7–9.2% while still trailing checked Rust. All eight original LLVM workloads beat checked Rust on two cohorts; ordinary unchecked Rust still wins Collatz. Native original workload timings and edited-test A/A controls are fully disclosed, including minor losses.

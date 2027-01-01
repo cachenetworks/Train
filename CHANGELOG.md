@@ -5,7 +5,7 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
-## [2.5.13] - 2027-01-01 (candidate)
+## [2.5.13] - 2027-01-01
 
 - Avoid deep copies of eligible immutable arguments inside Train calls.
   Preserve value semantics, take a snapshot if subsequent arguments can
@@ -13,8 +13,10 @@ minor versions may contain breaking changes.
   and keep ownership at exported, native and asynchronous boundaries.
   Indirect function calls retain the owning thunk ABI.
 - Add direct, indirect, generic, move, receiver alias and closure escape
-  regression cases. No new syntax; reference parity and exact platform
-  and performance gates are required before publishing.
+  regression cases. No new syntax. Paired benchmarks: 11.1–13.3x faster
+  targeted read-only vector calls, 13–24% lower whole-compiler frontend
+  latency, and mixed to improved application performance. Exact hosted
+  platform and safety gates remain required before publication.
 
 
 ## [2.5.12] - 2027-01-01
