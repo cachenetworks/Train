@@ -14,7 +14,7 @@ Train is a new compiled systems programming language. It aims for Rust-class
 performance and safety with a friendlier syntax, excellent diagnostics, and a
 railway theme you can switch off.
 
-> **Status:** the source version is v2.5.7 (candidate) (see the
+> **Status:** the source version is v2.5.7 (see the
 > [changelog](CHANGELOG.md)). Since v2.0.0 "Autonomous Locomotive" the language is self-hosting: on Linux x86-64, macOS and Windows x86-64 the
 > toolchain is written in Train and installs with no Rust (other platforms: [PLATFORMS](docs/PLATFORMS.md)). It is a stable toolchain for a
 > growing language subset (integers, floats, booleans, characters, functions, control flow, modules,
@@ -39,10 +39,10 @@ depart {
 }
 ```
 
-### Alternative syntax (candidate)
+### Alternative syntax
 
 Train's canonical `fn` and `let` syntax stays. An opt-in-by-spelling
-surface-syntax candidate also supports familiar C-family, TypeScript,
+surface syntax also supports familiar C-family, TypeScript,
 Python-inspired and Go-style declarations without changing the type system.
 See the [syntax options RFC](docs/rfcs/0005-contextual-syntax.md) for examples
 and limits. The alternatives are still Train, not other-language source code.
