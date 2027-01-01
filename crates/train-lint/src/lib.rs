@@ -208,24 +208,47 @@ impl Linter<'_> {
             }
             if mutable && !mutated {
                 let head = let_span.start as usize..name_span.start as usize;
-                // Remove `mut` and the whitespace after it: `let mut x` → `let x`.
-                let fix = self.text.get(head.clone()).and_then(|h| h.find("mut")).and_then(|at| {
-                    let start = head.start + at;
-                    let rest = &self.text[start + 3..head.end];
-                    let gap = rest.len() - rest.trim_start().len();
-                    let ok = gap > 0 && self.text[..start].ends_with(char::is_whitespace);
-                    ok.then(|| Fix {
-                        span: Span::new(name_span.file, start, start + 3 + gap),
-                        replacement: String::new(),
-                    })
-                });
-                self.warn(
-                    "L0002",
-                    format!("variable `{name}` is declared `mut` but never changed"),
-                    name_span,
-                    "remove `mut`".into(),
-                    fix,
-                );
+                // Keep alternate-syntax advice and fixes faithful to the spelling.
+                let prefix = self.text.get(head.clone()).unwrap_or("");
+                if prefix.starts_with("var") {
+                    self.warn(
+                        "L0002",
+                        format!("variable `{name}` is mutable but never changed"),
+                        name_span,
+                        "replace `var` with `const`".into(),
+                        Some(Fix {
+                            span: Span::new(name_span.file, head.start, head.start + 3),
+                            replacement: "const".into(),
+                        }),
+                    );
+                } else if !prefix.starts_with("let") {
+                    self.warn(
+                        "L0002",
+                        format!("variable `{name}` is mutable but never changed"),
+                        name_span,
+                        "use an immutable `let` binding".into(),
+                        None,
+                    );
+                } else {
+                    // Remove `mut` and the whitespace after it: `let mut x` → `let x`.
+                    let fix = self.text.get(head.clone()).and_then(|h| h.find("mut")).and_then(|at| {
+                        let start = head.start + at;
+                        let rest = &self.text[start + 3..head.end];
+                        let gap = rest.len() - rest.trim_start().len();
+                        let ok = gap > 0 && self.text[..start].ends_with(char::is_whitespace);
+                        ok.then(|| Fix {
+                            span: Span::new(name_span.file, start, start + 3 + gap),
+                            replacement: String::new(),
+                        })
+                    });
+                    self.warn(
+                        "L0002",
+                        format!("variable `{name}` is declared `mut` but never changed"),
+                        name_span,
+                        "remove `mut`".into(),
+                        fix,
+                    );
+                }
             }
             if user_name(&name) && !is_snake(&name) {
                 self.warn(
