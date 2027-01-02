@@ -1,0 +1,362 @@
+carriage discord.cache;
+
+board discord;
+board discord.objects;
+board discord.permissions;
+board json;
+board railway.map;
+board time;
+
+// What the gateway has told about servers, channels, roles and members, so
+// that a bot does not have to ask for it again. Give it every event:
+//
+//     let mut known = cache.new();
+//     loop {
+//         let e = gateway.next(-1);
+//         known.update(e);
+//         ...
+//     }
+//
+// Servers, channels and roles need `intent_guilds`. Members are learnt from
+// what they do, from `GUILD_CREATE` (small servers, with `intent_members`)
+// and from `Gateway.request_members`. Everything is bounded: when a part is
+// full, something in it is forgotten for each new thing.
+
+pub struct Cache {
+    guilds: map.Map<String, objects.Guild>,
+    channels: map.Map<String, objects.Channel>,
+    roles: map.Map<String, objects.Role>,
+    // Under `GUILD:USER`.
+    members: map.Map<String, objects.Member>,
+    voices: map.Map<String, String>,
+    messages: map.Map<String, objects.Message>,
+    // The ids of `messages` in a ring, oldest at `oldest`.
+    order: Vec<String>,
+    oldest: u64,
+    // Which entry makes room next.
+    turn: u64,
+    // How many members (50000), messages (1000), and of each other kind
+    // (100000) are remembered at most.
+    pub max_members: u64,
+    pub max_messages: u64,
+    pub max_others: u64,
+}
+
+pub fn new() -> Cache {
+    Cache {
+        guilds: map.new(),
+        channels: map.new(),
+        roles: map.new(),
+        members: map.new(),
+        voices: map.new(),
+        messages: map.new(),
+        order: Vec.new(),
+        oldest: 0,
+        turn: 0,
+        max_members: 50000,
+        max_messages: 1000,
+        max_others: 100000,
+    }
+}
+
+fn k(text: str) -> String { String.from(text) }
+
+fn pair(guild_id: String, user_id: String) -> String { "{guild_id}:{user_id}" }
+
+impl Cache {
+    // ---- asking ----
+    pub fn guild(&self, guild_id: String) -> Option<objects.Guild> { self.guilds.get(guild_id) }
+    pub fn channel(&self, channel_id: String) -> Option<objects.Channel> { self.channels.get(channel_id) }
+    pub fn role(&self, role_id: String) -> Option<objects.Role> { self.roles.get(role_id) }
+    pub fn member(&self, guild_id: String, user_id: String) -> Option<objects.Member> { self.members.get(pair(guild_id, user_id)) }
+
+    // A message as it was last seen. Ask before `update` takes in the
+    // `MESSAGE_UPDATE` or `MESSAGE_DELETE` to know what it said before.
+    pub fn message(&self, message_id: String) -> Option<objects.Message> { self.messages.get(message_id) }
+
+    // The voice channel somebody is in, or empty. Needs
+    // `intent_voice_states`.
+    pub fn voice_channel(&self, guild_id: String, user_id: String) -> String { self.voices.get_or(pair(guild_id, user_id), String.new()) }
+
+    pub fn guild_list(&self) -> Vec<objects.Guild> { self.guilds.values() }
+
+    pub fn channels_of(&self, guild_id: String) -> Vec<objects.Channel> {
+        let mut out: Vec<objects.Channel> = Vec.new();
+        for c in self.channels.values() {
+            if c.guild_id == guild_id { out.push(c); }
+        }
+        out
+    }
+
+    pub fn roles_of(&self, guild_id: String) -> Vec<objects.Role> {
+        let mut out: Vec<objects.Role> = Vec.new();
+        for r in self.roles.values() {
+            if r.guild_id == guild_id { out.push(r); }
+        }
+        out
+    }
+
+    pub fn members_of(&self, guild_id: String) -> Vec<objects.Member> {
+        let mut out: Vec<objects.Member> = Vec.new();
+        for m in self.members.values() {
+            if m.guild_id == guild_id { out.push(m); }
+        }
+        out
+    }
+
+    // What a member may do in a channel (or in the whole server, when
+    // `channel_id` is empty). A thread follows its channel. 0 when the
+    // server, the channel or the member is not known: nothing is allowed.
+    pub fn permissions(&self, guild_id: String, user_id: String, channel_id: String) -> u64 {
+        match self.member(guild_id, user_id) {
+            Option.Some(m) => self.member_permissions(m, channel_id),
+            Option.None => 0,
+        }
+    }
+
+    // The same for a member at hand, such as `Event.member()`.
+    pub fn member_permissions(&self, m: objects.Member, channel_id: String) -> u64 {
+        let guild_id = m.guild_id;
+        let mut is_owner = false;
+        match self.guilds.get(guild_id) {
+            Option.Some(g) => { is_owner = g.owner_id.len() > 0 && g.owner_id == m.user.id; }
+            Option.None => { return 0; }
+        }
+        // The member's own roles and the one everybody has.
+        let mut roles: Vec<objects.Role> = Vec.new();
+        let mut ids = m.roles;
+        ids.push(guild_id);
+        for id in ids {
+            match self.roles.get(id) {
+                Option.Some(r) => roles.push(r),
+                Option.None => {}
+            }
+        }
+        let mut set = permissions.in_guild(guild_id, is_owner, m.roles, roles);
+        if channel_id.len() > 0 {
+            match self.place(channel_id) {
+                Option.Some(c) => { set = permissions.in_channel(set, guild_id, m.user.id, m.roles, c.overwrites); }
+                Option.None => { return 0; }
+            }
+        }
+        // ISO 8601 times of one form sort as text: compare up to the second.
+        if later(m.timeout_until, time.now_iso()) { set = permissions.timed_out(set); }
+        set
+    }
+
+    // A channel, or for a thread the channel it is in.
+    fn place(&self, channel_id: String) -> Option<objects.Channel> {
+        match self.channels.get(channel_id) {
+            Option.Some(c) => if c.is_thread() { self.channels.get(c.parent_id) } else { Option.Some(c) },
+            Option.None => Option.None,
+        }
+    }
+
+    // ---- learning ----
+
+    // Take in an event. Events it has no use for are ignored.
+    pub fn update(&mut self, e: discord.Event) {
+        if !e.ok { return; }
+        let d = e.data;
+        let root = d.root();
+        let guild_id = e.guild_id();
+        let kind = e.kind;
+        if kind == k("GUILD_CREATE") { self.add_guild(d); }
+        else if kind == k("GUILD_UPDATE") {
+            let mut g = objects.guild(d, root);
+            // The number of members is in `GUILD_CREATE` only.
+            match self.guilds.get(g.id) {
+                Option.Some(old) => { g.member_count = old.member_count; }
+                Option.None => {}
+            }
+            self.guilds.insert(g.id, g);
+            self.add_roles(d, g.id);
+        }
+        else if kind == k("GUILD_DELETE") {
+            // `unavailable` is an outage: the bot is still in the server.
+            if !d.flag(k("unavailable")) { self.drop_guild(d.text(k("id"))); }
+        }
+        else if kind == k("CHANNEL_CREATE") || kind == k("CHANNEL_UPDATE") || kind == k("THREAD_CREATE") || kind == k("THREAD_UPDATE") { self.add_channel(objects.channel(d, root)); }
+        else if kind == k("CHANNEL_DELETE") || kind == k("THREAD_DELETE") { self.channels.remove(d.text(k("id"))); }
+        else if kind == k("THREAD_LIST_SYNC") { self.add_channels(d, d.find(k("threads")), guild_id); }
+        else if kind == k("GUILD_ROLE_CREATE") || kind == k("GUILD_ROLE_UPDATE") { self.add_role(e.role()); }
+        else if kind == k("GUILD_ROLE_DELETE") { self.roles.remove(d.text(k("role_id"))); }
+        else if kind == k("GUILD_MEMBER_ADD") {
+            self.add_member(e.member());
+            self.count(guild_id, 1);
+        }
+        else if kind == k("GUILD_MEMBER_UPDATE") { self.add_member(e.member()); }
+        else if kind == k("GUILD_MEMBER_REMOVE") {
+            self.members.remove(pair(guild_id, e.user_id()));
+            self.count(guild_id, -1);
+        }
+        else if kind == k("GUILD_MEMBERS_CHUNK") { self.add_members(d, d.find(k("members")), guild_id); }
+        else if kind == k("VOICE_STATE_UPDATE") {
+            self.set_voice(guild_id, d.text(k("user_id")), e.channel_id());
+            self.learn(e);
+        }
+        else if kind == k("MESSAGE_CREATE") {
+            self.add_message(objects.message(d, root));
+            self.learn(e);
+        }
+        else if kind == k("MESSAGE_UPDATE") {
+            if self.messages.contains(d.text(k("id"))) { self.messages.insert(d.text(k("id")), objects.message(d, root)); }
+        }
+        else if kind == k("MESSAGE_DELETE") { self.messages.remove(d.text(k("id"))); }
+        else if kind == k("MESSAGE_DELETE_BULK") {
+            let mut c = d.first_child(d.find(k("ids")));
+            while c >= 0 {
+                self.messages.remove(d.as_string(c));
+                c = d.next_sibling(c);
+            }
+        }
+        else if kind == k("INTERACTION_CREATE") || kind == k("MESSAGE_REACTION_ADD") || kind == k("TYPING_START") { self.learn(e); }
+    }
+
+    // The member behind an event.
+    fn learn(&mut self, e: discord.Event) {
+        if e.data.find(k("member")) >= 0 { self.add_member(e.member()); }
+    }
+
+    fn count(&mut self, guild_id: String, by: i64) {
+        match self.guilds.get(guild_id) {
+            Option.Some(old) => {
+                let mut g = old;
+                g.member_count += by;
+                self.guilds.insert(guild_id, g);
+            }
+            Option.None => {}
+        }
+    }
+
+    // Which entry of `n` has to go.
+    fn next_out(&mut self, n: u64) -> u64 {
+        self.turn = (self.turn + 1) % 1000000007;
+        self.turn % n
+    }
+
+    fn add_channel(&mut self, c: objects.Channel) {
+        if c.id.len() == 0 { return; }
+        if self.channels.len() >= self.max_others && !self.channels.contains(c.id) {
+            let out = self.next_out(self.channels.len());
+            self.channels.remove(self.channels.key_at(out));
+        }
+        self.channels.insert(c.id, c);
+    }
+
+    fn add_role(&mut self, r: objects.Role) {
+        if r.id.len() == 0 { return; }
+        if self.roles.len() >= self.max_others && !self.roles.contains(r.id) {
+            let out = self.next_out(self.roles.len());
+            self.roles.remove(self.roles.key_at(out));
+        }
+        self.roles.insert(r.id, r);
+    }
+
+    fn add_member(&mut self, m: objects.Member) {
+        if m.user.id.len() == 0 || m.guild_id.len() == 0 { return; }
+        let key = pair(m.guild_id, m.user.id);
+        if self.members.len() >= self.max_members && !self.members.contains(key) {
+            let out = self.next_out(self.members.len());
+            self.members.remove(self.members.key_at(out));
+        }
+        self.members.insert(key, m);
+    }
+
+    fn set_voice(&mut self, guild_id: String, user_id: String, channel_id: String) {
+        let key = pair(guild_id, user_id);
+        if channel_id.len() == 0 {
+            self.voices.remove(key);
+            return;
+        }
+        if self.voices.len() >= self.max_others && !self.voices.contains(key) {
+            let out = self.next_out(self.voices.len());
+            self.voices.remove(self.voices.key_at(out));
+        }
+        self.voices.insert(key, channel_id);
+    }
+
+    fn add_message(&mut self, m: objects.Message) {
+        if self.max_messages == 0 || m.id.len() == 0 { return; }
+        if self.order.len() < self.max_messages { self.order.push(m.id); }
+        else {
+            if self.oldest >= self.order.len() { self.oldest = 0; }
+            self.messages.remove(self.order[self.oldest]);
+            self.order[self.oldest] = m.id;
+            self.oldest += 1;
+        }
+        self.messages.insert(m.id, m);
+    }
+
+    fn add_guild(&mut self, d: json.Doc) {
+        let g = objects.guild(d, d.root());
+        // A server that is down arrives with its id only.
+        if g.id.len() == 0 || d.flag(k("unavailable")) { return; }
+        if self.guilds.len() >= self.max_others && !self.guilds.contains(g.id) {
+            let out = self.next_out(self.guilds.len());
+            self.drop_guild(self.guilds.key_at(out));
+        }
+        self.guilds.insert(g.id, g);
+        self.add_roles(d, g.id);
+        self.add_channels(d, d.find(k("channels")), g.id);
+        self.add_channels(d, d.find(k("threads")), g.id);
+        self.add_members(d, d.find(k("members")), g.id);
+        let mut v = d.first_child(d.find(k("voice_states")));
+        while v >= 0 {
+            self.set_voice(g.id, d.as_string(d.get(v, k("user_id"))), d.as_string(d.get(v, k("channel_id"))));
+            v = d.next_sibling(v);
+        }
+    }
+
+    fn add_roles(&mut self, d: json.Doc, guild_id: String) {
+        let mut r = d.first_child(d.find(k("roles")));
+        while r >= 0 {
+            self.add_role(objects.role(d, r, guild_id));
+            r = d.next_sibling(r);
+        }
+    }
+
+    // In lists the server is not said again with each thing.
+    fn add_channels(&mut self, d: json.Doc, list: i64, guild_id: String) {
+        let mut c = d.first_child(list);
+        while c >= 0 {
+            let mut one = objects.channel(d, c);
+            one.guild_id = guild_id;
+            self.add_channel(one);
+            c = d.next_sibling(c);
+        }
+    }
+
+    fn add_members(&mut self, d: json.Doc, list: i64, guild_id: String) {
+        let mut m = d.first_child(list);
+        while m >= 0 {
+            let mut one = objects.member(d, m, -1);
+            one.guild_id = guild_id;
+            self.add_member(one);
+            m = d.next_sibling(m);
+        }
+    }
+
+    // The bot left the server, or was removed from it.
+    fn drop_guild(&mut self, guild_id: String) {
+        self.guilds.remove(guild_id);
+        for c in self.channels_of(guild_id) { self.channels.remove(c.id); }
+        for r in self.roles_of(guild_id) { self.roles.remove(r.id); }
+        for m in self.members_of(guild_id) { self.members.remove(pair(guild_id, m.user.id)); }
+        let head = pair(guild_id, String.new());
+        for key in self.voices.keys() {
+            if key.len() > head.len() && key.slice(0, head.len()) == head { self.voices.remove(key); }
+        }
+    }
+}
+
+// Whether the moment `a` is after `b`, both in ISO 8601 and in UTC.
+fn later(a: String, b: String) -> bool {
+    if a.len() < 19 || b.len() < 19 { return false; }
+    let mut i: u64 = 0;
+    while i < 19 {
+        if a.byte(i) != b.byte(i) { return a.byte(i) > b.byte(i); }
+        i += 1;
+    }
+    false
+}

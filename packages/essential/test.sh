@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests packages against the installed released compiler, not a source build.
 set -euo pipefail
-[[ $# -ge 2 ]] || { echo "usage: $0 /path/to/train BACKEND... [--system|--http|--redis]" >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: $0 /path/to/train BACKEND... [--system|--http|--redis|--discord]" >&2; exit 2; }
 T="$1"; shift
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
@@ -18,6 +18,13 @@ if [[ "${*: -1}" == "--http" ]]; then
     (cd http-server && "$T" test --backend "$backend")
     (cd http-server/examples/consumer && "$T" assemble --locked --backend "$backend" && python3 loopback.py build/debug/http-smoke)
     (cd vrchat-api/tests/loopback && "$T" assemble --backend "$backend" && python3 ../vrchat-api_loopback.py build/debug/vrchat-loopback)
+  done
+  exit 0
+fi
+if [[ "${*: -1}" == "--discord" ]]; then
+  for backend in "${@:1:$#-1}"; do
+    (cd discord && "$T" test --backend "$backend")
+    (cd discord/tests/loopback && "$T" assemble --backend "$backend" && "$(command -v python3 || command -v python)" ../discord_loopback.py build/debug/discord_loopback)
   done
   exit 0
 fi

@@ -1,0 +1,137 @@
+board discord;
+board discord.format;
+board discord.limits;
+board discord.objects;
+board discord.permissions;
+board discord.wire;
+board json;
+board libc;
+
+fn t(text: str) -> String { String.from(text) }
+
+fn check_format() {
+    assert(format.user(t("5")) == t("<@5>") && format.role(t("5")) == t("<@&5>") && format.channel(t("5")) == t("<#5>"));
+    assert(format.command(t("a b"), t("5")) == t("</a b:5>") && format.timestamp_as(12, t("R")) == t("<t:12:R>"));
+    assert(format.emoji(t("x"), t("5"), true) == t("<a:x:5>"));
+    assert(format.message_link(String.new(), t("1"), t("2")) == t("https://discord.com/channels/@me/1/2"));
+    for good in ["<@80351110224678912>", "<@!80351110224678912>", "<#80351110224678912>", "<@&80351110224678912>", "<:mmLol:80351110224678912>", "<a:b1nzy:80351110224678912>", "80351110224678912"] {
+        assert(format.id_in(t(good)) == t("80351110224678912"));
+    }
+    for bad in ["", "<@>", "<@5", "@5", "<t:5>", "<@5x>", "<x5>", "<::>", "ada"] { assert(format.id_in(t(bad)) == String.new()); }
+    assert(format.escape(t("*a* _b_ `c`\n# d - e\n- f")) == t("\\*a\\* \\_b\\_ \\`c\\`\n\\# d - e\n\\- f"));
+    assert(format.escape_mentions(t("@everyone")) != t("@everyone"));
+    assert(format.code_block(t("rs"), t("a")) == t("```rs\na\n```"));
+    // The id from Discord's own documentation, and back.
+    assert(format.created_ms(t("175928847299117063")) == 1462015105796);
+    assert(format.id_at(1462015105796) == t("175928847298985984"));
+    assert(format.created_ms(t("x")) == 0 && format.iso(0) == t("1970-01-01T00:00:00Z"));
+    let u = objects.User { id: t("80351110224678912"), name: t("n"), display: t("n"), avatar: t("a_1269"), bot: false };
+    assert(format.avatar(u, 64) == t("https://cdn.discordapp.com/avatars/80351110224678912/a_1269.gif?size=64"));
+    let plain = objects.User { id: t("80351110224678912"), name: t("n"), display: t("n"), avatar: String.new(), bot: false };
+    assert(format.avatar(plain, 64) == t("https://cdn.discordapp.com/embed/avatars/5.png"));
+    assert(format.image(t("banners/1"), String.new(), 0) == String.new());
+    assert(format.image_data(Vec.from([137, 80, 78, 71])) == t("data:image/png;base64,iVBORw=="));
+}
+
+fn check_split() {
+    assert(format.split(String.new(), 2000).len() == 0 && format.split(t("a"), 2000).len() == 1);
+    let mut long = String.new();
+    let mut i = 0;
+    while i < 900 {
+        long = "{long}word{i} 🚂é ";
+        if i % 10 == 9 { long.push('\n'); }
+        i += 1;
+    }
+    let mut back = String.new();
+    for p in format.split(long, 2000) {
+        assert(format.length(p) <= 2000 && p.byte(p.len() - 1) == 10);
+        back.push_str(p);
+    }
+    assert(back == long);
+    // One word that does not fit is cut between characters.
+    let mut word = String.new();
+    i = 0;
+    while i < 130 { word.push('🚂'); i += 1; }
+    let parts = format.split(word, 50);
+    assert(parts.len() == 6 && format.length(parts[0]) == 50);
+    // A block of code stays one in every piece.
+    let mut code = t("Look:\n```rust\n");
+    i = 0;
+    while i < 60 { code = "{code}let x = {i};\n"; i += 1; }
+    code.push_str("```\nDone");
+    let blocks = format.split(code, 200);
+    assert(blocks.len() > 4);
+    i = 0;
+    for b in blocks {
+        assert(format.length(b) <= 200);
+        let mut marks: u64 = 0;
+        let mut k: u64 = 0;
+        while k + 3 <= b.len() { if b.byte(k) == 96 { marks += 1; k += 3; } else { k += 1; } }
+        assert(marks % 2 == 0);
+        if i == 1 { assert(b.slice(0, 8) == t("```rust\n")); }
+        i += 1;
+    }
+}
+
+fn check_permissions() {
+    assert(permissions.join(6, 3) == 7 && permissions.both(6, 3) == 2 && permissions.without(6, 3) == 4);
+    assert(permissions.join(permissions.all(), 1) == permissions.all() && permissions.without(permissions.all(), permissions.all()) == 0);
+    assert(permissions.parse(t("18446744073709551615")) == permissions.all() && permissions.parse(t("18446744073709551617")) == 1 && permissions.parse(t("-1")) == 0);
+    assert(permissions.text(permissions.bypass_slowmode()) == t("4503599627370496"));
+    let names = permissions.names(permissions.send_tts_messages() + permissions.pin_messages());
+    assert(names.len() == 2 && names[0] == t("Send TTS Messages") && names[1] == t("Pin Messages"));
+    assert(!permissions.has(0, permissions.connect()) && permissions.allows(8, permissions.connect()));
+}
+
+fn check_envelopes() {
+    let f = wire.read(t(" {{\"t\":\"A_B\",\"s\":42,\"op\":0,\"d\":{{\"a\":\"}} \\\" {{\",\"b\":[1,{{}}]}}}}"));
+    assert(f.ok && f.op == 0 && f.seq == 42 && f.kind == t("A_B") && f.data == t("{{\"a\":\"}} \\\" {{\",\"b\":[1,{{}}]}}"));
+    let n = wire.read(t("{{\"op\":11,\"s\":null,\"t\":null,\"d\":false}}"));
+    assert(n.ok && n.op == 11 && n.seq == -1 && n.kind == String.new() && n.data == t("false"));
+    for bad in ["", "{{", "[]", "{{}}", "{{\"op\"", "{{\"op\":", "{{\"op\":1", "{{\"d\":{{\"op\":1}}}}", "{{\"op\":\"1\"}}", "{{\"op\":1,\"d\":\"", "{{\"op\":1,\"d\":[}}", "{{op:1}}", "{{\"op\":1,\"d\":\"\\"] { assert(!wire.read(t(bad)).ok); }
+    let p = libc.make_pipe();
+    assert(!wire.take(p.read_end, 0).arrived);
+    assert(wire.post(p.write_end, t("é {{}}")) && wire.mark(p.write_end));
+    let a = wire.take(p.read_end, 1000);
+    assert(a.arrived && !a.is_mark && a.text == t("é {{}}"));
+    assert(wire.take(p.read_end, 1000).is_mark);
+}
+
+fn check_limits() {
+    let post = limits.route(t("POST"), t("https://discord.com/api/v10/channels/1/messages"));
+    let other = limits.route(t("POST"), t("https://discord.com/api/v10/channels/2/messages"));
+    assert(post.key == other.key && post.major != other.major && post.counted);
+    assert(limits.route(t("PATCH"), t("/channels/1/messages/5")).key == limits.route(t("PATCH"), t("/channels/1/messages/6?x=1")).key);
+    assert(limits.route(t("PUT"), t("/channels/1/messages/5/reactions/a/@me")).key == limits.route(t("PUT"), t("/channels/1/messages/5/reactions/b/@me")).key);
+    assert(limits.route(t("POST"), t("/webhooks/1/a")).major != limits.route(t("POST"), t("/webhooks/1/b")).major);
+    assert(!limits.route(t("POST"), t("/interactions/1/t/callback")).counted);
+    assert(limits.milliseconds(t("1")) == 1000 && limits.milliseconds(t("0.25")) == 250 && limits.milliseconds(t("64.5799")) == 64579 && limits.milliseconds(t("x")) == 0);
+    let b = limits.open();
+    assert(b.wait(post, 5000) == 0);
+    b.learn(post, t("abcd"), t("0"), t("1.5"), 5000);
+    assert(b.wait(post, 5100) == 1400 && b.wait(other, 5100) == 0 && b.wait(post, 6500) == 0);
+    // Another route that Discord counts in the same bucket.
+    let sister = limits.route(t("PATCH"), t("https://discord.com/api/v10/channels/1/messages/9"));
+    b.learn(sister, t("abcd"), t("3"), t("1"), 5200);
+    assert(b.wait(post, 5200) == 0);
+    b.refused(other, false, 700, 6000);
+    assert(b.wait(other, 6100) == 600 && b.wait(post, 6100) == 0);
+    b.refused(other, true, 900, 7000);
+    assert(b.wait(post, 7100) == 800 && b.wait(limits.route(t("POST"), t("/interactions/1/t/callback")), 7100) == 0);
+    let mut i = 0;
+    while i < 49 { b.count(post, 9000); i += 1; }
+    assert(b.wait(post, 9400) == 600 && b.wait(post, 10000) == 0);
+    limits.none().learn(post, t("x"), t("0"), t("9"), 1);
+    assert(limits.none().wait(post, 1) == 0);
+}
+
+// One test, because each one is a build of the whole package.
+fn test_tools() {
+    check_format();
+    check_split();
+    check_permissions();
+    check_envelopes();
+    check_limits();
+}
+
+depart {}

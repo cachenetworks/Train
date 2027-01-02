@@ -1,0 +1,2696 @@
+carriage discord;
+
+board bytes;
+board discord.components;
+board discord.format;
+board discord.limits;
+board discord.objects;
+board discord.permissions;
+board discord.wire;
+board http;
+board json;
+board libc;
+board railway.deque;
+board time;
+board url;
+board websocket;
+
+// Discord for bots: the HTTP API (v10), the gateway and webhooks.
+//
+// - `Client` holds a bot token and makes REST calls: messages, reactions,
+//   channels, roles, moderation, slash commands, interaction replies, files.
+// - `Gateway` is the live connection: it logs the bot in, keeps it online
+//   and hands the program each event (a new message, a slash command, a
+//   button press) as it happens. `run` keeps it online in the background.
+// - `Webhook` posts to a webhook URL and needs no token.
+//
+// More modules of this package, each boarded on its own:
+//   discord.components   menus, layouts and modals
+//   discord.format       mentions, timestamps, splitting, picture addresses
+//   discord.permissions  what the permission bits mean and who has them
+//   discord.objects      messages, members, channels as structs
+//   discord.cache        servers, channels, roles and members, remembered
+//   discord.prefix       commands typed as `!name argument`
+//
+// Not here: voice and gateway compression. Needs `curl`, and `openssl`
+// except on Windows.
+
+pub fn version() -> String { String.from("0.4.0") }
+
+fn num(n: i64) -> String {
+    let s: String = "{n}";
+    s
+}
+
+fn k(text: str) -> String { String.from(text) }
+
+// Whether `id` is a Discord id: 1 to 20 digits.
+pub fn is_id(id: String) -> bool {
+    if id.len() == 0 || id.len() > 20 { return false; }
+    let mut i: u64 = 0;
+    while i < id.len() {
+        let c = id.byte(i);
+        if c < 48 || c > 57 { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Whether `t` can be an interaction token: letters, digits, `.`, `_`, `-`.
+pub fn is_token(t: String) -> bool {
+    if t.len() == 0 || t.len() > 400 { return false; }
+    let mut i: u64 = 0;
+    let mut dots: u64 = 0;
+    while i < t.len() {
+        let c = t.byte(i);
+        let fine = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45;
+        if !fine { return false; }
+        if c == 46 { dots += 1; }
+        i += 1;
+    }
+    // `.` and `..` would lead elsewhere in an address.
+    dots < t.len()
+}
+
+// ---- replies ----
+
+pub struct Reply {
+    // Whether Discord answered with a status from 200 to 299.
+    pub ok: bool,
+    // The HTTP status, or 0 when no answer arrived.
+    pub status: i64,
+    // Why the call failed: Discord's own message when it sent one.
+    pub error: String,
+    // Discord's numeric error code, or 0.
+    pub code: i64,
+    // After a 429, how many seconds Discord asked the caller to wait.
+    pub retry_after: f64,
+    // The JSON that came back; `null` when there was none.
+    pub data: json.Doc,
+}
+
+impl Reply {
+    // The `id` of the object that came back, such as a new message.
+    pub fn id(&self) -> String { self.data.text(String.from("id")) }
+
+    // A string in the answer by path, as in `author.username`.
+    pub fn text(&self, path: String) -> String { self.data.text(path) }
+
+    // How many elements the answer has when it is a list.
+    pub fn count(&self) -> u64 { self.data.len(self.data.root()) }
+
+    // What exactly was wrong with the call, field by field, as in
+    // `embeds.0.title: Must be 256 or fewer in length.`; empty when Discord
+    // did not say. `error` is then often only "Invalid Form Body".
+    pub fn details(&self) -> String { complaints(self.data, self.data.find(k("errors")), String.new()) }
+}
+
+fn complaints(d: json.Doc, node: i64, path: String) -> String {
+    let mut out = String.new();
+    let mut c = d.first_child(node);
+    while c >= 0 {
+        let name = d.key(c);
+        let mut more = String.new();
+        if name == k("_errors") {
+            let mut e = d.first_child(c);
+            while e >= 0 {
+                if more.len() > 0 { more.push(' '); }
+                more.push_str(d.as_string(d.get(e, k("message"))));
+                e = d.next_sibling(e);
+            }
+            if path.len() > 0 { more = "{path}: {more}"; }
+        } else if d.is_object(c) {
+            let mut below = name;
+            if path.len() > 0 { below = "{path}.{name}"; }
+            more = complaints(d, c, below);
+        }
+        if out.len() > 0 && more.len() > 0 { out.push_str("; "); }
+        out.push_str(more);
+        c = d.next_sibling(c);
+    }
+    out
+}
+
+fn refused(why: String) -> Reply {
+    Reply { ok: false, status: 0, error: why, code: 0, retry_after: 0.0, data: json.parse(String.from("null")) }
+}
+
+fn reply_of(r: http.Response) -> Reply {
+    if !r.ok { return refused(r.error); }
+    let mut data = json.parse(String.from("null"));
+    if r.body.len() > 0 {
+        data = json.parse_bytes(r.body);
+        if !data.ok { data = json.parse(String.from("null")); }
+    }
+    let good = r.status >= 200 && r.status < 300;
+    let mut why = String.new();
+    if !good {
+        why = data.text(String.from("message"));
+        if why.len() == 0 {
+            why = String.from("HTTP ");
+            why.push_str(num(r.status));
+        }
+    }
+    let mut wait = data.as_float(data.find(String.from("retry_after")));
+    // A refusal from in front of the API has the header only.
+    if r.status == 429 && wait <= 0.0 { wait = limits.milliseconds(r.header(k("Retry-After"))) as f64 / 1000.0; }
+    Reply {
+        ok: good,
+        status: r.status,
+        error: why,
+        code: data.int(String.from("code")),
+        retry_after: wait,
+        data: data,
+    }
+}
+
+// ---- embeds ----
+
+// A rich embed under construction. Give it to `Message.embed`,
+// `Client.send_embed` or `Webhook.send_embed`.
+pub struct Embed {
+    body: json.Object,
+    fields: json.Array,
+    any_fields: bool,
+}
+
+pub fn embed() -> Embed { Embed { body: json.object(), fields: json.array(), any_fields: false } }
+
+impl Embed {
+    pub fn title(self, text: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_string(String.from("title"), text);
+        e
+    }
+
+    pub fn description(self, text: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_string(String.from("description"), text);
+        e
+    }
+
+    // The link behind the title.
+    pub fn link(self, address: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_string(String.from("url"), address);
+        e
+    }
+
+    // The colour of the side bar as 0xRRGGBB.
+    pub fn color(self, rgb: i64) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_int(String.from("color"), rgb);
+        e
+    }
+
+    // An ISO 8601 time such as `2026-12-22T10:00:00Z`.
+    pub fn timestamp(self, iso: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_string(String.from("timestamp"), iso);
+        e
+    }
+
+    pub fn footer(self, text: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_raw(String.from("footer"), json.object().set_string(String.from("text"), text).end());
+        e
+    }
+
+    pub fn author(self, name: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_raw(String.from("author"), json.object().set_string(String.from("name"), name).end());
+        e
+    }
+
+    // A footer with a small picture; an author with a link and a picture.
+    // The addresses may be empty.
+    pub fn footer_with(self, text: String, icon: String) -> Embed {
+        let mut e = self;
+        let mut o = json.object().set_string(String.from("text"), text);
+        if icon.len() > 0 { o = o.set_string(String.from("icon_url"), icon); }
+        e.body = e.body.set_raw(String.from("footer"), o.end());
+        e
+    }
+
+    pub fn author_with(self, name: String, link: String, icon: String) -> Embed {
+        let mut e = self;
+        let mut o = json.object().set_string(String.from("name"), name);
+        if link.len() > 0 { o = o.set_string(String.from("url"), link); }
+        if icon.len() > 0 { o = o.set_string(String.from("icon_url"), icon); }
+        e.body = e.body.set_raw(String.from("author"), o.end());
+        e
+    }
+
+    pub fn image(self, address: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_raw(String.from("image"), json.object().set_string(String.from("url"), address).end());
+        e
+    }
+
+    pub fn thumbnail(self, address: String) -> Embed {
+        let mut e = self;
+        e.body = e.body.set_raw(String.from("thumbnail"), json.object().set_string(String.from("url"), address).end());
+        e
+    }
+
+    // Add a field; `inline` lets it share a row with its neighbours.
+    pub fn field(self, name: String, value: String, inline: bool) -> Embed {
+        let mut e = self;
+        let f = json.object().set_string(String.from("name"), name).set_string(String.from("value"), value).set_bool(String.from("inline"), inline).end();
+        e.fields = e.fields.add_raw(f);
+        e.any_fields = true;
+        e
+    }
+
+    // The embed as JSON text.
+    pub fn json(self) -> String {
+        let mut body = self.body;
+        if self.any_fields { body = body.set_raw(String.from("fields"), self.fields.end()); }
+        body.end()
+    }
+}
+
+// ---- messages ----
+
+struct File {
+    name: String,
+    data: Vec<u8>,
+    about: String,
+}
+
+// A message under construction, for `Client.post` and `Webhook.post`.
+pub struct Message {
+    body: json.Object,
+    embeds: json.Array,
+    any_embeds: bool,
+    // The components, each as JSON text.
+    parts: Vec<String>,
+    any_parts: bool,
+    flags: i64,
+    files: Vec<File>,
+    // Files to keep when a message is edited; used only with `keeps`.
+    kept: Vec<String>,
+    keeps: bool,
+    // For a webhook: the thread to post in.
+    thread: String,
+}
+
+pub fn message() -> Message {
+    Message { body: json.object(), embeds: json.array(), any_embeds: false, parts: Vec.new(), any_parts: false, flags: 0, files: Vec.new(), kept: Vec.new(), keeps: false, thread: String.new() }
+}
+
+impl Message {
+    fn set(self, key: str, value: String) -> Message {
+        let mut m = self;
+        m.body = m.body.set_raw(k(key), value);
+        m
+    }
+
+    // Turn on a bit of `flags`, once.
+    fn flag(self, bit: i64) -> Message {
+        let mut m = self;
+        if m.flags / bit % 2 == 0 { m.flags += bit; }
+        m
+    }
+
+    pub fn content(self, text: String) -> Message { self.set("content", json.quote(text)) }
+
+    // Add an embed; a message holds at most 10.
+    pub fn embed(self, e: Embed) -> Message {
+        let mut m = self;
+        m.embeds = m.embeds.add_raw(e.json());
+        m.any_embeds = true;
+        m
+    }
+
+    // Make this a reply to another message in the same channel.
+    pub fn reply_to(self, message_id: String) -> Message { self.set("message_reference", json.object().set_string(k("message_id"), message_id).end()) }
+
+    // The same, but sent as an ordinary message when the other one is gone.
+    pub fn reply_if_exists(self, message_id: String) -> Message {
+        self.set("message_reference", json.object().set_string(k("message_id"), message_id).set_bool(k("fail_if_not_exists"), false).end())
+    }
+
+    // Mention nobody, whatever the text says: no `@everyone`, role or user
+    // is notified.
+    pub fn no_mentions(self) -> Message { self.set("allowed_mentions", k("{{\"parse\":[]}}")) }
+
+    // Mention only these users and roles, whatever the text says.
+    pub fn only_mentions(self, users: Vec<String>, roles: Vec<String>) -> Message {
+        self.set("allowed_mentions", json.object().set_raw(k("parse"), k("[]")).set_raw(k("users"), strings(users)).set_raw(k("roles"), strings(roles)).end())
+    }
+
+    // Send without a notification sound.
+    pub fn silent(self) -> Message { self.flag(4096) }
+
+    // Do not show previews of the links in the text.
+    pub fn no_previews(self) -> Message { self.flag(4) }
+
+    // Read the message aloud to people in the channel.
+    pub fn tts(self) -> Message { self.set("tts", k("true")) }
+
+    // For a webhook: the name and picture to post under.
+    pub fn username(self, name: String) -> Message { self.set("username", json.quote(name)) }
+
+    pub fn avatar(self, address: String) -> Message { self.set("avatar_url", json.quote(address)) }
+
+    // For a webhook: post in this thread of its channel.
+    pub fn in_thread(self, thread_id: String) -> Message {
+        let mut m = self;
+        m.thread = thread_id;
+        m
+    }
+
+    // For a webhook of a forum: begin a new post with this title.
+    pub fn new_thread(self, name: String) -> Message { self.set("thread_name", json.quote(name)) }
+
+    // Add a row of buttons or a menu (at most five rows).
+    pub fn row(self, r: Row) -> Message {
+        let mut m = self;
+        m.parts.push(r.json());
+        m.any_parts = true;
+        m
+    }
+
+    // Make the message out of a layout, in place of text and embeds; see
+    // `components.layout`.
+    pub fn layout(self, l: components.Layout) -> Message {
+        let mut m = self.flag(32768);
+        for part in l.list() { m.parts.push(part); }
+        m.any_parts = true;
+        m
+    }
+
+    pub fn poll(self, p: Poll) -> Message { self.set("poll", p.json()) }
+
+    // Up to three stickers by their ids.
+    pub fn stickers(self, ids: Vec<String>) -> Message { self.set("sticker_ids", strings(ids)) }
+
+    // Attach a file; call it again for more, at most 10. `name` is what
+    // people see: letters, digits, `.`, `_` and `-`. A name that begins with
+    // `SPOILER_` hides the file until it is clicked. An embed shows an
+    // attached picture with `.image("attachment://NAME")`.
+    pub fn file(self, name: String, data: Vec<u8>) -> Message { self.file_about(name, data, String.new()) }
+
+    // The same, with a description for people who cannot see it.
+    pub fn file_about(self, name: String, data: Vec<u8>, description: String) -> Message {
+        let mut m = self;
+        m.files.push(File { name: name, data: data, about: description });
+        m
+    }
+
+    // In an edit: keep only these of the files the message already has, by
+    // id. Without it they all stay.
+    pub fn keep_files(self, ids: Vec<String>) -> Message {
+        let mut m = self;
+        m.kept = ids;
+        m.keeps = true;
+        m
+    }
+
+    // In an edit: take away what the message had.
+    pub fn remove_rows(self) -> Message {
+        let mut m = self;
+        m.parts = Vec.new();
+        m.any_parts = true;
+        m
+    }
+
+    pub fn remove_embeds(self) -> Message {
+        let mut m = self;
+        m.embeds = json.array();
+        m.any_embeds = true;
+        m
+    }
+
+    // In an answer to an interaction: show the message only to the person
+    // who caused it.
+    pub fn ephemeral(self) -> Message { self.flag(64) }
+
+    // Any other field of Discord's message object, as JSON text.
+    pub fn raw(self, key: String, value: String) -> Message {
+        let mut m = self;
+        m.body = m.body.set_raw(key, value);
+        m
+    }
+
+    // Why the files cannot be sent, or empty.
+    fn problem(&self) -> String {
+        for f in self.files {
+            if !is_token(f.name) || f.name.len() > 100 { return k("the file name may hold letters, digits, `.`, `_` and `-` only"); }
+        }
+        if self.files.len() > 10 { return k("a message holds at most 10 files"); }
+        String.new()
+    }
+
+    // The message as JSON text.
+    pub fn json(self) -> String {
+        let mut body = self.body;
+        if self.flags > 0 { body = body.set_int(k("flags"), self.flags); }
+        if self.any_embeds { body = body.set_raw(k("embeds"), self.embeds.end()); }
+        if self.any_parts {
+            let mut list = json.array();
+            for part in self.parts { list = list.add_raw(part); }
+            body = body.set_raw(k("components"), list.end());
+        }
+        let mut listed = self.keeps;
+        for f in self.files {
+            if f.about.len() > 0 { listed = true; }
+        }
+        if listed {
+            let mut list = json.array();
+            for id in self.kept { list = list.add_raw(json.object().set_string(k("id"), id).end()); }
+            let mut i: i64 = 0;
+            for f in self.files {
+                let mut o = json.object().set_int(k("id"), i).set_string(k("filename"), f.name);
+                if f.about.len() > 0 { o = o.set_string(k("description"), f.about); }
+                list = list.add_raw(o.end());
+                i += 1;
+            }
+            body = body.set_raw(k("attachments"), list.end());
+        }
+        body.end()
+    }
+}
+
+fn strings(list: Vec<String>) -> String {
+    let mut a = json.array();
+    for s in list { a = a.add_string(s); }
+    a.end()
+}
+
+fn numbers(list: Vec<i64>) -> String {
+    let mut a = json.array();
+    for n in list { a = a.add_int(n); }
+    a.end()
+}
+
+// ---- polls ----
+
+// A poll for `Message.poll`.
+pub struct Poll {
+    question: String,
+    answers: json.Array,
+    length: i64,
+    many: bool,
+}
+
+// `question` has at most 300 characters. The poll is open for a day.
+pub fn poll(question: String) -> Poll { Poll { question: question, answers: json.array(), length: 24, many: false } }
+
+impl Poll {
+    // An answer of at most 55 characters, at most 10 of them. `emoji` may be
+    // empty.
+    pub fn answer(self, text: String, emoji: String) -> Poll {
+        let mut p = self;
+        let mut media = json.object().set_string(k("text"), text);
+        if emoji.len() > 0 { media = media.set_raw(k("emoji"), format.emoji_json(emoji)); }
+        p.answers = p.answers.add_raw(json.object().set_raw(k("poll_media"), media.end()).end());
+        p
+    }
+
+    // How long it is open, up to 768 hours.
+    pub fn hours(self, n: i64) -> Poll {
+        let mut p = self;
+        p.length = n;
+        p
+    }
+
+    // Let people choose more than one answer.
+    pub fn multiple(self) -> Poll {
+        let mut p = self;
+        p.many = true;
+        p
+    }
+
+    pub fn json(self) -> String {
+        json.object().set_raw(k("question"), json.object().set_string(k("text"), self.question).end()).set_raw(k("answers"), self.answers.end()).set_int(k("duration"), self.length).set_bool(k("allow_multiselect"), self.many).end()
+    }
+}
+
+// ---- rows ----
+
+// A row of up to five buttons, or one menu, for `Message.row`.
+pub struct Row {
+    items: json.Array,
+}
+
+pub fn row() -> Row { Row { items: json.array() } }
+
+impl Row {
+    fn add(self, component: String) -> Row {
+        let mut r = self;
+        r.items = r.items.add_raw(component);
+        r
+    }
+
+    // A button that sends an interaction with `custom_id` when pressed.
+    // `style` is 1 (blue), 2 (grey), 3 (green) or 4 (red).
+    pub fn button(self, style: i64, label: String, custom_id: String) -> Row { self.add(components.button(style, label, custom_id).json()) }
+
+    // A button that opens a link.
+    pub fn link(self, label: String, address: String) -> Row { self.add(components.link(label, address).json()) }
+
+    // A button built with `components.button`, with an emoji or disabled.
+    pub fn put(self, b: components.Button) -> Row { self.add(b.json()) }
+
+    // A menu built with `components.select` and its sisters; it fills the row.
+    pub fn select(self, m: components.Select) -> Row { self.add(m.json()) }
+
+    pub fn json(self) -> String {
+        json.object().set_int(String.from("type"), 1).set_raw(String.from("components"), self.items.end()).end()
+    }
+}
+
+// ---- application commands ----
+
+// A command or one of its options while it is being built.
+struct Part {
+    body: json.Object,
+    choices: json.Array,
+    any_choices: bool,
+    names: json.Object,
+    texts: json.Object,
+    any_names: bool,
+}
+
+fn part(body: json.Object) -> Part {
+    Part { body: body, choices: json.array(), any_choices: false, names: json.object(), texts: json.object(), any_names: false }
+}
+
+impl Part {
+    fn finished(self) -> json.Object {
+        let mut body = self.body;
+        if self.any_choices { body = body.set_raw(k("choices"), self.choices.end()); }
+        if self.any_names { body = body.set_raw(k("name_localizations"), self.names.end()).set_raw(k("description_localizations"), self.texts.end()); }
+        body
+    }
+}
+
+// A command to register with `Client.register_command` or `set_commands`.
+pub struct Command {
+    me: Part,
+    options: json.Array,
+    any_options: bool,
+    // The option added last, which `choice`, `min` and so on belong to.
+    last: Part,
+    open: bool,
+}
+
+fn command_of(kind: i64, name: String, description: String) -> Command {
+    let mut body = json.object().set_string(k("name"), name);
+    if kind != 2 || description.len() > 0 { body = body.set_string(k("description"), description); }
+    Command { me: part(body.set_int(k("type"), kind)), options: json.array(), any_options: false, last: part(json.object()), open: false }
+}
+
+// A slash command, or a subcommand to give to `Command.subcommand`. `name` is
+// 1 to 32 lowercase letters, digits, `-` or `_`.
+pub fn command(name: String, description: String) -> Command { command_of(1, name, description) }
+
+// A group of subcommands, for `Command.subcommand` of a slash command.
+pub fn command_group(name: String, description: String) -> Command { command_of(2, name, description) }
+
+// A command in the menu of a user or of a message (under "Apps"). The event
+// has it in `target_user` or `target_message`.
+pub fn user_command(name: String) -> Command { command_of(2, name, String.new()) }
+pub fn message_command(name: String) -> Command {
+    Command { me: part(json.object().set_string(k("name"), name).set_int(k("type"), 3)), options: json.array(), any_options: false, last: part(json.object()), open: false }
+}
+
+impl Command {
+    // The option added last is complete.
+    fn closed(self) -> Command {
+        let mut c = self;
+        if c.open {
+            c.options = c.options.add_raw(c.last.finished().end());
+            c.any_options = true;
+            c.open = false;
+        }
+        c
+    }
+
+    // Set something of the option added last, or of the command itself.
+    fn set(self, key: str, value: String) -> Command {
+        let mut c = self;
+        if c.open { c.last.body = c.last.body.set_raw(k(key), value); }
+        else { c.me.body = c.me.body.set_raw(k(key), value); }
+        c
+    }
+
+    fn own(self, key: str, value: String) -> Command {
+        let mut c = self;
+        c.me.body = c.me.body.set_raw(k(key), value);
+        c
+    }
+
+    // Add an option. `kind` is 3 for text, 4 for a whole number, 5 for
+    // true/false, 6 for a user, 7 for a channel, 8 for a role, 9 for a user
+    // or role, 10 for a number, 11 for a file. Required options must come
+    // before optional ones.
+    pub fn option(self, kind: i64, name: String, description: String, required: bool) -> Command {
+        let mut c = self.closed();
+        c.last = part(json.object().set_int(k("type"), kind).set_string(k("name"), name).set_string(k("description"), description).set_bool(k("required"), required));
+        c.open = true;
+        c
+    }
+
+    pub fn text_option(self, name: String, description: String, required: bool) -> Command { self.option(3, name, description, required) }
+    pub fn int_option(self, name: String, description: String, required: bool) -> Command { self.option(4, name, description, required) }
+    pub fn bool_option(self, name: String, description: String, required: bool) -> Command { self.option(5, name, description, required) }
+    pub fn user_option(self, name: String, description: String, required: bool) -> Command { self.option(6, name, description, required) }
+    pub fn channel_option(self, name: String, description: String, required: bool) -> Command { self.option(7, name, description, required) }
+    pub fn role_option(self, name: String, description: String, required: bool) -> Command { self.option(8, name, description, required) }
+    pub fn mentionable_option(self, name: String, description: String, required: bool) -> Command { self.option(9, name, description, required) }
+    pub fn number_option(self, name: String, description: String, required: bool) -> Command { self.option(10, name, description, required) }
+    pub fn file_option(self, name: String, description: String, required: bool) -> Command { self.option(11, name, description, required) }
+
+    // ---- about the option added last ----
+
+    // Only these answers, at most 25: people see `name`, the event has
+    // `value`. The first is for text options, the others for numbers.
+    pub fn choice(self, name: String, value: String) -> Command { self.choose(name, json.quote(value)) }
+    pub fn int_choice(self, name: String, value: i64) -> Command { self.choose(name, num(value)) }
+    pub fn number_choice(self, name: String, value: f64) -> Command { self.choose(name, json.array().add_float(value).end()) }
+
+    fn choose(self, name: String, value: String) -> Command {
+        let mut c = self;
+        // `add_float` is the one way to write a float: take its brackets off.
+        let mut v = value;
+        if v.len() > 2 && v.byte(0) == 91 { v = v.slice(1, v.len() - 1); }
+        c.last.choices = c.last.choices.add_raw(json.object().set_string(k("name"), name).set_raw(k("value"), v).end());
+        c.last.any_choices = true;
+        c
+    }
+
+    // The smallest and largest number.
+    pub fn range(self, least: i64, most: i64) -> Command { self.set("min_value", num(least)).set("max_value", num(most)) }
+
+    // The shortest and longest text, up to 6000.
+    pub fn length(self, least: i64, most: i64) -> Command { self.set("min_length", num(least)).set("max_length", num(most)) }
+
+    // For a channel option: only these kinds (0 text, 2 voice, 4 category,
+    // 5 announcements, 13 stage, 15 forum).
+    pub fn channel_types(self, kinds: Vec<i64>) -> Command { self.set("channel_types", numbers(kinds)) }
+
+    // Ask the bot for suggestions while somebody types: an event for which
+    // `is_autocomplete` is true, answered with `Client.suggest`.
+    pub fn autocomplete(self) -> Command { self.set("autocomplete", k("true")) }
+
+    // ---- about the whole command ----
+
+    // Add a subcommand built with `command`, or a group built with
+    // `command_group`. A command with subcommands has no options of its own.
+    pub fn subcommand(self, sub: Command) -> Command {
+        let mut c = self.closed();
+        c.options = c.options.add_raw(sub.json());
+        c.any_options = true;
+        c
+    }
+
+    // Who sees the command until a server changes it: members with all of
+    // these permissions (0 for administrators only); see `permissions`.
+    pub fn needs(self, set: u64) -> Command { self.own("default_member_permissions", json.quote(permissions.text(set))) }
+
+    // Where a global command can be used: 0 servers, 1 direct messages with
+    // the bot, 2 other direct messages.
+    pub fn contexts(self, kinds: Vec<i64>) -> Command { self.own("contexts", numbers(kinds)) }
+    pub fn servers_only(self) -> Command { self.contexts(Vec.from([0])) }
+
+    // Who can add a global command: 0 servers, 1 users for themselves.
+    pub fn installs(self, kinds: Vec<i64>) -> Command { self.own("integration_types", numbers(kinds)) }
+
+    // Only for adults.
+    pub fn nsfw(self) -> Command { self.own("nsfw", k("true")) }
+
+    // The name and description in another language, such as `nl` or `pt-BR`:
+    // of the option added last, or of the command before any option.
+    pub fn localize(self, locale: String, name: String, description: String) -> Command {
+        let mut c = self;
+        if c.open {
+            c.last.names = c.last.names.set_string(locale, name);
+            c.last.texts = c.last.texts.set_string(locale, description);
+            c.last.any_names = true;
+        } else {
+            c.me.names = c.me.names.set_string(locale, name);
+            c.me.texts = c.me.texts.set_string(locale, description);
+            c.me.any_names = true;
+        }
+        c
+    }
+
+    pub fn json(self) -> String {
+        let c = self.closed();
+        let mut body = c.me.finished();
+        if c.any_options { body = body.set_raw(k("options"), c.options.end()); }
+        body.end()
+    }
+}
+
+// Suggestions for `Client.suggest`, at most 25; the rest are left out.
+pub struct Choices {
+    list: json.Array,
+    count: u64,
+}
+
+pub fn choices() -> Choices { Choices { list: json.array(), count: 0 } }
+
+impl Choices {
+    fn add(self, name: String, value: String) -> Choices {
+        let mut c = self;
+        if c.count == 25 { return c; }
+        c.count += 1;
+        c.list = c.list.add_raw(json.object().set_string(k("name"), name).set_raw(k("value"), value).end());
+        c
+    }
+
+    // For a text option, and for a whole number.
+    pub fn text(self, name: String, value: String) -> Choices { self.add(name, json.quote(value)) }
+    pub fn int(self, name: String, value: i64) -> Choices { self.add(name, num(value)) }
+
+    pub fn json(self) -> String { json.object().set_raw(k("choices"), self.list.end()).end() }
+}
+
+// ---- the bot client ----
+
+pub struct Client {
+    token: String,
+    base: String,
+    // How many times a call that Discord rate-limits (429) is tried again
+    // after the wait Discord asks for, and a call that fails on Discord's
+    // side (502, 503, 504) unless it is a POST. 3 unless changed.
+    pub retries: u64,
+    // Never wait longer than this many seconds for a rate limit; a longer
+    // wait gives the 429 back to the caller. 10 unless changed.
+    pub max_wait: f64,
+    // Seconds before a call is given up. 30 unless changed.
+    pub timeout: u64,
+    // For the audit log, percent-encoded.
+    reason: String,
+    // Without a token: a webhook.
+    open: bool,
+    book: limits.Book,
+}
+
+// A client for a bot. `token` is the bot token from the Developer Portal,
+// without the word `Bot`. Make one and pass it on: it remembers Discord's
+// rate limits, and copies share what they learn.
+pub fn bot(token: String) -> Client { bot_at(token, String.from("https://discord.com/api/v10")) }
+
+// A client that talks to another address, such as a proxy or a test server.
+pub fn bot_at(token: String, base: String) -> Client {
+    Client { token: token, base: base, retries: 3, max_wait: 10.0, timeout: 30, reason: String.new(), open: false, book: limits.open() }
+}
+
+fn agent() -> String { String.from("DiscordBot (https://trainlang.xyz/depot/p/discord, 0.4.0)") }
+
+// `path` with each `:name` replaced by the next of `values`, which must be
+// an id, and each `*name` by the next, which must be a token or a code.
+struct Filled {
+    path: String,
+    error: String,
+}
+
+fn fill(path: String, values: Vec<String>) -> Filled {
+    let mut out = String.new();
+    let mut next: u64 = 0;
+    let mut from: u64 = 0;
+    let mut i: u64 = 0;
+    while i < path.len() {
+        let c = path.byte(i);
+        if (c == 58 || c == 42) && i > 0 && path.byte(i - 1) == 47 {
+            out.push_str(path.slice(from, i));
+            i += 1;
+            while i < path.len() && path.byte(i) != 47 && path.byte(i) != 63 { i += 1; }
+            from = i;
+            if next >= values.len() { return Filled { path: String.new(), error: k("the path names more ids than were given") }; }
+            let v = values[next];
+            next += 1;
+            if c == 58 && !is_id(v) { return Filled { path: String.new(), error: k("an id must be 1 to 20 digits") }; }
+            if c == 42 && !is_token(v) { return Filled { path: String.new(), error: k("not an interaction token") }; }
+            out.push_str(v);
+            continue;
+        }
+        i += 1;
+    }
+    if next < values.len() { return Filled { path: String.new(), error: k("more ids were given than the path names") }; }
+    out.push_str(path.slice(from, path.len()));
+    Filled { path: out, error: String.new() }
+}
+
+// An emoji for a path: percent-encoded, and empty when it cannot be one.
+fn emoji_part(emoji: String) -> String {
+    if emoji == k(".") || emoji == k("..") { return String.new(); }
+    url.encode(emoji)
+}
+
+fn clamp(n: u64, most: u64) -> u64 {
+    if n < 1 { return 1; }
+    if n > most { return most; }
+    n
+}
+
+// One part of a multipart/form-data body.
+struct Piece {
+    head: String,
+    data: Vec<u8>,
+}
+
+fn piece(name: String, kind: String, data: Vec<u8>) -> Piece {
+    let mut head: String = "Content-Disposition: form-data; name=\"{name}\"";
+    if kind.len() > 0 { head = "{head}\r\nContent-Type: {kind}"; }
+    Piece { head: head, data: data }
+}
+
+struct Form {
+    boundary: String,
+    data: Vec<u8>,
+}
+
+fn form(pieces: Vec<Piece>) -> Form {
+    let mut boundary = String.from("train-discord-");
+    for r in libc.entropy(12) { boundary.push((97 + r % 26) as char); }
+    let mut out: Vec<u8> = Vec.new();
+    for p in pieces {
+        let head: String = "--{boundary}\r\n{p.head}\r\n\r\n";
+        for c in bytes.of(head) { out.push(c); }
+        for c in p.data { out.push(c); }
+        out.push(13);
+        out.push(10);
+    }
+    let end: String = "--{boundary}--\r\n";
+    for c in bytes.of(end) { out.push(c); }
+    Form { boundary: boundary, data: out }
+}
+
+fn with_files(body: String, files: Vec<File>) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec.new();
+    pieces.push(piece(k("payload_json"), k("application/json"), bytes.of(body)));
+    let mut i: i64 = 0;
+    for f in files {
+        // The name was checked: it cannot end the quotes.
+        pieces.push(piece("files[{i}]\"; filename=\"{f.name}", k("application/octet-stream"), f.data));
+        i += 1;
+    }
+    pieces
+}
+
+impl Client {
+    // Any call of the API. `path` starts with `/`, as in `/users/@me`;
+    // `body` is JSON text, or empty for none. Ids put into `path` must be
+    // checked with `is_id` first; `api` and the named methods below do that.
+    pub fn call(&self, method: String, path: String, body: String) -> Reply {
+        let mut none: Vec<Piece> = Vec.new();
+        self.ship(method, path, body, none)
+    }
+
+    // Any call of the API, with the ids apart: each `:word` in `path` is
+    // replaced by the next of `ids`, and nothing is sent when one of them is
+    // not an id.
+    //
+    //     bot.api(String.from("GET"), String.from("/guilds/:guild/members/:user"), Vec.from([guild, user]), String.new())
+    //
+    // `*word` takes a code or token instead, as in `/invites/*code`.
+    pub fn api(&self, method: String, path: String, ids: Vec<String>, body: String) -> Reply {
+        let f = fill(path, ids);
+        if f.error.len() > 0 { return refused(f.error); }
+        self.call(method, f.path, body)
+    }
+
+    // This client with a reason that the server's audit log shows beside
+    // whatever is done with it: `bot.because(why).ban(...)`. At most 512
+    // characters once encoded; more is cut off.
+    pub fn because(&self, reason: String) -> Client {
+        let mut c = self;
+        let mut text = url.encode(reason);
+        if text.len() > 512 {
+            let mut end: u64 = 512;
+            // Not in the middle of a `%XX`, nor of a character of several.
+            if text.byte(511) == 37 { end = 511; } else if text.byte(510) == 37 { end = 510; }
+            while end > 2 && text.byte(end) == 37 && continues(text, end) { end -= 3; }
+            text = text.slice(0, end);
+        }
+        c.reason = text;
+        c
+    }
+
+    // Send a call, with a body of JSON or of `pieces`, and take care of the
+    // rate limits.
+    fn ship(&self, method: String, path: String, body: String, pieces: Vec<Piece>) -> Reply {
+        if self.token.len() == 0 && !self.open { return refused(String.from("the bot token is empty")); }
+        let address: String = "{self.base}{path}";
+        let mut req = http.request(method, address).header(k("User-Agent"), agent()).timeout(self.timeout);
+        if !self.open { req = req.header(k("Authorization"), "Bot {self.token}"); }
+        if self.reason.len() > 0 { req = req.header(k("X-Audit-Log-Reason"), self.reason); }
+        if pieces.len() > 0 {
+            let f = form(pieces);
+            let mut seconds = self.timeout;
+            if seconds > 0 && seconds < 120 { seconds = 120; }
+            req = req.body(f.data).header(k("Content-Type"), "multipart/form-data; boundary={f.boundary}").timeout(seconds);
+        } else if body.len() > 0 {
+            req = req.json(body);
+        } else if method != k("GET") {
+            req = req.header(k("Content-Length"), k("0"));
+        }
+        let route = limits.route(method, address);
+        let mut tries: u64 = 0;
+        loop {
+            let ahead = self.book.wait(route, ticks());
+            if ahead > 0 {
+                let seconds = ahead as f64 / 1000.0;
+                if seconds > self.max_wait {
+                    let mut late = refused(k("rate limited: this call has to wait"));
+                    late.status = 429;
+                    late.retry_after = seconds;
+                    return late;
+                }
+                libc.sleep_ms(ahead as u64);
+            }
+            self.book.count(route, ticks());
+            let r = req.send();
+            let now = ticks();
+            self.book.learn(route, r.header(k("X-RateLimit-Bucket")), r.header(k("X-RateLimit-Remaining")), r.header(k("X-RateLimit-Reset-After")), now);
+            let reply = reply_of(r);
+            if reply.status == 429 {
+                self.book.refused(route, reply.data.flag(k("global")) || r.has_header(k("X-RateLimit-Global")), (reply.retry_after * 1000.0) as i64, now);
+                if tries >= self.retries || reply.retry_after > self.max_wait { return reply; }
+                let mut wait = reply.retry_after;
+                if wait < 0.05 { wait = 0.05; }
+                libc.sleep_ms((wait * 1000.0) as u64);
+            } else if reply.status >= 502 && reply.status <= 504 && tries < self.retries && method != k("POST") {
+                libc.sleep_ms(500 * (tries + 1));
+            } else {
+                return reply;
+            }
+            tries += 1;
+        }
+    }
+
+    // `api` for the methods below.
+    fn go(&self, method: str, path: str, ids: Vec<String>, body: String) -> Reply { self.api(k(method), k(path), ids, body) }
+
+    // A call whose body is a message, or `body` around one, with its files.
+    fn give(&self, method: str, path: String, ids: Vec<String>, body: String, m: Message) -> Reply {
+        let f = fill(path, ids);
+        if f.error.len() > 0 { return refused(f.error); }
+        if self.token.len() == 0 && !self.open { return refused(String.from("the bot token is empty")); }
+        let why = m.problem();
+        if why.len() > 0 { return refused(why); }
+        if m.files.len() == 0 { return self.call(k(method), f.path, body); }
+        self.ship(k(method), f.path, body, with_files(body, m.files))
+    }
+
+    // ---- the bot itself ----
+
+    // The bot's own user.
+    pub fn me(&self) -> Reply { self.go("GET", "/users/@me", Vec.new(), String.new()) }
+
+    // The application behind the bot: `id()`, `text("owner.username")`.
+    pub fn application(&self) -> Reply { self.go("GET", "/applications/@me", Vec.new(), String.new()) }
+
+    // Change the bot's own `username`, `avatar` or `banner`.
+    pub fn edit_me(&self, body: String) -> Reply { self.go("PATCH", "/users/@me", Vec.new(), body) }
+
+    // How many shards Discord recommends (`shards`) and how many of them may
+    // log in at once (`session_start_limit.max_concurrency`).
+    pub fn gateway_info(&self) -> Reply { self.go("GET", "/gateway/bot", Vec.new(), String.new()) }
+
+    // ---- messages ----
+
+    // Post a message built with `message()`.
+    pub fn post(&self, channel_id: String, m: Message) -> Reply { self.give("POST", k("/channels/:c/messages"), Vec.from([channel_id]), m.json(), m) }
+
+    // Post a plain message.
+    pub fn send(&self, channel_id: String, content: String) -> Reply { self.post(channel_id, message().content(content)) }
+
+    pub fn send_embed(&self, channel_id: String, e: Embed) -> Reply { self.post(channel_id, message().embed(e)) }
+
+    // Answer a message.
+    pub fn reply(&self, channel_id: String, message_id: String, content: String) -> Reply {
+        if !is_id(message_id) { return refused(String.from("an id must be 1 to 20 digits")); }
+        self.post(channel_id, message().content(content).reply_to(message_id))
+    }
+
+    // Post a file with a message. `name` is the file name people see; it may
+    // hold letters, digits, `.`, `_` and `-`. `Message.file` does the same
+    // for several files and for every other call that takes a message.
+    pub fn upload(&self, channel_id: String, name: String, data: Vec<u8>, m: Message) -> Reply { self.post(channel_id, m.file(name, data)) }
+
+    // Show a message of another channel again in this one.
+    pub fn forward(&self, channel_id: String, from_channel_id: String, message_id: String) -> Reply {
+        if !is_id(from_channel_id) || !is_id(message_id) { return refused(k("an id must be 1 to 20 digits")); }
+        self.post(channel_id, message().raw(k("message_reference"), json.object().set_int(k("type"), 1).set_string(k("channel_id"), from_channel_id).set_string(k("message_id"), message_id).end()))
+    }
+
+    // Replace the text of one of the bot's messages.
+    pub fn edit(&self, channel_id: String, message_id: String, content: String) -> Reply { self.edit_message(channel_id, message_id, message().content(content)) }
+
+    // Change one of the bot's messages. What `m` does not mention stays.
+    pub fn edit_message(&self, channel_id: String, message_id: String, m: Message) -> Reply {
+        self.give("PATCH", k("/channels/:c/messages/:m"), Vec.from([channel_id, message_id]), m.json(), m)
+    }
+
+    pub fn delete_message(&self, channel_id: String, message_id: String) -> Reply { self.go("DELETE", "/channels/:c/messages/:m", Vec.from([channel_id, message_id]), String.new()) }
+
+    pub fn get_message(&self, channel_id: String, message_id: String) -> Reply { self.go("GET", "/channels/:c/messages/:m", Vec.from([channel_id, message_id]), String.new()) }
+
+    // The newest messages of a channel, newest first; `limit` is 1 to 100.
+    pub fn messages(&self, channel_id: String, limit: u64) -> Reply {
+        self.api(k("GET"), "/channels/:c/messages?limit={clamp(limit, 100)}", Vec.from([channel_id]), String.new())
+    }
+
+    // Messages newer than `message_id`: a way to poll a channel.
+    pub fn messages_after(&self, channel_id: String, message_id: String, limit: u64) -> Reply {
+        if !is_id(message_id) { return refused(k("an id must be 1 to 20 digits")); }
+        self.api(k("GET"), "/channels/:c/messages?limit={clamp(limit, 100)}&after={message_id}", Vec.from([channel_id]), String.new())
+    }
+
+    // Messages older than `message_id`, to read a long history in steps.
+    pub fn messages_before(&self, channel_id: String, message_id: String, limit: u64) -> Reply {
+        if !is_id(message_id) { return refused(k("an id must be 1 to 20 digits")); }
+        self.api(k("GET"), "/channels/:c/messages?limit={clamp(limit, 100)}&before={message_id}", Vec.from([channel_id]), String.new())
+    }
+
+    // Send a message of an announcement channel on to the channels that
+    // follow it.
+    pub fn crosspost(&self, channel_id: String, message_id: String) -> Reply { self.go("POST", "/channels/:c/messages/:m/crosspost", Vec.from([channel_id, message_id]), String.new()) }
+
+    // Show "… is typing" in a channel for a few seconds.
+    pub fn typing(&self, channel_id: String) -> Reply { self.go("POST", "/channels/:c/typing", Vec.from([channel_id]), String.new()) }
+
+    // Send a direct message to a user.
+    pub fn dm(&self, user_id: String, content: String) -> Reply { self.dm_post(user_id, message().content(content)) }
+
+    pub fn dm_post(&self, user_id: String, m: Message) -> Reply {
+        if !is_id(user_id) { return refused(String.from("an id must be 1 to 20 digits")); }
+        let opened = self.call(k("POST"), k("/users/@me/channels"), json.object().set_string(k("recipient_id"), user_id).end());
+        if !opened.ok { return opened; }
+        self.post(opened.id(), m)
+    }
+
+    // ---- reactions, pins and polls ----
+
+    fn emoji_call(&self, method: str, channel_id: String, message_id: String, emoji: String, tail: String) -> Reply {
+        let part = emoji_part(emoji);
+        if part.len() == 0 { return refused(k("not an emoji")); }
+        self.api(k(method), "/channels/:c/messages/:m/reactions/{part}{tail}", Vec.from([channel_id, message_id]), String.new())
+    }
+
+    // Add a reaction. `emoji` is the character itself, such as `👍`, or
+    // `name:id` for a server's own emoji.
+    pub fn react(&self, channel_id: String, message_id: String, emoji: String) -> Reply { self.emoji_call("PUT", channel_id, message_id, emoji, k("/@me")) }
+
+    pub fn unreact(&self, channel_id: String, message_id: String, emoji: String) -> Reply { self.emoji_call("DELETE", channel_id, message_id, emoji, k("/@me")) }
+
+    // Take away somebody else's reaction.
+    pub fn remove_reaction(&self, channel_id: String, message_id: String, emoji: String, user_id: String) -> Reply {
+        if !is_id(user_id) { return refused(k("an id must be 1 to 20 digits")); }
+        self.emoji_call("DELETE", channel_id, message_id, emoji, "/{user_id}")
+    }
+
+    // Take away every reaction with one emoji, or all of them when `emoji`
+    // is empty.
+    pub fn clear_reactions(&self, channel_id: String, message_id: String, emoji: String) -> Reply {
+        if emoji.len() == 0 { return self.go("DELETE", "/channels/:c/messages/:m/reactions", Vec.from([channel_id, message_id]), String.new()); }
+        self.emoji_call("DELETE", channel_id, message_id, emoji, String.new())
+    }
+
+    // The users who reacted to a message with an emoji: the first 25.
+    pub fn reactions(&self, channel_id: String, message_id: String, emoji: String) -> Reply { self.emoji_call("GET", channel_id, message_id, emoji, String.new()) }
+
+    // Up to 100 users who reacted, after the user `after` (empty to begin).
+    pub fn reactions_after(&self, channel_id: String, message_id: String, emoji: String, after: String) -> Reply {
+        let mut tail = k("?limit=100");
+        if after.len() > 0 {
+            if !is_id(after) { return refused(k("an id must be 1 to 20 digits")); }
+            tail = "{tail}&after={after}";
+        }
+        self.emoji_call("GET", channel_id, message_id, emoji, tail)
+    }
+
+    pub fn pin(&self, channel_id: String, message_id: String) -> Reply { self.go("PUT", "/channels/:c/messages/pins/:m", Vec.from([channel_id, message_id]), String.new()) }
+
+    pub fn unpin(&self, channel_id: String, message_id: String) -> Reply { self.go("DELETE", "/channels/:c/messages/pins/:m", Vec.from([channel_id, message_id]), String.new()) }
+
+    // The newest 50 pins: `items.0.message.content` and so on.
+    pub fn pins(&self, channel_id: String) -> Reply { self.go("GET", "/channels/:c/messages/pins", Vec.from([channel_id]), String.new()) }
+
+    // Close one of the bot's polls now.
+    pub fn end_poll(&self, channel_id: String, message_id: String) -> Reply { self.go("POST", "/channels/:c/polls/:m/expire", Vec.from([channel_id, message_id]), String.new()) }
+
+    // Who chose an answer, counted from 1: `users.0.id`.
+    pub fn poll_voters(&self, channel_id: String, message_id: String, answer: i64) -> Reply {
+        self.go("GET", "/channels/:c/polls/:m/answers/:a", Vec.from([channel_id, message_id, num(answer)]), String.new())
+    }
+
+    // ---- channels ----
+
+    pub fn channel(&self, channel_id: String) -> Reply { self.go("GET", "/channels/:c", Vec.from([channel_id]), String.new()) }
+
+    pub fn delete_channel(&self, channel_id: String) -> Reply { self.go("DELETE", "/channels/:c", Vec.from([channel_id]), String.new()) }
+
+    pub fn channels(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/channels", Vec.from([guild_id]), String.new()) }
+
+    // Make a text channel.
+    pub fn create_channel(&self, guild_id: String, name: String) -> Reply { self.new_channel(guild_id, json.object().set_string(k("name"), name).set_int(k("type"), 0).end()) }
+
+    // Make any channel. `body` is JSON text with `name`, `type`,
+    // `parent_id`, `topic`, `permission_overwrites` and so on.
+    pub fn new_channel(&self, guild_id: String, body: String) -> Reply { self.go("POST", "/guilds/:g/channels", Vec.from([guild_id]), body) }
+
+    // Change any of the same fields, and of a thread `archived`, `locked`
+    // and `applied_tags`.
+    pub fn edit_channel(&self, channel_id: String, body: String) -> Reply { self.go("PATCH", "/channels/:c", Vec.from([channel_id]), body) }
+
+    pub fn rename_channel(&self, channel_id: String, name: String) -> Reply { self.edit_channel(channel_id, json.object().set_string(k("name"), name).end()) }
+
+    pub fn set_topic(&self, channel_id: String, topic: String) -> Reply { self.edit_channel(channel_id, json.object().set_string(k("topic"), topic).end()) }
+
+    // Seconds between two messages of one member, 0 to 21600.
+    pub fn set_slowmode(&self, channel_id: String, seconds: i64) -> Reply { self.edit_channel(channel_id, json.object().set_int(k("rate_limit_per_user"), seconds).end()) }
+
+    // What a role (`member` false) or a member may and may not do in a
+    // channel; see `permissions`. It replaces what was set for them.
+    pub fn set_overwrite(&self, channel_id: String, id: String, member: bool, allow: u64, deny: u64) -> Reply {
+        let mut kind = 0;
+        if member { kind = 1; }
+        self.go("PUT", "/channels/:c/permissions/:o", Vec.from([channel_id, id]), json.object().set_string(k("allow"), permissions.text(allow)).set_string(k("deny"), permissions.text(deny)).set_int(k("type"), kind).end())
+    }
+
+    pub fn delete_overwrite(&self, channel_id: String, id: String) -> Reply { self.go("DELETE", "/channels/:c/permissions/:o", Vec.from([channel_id, id]), String.new()) }
+
+    // ---- threads and forums ----
+
+    // Start a public thread in a channel.
+    pub fn create_thread(&self, channel_id: String, name: String) -> Reply { self.thread(channel_id, name, 11) }
+
+    // Start a thread that only people who are added can see.
+    pub fn create_private_thread(&self, channel_id: String, name: String) -> Reply { self.thread(channel_id, name, 12) }
+
+    fn thread(&self, channel_id: String, name: String, kind: i64) -> Reply {
+        self.go("POST", "/channels/:c/threads", Vec.from([channel_id]), json.object().set_string(k("name"), name).set_int(k("type"), kind).end())
+    }
+
+    // Start a thread from a message.
+    pub fn thread_from(&self, channel_id: String, message_id: String, name: String) -> Reply {
+        self.go("POST", "/channels/:c/messages/:m/threads", Vec.from([channel_id, message_id]), json.object().set_string(k("name"), name).end())
+    }
+
+    // Begin a post in a forum or media channel. `tags` are ids from the
+    // channel's `available_tags`, at most five.
+    pub fn forum_post(&self, channel_id: String, title: String, m: Message, tags: Vec<String>) -> Reply {
+        let mut body = json.object().set_string(k("name"), title).set_raw(k("message"), m.json());
+        if tags.len() > 0 { body = body.set_raw(k("applied_tags"), strings(tags)); }
+        self.give("POST", k("/channels/:c/threads"), Vec.from([channel_id]), body.end(), m)
+    }
+
+    // The threads of a server that are not archived: `threads.0.id`.
+    pub fn active_threads(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/threads/active", Vec.from([guild_id]), String.new()) }
+
+    pub fn archive_thread(&self, thread_id: String) -> Reply { self.edit_channel(thread_id, k("{{\"archived\":true}}")) }
+
+    pub fn join_thread(&self, thread_id: String) -> Reply { self.go("PUT", "/channels/:c/thread-members/@me", Vec.from([thread_id]), String.new()) }
+    pub fn leave_thread(&self, thread_id: String) -> Reply { self.go("DELETE", "/channels/:c/thread-members/@me", Vec.from([thread_id]), String.new()) }
+    pub fn add_to_thread(&self, thread_id: String, user_id: String) -> Reply { self.go("PUT", "/channels/:c/thread-members/:u", Vec.from([thread_id, user_id]), String.new()) }
+    pub fn remove_from_thread(&self, thread_id: String, user_id: String) -> Reply { self.go("DELETE", "/channels/:c/thread-members/:u", Vec.from([thread_id, user_id]), String.new()) }
+
+    // ---- servers ----
+
+    pub fn guild(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g", Vec.from([guild_id]), String.new()) }
+
+    // The servers the bot is in, at most 200.
+    pub fn guilds(&self) -> Reply { self.go("GET", "/users/@me/guilds", Vec.new(), String.new()) }
+
+    // Change the server: JSON text with `name`, `icon` and so on.
+    pub fn edit_guild(&self, guild_id: String, body: String) -> Reply { self.go("PATCH", "/guilds/:g", Vec.from([guild_id]), body) }
+
+    pub fn leave_guild(&self, guild_id: String) -> Reply { self.go("DELETE", "/users/@me/guilds/:g", Vec.from([guild_id]), String.new()) }
+
+    // The newest entries of the audit log, `audit_log_entries.0.reason`.
+    // `action` is Discord's number for one kind (22 is a ban), 0 for all.
+    pub fn audit_log(&self, guild_id: String, action: i64, limit: u64) -> Reply {
+        let mut path: String = "/guilds/:g/audit-logs?limit={clamp(limit, 100)}";
+        if action > 0 { path = "{path}&action_type={action}"; }
+        self.api(k("GET"), path, Vec.from([guild_id]), String.new())
+    }
+
+    // ---- invites ----
+
+    // An invite to a channel, good for `max_age` seconds (0 for ever). The
+    // code is `text("code")` of the reply.
+    pub fn create_invite(&self, channel_id: String, max_age: i64) -> Reply {
+        self.go("POST", "/channels/:c/invites", Vec.from([channel_id]), json.object().set_int(k("max_age"), max_age).end())
+    }
+
+    pub fn invites(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/invites", Vec.from([guild_id]), String.new()) }
+    pub fn invite(&self, code: String) -> Reply { self.go("GET", "/invites/*code?with_counts=true", Vec.from([code]), String.new()) }
+    pub fn delete_invite(&self, code: String) -> Reply { self.go("DELETE", "/invites/*code", Vec.from([code]), String.new()) }
+
+    // ---- members and roles ----
+
+    pub fn user(&self, user_id: String) -> Reply { self.go("GET", "/users/:u", Vec.from([user_id]), String.new()) }
+
+    pub fn member(&self, guild_id: String, user_id: String) -> Reply { self.go("GET", "/guilds/:g/members/:u", Vec.from([guild_id, user_id]), String.new()) }
+
+    // Up to `limit` members (1 to 1000). Needs the Server Members intent.
+    pub fn members(&self, guild_id: String, limit: u64) -> Reply { self.members_after(guild_id, k("0"), limit) }
+
+    // The same after the member `user_id`, to list a large server in steps.
+    pub fn members_after(&self, guild_id: String, user_id: String, limit: u64) -> Reply {
+        if !is_id(user_id) { return refused(k("an id must be 1 to 20 digits")); }
+        self.api(k("GET"), "/guilds/:g/members?limit={clamp(limit, 1000)}&after={user_id}", Vec.from([guild_id]), String.new())
+    }
+
+    // Members whose name or nickname begins with `name`.
+    pub fn search_members(&self, guild_id: String, name: String, limit: u64) -> Reply {
+        self.api(k("GET"), "/guilds/:g/members/search?limit={clamp(limit, 1000)}&query={url.encode(name)}", Vec.from([guild_id]), String.new())
+    }
+
+    // Change a member: JSON text with `nick`, `roles`, `mute`, `deaf` or
+    // `channel_id` (the voice channel to move them to).
+    pub fn edit_member(&self, guild_id: String, user_id: String, body: String) -> Reply { self.go("PATCH", "/guilds/:g/members/:u", Vec.from([guild_id, user_id]), body) }
+
+    pub fn set_nickname(&self, guild_id: String, user_id: String, nickname: String) -> Reply { self.edit_member(guild_id, user_id, json.object().set_string(k("nick"), nickname).end()) }
+
+    // Move somebody who is in voice to another voice channel, or out of
+    // voice when `channel_id` is empty.
+    pub fn move_member(&self, guild_id: String, user_id: String, channel_id: String) -> Reply {
+        if channel_id.len() == 0 { return self.edit_member(guild_id, user_id, k("{{\"channel_id\":null}}")); }
+        self.edit_member(guild_id, user_id, json.object().set_string(k("channel_id"), channel_id).end())
+    }
+
+    pub fn roles(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/roles", Vec.from([guild_id]), String.new()) }
+
+    pub fn create_role(&self, guild_id: String, name: String, color: i64) -> Reply { self.new_role(guild_id, json.object().set_string(k("name"), name).set_int(k("color"), color).end()) }
+
+    // Make a role out of JSON text with `name`, `permissions` (as text),
+    // `color`, `hoist`, `mentionable`.
+    pub fn new_role(&self, guild_id: String, body: String) -> Reply { self.go("POST", "/guilds/:g/roles", Vec.from([guild_id]), body) }
+    pub fn edit_role(&self, guild_id: String, role_id: String, body: String) -> Reply { self.go("PATCH", "/guilds/:g/roles/:r", Vec.from([guild_id, role_id]), body) }
+
+    // Put a role at a position, counted from 1 at the bottom.
+    pub fn move_role(&self, guild_id: String, role_id: String, position: i64) -> Reply {
+        self.go("PATCH", "/guilds/:g/roles", Vec.from([guild_id]), json.array().add_raw(json.object().set_string(k("id"), role_id).set_int(k("position"), position).end()).end())
+    }
+
+    pub fn delete_role(&self, guild_id: String, role_id: String) -> Reply { self.go("DELETE", "/guilds/:g/roles/:r", Vec.from([guild_id, role_id]), String.new()) }
+
+    pub fn add_role(&self, guild_id: String, user_id: String, role_id: String) -> Reply { self.go("PUT", "/guilds/:g/members/:u/roles/:r", Vec.from([guild_id, user_id, role_id]), String.new()) }
+    pub fn remove_role(&self, guild_id: String, user_id: String, role_id: String) -> Reply { self.go("DELETE", "/guilds/:g/members/:u/roles/:r", Vec.from([guild_id, user_id, role_id]), String.new()) }
+
+    // ---- moderation ----
+
+    // Delete 2 to 100 messages at once; none may be older than two weeks.
+    pub fn bulk_delete(&self, channel_id: String, message_ids: Vec<String>) -> Reply {
+        for id in message_ids {
+            if !is_id(id) { return refused(String.from("an id must be 1 to 20 digits")); }
+        }
+        self.go("POST", "/channels/:c/messages/bulk-delete", Vec.from([channel_id]), json.object().set_raw(k("messages"), strings(message_ids)).end())
+    }
+
+    pub fn kick(&self, guild_id: String, user_id: String) -> Reply { self.go("DELETE", "/guilds/:g/members/:u", Vec.from([guild_id, user_id]), String.new()) }
+
+    // Ban a user, deleting their messages of the last `delete_seconds`
+    // (0 to 604800).
+    pub fn ban(&self, guild_id: String, user_id: String, delete_seconds: i64) -> Reply {
+        let mut d = delete_seconds;
+        if d < 0 { d = 0; }
+        if d > 604800 { d = 604800; }
+        self.go("PUT", "/guilds/:g/bans/:u", Vec.from([guild_id, user_id]), json.object().set_int(k("delete_message_seconds"), d).end())
+    }
+
+    pub fn unban(&self, guild_id: String, user_id: String) -> Reply { self.go("DELETE", "/guilds/:g/bans/:u", Vec.from([guild_id, user_id]), String.new()) }
+
+    // One ban (404 when there is none), and up to 1000 after a user.
+    pub fn get_ban(&self, guild_id: String, user_id: String) -> Reply { self.go("GET", "/guilds/:g/bans/:u", Vec.from([guild_id, user_id]), String.new()) }
+    pub fn bans(&self, guild_id: String, after: String) -> Reply {
+        if after.len() == 0 { return self.go("GET", "/guilds/:g/bans?limit=1000", Vec.from([guild_id]), String.new()); }
+        if !is_id(after) { return refused(k("an id must be 1 to 20 digits")); }
+        self.api(k("GET"), "/guilds/:g/bans?limit=1000&after={after}", Vec.from([guild_id]), String.new())
+    }
+
+    // Stop a member from talking until `until`, an ISO 8601 time such as
+    // `2026-12-23T10:00:00Z` at most 28 days ahead. An empty `until` lifts it.
+    pub fn timeout_member(&self, guild_id: String, user_id: String, until: String) -> Reply {
+        let mut value = k("null");
+        if until.len() > 0 { value = json.quote(until); }
+        self.edit_member(guild_id, user_id, json.object().set_raw(k("communication_disabled_until"), value).end())
+    }
+
+    // The same for a number of seconds from now.
+    pub fn timeout_for(&self, guild_id: String, user_id: String, seconds: i64) -> Reply { self.timeout_member(guild_id, user_id, format.iso(time.now() + seconds)) }
+
+    // ---- emojis and stickers ----
+
+    pub fn emojis(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/emojis", Vec.from([guild_id]), String.new()) }
+
+    // Add an emoji from a PNG, JPEG, GIF or WebP picture of at most 256 KiB.
+    pub fn create_emoji(&self, guild_id: String, name: String, picture: Vec<u8>) -> Reply { self.new_emoji("/guilds/:g/emojis", guild_id, name, picture) }
+
+    fn new_emoji(&self, path: str, owner: String, name: String, picture: Vec<u8>) -> Reply {
+        let data = format.image_data(picture);
+        if data.len() == 0 { return refused(k("not a PNG, JPEG, GIF or WebP picture")); }
+        self.go("POST", path, Vec.from([owner]), json.object().set_string(k("name"), name).set_string(k("image"), data).end())
+    }
+
+    pub fn delete_emoji(&self, guild_id: String, emoji_id: String) -> Reply { self.go("DELETE", "/guilds/:g/emojis/:e", Vec.from([guild_id, emoji_id]), String.new()) }
+
+    // The bot's own emojis, which it can use in every server.
+    pub fn app_emojis(&self, application_id: String) -> Reply { self.go("GET", "/applications/:a/emojis", Vec.from([application_id]), String.new()) }
+    pub fn create_app_emoji(&self, application_id: String, name: String, picture: Vec<u8>) -> Reply { self.new_emoji("/applications/:a/emojis", application_id, name, picture) }
+    pub fn delete_app_emoji(&self, application_id: String, emoji_id: String) -> Reply { self.go("DELETE", "/applications/:a/emojis/:e", Vec.from([application_id, emoji_id]), String.new()) }
+
+    pub fn stickers(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/stickers", Vec.from([guild_id]), String.new()) }
+
+    // Add a sticker: a PNG, APNG, GIF or Lottie file of at most 512 KiB.
+    // `tags` is the name of an emoji that fits it.
+    pub fn create_sticker(&self, guild_id: String, name: String, description: String, tags: String, file_name: String, data: Vec<u8>) -> Reply {
+        if !is_id(guild_id) { return refused(k("an id must be 1 to 20 digits")); }
+        if !is_token(file_name) { return refused(k("the file name may hold letters, digits, `.`, `_` and `-` only")); }
+        let mut kind = k("image/png");
+        if data.len() > 3 && data[0] == 71 { kind = k("image/gif"); }
+        if data.len() > 0 && data[0] == 123 { kind = k("application/json"); }
+        let mut pieces: Vec<Piece> = Vec.new();
+        pieces.push(piece(k("name"), String.new(), bytes.of(name)));
+        pieces.push(piece(k("description"), String.new(), bytes.of(description)));
+        pieces.push(piece(k("tags"), String.new(), bytes.of(tags)));
+        pieces.push(piece("file\"; filename=\"{file_name}", kind, data));
+        self.ship(k("POST"), "/guilds/{guild_id}/stickers", String.new(), pieces)
+    }
+
+    pub fn delete_sticker(&self, guild_id: String, sticker_id: String) -> Reply { self.go("DELETE", "/guilds/:g/stickers/:s", Vec.from([guild_id, sticker_id]), String.new()) }
+
+    // ---- scheduled events and auto moderation ----
+
+    // The bodies are JSON text with the fields of Discord's documentation.
+    pub fn events(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/scheduled-events", Vec.from([guild_id]), String.new()) }
+    pub fn create_event(&self, guild_id: String, body: String) -> Reply { self.go("POST", "/guilds/:g/scheduled-events", Vec.from([guild_id]), body) }
+    pub fn edit_event(&self, guild_id: String, event_id: String, body: String) -> Reply { self.go("PATCH", "/guilds/:g/scheduled-events/:e", Vec.from([guild_id, event_id]), body) }
+    pub fn delete_event(&self, guild_id: String, event_id: String) -> Reply { self.go("DELETE", "/guilds/:g/scheduled-events/:e", Vec.from([guild_id, event_id]), String.new()) }
+
+    pub fn automod_rules(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/auto-moderation/rules", Vec.from([guild_id]), String.new()) }
+    pub fn create_automod_rule(&self, guild_id: String, body: String) -> Reply { self.go("POST", "/guilds/:g/auto-moderation/rules", Vec.from([guild_id]), body) }
+    pub fn edit_automod_rule(&self, guild_id: String, rule_id: String, body: String) -> Reply { self.go("PATCH", "/guilds/:g/auto-moderation/rules/:r", Vec.from([guild_id, rule_id]), body) }
+    pub fn delete_automod_rule(&self, guild_id: String, rule_id: String) -> Reply { self.go("DELETE", "/guilds/:g/auto-moderation/rules/:r", Vec.from([guild_id, rule_id]), String.new()) }
+
+    // ---- webhooks ----
+
+    // Make a webhook: `webhook(r.id(), r.text("token"))` then posts with it.
+    pub fn create_webhook(&self, channel_id: String, name: String) -> Reply { self.go("POST", "/channels/:c/webhooks", Vec.from([channel_id]), json.object().set_string(k("name"), name).end()) }
+    pub fn channel_webhooks(&self, channel_id: String) -> Reply { self.go("GET", "/channels/:c/webhooks", Vec.from([channel_id]), String.new()) }
+    pub fn guild_webhooks(&self, guild_id: String) -> Reply { self.go("GET", "/guilds/:g/webhooks", Vec.from([guild_id]), String.new()) }
+    pub fn edit_webhook(&self, webhook_id: String, body: String) -> Reply { self.go("PATCH", "/webhooks/:w", Vec.from([webhook_id]), body) }
+    pub fn delete_webhook(&self, webhook_id: String) -> Reply { self.go("DELETE", "/webhooks/:w", Vec.from([webhook_id]), String.new()) }
+
+    // A webhook by its id and token, sharing this client's address, settings
+    // and rate limits.
+    pub fn webhook(&self, webhook_id: String, token: String) -> Webhook {
+        let mut c = self;
+        c.token = String.new();
+        c.reason = String.new();
+        c.open = true;
+        c.base = "{self.base}/webhooks/{webhook_id}/{token}";
+        Webhook { client: c, good: is_id(webhook_id) && is_token(token), query: String.new() }
+    }
+
+    // ---- application commands ----
+
+    // Register (or replace) a command. With an empty `guild_id` it is
+    // global and can take up to an hour to appear; with a server id it
+    // appears there at once. `application_id` is the bot's own id: `me()`
+    // or `Gateway.application_id`.
+    pub fn register_command(&self, application_id: String, guild_id: String, c: Command) -> Reply { self.on_commands("POST", application_id, guild_id, String.new(), c.json()) }
+
+    // Make these the only commands, in one call: what is not in the list is
+    // removed. The way to do it each time a bot starts.
+    pub fn set_commands(&self, application_id: String, guild_id: String, list: Vec<Command>) -> Reply {
+        let mut all = json.array();
+        for c in list { all = all.add_raw(c.json()); }
+        self.on_commands("PUT", application_id, guild_id, String.new(), all.end())
+    }
+
+    pub fn commands(&self, application_id: String, guild_id: String) -> Reply { self.on_commands("GET", application_id, guild_id, String.new(), String.new()) }
+
+    pub fn edit_command(&self, application_id: String, guild_id: String, command_id: String, c: Command) -> Reply {
+        if !is_id(command_id) { return refused(String.from("an id must be 1 to 20 digits")); }
+        self.on_commands("PATCH", application_id, guild_id, command_id, c.json())
+    }
+
+    pub fn delete_command(&self, application_id: String, guild_id: String, command_id: String) -> Reply {
+        if !is_id(command_id) { return refused(String.from("an id must be 1 to 20 digits")); }
+        self.on_commands("DELETE", application_id, guild_id, command_id, String.new())
+    }
+
+    fn on_commands(&self, method: str, application_id: String, guild_id: String, command_id: String, body: String) -> Reply {
+        let mut path = k("/applications/:a");
+        let mut ids: Vec<String> = Vec.from([application_id]);
+        if guild_id.len() > 0 {
+            path.push_str("/guilds/:g");
+            ids.push(guild_id);
+        }
+        path.push_str("/commands");
+        if command_id.len() > 0 {
+            path.push_str("/:c");
+            ids.push(command_id);
+        }
+        self.api(k(method), path, ids, body)
+    }
+
+    // ---- answering interactions ----
+
+    fn callback(&self, interaction_id: String, token: String, kind: i64, data: String, m: Message) -> Reply {
+        let mut body = json.object().set_int(k("type"), kind);
+        if data.len() > 0 { body = body.set_raw(k("data"), data); }
+        self.give("POST", k("/interactions/:i/*token/callback"), Vec.from([interaction_id, token]), body.end(), m)
+    }
+
+    // Answer a slash command or a button press with a message. Discord
+    // wants the first answer within three seconds; use `defer` when the
+    // work takes longer.
+    pub fn respond(&self, interaction_id: String, token: String, m: Message) -> Reply { self.callback(interaction_id, token, 4, m.json(), m) }
+
+    // Show "thinking…" now and answer later with `edit_response`.
+    pub fn defer(&self, interaction_id: String, token: String) -> Reply { self.callback(interaction_id, token, 5, String.new(), message()) }
+
+    // The same, where only the person who asked sees it and the answer.
+    pub fn defer_ephemeral(&self, interaction_id: String, token: String) -> Reply { self.callback(interaction_id, token, 5, k("{{\"flags\":64}}"), message()) }
+
+    // For a button press or a menu: change the message it is on.
+    pub fn update_message(&self, interaction_id: String, token: String, m: Message) -> Reply { self.callback(interaction_id, token, 7, m.json(), m) }
+
+    // For a button press or a menu: accept it and show nothing.
+    // `edit_response` can still change the message it is on.
+    pub fn defer_update(&self, interaction_id: String, token: String) -> Reply { self.callback(interaction_id, token, 6, String.new(), message()) }
+
+    // Answer with a form; see `components.modal`. It must be the first
+    // answer, and a form cannot be the answer to a form.
+    pub fn show_modal(&self, interaction_id: String, token: String, m: components.Modal) -> Reply { self.callback(interaction_id, token, 9, m.json(), message()) }
+
+    // Answer an event for which `is_autocomplete` is true.
+    pub fn suggest(&self, interaction_id: String, token: String, list: Choices) -> Reply { self.callback(interaction_id, token, 8, list.json(), message()) }
+
+    // Replace the first answer (also the "thinking…" of `defer`). The token
+    // works for 15 minutes.
+    pub fn edit_response(&self, application_id: String, token: String, m: Message) -> Reply {
+        self.give("PATCH", k("/webhooks/:a/*token/messages/@original"), Vec.from([application_id, token]), m.json(), m)
+    }
+
+    // The first answer as Discord has it, with its `id()`.
+    pub fn get_response(&self, application_id: String, token: String) -> Reply { self.go("GET", "/webhooks/:a/*token/messages/@original", Vec.from([application_id, token]), String.new()) }
+    pub fn delete_response(&self, application_id: String, token: String) -> Reply { self.go("DELETE", "/webhooks/:a/*token/messages/@original", Vec.from([application_id, token]), String.new()) }
+
+    // Send another message after the first answer. The reply has its `id()`.
+    pub fn followup(&self, application_id: String, token: String, m: Message) -> Reply {
+        self.give("POST", k("/webhooks/:a/*token"), Vec.from([application_id, token]), m.json(), m)
+    }
+
+    pub fn edit_followup(&self, application_id: String, token: String, message_id: String, m: Message) -> Reply {
+        self.give("PATCH", k("/webhooks/:a/*token/messages/:m"), Vec.from([application_id, token, message_id]), m.json(), m)
+    }
+
+    pub fn delete_followup(&self, application_id: String, token: String, message_id: String) -> Reply {
+        self.go("DELETE", "/webhooks/:a/*token/messages/:m", Vec.from([application_id, token, message_id]), String.new())
+    }
+}
+
+// Whether the `%XX` at `at` is a later byte of a character (80 to BF).
+fn continues(text: String, at: u64) -> bool {
+    let c = text.byte(at + 1);
+    c == 56 || c == 57 || c == 65 || c == 66
+}
+
+// ---- webhooks ----
+
+pub struct Webhook {
+    client: Client,
+    good: bool,
+    // What the URL had after `?`, such as `thread_id=1`.
+    query: String,
+}
+
+// A webhook, from the URL that Discord shows for it:
+// `https://discord.com/api/webhooks/<id>/<token>`. The URL is a secret.
+pub fn webhook(address: String) -> Webhook {
+    let mut c = Client { token: String.new(), base: address, retries: 3, max_wait: 10.0, timeout: 30, reason: String.new(), open: true, book: limits.none() };
+    for start in ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/"] {
+        let prefix = k(start);
+        if address.len() > prefix.len() && address.slice(0, prefix.len()) == prefix {
+            let mut end = prefix.len();
+            while end < address.len() && address.byte(end) != 63 { end += 1; }
+            c.base = address.slice(0, end);
+            let mut query = String.new();
+            if end < address.len() { query = address.slice(end + 1, address.len()); }
+            return Webhook { client: c, good: true, query: query };
+        }
+    }
+    Webhook { client: c, good: false, query: String.new() }
+}
+
+fn with_part(query: String, part: String) -> String {
+    if query.len() == 0 { return part; }
+    if part.len() == 0 { return query; }
+    "{query}&{part}"
+}
+
+impl Webhook {
+    fn on(&self, method: str, path: str, ids: Vec<String>, query: String, m: Message) -> Reply {
+        if !self.good { return refused(String.from("not a Discord webhook URL")); }
+        let mut q = with_part(self.query, query);
+        // Buttons are left out unless they are asked for.
+        if m.any_parts { q = with_part(q, k("with_components=true")); }
+        if m.thread.len() > 0 {
+            if !is_id(m.thread) { return refused(k("an id must be 1 to 20 digits")); }
+            q = with_part(q, "thread_id={m.thread}");
+        }
+        let mut full = k(path);
+        if q.len() > 0 { full = "{full}?{q}"; }
+        let mut body = m.json();
+        if k(method) == k("GET") || k(method) == k("DELETE") { body = String.new(); }
+        self.client.give(method, full, ids, body, m)
+    }
+
+    // Post a message built with `message()`. The reply holds the new
+    // message.
+    pub fn post(&self, m: Message) -> Reply { self.on("POST", "", Vec.new(), k("wait=true"), m) }
+
+    pub fn send(&self, content: String) -> Reply { self.post(message().content(content)) }
+
+    pub fn send_embed(&self, e: Embed) -> Reply { self.post(message().embed(e)) }
+
+    // Post under another name.
+    pub fn send_as(&self, name: String, content: String) -> Reply { self.post(message().username(name).content(content)) }
+
+    // Change, fetch or delete a message the webhook posted. `thread_id` is
+    // the thread it is in, or empty.
+    pub fn edit(&self, message_id: String, m: Message) -> Reply { self.on("PATCH", "/messages/:m", Vec.from([message_id]), String.new(), m) }
+    pub fn get(&self, message_id: String, thread_id: String) -> Reply { self.on("GET", "/messages/:m", Vec.from([message_id]), String.new(), message().in_thread(thread_id)) }
+    pub fn delete(&self, message_id: String, thread_id: String) -> Reply { self.on("DELETE", "/messages/:m", Vec.from([message_id]), String.new(), message().in_thread(thread_id)) }
+}
+
+// ---- events ----
+
+// What a bot asks to be told about. Add the ones you need together and
+// give the sum to `gateway`.
+pub fn intent_guilds() -> i64 { 1 }
+// Needs "Server Members Intent" switched on in the Developer Portal.
+pub fn intent_members() -> i64 { 2 }
+pub fn intent_moderation() -> i64 { 4 }
+// Emojis, stickers and soundboard sounds.
+pub fn intent_expressions() -> i64 { 8 }
+pub fn intent_integrations() -> i64 { 16 }
+pub fn intent_webhooks() -> i64 { 32 }
+pub fn intent_invites() -> i64 { 64 }
+pub fn intent_voice_states() -> i64 { 128 }
+// Needs "Presence Intent" switched on in the Developer Portal.
+pub fn intent_presences() -> i64 { 256 }
+pub fn intent_messages() -> i64 { 512 }
+pub fn intent_reactions() -> i64 { 1024 }
+pub fn intent_typing() -> i64 { 2048 }
+pub fn intent_direct_messages() -> i64 { 4096 }
+pub fn intent_direct_reactions() -> i64 { 8192 }
+pub fn intent_direct_typing() -> i64 { 16384 }
+// The text of messages. Needs "Message Content Intent" switched on in the
+// Developer Portal; without it `content` arrives empty except in direct
+// messages and when the bot is mentioned.
+pub fn intent_message_content() -> i64 { 32768 }
+pub fn intent_events() -> i64 { 65536 }
+pub fn intent_automod_rules() -> i64 { 1048576 }
+pub fn intent_automod_actions() -> i64 { 2097152 }
+pub fn intent_polls() -> i64 { 16777216 }
+pub fn intent_direct_polls() -> i64 { 33554432 }
+
+// Servers, messages in them, reactions and direct messages: what a bot
+// gets without switching anything on in the Developer Portal.
+pub fn default_intents() -> i64 { 1 + 512 + 1024 + 4096 }
+
+// Everything that needs no switch in the Developer Portal, and everything.
+pub fn open_intents() -> i64 { all_intents() - 2 - 256 - 32768 }
+pub fn all_intents() -> i64 { 131071 + 1048576 + 2097152 + 16777216 + 33554432 }
+
+pub struct Event {
+    // An event arrived: `kind` names it and `data` holds it.
+    pub ok: bool,
+    // Nothing happened in the time given. The connection is fine.
+    pub timed_out: bool,
+    // The gateway has stopped for good; `error` says why.
+    pub closed: bool,
+    pub error: String,
+    // Discord's name for the event, such as `MESSAGE_CREATE`.
+    pub kind: String,
+    // The event's `d` object.
+    pub data: json.Doc,
+    // The shard it came from; 0 without sharding.
+    pub shard: i64,
+}
+
+fn no_event() -> Event {
+    Event { ok: false, timed_out: false, closed: false, error: String.new(), kind: String.new(), data: json.parse(String.from("null")), shard: 0 }
+}
+
+// An event made by hand, for the tests of a bot: `json_text` is its `d`.
+pub fn event(kind: String, json_text: String) -> Event {
+    let mut e = no_event();
+    e.data = json.parse(json_text);
+    e.ok = e.data.ok;
+    e.error = e.data.error;
+    e.kind = kind;
+    e
+}
+
+impl Event {
+    pub fn is(&self, kind: String) -> bool { self.ok && self.kind == kind }
+
+    // A string in the event by path, as in `author.username`.
+    pub fn text(&self, path: String) -> String { self.data.text(path) }
+
+    fn first(&self, a: str, b: str, c: str, d: str) -> String {
+        for path in [a, b, c, d] {
+            let v = self.data.text(k(path));
+            if v.len() > 0 { return v; }
+        }
+        String.new()
+    }
+
+    // A new message.
+    pub fn is_message(&self) -> bool { self.ok && self.kind == String.from("MESSAGE_CREATE") }
+    pub fn content(&self) -> String { self.data.text(String.from("content")) }
+    pub fn channel_id(&self) -> String { self.data.text(String.from("channel_id")) }
+    pub fn guild_id(&self) -> String { self.data.text(String.from("guild_id")) }
+
+    // The id of the message (or of whatever the event is about); for a
+    // reaction or a poll vote, the message it belongs to.
+    pub fn message_id(&self) -> String { self.first("id", "message_id", "id", "id") }
+
+    // Who caused the event: the author of a message, or the member or user
+    // behind an interaction or a reaction.
+    pub fn user_id(&self) -> String { self.first("author.id", "member.user.id", "user.id", "user_id") }
+
+    pub fn user_name(&self) -> String { self.first("author.username", "member.user.username", "user.username", "user.username") }
+
+    // Whether a message was written by a bot (this one included). Check it
+    // before answering, or two bots can talk for ever.
+    pub fn from_bot(&self) -> bool { self.data.flag(String.from("author.bot")) }
+
+    // ---- as structs; see `objects` ----
+
+    // The message of a `MESSAGE_CREATE` or `MESSAGE_UPDATE`, or the one a
+    // pressed button or menu is on.
+    pub fn message(&self) -> objects.Message {
+        if self.is_interaction() { return objects.message(self.data, self.data.find(k("message"))); }
+        objects.message(self.data, self.data.root())
+    }
+
+    // Who caused the event, with their name in the server.
+    pub fn user(&self) -> objects.User {
+        for path in ["author", "member.user", "user"] {
+            let node = self.data.find(k(path));
+            if node >= 0 { return objects.user(self.data, node); }
+        }
+        objects.user(self.data, -1)
+    }
+
+    pub fn member(&self) -> objects.Member {
+        let node = self.data.find(k("member"));
+        let mut m = objects.member(self.data, self.data.root(), -1);
+        // `GUILD_MEMBER_` events are the member themselves.
+        if node >= 0 { m = objects.member(self.data, node, self.data.find(k("author"))); }
+        m.guild_id = self.guild_id();
+        m
+    }
+
+    // The channel of a `CHANNEL_` or `THREAD_` event or of an interaction.
+    pub fn channel(&self) -> objects.Channel {
+        let mut node = self.data.find(k("channel"));
+        if node < 0 { node = self.data.root(); }
+        objects.channel(self.data, node)
+    }
+
+    // The role of a `GUILD_ROLE_CREATE` or `GUILD_ROLE_UPDATE`.
+    pub fn role(&self) -> objects.Role { objects.role(self.data, self.data.find(k("role")), self.guild_id()) }
+
+    pub fn is_reaction(&self) -> bool { self.is(k("MESSAGE_REACTION_ADD")) }
+    pub fn reaction(&self) -> objects.Reaction { objects.reaction(self.data, self.data.root()) }
+
+    // Whether the event belongs to this channel or this message; for a
+    // pressed button or menu, the message it is on.
+    pub fn is_at(&self, id: String) -> bool {
+        for path in ["channel_id", "message_id", "message.id", "id"] {
+            if self.data.text(k(path)) == id { return id.len() > 0; }
+        }
+        false
+    }
+
+    // ---- interactions ----
+
+    fn interaction(&self, kind: i64) -> bool { self.is_interaction() && self.data.int(k("type")) == kind }
+
+    // Any of the five below.
+    pub fn is_interaction(&self) -> bool { self.ok && self.kind == k("INTERACTION_CREATE") }
+
+    // A slash command was used, or a command from the menu of a user or a
+    // message.
+    pub fn is_command(&self) -> bool { self.interaction(2) }
+
+    // A button was pressed.
+    pub fn is_button(&self) -> bool { self.interaction(3) && !self.is_select() }
+
+    // Something was chosen in a select menu; see `values`.
+    pub fn is_select(&self) -> bool {
+        let kind = self.data.int(k("data.component_type"));
+        self.interaction(3) && (kind == 3 || (kind >= 5 && kind <= 8))
+    }
+
+    // Somebody is typing an option that has `autocomplete`; see `focused`.
+    pub fn is_autocomplete(&self) -> bool { self.interaction(4) }
+
+    // A modal was sent in; see `field`.
+    pub fn is_modal(&self) -> bool { self.interaction(5) }
+
+    // The name of the slash command.
+    pub fn command_name(&self) -> String { self.data.text(String.from("data.name")) }
+
+    // The `custom_id` of the button, menu or modal.
+    pub fn custom_id(&self) -> String { self.data.text(String.from("data.custom_id")) }
+
+    // What `Client.respond` needs to answer an interaction.
+    pub fn interaction_id(&self) -> String { self.data.text(String.from("id")) }
+    pub fn interaction_token(&self) -> String { self.data.text(String.from("token")) }
+    pub fn application_id(&self) -> String { self.data.text(k("application_id")) }
+
+    // What the person may do in this channel, and what the bot may; see
+    // `permissions.allows`.
+    pub fn permissions(&self) -> u64 { permissions.parse(self.data.text(k("member.permissions"))) }
+    pub fn app_permissions(&self) -> u64 { permissions.parse(self.data.text(k("app_permissions"))) }
+
+    // The language of the person's Discord, such as `nl` or `en-US`.
+    pub fn locale(&self) -> String { self.data.text(k("locale")) }
+
+    // ---- options ----
+
+    // Whether `node` is a subcommand or a group of them.
+    fn is_sub(&self, node: i64) -> bool {
+        let kind = self.data.as_int(self.data.get(node, k("type")));
+        kind == 1 || kind == 2
+    }
+
+    // The options given, those of the subcommand when there is one.
+    fn options(&self) -> i64 {
+        let mut list = self.data.find(k("data.options"));
+        while self.is_sub(self.data.first_child(list)) { list = self.data.get(self.data.first_child(list), k("options")); }
+        list
+    }
+
+    // The subcommand used, and the group it is in; empty for none.
+    pub fn subcommand(&self) -> String {
+        let mut name = String.new();
+        let mut o = self.data.first_child(self.data.find(k("data.options")));
+        while self.is_sub(o) {
+            name = self.data.as_string(self.data.get(o, k("name")));
+            o = self.data.first_child(self.data.get(o, k("options")));
+        }
+        name
+    }
+
+    pub fn subcommand_group(&self) -> String {
+        if self.data.int(k("data.options.0.type")) != 2 { return String.new(); }
+        self.data.text(k("data.options.0.name"))
+    }
+
+    // The node of a slash command option, or -1 when it was not given.
+    fn option_node(&self, name: String) -> i64 {
+        let mut o = self.data.first_child(self.options());
+        while o >= 0 {
+            if self.data.as_string(self.data.get(o, String.from("name"))) == name { return self.data.get(o, String.from("value")); }
+            o = self.data.next_sibling(o);
+        }
+        return -1;
+    }
+
+    pub fn has_option(&self, name: String) -> bool { self.option_node(name) >= 0 }
+
+    // A text, user, channel, role or file option (the last four as an id);
+    // empty when it was not given.
+    pub fn option(&self, name: String) -> String { self.data.as_string(self.option_node(name)) }
+
+    pub fn int_option(&self, name: String) -> i64 { self.data.as_int(self.option_node(name)) }
+
+    pub fn number_option(&self, name: String) -> f64 { self.data.as_float(self.option_node(name)) }
+
+    pub fn bool_option(&self, name: String) -> bool { self.data.as_bool(self.option_node(name)) }
+
+    // While `is_autocomplete`: the option being typed. What is in it so far
+    // is `option(focused())`, also when it will be a number.
+    pub fn focused(&self) -> String {
+        let mut o = self.data.first_child(self.options());
+        while o >= 0 {
+            if self.data.as_bool(self.data.get(o, k("focused"))) { return self.data.as_string(self.data.get(o, k("name"))); }
+            o = self.data.next_sibling(o);
+        }
+        String.new()
+    }
+
+    // ---- what ids in an interaction stand for ----
+
+    // The node in `data` of something an option, a menu, a modal or a menu
+    // command names by its id; `kind` is `users`, `members`, `roles`,
+    // `channels`, `messages` or `attachments`. -1 when it is not there.
+    pub fn resolved(&self, kind: String, id: String) -> i64 { self.data.get(self.data.get(self.data.find(k("data.resolved")), kind), id) }
+
+    // The same as structs, with empty fields when it is not there.
+    pub fn resolved_user(&self, id: String) -> objects.User { objects.user(self.data, self.resolved(k("users"), id)) }
+    pub fn resolved_member(&self, id: String) -> objects.Member {
+        let mut m = objects.member(self.data, self.resolved(k("members"), id), self.resolved(k("users"), id));
+        m.guild_id = self.guild_id();
+        m
+    }
+    pub fn resolved_role(&self, id: String) -> objects.Role { objects.role(self.data, self.resolved(k("roles"), id), self.guild_id()) }
+    pub fn resolved_channel(&self, id: String) -> objects.Channel { objects.channel(self.data, self.resolved(k("channels"), id)) }
+    pub fn resolved_file(&self, id: String) -> objects.Attachment { objects.attachment(self.data, self.resolved(k("attachments"), id)) }
+
+    // What a command from the menu of a user or message was used on.
+    pub fn target_id(&self) -> String { self.data.text(k("data.target_id")) }
+    pub fn target_user(&self) -> objects.User { self.resolved_user(self.target_id()) }
+    pub fn target_message(&self) -> objects.Message { objects.message(self.data, self.resolved(k("messages"), self.target_id())) }
+
+    // ---- menus and modals ----
+
+    fn texts(&self, list: i64) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        let mut v = self.data.first_child(list);
+        while v >= 0 {
+            out.push(self.data.as_string(v));
+            v = self.data.next_sibling(v);
+        }
+        out
+    }
+
+    // What was chosen in a select menu: your own values, or ids.
+    pub fn values(&self) -> Vec<String> { self.texts(self.data.find(k("data.values"))) }
+
+    // The part of a modal with this `custom_id`, or -1.
+    fn field_node(&self, custom_id: String) -> i64 {
+        let d = self.data;
+        let mut c = d.first_child(d.find(k("data.components")));
+        while c >= 0 {
+            // Inside a label, or (the older way) in a row.
+            let mut inner = d.get(c, k("component"));
+            if inner < 0 { inner = d.first_child(d.get(c, k("components"))); }
+            if inner >= 0 && d.as_string(d.get(inner, k("custom_id"))) == custom_id { return inner; }
+            c = d.next_sibling(c);
+        }
+        return -1;
+    }
+
+    // What was filled in: the text of a text field, or the value chosen in a
+    // radio group. Empty when it was left out.
+    pub fn field(&self, custom_id: String) -> String { self.data.as_string(self.data.get(self.field_node(custom_id), k("value"))) }
+
+    // What was chosen in a menu or checkboxes, or the ids of uploaded files.
+    pub fn field_values(&self, custom_id: String) -> Vec<String> { self.texts(self.data.get(self.field_node(custom_id), k("values"))) }
+
+    // A single checkbox, and a colour (-1 when none was chosen).
+    pub fn field_checked(&self, custom_id: String) -> bool { self.data.as_bool(self.data.get(self.field_node(custom_id), k("value"))) }
+    pub fn field_color(&self, custom_id: String) -> i64 {
+        let node = self.data.get(self.field_node(custom_id), k("value"));
+        if !self.data.is_int(node) { return -1; }
+        self.data.as_int(node)
+    }
+}
+
+// ---- waiting for somebody without stopping ----
+
+struct Wanted {
+    tag: String,
+    kind: String,
+    user: String,
+    place: String,
+    until: i64,
+}
+
+// What a bot is waiting for. `Gateway.wait_for` is simpler, but while it
+// waits for one person nobody else is answered. With this the event loop
+// goes on, and each event is checked against the list:
+//
+//     waits.expect(tag, String.from("MESSAGE_CREATE"), user_id, channel_id, 60000);
+//     ...
+//     let e = gateway.next(1000);
+//     let tag = waits.take(e);            // empty when nobody waited for it
+//     for late in waits.expired() { ... }
+pub struct Waits { list: Vec<Wanted> }
+
+pub fn waits() -> Waits { Waits { list: Vec.new() } }
+
+impl Waits {
+    // Wait for one event called `kind` from `user_id` (empty for anybody) in
+    // the channel, or on the message, `place` (empty for anywhere). `tag` is
+    // yours: what to do when it comes.
+    pub fn expect(&mut self, tag: String, kind: String, user_id: String, place: String, timeout_ms: i64) {
+        self.forget(tag);
+        self.list.push(Wanted { tag: tag, kind: kind, user: user_id, place: place, until: ticks() + timeout_ms });
+    }
+
+    // The tag that was waiting for `e`, which then no longer waits.
+    pub fn take(&mut self, e: Event) -> String {
+        if !e.ok { return String.new(); }
+        let now = ticks();
+        for w in self.list {
+            if w.kind != e.kind || now > w.until { continue; }
+            if (w.user.len() == 0 || w.user == e.user_id()) && (w.place.len() == 0 || e.is_at(w.place)) {
+                self.forget(w.tag);
+                return w.tag;
+            }
+        }
+        String.new()
+    }
+
+    // The tags whose time ran out since the last call.
+    pub fn expired(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        let mut rest: Vec<Wanted> = Vec.new();
+        let now = ticks();
+        for w in self.list {
+            if now > w.until { out.push(w.tag); } else { rest.push(w); }
+        }
+        self.list = rest;
+        out
+    }
+
+    pub fn forget(&mut self, tag: String) {
+        let mut rest: Vec<Wanted> = Vec.new();
+        for w in self.list {
+            if w.tag != tag { rest.push(w); }
+        }
+        self.list = rest;
+    }
+
+    pub fn len(&self) -> u64 { self.list.len() }
+}
+
+// ---- the gateway ----
+
+// An event before its body has been read.
+struct Arrival {
+    ok: bool,
+    timed_out: bool,
+    closed: bool,
+    error: String,
+    kind: String,
+    body: String,
+}
+
+fn nothing() -> Arrival { Arrival { ok: false, timed_out: false, closed: false, error: String.new(), kind: String.new(), body: String.new() } }
+
+pub struct Gateway {
+    // False once the gateway has stopped for good; `error` says why.
+    pub ok: bool,
+    pub error: String,
+    // Known after the `READY` event: the bot's user id and application id.
+    pub user_id: String,
+    pub application_id: String,
+    // Stop for good after this many failed connections in a row (about two
+    // and a half minutes for 10); 0 keeps trying for ever. 10 unless changed.
+    pub attempts: u64,
+    token: String,
+    intents: i64,
+    address: String,
+    ws: websocket.Socket,
+    connected: bool,
+    // The server has accepted the login or the resume.
+    ready: bool,
+    // Milliseconds between heartbeats; 0 until the server has said hello.
+    interval: i64,
+    next_beat: i64,
+    hello_by: i64,
+    acked: bool,
+    seq: i64,
+    has_seq: bool,
+    session: String,
+    resume_at: String,
+    failures: u64,
+    // Do not connect again before this moment.
+    retry_at: i64,
+    presence: String,
+    // This connection is shard `shard_id` of `shard_count`; `run` keeps
+    // `local` shards from that one on, and lets `together` log in at once.
+    shard_id: i64,
+    shard_count: i64,
+    local: i64,
+    together: i64,
+    // Messages for Discord that wait for the login or for the limit of 120 a
+    // minute, and how many went since `minute`.
+    outbox: deque.Deque<String>,
+    minute: i64,
+    sent: i64,
+    // Events that `wait_for` and `keep_alive` met and `next` still owes.
+    aside: deque.Deque<Event>,
+    // Inside `run`: where events come from, and a way to each shard.
+    remote: bool,
+    inbox: i32,
+    lines: Vec<i32>,
+}
+
+fn ticks() -> i64 {
+    let c = libc.clock(true);
+    c.seconds * 1000 + c.nanoseconds / 1000000
+}
+
+// A gateway for a bot. Nothing is sent until the first `next`.
+pub fn gateway(token: String, intents: i64) -> Gateway { gateway_at(token, intents, String.from("wss://gateway.discord.gg/?v=10&encoding=json")) }
+
+// A gateway at another address, such as a test server.
+pub fn gateway_at(token: String, intents: i64, address: String) -> Gateway {
+    let mut none = websocket.connect(String.new());
+    none.error = String.from("not connected yet");
+    Gateway {
+        ok: token.len() > 0,
+        error: String.new(),
+        user_id: String.new(),
+        application_id: String.new(),
+        attempts: 10,
+        token: token,
+        intents: intents,
+        address: address,
+        ws: none,
+        connected: false,
+        ready: false,
+        interval: 0,
+        next_beat: 0,
+        hello_by: 0,
+        acked: true,
+        seq: 0,
+        has_seq: false,
+        session: String.new(),
+        resume_at: String.new(),
+        failures: 0,
+        retry_at: 0,
+        presence: String.new(),
+        shard_id: 0,
+        shard_count: 1,
+        local: 1,
+        together: 1,
+        outbox: deque.new(),
+        minute: 0,
+        sent: 0,
+        aside: deque.new(),
+        remote: false,
+        inbox: -1,
+        lines: Vec.new(),
+    }
+}
+
+// The shard that a server's events go to.
+pub fn shard_of(guild_id: String, count: i64) -> i64 {
+    if count < 2 { return 0; }
+    (permissions.parse(guild_id) / 4194304 % count as u64) as i64
+}
+
+impl Gateway {
+    // This gateway as shard `id` (from 0) of `count`: for a program that runs
+    // one shard, next to others that run the rest.
+    pub fn shard(&self, id: i64, count: i64) -> Gateway { self.shards(id, 1, count, 1) }
+
+    // This gateway as the shards `first` to `first + n - 1` of `count`, each
+    // with a connection of its own; only inside `run`. `together` is
+    // `max_concurrency` of `Client.gateway_info`: how many may log in within
+    // the same five seconds.
+    pub fn shards(&self, first: i64, n: i64, count: i64, together: i64) -> Gateway {
+        let mut g = self;
+        g.shard_id = first;
+        g.shard_count = count;
+        g.local = n;
+        g.together = together;
+        if first < 0 || n < 1 || first + n > count || together < 1 {
+            g.ok = false;
+            g.error = k("the shard numbers are not valid");
+        }
+        g
+    }
+
+    fn open(&mut self) -> bool {
+        let mut target = self.address;
+        // After some failures the first address: that one may resume too.
+        if self.session.len() > 0 && self.resume_at.len() > 0 && self.failures < 3 { target = self.resume_at; }
+        self.ws = websocket.connect(target);
+        self.connected = self.ws.ok;
+        self.ready = false;
+        self.interval = 0;
+        self.acked = true;
+        self.hello_by = ticks() + 20000;
+        self.minute = 0;
+        self.connected
+    }
+
+    fn hang_up(&mut self, code: i64) {
+        self.ws.close(code);
+        self.connected = false;
+        self.ready = false;
+    }
+
+    // The connection failed: try again later, and later after each failure,
+    // up to 30 seconds.
+    fn failed(&mut self) {
+        self.connected = false;
+        self.ready = false;
+        self.failures += 1;
+        let mut pause: i64 = 1000;
+        let mut n: u64 = 1;
+        while n < self.failures && pause < 30000 {
+            pause = pause * 2;
+            n += 1;
+        }
+        if pause > 30000 { pause = 30000; }
+        self.retry_at = ticks() + pause;
+    }
+
+    fn beat(&mut self) -> bool {
+        let mut body = json.object().set_int(String.from("op"), 1);
+        if self.has_seq { body = body.set_int(String.from("d"), self.seq); } else { body = body.set_null(String.from("d")); }
+        self.acked = false;
+        self.next_beat = ticks() + self.interval;
+        self.ws.send(body.end())
+    }
+
+    fn log_in(&mut self) -> bool {
+        if self.session.len() > 0 && self.has_seq {
+            let d = json.object().set_string(String.from("token"), self.token).set_string(String.from("session_id"), self.session).set_int(String.from("seq"), self.seq).end();
+            return self.ws.send(json.object().set_int(String.from("op"), 6).set_raw(String.from("d"), d).end());
+        }
+        let props = json.object().set_string(String.from("os"), String.from("linux")).set_string(String.from("browser"), String.from("train-discord")).set_string(String.from("device"), String.from("train-discord")).end();
+        let mut d = json.object().set_string(String.from("token"), self.token).set_int(String.from("intents"), self.intents).set_raw(String.from("properties"), props);
+        if self.shard_count > 1 { d = d.set_raw(k("shard"), numbers(Vec.from([self.shard_id, self.shard_count]))); }
+        if self.presence.len() > 0 { d = d.set_raw(String.from("presence"), self.presence); }
+        self.ws.send(json.object().set_int(String.from("op"), 2).set_raw(String.from("d"), d.end()).end())
+    }
+
+    fn stop(&mut self, why: String) -> Arrival {
+        if self.connected { self.hang_up(1000); }
+        self.ok = false;
+        self.error = why;
+        self.stopped()
+    }
+
+    fn stopped(&self) -> Arrival {
+        let mut a = nothing();
+        a.closed = true;
+        a.error = self.error;
+        if a.error.len() == 0 { a.error = String.from("the bot token is empty"); }
+        a
+    }
+
+    // Send what waits, as far as Discord's limit lets it: 120 messages a
+    // minute, of which some are left for heartbeats. False when the
+    // connection is gone.
+    fn flush(&mut self) -> bool {
+        if !self.ready || self.outbox.is_empty() { return true; }
+        let now = ticks();
+        if now - self.minute >= 60000 {
+            self.minute = now;
+            self.sent = 0;
+        }
+        while self.sent < 110 {
+            match self.outbox.pop_front() {
+                Option.Some(text) => {
+                    self.sent += 1;
+                    if !self.ws.send(text) { return false; }
+                }
+                Option.None => { return true; }
+            }
+        }
+        true
+    }
+
+    // Keep the connection, until an event arrives or `timeout_ms` passes.
+    fn step(&mut self, timeout_ms: i64) -> Arrival {
+        let deadline = ticks() + timeout_ms;
+        loop {
+            if !self.ok { return self.stopped(); }
+            let mut now = ticks();
+            if !self.connected {
+                if now < self.retry_at {
+                    let mut pause = self.retry_at - now;
+                    if timeout_ms >= 0 && deadline - now < pause {
+                        if deadline > now { libc.sleep_ms((deadline - now) as u64); }
+                        return quiet();
+                    }
+                    libc.sleep_ms(pause as u64);
+                }
+                if !self.open() {
+                    self.failed();
+                    if self.attempts > 0 && self.failures >= self.attempts { return self.stop("cannot reach the gateway: {self.ws.error}"); }
+                }
+                continue;
+            }
+            // Heartbeats.
+            if self.interval == 0 && now >= self.hello_by {
+                self.hang_up(1000);
+                self.failed();
+                continue;
+            }
+            if self.interval > 0 && now >= self.next_beat {
+                if !self.acked {
+                    // The server stopped answering: a dead connection. Start again and resume.
+                    self.hang_up(4000);
+                    self.failed();
+                    continue;
+                }
+                if !self.beat() {
+                    self.failed();
+                    continue;
+                }
+            }
+            if !self.flush() {
+                self.failed();
+                continue;
+            }
+            let mut wait: i64 = self.hello_by - now;
+            if self.interval > 0 { wait = self.next_beat - now; }
+            if !self.outbox.is_empty() && self.ready && wait > 500 { wait = 500; }
+            if timeout_ms >= 0 && deadline - now < wait { wait = deadline - now; }
+            if wait < 0 { wait = 0; }
+            let m = self.ws.next(wait);
+            if m.timed_out {
+                now = ticks();
+                if timeout_ms >= 0 && now >= deadline { return quiet(); }
+                continue;
+            }
+            if m.closed {
+                self.connected = false;
+                let c = m.code;
+                if c == 4004 { return self.stop(String.from("Discord refused the bot token")); }
+                if c == 4013 { return self.stop(String.from("the intents are not valid")); }
+                if c == 4014 { return self.stop(String.from("an intent is not switched on for this bot in the Developer Portal")); }
+                if c == 4010 || c == 4011 || c == 4012 { return self.stop("Discord closed the gateway for good: {m.reason}"); }
+                // 4007 and 4009: the session cannot be resumed.
+                if c == 4007 || c == 4009 { self.forget_session(); }
+                self.failed();
+                continue;
+            }
+            if m.binary { continue; }
+            let f = wire.read(m.text);
+            if !f.ok { continue; }
+            if f.seq >= 0 {
+                self.seq = f.seq;
+                self.has_seq = true;
+            }
+            if f.op == 10 {
+                self.interval = json.parse(f.data).int(String.from("heartbeat_interval"));
+                if self.interval < 1000 { self.interval = 1000; }
+                // The first heartbeat comes after a random part of the interval.
+                self.next_beat = ticks() + self.interval * random_byte() / 256;
+                self.acked = true;
+                if !self.log_in() { self.failed(); }
+                continue;
+            }
+            if f.op == 11 {
+                self.acked = true;
+                continue;
+            }
+            if f.op == 1 {
+                if !self.beat() { self.failed(); }
+                continue;
+            }
+            if f.op == 7 {
+                // The server asks for a new connection; the session carries on.
+                self.hang_up(4000);
+                continue;
+            }
+            if f.op == 9 {
+                // The session is invalid; `d` says whether it can be resumed.
+                // Discord asks for a wait of one to five seconds.
+                if f.data != String.from("true") { self.forget_session(); }
+                self.hang_up(4000);
+                self.retry_at = ticks() + 1000 + random_byte() * 15;
+                continue;
+            }
+            if f.op != 0 { continue; }
+            if f.kind == String.from("READY") { self.greet(f.data); }
+            if f.kind == String.from("RESUMED") {
+                self.failures = 0;
+                self.ready = true;
+            }
+            let mut a = nothing();
+            a.ok = true;
+            a.kind = f.kind;
+            a.body = f.data;
+            return a;
+        }
+    }
+
+    fn forget_session(&mut self) {
+        self.session = String.new();
+        self.has_seq = false;
+    }
+
+    // Take in the `READY` event.
+    fn greet(&mut self, body: String) {
+        let data = json.parse(body);
+        self.session = data.text(String.from("session_id"));
+        self.user_id = data.text(String.from("user.id"));
+        self.application_id = data.text(String.from("application.id"));
+        self.failures = 0;
+        self.ready = true;
+        // Where to resume: a `wss://` address of Discord's, or the test
+        // server's own scheme when the gateway is not secure.
+        let given = data.text(String.from("resume_gateway_url"));
+        let parsed = websocket.parse(given);
+        let base = websocket.parse(self.address);
+        self.resume_at = String.new();
+        if parsed.ok && (parsed.secure || !base.secure) {
+            self.resume_at.push_str(given);
+            if given.byte(given.len() - 1) != 47 { self.resume_at.push('/'); }
+            self.resume_at.push_str("?v=10&encoding=json");
+        }
+    }
+
+    // The next event, from the connection or from the workers of `run`.
+    fn pull(&mut self, timeout_ms: i64) -> Event {
+        if !self.remote {
+            if self.ok && self.local > 1 { self.stop(k("more than one shard needs `discord.run`")); }
+            return event_of(self.step(timeout_ms), self.shard_id);
+        }
+        if !self.ok { return event_of(self.stopped(), 0); }
+        let p = wire.take(self.inbox, timeout_ms);
+        if !p.arrived { return event_of(quiet(), 0); }
+        // `SHARD KIND` on the first line, then the body.
+        let mut at: u64 = 0;
+        while p.text.byte(at) != 32 { at += 1; }
+        let mut line = at;
+        while p.text.byte(line) != 10 { line += 1; }
+        let mut a = nothing();
+        a.kind = p.text.slice(at + 1, line);
+        a.body = p.text.slice(line + 1, p.text.len());
+        if a.kind == k("CLOSED") {
+            self.ok = false;
+            self.error = a.body;
+            return event_of(self.stopped(), 0);
+        }
+        a.ok = true;
+        let e = event_of(a, permissions.parse(p.text.slice(0, at)) as i64);
+        if e.is(k("READY")) {
+            self.user_id = e.text(k("user.id"));
+            self.application_id = e.text(k("application.id"));
+        }
+        e
+    }
+
+    // Wait up to `timeout_ms` for the next event; a negative time waits for
+    // ever. Outside `run` this is also what keeps the bot online: heartbeats
+    // are sent and a lost connection is made again and resumed in here, so
+    // call it in a loop and do not stay away for longer than a few seconds.
+    pub fn next(&mut self, timeout_ms: i64) -> Event {
+        if !self.aside.is_empty() {
+            self.keep_alive();
+            match self.aside.pop_front() {
+                Option.Some(e) => { return e; }
+                Option.None => {}
+            }
+        }
+        self.pull(timeout_ms)
+    }
+
+    // Keep the bot online during long work outside `run`: call it every few
+    // seconds. It sends a heartbeat when one is due and returns at once;
+    // events that arrive are kept for `next`. False when the gateway has
+    // stopped for good. Inside `run` it is not needed and does nothing.
+    pub fn keep_alive(&mut self) -> bool {
+        let mut n: u64 = 0;
+        while self.ok && !self.remote && n < 1000 {
+            let e = self.pull(0);
+            if e.timed_out { break; }
+            self.put_aside(e);
+            n += 1;
+        }
+        self.ok
+    }
+
+    fn put_aside(&mut self, e: Event) {
+        // shortcut: 10000 events may wait here, then the oldest is dropped; raise it when a bot waits for minutes on a busy server.
+        if self.aside.len() >= 10000 { self.aside.pop_front(); }
+        self.aside.push_back(e);
+    }
+
+    // Wait up to `timeout_ms` for an event that `wanted` accepts: an answer,
+    // a button press, a reaction. Other events that arrive in the meantime
+    // are kept, and `next` gives them afterwards in their order; events from
+    // before the call are not looked at. The result has `timed_out` or
+    // `closed` when it did not come. Nobody else is answered while this
+    // waits: see `waits` for a bot that many people use at once.
+    pub fn wait_for(&mut self, wanted: fn (Event) -> bool, timeout_ms: i64) -> Event {
+        let deadline = ticks() + timeout_ms;
+        loop {
+            let mut left: i64 = -1;
+            if timeout_ms >= 0 {
+                left = deadline - ticks();
+                if left < 0 { left = 0; }
+            }
+            let e = self.pull(left);
+            if !e.ok || wanted(e) { return e; }
+            self.put_aside(e);
+        }
+    }
+
+    // Wait for the next message of one person in one channel.
+    pub fn wait_message(&mut self, channel_id: String, user_id: String, timeout_ms: i64) -> Event {
+        self.wait_for(|e| e.is_message() && e.channel_id() == channel_id && e.user_id() == user_id, timeout_ms)
+    }
+
+    // Wait for a button or menu on a message; an empty `user_id` is anybody.
+    // It has to be answered like every interaction.
+    pub fn wait_component(&mut self, message_id: String, user_id: String, timeout_ms: i64) -> Event {
+        self.wait_for(|e| (e.is_button() || e.is_select()) && e.text(String.from("message.id")) == message_id && (user_id.len() == 0 || e.user_id() == user_id), timeout_ms)
+    }
+
+    // Wait for a reaction on a message; an empty `user_id` is anybody.
+    pub fn wait_reaction(&mut self, message_id: String, user_id: String, timeout_ms: i64) -> Event {
+        self.wait_for(|e| e.is_reaction() && e.message_id() == message_id && (user_id.len() == 0 || e.user_id() == user_id), timeout_ms)
+    }
+
+    // ---- telling Discord something ----
+
+    // Send a gateway message on shard `to`, or on every shard for -1.
+    fn tell(&mut self, to: i64, op: i64, d: String) -> bool {
+        if !self.ok { return false; }
+        if self.remote {
+            let mut good = true;
+            let mut i: i64 = 0;
+            while i < self.local {
+                if to < 0 || to == self.shard_id + i { good = wire.post(self.lines[i as u64], "{op} {d}") && good; }
+                i += 1;
+            }
+            return good;
+        }
+        // The presence also belongs to every later login.
+        if op == 3 { self.presence = d; }
+        if op == 3 && !self.ready { return true; }
+        self.outbox.push_back(json.object().set_int(k("op"), op).set_raw(k("d"), d).end());
+        if self.flush() { return true; }
+        self.failed();
+        false
+    }
+
+    // Show a status under the bot's name. `status` is `online`, `idle`,
+    // `dnd` or `invisible`; `activity` is the text (empty for none), shown
+    // as "Playing …" for `kind` 0, "Listening to …" for 2, "Watching …"
+    // for 3, as written for 4 and "Competing in …" for 5. Set before the
+    // first `next`, it is sent with the login; later, at once.
+    pub fn set_presence(&mut self, status: String, activity: String, kind: i64) -> bool {
+        let mut list = json.array();
+        if activity.len() > 0 {
+            let mut a = json.object().set_string(String.from("name"), activity).set_int(String.from("type"), kind);
+            if kind == 4 { a = a.set_string(String.from("state"), activity); }
+            list = list.add_raw(a.end());
+        }
+        self.set_activities(status, list.end())
+    }
+
+    // "Streaming …" with a link to Twitch or YouTube.
+    pub fn set_streaming(&mut self, title: String, address: String) -> bool {
+        self.set_activities(k("online"), json.array().add_raw(json.object().set_string(k("name"), title).set_int(k("type"), 1).set_string(k("url"), address).end()).end())
+    }
+
+    // The whole list of activities as JSON text, with `state` and the other
+    // fields that Discord takes from bots.
+    pub fn set_activities(&mut self, status: String, activities: String) -> bool {
+        // Discord wants to know since when the bot is idle.
+        let mut since = k("null");
+        if status == k("idle") { since = num(time.now_ms()); }
+        self.tell(-1, 3, json.object().set_raw(String.from("since"), since).set_raw(String.from("activities"), activities).set_string(String.from("status"), status).set_bool(String.from("afk"), false).end())
+    }
+
+    // Ask for the members of a server whose names begin with `query`, at most
+    // `limit`; both empty and 0 ask for all of them, which needs the Server
+    // Members intent. They come as `GUILD_MEMBERS_CHUNK` events of up to 1000
+    // members, which the cache takes in.
+    pub fn request_members(&mut self, guild_id: String, query: String, limit: i64) -> bool {
+        if !is_id(guild_id) { return false; }
+        self.tell(shard_of(guild_id, self.shard_count), 8, json.object().set_string(k("guild_id"), guild_id).set_string(k("query"), query).set_int(k("limit"), limit).end())
+    }
+
+    // The same for up to 100 users by their ids.
+    pub fn request_users(&mut self, guild_id: String, user_ids: Vec<String>) -> bool {
+        if !is_id(guild_id) { return false; }
+        self.tell(shard_of(guild_id, self.shard_count), 8, json.object().set_string(k("guild_id"), guild_id).set_raw(k("user_ids"), strings(user_ids)).end())
+    }
+
+    // Say that the bot is in a voice channel, or in none when `channel_id`
+    // is empty. Discord answers with `VOICE_STATE_UPDATE` and
+    // `VOICE_SERVER_UPDATE`, which a player such as Lavalink needs; this
+    // package sends no sound itself.
+    pub fn set_voice(&mut self, guild_id: String, channel_id: String, muted: bool, deaf: bool) -> bool {
+        if !is_id(guild_id) { return false; }
+        let mut place = k("null");
+        if channel_id.len() > 0 { place = json.quote(channel_id); }
+        self.tell(shard_of(guild_id, self.shard_count), 4, json.object().set_string(k("guild_id"), guild_id).set_raw(k("channel_id"), place).set_bool(k("self_mute"), muted).set_bool(k("self_deaf"), deaf).end())
+    }
+
+    // Any other gateway message: its number and its `d` as JSON text, for
+    // the shard of a server, or for every shard when `guild_id` is empty.
+    pub fn send(&mut self, guild_id: String, op: i64, d: String) -> bool {
+        if guild_id.len() == 0 { return self.tell(-1, op, d); }
+        self.tell(shard_of(guild_id, self.shard_count), op, d)
+    }
+
+    // Log out and close the connection. The gateway cannot be used again.
+    pub fn close(&mut self) {
+        if self.remote { self.halt(); }
+        if self.connected { self.hang_up(1000); }
+        self.ok = false;
+        self.error = String.from("closed");
+    }
+
+    fn halt(&self) {
+        for line in self.lines { wire.mark(line); }
+    }
+}
+
+fn quiet() -> Arrival {
+    let mut a = nothing();
+    a.timed_out = true;
+    a
+}
+
+fn random_byte() -> i64 {
+    let r = libc.entropy(1);
+    if r.len() == 1 { return r[0] as i64; }
+    128
+}
+
+fn event_of(a: Arrival, shard: i64) -> Event {
+    let mut e = no_event();
+    e.ok = a.ok;
+    e.timed_out = a.timed_out;
+    e.closed = a.closed;
+    e.error = a.error;
+    e.kind = a.kind;
+    e.shard = shard;
+    if a.ok { e.data = json.parse(a.body); }
+    e
+}
+
+// ---- staying online in the background ----
+
+// Run `body` while the gateway lives in the background: a thread for each
+// shard sends the heartbeats, connects again and collects events, however
+// long `body` takes with one of them. `body` gets a gateway to use as usual,
+// and its connection is closed when `body` returns.
+//
+//     discord.run(discord.gateway(token, intents), |g| {
+//         let mut gateway = g;
+//         loop {
+//             let e = gateway.next(-1);
+//             if e.closed { break; }
+//             ...
+//         }
+//     });
+pub fn run(gateway: Gateway, body: fn (Gateway)) {
+    let mut g = gateway;
+    let inbox = libc.make_pipe();
+    let mut ends: Vec<i32> = Vec.new();
+    let mut good = inbox.ok;
+    if g.ok {
+        let mut i: i64 = 0;
+        while i < g.local && good {
+            let p = libc.make_pipe();
+            good = p.ok;
+            if good {
+                ends.push(p.read_end);
+                g.lines.push(p.write_end);
+            }
+            i += 1;
+        }
+    }
+    if g.ok && !good {
+        g.ok = false;
+        g.error = k("cannot create a pipe");
+    }
+    if g.ok {
+        g.remote = true;
+        g.inbox = inbox.read_end;
+        hold(g, 0, inbox.write_end, ends, body);
+    } else {
+        body(g);
+    }
+    for fd in ends { libc.close_fd(fd); }
+    for fd in g.lines { libc.close_fd(fd); }
+    if inbox.ok {
+        libc.close_fd(inbox.read_end);
+        libc.close_fd(inbox.write_end);
+    }
+}
+
+// Start the worker of shard `i` and those after it, then run the body. A
+// handle cannot leave the function that spawned it, so each worker has a
+// call of its own.
+fn hold(g: Gateway, i: i64, out: i32, ends: Vec<i32>, body: fn (Gateway)) {
+    if i == g.local {
+        body(g);
+        // Empty the pipe until every worker has said that it stopped: one
+        // that waits for room in it would never end.
+        g.halt();
+        let mut left = g.local;
+        while left > 0 {
+            if wire.take(g.inbox, -1).is_mark { left -= 1; }
+        }
+        return;
+    }
+    let setup = json.object().set_string(k("token"), g.token).set_int(k("intents"), g.intents).set_string(k("address"), g.address).set_string(k("presence"), g.presence).set_int(k("attempts"), g.attempts as i64).set_int(k("shard"), g.shard_id + i).set_int(k("count"), g.shard_count).set_int(k("delay"), i / g.together * 5500).end();
+    wire.post(g.lines[i as u64], setup);
+    let task = spawn tend(ends[i as u64], out);
+    hold(g, i + 1, out, ends, body);
+    await task;
+}
+
+// Keep one shard online. Its orders come through `line`: first how to log
+// in, then `OP JSON` to send on, and at last a mark to stop.
+async fn tend(line: i32, out: i32) -> i64 {
+    let setup = json.parse(wire.take(line, -1).text);
+    let mut g = gateway_at(setup.text(k("token")), setup.int(k("intents")), setup.text(k("address")));
+    g.presence = setup.text(k("presence"));
+    g.attempts = setup.int(k("attempts")) as u64;
+    g.shard_id = setup.int(k("shard"));
+    g.shard_count = setup.int(k("count"));
+    g.retry_at = ticks() + setup.int(k("delay"));
+    let mut told = false;
+    loop {
+        // An order waits at most this long. After a final stop there is
+        // nothing to do but wait for the mark.
+        let mut wait: i64 = 0;
+        if g.ok {
+            let a = g.step(200);
+            if a.ok { wire.post(out, "{g.shard_id} {a.kind}\n{a.body}"); }
+        } else {
+            if !told { wire.post(out, "{g.shard_id} CLOSED\n{g.error}"); }
+            told = true;
+            wait = -1;
+        }
+        let p = wire.take(line, wait);
+        if p.is_mark { break; }
+        if p.arrived {
+            let mut at: u64 = 0;
+            while p.text.byte(at) != 32 { at += 1; }
+            g.tell(-1, permissions.parse(p.text.slice(0, at)) as i64, p.text.slice(at + 1, p.text.len()));
+        }
+    }
+    g.close();
+    wire.mark(out);
+    0
+}

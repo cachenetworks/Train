@@ -11,13 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        part: [all, discord]
+        on:
           - { os: ubuntu-24.04, platform: linux-x86_64, archive: tar.gz, backends: 'native clang', sha256: 'b31b879ab0d598a62611235518856fec6ffd5543bc4c7cff30b9b54db568ee21' }
           - { os: macos-latest, platform: macos-aarch64, archive: tar.gz, backends: clang, sha256: '495a80e9900a38108dbe3550a10ebd45c8ddad3d39fead20f108b583c30f9983' }
           - { os: macos-15-intel, platform: macos-x86_64, archive: tar.gz, backends: clang, sha256: 'e986ca2ac0ed492a470f2b2047e30894d5545a3781a97dbb80c02a16c05d7083' }
           - { os: windows-latest, platform: windows-x86_64, archive: zip, backends: clang, sha256: '2dd4c9891228ab00dfadf2433aea202a1126a20521b5d66e0d78e187532c69a3' }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    runs-on: ${{ matrix.on.os }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -27,20 +28,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          name="train-2.5.13-${{ matrix.platform }}.${{ matrix.archive }}"
+          name="train-2.5.13-${{ matrix.on.platform }}.${{ matrix.on.archive }}"
           gh release download v2.5.13 --repo cachenetworks/Train --pattern "$name" --pattern "$name.sha256"
           actual="$(openssl dgst -sha256 -r "$name" | cut -d' ' -f1)"
-          [[ "$actual" == "${{ matrix.sha256 }}" ]]
+          [[ "$actual" == "${{ matrix.on.sha256 }}" ]]
           [[ "$actual" == "$(cut -d' ' -f1 "$name.sha256" | tr -d '\r')" ]]
           case "$name" in *.zip) 7z x "$name" > /dev/null ;; *) tar -xzf "$name" ;; esac
-          T="$PWD/train-2.5.13-${{ matrix.platform }}/bin/train"
+          T="$PWD/train-2.5.13-${{ matrix.on.platform }}/bin/train"
           if [[ "${{ runner.os }}" == "Windows" ]]; then T="$T.exe"; fi
           "$T" version
           echo "TRAIN=$T" >> "$GITHUB_ENV"
+      - name: Discord, with a pretend Discord on this machine
+        if: matrix.part == 'discord'
+        run: bash packages/essential/test.sh "$TRAIN" ${{ matrix.on.backends }} --discord
       - name: Independent packages and consumers
-        run: bash packages/essential/test.sh "$TRAIN" ${{ matrix.backends }}
+        if: matrix.part == 'all'
+        run: bash packages/essential/test.sh "$TRAIN" ${{ matrix.on.backends }}
       - name: SQLite, OpenSSL and zlib on Linux LLVM
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'all'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev libssl-dev zlib1g-dev
@@ -50,10 +55,10 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror packages/essential/compression/tests/zlib-abi.c -lz -o "$RUNNER_TEMP/zlib-abi"
           "$RUNNER_TEMP/zlib-abi"
       - name: HTTP server real loopback (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'all'
         run: bash packages/essential/test.sh "$TRAIN" native clang --http
       - name: Redis and Valkey, real servers (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'all'
         run: |
           docker run -d -p 127.0.0.1:6401:6379 redis:7.4
           docker run -d -p 127.0.0.1:6402:6379 valkey/valkey:8.0

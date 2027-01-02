@@ -1,0 +1,274 @@
+carriage discord.objects;
+
+board discord.permissions;
+board json;
+
+// Discord's objects as plain structs. `Event.message()`, `Event.member()`
+// and the cache give them; to read one from a `Reply`, pass its document
+// and a node:
+//
+//     let r = bot.user(id);
+//     let u = objects.user(r.data, r.data.root());
+//
+// A field Discord did not send is empty, 0 or false. Everything else Discord
+// sends stays within reach through the document itself.
+
+fn t(d: json.Doc, node: i64, key: str) -> String { d.as_string(d.get(node, String.from(key))) }
+fn n(d: json.Doc, node: i64, key: str) -> i64 { d.as_int(d.get(node, String.from(key))) }
+fn b(d: json.Doc, node: i64, key: str) -> bool { d.as_bool(d.get(node, String.from(key))) }
+
+pub struct User {
+    pub id: String,
+    // The unique name, such as `ada`.
+    pub name: String,
+    // The name people see: the display name, or `name` without one.
+    pub display: String,
+    // The hash of the picture; `format.avatar` makes it an address.
+    pub avatar: String,
+    pub bot: bool,
+}
+
+pub fn user(d: json.Doc, node: i64) -> User {
+    let name = t(d, node, "username");
+    let mut display = t(d, node, "global_name");
+    if display.len() == 0 { display = name; }
+    User { id: t(d, node, "id"), name: name, display: display, avatar: t(d, node, "avatar"), bot: b(d, node, "bot") }
+}
+
+pub struct Member {
+    pub user: User,
+    pub guild_id: String,
+    pub nick: String,
+    pub avatar: String,
+    // Ids of the member's roles, without the one everybody has.
+    pub roles: Vec<String>,
+    pub joined_at: String,
+    // Until when the member is timed out, in ISO 8601; empty for not.
+    pub timeout_until: String,
+    // True until the member has accepted the server's rules.
+    pub pending: bool,
+    // In interactions: what the member may do in that channel. 0 elsewhere.
+    pub permissions: u64,
+}
+
+// `user_node` is where the user is when it is not inside the member, as in
+// a message, and -1 otherwise.
+pub fn member(d: json.Doc, node: i64, user_node: i64) -> Member {
+    let mut who = d.get(node, String.from("user"));
+    if who < 0 { who = user_node; }
+    let mut roles: Vec<String> = Vec.new();
+    let mut r = d.first_child(d.get(node, String.from("roles")));
+    while r >= 0 {
+        roles.push(d.as_string(r));
+        r = d.next_sibling(r);
+    }
+    Member {
+        user: user(d, who),
+        guild_id: t(d, node, "guild_id"),
+        nick: t(d, node, "nick"),
+        avatar: t(d, node, "avatar"),
+        roles: roles,
+        joined_at: t(d, node, "joined_at"),
+        timeout_until: t(d, node, "communication_disabled_until"),
+        pending: b(d, node, "pending"),
+        permissions: permissions.parse(t(d, node, "permissions")),
+    }
+}
+
+impl Member {
+    // The name people see in the server.
+    pub fn name(&self) -> String {
+        if self.nick.len() > 0 { return self.nick; }
+        self.user.display
+    }
+
+    pub fn has_role(&self, role_id: String) -> bool {
+        for r in self.roles {
+            if r == role_id { return true; }
+        }
+        false
+    }
+}
+
+pub struct Role {
+    pub id: String,
+    pub guild_id: String,
+    pub name: String,
+    pub color: i64,
+    pub position: i64,
+    pub permissions: u64,
+    // Shown apart from the other members.
+    pub hoist: bool,
+    // Belongs to a bot or an integration, so nobody can give it.
+    pub managed: bool,
+    pub mentionable: bool,
+}
+
+pub fn role(d: json.Doc, node: i64, guild_id: String) -> Role {
+    Role {
+        id: t(d, node, "id"),
+        guild_id: guild_id,
+        name: t(d, node, "name"),
+        color: n(d, node, "color"),
+        position: n(d, node, "position"),
+        permissions: permissions.parse(t(d, node, "permissions")),
+        hoist: b(d, node, "hoist"),
+        managed: b(d, node, "managed"),
+        mentionable: b(d, node, "mentionable"),
+    }
+}
+
+// What a channel changes for one role (`kind` 0) or member (`kind` 1).
+pub struct Overwrite {
+    pub id: String,
+    pub kind: i64,
+    pub allow: u64,
+    pub deny: u64,
+}
+
+pub struct Channel {
+    pub id: String,
+    pub guild_id: String,
+    // The category of a channel, or the channel of a thread.
+    pub parent_id: String,
+    // 0 text, 1 direct message, 2 voice, 4 category, 5 announcements,
+    // 10 to 12 threads, 13 stage, 15 forum, 16 media.
+    pub kind: i64,
+    pub name: String,
+    pub topic: String,
+    pub position: i64,
+    pub nsfw: bool,
+    // Seconds a member waits between messages.
+    pub slowmode: i64,
+    pub overwrites: Vec<Overwrite>,
+}
+
+pub fn channel(d: json.Doc, node: i64) -> Channel {
+    let mut list: Vec<Overwrite> = Vec.new();
+    let mut o = d.first_child(d.get(node, String.from("permission_overwrites")));
+    while o >= 0 {
+        list.push(Overwrite { id: t(d, o, "id"), kind: n(d, o, "type"), allow: permissions.parse(t(d, o, "allow")), deny: permissions.parse(t(d, o, "deny")) });
+        o = d.next_sibling(o);
+    }
+    Channel {
+        id: t(d, node, "id"),
+        guild_id: t(d, node, "guild_id"),
+        parent_id: t(d, node, "parent_id"),
+        kind: n(d, node, "type"),
+        name: t(d, node, "name"),
+        topic: t(d, node, "topic"),
+        position: n(d, node, "position"),
+        nsfw: b(d, node, "nsfw"),
+        slowmode: n(d, node, "rate_limit_per_user"),
+        overwrites: list,
+    }
+}
+
+impl Channel {
+    pub fn is_thread(&self) -> bool { self.kind >= 10 && self.kind <= 12 }
+    pub fn is_voice(&self) -> bool { self.kind == 2 || self.kind == 13 }
+}
+
+pub struct Guild {
+    pub id: String,
+    pub name: String,
+    pub owner_id: String,
+    pub icon: String,
+    // Known from the gateway only; 0 elsewhere.
+    pub member_count: i64,
+}
+
+pub fn guild(d: json.Doc, node: i64) -> Guild {
+    Guild { id: t(d, node, "id"), name: t(d, node, "name"), owner_id: t(d, node, "owner_id"), icon: t(d, node, "icon"), member_count: n(d, node, "member_count") }
+}
+
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    // The media type, such as `image/png`.
+    pub kind: String,
+    pub size: i64,
+    pub url: String,
+}
+
+pub fn attachment(d: json.Doc, node: i64) -> Attachment {
+    Attachment { id: t(d, node, "id"), name: t(d, node, "filename"), description: t(d, node, "description"), kind: t(d, node, "content_type"), size: n(d, node, "size"), url: t(d, node, "url") }
+}
+
+pub struct Message {
+    pub id: String,
+    pub channel_id: String,
+    pub guild_id: String,
+    pub author: User,
+    pub content: String,
+    pub sent_at: String,
+    // Empty when the message was never edited.
+    pub edited_at: String,
+    // 0 for an ordinary message, 19 for a reply, 20 for the answer to a
+    // slash command; Discord's other numbers are notices such as "joined".
+    pub kind: i64,
+    // The message this one answers, or empty.
+    pub reply_to: String,
+    // Set when a webhook wrote it.
+    pub webhook_id: String,
+    pub pinned: bool,
+    pub mentions_everyone: bool,
+    pub mentions: Vec<User>,
+    pub attachments: Vec<Attachment>,
+}
+
+pub fn message(d: json.Doc, node: i64) -> Message {
+    let mut mentions: Vec<User> = Vec.new();
+    let mut c = d.first_child(d.get(node, String.from("mentions")));
+    while c >= 0 {
+        mentions.push(user(d, c));
+        c = d.next_sibling(c);
+    }
+    let mut files: Vec<Attachment> = Vec.new();
+    c = d.first_child(d.get(node, String.from("attachments")));
+    while c >= 0 {
+        files.push(attachment(d, c));
+        c = d.next_sibling(c);
+    }
+    let reference = d.get(node, String.from("message_reference"));
+    let mut reply_to = String.new();
+    // Type 1 is a forwarded message, not an answer.
+    if n(d, reference, "type") == 0 { reply_to = t(d, reference, "message_id"); }
+    Message {
+        id: t(d, node, "id"),
+        channel_id: t(d, node, "channel_id"),
+        guild_id: t(d, node, "guild_id"),
+        author: user(d, d.get(node, String.from("author"))),
+        content: t(d, node, "content"),
+        sent_at: t(d, node, "timestamp"),
+        edited_at: t(d, node, "edited_timestamp"),
+        kind: n(d, node, "type"),
+        reply_to: reply_to,
+        webhook_id: t(d, node, "webhook_id"),
+        pinned: b(d, node, "pinned"),
+        mentions_everyone: b(d, node, "mention_everyone"),
+        mentions: mentions,
+        attachments: files,
+    }
+}
+
+pub struct Reaction {
+    pub user_id: String,
+    pub channel_id: String,
+    pub message_id: String,
+    pub guild_id: String,
+    // As `Client.react` takes it: the character, or `name:id`.
+    pub emoji: String,
+}
+
+pub fn reaction(d: json.Doc, node: i64) -> Reaction {
+    let e = d.get(node, String.from("emoji"));
+    let mut emoji = t(d, e, "name");
+    let id = t(d, e, "id");
+    if id.len() > 0 {
+        emoji.push(':');
+        emoji.push_str(id);
+    }
+    Reaction { user_id: t(d, node, "user_id"), channel_id: t(d, node, "channel_id"), message_id: t(d, node, "message_id"), guild_id: t(d, node, "guild_id"), emoji: emoji }
+}

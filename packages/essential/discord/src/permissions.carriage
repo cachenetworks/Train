@@ -1,0 +1,239 @@
+carriage discord.permissions;
+
+board discord.objects;
+
+// Permissions are sets of bits in a `u64`. Train has no bitwise operators,
+// so `join`, `both` and `without` do the work of `|`, `&` and `& ~`.
+//
+//     let wanted = permissions.join(permissions.kick_members(), permissions.ban_members());
+//     if permissions.allows(e.permissions(), wanted) { ... }
+
+pub fn create_invites() -> u64 { 1 }
+pub fn kick_members() -> u64 { 2 }
+pub fn ban_members() -> u64 { 4 }
+pub fn administrator() -> u64 { 8 }
+pub fn manage_channels() -> u64 { 16 }
+pub fn manage_server() -> u64 { 32 }
+pub fn add_reactions() -> u64 { 64 }
+pub fn view_audit_log() -> u64 { 128 }
+pub fn priority_speaker() -> u64 { 256 }
+pub fn stream() -> u64 { 512 }
+pub fn view_channel() -> u64 { 1024 }
+pub fn send_messages() -> u64 { 2048 }
+pub fn send_tts_messages() -> u64 { 4096 }
+pub fn manage_messages() -> u64 { 8192 }
+pub fn embed_links() -> u64 { 16384 }
+pub fn attach_files() -> u64 { 32768 }
+pub fn read_message_history() -> u64 { 65536 }
+pub fn mention_everyone() -> u64 { 131072 }
+pub fn use_external_emojis() -> u64 { 262144 }
+pub fn view_server_insights() -> u64 { 524288 }
+pub fn connect() -> u64 { 1048576 }
+pub fn speak() -> u64 { 2097152 }
+pub fn mute_members() -> u64 { 4194304 }
+pub fn deafen_members() -> u64 { 8388608 }
+pub fn move_members() -> u64 { 16777216 }
+pub fn use_voice_activity() -> u64 { 33554432 }
+pub fn change_nickname() -> u64 { 67108864 }
+pub fn manage_nicknames() -> u64 { 134217728 }
+pub fn manage_roles() -> u64 { 268435456 }
+pub fn manage_webhooks() -> u64 { 536870912 }
+pub fn manage_expressions() -> u64 { 1073741824 }
+pub fn use_commands() -> u64 { 2147483648 }
+pub fn request_to_speak() -> u64 { 4294967296 }
+pub fn manage_events() -> u64 { 8589934592 }
+pub fn manage_threads() -> u64 { 17179869184 }
+pub fn create_public_threads() -> u64 { 34359738368 }
+pub fn create_private_threads() -> u64 { 68719476736 }
+pub fn use_external_stickers() -> u64 { 137438953472 }
+pub fn send_messages_in_threads() -> u64 { 274877906944 }
+pub fn use_activities() -> u64 { 549755813888 }
+pub fn moderate_members() -> u64 { 1099511627776 }
+pub fn view_monetization() -> u64 { 2199023255552 }
+pub fn use_soundboard() -> u64 { 4398046511104 }
+pub fn create_expressions() -> u64 { 8796093022208 }
+pub fn create_events() -> u64 { 17592186044416 }
+pub fn use_external_sounds() -> u64 { 35184372088832 }
+pub fn send_voice_messages() -> u64 { 70368744177664 }
+pub fn set_voice_channel_status() -> u64 { 281474976710656 }
+pub fn send_polls() -> u64 { 562949953421312 }
+pub fn use_external_apps() -> u64 { 1125899906842624 }
+pub fn pin_messages() -> u64 { 2251799813685248 }
+pub fn bypass_slowmode() -> u64 { 4503599627370496 }
+
+// Discord's names for the bits, lowest first; empty where there is none.
+fn labels() -> Vec<String> {
+    let mut v: Vec<String> = Vec.new();
+    v.push(String.from("Create Invites"));
+    v.push(String.from("Kick Members"));
+    v.push(String.from("Ban Members"));
+    v.push(String.from("Administrator"));
+    v.push(String.from("Manage Channels"));
+    v.push(String.from("Manage Server"));
+    v.push(String.from("Add Reactions"));
+    v.push(String.from("View Audit Log"));
+    v.push(String.from("Priority Speaker"));
+    v.push(String.from("Stream"));
+    v.push(String.from("View Channel"));
+    v.push(String.from("Send Messages"));
+    v.push(String.from("Send TTS Messages"));
+    v.push(String.from("Manage Messages"));
+    v.push(String.from("Embed Links"));
+    v.push(String.from("Attach Files"));
+    v.push(String.from("Read Message History"));
+    v.push(String.from("Mention Everyone"));
+    v.push(String.from("Use External Emojis"));
+    v.push(String.from("View Server Insights"));
+    v.push(String.from("Connect"));
+    v.push(String.from("Speak"));
+    v.push(String.from("Mute Members"));
+    v.push(String.from("Deafen Members"));
+    v.push(String.from("Move Members"));
+    v.push(String.from("Use Voice Activity"));
+    v.push(String.from("Change Nickname"));
+    v.push(String.from("Manage Nicknames"));
+    v.push(String.from("Manage Roles"));
+    v.push(String.from("Manage Webhooks"));
+    v.push(String.from("Manage Expressions"));
+    v.push(String.from("Use Commands"));
+    v.push(String.from("Request to Speak"));
+    v.push(String.from("Manage Events"));
+    v.push(String.from("Manage Threads"));
+    v.push(String.from("Create Public Threads"));
+    v.push(String.from("Create Private Threads"));
+    v.push(String.from("Use External Stickers"));
+    v.push(String.from("Send Messages in Threads"));
+    v.push(String.from("Use Activities"));
+    v.push(String.from("Moderate Members"));
+    v.push(String.from("View Monetization"));
+    v.push(String.from("Use Soundboard"));
+    v.push(String.from("Create Expressions"));
+    v.push(String.from("Create Events"));
+    v.push(String.from("Use External Sounds"));
+    v.push(String.from("Send Voice Messages"));
+    v.push(String.from(""));
+    v.push(String.from("Set Voice Channel Status"));
+    v.push(String.from("Send Polls"));
+    v.push(String.from("Use External Apps"));
+    v.push(String.from("Pin Messages"));
+    v.push(String.from("Bypass Slowmode"));
+    v
+}
+
+// `op` 0 keeps the bits in both, 1 the bits in either, 2 the bits of `a`
+// that are not in `b`.
+fn combine(a: u64, b: u64, op: i64) -> u64 {
+    let mut out: u64 = 0;
+    let mut place: u64 = 1;
+    let mut x = a;
+    let mut y = b;
+    loop {
+        let p = x % 2 == 1;
+        let q = y % 2 == 1;
+        if (op == 0 && p && q) || (op == 1 && (p || q)) || (op == 2 && p && !q) { out += place; }
+        x = x / 2;
+        y = y / 2;
+        if x == 0 && y == 0 { return out; }
+        place = place * 2;
+    }
+}
+
+pub fn join(a: u64, b: u64) -> u64 { combine(a, b, 1) }
+pub fn both(a: u64, b: u64) -> u64 { combine(a, b, 0) }
+pub fn without(a: u64, b: u64) -> u64 { combine(a, b, 2) }
+
+// Every permission there is.
+pub fn all() -> u64 { 18446744073709551615 }
+
+// Whether every bit of `wanted` is in `set`.
+pub fn has(set: u64, wanted: u64) -> bool { both(set, wanted) == wanted }
+
+// Whether somebody with `set` may do `wanted`: they have it, or they are an
+// administrator.
+pub fn allows(set: u64, wanted: u64) -> bool { has(set, wanted) || has(set, administrator()) }
+
+// Discord sends permissions as decimal text. Bits above the 64th are
+// dropped, and text that is not a number is 0.
+pub fn parse(text: String) -> u64 {
+    let mut high: u64 = 0;
+    let mut low: u64 = 0;
+    let mut i: u64 = 0;
+    while i < text.len() {
+        let c = text.byte(i);
+        if c < 48 || c > 57 { return 0; }
+        low = low * 10 + (c - 48) as u64;
+        high = (high * 10 + low / 4294967296) % 4294967296;
+        low = low % 4294967296;
+        i += 1;
+    }
+    high * 4294967296 + low
+}
+
+pub fn text(set: u64) -> String {
+    let s: String = "{set}";
+    s
+}
+
+// The names of the permissions in `set`, such as `Ban Members`, to tell
+// people what they lack.
+pub fn names(set: u64) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut rest = set;
+    for name in labels() {
+        if rest % 2 == 1 && name.len() > 0 { out.push(name); }
+        rest = rest / 2;
+    }
+    out
+}
+
+fn holds(list: Vec<String>, id: String) -> bool {
+    for x in list {
+        if x == id { return true; }
+    }
+    false
+}
+
+// What a member may do in a server, before channels have their say. `roles`
+// are the server's roles and `member_roles` the ids of the member's; the
+// role everybody has carries the id of the server.
+pub fn in_guild(guild_id: String, is_owner: bool, member_roles: Vec<String>, roles: Vec<objects.Role>) -> u64 {
+    if is_owner { return all(); }
+    let mut set: u64 = 0;
+    for r in roles {
+        if r.id == guild_id || holds(member_roles, r.id) { set = join(set, r.permissions); }
+    }
+    if has(set, administrator()) { return all(); }
+    set
+}
+
+// What a member may do in a channel: `base` from `in_guild`, changed by the
+// channel's overwrites. Without View Channel nothing is left, and without
+// Send Messages (in text channels) neither are the permissions that need it.
+pub fn in_channel(base: u64, guild_id: String, user_id: String, member_roles: Vec<String>, overwrites: Vec<objects.Overwrite>) -> u64 {
+    if has(base, administrator()) { return all(); }
+    let mut set = base;
+    let mut allow: u64 = 0;
+    let mut deny: u64 = 0;
+    for o in overwrites {
+        if o.id == guild_id { set = join(without(set, o.deny), o.allow); }
+        else if o.kind == 0 && holds(member_roles, o.id) {
+            allow = join(allow, o.allow);
+            deny = join(deny, o.deny);
+        }
+    }
+    set = join(without(set, deny), allow);
+    for o in overwrites {
+        if o.kind == 1 && o.id == user_id { set = join(without(set, o.deny), o.allow); }
+    }
+    if !has(set, view_channel()) { return 0; }
+    if !has(set, send_messages()) {
+        set = without(set, mention_everyone() + send_tts_messages() + attach_files() + embed_links());
+    }
+    set
+}
+
+// What is left to a member who is timed out.
+pub fn timed_out(set: u64) -> u64 {
+    if has(set, administrator()) { return set; }
+    both(set, view_channel() + read_message_history())
+}

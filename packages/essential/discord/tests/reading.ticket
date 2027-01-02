@@ -1,0 +1,139 @@
+board discord;
+board discord.cache;
+board discord.objects;
+board discord.permissions;
+board discord.prefix;
+board json;
+
+// Events made by hand, read through the helpers, the cache and the typed
+// commands.
+
+fn t(text: str) -> String { String.from(text) }
+
+fn interaction(kind: i64, data: String) -> discord.Event {
+    discord.event(t("INTERACTION_CREATE"), "{{\"id\":\"1\",\"application_id\":\"9\",\"type\":{kind},\"token\":\"tok\",\"guild_id\":\"100\",\"channel_id\":\"7\",\"channel\":{{\"id\":\"7\",\"type\":0,\"name\":\"general\"}},\"locale\":\"nl\",\"app_permissions\":\"8\",\"member\":{{\"nick\":\"Lady A\",\"permissions\":\"2251799813685252\",\"roles\":[\"5\"],\"user\":{{\"id\":\"42\",\"username\":\"ada\",\"global_name\":\"Ada\"}}}},\"message\":{{\"id\":\"77\",\"channel_id\":\"7\",\"author\":{{\"id\":\"9\",\"username\":\"bot\",\"bot\":true}},\"content\":\"Sure?\"}},\"data\":{data}}}")
+}
+
+fn check_interactions() {
+    let c = interaction(2, t("{{\"id\":\"3\",\"name\":\"mod\",\"type\":1,\"resolved\":{{\"users\":{{\"50\":{{\"id\":\"50\",\"username\":\"bob\"}}}},\"members\":{{\"50\":{{\"nick\":\"Bobby\",\"roles\":[]}}}},\"attachments\":{{\"60\":{{\"id\":\"60\",\"filename\":\"a.png\",\"size\":12}}}}}},\"options\":[{{\"type\":2,\"name\":\"tag\",\"options\":[{{\"type\":1,\"name\":\"add\",\"options\":[{{\"type\":3,\"name\":\"name\",\"value\":\"x\"}},{{\"type\":4,\"name\":\"n\",\"value\":5}},{{\"type\":10,\"name\":\"f\",\"value\":1.5}},{{\"type\":5,\"name\":\"b\",\"value\":true}},{{\"type\":6,\"name\":\"who\",\"value\":\"50\"}},{{\"type\":11,\"name\":\"file\",\"value\":\"60\"}}]}}]}}]}}"));
+    assert(c.is_command() && !c.is_button() && c.command_name() == t("mod"));
+    assert(c.subcommand() == t("add") && c.subcommand_group() == t("tag"));
+    assert(c.option(t("name")) == t("x") && c.int_option(t("n")) == 5 && c.number_option(t("f")) == 1.5 && c.bool_option(t("b")));
+    assert(c.has_option(t("who")) && !c.has_option(t("add")) && !c.has_option(t("zzz")));
+    let bob = c.resolved_member(c.option(t("who")));
+    assert(bob.name() == t("Bobby") && bob.user.name == t("bob") && bob.guild_id == t("100"));
+    assert(c.resolved_file(c.option(t("file"))).name == t("a.png"));
+    assert(c.resolved_user(t("999")).id == String.new());
+    assert(c.user_id() == t("42") && c.user().display == t("Ada") && c.member().name() == t("Lady A"));
+    assert(permissions.has(c.permissions(), permissions.pin_messages()) && permissions.has(c.permissions(), permissions.ban_members()) && !permissions.has(c.permissions(), permissions.kick_members()));
+    assert(permissions.allows(c.app_permissions(), permissions.kick_members()));
+    assert(c.channel().name == t("general") && c.locale() == t("nl") && c.application_id() == t("9"));
+    // One subcommand without a group, and a plain command.
+    let one = interaction(2, t("{{\"name\":\"a\",\"options\":[{{\"type\":1,\"name\":\"s\"}}]}}"));
+    assert(one.subcommand() == t("s") && one.subcommand_group() == String.new() && !one.has_option(t("s")));
+    assert(interaction(2, t("{{\"name\":\"a\"}}")).subcommand() == String.new());
+    let typed = interaction(4, t("{{\"name\":\"a\",\"options\":[{{\"type\":3,\"name\":\"x\",\"value\":\"1\"}},{{\"type\":4,\"name\":\"y\",\"value\":\"12\",\"focused\":true}}]}}"));
+    assert(typed.is_autocomplete() && typed.focused() == t("y") && typed.option(typed.focused()) == t("12"));
+    let who = interaction(2, t("{{\"name\":\"Who\",\"type\":2,\"target_id\":\"50\",\"resolved\":{{\"users\":{{\"50\":{{\"id\":\"50\",\"username\":\"bob\"}}}}}}}}"));
+    assert(who.target_user().name == t("bob"));
+    let what = interaction(2, t("{{\"name\":\"Report\",\"type\":3,\"target_id\":\"70\",\"resolved\":{{\"messages\":{{\"70\":{{\"id\":\"70\",\"content\":\"spam\",\"author\":{{\"id\":\"50\"}}}}}}}}}}"));
+    assert(what.target_message().content == t("spam") && what.target_message().author.id == t("50"));
+    let button = interaction(3, t("{{\"component_type\":2,\"custom_id\":\"go\"}}"));
+    assert(button.is_button() && !button.is_select() && button.custom_id() == t("go") && button.is_at(t("77")) && button.is_at(t("7")) && !button.is_at(t("78")));
+    assert(button.message().id == t("77"));
+    let menu = interaction(3, t("{{\"component_type\":5,\"custom_id\":\"m\",\"values\":[\"50\",\"51\"]}}"));
+    assert(menu.is_select() && !menu.is_button() && menu.values().len() == 2 && menu.values()[1] == t("51"));
+    let form = interaction(5, t("{{\"custom_id\":\"f\",\"components\":[{{\"type\":18,\"component\":{{\"type\":4,\"custom_id\":\"a\",\"value\":\"hello\"}}}},{{\"type\":1,\"components\":[{{\"type\":4,\"custom_id\":\"b\",\"value\":\"old\"}}]}},{{\"type\":18,\"component\":{{\"type\":22,\"custom_id\":\"c\",\"values\":[\"x\"]}}}},{{\"type\":18,\"component\":{{\"type\":23,\"custom_id\":\"d\",\"value\":true}}}},{{\"type\":18,\"component\":{{\"type\":28,\"custom_id\":\"e\",\"value\":255}}}}]}}"));
+    assert(form.is_modal() && form.field(t("a")) == t("hello") && form.field(t("b")) == t("old") && form.field(t("z")) == String.new());
+    assert(form.field_values(t("c"))[0] == t("x") && form.field_checked(t("d")) && form.field_color(t("e")) == 255 && form.field_color(t("a")) == -1);
+}
+
+fn check_events_and_waits() {
+    let m = discord.event(t("MESSAGE_CREATE"), t("{{\"id\":\"8\",\"channel_id\":\"7\",\"guild_id\":\"100\",\"content\":\"hi\",\"type\":19,\"message_reference\":{{\"message_id\":\"6\"}},\"author\":{{\"id\":\"42\",\"username\":\"ada\",\"global_name\":null}},\"member\":{{\"roles\":[]}},\"mentions\":[{{\"id\":\"50\",\"username\":\"bob\"}}],\"attachments\":[{{\"id\":\"1\",\"filename\":\"x.png\",\"content_type\":\"image/png\",\"url\":\"https://x\"}}]}}"));
+    let msg = m.message();
+    assert(msg.reply_to == t("6") && msg.mentions[0].name == t("bob") && msg.attachments[0].kind == t("image/png") && msg.author.display == t("ada"));
+    assert(m.member().user.id == t("42") && m.member().guild_id == t("100"));
+    let r = discord.event(t("MESSAGE_REACTION_ADD"), t("{{\"user_id\":\"42\",\"channel_id\":\"7\",\"message_id\":\"8\",\"emoji\":{{\"id\":\"5\",\"name\":\"yes\"}}}}"));
+    assert(r.is_reaction() && r.user_id() == t("42") && r.message_id() == t("8") && r.reaction().emoji == t("yes:5"));
+    assert(!discord.event(t("X"), t("{{")).ok);
+    let mut w = discord.waits();
+    w.expect(t("a"), t("MESSAGE_CREATE"), t("42"), t("7"), 60000);
+    w.expect(t("b"), t("MESSAGE_REACTION_ADD"), String.new(), t("8"), 60000);
+    w.expect(t("c"), t("MESSAGE_CREATE"), t("42"), String.new(), -1);
+    assert(w.take(discord.event(t("MESSAGE_CREATE"), t("{{\"channel_id\":\"7\",\"author\":{{\"id\":\"43\"}}}}"))) == String.new());
+    assert(w.take(r) == t("b") && w.take(r) == String.new());
+    assert(w.take(m) == t("a") && w.take(m) == String.new());
+    let late = w.expired();
+    assert(late.len() == 1 && late[0] == t("c") && w.len() == 0);
+}
+
+fn check_cache() {
+    let mut c = cache.new();
+    c.max_members = 3;
+    c.max_messages = 2;
+    c.update(discord.event(t("GUILD_CREATE"), t("{{\"id\":\"100\",\"name\":\"Yard\",\"owner_id\":\"1\",\"member_count\":2,\"roles\":[{{\"id\":\"100\",\"name\":\"@everyone\",\"permissions\":\"68608\"}},{{\"id\":\"5\",\"name\":\"Mod\",\"permissions\":\"1099511627780\"}}],\"channels\":[{{\"id\":\"7\",\"type\":0,\"name\":\"general\",\"permission_overwrites\":[{{\"id\":\"100\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"}},{{\"id\":\"42\",\"type\":1,\"allow\":\"2048\",\"deny\":\"4\"}}]}},{{\"id\":\"8\",\"type\":0,\"permission_overwrites\":[{{\"id\":\"100\",\"type\":0,\"allow\":\"0\",\"deny\":\"1024\"}}]}}],\"threads\":[{{\"id\":\"9\",\"type\":11,\"parent_id\":\"7\"}}],\"members\":[{{\"user\":{{\"id\":\"42\",\"username\":\"ada\"}},\"roles\":[\"5\"]}},{{\"user\":{{\"id\":\"1\",\"username\":\"boss\"}},\"roles\":[]}}],\"voice_states\":[{{\"user_id\":\"42\",\"channel_id\":\"11\"}}]}}")));
+    assert(c.guild_list().len() == 1 && c.channels_of(t("100")).len() == 3 && c.roles_of(t("100")).len() == 2);
+    assert(c.voice_channel(t("100"), t("42")) == t("11"));
+    let server = c.permissions(t("100"), t("42"), String.new());
+    assert(server == 68608 + 1099511627780);
+    let here = c.permissions(t("100"), t("42"), t("7"));
+    assert(permissions.has(here, permissions.send_messages()) && !permissions.has(here, permissions.ban_members()) && permissions.has(here, permissions.moderate_members()));
+    assert(c.permissions(t("100"), t("42"), t("9")) == here);
+    assert(c.permissions(t("100"), t("42"), t("8")) == 0);
+    assert(c.permissions(t("100"), t("1"), t("8")) == permissions.all());
+    assert(c.permissions(t("100"), t("404"), t("7")) == 0 && c.permissions(t("100"), t("42"), t("404")) == 0);
+    // A member who is timed out can only read.
+    c.update(discord.event(t("GUILD_MEMBER_UPDATE"), t("{{\"guild_id\":\"100\",\"user\":{{\"id\":\"42\"}},\"roles\":[\"5\"],\"communication_disabled_until\":\"2999-01-01T00:00:00.000000+00:00\"}}")));
+    assert(c.permissions(t("100"), t("42"), t("7")) == permissions.view_channel() + permissions.read_message_history());
+    c.update(discord.event(t("GUILD_MEMBER_ADD"), t("{{\"guild_id\":\"100\",\"user\":{{\"id\":\"50\"}},\"roles\":[]}}")));
+    match c.guild(t("100")) { Option.Some(g) => assert(g.member_count == 3), Option.None => assert(false) }
+    // No send: @everyone may not, and attaching files falls with it.
+    assert(c.permissions(t("100"), t("50"), t("7")) == 68608 - 2048);
+    for id in ["51", "52", "53"] { c.update(discord.event(t("GUILD_MEMBER_ADD"), "{{\"guild_id\":\"100\",\"user\":{{\"id\":\"{id}\"}},\"roles\":[]}}")); }
+    assert(c.members_of(t("100")).len() == 3);
+    for id in ["1", "2", "3"] { c.update(discord.event(t("MESSAGE_CREATE"), "{{\"id\":\"{id}\",\"content\":\"m{id}\",\"author\":{{\"id\":\"9\"}}}}")); }
+    match c.message(t("3")) { Option.Some(m) => assert(m.content == t("m3")), Option.None => assert(false) }
+    match c.message(t("1")) { Option.Some(_) => assert(false), Option.None => {} }
+    c.update(discord.event(t("MESSAGE_DELETE"), t("{{\"id\":\"3\"}}")));
+    match c.message(t("3")) { Option.Some(_) => assert(false), Option.None => {} }
+    c.update(discord.event(t("VOICE_STATE_UPDATE"), t("{{\"guild_id\":\"100\",\"user_id\":\"42\",\"channel_id\":null}}")));
+    assert(c.voice_channel(t("100"), t("42")) == String.new());
+    c.update(discord.event(t("GUILD_DELETE"), t("{{\"id\":\"100\",\"unavailable\":true}}")));
+    assert(c.guild_list().len() == 1);
+    c.update(discord.event(t("GUILD_DELETE"), t("{{\"id\":\"100\"}}")));
+    assert(c.guild_list().len() == 0 && c.channels_of(t("100")).len() == 0 && c.members_of(t("100")).len() == 0 && c.roles_of(t("100")).len() == 0);
+}
+
+fn typed(text: String) -> discord.Event {
+    discord.event(t("MESSAGE_CREATE"), "{{\"id\":\"8\",\"channel_id\":\"7\",\"guild_id\":\"100\",\"content\":{json.quote(text)},\"author\":{{\"id\":\"42\"}}}}")
+}
+
+fn check_typed_commands() {
+    let mut c = prefix.commands(t("!"));
+    c.user_id = t("9");
+    c.add(prefix.command(t("ban"), t("Ban somebody")).alias(t("b")).takes(1, t("@user [reason]")).needs(permissions.ban_members()));
+    c.add(prefix.command(t("roll"), t("Roll a die")).cooldown(5));
+    let ban = c.read_at(typed(t("!BAN <@!50> \"very bad\" spam in  here")), permissions.ban_members(), 0);
+    assert(ban.found && ban.ok && ban.name == t("ban") && ban.args.len() == 5);
+    assert(ban.id(0) == t("50") && ban.arg(1) == t("very bad") && ban.after(1) == t("\"very bad\" spam in  here") && ban.arg(9) == String.new());
+    assert(c.read_at(typed(t("<@9> b 51 \"open")), permissions.administrator(), 0).arg(1) == t("\"open"));
+    let no = c.read_at(typed(t("!ban <@50>")), 0, 0);
+    assert(no.found && !no.ok && no.error == t("You need this permission: Ban Members."));
+    assert(c.read_at(typed(t("!ban")), permissions.ban_members(), 0).error == t("Use it like this: `!ban @user [reason]`"));
+    assert(c.read_at(typed(t("!roll 6")), 0, 1000).ok);
+    assert(c.read_at(typed(t("!roll 6")), 0, 2000).error == t("Wait 4 s before you use this again."));
+    assert(c.read_at(typed(t("!roll 6")), 0, 6000).ok);
+    for other in ["roll", "!rollx", "!", "! roll", "hello !roll", ""] { assert(!c.read_at(typed(t(other)), 0, 99000).found); }
+    assert(!c.read_at(discord.event(t("MESSAGE_CREATE"), t("{{\"content\":\"!roll\",\"author\":{{\"id\":\"1\",\"bot\":true}}}}")), 0, 99000).found);
+    assert(c.help() == t("`!ban @user [reason]` Ban somebody\n`!roll` Roll a die\n"));
+}
+
+// One test, because each one is a build of the whole package.
+fn test_reading() {
+    check_interactions();
+    check_events_and_waits();
+    check_cache();
+    check_typed_commands();
+}
+
+depart {}

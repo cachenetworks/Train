@@ -1,0 +1,15 @@
+freight {
+    name: "discord_loopback",
+    version: "0.1.0",
+    edition: "2026",
+    description: "The bot that discord_loopback.py runs against a pretend Discord",
+    license: "MIT",
+
+    dependencies {
+        bytes: "^0.1.0"
+        discord { path: "../.." }
+        env: "^0.2.0"
+        json: "^0.1.0"
+        libc: "^0.2.0"
+    }
+}

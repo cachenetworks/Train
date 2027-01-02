@@ -1,0 +1,307 @@
+carriage discord.format;
+
+board base64;
+board discord;
+board discord.objects;
+board discord.permissions;
+board json;
+board railway.text;
+board time;
+
+// Text for Discord and from it: mentions, timestamps, escaping, splitting,
+// ids, and the addresses of pictures. Nothing here uses the network.
+
+// ---- mentions ----
+
+pub fn user(id: String) -> String { "<@{id}>" }
+pub fn channel(id: String) -> String { "<#{id}>" }
+pub fn role(id: String) -> String { "<@&{id}>" }
+
+// A slash command people can click: `name` is `roll`, or `group sub` for a
+// subcommand, and `id` is what registering the command gave back.
+pub fn command(name: String, id: String) -> String { "</{name}:{id}>" }
+
+// The address of a message. An empty `guild_id` is for direct messages.
+pub fn message_link(guild_id: String, channel_id: String, message_id: String) -> String {
+    let mut place = guild_id;
+    if place.len() == 0 { place = String.from("@me"); }
+    "https://discord.com/channels/{place}/{channel_id}/{message_id}"
+}
+
+// A moment, shown to everybody in their own time zone; `unix` is in seconds.
+pub fn timestamp(unix: i64) -> String { "<t:{unix}>" }
+
+// `style` is `t` 16:20, `T` 16:20:30, `d` 20/04/2021, `D` April 20, 2021,
+// `f` date and time, `F` with the weekday, `R` "4 years ago".
+pub fn timestamp_as(unix: i64, style: String) -> String { "<t:{unix}:{style}>" }
+
+// A server's own emoji, for the text of a message.
+pub fn emoji(name: String, id: String, animated: bool) -> String {
+    if animated { return "<a:{name}:{id}>"; }
+    "<:{name}:{id}>"
+}
+
+// The id in a mention of a user, channel or role, or in a custom emoji; an
+// id on its own is given back as it is. Empty for anything else.
+pub fn id_in(mention: String) -> String {
+    if discord.is_id(mention) { return mention; }
+    let end = mention.len();
+    if end < 4 || mention.byte(0) != 60 || mention.byte(end - 1) != 62 { return String.new(); }
+    let mut from = end - 1;
+    while from > 0 && mention.byte(from - 1) >= 48 && mention.byte(from - 1) <= 57 { from -= 1; }
+    let id = mention.slice(from, end - 1);
+    let head = mention.slice(0, from);
+    let plain = head == String.from("<@") || head == String.from("<@!") || head == String.from("<#") || head == String.from("<@&");
+    let custom = head.len() > 3 && (text.starts_with(head, String.from("<:")) || text.starts_with(head, String.from("<a:"))) && head.byte(head.len() - 1) == 58;
+    if (plain || custom) && discord.is_id(id) { return id; }
+    String.new()
+}
+
+// An emoji as the JSON object that buttons, menus and polls take. `text` is
+// the character itself, `name:id`, or `<:name:id>` as it stands in a message.
+pub fn emoji_json(text: String) -> String {
+    let mut name = text;
+    let mut animated = false;
+    if name.len() > 4 && name.byte(0) == 60 && name.byte(name.len() - 1) == 62 {
+        animated = name.byte(1) == 97;
+        name = name.slice(2, name.len() - 1);
+        if animated { name = name.slice(1, name.len()); }
+    }
+    let mut colon = name.len();
+    while colon > 0 && name.byte(colon - 1) != 58 { colon -= 1; }
+    if colon > 1 && discord.is_id(name.slice(colon, name.len())) {
+        return json.object().set_string(String.from("id"), name.slice(colon, name.len())).set_string(String.from("name"), name.slice(0, colon - 1)).set_bool(String.from("animated"), animated).end();
+    }
+    json.object().set_string(String.from("name"), name).end()
+}
+
+// ---- markdown ----
+
+// `s` with every character that Discord's markdown gives a meaning escaped,
+// so that it shows exactly as written.
+pub fn escape(s: String) -> String {
+    let mut out = String.new();
+    let mut line_start = true;
+    for c in text.chars(s) {
+        let marks = c == '\\' || c == '*' || c == '_' || c == '~' || c == '`' || c == '|' || c == '[' || c == ']' || c == '<';
+        let begins = line_start && (c == '#' || c == '>' || c == '-');
+        if marks || begins { out.push('\\'); }
+        out.push(c);
+        line_start = c == '\n' || (line_start && c == ' ');
+    }
+    out
+}
+
+// `s` with every mention broken, `@everyone` included, for text that other
+// people wrote. `Message.no_mentions` does the same for a whole message and
+// leaves the text alone; prefer it.
+pub fn escape_mentions(s: String) -> String { apart(s, '@') }
+
+// A character nobody sees after each `mark`, which ends what it begins.
+fn apart(s: String, mark: char) -> String {
+    let mut one = String.new();
+    one.push(mark);
+    let mut two = one;
+    two.push('\u{200B}');
+    text.replace(s, one, two)
+}
+
+// Text as `code`. Backticks inside cannot end it early.
+pub fn code(s: String) -> String {
+    let safe = apart(s, '`');
+    "`{safe}`"
+}
+
+// A block of code; `language` colours it and may be empty.
+pub fn code_block(language: String, s: String) -> String {
+    let fence = String.from("```");
+    let safe = text.replace(s, fence, apart(fence, '`'));
+    "```{language}\n{safe}\n```"
+}
+
+// ---- length ----
+
+fn units(c: char) -> u64 { if c as u32 > 65535 { 2 } else { 1 } }
+
+// The length of `s` as Discord's limits count it at most: an emoji counts
+// for two or more.
+pub fn length(s: String) -> u64 {
+    let mut total: u64 = 0;
+    for c in text.chars(s) { total += units(c); }
+    total
+}
+
+fn width(c: char) -> u64 {
+    let v = c as u32;
+    if v < 128 { return 1; }
+    if v < 2048 { return 2; }
+    if v < 65536 { return 3; }
+    4
+}
+
+// The line that opens the code block `s` ends in, or empty; `before` is the
+// one that was open where `s` begins.
+fn open_fence(s: String, before: String) -> String {
+    let mut open = before;
+    let mark = String.from("```");
+    let mut i: u64 = 0;
+    while i + 3 <= s.len() {
+        if s.byte(i) != 96 || s.byte(i + 1) != 96 || s.byte(i + 2) != 96 {
+            i += 1;
+            continue;
+        }
+        i += 3;
+        if open.len() > 0 {
+            open = String.new();
+            continue;
+        }
+        open = mark;
+        let from = i;
+        while i < s.len() && i < from + 20 && s.byte(i) > 32 && s.byte(i) < 127 && s.byte(i) != 96 { i += 1; }
+        // Only a word alone on its line is a language.
+        if i < s.len() && s.byte(i) == 10 { open.push_str(s.slice(from, i)); } else { i = from; }
+    }
+    open
+}
+
+fn blank(s: String) -> bool { text.trim(s).len() == 0 }
+
+// `s` in pieces of at most `limit` characters (2000 for a message, 4096 for
+// the description of an embed; at least 50). It is cut at the end of a line
+// when it can be, else between words, and a code block that is cut is closed
+// and opened again. Pieces with nothing to see are left out.
+pub fn split(s: String, limit: u64) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut room = limit;
+    if room < 50 { room = 50; }
+    if text.contains(s, String.from("```")) { room -= 28; }
+    let chars = text.chars(s);
+    let mut fence = String.new();
+    let mut start: u64 = 0;
+    let mut at: u64 = 0;
+    let mut i: u64 = 0;
+    while i < chars.len() {
+        // One piece: `i` counts characters and `at` the bytes before them.
+        let mut used: u64 = 0;
+        let mut line_i: u64 = 0;
+        let mut line_at: u64 = 0;
+        let mut word_i: u64 = 0;
+        let mut word_at: u64 = 0;
+        while i < chars.len() && used + units(chars[i]) <= room {
+            used += units(chars[i]);
+            at += width(chars[i]);
+            let c = chars[i];
+            i += 1;
+            if c == '\n' {
+                line_i = i;
+                line_at = at;
+            }
+            if c == ' ' {
+                word_i = i;
+                word_at = at;
+            }
+        }
+        if i < chars.len() {
+            if line_i > 0 {
+                i = line_i;
+                at = line_at;
+            } else if word_i > 0 {
+                i = word_i;
+                at = word_at;
+            }
+        }
+        let piece = s.slice(start, at);
+        start = at;
+        let after = open_fence(piece, fence);
+        if !blank(piece) {
+            let mut whole = String.new();
+            if fence.len() > 0 {
+                whole.push_str(fence);
+                whole.push('\n');
+            }
+            whole.push_str(piece);
+            if after.len() > 0 { whole.push_str("\n```"); }
+            out.push(whole);
+        }
+        fence = after;
+    }
+    out
+}
+
+// ---- ids and time ----
+
+// When something was made, in milliseconds since 1970: every Discord id
+// holds it. 0 when `id` is not an id.
+pub fn created_ms(id: String) -> i64 {
+    if !discord.is_id(id) { return 0; }
+    (permissions.parse(id) / 4194304) as i64 + 1420070400000
+}
+
+// The smallest id of a moment, to list what came before or after it.
+pub fn id_at(unix_ms: i64) -> String {
+    let mut since = unix_ms - 1420070400000;
+    if since < 0 { since = 0; }
+    if since > 4398046511103 { since = 4398046511103; }
+    let id = since as u64 * 4194304;
+    "{id}"
+}
+
+// A time as Discord's API takes it: `2026-12-23T10:00:00Z`.
+pub fn iso(unix: i64) -> String { time.date(unix).iso() }
+
+// ---- pictures ----
+
+// The address of a picture on Discord's picture server: `path` is what
+// stands before the hash, as in `banners/USER_ID`. `size` is a power of two
+// from 16 to 4096, or 0 for Discord's own choice. Empty without a hash.
+pub fn image(path: String, hash: String, size: i64) -> String {
+    if hash.len() == 0 { return String.new(); }
+    let mut out: String = "https://cdn.discordapp.com/{path}/{hash}.";
+    if text.starts_with(hash, String.from("a_")) { out.push_str("gif"); } else { out.push_str("png"); }
+    if size > 0 { out = "{out}?size={size}"; }
+    out
+}
+
+// The picture of a user, or the one Discord gives to people without one.
+pub fn avatar(u: objects.User, size: i64) -> String {
+    if u.avatar.len() > 0 { return image("avatars/{u.id}", u.avatar, size); }
+    let n = permissions.parse(u.id) / 4194304 % 6;
+    "https://cdn.discordapp.com/embed/avatars/{n}.png"
+}
+
+// The picture a member has in one server, or else their own.
+pub fn member_avatar(m: objects.Member, size: i64) -> String {
+    if m.avatar.len() == 0 || m.guild_id.len() == 0 { return avatar(m.user, size); }
+    image("guilds/{m.guild_id}/users/{m.user.id}/avatars", m.avatar, size)
+}
+
+// The icon of a server; empty when it has none.
+pub fn icon(g: objects.Guild, size: i64) -> String { image("icons/{g.id}", g.icon, size) }
+
+pub fn emoji_image(id: String, animated: bool) -> String {
+    if animated { return "https://cdn.discordapp.com/emojis/{id}.gif"; }
+    "https://cdn.discordapp.com/emojis/{id}.png"
+}
+
+fn begins(data: Vec<u8>, head: Vec<u8>) -> bool {
+    if data.len() < head.len() { return false; }
+    let mut i: u64 = 0;
+    while i < head.len() {
+        if data[i] != head[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// A picture as the text in which the API takes icons, avatars and emojis.
+// PNG, JPEG, GIF and WebP are known by their first bytes; empty for others.
+pub fn image_data(data: Vec<u8>) -> String {
+    let mut kind = String.new();
+    if begins(data, Vec.from([137, 80, 78, 71])) { kind.push_str("png"); }
+    else if begins(data, Vec.from([255, 216, 255])) { kind.push_str("jpeg"); }
+    else if begins(data, Vec.from([71, 73, 70, 56])) { kind.push_str("gif"); }
+    else if begins(data, Vec.from([82, 73, 70, 70])) { kind.push_str("webp"); }
+    else { return kind; }
+    let body = base64.encode(data);
+    "data:image/{kind};base64,{body}"
+}

@@ -1,0 +1,244 @@
+carriage discord.prefix;
+
+board discord;
+board discord.format;
+board discord.permissions;
+board railway.map;
+board railway.text;
+board time;
+
+// Commands that people type as messages: `!ban @ada "spam in #general"`.
+// Slash commands are the better choice for most bots; these need the
+// Message Content intent.
+//
+//     let mut commands = prefix.commands(String.from("!"));
+//     commands.add(prefix.command(String.from("ban"), String.from("Ban somebody"))
+//         .takes(1, String.from("@user [reason]")).needs(permissions.ban_members()));
+//     ...
+//     let call = commands.read(e, known.member_permissions(e.member(), e.channel_id()));
+//     if call.found && !call.ok { bot.send(e.channel_id(), call.error); }
+//     if call.ok && call.name == String.from("ban") { ... call.id(0) ... call.after(1) ... }
+
+pub struct Command {
+    name: String,
+    about: String,
+    aliases: Vec<String>,
+    usage: String,
+    least: u64,
+    cooldown: i64,
+    wanted: u64,
+    servers: bool,
+}
+
+pub fn command(name: String, about: String) -> Command {
+    Command { name: name, about: about, aliases: Vec.new(), usage: String.new(), least: 0, cooldown: 0, wanted: 0, servers: false }
+}
+
+impl Command {
+    // Another name for it.
+    pub fn alias(self, name: String) -> Command {
+        let mut c = self;
+        c.aliases.push(name);
+        c
+    }
+
+    // It needs at least `least` arguments; `usage` shows them, as in
+    // `@user [reason]`.
+    pub fn takes(self, least: u64, usage: String) -> Command {
+        let mut c = self;
+        c.least = least;
+        c.usage = usage;
+        c
+    }
+
+    // One person can use it again after this many seconds.
+    pub fn cooldown(self, seconds: i64) -> Command {
+        let mut c = self;
+        c.cooldown = seconds;
+        c
+    }
+
+    // Only for members with all of these permissions; see `permissions`.
+    // Such a command never runs in direct messages.
+    pub fn needs(self, set: u64) -> Command {
+        let mut c = self;
+        c.wanted = set;
+        c.servers = true;
+        c
+    }
+
+    pub fn servers_only(self) -> Command {
+        let mut c = self;
+        c.servers = true;
+        c
+    }
+}
+
+// What a message asked for.
+pub struct Call {
+    // The message is one of the commands.
+    pub found: bool,
+    // And it may run now. Otherwise `error` is a sentence for the person.
+    pub ok: bool,
+    pub error: String,
+    // The name it was added under, also when an alias was typed.
+    pub name: String,
+    // What was typed after the name: as it stands, and in words. Words
+    // between double quotes are one argument.
+    pub rest: String,
+    pub args: Vec<String>,
+    // Where each argument begins in `rest`.
+    starts: Vec<u64>,
+}
+
+fn no_call() -> Call {
+    Call { found: false, ok: false, error: String.new(), name: String.new(), rest: String.new(), args: Vec.new(), starts: Vec.new() }
+}
+
+impl Call {
+    // Argument `i` from 0, or empty.
+    pub fn arg(&self, i: u64) -> String {
+        if i < self.args.len() { return self.args[i]; }
+        String.new()
+    }
+
+    // The id in argument `i`, which may be a mention or the bare id; empty
+    // when it is neither.
+    pub fn id(&self, i: u64) -> String { format.id_in(self.arg(i)) }
+
+    // Argument `i` as a whole number.
+    pub fn int(&self, i: u64) -> Option<i64> { text.to_i64(self.arg(i)) }
+
+    // Everything from argument `i` on as it was typed, such as a reason.
+    pub fn after(&self, i: u64) -> String {
+        if i < self.starts.len() { return self.rest.slice(self.starts[i], self.rest.len()); }
+        String.new()
+    }
+
+    fn refuse(&self, why: String) -> Call {
+        let mut c = self;
+        c.ok = false;
+        c.error = why;
+        c
+    }
+}
+
+pub struct Commands {
+    prefix: String,
+    list: Vec<Command>,
+    // Also answer to a mention of this user: put the bot's own id here.
+    pub user_id: String,
+    // Until when somebody has to wait, under `COMMAND:USER`.
+    waits: map.Map<String, i64>,
+}
+
+pub fn commands(prefix: String) -> Commands { Commands { prefix: prefix, list: Vec.new(), user_id: String.new(), waits: map.new() } }
+
+fn space(c: u8) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+// `s` in words, those between double quotes together; `\"` is a quote
+// itself. A quote that is never closed is an ordinary character.
+fn words(s: String) -> Call {
+    let mut out = no_call();
+    out.rest = s;
+    let mut i: u64 = 0;
+    loop {
+        while i < s.len() && space(s.byte(i)) { i += 1; }
+        if i >= s.len() { return out; }
+        out.starts.push(i);
+        let mut word = String.new();
+        if s.byte(i) == 34 {
+            // Look for the quote that closes it.
+            let mut end = i + 1;
+            while end < s.len() && s.byte(end) != 34 {
+                if s.byte(end) == 92 { end += 1; }
+                end += 1;
+            }
+            if end < s.len() {
+                out.args.push(text.replace(s.slice(i + 1, end), String.from("\\\""), String.from("\"")));
+                i = end + 1;
+                continue;
+            }
+        }
+        let from = i;
+        while i < s.len() && !space(s.byte(i)) { i += 1; }
+        word.push_str(s.slice(from, i));
+        out.args.push(word);
+    }
+}
+
+impl Commands {
+    pub fn add(&mut self, c: Command) { self.list.push(c); }
+
+    // The command in a message, if there is one. Messages by bots and
+    // webhooks are never commands. `allowed` is what the author may do in
+    // the channel, from the cache; 0 when no command `needs` anything.
+    pub fn read(&mut self, e: discord.Event, allowed: u64) -> Call { self.read_at(e, allowed, time.ticks_ms()) }
+
+    // The same at a moment of your own, in milliseconds.
+    pub fn read_at(&mut self, e: discord.Event, allowed: u64, now: i64) -> Call {
+        if !e.is_message() || e.from_bot() || e.text(String.from("webhook_id")).len() > 0 { return no_call(); }
+        let typed = e.content();
+        let mut from: u64 = 0;
+        for head in [self.prefix, "<@{self.user_id}>", "<@!{self.user_id}>"] {
+            let mention = head != self.prefix;
+            if from == 0 && head.len() > 0 && !(mention && self.user_id.len() == 0) && text.starts_with(typed, head) {
+                from = head.len();
+                if mention {
+                    while from < typed.len() && space(typed.byte(from)) { from += 1; }
+                }
+            }
+        }
+        if from == 0 || from >= typed.len() { return no_call(); }
+        let mut end = from;
+        while end < typed.len() && !space(typed.byte(end)) { end += 1; }
+        let name = text.lower_ascii(typed.slice(from, end));
+        for c in self.list {
+            let mut hit = text.lower_ascii(c.name) == name;
+            for other in c.aliases {
+                if text.lower_ascii(other) == name { hit = true; }
+            }
+            if hit { return self.judge(c, text.trim(typed.slice(end, typed.len())), e, allowed, now); }
+        }
+        no_call()
+    }
+
+    fn judge(&mut self, c: Command, rest: String, e: discord.Event, allowed: u64, now: i64) -> Call {
+        let mut call = words(rest);
+        call.found = true;
+        call.ok = true;
+        call.name = c.name;
+        if c.servers && e.guild_id().len() == 0 { return call.refuse(String.from("This command works only in a server.")); }
+        if c.wanted > 0 && !permissions.allows(allowed, c.wanted) {
+            let missing = text.join(permissions.names(permissions.without(c.wanted, allowed)), String.from(", "));
+            return call.refuse("You need this permission: {missing}.");
+        }
+        if call.args.len() < c.least { return call.refuse("Use it like this: `{self.prefix}{c.name} {c.usage}`"); }
+        if c.cooldown > 0 {
+            let key: String = "{c.name}:{e.user_id()}";
+            let until = self.waits.get_or(key, 0);
+            if until > now { return call.refuse("Wait {(until - now + 999) / 1000} s before you use this again."); }
+            if self.waits.len() >= 10000 { self.tidy(now); }
+            self.waits.insert(key, now + c.cooldown * 1000);
+        }
+        call
+    }
+
+    // Forget the waits that are over.
+    fn tidy(&mut self, now: i64) {
+        for key in self.waits.keys() {
+            if self.waits.get_or(key, 0) <= now { self.waits.remove(key); }
+        }
+    }
+
+    // A list of the commands, one on a line, for a `help` command.
+    pub fn help(&self) -> String {
+        let mut out = String.new();
+        for c in self.list {
+            let mut line: String = "`{self.prefix}{c.name}";
+            if c.usage.len() > 0 { line = "{line} {c.usage}"; }
+            out = "{out}{line}` {c.about}\n";
+        }
+        out
+    }
+}

@@ -1,0 +1,115 @@
+board discord;
+board json;
+
+// These tests need no network: they cover the JSON that is built and the
+// calls that are refused before anything is sent.
+
+fn test_ids() {
+    assert(discord.is_id(String.from("1584167220836044833")));
+    assert(!discord.is_id(String.new()));
+    assert(!discord.is_id(String.from("12a")));
+    assert(!discord.is_id(String.from("1/../2")));
+    assert(!discord.is_id(String.from("123456789012345678901")));
+}
+
+fn test_message_json() {
+    let m = discord.message().content(String.from("hi \"all\"")).no_mentions().reply_to(String.from("7")).silent();
+    assert(m.json() == String.from("{{\"content\":\"hi \\\"all\\\"\",\"allowed_mentions\":{{\"parse\":[]}},\"message_reference\":{{\"message_id\":\"7\"}},\"flags\":4096}}"));
+    assert(discord.message().json() == String.from("{{}}"));
+}
+
+fn test_embed_json() {
+    let e = discord.embed().title(String.from("T")).description(String.from("D")).color(3447003).field(String.from("a"), String.from("b"), true).field(String.from("c"), String.from("d"), false).footer(String.from("f"));
+    let d = json.parse(e.json());
+    assert(d.ok);
+    assert(d.text(String.from("title")) == String.from("T"));
+    assert(d.int(String.from("color")) == 3447003);
+    assert(d.text(String.from("footer.text")) == String.from("f"));
+    assert(d.len(d.find(String.from("fields"))) == 2);
+    assert(d.flag(String.from("fields.0.inline")));
+    assert(d.text(String.from("fields.1.value")) == String.from("d"));
+    assert(!json.parse(discord.embed().title(String.from("x")).json()).has(String.from("fields")));
+    let m = json.parse(discord.message().embed(e).embed(discord.embed()).json());
+    assert(m.len(m.find(String.from("embeds"))) == 2);
+}
+
+fn test_refused_before_sending() {
+    let c = discord.bot(String.from("token"));
+    let r = c.send(String.from("42/../x"), String.from("no"));
+    assert(!r.ok && r.status == 0);
+    assert(r.error == String.from("an id must be 1 to 20 digits"));
+    assert(c.react(String.from("1"), String.from("x"), String.from("👍")).error == String.from("an id must be 1 to 20 digits"));
+    assert(c.add_role(String.from("1"), String.from("2"), String.new()).error == String.from("an id must be 1 to 20 digits"));
+    assert(c.dm(String.from("me"), String.from("x")).status == 0);
+    assert(discord.bot(String.new()).me().error == String.from("the bot token is empty"));
+    assert(discord.webhook(String.from("https://example.com/hook")).send(String.from("x")).error == String.from("not a Discord webhook URL"));
+}
+
+fn test_commands_and_buttons() {
+    let c = discord.command(String.from("roll"), String.from("Roll a die")).int_option(String.from("sides"), String.from("How many sides"), true).text_option(String.from("why"), String.from("The reason"), false);
+    let d = json.parse(c.json());
+    assert(d.ok && d.text(String.from("name")) == String.from("roll") && d.int(String.from("type")) == 1);
+    assert(d.len(d.find(String.from("options"))) == 2);
+    assert(d.int(String.from("options.0.type")) == 4 && d.flag(String.from("options.0.required")));
+    assert(d.int(String.from("options.1.type")) == 3 && !d.flag(String.from("options.1.required")));
+    assert(!json.parse(discord.command(String.from("ping"), String.from("Pong")).json()).has(String.from("options")));
+    let r = discord.row().button(3, String.from("Yes"), String.from("yes")).button(9, String.from("Hm"), String.from("hm")).link(String.from("Docs"), String.from("https://trainlang.xyz"));
+    let m = json.parse(discord.message().content(String.from("Sure?")).row(r).ephemeral().json());
+    assert(m.int(String.from("flags")) == 64);
+    assert(m.int(String.from("components.0.type")) == 1);
+    assert(m.len(m.find(String.from("components.0.components"))) == 3);
+    assert(m.int(String.from("components.0.components.0.style")) == 3);
+    assert(m.text(String.from("components.0.components.0.custom_id")) == String.from("yes"));
+    assert(m.int(String.from("components.0.components.1.style")) == 2);
+    assert(m.int(String.from("components.0.components.2.style")) == 5);
+    assert(m.text(String.from("components.0.components.2.url")) == String.from("https://trainlang.xyz"));
+}
+
+fn test_interaction_calls_are_checked() {
+    let c = discord.bot(String.from("token"));
+    assert(discord.is_token(String.from("aW50ZXJhY3Rpb24.x_y-z")));
+    assert(!discord.is_token(String.from("a/b")));
+    assert(!discord.is_token(String.from("a b")));
+    assert(!discord.is_token(String.new()));
+    let bad = c.respond(String.from("1"), String.from("../x"), discord.message().content(String.from("hi")));
+    assert(!bad.ok && bad.error == String.from("not an interaction token"));
+    assert(c.defer(String.from("x"), String.from("tok")).error == String.from("an id must be 1 to 20 digits"));
+    assert(c.followup(String.from("1"), String.from("a?b"), discord.message()).error == String.from("not an interaction token"));
+    assert(c.edit_response(String.from("1"), String.from("a#b"), discord.message()).error == String.from("not an interaction token"));
+    assert(c.register_command(String.from("app"), String.new(), discord.command(String.from("x"), String.from("y"))).status == 0);
+    let mut ids: Vec<String> = Vec.new();
+    ids.push(String.from("1"));
+    ids.push(String.from("2;3"));
+    assert(c.bulk_delete(String.from("1"), ids).error == String.from("an id must be 1 to 20 digits"));
+    let mut data: Vec<u8> = Vec.new();
+    data.push(1);
+    assert(c.upload(String.from("1"), String.from("../etc/passwd"), data, discord.message()).status == 0);
+    assert(c.upload(String.from("1"), String.from("a\"b.txt"), data, discord.message()).status == 0);
+}
+
+fn test_gateway_without_a_connection() {
+    assert(discord.default_intents() == 5633);
+    assert(discord.default_intents() + discord.intent_message_content() == 38401);
+    let mut g = discord.gateway(String.new(), discord.default_intents());
+    assert(!g.ok);
+    let e = g.next(10);
+    assert(e.closed && !e.ok && !e.timed_out);
+    assert(e.error == String.from("the bot token is empty"));
+    assert(!e.is_message() && !e.is_command() && !e.is_button());
+    let mut far = discord.gateway_at(String.from("t"), 1, String.from("ws://127.0.0.1:1/"));
+    assert(far.ok);
+    let t = far.next(50);
+    assert(t.timed_out && !t.closed);
+    far.close();
+    assert(far.next(10).closed);
+}
+
+depart {
+    test_commands_and_buttons();
+    test_interaction_calls_are_checked();
+    test_gateway_without_a_connection();
+    test_ids();
+    test_message_json();
+    test_embed_json();
+    test_refused_before_sending();
+}

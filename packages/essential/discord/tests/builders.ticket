@@ -1,0 +1,114 @@
+board discord;
+board discord.components;
+board discord.permissions;
+board json;
+
+// The JSON that the builders make, as Discord's documentation has it.
+
+fn t(text: str) -> String { String.from(text) }
+
+fn same(made: String, wanted: str) {
+    if made != t(wanted) { say("made {made}"); }
+    assert(made == t(wanted));
+}
+
+fn check_message_fields() {
+    // `silent` and `ephemeral` are both bits of one field.
+    same(discord.message().silent().ephemeral().silent().json(), "{{\"flags\":4160}}");
+    same(discord.message().content(t("a")).no_previews().json(), "{{\"content\":\"a\",\"flags\":4}}");
+    same(discord.message().reply_if_exists(t("7")).json(), "{{\"message_reference\":{{\"message_id\":\"7\",\"fail_if_not_exists\":false}}}}");
+    same(discord.message().only_mentions(Vec.from([t("1")]), Vec.new()).json(), "{{\"allowed_mentions\":{{\"parse\":[],\"users\":[\"1\"],\"roles\":[]}}}}");
+    same(discord.message().remove_rows().remove_embeds().json(), "{{\"embeds\":[],\"components\":[]}}");
+    same(discord.message().stickers(Vec.from([t("5")])).raw(t("nonce"), t("3")).json(), "{{\"sticker_ids\":[\"5\"],\"nonce\":3}}");
+    let data: Vec<u8> = Vec.from([1]);
+    // Without a description or `keep_files` the files need no list.
+    same(discord.message().file(t("a.txt"), data).json(), "{{}}");
+    same(discord.message().file(t("a.txt"), data).file_about(t("b.png"), data, t("A \"b\"")).keep_files(Vec.from([t("9")])).json(),
+        "{{\"attachments\":[{{\"id\":\"9\"}},{{\"id\":0,\"filename\":\"a.txt\"}},{{\"id\":1,\"filename\":\"b.png\",\"description\":\"A \\\"b\\\"\"}}]}}");
+    same(discord.message().poll(discord.poll(t("Tea?")).answer(t("Yes"), t("👍")).answer(t("No"), t("nope:12")).hours(2).multiple()).json(),
+        "{{\"poll\":{{\"question\":{{\"text\":\"Tea?\"}},\"answers\":[{{\"poll_media\":{{\"text\":\"Yes\",\"emoji\":{{\"name\":\"👍\"}}}}}},{{\"poll_media\":{{\"text\":\"No\",\"emoji\":{{\"id\":\"12\",\"name\":\"nope\",\"animated\":false}}}}}}],\"duration\":2,\"allow_multiselect\":true}}}}");
+    same(discord.embed().author_with(t("A"), t("https://a.example"), String.new()).footer_with(t("F"), t("https://f.example/i.png")).json(),
+        "{{\"author\":{{\"name\":\"A\",\"url\":\"https://a.example\"}},\"footer\":{{\"text\":\"F\",\"icon_url\":\"https://f.example/i.png\"}}}}");
+}
+
+fn check_commands() {
+    let add = discord.command(t("add"), t("Add a tag")).text_option(t("name"), t("Its name"), true).length(1, 20).autocomplete().int_option(t("size"), t("How big"), false).range(1, 9);
+    let group = discord.command_group(t("tag"), t("Tags")).subcommand(add);
+    let c = discord.command(t("mod"), t("Moderate")).needs(permissions.ban_members()).servers_only().nsfw().subcommand(group);
+    same(c.json(), "{{\"name\":\"mod\",\"description\":\"Moderate\",\"type\":1,\"default_member_permissions\":\"4\",\"contexts\":[0],\"nsfw\":true,\"options\":[{{\"name\":\"tag\",\"description\":\"Tags\",\"type\":2,\"options\":[{{\"name\":\"add\",\"description\":\"Add a tag\",\"type\":1,\"options\":[{{\"type\":3,\"name\":\"name\",\"description\":\"Its name\",\"required\":true,\"min_length\":1,\"max_length\":20,\"autocomplete\":true}},{{\"type\":4,\"name\":\"size\",\"description\":\"How big\",\"required\":false,\"min_value\":1,\"max_value\":9}}]}}]}}]}}");
+    let pick = discord.command(t("pick"), t("Pick")).text_option(t("a"), t("A"), true).choice(t("Red"), t("r")).choice(t("Blue"), t("b")).int_option(t("n"), t("N"), false).int_choice(t("One"), 1).number_option(t("x"), t("X"), false).number_choice(t("Half"), 0.5);
+    let d = json.parse(pick.json());
+    assert(d.ok && d.text(t("options.0.choices.1.value")) == t("b") && d.len(d.find(t("options.0.choices"))) == 2);
+    assert(d.int(t("options.1.choices.0.value")) == 1);
+    assert(d.as_float(d.find(t("options.2.choices.0.value"))) == 0.5);
+    let kinds = json.parse(discord.command(t("k"), t("K")).channel_option(t("c"), t("C"), false).channel_types(Vec.from([0, 5])).role_option(t("r"), t("R"), false).mentionable_option(t("m"), t("M"), false).file_option(t("f"), t("F"), false).json());
+    assert(kinds.int(t("options.0.type")) == 7 && kinds.int(t("options.0.channel_types.1")) == 5);
+    assert(kinds.int(t("options.1.type")) == 8 && kinds.int(t("options.2.type")) == 9 && kinds.int(t("options.3.type")) == 11);
+    same(discord.user_command(t("Who is this")).json(), "{{\"name\":\"Who is this\",\"type\":2}}");
+    same(discord.message_command(t("Report")).contexts(Vec.from([0, 1])).installs(Vec.from([0])).json(), "{{\"name\":\"Report\",\"type\":3,\"contexts\":[0,1],\"integration_types\":[0]}}");
+    let words = json.parse(discord.command(t("hi"), t("Greet")).localize(t("nl"), t("hoi"), t("Groet")).user_option(t("who"), t("Who"), true).localize(t("nl"), t("wie"), t("Wie")).json());
+    assert(words.text(t("name_localizations.nl")) == t("hoi") && words.text(t("options.0.description_localizations.nl")) == t("Wie"));
+    let mut list = discord.choices().text(t("A"), t("a")).int(t("B"), 2);
+    let mut i = 0;
+    while i < 40 { list = list.text(t("x"), t("y")); i += 1; }
+    let s = json.parse(list.json());
+    assert(s.len(s.find(t("choices"))) == 25 && s.int(t("choices.1.value")) == 2);
+}
+
+fn check_components() {
+    same(components.button(1, String.new(), t("go")).emoji(t("<a:spin:77>")).disabled().json(), "{{\"type\":2,\"style\":1,\"custom_id\":\"go\",\"emoji\":{{\"id\":\"77\",\"name\":\"spin\",\"animated\":true}},\"disabled\":true}}");
+    same(components.premium(t("42")).json(), "{{\"type\":2,\"style\":6,\"sku_id\":\"42\"}}");
+    let menu = components.select(t("color")).placeholder(t("Pick")).range(1, 2).option(t("Red"), t("r")).option_with(t("Blue"), t("b"), t("Like the sky"), t("🔵"), true);
+    same(discord.row().select(menu).json(), "{{\"type\":1,\"components\":[{{\"type\":3,\"custom_id\":\"color\",\"placeholder\":\"Pick\",\"min_values\":1,\"max_values\":2,\"options\":[{{\"label\":\"Red\",\"value\":\"r\"}},{{\"label\":\"Blue\",\"value\":\"b\",\"description\":\"Like the sky\",\"emoji\":{{\"name\":\"🔵\"}},\"default\":true}}]}}]}}");
+    same(components.select_channels(t("c")).channel_types(Vec.from([0])).preset(t("channel"), t("5")).disabled().json(), "{{\"type\":8,\"custom_id\":\"c\",\"channel_types\":[0],\"disabled\":true,\"default_values\":[{{\"id\":\"5\",\"type\":\"channel\"}}]}}");
+    let box = components.layout().text(t("# Hi")).section(t("Press"), components.button(3, t("Go"), t("go"))).section_image(t("Look"), components.media(t("https://a.example/p.png")).description(t("A p")));
+    let l = components.layout().container(255, box).separator(true, true).gallery(Vec.from([components.media(t("attachment://a.png")).spoiler()])).file(t("b.txt"));
+    let m = json.parse(discord.message().layout(l).row(discord.row().link(t("Docs"), t("https://d.example"))).silent().json());
+    assert(m.int(t("flags")) == 36864 && m.len(m.find(t("components"))) == 5);
+    assert(m.int(t("components.0.type")) == 17 && m.int(t("components.0.accent_color")) == 255);
+    assert(m.text(t("components.0.components.0.content")) == t("# Hi"));
+    assert(m.int(t("components.0.components.1.accessory.style")) == 3 && m.text(t("components.0.components.1.components.0.content")) == t("Press"));
+    assert(m.int(t("components.0.components.2.accessory.type")) == 11 && m.text(t("components.0.components.2.accessory.media.url")) == t("https://a.example/p.png"));
+    assert(m.int(t("components.1.spacing")) == 2 && m.flag(t("components.2.items.0.spoiler")));
+    assert(m.text(t("components.3.file.url")) == t("attachment://b.txt") && m.int(t("components.4.type")) == 1);
+    let form = components.modal(t("report"), t("Report")).text(t("Tell us")).field(t("What"), t("In short"), components.paragraph(t("what")).length(5, 300).placeholder(t("...")).optional())
+    .field(t("How bad"), String.new(), components.radio(t("bad")).option(t("Very"), t("2"), String.new(), true).option(t("A bit"), t("1"), t("Not much"), false))
+    .select(t("Who"), String.new(), components.select_users(t("who")).optional());
+    let f = json.parse(form.json());
+    assert(f.ok && f.text(t("custom_id")) == t("report") && f.len(f.find(t("components"))) == 4);
+    same(f.write(f.find(t("components.1"))), "{{\"type\":18,\"label\":\"What\",\"description\":\"In short\",\"component\":{{\"type\":4,\"custom_id\":\"what\",\"style\":2,\"min_length\":5,\"max_length\":300,\"placeholder\":\"...\",\"required\":false}}}}");
+    assert(f.int(t("components.2.component.type")) == 21 && f.flag(t("components.2.component.options.0.default")));
+    assert(f.int(t("components.3.component.type")) == 5 && !f.has(t("components.3.description")));
+}
+
+// Nothing of this may reach the network: the address leads nowhere.
+fn check_refused_calls() {
+    let c = discord.bot_at(t("token"), t("http://127.0.0.1:1"));
+    let bad = t("an id must be 1 to 20 digits");
+    assert(c.api(t("GET"), t("/guilds/:g/members/:m"), Vec.from([t("1"), t("../2")]), String.new()).error == bad);
+    assert(c.api(t("GET"), t("/guilds/:g/members/:m"), Vec.from([t("1")]), String.new()).error == t("the path names more ids than were given"));
+    assert(c.api(t("GET"), t("/guilds/:g"), Vec.from([t("1"), t("2")]), String.new()).error == t("more ids were given than the path names"));
+    assert(c.delete_invite(t("../channels/1")).error == t("not an interaction token"));
+    assert(c.delete_invite(t("..")).error == t("not an interaction token"));
+    assert(c.clear_reactions(t("1"), t("2"), t("..")).error == t("not an emoji"));
+    assert(c.forward(t("1"), t("x"), t("2")).error == bad && c.messages_before(t("1"), t("2&x"), 5).error == bad);
+    assert(c.webhook(t("1"), t("a/b")).send(t("x")).error == t("not a Discord webhook URL"));
+    assert(c.create_emoji(t("1"), t("e"), Vec.from([1, 2])).error == t("not a PNG, JPEG, GIF or WebP picture"));
+    let mut many = discord.message();
+    let mut i = 0;
+    while i < 11 { many = many.file("f{i}", Vec.from([1])); i += 1; }
+    assert(c.post(t("1"), many).error == t("a message holds at most 10 files"));
+    assert(c.post(t("1"), discord.message().file(t("a b"), Vec.from([1]))).status == 0);
+    let mut g = discord.gateway(t("t"), 1).shards(0, 3, 2, 1);
+    assert(!g.ok && g.next(0).closed);
+}
+
+// One test, because each one is a build of the whole package.
+fn test_builders() {
+    check_message_fields();
+    check_commands();
+    check_components();
+    check_refused_calls();
+}
+
+depart {}

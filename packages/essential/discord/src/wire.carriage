@@ -1,0 +1,171 @@
+carriage discord.wire;
+
+board bytes;
+board libc;
+
+// The inside of the gateway: reading the envelope of a message, and the
+// pipes between a program and the workers that keep its shards online. A
+// bot has no need for it.
+
+// ---- envelopes ----
+
+pub struct Frame {
+    pub ok: bool,
+    pub op: i64,
+    // The number of an event, or -1.
+    pub seq: i64,
+    // The name of an event; empty for everything else.
+    pub kind: String,
+    // The JSON text under `d`, not looked at.
+    pub data: String,
+}
+
+fn space(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 13 }
+
+// Where the string that begins at `at` ends (after its quote); 0 for never.
+fn past_string(s: String, at: u64) -> u64 {
+    let mut i = at + 1;
+    while i < s.len() {
+        let c = s.byte(i);
+        if c == 34 { return i + 1; }
+        if c == 92 { i += 1; }
+        i += 1;
+    }
+    0
+}
+
+// Where the value that begins at `at` ends; 0 when it never does.
+fn past_value(s: String, at: u64) -> u64 {
+    let mut i = at;
+    let mut depth: u64 = 0;
+    while i < s.len() {
+        let c = s.byte(i);
+        if c == 34 {
+            i = past_string(s, i);
+            if i == 0 || depth == 0 { return i; }
+            continue;
+        }
+        if c == 123 || c == 91 { depth += 1; }
+        else if c == 125 || c == 93 {
+            if depth == 0 { return i; }
+            depth -= 1;
+            if depth == 0 { return i + 1; }
+        } else if depth == 0 && (c == 44 || space(c)) { return i; }
+        i += 1;
+    }
+    0
+}
+
+fn whole(s: String) -> i64 {
+    let mut v: i64 = 0;
+    if s.len() == 0 || s.len() > 18 { return -1; }
+    let mut i: u64 = 0;
+    while i < s.len() {
+        let c = s.byte(i);
+        if c < 48 || c > 57 { return -1; }
+        v = v * 10 + (c - 48) as i64;
+        i += 1;
+    }
+    v
+}
+
+// Take `{"op":0,"s":1,"t":"NAME","d":{...}}` apart without reading what is
+// under `d`, which can be large and is read once, by the program.
+pub fn read(s: String) -> Frame {
+    let bad = Frame { ok: false, op: -1, seq: -1, kind: String.new(), data: String.new() };
+    let mut f = bad;
+    let mut i: u64 = 0;
+    while i < s.len() && space(s.byte(i)) { i += 1; }
+    if i >= s.len() || s.byte(i) != 123 { return bad; }
+    i += 1;
+    loop {
+        while i < s.len() && (space(s.byte(i)) || s.byte(i) == 44) { i += 1; }
+        if i >= s.len() { return bad; }
+        if s.byte(i) == 125 {
+            f.ok = f.op >= 0;
+            return f;
+        }
+        if s.byte(i) != 34 { return bad; }
+        let name_end = past_string(s, i);
+        if name_end == 0 { return bad; }
+        let name = s.slice(i, name_end);
+        i = name_end;
+        while i < s.len() && (space(s.byte(i)) || s.byte(i) == 58) { i += 1; }
+        let end = past_value(s, i);
+        if end <= i { return bad; }
+        let value = s.slice(i, end);
+        i = end;
+        if name == String.from("\"op\"") { f.op = whole(value); }
+        else if name == String.from("\"s\"") { f.seq = whole(value); }
+        else if name == String.from("\"d\"") { f.data = value; }
+        else if name == String.from("\"t\"") && value.byte(0) == 34 { f.kind = value.slice(1, value.len() - 1); }
+    }
+}
+
+// ---- pipes between threads ----
+
+// Only numbers cross to another thread, so a text goes as the address and
+// length of a copy outside both heaps, in one write of 16 bytes, which a
+// pipe never mixes with another. Whoever takes it out frees the copy.
+
+fn sixteen(a: u64, b: u64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec.new();
+    for v in [a, b] {
+        let mut rest = v;
+        for _ in 0..8 {
+            out.push((rest % 256) as u8);
+            rest = rest / 256;
+        }
+    }
+    out
+}
+
+pub fn post(fd: i32, text: String) -> bool {
+    let p = libc.cstring(text);
+    if p == 0 { return false; }
+    if libc.write_fd(fd, sixteen(p, text.len())) { return true; }
+    libc.release(p);
+    false
+}
+
+// A mark without text: "stop" one way and "stopped" the other.
+pub fn mark(fd: i32) -> bool { libc.write_fd(fd, sixteen(0, 0)) }
+
+pub struct Parcel {
+    pub arrived: bool,
+    pub is_mark: bool,
+    pub text: String,
+}
+
+fn number(b: Vec<u8>, from: u64) -> u64 {
+    let mut v: u64 = 0;
+    let mut i = from + 8;
+    while i > from {
+        i -= 1;
+        v = v * 256 + b[i] as u64;
+    }
+    v
+}
+
+// The next text from a pipe, waiting at most `wait_ms`; negative for ever.
+pub fn take(fd: i32, wait_ms: i64) -> Parcel {
+    let mut out = Parcel { arrived: false, is_mark: false, text: String.new() };
+    let mut wait: i32 = -1;
+    if wait_ms > 2000000000 { wait = 2000000000; } else if wait_ms >= 0 { wait = wait_ms as i32; }
+    if libc.wait_readable(fd, wait) != 1 { return out; }
+    let mut b: Vec<u8> = Vec.new();
+    while b.len() < 16 {
+        let c = libc.read_fd(fd, 16 - b.len());
+        if !c.ok || c.bytes.len() == 0 { return out; }
+        for x in c.bytes { b.push(x); }
+    }
+    out.arrived = true;
+    let p = number(b, 0);
+    if p == 0 {
+        out.is_mark = true;
+        return out;
+    }
+    out.text = bytes.text(libc.bytes_at(p, number(b, 8)));
+    libc.release(p);
+    out
+}

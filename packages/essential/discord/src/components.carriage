@@ -1,0 +1,339 @@
+carriage discord.components;
+
+board discord;
+board discord.format;
+board json;
+
+// What can stand in a message besides text: buttons with an emoji, select
+// menus, the newer layouts (containers, sections, galleries), and the forms
+// called modals. `json()` of each gives the text that Discord takes.
+
+fn s(text: str) -> String { String.from(text) }
+
+// ---- buttons ----
+
+pub struct Button { body: json.Object }
+
+// A button that sends an interaction with `custom_id` when pressed. `style`
+// is 1 (blue), 2 (grey), 3 (green) or 4 (red). An empty `label` is for a
+// button with only an emoji.
+pub fn button(style: i64, label: String, custom_id: String) -> Button {
+    let mut st = style;
+    if st < 1 || st > 4 { st = 2; }
+    labelled(st, label, s("custom_id"), custom_id)
+}
+
+// A button that opens an address.
+pub fn link(label: String, address: String) -> Button { labelled(5, label, s("url"), address) }
+
+// A button that sells something: `sku_id` is the product's id.
+pub fn premium(sku_id: String) -> Button { labelled(6, String.new(), s("sku_id"), sku_id) }
+
+fn labelled(style: i64, label: String, key: String, value: String) -> Button {
+    let mut body = json.object().set_int(s("type"), 2).set_int(s("style"), style);
+    if label.len() > 0 { body = body.set_string(s("label"), label); }
+    Button { body: body.set_string(key, value) }
+}
+
+impl Button {
+    // The character itself, or `name:id` for a server's own emoji.
+    pub fn emoji(self, text: String) -> Button { Button { body: self.body.set_raw(s("emoji"), format.emoji_json(text)) } }
+
+    // Shown, but it cannot be pressed.
+    pub fn disabled(self) -> Button { Button { body: self.body.set_bool(s("disabled"), true) } }
+
+    pub fn json(self) -> String { self.body.end() }
+}
+
+// ---- select menus ----
+
+pub struct Select {
+    body: json.Object,
+    options: json.Array,
+    any_options: bool,
+    presets: json.Array,
+    any_presets: bool,
+}
+
+fn menu(kind: i64, custom_id: String) -> Select {
+    Select { body: json.object().set_int(s("type"), kind).set_string(s("custom_id"), custom_id), options: json.array(), any_options: false, presets: json.array(), any_presets: false }
+}
+
+// A menu of your own options; the others list what the server has.
+pub fn select(custom_id: String) -> Select { menu(3, custom_id) }
+pub fn select_users(custom_id: String) -> Select { menu(5, custom_id) }
+pub fn select_roles(custom_id: String) -> Select { menu(6, custom_id) }
+// Users and roles together.
+pub fn select_mentionables(custom_id: String) -> Select { menu(7, custom_id) }
+pub fn select_channels(custom_id: String) -> Select { menu(8, custom_id) }
+
+fn choice(label: String, value: String, description: String, emoji: String, chosen: bool) -> String {
+    let mut o = json.object().set_string(s("label"), label).set_string(s("value"), value);
+    if description.len() > 0 { o = o.set_string(s("description"), description); }
+    if emoji.len() > 0 { o = o.set_raw(s("emoji"), format.emoji_json(emoji)); }
+    if chosen { o = o.set_bool(s("default"), true); }
+    o.end()
+}
+
+fn numbers(list: Vec<i64>) -> String {
+    let mut a = json.array();
+    for v in list { a = a.add_int(v); }
+    a.end()
+}
+
+impl Select {
+    // An option of `select`, at most 25: people see `label` and the event
+    // has `value`.
+    pub fn option(self, label: String, value: String) -> Select { self.option_with(label, value, String.new(), String.new(), false) }
+
+    // An option with a line below it, an emoji (each may be empty), and
+    // whether it is chosen to begin with.
+    pub fn option_with(self, label: String, value: String, description: String, emoji: String, chosen: bool) -> Select {
+        let mut m = self;
+        m.options = m.options.add_raw(choice(label, value, description, emoji, chosen));
+        m.any_options = true;
+        m
+    }
+
+    // What the menu says while nothing is chosen.
+    pub fn placeholder(self, text: String) -> Select {
+        let mut m = self;
+        m.body = m.body.set_string(s("placeholder"), text);
+        m
+    }
+
+    // How many things can be chosen; one unless set, at most 25.
+    pub fn range(self, least: i64, most: i64) -> Select {
+        let mut m = self;
+        m.body = m.body.set_int(s("min_values"), least).set_int(s("max_values"), most);
+        m
+    }
+
+    // For `select_channels`: only channels of these kinds (0 text, 2 voice,
+    // 4 category, 15 forum).
+    pub fn channel_types(self, kinds: Vec<i64>) -> Select {
+        let mut m = self;
+        m.body = m.body.set_raw(s("channel_types"), numbers(kinds));
+        m
+    }
+
+    // Something already chosen in a menu of users, roles or channels; `kind`
+    // is `user`, `role` or `channel`.
+    pub fn preset(self, kind: String, id: String) -> Select {
+        let mut m = self;
+        m.presets = m.presets.add_raw(json.object().set_string(s("id"), id).set_string(s("type"), kind).end());
+        m.any_presets = true;
+        m
+    }
+
+    // In a message: shown, but it cannot be used.
+    pub fn disabled(self) -> Select {
+        let mut m = self;
+        m.body = m.body.set_bool(s("disabled"), true);
+        m
+    }
+
+    // In a modal: may be left empty.
+    pub fn optional(self) -> Select {
+        let mut m = self;
+        m.body = m.body.set_bool(s("required"), false);
+        m
+    }
+
+    pub fn json(self) -> String {
+        let mut body = self.body;
+        if self.any_options { body = body.set_raw(s("options"), self.options.end()); }
+        if self.any_presets { body = body.set_raw(s("default_values"), self.presets.end()); }
+        body.end()
+    }
+}
+
+// ---- layouts ("components v2") ----
+
+// A picture or video for a layout: an address, or `attachment://NAME` for a
+// file sent with the message.
+pub struct Media { body: json.Object }
+
+pub fn media(address: String) -> Media {
+    Media { body: json.object().set_raw(s("media"), json.object().set_string(s("url"), address).end()) }
+}
+
+impl Media {
+    // A description for people who cannot see the picture.
+    pub fn description(self, text: String) -> Media { Media { body: self.body.set_string(s("description"), text) } }
+
+    // Hidden until it is clicked.
+    pub fn spoiler(self) -> Media { Media { body: self.body.set_bool(s("spoiler"), true) } }
+
+    fn thumbnail(self) -> String { self.body.set_int(s("type"), 11).end() }
+}
+
+// The parts of a message from top to bottom, for `Message.layout`. A message
+// with a layout cannot have `content`, embeds, a poll or stickers, holds at
+// most 40 parts, and stays a layout when it is edited.
+pub struct Layout { parts: Vec<String> }
+
+pub fn layout() -> Layout { Layout { parts: Vec.new() } }
+
+fn joined(parts: Vec<String>) -> String {
+    let mut a = json.array();
+    for p in parts { a = a.add_raw(p); }
+    a.end()
+}
+
+fn words(text: String) -> String { json.object().set_int(s("type"), 10).set_string(s("content"), text).end() }
+
+impl Layout {
+    // Any component as JSON text, for the ones without a method here.
+    pub fn raw(self, component: String) -> Layout {
+        let mut l = self;
+        l.parts.push(component);
+        l
+    }
+
+    // Text with markdown, headings included.
+    pub fn text(self, text: String) -> Layout { self.raw(words(text)) }
+
+    // Buttons or a menu.
+    pub fn row(self, r: discord.Row) -> Layout { self.raw(r.json()) }
+
+    // Text with a button beside it.
+    pub fn section(self, text: String, beside: Button) -> Layout { self.beside(text, beside.json()) }
+
+    // Text with a small picture beside it.
+    pub fn section_image(self, text: String, picture: Media) -> Layout { self.beside(text, picture.thumbnail()) }
+
+    fn beside(self, text: String, accessory: String) -> Layout {
+        self.raw(json.object().set_int(s("type"), 9).set_raw(s("components"), json.array().add_raw(words(text)).end()).set_raw(s("accessory"), accessory).end())
+    }
+
+    // One to ten pictures.
+    pub fn gallery(self, pictures: Vec<Media>) -> Layout {
+        let mut items = json.array();
+        for p in pictures { items = items.add_raw(p.body.end()); }
+        self.raw(json.object().set_int(s("type"), 12).set_raw(s("items"), items.end()).end())
+    }
+
+    // A file that is sent with the message, by its name.
+    pub fn file(self, name: String) -> Layout {
+        self.raw(json.object().set_int(s("type"), 13).set_raw(s("file"), json.object().set_string(s("url"), "attachment://{name}").end()).end())
+    }
+
+    // Space between parts, with or without a line.
+    pub fn separator(self, line: bool, large: bool) -> Layout {
+        let mut size = 1;
+        if large { size = 2; }
+        self.raw(json.object().set_int(s("type"), 14).set_bool(s("divider"), line).set_int(s("spacing"), size).end())
+    }
+
+    // A box around other parts with a coloured side, 0xRRGGBB; -1 for none.
+    pub fn container(self, color: i64, inside: Layout) -> Layout {
+        let mut c = json.object().set_int(s("type"), 17).set_raw(s("components"), joined(inside.parts));
+        if color >= 0 { c = c.set_int(s("accent_color"), color); }
+        self.raw(c.end())
+    }
+
+    // The parts as JSON texts.
+    pub fn list(self) -> Vec<String> { self.parts }
+}
+
+// ---- modals ----
+
+// Something to fill in, for `Modal.field`.
+pub struct Field {
+    body: json.Object,
+    options: json.Array,
+    any_options: bool,
+}
+
+fn blank(kind: i64, custom_id: String) -> Field {
+    Field { body: json.object().set_int(s("type"), kind).set_string(s("custom_id"), custom_id), options: json.array(), any_options: false }
+}
+
+fn typed(style: i64, custom_id: String) -> Field {
+    let f = blank(4, custom_id);
+    Field { body: f.body.set_int(s("style"), style), options: f.options, any_options: false }
+}
+
+// One line of text, and several.
+pub fn short(custom_id: String) -> Field { typed(1, custom_id) }
+pub fn paragraph(custom_id: String) -> Field { typed(2, custom_id) }
+// Files from the person's own device.
+pub fn upload(custom_id: String) -> Field { blank(19, custom_id) }
+// One of 2 to 10 options, all in sight.
+pub fn radio(custom_id: String) -> Field { blank(21, custom_id) }
+// Any of 1 to 10 options.
+pub fn checkboxes(custom_id: String) -> Field { blank(22, custom_id) }
+// One yes or no.
+pub fn checkbox(custom_id: String) -> Field { blank(23, custom_id) }
+pub fn color_picker(custom_id: String) -> Field { blank(28, custom_id) }
+
+impl Field {
+    fn with(self, body: json.Object) -> Field { Field { body: body, options: self.options, any_options: self.any_options } }
+
+    // May be left empty. Without this, every field has to be filled in.
+    pub fn optional(self) -> Field { self.with(self.body.set_bool(s("required"), false)) }
+
+    // For text: what it holds to begin with, the hint while it is empty, and
+    // how long it may be (at most 4000).
+    pub fn value(self, text: String) -> Field { self.with(self.body.set_string(s("value"), text)) }
+    pub fn placeholder(self, text: String) -> Field { self.with(self.body.set_string(s("placeholder"), text)) }
+    pub fn length(self, least: i64, most: i64) -> Field { self.with(self.body.set_int(s("min_length"), least).set_int(s("max_length"), most)) }
+
+    // For `upload` and `checkboxes`: how many.
+    pub fn range(self, least: i64, most: i64) -> Field { self.with(self.body.set_int(s("min_values"), least).set_int(s("max_values"), most)) }
+
+    // For `radio` and `checkboxes`; the description may be empty.
+    pub fn option(self, label: String, value: String, description: String, chosen: bool) -> Field {
+        let mut f = self;
+        f.options = f.options.add_raw(choice(label, value, description, String.new(), chosen));
+        f.any_options = true;
+        f
+    }
+
+    // For `checkbox`: checked to begin with.
+    pub fn checked(self) -> Field { self.with(self.body.set_bool(s("default"), true)) }
+
+    pub fn json(self) -> String {
+        if self.any_options { return self.body.set_raw(s("options"), self.options.end()).end(); }
+        self.body.end()
+    }
+}
+
+// A form, the answer to a command or a button: see `Client.show_modal`. What
+// people fill in comes back as an event; see `Event.is_modal`.
+pub struct Modal {
+    custom_id: String,
+    title: String,
+    parts: Vec<String>,
+}
+
+// `title` has at most 45 characters.
+pub fn modal(custom_id: String, title: String) -> Modal { Modal { custom_id: custom_id, title: title, parts: Vec.new() } }
+
+impl Modal {
+    // Any component as JSON text.
+    pub fn raw(self, component: String) -> Modal {
+        let mut m = self;
+        m.parts.push(component);
+        m
+    }
+
+    fn labelled(self, label: String, description: String, component: String) -> Modal {
+        let mut o = json.object().set_int(s("type"), 18).set_string(s("label"), label);
+        if description.len() > 0 { o = o.set_string(s("description"), description); }
+        self.raw(o.set_raw(s("component"), component).end())
+    }
+
+    // Add something to fill in (a modal holds at most five parts). `label`
+    // has at most 45 characters and `description` may be empty.
+    pub fn field(self, label: String, description: String, f: Field) -> Modal { self.labelled(label, description, f.json()) }
+    pub fn select(self, label: String, description: String, m: Select) -> Modal { self.labelled(label, description, m.json()) }
+
+    // Text to read, with markdown.
+    pub fn text(self, text: String) -> Modal { self.raw(words(text)) }
+
+    pub fn json(self) -> String {
+        json.object().set_string(s("custom_id"), self.custom_id).set_string(s("title"), self.title).set_raw(s("components"), joined(self.parts)).end()
+    }
+}

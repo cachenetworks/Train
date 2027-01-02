@@ -1,0 +1,141 @@
+board bytes;
+board discord;
+board discord.cache;
+board discord.components;
+board env;
+board json;
+board libc;
+
+// A bot for ../discord_loopback.py, which sets MODE, HTTP and WS. It prints what
+// it saw, one thing on a line, and the script compares.
+
+fn t(text: str) -> String { String.from(text) }
+
+// `say` would keep the lines until the end when they go into a pipe.
+fn line(text: String) { libc.write_fd(1, bytes.of("{text}\n")); }
+
+fn show(what: str, r: discord.Reply) { line("{what} ok={r.ok} status={r.status} error={r.error}"); }
+
+fn rest(bot: discord.Client) {
+    show("send", bot.send(t("7"), t("hi \"you\"")));
+    // The server lets one call through and then wants half a second.
+    show("slow1", bot.send(t("8"), t("1")));
+    show("slow2", bot.send(t("8"), t("2")));
+    // 429 and then fine; 429 for everything; 429 for longer than we wait.
+    show("busy", bot.send(t("9"), t("3")));
+    show("global", bot.user(t("10")));
+    show("after", bot.user(t("11")));
+    let late = bot.user(t("12"));
+    line("late status={late.status} tries={late.retry_after}");
+    // Trouble on the server: a GET is tried again, a POST is not.
+    show("flaky", bot.guild(t("13")));
+    show("post", bot.send(t("14"), t("4")));
+    let bad = bot.send(t("15"), t("5"));
+    line("bad {bad.error} code={bad.code} details={bad.details()}");
+    show("ban", bot.because(t("spam\r\nX-Evil: 1 é")).ban(t("1"), t("2"), 999999999));
+    let mut long = t("ab ");
+    while long.len() < 200 { long.push('é'); }
+    show("kick", bot.because(long).kick(t("1"), t("2")));
+    let two = discord.message().content(t("files")).silent().ephemeral()
+    .file(t("a.txt"), Vec.from([65, 13, 10, 0, 255]))
+    .file_about(t("b.txt"), Vec.from([66]), t("the \"b\""));
+    show("files", bot.post(t("7"), two));
+    show("edit", bot.edit_message(t("7"), t("1"), two.keep_files(Vec.from([t("9")]))));
+    show("forum", bot.forum_post(t("7"), t("Title"), discord.message().content(t("x")).file(t("c.txt"), Vec.from([67])), Vec.from([t("3")])));
+    show("sticker", bot.create_sticker(t("1"), t("name"), t("about"), t("smile"), t("s.png"), Vec.from([137, 80, 78, 71])));
+    show("react", bot.react(t("7"), t("1"), t("👍")));
+    show("pin", bot.pin(t("7"), t("1")));
+    show("commands", bot.set_commands(t("99"), t("1"), Vec.from([discord.command(t("a"), t("A")), discord.user_command(t("B"))])));
+    let hook = bot.webhook(t("5"), t("secret"));
+    show("hook", hook.post(discord.message().content(t("h")).in_thread(t("6")).row(discord.row().link(t("L"), t("https://l.example")))));
+    show("unhook", hook.delete(t("8"), t("6")));
+    show("empty", bot.typing(t("7")));
+    show("garbage", bot.channel(t("16")));
+}
+
+// The loop most bots have: the connection lives inside `next`.
+fn direct(bot: discord.Client, g: discord.Gateway) {
+    let mut gateway = g;
+    gateway.set_presence(t("idle"), t("trains"), 3);
+    loop {
+        let e = gateway.next(5000);
+        if e.closed { line("closed {e.error}"); return; }
+        if !e.ok { continue; }
+        line("event {e.kind}");
+        if e.is_command() {
+            let form = components.modal(t("report"), t("Report")).field(t("Why"), String.new(), components.paragraph(t("why")).length(1, 100));
+            bot.show_modal(e.interaction_id(), e.interaction_token(), form);
+        }
+        if e.is_autocomplete() { bot.suggest(e.interaction_id(), e.interaction_token(), discord.choices().text(e.option(e.focused()), t("v"))); }
+        if e.is_modal() { bot.respond(e.interaction_id(), e.interaction_token(), discord.message().content(e.field(t("why"))).ephemeral()); }
+        if e.is_message() && e.content() == t("!ask") {
+            let a = gateway.wait_message(e.channel_id(), e.user_id(), 10000);
+            line("answer {a.content()}");
+            let none = gateway.wait_reaction(t("404"), String.new(), 300);
+            line("none {none.timed_out}");
+        }
+        if e.is_message() && e.content() == t("!work") {
+            // Three seconds of work, with the heartbeat kept up by hand.
+            let mut i = 0;
+            while i < 30 {
+                libc.sleep_ms(100);
+                gateway.keep_alive();
+                i += 1;
+            }
+            line(t("worked"));
+        }
+    }
+}
+
+// The same with the connection in the background.
+fn background(bot: discord.Client, g: discord.Gateway) {
+    discord.run(g, |own| {
+        let mut gateway = own;
+        let mut known = cache.new();
+        let mut floods = 0;
+        loop {
+            let e = gateway.next(5000);
+            if e.closed { line("closed {e.error}"); return; }
+            if !e.ok { continue; }
+            known.update(e);
+            if e.is(t("READY")) { line("ready {gateway.user_id} shard {e.shard}"); }
+            if e.is(t("GUILD_CREATE")) {
+                let id = e.text(t("id"));
+                line("guild {id} shard {e.shard} {gateway.request_members(id, String.new(), 0)}");
+            }
+            if e.is(t("FLOOD")) {
+                assert(e.data.int(t("n")) == floods);
+                floods += 1;
+            }
+            if e.is_message() && e.content() == t("!sleep") {
+                line(t("asleep"));
+                libc.sleep_ms(3000);
+                line(t("awake"));
+                gateway.set_presence(t("dnd"), String.new(), 0);
+            }
+            if e.is_message() && e.content() == t("!count") { line("floods {floods}"); }
+            // While the server still sends as fast as it can.
+            if e.is_message() && e.content() == t("!leave") {
+                libc.sleep_ms(1000);
+                line(t("leaving"));
+                return;
+            }
+        }
+        });
+    line(t("left"));
+}
+
+depart {
+    let mode = env.get_or(t("MODE"), String.new());
+    let bot = discord.bot_at(t("test-token"), env.get_or(t("HTTP"), String.new()));
+    let gateway = discord.gateway_at(t("test-token"), discord.default_intents(), env.get_or(t("WS"), String.new()));
+    if mode == t("rest") { rest(bot); }
+    if mode == t("direct") { direct(bot, gateway); }
+    if mode == t("run") { background(bot, gateway); }
+    if mode == t("shards") { background(bot, gateway.shards(1, 2, 4, 2)); }
+    if mode == t("unreachable") {
+        let mut g = gateway;
+        g.attempts = 2;
+        background(bot, g);
+    }
+}
