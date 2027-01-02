@@ -2,8 +2,7 @@
 
 This package-only collection targets the released Train v2.5.13 compiler. It
 does not replace the compiler, change syntax, or claim to be a newer Train
-release. All versions below are source-stage candidates until actually
-published on the public Depot.
+release. All versions below were published on the public Depot on 2027-01-02.
 
 ## Registry inventory and priorities
 

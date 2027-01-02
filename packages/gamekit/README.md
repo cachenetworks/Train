@@ -19,7 +19,7 @@ done
 (cd demo && train run --backend native)
 (cd render-demo && train run --backend native > cube.ppm)
 ```
-Local publication uses a private Depot; packages are not yet published to the public registry. On a graphics-enabled project, use the fixed timestep for simulation updates, alpha for render interpolation, and the camera matrices for projection. The demo performs these calculations without a window.
+Local publication uses a private Depot. The packages have been on the public registry since 2027-01-02: `train add game-math`. On a graphics-enabled project, use the fixed timestep for simulation updates, alpha for render interpolation, and the camera matrices for projection. The demo performs these calculations without a window.
 
 The 3D cube demo outputs a 192 x 192 PPM image in both backends; the output is the same byte for byte on every tested platform. This is a software rasterizer, not a real-time windowed engine.
 
