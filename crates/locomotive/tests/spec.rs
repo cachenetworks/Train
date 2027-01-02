@@ -2,7 +2,9 @@
 //! user-facing documents (`DOCS`) compiles, and runs successfully.
 //!
 //! A block whose first line is `// error: T0000` must instead fail to check
-//! with that code. Without a `depart`, top-level statements of a block are
+//! with that code, and one whose first line is `// panics` must panic. In the
+//! guide (`docs/guide`), a `text` block right after an example is its exact
+//! output. Without a `depart`, top-level statements of a block are
 //! moved into one; `carriage` module files are skipped.
 use std::path::Path;
 use std::process::Command;
@@ -16,16 +18,28 @@ const DOCS: &[&str] = &[
     "docs/rfcs/0003-first-class-closures.md",
 ];
 
-fn blocks() -> Vec<(String, String)> {
-    DOCS.iter()
-        .flat_map(|doc| blocks_in(doc).into_iter().map(move |(line, code)| (format!("{doc}:{line}"), code)))
-        .collect()
+struct Example {
+    at: String,
+    code: String,
+    output: Option<String>,
 }
 
-fn blocks_in(doc: &str) -> Vec<(usize, String)> {
-    let spec = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(doc))
+fn blocks() -> Vec<Example> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut guide: Vec<String> = std::fs::read_dir(root.join("docs/guide"))
         .unwrap()
-        .replace("\r\n", "\n");
+        .map(|f| format!("docs/guide/{}", f.unwrap().file_name().to_string_lossy()))
+        .collect();
+    guide.sort();
+    guide.push("docs/README.md".to_string());
+    let mut all: Vec<Example> = DOCS.iter().flat_map(|doc| blocks_in(&root, doc)).collect();
+    all.iter_mut().for_each(|e| e.output = None);
+    all.extend(guide.iter().flat_map(|doc| blocks_in(&root, doc)));
+    all
+}
+
+fn blocks_in(root: &Path, doc: &str) -> Vec<Example> {
+    let spec = std::fs::read_to_string(root.join(doc)).unwrap().replace("\r\n", "\n");
     let mut out = Vec::new();
     let mut rest = spec.as_str();
     let mut line = 1;
@@ -33,7 +47,12 @@ fn blocks_in(doc: &str) -> Vec<(usize, String)> {
         line += rest[..at].matches('\n').count() + 1;
         let body = &rest[at + 9..];
         let end = body.find("```").expect("unterminated code block");
-        out.push((line, body[..end].to_string()));
+        let output = body[end..].strip_prefix("```\n\n```text\n").and_then(|t| t.split("```").next());
+        out.push(Example {
+            at: format!("{doc}:{line}"),
+            code: body[..end].to_string(),
+            output: output.map(str::to_string),
+        });
         line += body[..end].matches('\n').count();
         rest = &body[end..];
     }
@@ -47,8 +66,9 @@ fn documentation_examples_compile_and_run() {
     let mut failures = Vec::new();
     let all = blocks();
     assert!(all.len() >= 15, "found only {} examples", all.len());
-    for (i, (line, code)) in all.iter().enumerate() {
+    for (i, Example { at: line, code, output }) in all.iter().enumerate() {
         let expected_error = code.lines().next().and_then(|l| l.strip_prefix("// error: ")).map(str::trim);
+        let panics = code.starts_with("// panics\n");
         let mut src = code.clone();
         let item = |l: &str| {
             [
@@ -111,12 +131,16 @@ fn documentation_examples_compile_and_run() {
             continue;
         }
         let out = Command::new(&exe).output().unwrap();
-        if !out.status.success() {
+        if out.status.code() != Some(if panics { 101 } else { 0 }) {
             failures.push(format!(
                 "{line}: exited with {:?}: {}",
                 out.status.code(),
                 String::from_utf8_lossy(&out.stderr)
             ));
+        }
+        let printed = String::from_utf8_lossy(if panics { &out.stderr } else { &out.stdout }).replace("\r\n", "\n");
+        if output.as_ref().is_some_and(|want| *want != printed) {
+            failures.push(format!("{line}: printed {printed:?}, the document says {output:?}"));
         }
     }
     let _ = std::fs::remove_dir_all(&work);

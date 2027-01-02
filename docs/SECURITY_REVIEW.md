@@ -11,7 +11,7 @@ not an independent third-party audit.
 | `trainc`, `train` frontend | Source text of any program being checked or built | The user's own toolchain and file system |
 | Freight / Depot | Contents of a shared Depot directory | The project's own manifest |
 | Remote Depot client | Archives and index entries from the registry; network peers | The token file and the project's manifest |
-| Remote Depot server and website (`scripts/depot_server.py`, `scripts/depot_web.py`) | Uploads, account and token requests, form posts, README and manifest text from anyone | The data directory, the operator commands and the process owner |
+| Remote Depot server (`scripts/depot_server.py`) and its website (not in this repository, D-130) | Uploads, account and token requests, form posts, README and manifest text from anyone | The data directory, the operator commands and the process owner |
 | `train repl`, `trainc` work files | Other local users of a shared temp directory | — |
 | `signal` (LSP) | Documents opened in the editor | The editor process |
 | Generated programs | — (memory safety is covered by [MEMORY_SAFETY_AUDIT.md](MEMORY_SAFETY_AUDIT.md)) | `unsafe` blocks and C imports, by contract |
@@ -97,7 +97,7 @@ all the others, which a publisher could use in the same way.
 
 **Fix:** the patterns no longer overlap and spans have a greatest length, the
 last 64 rendered READMEs are kept, and an archive holds at most 4,096 files.
-`scripts/depot_test.py` renders ten hostile READMEs of the greatest size.
+The website's tests render ten hostile READMEs of the greatest size.
 trainlang.xyz was updated before this was published.
 
 ### Reviewed without findings

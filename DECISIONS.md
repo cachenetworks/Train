@@ -2614,3 +2614,18 @@ Function-value thunks retain the owned-argument ABI and drop the
 values they lend. Return and closure escape must still independently
 own their result. The Rust reference keeps the original semantics.
 Do not ship until parity, bootstrap, memory and performance checks pass.
+
+## D-129: The guides are Markdown in docs/guide, and their examples are tests (2027-01-02)
+They are written to be read on GitHub, and the website is made from the same
+files, with `docs/README.md` as its start page and sidebar.
+`crates/locomotive/tests/spec.rs` runs each example and compares a `text` block
+that follows it with the real output. Examples that board Depot packages or
+several files are skipped there, because that suite has no registry; they were run
+by hand with 2.5.13.
+
+## D-130: The website's code is not in this repository (2027-01-02)
+The owner wants the code of trainlang.xyz, the Depot's website and the rules of
+its security scan private. Publishing the rules would also tell the authors of
+malware what to avoid. What a user of Train needs stays here: the registry
+protocol, a reference server for it, which the tests use, and what the scan means for a
+publisher.
