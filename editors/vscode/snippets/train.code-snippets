@@ -1,0 +1,35 @@
+{
+  "Main program": { "prefix": "depart", "body": ["depart {", "    $0", "}"], "description": "Where the program starts" },
+  "Function": { "prefix": "fn", "body": ["fn ${1:name}(${2:value}: ${3:i64}) -> ${4:i64} {", "    ${0:value}", "}"], "description": "Function with a result" },
+  "Procedure": { "prefix": "fnv", "body": ["fn ${1:name}(${2:text}: ${3:str}) {", "    ${0:say(text);}", "}"], "description": "Function without a result" },
+  "Print": { "prefix": "say", "body": ["say(\"${1:text}\");"], "description": "Print a line" },
+  "Print a value": { "prefix": "sayv", "body": ["say(\"${1:value}: {${1:value}}\");"], "description": "Print a variable with its name" },
+  "Variable": { "prefix": "let", "body": ["let ${1:name} = ${0:0};"], "description": "Variable that does not change" },
+  "Mutable variable": { "prefix": "letm", "body": ["let mut ${1:name} = ${0:0};"], "description": "Variable that can change" },
+  "If": { "prefix": "if", "body": ["if ${1:true} {", "    $0", "}"], "description": "if" },
+  "If and else": { "prefix": "ife", "body": ["if ${1:true} {", "    $2", "} else {", "    $0", "}"], "description": "if … else" },
+  "Count": { "prefix": "for", "body": ["for ${1:i} in ${2:0}..${3:10} {", "    ${0:say(${1:i});}", "}"], "description": "Loop over numbers" },
+  "Loop over items": { "prefix": "fore", "body": ["for ${1:item} in ${2:items} {", "    ${0:say(${1:item});}", "}"], "description": "Loop over a list" },
+  "While": { "prefix": "while", "body": ["while ${1:true} {", "    ${0:break;}", "}"], "description": "while" },
+  "Loop": { "prefix": "loop", "body": ["loop {", "    ${0:break;}", "}"], "description": "Loop until break" },
+  "Match a Result": { "prefix": "matchr", "body": ["match ${1:result} {", "    Result.Ok(${2:value}) => say(${2:value}),", "    Result.Err(${3:why}) => say(${3:why}),", "}$0"], "description": "Handle both cases of a Result" },
+  "Match an Option": { "prefix": "matcho", "body": ["match ${1:option} {", "    Option.Some(${2:value}) => say(${2:value}),", "    Option.None => say(\"${3:nothing}\"),", "}$0"], "description": "Handle both cases of an Option" },
+  "Struct": { "prefix": "struct", "body": ["struct ${1:Name} {", "    ${2:value}: ${3:i64},", "}"], "description": "Struct" },
+  "Struct with methods": {
+    "prefix": "structi",
+    "body": ["struct ${1:Counter} {", "    ${2:value}: ${3:i64},", "}", "", "impl ${1:Counter} {", "    fn new(${2:value}: ${3:i64}) -> ${1:Counter} {", "        ${1:Counter} { ${2:value}: ${2:value} }", "    }", "}"],
+    "description": "Struct with a constructor"
+  },
+  "Enum": { "prefix": "enum", "body": ["enum ${1:Name} {", "    ${2:First},", "    ${3:Second}(${4:i64}),", "}"], "description": "Enum" },
+  "Function that can fail": {
+    "prefix": "fnr",
+    "body": ["fn ${1:name}(${2:value}: ${3:i64}) -> Result<${4:i64}, String> {", "    if ${5:value < 0} {", "        return Result.Err(String.from(\"${6:what went wrong}\"));", "    }", "    Result.Ok(${0:value})", "}"],
+    "description": "Function that returns a Result"
+  },
+  "Worker": { "prefix": "async", "body": ["async fn ${1:work}(${2:n}: ${3:i64}) -> ${4:i64} {", "    ${0:n}", "}"], "description": "Worker that runs on its own thread" },
+  "Run workers together": { "prefix": "track", "body": ["track {", "    let ${1:a} = ${2:work}(${3:1});", "    let ${4:b} = ${2:work}(${5:2});", "}$0"], "description": "Run workers at the same time and wait for all" },
+  "Import from C": { "prefix": "extern", "body": ["unsafe extern \"C\" fn ${1:abs}(${2:n}: ${3:i32}) -> ${4:i32};"], "description": "Declare a C function" },
+  "Unsafe block": { "prefix": "unsafe", "body": ["unsafe(\"${1:why this is safe}\") {", "    $0", "}"], "description": "Block that may call C" },
+  "Use a module": { "prefix": "board", "body": ["board ${1:railway.text};"], "description": "Import a module or package" },
+  "Module": { "prefix": "carriage", "body": ["carriage ${1:${TM_FILENAME_BASE:name}};", "", "$0"], "description": "First line of a .carriage file" }
+}

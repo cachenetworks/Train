@@ -10,25 +10,7 @@
       "include": "#strings"
     },
     {
-      "include": "#chars"
-    },
-    {
-      "include": "#numbers"
-    },
-    {
-      "include": "#declarations"
-    },
-    {
-      "include": "#keywords"
-    },
-    {
-      "include": "#types"
-    },
-    {
-      "include": "#calls"
-    },
-    {
-      "include": "#operators"
+      "include": "#code"
     }
   ],
   "repository": {
@@ -68,27 +50,10 @@
       "patterns": [
         {
           "name": "constant.character.escape.train",
-          "match": "\\\\(?:[nrt0\\\\\"'{}]|u\\{[0-9A-Fa-f]{1,6}\\})"
+          "match": "\\\\(?:[nrt0\\\\\"'{}]|u\\{[0-9A-Fa-f]{1,6}\\})|\\{\\{|\\}\\}"
         },
         {
-          "name": "meta.interpolation.train",
-          "begin": "\\{",
-          "end": "\\}",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.section.interpolation.begin.train"
-            }
-          },
-          "endCaptures": {
-            "0": {
-              "name": "punctuation.section.interpolation.end.train"
-            }
-          },
-          "patterns": [
-            {
-              "include": "$self"
-            }
-          ]
+          "include": "#interpolation"
         }
       ]
     },
@@ -100,7 +65,7 @@
       "patterns": [
         {
           "name": "constant.numeric.float.train",
-          "match": "\\b\\d[\\d_]*\\.\\d[\\d_]*(?:[eE][+-]?\\d+)?\\b"
+          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*(?:[eE][+-]?\\d[\\d_]*)?|[eE][+-]?\\d[\\d_]*)\\b"
         },
         {
           "name": "constant.numeric.integer.train",
@@ -151,7 +116,7 @@
           "name": "keyword.other.contextual.train"
         },
         {
-          "match": "\\b(struct|enum|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(struct|enum|trait|union(?=\\s+[A-Za-z_]\\w*\\s*\\{))\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "keyword.other.train"
@@ -178,7 +143,11 @@
       "patterns": [
         {
           "name": "keyword.control.train",
-          "match": "\\b(if|else|while|for|in|loop|break|continue|return|match|depart|track|await|spawn|cancel)\\b"
+          "match": "\\b(?:spawn(?=\\s+[A-Za-z_]\\w*\\s*\\()|cancel(?=\\s+[A-Za-z_]\\w*\\s*;)|(?:emit|listen)(?=\\s+[A-Za-z_]\\w*\\s*\\()|or_return)\\b"
+        },
+        {
+          "name": "keyword.control.train",
+          "match": "\\b(if|else|while|for|in|loop|break|continue|return|match|depart|track|await)\\b"
         },
         {
           "name": "keyword.other.train",
@@ -186,7 +155,7 @@
         },
         {
           "name": "keyword.other.contextual.train",
-          "match": "\\b(extern)\\b(?=\\s*\"C\")|\\b(signal)\\b(?=\\s+[A-Za-z_]\\w*\\s*:)|\\b(move)\\b(?=\\s+[A-Za-z_|])"
+          "match": "\\b(?:extern(?=\\s*\"C\")|signal(?=\\s+[A-Za-z_]\\w*\\s*:)|move(?=\\s+[A-Za-z_|]))"
         },
         {
           "name": "constant.language.boolean.train",
@@ -206,7 +175,7 @@
         },
         {
           "name": "support.type.builtin.train",
-          "match": "\\b(String|Vec|Slice|Option|Result)\\b"
+          "match": "\\b(String|Vec|Slice|Option|Result|Ptr|Raw|Self)\\b"
         },
         {
           "name": "entity.name.type.train",
@@ -218,7 +187,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.train",
-          "match": "\\b(say|assert|cancelled)(?=\\s*\\()"
+          "match": "\\b(say|assert|cancelled|iter)(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.call.train",
@@ -259,6 +228,66 @@
         {
           "name": "keyword.operator.question.train",
           "match": "\\?"
+        }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.train",
+      "begin": "\\{",
+      "end": "\\}|(?=\")",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.train"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.train"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#hole-block"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "hole-block": {
+      "begin": "\\{",
+      "end": "\\}|(?=\")",
+      "patterns": [
+        {
+          "include": "#hole-block"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "code": {
+      "patterns": [
+        {
+          "include": "#chars"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#declarations"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#operators"
         }
       ]
     }

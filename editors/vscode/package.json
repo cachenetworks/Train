@@ -1,8 +1,8 @@
 {
   "name": "train-language",
   "displayName": "Train",
-  "description": "Train language support: highlighting, completion, navigation, rename, formatting, diagnostics and debugging.",
-  "version": "0.2.0",
+  "description": "Train language support: completion, errors as you type, run, debug, tests, tasks, packages and icons.",
+  "version": "0.3.0",
   "publisher": "cachenetworks",
   "license": "MIT",
   "icon": "icon.png",
@@ -19,30 +19,48 @@
   "bugs": {
     "url": "https://github.com/cachenetworks/Train/issues"
   },
+  "qna": "https://github.com/cachenetworks/Train/issues",
   "engines": {
     "vscode": "^1.82.0"
   },
   "keywords": [
     "train",
     "trainlang",
+    "freight",
     "systems programming",
     "language server"
   ],
   "categories": [
     "Programming Languages",
-    "Formatters",
+    "Snippets",
     "Linters",
-    "Debuggers"
+    "Formatters",
+    "Debuggers",
+    "Testing",
+    "Themes"
   ],
-  "main": "./extension.js",
-  "activationEvents": [],
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/manifest.freight",
+    "onDebugResolve:train",
+    "onDebugDynamicConfigurations:train"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In a folder that is not trusted, `train.signal.path` is ignored and debugging is off.",
+      "description": "In a folder that is not trusted, nothing of it is built, run, tested or debugged, and its settings cannot choose the toolchain or its arguments.",
       "restrictedConfigurations": [
-        "train.signal.path"
+        "train.path",
+        "train.signal.path",
+        "train.test.args"
       ]
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The Train toolchain reads files on disk."
     }
   },
   "contributes": {
@@ -54,11 +72,74 @@
           "train"
         ],
         "extensions": [
-          ".train",
-          ".carriage",
+          ".train"
+        ],
+        "firstLine": "^#!.*\\btrain\\b",
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/train-light.svg",
+          "dark": "./icons/train-dark.svg"
+        }
+      },
+      {
+        "id": "train-carriage",
+        "aliases": [
+          "Train Carriage"
+        ],
+        "extensions": [
+          ".carriage"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/carriage-light.svg",
+          "dark": "./icons/carriage-dark.svg"
+        }
+      },
+      {
+        "id": "train-ticket",
+        "aliases": [
+          "Train Ticket"
+        ],
+        "extensions": [
           ".ticket"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/ticket-light.svg",
+          "dark": "./icons/ticket-dark.svg"
+        }
+      },
+      {
+        "id": "freight",
+        "aliases": [
+          "Train Manifest",
+          "freight"
+        ],
+        "filenames": [
+          "manifest.freight"
+        ],
+        "extensions": [
+          ".freight"
+        ],
+        "configuration": "./freight-configuration.json",
+        "icon": {
+          "light": "./icons/freight-light.svg",
+          "dark": "./icons/freight-dark.svg"
+        }
+      },
+      {
+        "id": "freight-lock",
+        "aliases": [
+          "Train Lock File"
+        ],
+        "filenames": [
+          "freight.lock"
+        ],
+        "configuration": "./lock-configuration.json",
+        "icon": {
+          "light": "./icons/lock-light.svg",
+          "dark": "./icons/lock-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -66,33 +147,429 @@
         "language": "train",
         "scopeName": "source.train",
         "path": "./syntaxes/train.tmLanguage.json"
+      },
+      {
+        "language": "train-carriage",
+        "scopeName": "source.train",
+        "path": "./syntaxes/train.tmLanguage.json"
+      },
+      {
+        "language": "train-ticket",
+        "scopeName": "source.train",
+        "path": "./syntaxes/train.tmLanguage.json"
+      },
+      {
+        "language": "freight",
+        "scopeName": "source.freight",
+        "path": "./syntaxes/freight.tmLanguage.json"
+      },
+      {
+        "language": "freight-lock",
+        "scopeName": "source.freight-lock",
+        "path": "./syntaxes/freight-lock.tmLanguage.json"
       }
     ],
+    "iconThemes": [
+      {
+        "id": "train-icons",
+        "label": "Train",
+        "path": "./icons/train-icon-theme.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "train",
+        "path": "./snippets/train.code-snippets"
+      },
+      {
+        "language": "train-carriage",
+        "path": "./snippets/train.code-snippets"
+      },
+      {
+        "language": "train-ticket",
+        "path": "./snippets/train.code-snippets"
+      },
+      {
+        "language": "train-ticket",
+        "path": "./snippets/ticket.code-snippets"
+      }
+    ],
+    "configurationDefaults": {
+      "[train][train-carriage][train-ticket]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      },
+      "[freight]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.quickSuggestions": {
+          "strings": true
+        }
+      }
+    },
     "configuration": {
       "title": "Train",
       "properties": {
-        "train.signal.path": {
+        "train.path": {
           "type": "string",
-          "default": "signal",
-          "description": "Path to the Signal language server. Leave as `signal` to use PATH, then `~/.train`.",
-          "scope": "machine-overridable"
+          "default": "",
+          "markdownDescription": "The Train toolchain to use: its folder (such as `~/.train`), the `bin` folder in it, or the `train` program. An absolute path. Empty: the one on `PATH`, then `$TRAIN_HOME`, then `~/.train`.",
+          "scope": "machine-overridable",
+          "order": 1
         },
         "train.signal.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Start the Signal language server for diagnostics, hover, definitions and formatting."
+          "markdownDescription": "Start the language server, which gives errors as you type, completion, hover, navigation, rename and formatting.",
+          "order": 2
+        },
+        "train.lint.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the warnings of `trainlint` when a file is opened or saved, with its fixes.",
+          "order": 3
+        },
+        "train.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show **Run** and **Debug** above `depart`.",
+          "order": 4
+        },
+        "train.test.args": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "More options for `train test` in the Testing view, for example `[\"--release\", \"--timeout\", \"5\"]`.",
+          "items": {
+            "type": "string"
+          },
+          "scope": "resource",
+          "order": 5
+        },
+        "train.test.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Look for errors in the project's tickets when one is opened or saved. This compiles them and runs nothing.",
+          "scope": "resource",
+          "order": 5
+        },
+        "train.depot.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Ask the Depot, Train's package registry, when you complete or point at a package in `manifest.freight` and when you add or update packages. It sends the package's name or your search words.",
+          "scope": "application",
+          "order": 6
+        },
+        "train.signal.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Write what the editor and the language server say to each other to the Train output.",
+          "order": 7
+        },
+        "train.signal.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Full path of another language server.",
+          "markdownDeprecationMessage": "Use `#train.path#`, which finds the language server too."
         }
       }
     },
     "commands": [
       {
+        "command": "train.run",
+        "title": "Run",
+        "category": "Train",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.runFile",
+        "title": "Run This File",
+        "category": "Train",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.runProject",
+        "title": "Run Project",
+        "category": "Train",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.debug",
+        "title": "Debug Project",
+        "category": "Train",
+        "icon": "$(debug-alt)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.checkProject",
+        "title": "Check Project",
+        "category": "Train",
+        "icon": "$(checklist)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.lintProject",
+        "title": "Lint Project",
+        "category": "Train",
+        "icon": "$(lightbulb)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.formatProject",
+        "title": "Format Project",
+        "category": "Train",
+        "icon": "$(list-flat)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.newProject",
+        "title": "New Project…",
+        "category": "Train",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "train.addPackage",
+        "title": "Add Package…",
+        "category": "Train",
+        "icon": "$(add)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.removePackage",
+        "title": "Remove Packages…",
+        "category": "Train",
+        "icon": "$(trash)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.updatePackages",
+        "title": "Update Packages…",
+        "category": "Train",
+        "icon": "$(sync)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "train.createLaunchConfiguration",
+        "title": "Create Launch Configuration",
+        "category": "Train",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "train.openDocs",
+        "title": "Open Documentation",
+        "category": "Train",
+        "icon": "$(book)"
+      },
+      {
+        "command": "train.installGuide",
+        "title": "How to Install the Toolchain",
+        "category": "Train",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "train.showOutput",
+        "title": "Show Output",
+        "category": "Train",
+        "icon": "$(output)"
+      },
+      {
         "command": "train.restartServer",
-        "title": "Train: Restart Signal Language Server"
+        "title": "Restart Language Server",
+        "category": "Train",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "train.stopServer",
+        "title": "Stop Language Server",
+        "category": "Train",
+        "icon": "$(debug-stop)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "train.run",
+          "when": "resourceLangId =~ /^train(-carriage|-ticket)?$/",
+          "group": "navigation@1"
+        },
+        {
+          "command": "train.debug",
+          "when": "resourceLangId =~ /^train(-carriage|-ticket)?$/",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "train.addPackage",
+          "when": "resourceLangId == freight",
+          "group": "navigation@1"
+        },
+        {
+          "command": "train.updatePackages",
+          "when": "resourceLangId == freight",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "train.addPackage",
+          "when": "resourceLangId == freight",
+          "group": "train@1"
+        },
+        {
+          "command": "train.updatePackages",
+          "when": "resourceLangId == freight",
+          "group": "train@2"
+        },
+        {
+          "command": "train.removePackage",
+          "when": "resourceLangId == freight",
+          "group": "train@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "train.runFile",
+          "when": "resourceExtname == .train",
+          "group": "train@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "train.runFile",
+          "when": "editorLangId == train"
+        },
+        {
+          "command": "train.run",
+          "when": "editorLangId =~ /^train(-carriage|-ticket)?$/"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "train",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "assemble",
+              "build",
+              "depart",
+              "run",
+              "inspect",
+              "check",
+              "test",
+              "lint",
+              "fmt",
+              "repair",
+              "doc",
+              "clean",
+              "speedtest"
+            ],
+            "description": "The `train` command."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What follows the command. Arguments for your own program come after \"--\"."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The project's folder, relative to the workspace folder."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "train",
+        "label": "Train errors",
+        "owner": "train",
+        "source": "train",
+        "severity": "error",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(?:DERAILED|error) \\[([A-Z]\\d{4})\\]: (.*)$",
+            "code": 1,
+            "message": 2
+          },
+          {
+            "regexp": "^ +--> (.+):(\\d+):(\\d+)$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      },
+      {
+        "name": "train-caution",
+        "label": "Train warnings",
+        "owner": "train-caution",
+        "source": "train",
+        "severity": "warning",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(?:CAUTION|warning) \\[([A-Z]\\d{4})\\]: (.*)$",
+            "code": 1,
+            "message": 2
+          },
+          {
+            "regexp": "^ +--> (.+):(\\d+):(\\d+)$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      },
+      {
+        "name": "train-panic",
+        "label": "Train panics",
+        "owner": "train-panic",
+        "source": "train",
+        "severity": "error",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(?:train: )?panic: (.*?) at (.+):(\\d+):(\\d+)$",
+          "message": 1,
+          "file": 2,
+          "line": 3,
+          "column": 4
+        }
       }
     ],
     "breakpoints": [
       {
         "language": "train"
+      },
+      {
+        "language": "train-carriage"
+      },
+      {
+        "language": "train-ticket"
       }
     ],
     "debuggers": [
@@ -100,7 +577,9 @@
         "type": "train",
         "label": "Train (Conductor)",
         "languages": [
-          "train"
+          "train",
+          "train-carriage",
+          "train-ticket"
         ],
         "configurationAttributes": {
           "launch": {
@@ -116,12 +595,12 @@
               "cwd": {
                 "type": "string",
                 "default": "${workspaceFolder}",
-                "description": "Project directory (contains manifest.freight)."
+                "description": "The project's folder, which holds manifest.freight. Only ${workspaceFolder} can be used in it."
               },
               "train": {
                 "type": "string",
-                "default": "train",
-                "description": "Path to the `train` command."
+                "description": "Full path of another `train` program for this configuration.",
+                "deprecationMessage": "Use the setting train.path."
               }
             }
           }
@@ -141,8 +620,84 @@
               "type": "train",
               "request": "launch",
               "name": "Debug Train project",
-              "cwd": "^\"${workspaceFolder}\""
+              "cwd": "^\"\\${workspaceFolder}\"",
+              "args": []
             }
+          }
+        ]
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Train",
+        "description": "From nothing to a program with tests, a package and a debugger.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install the toolchain",
+            "description": "The extension uses the `train` command on your computer.\n[How to install](command:train.installGuide)\nInstalled it somewhere unusual? [Set its folder](command:workbench.action.openSettings?%5B%22train.path%22%5D).",
+            "media": {
+              "markdown": "media/install.md"
+            },
+            "completionEvents": [
+              "onContext:train.toolchainFound"
+            ]
+          },
+          {
+            "id": "create",
+            "title": "Create a project",
+            "description": "A project holds the source, its tests and its packages.\n[New Project…](command:train.newProject)",
+            "media": {
+              "markdown": "media/create.md"
+            },
+            "completionEvents": [
+              "onCommand:train.newProject"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "Run it",
+            "description": "Open `src/main.train` and press **Run** above `depart`.\n[Run Project](command:train.runProject)",
+            "media": {
+              "markdown": "media/run.md"
+            },
+            "completionEvents": [
+              "onCommand:train.runProject"
+            ]
+          },
+          {
+            "id": "test",
+            "title": "Write a test",
+            "description": "Every `fn test_…()` in a `.ticket` file appears in the Testing view.\n[Open the Testing view](command:workbench.view.testing.focus)",
+            "media": {
+              "markdown": "media/test.md"
+            },
+            "completionEvents": [
+              "onCommand:workbench.view.testing.focus"
+            ]
+          },
+          {
+            "id": "packages",
+            "title": "Add a package",
+            "description": "The Depot has packages for files, HTTP, JSON and more.\n[Add Package…](command:train.addPackage)",
+            "media": {
+              "markdown": "media/packages.md"
+            },
+            "completionEvents": [
+              "onCommand:train.addPackage"
+            ]
+          },
+          {
+            "id": "debug",
+            "title": "Debug",
+            "description": "Click left of a line number to set a breakpoint, then start.\n[Debug Project](command:train.debug)",
+            "media": {
+              "markdown": "media/debug.md"
+            },
+            "completionEvents": [
+              "onCommand:train.debug"
+            ]
           }
         ]
       }
@@ -156,7 +711,7 @@
     "vscode-textmate": "9.2.0"
   },
   "scripts": {
-    "test": "node test/grammar.test.js && node test/server.test.js && node test/conductor.test.js",
+    "test": "node test/package.test.js && node test/grammar.test.js && node test/toolchain.test.js && node test/parse.test.js && node test/freight.test.js && node test/extension.test.js && node test/server.test.js && node test/snippets.test.js",
     "package": "vsce package"
   }
 }

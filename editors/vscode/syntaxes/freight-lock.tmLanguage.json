@@ -1,0 +1,11 @@
+{
+  "name": "Train Lock File",
+  "scopeName": "source.freight-lock",
+  "patterns": [
+    { "name": "comment.line.number-sign.freight-lock", "match": "^#.*$" },
+    { "match": "^(\\[\\[)([\\w-]+)(\\]\\])", "captures": { "2": { "name": "entity.name.section.freight-lock" } } },
+    { "match": "^([\\w-]+)\\s*(=)", "captures": { "1": { "name": "support.type.property-name.freight-lock" }, "2": { "name": "keyword.operator.assignment.freight-lock" } } },
+    { "name": "string.quoted.double.freight-lock", "match": "\"(?:\\\\.|[^\"\\\\])*\"" },
+    { "name": "constant.numeric.freight-lock", "match": "\\b\\d+\\b" }
+  ]
+}

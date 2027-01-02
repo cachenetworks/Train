@@ -1,0 +1,166 @@
+{
+  "hidesExplorerArrows": false,
+  "showLanguageModeIcons": true,
+  "iconDefinitions": {
+    "train-light": {
+      "iconPath": "./train-light.svg"
+    },
+    "train-dark": {
+      "iconPath": "./train-dark.svg"
+    },
+    "carriage-light": {
+      "iconPath": "./carriage-light.svg"
+    },
+    "carriage-dark": {
+      "iconPath": "./carriage-dark.svg"
+    },
+    "ticket-light": {
+      "iconPath": "./ticket-light.svg"
+    },
+    "ticket-dark": {
+      "iconPath": "./ticket-dark.svg"
+    },
+    "freight-light": {
+      "iconPath": "./freight-light.svg"
+    },
+    "freight-dark": {
+      "iconPath": "./freight-dark.svg"
+    },
+    "lock-light": {
+      "iconPath": "./lock-light.svg"
+    },
+    "lock-dark": {
+      "iconPath": "./lock-dark.svg"
+    },
+    "file-light": {
+      "iconPath": "./file-light.svg"
+    },
+    "file-dark": {
+      "iconPath": "./file-dark.svg"
+    },
+    "folder-light": {
+      "iconPath": "./folder-light.svg"
+    },
+    "folder-dark": {
+      "iconPath": "./folder-dark.svg"
+    },
+    "folder-open-light": {
+      "iconPath": "./folder-open-light.svg"
+    },
+    "folder-open-dark": {
+      "iconPath": "./folder-open-dark.svg"
+    },
+    "folder-src-light": {
+      "iconPath": "./folder-src-light.svg"
+    },
+    "folder-src-dark": {
+      "iconPath": "./folder-src-dark.svg"
+    },
+    "folder-tests-light": {
+      "iconPath": "./folder-tests-light.svg"
+    },
+    "folder-tests-dark": {
+      "iconPath": "./folder-tests-dark.svg"
+    },
+    "folder-build-light": {
+      "iconPath": "./folder-build-light.svg"
+    },
+    "folder-build-dark": {
+      "iconPath": "./folder-build-dark.svg"
+    }
+  },
+  "file": "file-dark",
+  "folder": "folder-dark",
+  "folderExpanded": "folder-open-dark",
+  "folderNames": {
+    "src": "folder-src-dark",
+    "tests": "folder-tests-dark",
+    "build": "folder-build-dark"
+  },
+  "folderNamesExpanded": {
+    "src": "folder-src-dark",
+    "tests": "folder-tests-dark",
+    "build": "folder-build-dark"
+  },
+  "fileExtensions": {
+    "train": "train-dark",
+    "carriage": "carriage-dark",
+    "ticket": "ticket-dark",
+    "freight": "freight-dark"
+  },
+  "fileNames": {
+    "manifest.freight": "freight-dark",
+    "freight.lock": "lock-dark"
+  },
+  "languageIds": {
+    "train": "train-dark",
+    "train-carriage": "carriage-dark",
+    "train-ticket": "ticket-dark",
+    "freight": "freight-dark",
+    "freight-lock": "lock-dark"
+  },
+  "light": {
+    "file": "file-light",
+    "folder": "folder-light",
+    "folderExpanded": "folder-open-light",
+    "folderNames": {
+      "src": "folder-src-light",
+      "tests": "folder-tests-light",
+      "build": "folder-build-light"
+    },
+    "folderNamesExpanded": {
+      "src": "folder-src-light",
+      "tests": "folder-tests-light",
+      "build": "folder-build-light"
+    },
+    "fileExtensions": {
+      "train": "train-light",
+      "carriage": "carriage-light",
+      "ticket": "ticket-light",
+      "freight": "freight-light"
+    },
+    "fileNames": {
+      "manifest.freight": "freight-light",
+      "freight.lock": "lock-light"
+    },
+    "languageIds": {
+      "train": "train-light",
+      "train-carriage": "carriage-light",
+      "train-ticket": "ticket-light",
+      "freight": "freight-light",
+      "freight-lock": "lock-light"
+    }
+  },
+  "highContrast": {
+    "file": "file-dark",
+    "folder": "folder-dark",
+    "folderExpanded": "folder-open-dark",
+    "folderNames": {
+      "src": "folder-src-dark",
+      "tests": "folder-tests-dark",
+      "build": "folder-build-dark"
+    },
+    "folderNamesExpanded": {
+      "src": "folder-src-dark",
+      "tests": "folder-tests-dark",
+      "build": "folder-build-dark"
+    },
+    "fileExtensions": {
+      "train": "train-dark",
+      "carriage": "carriage-dark",
+      "ticket": "ticket-dark",
+      "freight": "freight-dark"
+    },
+    "fileNames": {
+      "manifest.freight": "freight-dark",
+      "freight.lock": "lock-dark"
+    },
+    "languageIds": {
+      "train": "train-dark",
+      "train-carriage": "carriage-dark",
+      "train-ticket": "ticket-dark",
+      "freight": "freight-dark",
+      "freight-lock": "lock-dark"
+    }
+  }
+}

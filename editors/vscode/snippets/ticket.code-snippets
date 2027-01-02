@@ -1,0 +1,5 @@
+{
+  "Test": { "prefix": ["test", "fn test"], "body": ["fn test_${1:name}() {", "    assert(${0:1 + 1 == 2});", "}"], "description": "One test" },
+  "Ticket": { "prefix": "ticket", "body": ["board ${1:module};", "", "fn test_${2:name}() {", "    assert(${0:1 + 1 == 2});", "}", "", "depart {}"], "description": "A whole test file" },
+  "Assert": { "prefix": "assert", "body": ["assert(${1:1 + 1 == 2});"], "description": "Stop the test when a condition is false" }
+}

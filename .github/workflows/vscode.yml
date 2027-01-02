@@ -1,0 +1,71 @@
+name: VS Code extension
+
+# The extension with a released Train, in a real VS Code, on every platform.
+
+on:
+  push:
+    branches: [main, staging/vscode-extension]
+    paths: [editors/vscode/**, .github/workflows/vscode.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TRAIN_VERSION: 2.5.13
+
+jobs:
+  editor:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: linux-x86_64.tar.gz, vscode: 1.82.0 }
+          - { os: ubuntu-24.04, package: linux-x86_64.tar.gz, vscode: stable }
+          - { os: macos-15-intel, package: macos-x86_64.tar.gz, vscode: stable }
+          - { os: windows-latest, package: windows-x86_64.zip, vscode: stable }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch Train
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="train-$TRAIN_VERSION-${{ matrix.package }}"
+          gh release download "v$TRAIN_VERSION" --repo cachenetworks/Train --pattern "$name*"
+          openssl dgst -sha256 -r "$name" | cut -d' ' -f1 > got
+          cut -d' ' -f1 "$name.sha256" | tr -d '\r' | diff - got
+          case "$name" in *.zip) 7z x "$name" -o"$RUNNER_TEMP" > /dev/null ;; *) tar -xzf "$name" -C "$RUNNER_TEMP" ;; esac
+          rm -f got "$name" "$name.sha256"
+          home="$RUNNER_TEMP/train-$TRAIN_VERSION-$(sed -E 's/\.(tar\.gz|zip)$//' <<< '${{ matrix.package }}')"
+          if command -v cygpath > /dev/null; then home="$(cygpath -w "$home")"; echo "$home\\bin" >> "$GITHUB_PATH"; else echo "$home/bin" >> "$GITHUB_PATH"; fi
+          echo "TRAIN_TEST_TOOLCHAIN=$home" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm install --no-save --ignore-scripts @vscode/test-electron@4.0.0
+      - name: In a real VS Code
+        env:
+          VSCODE_VERSION: ${{ matrix.vscode }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxkbfile1 libsecret-1-0
+            xvfb-run -a node test/electron/run.js
+          else
+            node test/electron/run.js
+          fi
+      - name: Package
+        if: matrix.os == 'ubuntu-24.04' && matrix.vscode == 'stable'
+        run: npx --yes @vscode/vsce package --out train-language.vsix
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04' && matrix.vscode == 'stable'
+        with:
+          name: train-language-vsix
+          path: editors/vscode/train-language.vsix
