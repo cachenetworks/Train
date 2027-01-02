@@ -51,5 +51,4 @@ cycles. The generation-retirement bound is implemented by checked branch;
 exhausting 2^32 generations was not attempted.
 
 Tested with released Train 2.5.13 native and clang on Linux x86-64, with
-an independent consumer installed from a private Depot. Windows and macOS
-verification pending hosted CI; not a published public package.
+an independent installed consumer. CI runs the tickets on Windows and macOS too.

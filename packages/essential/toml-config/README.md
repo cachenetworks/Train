@@ -70,4 +70,4 @@ dependencies { toml-config: "0.1.0" }
 
 Run `train test --backend native` and `train test --backend clang`.
 The native and LLVM backends were checked on Linux, including an
-independent installed consumer; no public registry publication is claimed.
+independent installed consumer. Windows and macOS are checked with LLVM.

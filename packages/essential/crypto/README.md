@@ -69,7 +69,7 @@ Tests include SHA-256 standard and independently calculated binary vectors,
 RFC 4231 HMAC-SHA256 vectors (including a key over the algorithm block size),
 negative tag verification, random-byte length and bounds checks, and a
 key-limit error. Random output tests do not attempt to prove entropy or
-replace OpenSSL's RNG assurance. No public registry publication is performed.
+replace OpenSSL's RNG assurance.
 
 The independent C ABI smoke fixture checks system header types and invokes
 the same OpenSSL entry points on the supported target. Run:

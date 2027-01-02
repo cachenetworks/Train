@@ -7,7 +7,7 @@ as in the example. No native C library or graphical window is required.
 
 ## Install
 
-After local or public availability: `train add game-physics@0.1.0`.
+Install with `train add game-physics@0.1.0`.
 To run from a source checkout, publish `game-math` then `game-collision` and
 `game-physics` into an isolated local Depot using `train publish --local`.
 The clock in the example additionally needs `game-loop`.

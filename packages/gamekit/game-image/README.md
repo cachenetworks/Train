@@ -46,5 +46,4 @@ train publish --local --backend clang
 ```
 
 Wrapper source MIT; system libpng and zlib are separately installed
-under their own licenses (libpng-2.0 and Zlib). This candidate is not
-published in the public Depot.
+under their own licenses (libpng-2.0 and Zlib).

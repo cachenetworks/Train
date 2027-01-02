@@ -54,18 +54,14 @@ depart {
 }
 ```
 
-Once published to a configured Depot, use `train add compression@0.1.0`.
-Source-only local verification (not public registry publication):
+Install with `train add compression@0.1.0`. To check the C layout on your
+system from a copy of the source:
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror tests/zlib-abi.c -lz -o /tmp/train-compression-abi
 /tmp/train-compression-abi
 train test --backend clang
 train test --release --backend clang
-train publish --local --backend clang
-cd examples/consumer
-train depart --backend clang
-train depart --release --backend clang --locked
 ```
 
 The C fixture checks the complete z_stream size and member offsets

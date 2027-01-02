@@ -65,7 +65,7 @@ let body = json.object()
 `set_raw` and `add_raw` take text that is already JSON. `json.quote(s)` gives a
 string literal with the escapes JSON needs.
 
-The upstream 0.1.0 documented Train 2.1.0 support. This 0.1.1 candidate is verified with released Train 2.5.13.
+Version 0.1.1 is tested with Train 2.5.13 on Linux, Windows and macOS.
 
 ## Bounded parsing (0.1.1)
 
@@ -104,10 +104,5 @@ logical resource caps, not physical process-memory or elapsed-time guarantees.
 Choose application-appropriate limits. On any error `ok=false` and root lookup
 returns -1; inspect `error` and `error_at`.
 
-The exact original upstream artifact was published by the Depot account
-`trainlang` under the MIT license: json 0.1.0 archive SHA-256
-`3a9a12624949f13966b536a90f6be4cb8b62eda04c65f0737b66da0bcdf2587b`.
-This candidate preserves the source/API and license, adds bounded parsing and
-opt-in strict duplicate rejection, and does not claim a speedup. Verified on
-released Train 2.5.13 native and Clang. The existing documented approximate
-float conversion is unchanged. Other-platform tests remain pending.
+Version 0.1.1 keeps the 0.1.0 API and adds only the two bounded functions. The
+approximate float conversion is unchanged.

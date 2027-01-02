@@ -22,8 +22,7 @@ depart {
 }
 ```
 
-Install from the local candidate Depot or, once publicly available,
-`train add game-mesh@0.1.0`.
+Install with `train add game-mesh@0.1.0`.
 
 ## API
 

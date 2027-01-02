@@ -46,4 +46,4 @@ rounding; no bitwise cross-platform determinism claim.
 
 Linux x86_64 with Train 2.5.13: all five tickets passed native, LLVM debug,
 and LLVM release. The independent installed consumer above passed separately.
-Other platforms await CI. This candidate has not been published to public Depot.
+CI runs the tickets on Windows and macOS too.

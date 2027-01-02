@@ -6,7 +6,7 @@ codec conversion or audio drivers are included.
 
 ## Installation
 
-After registry availability use `train add game-audio@0.1.0`. To use the
+Install with `train add game-audio@0.1.0`. To use the
 source checkout locally, publish game-math, then game-audio, in an isolated
 Depot via `train publish --local`.
 

@@ -1,0 +1,87 @@
+board json;
+
+fn sample() -> json.Doc {
+    json.parse(String.from("{{\"user\": {{\"name\": \"Zoë \\u263a \\ud83d\\ude00\", \"id\": \"42\", \"n\": -12, \"f\": 1.5e2, \"ok\": true, \"tags\": [\"a\", null, 3]}}, \"big\": 9223372036854775807, \"small\": -9223372036854775808}}"))
+}
+
+fn test_paths() {
+    let d = sample();
+    assert(d.ok);
+    assert(d.text(String.from("user.name")) == String.from("Zoë ☺ 😀"));
+    assert(d.text(String.from("user.id")) == String.from("42"));
+    assert(d.int(String.from("user.n")) == -12);
+    assert(d.as_float(d.find(String.from("user.f"))) == 150.0);
+    assert(d.flag(String.from("user.ok")));
+    assert(d.len(d.find(String.from("user.tags"))) == 3);
+    assert(d.int(String.from("user.tags.2")) == 3);
+    assert(d.is_null(d.find(String.from("user.tags.1"))));
+    assert(!d.has(String.from("user.nope")));
+    assert(d.has(String.from("big")));
+}
+
+fn test_integer_limits() {
+    let d = sample();
+    assert(d.int(String.from("big")) == 9223372036854775807);
+    assert(d.number_text(d.find(String.from("small"))) == String.from("-9223372036854775808"));
+    assert(d.is_int(d.find(String.from("small"))));
+    assert(!d.is_int(d.find(String.from("user.f"))));
+}
+
+fn test_walk() {
+    let d = json.parse(String.from("[10, 20, 30]"));
+    let mut sum: i64 = 0;
+    let mut c = d.first_child(d.root());
+    while c >= 0 {
+        sum += d.as_int(c);
+        c = d.next_sibling(c);
+    }
+    assert(sum == 60);
+    assert(d.as_int(d.at(d.root(), 1)) == 20);
+    assert(d.at(d.root(), 3) < 0);
+}
+
+fn test_write_round_trip() {
+    let d = sample();
+    let text = d.write(d.root());
+    let again = json.parse(text);
+    assert(again.ok);
+    assert(again.write(again.root()) == text);
+    assert(d.write(d.find(String.from("user.tags"))) == String.from("[\"a\",null,3]"));
+}
+
+fn test_errors() {
+    let bad = json.parse(String.from("{{\"a\": [1, 2,]}}"));
+    assert(!bad.ok);
+    assert(bad.error == String.from("expected a value"));
+    assert(bad.error_at == 12);
+    assert(!json.parse(String.from("")).ok);
+    assert(!json.parse(String.from("[1] 2")).ok);
+    assert(!json.parse(String.from("\"\\ud800\"")).ok);
+    assert(!json.parse(String.from("01")).ok);
+}
+
+fn test_builders() {
+    let list = json.array().add_int(1).add_string(String.from("x")).add_null().add_float(2.5).end();
+    let o = json.object().set_string(String.from("content"), String.from("hi \"there\"\n")).set_int(String.from("n"), 7).set_bool(String.from("tts"), false).set_raw(String.from("list"), list).end();
+    assert(o == String.from("{{\"content\":\"hi \\\"there\\\"\\n\",\"n\":7,\"tts\":false,\"list\":[1,\"x\",null,2.5]}}"));
+    let d = json.parse(o);
+    assert(d.ok);
+    assert(d.text(String.from("content")) == String.from("hi \"there\"\n"));
+    assert(json.object().end() == String.from("{{}}"));
+    assert(json.array().end() == String.from("[]"));
+}
+
+fn test_quote() {
+    assert(json.quote(String.from("a\tb")) == String.from("\"a\\tb\""));
+    assert(json.quote(String.from("é")) == String.from("\"é\""));
+}
+
+depart {
+    test_paths();
+    test_integer_limits();
+    test_walk();
+    test_write_round_trip();
+    test_errors();
+    test_builders();
+    test_quote();
+}
