@@ -1,0 +1,19 @@
+freight {
+    name: "vrchat-api",
+    version: "0.1.0",
+    edition: "2026",
+    description: "A client for the VRChat web API: log in with two-factor codes, friends, worlds, instances, groups, notifications and live events",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "vrchat, vr, api, friends, groups",
+
+    dependencies {
+        base64: "^0.1.0"
+        bytes: "^0.1.0"
+        http: "^0.2.0"
+        json: "^0.1.1"
+        libc: "^0.2.0"
+        url: "^0.1.0"
+        websocket: "^0.2.0"
+    }
+}

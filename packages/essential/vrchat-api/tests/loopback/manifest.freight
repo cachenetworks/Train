@@ -1,0 +1,10 @@
+freight {
+    name: "vrchat-loopback",
+    version: "0.1.0",
+    edition: "2026",
+    dependencies {
+        bytes: "^0.1.0"
+        env: "^0.2.0"
+        vrchat-api { path: "../.." }
+    }
+}

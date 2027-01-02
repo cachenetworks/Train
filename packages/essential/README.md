@@ -88,6 +88,7 @@ The entire collection remains source-stage candidates until publication.
 | digest 0.1.0 | SHA-256, HMAC-SHA256, SHA-1 and CRC-32 in pure Train, on every platform | 5 tickets per native/LLVM with values from Python, local publish + consumer |
 | term 0.1.0 | Colours, text width, wrapping, tables, progress bars, prompts | 13 tickets per native/LLVM, prompts driven through pipes, local publish + consumer |
 | redis 0.1.0 | Redis and Valkey client: RESP2/3, pipelines, transactions, pub/sub, locks | 6 tickets per native/LLVM, loopback against a mock server; real servers in hosted CI (`--redis`) |
+| vrchat-api 0.1.0 | VRChat web API: two-factor login, friends, worlds, groups, notifications, live events | 9 tickets per native/LLVM, 184 kinds of request against a mock server (`--http`); never run against VRChat itself |
 
 ## Next priorities
 

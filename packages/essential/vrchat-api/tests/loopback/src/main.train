@@ -1,0 +1,355 @@
+board bytes;
+board env;
+board railway.text;
+board vrchat_api;
+
+// Drives the package against the server of ../vrchat-api_loopback.py, which
+// builds on no VRChat service. Build it with `train assemble`, then run
+//     python3 tests/vrchat-api_loopback.py tests/loopback/build/debug/vrchat-loopback
+
+fn s(t: str) -> String { String.from(t) }
+
+fn check(what: str, ok: bool) {
+    if !ok { say("FAILED: {what}"); }
+    assert(ok);
+}
+
+fn usr() -> String { s("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469") }
+fn grp() -> String { s("grp_71a7ff59-112c-4e78-a990-c7cc650776e5") }
+fn wrld() -> String { s("wrld_4432ea9b-729c-46e3-8eaf-846aa0a37fdd") }
+fn avtr() -> String { s("avtr_912d66a4-4714-43b8-8407-7de2cafbf55b") }
+fn grol() -> String { s("grol_459d3911-f672-44bc-b84d-e54ffe7960fe") }
+fn not() -> String { s("not_00000000-0000-0000-0000-000000000001") }
+fn frq() -> String { s("frq_00000000-0000-0000-0000-000000000002") }
+fn file() -> String { s("file_ce35d830-e20a-4df0-a6d4-5aaef4508044") }
+fn place() -> String { "{wrld()}:12345~hidden({usr()})~region(eu)" }
+
+fn fresh() -> vrchat_api.Client {
+    match vrchat_api.client_at(s("Loop Test"), s("1.2.3"), s("tester@train.invalid"), env.get_or(s("VRC_API"), s("")), env.get_or(s("VRC_WS"), s(""))) {
+        Result.Ok(c) => {
+            let mut quick = c;
+            quick.spacing_ms = 0;
+            quick
+        },
+        Result.Err(why) => { say(why); assert(false); loop {} },
+    }
+}
+
+// The outcome of a login step as text.
+fn word(l: vrchat_api.Login) -> String {
+    match l {
+        vrchat_api.Login.Done(u) => "done {u.name}",
+        vrchat_api.Login.NeedsAppCode => s("app"),
+        vrchat_api.Login.NeedsEmailCode => s("email"),
+        vrchat_api.Login.NeedsRecoveryCode => s("recovery"),
+        vrchat_api.Login.Failed(r) => "{r.status} {r.error}",
+    }
+}
+
+fn is(what: str, got: String, want: str) {
+    if got != s(want) { say("{what}: got `{got}`, want `{want}`"); }
+    assert(got == s(want));
+}
+
+fn good(what: str, r: vrchat_api.Reply) -> vrchat_api.Reply {
+    if !r.ok { say("FAILED: {what}: {r.status} {r.error}"); }
+    assert(r.ok);
+    r
+}
+
+fn logging_in() {
+    let mut c = fresh();
+    is("no session", word(c.check_session()), "401 not logged in");
+    is("code too early", word(c.verify_app_code(s("123456"))), "0 log in with the password first");
+    is("wrong password", word(c.login(s("plain"), s("nope"))), "401 Invalid Username/Email or Password");
+    is("nothing kept", c.session(), "");
+    is("no name", word(c.login(s(""), s("x"))), "0 the user name or the password is empty");
+    is("unknown factor", word(c.login(s("odd"), s("pw"))), "200 VRChat wants a second factor that this package does not know");
+    is("not JSON", word(c.login(s("html"), s("pw"))), "200 VRChat's answer is not JSON");
+    is("a list", word(c.login(s("list"), s("pw"))), "200 VRChat's answer does not have the expected form");
+    is("no user", word(c.login(s("nobody"), s("pw"))), "200 VRChat's answer does not name a user");
+    is("nasty cookie", word(c.login(s("cookie"), s("pw"))), "200 VRChat sent no session");
+    // Each part is encoded before they are joined.
+    is("odd letters", word(c.login(s("us er:ä@x"), s("p:%ä+\"\n"))), "done Plain");
+
+    // By app: a wrong code, then the right one with a space in it.
+    let mut a = fresh();
+    is("app", word(a.login(s("totp"), s("pw"))), "app");
+    check("half a session", a.session().len() > 0 && !text.contains(a.session(), s("twoFactorAuth")));
+    check("half a session is no session", !a.current_user().ok);
+    check("half a session, saved", a.restore(a.session()));
+    is("still the app", word(a.check_session()), "app");
+    is("bad form", word(a.verify_app_code(s("12345x"))), "0 the code has six digits");
+    is("wrong code", word(a.verify_app_code(s("000000"))), "400 VRChat did not accept the code");
+    is("right code", word(a.verify_app_code(s("123 456"))), "done Totp");
+    let saved = a.session();
+    check("both cookies", text.contains(saved, s("auth=authcookie_")) && text.contains(saved, s("; twoFactorAuth=")));
+
+    // The next start: restore, no login.
+    let mut b = fresh();
+    check("restore", b.restore(saved));
+    is("restored", word(b.check_session()), "done Totp");
+    is("my id", b.my_id(), "usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469");
+    // A session that has expired, and a login on a known device.
+    check("restore old", b.restore(s("auth=authcookie_old; twoFactorAuth=remembered.totp")));
+    is("expired", word(b.check_session()), "401 Missing Credentials");
+    is("known device", word(b.login(s("totp"), s("pw"))), "done Totp");
+    good("logout", b.logout());
+    is("device stays", b.session(), "twoFactorAuth=remembered.totp");
+
+    // By e-mail and by recovery code.
+    let mut e = fresh();
+    is("email", word(e.login(s("email"), s("pw"))), "email");
+    is("email wrong", word(e.verify_email_code(s("111111"))), "400 VRChat did not accept the code");
+    is("email right", word(e.verify_email_code(s(" 654321 "))), "done Email");
+    let mut o = fresh();
+    is("recovery", word(o.login(s("totp"), s("pw"))), "app");
+    is("recovery wrong", word(o.verify_recovery_code(s("zzzz-zzzz"))), "400 VRChat did not accept the code");
+    is("recovery right", word(o.verify_recovery_code(s("abcd-1234"))), "done Totp");
+    is("recovery only", word(o.login(s("otp"), s("pw"))), "recovery");
+
+    // A login is not tried again after a 429, and the pause holds.
+    let mut l = fresh();
+    l.max_wait = 0;
+    is("limited", word(l.login(s("limited"), s("pw"))), "429 Too many logins");
+    let r = l.config();
+    check("pause holds", r.status == 429 && r.retry_after > 100 && !r.ok);
+}
+
+fn ready() -> vrchat_api.Client {
+    let mut c = fresh();
+    is("login", word(c.login(s("plain"), s("pw"))), "done Plain");
+    c
+}
+
+fn limits() {
+    let mut c = ready();
+    // Two 429 with `Retry-After: 1`, then the answer.
+    good("after 429", c.call(s("GET"), s("/limited/twice"), s("")));
+    // Without the header, and for ever: the last 429 comes back.
+    c.retries = 1;
+    let r = c.call(s("GET"), s("/limited/always"), s(""));
+    check("429 in the end", r.status == 429 && r.error == s("slow down") && r.retry_after >= 1);
+    // A wait that is too long is not waited for.
+    let mut d = ready();
+    let r2 = d.call(s("GET"), s("/limited/long"), s(""));
+    check("long wait", r2.status == 429 && r2.retry_after >= 3599);
+    let mut p = ready();
+    p.spacing_ms = 300;
+    for _ in 0..3 { good("spaced", p.call(s("GET"), s("/spaced"), s(""))); }
+}
+
+fn answers() {
+    let mut c = ready();
+    for path in ["cut", "empty", "text", "deep"] {
+        let r = c.page("/broken/{path}", 0, 10);
+        check(path, !r.ok && r.status == 200 && r.error.len() > 0);
+    }
+    let html = c.call(s("GET"), s("/broken/html500"), s(""));
+    is("html error", html.error, "VRChat answered with HTTP status 500");
+    let nasty = c.call(s("GET"), s("/broken/nasty"), s(""));
+    is("control characters", nasty.error, "bad[31mred");
+    let long = c.call(s("GET"), s("/broken/long"), s(""));
+    check("long message", long.error.len() == 300);
+    let moved = c.call(s("GET"), s("/broken/moved"), s(""));
+    check("redirect", !moved.ok && moved.status == 302);
+    // Missing and wrong fields give empty values.
+    let odd = good("odd user", c.user(s("8JoV9XEdpo"))).user();
+    check("odd fields", odd.name == s("") && odd.tags.len() == 1 && !odd.is_friend);
+}
+
+fn calls() {
+    let mut c = ready();
+    let me = good("current_user", c.current_user());
+    check("online friends", me.strings(s("onlineFriends")).len() == 2);
+    let u = good("user", c.user(usr())).user();
+    check("user", u.name == s("Plain") && u.status == s("join me") && u.location == place() && u.is_friend && u.tags.len() == 2);
+    is("profile", good("profile", c.profile(usr())).user().bio, "Hi ä");
+    check("search", good("search_users", c.search_users(s("a&b c"), 0, 10)).users().len() == 1);
+    good("set_status", c.set_status(s("ask me"), s("say \"hi\"")));
+    good("set_bio", c.set_bio(s("line\nline")));
+    check("friends", good("friends", c.friends(true, 0, 100)).count() == 98);
+    let all = good("all_friends", c.all_friends(false));
+    check("every friend once", all.users().len() == 250);
+    check("most", good("collect", c.collect(s("/auth/user/friends?offline=false"), 150)).count() == 150);
+    check("not paged", good("collect", c.collect("/groups/{grp()}/roles", 500)).roles().len() == 1);
+    check("friend_status", good("friend_status", c.friend_status(usr())).flag(s("incomingRequest")));
+    good("request_friend", c.request_friend(usr()));
+    good("cancel_friend_request", c.cancel_friend_request(usr()));
+    let gone = c.unfriend(usr());
+    is("unfriend", gone.error, "Users are not friends");
+
+    let wr = good("world", c.world(wrld()));
+    let w = wr.world();
+    check("world", w.name == s("The Black Cat") && w.capacity == 40 && w.occupants == 812);
+    let open = wr.open_instances();
+    check("open instances", open.len() == 2 && open[0].users == 8 && vrchat_api.parse_location(open[0].location).region == s("eu"));
+    check("search_worlds", good("search_worlds", c.search_worlds(s("cat"), s("heat"), 10, 5)).worlds()[0].id == wrld());
+    good("active_worlds", c.active_worlds(0, 5));
+    good("recent_worlds", c.recent_worlds(0, 5));
+    good("favorite_worlds", c.favorite_worlds(0, 5));
+
+    let i = good("instance", c.instance(place())).instance();
+    check("instance", i.users == 8 && i.kind == s("friends+") && i.world_name == s("The Black Cat") && i.capacity == 40);
+    for kind in ["public", "friends+", "friends", "invite+", "invite"] {
+        good(kind, c.create_instance(vrchat_api.new_instance(wrld(), s(kind), s("eu"))));
+    }
+    let mut g = vrchat_api.new_instance(wrld(), s("group"), s("use"));
+    check("group instance needs its group", c.create_instance(g).status == 0);
+    g.owner_id = grp();
+    g.queue = true;
+    g.age_gate = true;
+    g.name = s("Meetup");
+    g.role_ids = Vec.from([grol()]);
+    good("group", c.create_instance(g));
+    g.role_ids = Vec.new();
+    for kind in ["group+", "group-public"] {
+        g.kind = s(kind);
+        good(kind, c.create_instance(g));
+    }
+    good("close_instance", c.close_instance(place()));
+    good("invite_self", c.invite_self(place()));
+
+    is("avatar", good("avatar", c.avatar(avtr())).avatar().name, "Robot");
+    check("my_avatars", good("my_avatars", c.my_avatars(0, 10)).avatars().len() == 1);
+    good("favorite_avatars", c.favorite_avatars(0, 10));
+    good("select_avatar", c.select_avatar(avtr()));
+
+    let gr = good("group", c.group(grp())).group();
+    check("group", gr.code == s("TRAIN.1234") && gr.members == 52 && gr.id == grp());
+    is("groups_of", good("groups_of", c.groups_of(usr())).groups()[0].id, "grp_71a7ff59-112c-4e78-a990-c7cc650776e5");
+    good("search_groups", c.search_groups(s("train"), 0, 10));
+    let m = good("members", c.group_members(grp(), 0, 50)).members()[0];
+    check("member", m.name == s("Plain") && m.role_ids.len() == 1 && m.user_id == usr());
+    good("one member", c.group_member(grp(), usr()));
+    check("roles", good("roles", c.group_roles(grp())).roles()[0].permissions.len() == 2);
+    good("bans", c.group_bans(grp(), 0, 50));
+    good("requests", c.group_join_requests(grp(), 0, 50));
+    let log = good("audit", c.group_audit_logs(grp(), 0, 50)).audit_entries();
+    check("audit", log.len() == 1 && log[0].event == s("group.user.ban") && log[0].actor_name == s("Plain"));
+    check("audit, every page", good("collect", c.collect("/groups/{grp()}/auditLogs", 1000)).audit_entries().len() == 1);
+    check("group instances", good("instances", c.group_instances(grp())).instances()[0].users == 6);
+    is("announcement", good("announcement", c.group_announcement(grp())).post().title, "News");
+    good("announce", c.announce(grp(), s("T"), s("W"), true));
+    is("posts", good("posts", c.group_posts(grp(), 0, 10)).posts()[0].title, "First");
+    good("create_post", c.create_post(grp(), s("T"), s("W"), true, false));
+    good("delete_post", c.delete_post(grp(), not()));
+    good("answer", c.answer_join_request(grp(), usr(), true, true));
+    good("refuse", c.answer_join_request(grp(), usr(), false, true));
+    good("kick", c.kick_member(grp(), usr()));
+    good("ban", c.ban_member(grp(), usr()));
+    good("unban", c.unban_member(grp(), usr()));
+    good("invite_to_group", c.invite_to_group(grp(), usr()));
+    good("add_role", c.add_role(grp(), usr(), grol()));
+    good("remove_role", c.remove_role(grp(), usr(), grol()));
+    good("join", c.join_group(grp()));
+    good("leave", c.leave_group(grp()));
+
+    let notes = good("notifications", c.notifications(0, 100)).notifications();
+    check("notifications", notes.len() == 2 && notes[0].kind == s("friendRequest") && notes[1].location == place());
+    check("notifications_v2", good("v2", c.notifications_v2(20)).notifications()[0].title == s("Join us"));
+    good("accept", c.accept_friend_request(frq()));
+    good("hide", c.hide_notification(not()));
+    good("see", c.see_notification(not()));
+    good("respond", c.respond(not(), s("accept"), s("")));
+    good("invite", c.invite(usr(), place()));
+    good("request_invite", c.request_invite(usr()));
+    good("answer_invite", c.answer_invite(not(), 3));
+
+    check("favorites", good("favorites", c.favorites(s("world"), 0, 50)).favorites()[0].groups[0] == s("worlds1"));
+    is("favorite_groups", good("groups", c.favorite_groups(0, 50)).favorite_groups()[0].title, "Best");
+    good("add_favorite", c.add_favorite(s("world"), wrld(), s("worlds1")));
+    good("remove_favorite", c.remove_favorite(wrld()));
+
+    check("files", good("files", c.files(s("gallery"), 0, 10)).files()[0].version == 2);
+    good("file", c.file(file()));
+    good("delete_file", c.delete_file(file()));
+    let png = Vec.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255, 45, 45]);
+    let mut raw: Vec<u8> = Vec.new();
+    for b in png { raw.push(b as u8); }
+    good("upload", c.upload_image(s("gallery"), raw));
+    let given = env.get_or(s("VRC_API"), s(""));
+    let base = given.slice(0, given.len() - 1); // it ends with a slash
+    let pic = c.image("{base}/image/{file()}/2/256");
+    if !pic.ok { say(pic.error); }
+    check("image by way of another server", pic.ok && pic.kind == s("png") && pic.data.len() == 12);
+    is("not a picture", c.image("{base}/file/{file()}/1/file").error, "this file is not a picture");
+    is("round and round", c.image("{base}/image/loop").error, "VRChat sent the reader on too often");
+    is("another scheme", c.image("{base}/image/ftp").error, "VRChat sent the reader to an address that is not https://");
+    check("elsewhere", !c.image(s("https://elsewhere.invalid/image/x")).ok && !c.image("{base}/image/../../secret").ok);
+
+    check("moderations", good("moderations", c.moderations()).moderations()[0].kind == s("block"));
+    good("block", c.add_moderation(usr(), s("block")));
+    good("unblock", c.remove_moderation(usr(), s("block")));
+    check("inventory", good("inventory", c.inventory(0, 10)).count() == 1);
+    good("prints", c.prints());
+    good("delete_print", c.delete_print(s("prnt_0a0aa0a0-85ea-42eb-b2f7-4840d7f341fa")));
+    check("players", c.players_online() == 98765);
+    good("config", c.config());
+    is("health", c.health().error, "Missing Credentials");
+    good("call", c.call(s("POST"), s("/calendar/echo?x=%2e%2E/.."), s("{{\"a\":1}}")));
+}
+
+fn events() {
+    let mut nobody = fresh();
+    let mut none = nobody.events();
+    check("events need a login", none.next(0).closed);
+
+    let mut c = ready();
+    let mut e = c.events();
+    e.first_wait_ms = 200;
+    e.longest_wait_ms = 400;
+    is("connected", e.next(5000).kind, "connected");
+    let on = e.next(5000);
+    is("online", on.kind, "friend-online");
+    check("online", on.user_id() == usr() && on.user().name == s("Plain") && on.location() == place());
+    // The same message again is left out, and so are three broken ones.
+    let active = e.next(5000);
+    check("active", active.kind == s("friend-active") && active.user_id() == usr());
+    let seen = e.next(5000);
+    check("plain content", seen.kind == s("see-notification") && seen.text == not());
+    is("no content", e.next(5000).kind, "clear-notification");
+    let n = e.next(5000);
+    check("notification", n.notification().kind == s("invite") && n.notification().location == place() && n.notification().sender_name == s("Plain"));
+    check("group", e.next(5000).group_id() == grp());
+    check("own update, not double-encoded", e.next(5000).user().status == s("busy"));
+    check("quiet", e.next(300).timed_out);
+    is("cut off", e.next(5000).kind, "disconnected");
+    check("not at once", e.next(20).timed_out);
+    is("back", e.next(5000).kind, "connected");
+    let off = e.next(5000);
+    check("an error that passes", off.kind == s("disconnected") && off.text == s("service down"));
+    // The server refuses twice; then it is back.
+    is("refused", e.next(5000).kind, "disconnected");
+    is("refused again", e.next(5000).kind, "disconnected");
+    is("third", e.next(5000).kind, "connected");
+    e.ping_every_ms = 100;
+    check("pings", e.next(450).timed_out);
+    let end = e.next(5000);
+    check("the session is over", end.closed && !e.ok && text.contains(end.text, s("refused the session")));
+    check("no session in the error", !text.contains(end.text, s("authcookie_")));
+    check("closed for good", e.next(0).closed);
+
+    let mut bad = fresh();
+    check("restore", bad.restore(s("auth=authcookie_old")));
+    let mut f = bad.events();
+    is("401 in the handshake", f.next(5000).text, "VRChat refused the session");
+    let mut g = ready().events();
+    g.next(5000);
+    g.close();
+    check("closed by us", g.next(100).closed);
+}
+
+depart {
+    logging_in();
+    say("logging in");
+    limits();
+    say("limits");
+    answers();
+    say("broken answers");
+    calls();
+    say("calls");
+    events();
+    say("events");
+    say("all passed");
+}

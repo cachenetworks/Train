@@ -1,0 +1,1900 @@
+carriage vrchat_api;
+
+board base64;
+board bytes;
+board http;
+board json;
+board libc;
+board railway.set;
+board railway.text;
+board url;
+board websocket;
+
+// A client for the VRChat web API and its live events.
+//
+// - `Client` logs in and makes the calls. Every call gives a `Reply`, whose
+//   readers (`user`, `worlds`, `notifications`, ...) turn the answer into
+//   plain structs; the whole answer is in `data`.
+// - `Events` is the live connection: friends coming and going, notifications,
+//   group changes.
+//
+// VRChat does not support this API officially and may change it at any time.
+// Needs `curl`, and for live events `openssl` except on Windows.
+
+pub fn version() -> String { String.from("0.1.0") }
+
+fn s(t: str) -> String { String.from(t) }
+
+fn ticks() -> i64 {
+    let c = libc.clock(true);
+    c.seconds * 1000 + c.nanoseconds / 1000000
+}
+
+fn letter_or_digit(c: u8) -> bool { (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) }
+
+// Whether `t` has `least` to `most` characters, all letters, digits or in `also`.
+fn made_of(t: String, also: str, least: u64, most: u64) -> bool {
+    if t.len() < least || t.len() > most { return false; }
+    let marks = s(also);
+    for i in 0..t.len() {
+        let c = t.byte(i);
+        let mut fine = letter_or_digit(c);
+        for k in 0..marks.len() { if marks.byte(k) == c { fine = true; } }
+        if !fine { return false; }
+    }
+    true
+}
+
+fn one_of(t: String, words: Vec<str>) -> bool {
+    for w in words { if t == s(w) { return true; } }
+    false
+}
+
+// ---- ids ----
+
+// Whether `id` is `prefix_` and a UUID, as in `is_id(id, "file")`.
+pub fn is_id(id: String, prefix: str) -> bool {
+    let head: String = "{prefix}_";
+    if id.len() != head.len() + 36 || !text.starts_with(id, head) { return false; }
+    for i in 0..36 as u64 {
+        let c = id.byte(head.len() + i);
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false; }
+        } else if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)) {
+            return false;
+        }
+    }
+    true
+}
+
+// `usr_...`, or the ten letters and digits of a very old account.
+pub fn is_user_id(id: String) -> bool { is_id(id, "usr") || made_of(id, "", 10, 10) }
+
+// `wrld_...`, or `wld_...` for some old worlds.
+pub fn is_world_id(id: String) -> bool { is_id(id, "wrld") || is_id(id, "wld") }
+
+pub fn is_avatar_id(id: String) -> bool { is_id(id, "avtr") }
+pub fn is_group_id(id: String) -> bool { is_id(id, "grp") }
+
+// `not_...`, or `frq_...` for a friend request.
+pub fn is_notification_id(id: String) -> bool { is_id(id, "not") || is_id(id, "frq") }
+
+// ---- locations ----
+
+// Where someone is, from a location such as
+// `wrld_...:12345~hidden(usr_...)~region(eu)`.
+pub struct Location {
+    // `instance` when the place is known; otherwise `offline`, `private`,
+    // `traveling`, or `unknown` for anything else.
+    pub place: String,
+    // The rest is filled in for `instance` only.
+    pub world_id: String,
+    // Everything after the world: `12345~hidden(usr_...)~region(eu)`.
+    pub instance_id: String,
+    // The short name players see, such as `12345`.
+    pub name: String,
+    // `public`, `friends+`, `friends`, `invite+`, `invite`, `group`,
+    // `group+` or `group-public`.
+    pub kind: String,
+    // `us`, `use`, `eu`, `jp`.
+    pub region: String,
+    // The user or group the instance belongs to; empty when it is public.
+    pub owner_id: String,
+    pub age_gate: bool,
+}
+
+impl Location {
+    pub fn is_instance(&self) -> bool { self.place == s("instance") }
+}
+
+fn no_location(place: String) -> Location {
+    Location { place: place, world_id: s(""), instance_id: s(""), name: s(""), kind: s(""), region: s(""), owner_id: s(""), age_gate: false }
+}
+
+pub fn parse_location(location: String) -> Location {
+    for word in ["offline", "private", "traveling"] {
+        // VRChat also writes these twice, as in `private:private`.
+        let twice: String = "{word}:{word}";
+        if location == s(word) || location == twice { return no_location(s(word)); }
+    }
+    let unknown = no_location(s("unknown"));
+    if location.len() > 600 { return unknown; }
+    let mut colon: u64 = 0;
+    match text.find(location, s(":")) {
+        Option.Some(i) => { colon = i; },
+        Option.None => { return unknown; },
+    }
+    let mut l = no_location(s("instance"));
+    l.world_id = location.slice(0, colon);
+    if !is_world_id(l.world_id) { return unknown; }
+    l.instance_id = location.slice(colon + 1, location.len());
+    l.kind = s("public");
+    l.region = s("us");
+    let mut access = s("members");
+    let mut plus = false;
+    let parts = text.split(l.instance_id, s("~"));
+    l.name = parts[0];
+    if !made_of(l.name, "_-", 1, 64) { return unknown; }
+    for i in 1..parts.len() {
+        let part = parts[i];
+        let mut tag = part;
+        let mut value = s("");
+        match text.find(part, s("(")) {
+            Option.Some(open) => {
+                if !text.ends_with(part, s(")")) { return unknown; }
+                tag = part.slice(0, open);
+                value = part.slice(open + 1, part.len() - 1);
+                if !made_of(value, "_-", 1, 128) { return unknown; }
+            },
+            Option.None => {},
+        }
+        if !made_of(tag, "", 1, 32) { return unknown; }
+        if tag == s("hidden") || tag == s("friends") || tag == s("private") || tag == s("group") {
+            // Two owners would leave open who decides.
+            if l.owner_id.len() > 0 { return unknown; }
+            if tag == s("group") {
+                if !is_group_id(value) { return unknown; }
+            } else if !is_user_id(value) {
+                return unknown;
+            }
+            l.kind = tag;
+            l.owner_id = value;
+        } else if tag == s("canRequestInvite") {
+            plus = true;
+        } else if tag == s("groupAccessType") {
+            access = value;
+        } else if tag == s("region") {
+            l.region = value;
+        } else if tag == s("ageGate") {
+            l.age_gate = true;
+        }
+    }
+    if l.kind == s("hidden") {
+        l.kind = s("friends+");
+    } else if l.kind == s("private") {
+        l.kind = if plus { s("invite+") } else { s("invite") };
+    } else if l.kind == s("group") {
+        if access == s("plus") { l.kind = s("group+"); }
+        if access == s("public") { l.kind = s("group-public"); }
+    }
+    l
+}
+
+fn is_instance(location: String) -> bool { parse_location(location).is_instance() }
+
+// ---- what the answers hold ----
+
+// Fields that VRChat left out of an answer are empty, 0 or false.
+
+pub struct User {
+    pub id: String,
+    // The name other players see.
+    pub name: String,
+    // `join me`, `active`, `ask me`, `busy` or `offline`.
+    pub status: String,
+    pub status_text: String,
+    // Only in the answers of `profile`.
+    pub bio: String,
+    pub pronouns: String,
+    // `online` in the game, `active` on the website, or `offline`.
+    pub state: String,
+    // See `parse_location`.
+    pub location: String,
+    pub platform: String,
+    pub is_friend: bool,
+    pub last_login: String,
+    // The address of a picture, for `Client.image`.
+    pub image: String,
+    pub tags: Vec<String>,
+}
+
+pub struct World {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub capacity: i64,
+    // Players in the world now.
+    pub occupants: i64,
+    pub favorites: i64,
+    pub visits: i64,
+    // `public`, `private` or `hidden`.
+    pub release_status: String,
+    pub image: String,
+    pub tags: Vec<String>,
+}
+
+pub struct Instance {
+    // The full location, for `invite` and `invite_self`.
+    pub location: String,
+    pub world_id: String,
+    pub world_name: String,
+    // As in `Location.kind`.
+    pub kind: String,
+    pub region: String,
+    pub owner_id: String,
+    pub users: i64,
+    pub capacity: i64,
+    pub full: bool,
+    // The name in a short `vrch.at` link; empty when there is none.
+    pub short_name: String,
+}
+
+pub struct Avatar {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub release_status: String,
+    pub image: String,
+    pub tags: Vec<String>,
+}
+
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    // `short_code.discriminator`, as in `VRCHAT.0000`.
+    pub code: String,
+    pub description: String,
+    pub owner_id: String,
+    pub members: i64,
+    pub members_online: i64,
+    // `open`, `request`, `invite` or `closed`.
+    pub join_state: String,
+    // Yours: `member`, `inactive`, `requested`, `invited`, ...
+    pub membership: String,
+}
+
+pub struct Member {
+    pub user_id: String,
+    pub name: String,
+    pub group_id: String,
+    pub role_ids: Vec<String>,
+    pub status: String,
+    pub joined_at: String,
+    // Set in a list of bans.
+    pub banned_at: String,
+}
+
+pub struct Role {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub permissions: Vec<String>,
+}
+
+pub struct AuditEntry {
+    pub id: String,
+    pub created_at: String,
+    // Such as `group.member.join` or `group.user.ban`.
+    pub event: String,
+    pub actor_id: String,
+    pub actor_name: String,
+    pub target_id: String,
+    pub description: String,
+}
+
+pub struct Post {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub author_id: String,
+    // `group` or `public`.
+    pub visibility: String,
+    pub created_at: String,
+}
+
+pub struct Notification {
+    pub id: String,
+    // `friendRequest`, `invite`, `requestInvite`, `inviteResponse`, `boop`,
+    // or for the newer kind such as `group.invite`.
+    pub kind: String,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub title: String,
+    pub message: String,
+    pub seen: bool,
+    pub created_at: String,
+    // For an invite, the location it leads to.
+    pub location: String,
+    // The details as JSON text; `{}` when there are none.
+    pub details: String,
+}
+
+pub struct Favorite {
+    // For `remove_favorite`.
+    pub id: String,
+    // The world, avatar or user.
+    pub target_id: String,
+    // `world`, `avatar`, `friend` or `vrcPlusWorld`.
+    pub kind: String,
+    // The favourite groups it is in, such as `worlds1`.
+    pub groups: Vec<String>,
+}
+
+pub struct FavoriteGroup {
+    // For `add_favorite`, such as `worlds1`.
+    pub name: String,
+    pub title: String,
+    pub kind: String,
+    pub owner_id: String,
+    pub visibility: String,
+}
+
+pub struct Moderation {
+    // `block`, `mute`, `hideAvatar`, ...
+    pub kind: String,
+    pub target_id: String,
+    pub target_name: String,
+    pub created_at: String,
+}
+
+pub struct File {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    // The newest version.
+    pub version: i64,
+    pub tags: Vec<String>,
+}
+
+// An instance from the answer of `Client.world`.
+pub struct OpenInstance {
+    pub location: String,
+    pub users: i64,
+}
+
+fn str_of(d: json.Doc, node: i64, key: str) -> String { d.as_string(d.get(node, s(key))) }
+fn int_of(d: json.Doc, node: i64, key: str) -> i64 { d.as_int(d.get(node, s(key))) }
+fn flag_of(d: json.Doc, node: i64, key: str) -> bool { d.as_bool(d.get(node, s(key))) }
+
+// The first of two strings that is not empty.
+fn either(a: String, b: String) -> String { if a.len() > 0 { a } else { b } }
+
+// The strings in the array `node`.
+fn strings_of(d: json.Doc, node: i64) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    if !d.is_array(node) { return out; }
+    let mut child = d.first_child(node);
+    while child >= 0 {
+        if d.is_string(child) { out.push(d.as_string(child)); }
+        child = d.next_sibling(child);
+    }
+    out
+}
+
+fn list_of(d: json.Doc, node: i64, key: str) -> Vec<String> { strings_of(d, d.get(node, s(key))) }
+
+// The readers for one object: `node` in the document `d`. The methods of
+// `Reply` and `Event` use them; they are here for answers of `call`.
+
+pub fn read_user(d: json.Doc, node: i64) -> User {
+    User {
+        id: str_of(d, node, "id"),
+        name: str_of(d, node, "displayName"),
+        status: str_of(d, node, "status"),
+        status_text: str_of(d, node, "statusDescription"),
+        bio: str_of(d, node, "bio"),
+        pronouns: str_of(d, node, "pronouns"),
+        state: str_of(d, node, "state"),
+        location: str_of(d, node, "location"),
+        platform: either(str_of(d, node, "platform"), str_of(d, node, "last_platform")),
+        is_friend: flag_of(d, node, "isFriend"),
+        last_login: str_of(d, node, "last_login"),
+        image: either(str_of(d, node, "iconUrl"), str_of(d, node, "currentAvatarThumbnailImageUrl")),
+        tags: list_of(d, node, "tags"),
+    }
+}
+
+pub fn read_world(d: json.Doc, node: i64) -> World {
+    World {
+        id: str_of(d, node, "id"),
+        name: str_of(d, node, "name"),
+        description: str_of(d, node, "description"),
+        author_id: str_of(d, node, "authorId"),
+        author_name: str_of(d, node, "authorName"),
+        capacity: int_of(d, node, "capacity"),
+        occupants: int_of(d, node, "occupants"),
+        favorites: int_of(d, node, "favorites"),
+        visits: int_of(d, node, "visits"),
+        release_status: str_of(d, node, "releaseStatus"),
+        image: str_of(d, node, "imageUrl"),
+        tags: list_of(d, node, "tags"),
+    }
+}
+
+// Also reads the shorter form in the answer of `group_instances`.
+pub fn read_instance(d: json.Doc, node: i64) -> Instance {
+    let location = str_of(d, node, "location");
+    let l = parse_location(location);
+    let world = d.get(node, s("world"));
+    let mut users = int_of(d, node, "userCount");
+    if users == 0 { users = int_of(d, node, "n_users"); }
+    if users == 0 { users = int_of(d, node, "memberCount"); }
+    let mut capacity = int_of(d, node, "capacity");
+    if capacity == 0 { capacity = int_of(d, world, "capacity"); }
+    Instance {
+        location: location,
+        world_id: l.world_id,
+        world_name: str_of(d, world, "name"),
+        kind: l.kind,
+        region: l.region,
+        owner_id: l.owner_id,
+        users: users,
+        capacity: capacity,
+        full: flag_of(d, node, "full"),
+        short_name: str_of(d, node, "shortName"),
+    }
+}
+
+pub fn read_avatar(d: json.Doc, node: i64) -> Avatar {
+    Avatar {
+        id: str_of(d, node, "id"),
+        name: str_of(d, node, "name"),
+        description: str_of(d, node, "description"),
+        author_id: str_of(d, node, "authorId"),
+        author_name: str_of(d, node, "authorName"),
+        release_status: str_of(d, node, "releaseStatus"),
+        image: str_of(d, node, "imageUrl"),
+        tags: list_of(d, node, "tags"),
+    }
+}
+
+pub fn read_group(d: json.Doc, node: i64) -> Group {
+    let mut code = str_of(d, node, "shortCode");
+    let number = str_of(d, node, "discriminator");
+    if code.len() > 0 && number.len() > 0 { code = "{code}.{number}"; }
+    Group {
+        // In a list of someone's groups, `id` is the membership.
+        id: either(str_of(d, node, "groupId"), str_of(d, node, "id")),
+        name: str_of(d, node, "name"),
+        code: code,
+        description: str_of(d, node, "description"),
+        owner_id: str_of(d, node, "ownerId"),
+        members: int_of(d, node, "memberCount"),
+        members_online: int_of(d, node, "onlineMemberCount"),
+        join_state: str_of(d, node, "joinState"),
+        membership: str_of(d, node, "membershipStatus"),
+    }
+}
+
+pub fn read_member(d: json.Doc, node: i64) -> Member {
+    Member {
+        user_id: str_of(d, node, "userId"),
+        name: str_of(d, d.get(node, s("user")), "displayName"),
+        group_id: str_of(d, node, "groupId"),
+        role_ids: list_of(d, node, "roleIds"),
+        status: str_of(d, node, "membershipStatus"),
+        joined_at: str_of(d, node, "joinedAt"),
+        banned_at: str_of(d, node, "bannedAt"),
+    }
+}
+
+pub fn read_role(d: json.Doc, node: i64) -> Role {
+    Role { id: str_of(d, node, "id"), name: str_of(d, node, "name"), description: str_of(d, node, "description"), permissions: list_of(d, node, "permissions") }
+}
+
+pub fn read_audit_entry(d: json.Doc, node: i64) -> AuditEntry {
+    AuditEntry {
+        id: str_of(d, node, "id"),
+        created_at: str_of(d, node, "created_at"),
+        event: str_of(d, node, "eventType"),
+        actor_id: str_of(d, node, "actorId"),
+        actor_name: str_of(d, node, "actorDisplayName"),
+        target_id: str_of(d, node, "targetId"),
+        description: str_of(d, node, "description"),
+    }
+}
+
+pub fn read_post(d: json.Doc, node: i64) -> Post {
+    Post {
+        id: str_of(d, node, "id"),
+        title: str_of(d, node, "title"),
+        text: str_of(d, node, "text"),
+        author_id: str_of(d, node, "authorId"),
+        visibility: str_of(d, node, "visibility"),
+        created_at: str_of(d, node, "createdAt"),
+    }
+}
+
+pub fn read_notification(d: json.Doc, node: i64) -> Notification {
+    // The older kind writes `details` as JSON text inside the JSON, the live
+    // events as an object, and the newer kind has `data` instead.
+    let mut at = d.get(node, s("details"));
+    if at < 0 { at = d.get(node, s("data")); }
+    let mut details = s("");
+    if d.is_string(at) { details = d.as_string(at); } else if d.is_object(at) { details = d.write(at); }
+    let inner = json.parse(details);
+    if !inner.is_object(inner.root()) { details = s("{{}}"); }
+    Notification {
+        id: str_of(d, node, "id"),
+        kind: str_of(d, node, "type"),
+        sender_id: str_of(d, node, "senderUserId"),
+        sender_name: str_of(d, node, "senderUsername"),
+        title: str_of(d, node, "title"),
+        message: str_of(d, node, "message"),
+        seen: flag_of(d, node, "seen"),
+        created_at: either(str_of(d, node, "created_at"), str_of(d, node, "createdAt")),
+        location: inner.text(s("worldId")),
+        details: details,
+    }
+}
+
+pub fn read_favorite(d: json.Doc, node: i64) -> Favorite {
+    Favorite { id: str_of(d, node, "id"), target_id: str_of(d, node, "favoriteId"), kind: str_of(d, node, "type"), groups: list_of(d, node, "tags") }
+}
+
+pub fn read_favorite_group(d: json.Doc, node: i64) -> FavoriteGroup {
+    FavoriteGroup { name: str_of(d, node, "name"), title: str_of(d, node, "displayName"), kind: str_of(d, node, "type"), owner_id: str_of(d, node, "ownerId"), visibility: str_of(d, node, "visibility") }
+}
+
+pub fn read_moderation(d: json.Doc, node: i64) -> Moderation {
+    Moderation { kind: str_of(d, node, "type"), target_id: str_of(d, node, "targetUserId"), target_name: str_of(d, node, "targetDisplayName"), created_at: str_of(d, node, "created") }
+}
+
+pub fn read_file(d: json.Doc, node: i64) -> File {
+    let mut newest: i64 = 0;
+    let versions = d.get(node, s("versions"));
+    let mut child = d.first_child(versions);
+    while child >= 0 {
+        let n = int_of(d, child, "version");
+        if n > newest { newest = n; }
+        child = d.next_sibling(child);
+    }
+    File { id: str_of(d, node, "id"), name: str_of(d, node, "name"), mime: str_of(d, node, "mimeType"), version: newest, tags: list_of(d, node, "tags") }
+}
+
+// ---- replies ----
+
+pub struct Reply {
+    // Whether VRChat answered with a status from 200 to 299 and the answer
+    // has the form this call gives.
+    pub ok: bool,
+    // The HTTP status, or 0 when no answer arrived or nothing was sent. 401
+    // means that the session has ended: log in again.
+    pub status: i64,
+    // Why the call failed: VRChat's own message when it sent one.
+    pub error: String,
+    // With status 429, in how many seconds the next try makes sense.
+    pub retry_after: i64,
+    // The JSON that came back; `null` when there was none.
+    pub data: json.Doc,
+}
+
+fn refused(why: str) -> Reply { Reply { ok: false, status: 0, error: s(why), retry_after: 0, data: json.parse(s("null")) } }
+
+fn bad_id(what: str) -> Reply {
+    let mut r = refused("");
+    r.error = "this is not the id of a {what}";
+    r
+}
+
+// The node of the list in an answer: the answer itself, or the member that
+// holds it. -1 when there is none.
+fn list_node(d: json.Doc) -> i64 {
+    if d.is_array(d.root()) { return d.root(); }
+    for key in ["results", "posts", "data", "instances"] {
+        let node = d.get(d.root(), s(key));
+        if d.is_array(node) { return node; }
+    }
+    return -1;
+}
+
+fn each<T>(d: json.Doc, list: i64, read: fn (json.Doc, i64) -> T) -> Vec<T> {
+    let mut out: Vec<T> = Vec.new();
+    let mut child = d.first_child(list);
+    while child >= 0 {
+        if d.is_object(child) { out.push(read(d, child)); }
+        child = d.next_sibling(child);
+    }
+    out
+}
+
+impl Reply {
+    // A string, number or yes/no in the answer by path, as in `world.name`.
+    pub fn text(&self, path: String) -> String { self.data.text(path) }
+    pub fn int(&self, path: String) -> i64 { self.data.int(path) }
+    pub fn flag(&self, path: String) -> bool { self.data.flag(path) }
+    // A list of strings by path, such as `onlineFriends` of `current_user`.
+    pub fn strings(&self, path: String) -> Vec<String> { strings_of(self.data, self.data.find(path)) }
+    // How many elements the list in this answer has.
+    pub fn count(&self) -> u64 { self.data.len(list_node(self.data)) }
+
+    pub fn user(&self) -> User { read_user(self.data, self.data.root()) }
+    pub fn users(&self) -> Vec<User> { each(self.data, list_node(self.data), read_user) }
+    pub fn world(&self) -> World { read_world(self.data, self.data.root()) }
+    pub fn worlds(&self) -> Vec<World> { each(self.data, list_node(self.data), read_world) }
+    pub fn instance(&self) -> Instance { read_instance(self.data, self.data.root()) }
+    pub fn instances(&self) -> Vec<Instance> { each(self.data, list_node(self.data), read_instance) }
+    pub fn avatar(&self) -> Avatar { read_avatar(self.data, self.data.root()) }
+    pub fn avatars(&self) -> Vec<Avatar> { each(self.data, list_node(self.data), read_avatar) }
+    pub fn group(&self) -> Group { read_group(self.data, self.data.root()) }
+    pub fn groups(&self) -> Vec<Group> { each(self.data, list_node(self.data), read_group) }
+    pub fn member(&self) -> Member { read_member(self.data, self.data.root()) }
+    pub fn members(&self) -> Vec<Member> { each(self.data, list_node(self.data), read_member) }
+    pub fn roles(&self) -> Vec<Role> { each(self.data, list_node(self.data), read_role) }
+    pub fn audit_entries(&self) -> Vec<AuditEntry> { each(self.data, list_node(self.data), read_audit_entry) }
+    pub fn post(&self) -> Post { read_post(self.data, self.data.root()) }
+    pub fn posts(&self) -> Vec<Post> { each(self.data, list_node(self.data), read_post) }
+    pub fn notification(&self) -> Notification { read_notification(self.data, self.data.root()) }
+    pub fn notifications(&self) -> Vec<Notification> { each(self.data, list_node(self.data), read_notification) }
+    pub fn favorite(&self) -> Favorite { read_favorite(self.data, self.data.root()) }
+    pub fn favorites(&self) -> Vec<Favorite> { each(self.data, list_node(self.data), read_favorite) }
+    pub fn favorite_groups(&self) -> Vec<FavoriteGroup> { each(self.data, list_node(self.data), read_favorite_group) }
+    pub fn moderations(&self) -> Vec<Moderation> { each(self.data, list_node(self.data), read_moderation) }
+    pub fn file(&self) -> File { read_file(self.data, self.data.root()) }
+    pub fn files(&self) -> Vec<File> { each(self.data, list_node(self.data), read_file) }
+
+    // The instances of a world that VRChat shows, after `Client.world`.
+    pub fn open_instances(&self) -> Vec<OpenInstance> {
+        let d = self.data;
+        let world = d.text(s("id"));
+        let mut out: Vec<OpenInstance> = Vec.new();
+        // Each one is a pair: `["12345~region(eu)", 8]`.
+        let mut child = d.first_child(d.find(s("instances")));
+        while child >= 0 {
+            let id = d.as_string(d.at(child, 0));
+            if id.len() > 0 { out.push(OpenInstance { location: "{world}:{id}", users: d.as_int(d.at(child, 1)) }); }
+            child = d.next_sibling(child);
+        }
+        out
+    }
+}
+
+// At most 300 characters of `t` without control characters, so that a
+// server's message cannot play tricks on a terminal or a log.
+fn tidy(t: String) -> String {
+    let mut out = s("");
+    let mut n: u64 = 0;
+    for c in text.chars(t) {
+        let code = c as u32;
+        if code < 32 || (code >= 127 && code < 160) { continue; }
+        out.push(c);
+        n += 1;
+        if n == 300 { break; }
+    }
+    out
+}
+
+// The message in an error answer. VRChat often puts a JSON string inside
+// the JSON: `"\"Missing Credentials\""`.
+fn complaint(d: json.Doc, status: i64) -> String {
+    let mut why = d.text(s("error.message"));
+    if why.len() == 0 { why = d.text(s("error")); }
+    if why.len() == 0 { why = d.text(s("message")); }
+    let inner = json.parse(why);
+    if inner.ok && inner.is_string(inner.root()) { why = inner.as_string(inner.root()); }
+    why = tidy(why);
+    if why.len() == 0 { why = "VRChat answered with HTTP status {status}"; }
+    why
+}
+
+// ---- logging in ----
+
+// How a step of logging in went.
+pub enum Login {
+    // Logged in. Save `Client.session` now.
+    Done(User),
+    // Call `verify_app_code` with the six digits from the authenticator app,
+    // or `verify_recovery_code`.
+    NeedsAppCode,
+    // Call `verify_email_code` with the six digits VRChat sent by e-mail.
+    NeedsEmailCode,
+    // Call `verify_recovery_code`.
+    NeedsRecoveryCode,
+    // Not logged in; the reply says why.
+    Failed(Reply),
+}
+
+// Whether `v` can be the value of a cookie that goes into a header.
+fn cookie_value(v: String) -> bool {
+    if v.len() == 0 || v.len() > 4096 { return false; }
+    for i in 0..v.len() {
+        let c = v.byte(i);
+        if c <= 32 || c >= 127 || c == 34 || c == 44 || c == 59 || c == 92 { return false; }
+    }
+    true
+}
+
+// ---- the client ----
+
+pub struct Client {
+    agent: String,
+    base: String,
+    pipeline: String,
+    auth: String,
+    two_factor: String,
+    // The id of the logged-in user, once known.
+    me: String,
+    // When the next request may go out, on the clock of `ticks`.
+    next_at: i64,
+    // Milliseconds to leave between two requests. 1000 unless changed.
+    pub spacing_ms: i64,
+    // How many times a call that VRChat rate-limits (429) is tried again.
+    // 2 unless changed. Logging in is never tried again.
+    pub retries: u64,
+    // Never wait longer than this many seconds for a rate limit; the caller
+    // gets the 429 back instead. 30 unless changed.
+    pub max_wait: i64,
+    // Seconds before a call is given up. 30 unless changed.
+    pub timeout: u64,
+}
+
+// A client for the program `name`, `version`. VRChat wants to know who calls:
+// `contact` is an e-mail address or web page where you can be reached. All
+// three go into the `User-Agent` of every request; without them there is no
+// client.
+pub fn client(name: String, version: String, contact: String) -> Result<Client, String> {
+    client_at(name, version, contact, s("https://api.vrchat.cloud/api/1"), s("wss://pipeline.vrchat.cloud/"))
+}
+
+fn printable(t: String, most: u64) -> bool {
+    if t.len() == 0 || t.len() > most { return false; }
+    for i in 0..t.len() { if t.byte(i) < 32 || t.byte(i) > 126 { return false; } }
+    true
+}
+
+// Whether `address` begins with `secure`, or with `open` and this computer.
+fn safe_address(address: String, secure: str, open: str) -> bool {
+    if text.starts_with(address, s(secure)) { return true; }
+    for host in ["127.0.0.1", "localhost"] {
+        let bare: String = "{open}{host}";
+        if address == bare { return true; }
+        for mark in [":", "/"] {
+            let head: String = "{bare}{mark}";
+            // `http://localhost:x@elsewhere` is not this computer.
+            if text.starts_with(address, head) && !text.contains(address, s("@")) { return true; }
+        }
+    }
+    false
+}
+
+// A client that talks to other addresses, such as a test server. They must
+// be `https://` and `wss://`, or `http://` and `ws://` on this computer.
+pub fn client_at(name: String, version: String, contact: String, api: String, pipeline: String) -> Result<Client, String> {
+    if !made_of(name, " ._-", 1, 64) || text.trim(name).len() != name.len() {
+        return Result.Err(s("VRChat wants the name of your program: letters, digits, spaces and . _ -"));
+    }
+    if !made_of(version, "._+-", 1, 32) {
+        return Result.Err(s("VRChat wants the version of your program, such as 1.0.0"));
+    }
+    let web = text.starts_with(contact, s("https://")) || text.starts_with(contact, s("http://"));
+    let fine = printable(contact, 200) && !text.contains(contact, s(" ")) && contact.len() >= 6 && (web || text.contains(contact, s("@")));
+    if !fine || text.contains(text.lower_ascii(contact), s("example.")) {
+        return Result.Err(s("VRChat wants a contact: your own e-mail address or web page"));
+    }
+    if !safe_address(api, "https://", "http://") || !safe_address(pipeline, "wss://", "ws://") {
+        return Result.Err(s("the addresses must be https:// and wss://"));
+    }
+    let mut base = api;
+    if text.ends_with(base, s("/")) { base = base.slice(0, base.len() - 1); }
+    Result.Ok(Client {
+        agent: "{name}/{version} {contact}",
+        base: base,
+        pipeline: pipeline,
+        auth: s(""),
+        two_factor: s(""),
+        me: s(""),
+        next_at: 0,
+        spacing_ms: 1000,
+        retries: 2,
+        max_wait: 30,
+        timeout: 30,
+        })
+}
+
+// What the answer of a call must be.
+fn anything() -> i64 { 0 }
+fn an_object() -> i64 { 1 }
+fn a_list() -> i64 { 2 }
+
+fn none() -> String { s("") }
+
+// Why `path` cannot be called, or an empty string. curl resolves `..`, also
+// when it is written `%2e`, so a path with them could leave the API.
+fn path_problem(path: String) -> String {
+    if path.len() == 0 || path.len() > 8000 || path.byte(0) != 47 { return s("the path must start with /"); }
+    for i in 0..path.len() {
+        let c = path.byte(i);
+        if c <= 32 || c >= 127 || c == 35 || c == 92 { return s("the path holds a character that must be encoded"); }
+    }
+    let route = text.split(path, s("?"))[0];
+    for part in text.split(text.replace(text.lower_ascii(route), s("%2e"), s(".")), s("/")) {
+        if part == s(".") || part == s("..") { return s("the path holds a . or .. step"); }
+    }
+    none()
+}
+
+pub struct NewInstance {
+    pub world_id: String,
+    // As in `Location.kind`.
+    pub kind: String,
+    // `us`, `use`, `eu` or `jp`.
+    pub region: String,
+    // The group of a group instance. For the other kinds the owner is the
+    // logged-in user unless this is set.
+    pub owner_id: String,
+    // A name to show, for group instances; may stay empty.
+    pub name: String,
+    // For `group`: only these roles may join. Empty for every member.
+    pub role_ids: Vec<String>,
+    pub queue: bool,
+    pub age_gate: bool,
+}
+
+// An instance to change and then give to `Client.create_instance`.
+pub fn new_instance(world_id: String, kind: String, region: String) -> NewInstance {
+    NewInstance { world_id: world_id, kind: kind, region: region, owner_id: none(), name: none(), role_ids: Vec.new(), queue: false, age_gate: false }
+}
+
+pub struct Image {
+    pub ok: bool,
+    pub error: String,
+    // `png`, `jpeg`, `gif` or `webp`.
+    pub kind: String,
+    pub data: Vec<u8>,
+}
+
+fn no_image(why: String) -> Image { Image { ok: false, error: why, kind: none(), data: Vec.new() } }
+
+// The kind of picture `b` holds by its first bytes, or an empty string.
+fn picture(b: Vec<u8>) -> String {
+    if bytes.starts_with(b, Vec.from([137, 80, 78, 71, 13, 10, 26, 10])) { return s("png"); }
+    if bytes.starts_with(b, Vec.from([255, 216, 255])) { return s("jpeg"); }
+    if bytes.starts_with(b, bytes.of(s("GIF8"))) { return s("gif"); }
+    if bytes.starts_with(b, bytes.of(s("RIFF"))) && bytes.has_at(b, 8, bytes.of(s("WEBP"))) { return s("webp"); }
+    none()
+}
+
+fn digits(code: String) -> bool {
+    if code.len() != 6 { return false; }
+    for i in 0..6 as u64 { if code.byte(i) < 48 || code.byte(i) > 57 { return false; } }
+    true
+}
+
+// How long a 429 asks to wait, in milliseconds. Without a usable
+// `Retry-After` the wait doubles with every try, from one second on.
+fn pause_after(r: http.Response, tries: u64) -> i64 {
+    let asked = text.trim(r.header(s("Retry-After")));
+    if asked.len() <= 9 {
+        match text.to_i64(asked) {
+            Option.Some(n) => { if n >= 0 { return n * 1000; } },
+            Option.None => {},
+        }
+    }
+    let mut pause: i64 = 1000;
+    for _ in 0..tries { if pause < 60000 { pause *= 2; } }
+    pause
+}
+
+// An answer, or none because a rate limit still holds.
+struct Sent {
+    limited: bool,
+    r: http.Response,
+}
+
+impl Client {
+    // ---- the session ----
+    // The login cookies as text, to save and give to `restore` at the next
+    // start. Whoever has it is logged in as you: keep it like a password.
+    pub fn session(&self) -> String {
+        let mut out = none();
+        if self.auth.len() > 0 { out = "auth={self.auth}"; }
+        if self.two_factor.len() > 0 {
+            if out.len() > 0 { out.push_str("; "); }
+            out.push_str("twoFactorAuth=");
+            out.push_str(self.two_factor);
+        }
+        out
+    }
+
+    // Take up a saved session. False when the text is not one. Whether
+    // VRChat still accepts it, `check_session` tells.
+    pub fn restore(&mut self, saved: String) -> bool {
+        let mut auth = none();
+        let mut two_factor = none();
+        for part in text.split(text.trim(saved), s(";")) {
+            let cookie = text.trim(part);
+            if text.starts_with(cookie, s("auth=")) { auth = cookie.slice(5, cookie.len()); }
+            else if text.starts_with(cookie, s("twoFactorAuth=")) { two_factor = cookie.slice(14, cookie.len()); }
+            else { return false; }
+        }
+        if auth.len() + two_factor.len() == 0 { return false; }
+        if auth.len() > 0 && !cookie_value(auth) { return false; }
+        if two_factor.len() > 0 && !cookie_value(two_factor) { return false; }
+        self.auth = auth;
+        self.two_factor = two_factor;
+        self.me = none();
+        true
+    }
+
+    // Keep the two login cookies that an answer sets or clears.
+    fn absorb(&mut self, r: http.Response) {
+        for i in 0..r.header_count() {
+            if text.lower_ascii(r.header_name(i)) != s("set-cookie") { continue; }
+            let line = r.header_value(i);
+            let parts = text.split(line, s(";"));
+            let pair = text.trim(parts[0]);
+            let mut value = none();
+            let ours = text.starts_with(pair, s("auth="));
+            if ours { value = pair.slice(5, pair.len()); }
+            else if text.starts_with(pair, s("twoFactorAuth=")) { value = pair.slice(14, pair.len()); }
+            else { continue; }
+            let rest = text.lower_ascii(line);
+            let over = text.contains(rest, s("max-age=0")) || text.contains(rest, s("max-age=-"));
+            if over || !cookie_value(value) { value = none(); }
+            if ours { self.auth = value; } else { self.two_factor = value; }
+        }
+    }
+
+    // Send `req` when its turn comes, and again after a 429 if `again`.
+    fn send(&mut self, req: http.Request, again: bool) -> Sent {
+        let mut tries: u64 = 0;
+        loop {
+            let wait = self.next_at - ticks();
+            if wait > self.max_wait * 1000 { return Sent { limited: true, r: http.get(none()).send() }; }
+            if wait > 0 { libc.sleep_ms(wait as u64); }
+            let r = req.send();
+            self.next_at = ticks() + self.spacing_ms;
+            if r.status != 429 { return Sent { limited: false, r: r }; }
+            let until = ticks() + pause_after(r, tries);
+            if until > self.next_at { self.next_at = until; }
+            if !again || tries >= self.retries { return Sent { limited: false, r: r }; }
+            tries += 1;
+        }
+    }
+
+    fn seconds_left(&self) -> i64 {
+        let left = self.next_at - ticks();
+        if left <= 0 { return 0; }
+        (left + 999) / 1000
+    }
+
+    // One call. `basic` is the login for `Authorization`, or empty to use
+    // the session. Redirects are not followed: the cookies stay here.
+    fn talk(&mut self, method: String, path: String, body: http.Request, basic: String, form: i64) -> Reply {
+        let mut req = body.header(s("User-Agent"), self.agent).header(s("Accept"), s("application/json")).follow(false).timeout(self.timeout).max_bytes(33554432);
+        let mut cookies = self.session();
+        if basic.len() > 0 {
+            cookies = none();
+            if self.two_factor.len() > 0 { cookies = "twoFactorAuth={self.two_factor}"; }
+            req = req.header(s("Authorization"), "Basic {basic}");
+        }
+        if cookies.len() > 0 { req = req.header(s("Cookie"), cookies); }
+        let sent = self.send(req, basic.len() == 0 && !text.starts_with(path, s("/auth/twofactorauth/")));
+        if sent.limited {
+            let mut wait = refused("VRChat asked for a pause; nothing was sent");
+            wait.status = 429;
+            wait.retry_after = self.seconds_left();
+            return wait;
+        }
+        let r = sent.r;
+        let mut reply = refused("");
+        if !r.ok {
+            reply.error = tidy(r.error);
+            return reply;
+        }
+        self.absorb(r);
+        reply.status = r.status;
+        let mut readable = r.body.len() == 0;
+        if !readable {
+            let doc = json.parse_bytes(r.body);
+            if doc.ok {
+                readable = true;
+                reply.data = doc;
+            }
+        }
+        if r.status < 200 || r.status > 299 {
+            reply.error = complaint(reply.data, r.status);
+            if r.status == 429 { reply.retry_after = self.seconds_left(); }
+            return reply;
+        }
+        let d = reply.data;
+        if !readable {
+            reply.error = s("VRChat's answer is not JSON");
+        } else if (form == an_object() && !d.is_object(d.root())) || (form == a_list() && list_node(d) < 0) {
+            reply.error = s("VRChat's answer does not have the expected form");
+        } else {
+            reply.ok = true;
+        }
+        reply
+    }
+
+    fn ask(&mut self, method: str, path: String, body: String, form: i64) -> Reply {
+        let mut req = http.request(s(method), "{self.base}{path}");
+        if body.len() > 0 { req = req.json(body); }
+        else if s(method) != s("GET") { req = req.header(s("Content-Length"), s("0")); }
+        self.talk(s(method), path, req, none(), form)
+    }
+
+    fn object(&mut self, path: String) -> Reply { self.ask("GET", path, none(), an_object()) }
+    fn list(&mut self, path: String) -> Reply { self.ask("GET", path, none(), a_list()) }
+    fn act(&mut self, method: str, path: String, body: String) -> Reply { self.ask(method, path, body, anything()) }
+
+    // Any other call of the API. `path` starts with `/` and may have a
+    // query, as in `/calendar?n=10`; `body` is JSON text, or empty for none.
+    // Check ids with `is_id` and encode other text with the `url` package.
+    pub fn call(&mut self, method: String, path: String, body: String) -> Reply {
+        let why = path_problem(path);
+        if why.len() > 0 {
+            let mut r = refused("");
+            r.error = why;
+            return r;
+        }
+        let mut req = http.request(method, "{self.base}{path}");
+        if body.len() > 0 { req = req.json(body); }
+        else if method != s("GET") { req = req.header(s("Content-Length"), s("0")); }
+        self.talk(method, path, req, none(), anything())
+    }
+
+    // `count` elements (1 to 100) of a list, from `offset` on. `path` may
+    // have a query already.
+    pub fn page(&mut self, path: String, offset: i64, count: i64) -> Reply {
+        if offset < 0 || count < 1 || count > 100 { return refused("a page has 1 to 100 elements and starts at 0 or later"); }
+        let why = path_problem(path);
+        if why.len() > 0 {
+            let mut r = refused("");
+            r.error = why;
+            return r;
+        }
+        self.list(url.query().add_int(s("n"), count).add_int(s("offset"), offset).onto(path))
+    }
+
+    // Up to `most` elements of a list, page by page, without repeats. Stops
+    // at the first page that fails and gives that reply.
+    pub fn collect(&mut self, path: String, most: u64) -> Reply {
+        let mut all = s("[");
+        let mut got: u64 = 0;
+        let mut offset: i64 = 0;
+        let mut seen: set.Set<String> = set.new();
+        let mut last = refused("nothing was asked for");
+        while got < most {
+            let r = self.page(path, offset, 100);
+            if !r.ok { return r; }
+            last = r;
+            let d = r.data;
+            let list = list_node(d);
+            let before = got;
+            let mut child = d.first_child(list);
+            while child >= 0 && got < most {
+                let item = d.write(child);
+                // Lists shift while they are read, and VRChat may leave
+                // elements out of a page, so pages can overlap.
+                if seen.insert(either(str_of(d, child, "id"), item)) {
+                    if got > 0 { all.push(','); }
+                    all.push_str(item);
+                    got += 1;
+                }
+                child = d.next_sibling(child);
+            }
+            // A short page is not always the last one; one without news is.
+            if got == before { break; }
+            let more = d.find(s("hasNext"));
+            if d.is_bool(more) && !d.as_bool(more) { break; }
+            offset += d.len(list) as i64;
+        }
+        all.push(']');
+        if last.ok { last.data = json.parse(all); }
+        last
+    }
+
+    // ---- logging in and out ----
+
+    // What the answer of `/auth/user` means.
+    fn judge(&mut self, r: Reply) -> Login {
+        if !r.ok { return Login.Failed(r); }
+        let ways = r.strings(s("requiresTwoFactorAuth"));
+        if ways.len() > 0 {
+            for way in ways { if way == s("totp") { return Login.NeedsAppCode; } }
+            for way in ways { if way == s("emailOtp") { return Login.NeedsEmailCode; } }
+            for way in ways { if way == s("otp") { return Login.NeedsRecoveryCode; } }
+            return Login.Failed(spoiled(r, "VRChat wants a second factor that this package does not know"));
+        }
+        let user = r.user();
+        if !is_user_id(user.id) { return Login.Failed(spoiled(r, "VRChat's answer does not name a user")); }
+        if self.auth.len() == 0 { return Login.Failed(spoiled(r, "VRChat sent no session")); }
+        self.me = user.id;
+        Login.Done(user)
+    }
+
+    // Log in with the name or e-mail address of an account and its password.
+    // VRChat limits how often and how many sessions are made: save `session`
+    // and `restore` it instead of calling this at every start.
+    pub fn login(&mut self, username: String, password: String) -> Login {
+        if username.len() == 0 || password.len() == 0 { return Login.Failed(refused("the user name or the password is empty")); }
+        self.auth = none();
+        self.me = none();
+        let pair: String = "{url.encode(username)}:{url.encode(password)}";
+        let path = s("/auth/user");
+        let r = self.talk(s("GET"), path, http.get("{self.base}{path}"), base64.encode_text(pair), an_object());
+        self.judge(r)
+    }
+
+    fn verify(&mut self, way: str, code: String) -> Login {
+        if self.auth.len() == 0 { return Login.Failed(refused("log in with the password first")); }
+        let r = self.ask("POST", "/auth/twofactorauth/{way}/verify", json.object().set_string(s("code"), code).end(), an_object());
+        let told = r.data.is_bool(r.data.find(s("verified")));
+        if (r.ok || told) && !r.data.flag(s("verified")) { return Login.Failed(spoiled(r, "VRChat did not accept the code")); }
+        if !r.ok { return Login.Failed(r); }
+        self.check_session()
+    }
+
+    // The second step of `login`, with the six digits from the app.
+    pub fn verify_app_code(&mut self, code: String) -> Login {
+        let plain = text.replace(code, s(" "), none());
+        if !digits(text.trim(plain)) { return Login.Failed(refused("the code has six digits")); }
+        self.verify("totp", text.trim(plain))
+    }
+
+    // The second step of `login`, with the six digits from the e-mail.
+    pub fn verify_email_code(&mut self, code: String) -> Login {
+        let plain = text.replace(code, s(" "), none());
+        if !digits(text.trim(plain)) { return Login.Failed(refused("the code has six digits")); }
+        self.verify("emailotp", text.trim(plain))
+    }
+
+    // The second step of `login`, with one of the account's recovery codes.
+    // Each works once.
+    pub fn verify_recovery_code(&mut self, code: String) -> Login {
+        let plain = text.trim(code);
+        if !made_of(plain, "-", 6, 32) { return Login.Failed(refused("this is not a recovery code")); }
+        self.verify("otp", plain)
+    }
+
+    // Ask VRChat whether the session is still good. `Failed` with status
+    // 401 means that it is not.
+    pub fn check_session(&mut self) -> Login {
+        if self.auth.len() == 0 {
+            let mut r = refused("not logged in");
+            r.status = 401;
+            return Login.Failed(r);
+        }
+        let r = self.object(s("/auth/user"));
+        self.judge(r)
+    }
+
+    // End the session at VRChat. `session` then holds at most the cookie
+    // that lets this computer log in again without a second factor.
+    pub fn logout(&mut self) -> Reply {
+        let r = self.act("PUT", s("/logout"), none());
+        if r.ok || r.status == 401 {
+            self.auth = none();
+            self.me = none();
+        }
+        r
+    }
+
+    // The id of the logged-in user, asking VRChat when it is not known yet.
+    // An empty string when nobody is logged in.
+    pub fn my_id(&mut self) -> String {
+        if self.me.len() == 0 { self.check_session(); }
+        self.me
+    }
+
+    // ---- users ----
+
+    // You, with `onlineFriends`, `activeFriends` and `offlineFriends`.
+    pub fn current_user(&mut self) -> Reply {
+        let r = self.object(s("/auth/user"));
+        if r.ok && r.data.has(s("requiresTwoFactorAuth")) { return spoiled(r, "the login still needs the second factor"); }
+        r
+    }
+
+    pub fn user(&mut self, id: String) -> Reply {
+        if !is_user_id(id) { return bad_id("user"); }
+        self.object("/users/{id}")
+    }
+
+    // The profile page of a user, which has the bio.
+    pub fn profile(&mut self, id: String) -> Reply {
+        if !is_user_id(id) { return bad_id("user"); }
+        self.object("/profile/{id}")
+    }
+
+    pub fn search_users(&mut self, words: String, offset: i64, count: i64) -> Reply {
+        self.page(url.query().add(s("search"), words).onto(s("/users")), offset, count)
+    }
+
+    // Set your status (`join me`, `active`, `ask me`, `busy` or `offline`)
+    // and the line of text beside it.
+    pub fn set_status(&mut self, status: String, line: String) -> Reply {
+        if !one_of(status, Vec.from(["join me", "active", "ask me", "busy", "offline"])) { return refused("there is no such status"); }
+        let id = self.my_id();
+        if id.len() == 0 { return refused("not logged in"); }
+        self.act("PUT", "/users/{id}", json.object().set_string(s("status"), status).set_string(s("statusDescription"), line).end())
+    }
+
+    pub fn set_bio(&mut self, bio: String) -> Reply {
+        let id = self.my_id();
+        if id.len() == 0 { return refused("not logged in"); }
+        self.act("PUT", "/profile/{id}", json.object().set_string(s("bio"), bio).end())
+    }
+
+    // ---- friends ----
+
+    // Friends who are online or active, or with `offline` the others.
+    pub fn friends(&mut self, offline: bool, offset: i64, count: i64) -> Reply { self.page("/auth/user/friends?offline={offline}", offset, count) }
+
+    // All of them, page by page.
+    pub fn all_friends(&mut self, offline: bool) -> Reply { self.collect("/auth/user/friends?offline={offline}", 20000) }
+
+    // `isFriend`, `incomingRequest` and `outgoingRequest`, for `Reply.flag`.
+    pub fn friend_status(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.object("/user/{user_id}/friendStatus")
+    }
+
+    pub fn request_friend(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("POST", "/user/{user_id}/friendRequest", none())
+    }
+
+    // Take back a request you sent.
+    pub fn cancel_friend_request(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("DELETE", "/user/{user_id}/friendRequest", none())
+    }
+
+    pub fn unfriend(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("DELETE", "/auth/user/friends/{user_id}", none())
+    }
+
+    // ---- worlds ----
+
+    // A world, with `Reply.open_instances`.
+    pub fn world(&mut self, id: String) -> Reply {
+        if !is_world_id(id) { return bad_id("world"); }
+        self.object("/worlds/{id}")
+    }
+
+    // Worlds by name. `sort` is `relevance`, `popularity`, `heat`,
+    // `updated`, `created`, `favorites`, `random`, ...
+    pub fn search_worlds(&mut self, words: String, sort: String, offset: i64, count: i64) -> Reply {
+        self.page(url.query().add(s("search"), words).add(s("sort"), sort).onto(s("/worlds")), offset, count)
+    }
+
+    pub fn active_worlds(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/worlds/active"), offset, count) }
+    pub fn recent_worlds(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/worlds/recent"), offset, count) }
+    pub fn favorite_worlds(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/worlds/favorites"), offset, count) }
+
+    // ---- instances ----
+
+    // `location` is the full one, `wrld_...:12345~...`.
+    pub fn instance(&mut self, location: String) -> Reply {
+        if !is_instance(location) { return bad_id("instance"); }
+        self.object("/instances/{location}")
+    }
+
+    pub fn create_instance(&mut self, wanted: NewInstance) -> Reply {
+        if !is_world_id(wanted.world_id) { return bad_id("world"); }
+        if !one_of(wanted.region, Vec.from(["us", "use", "eu", "jp"])) { return refused("the region is us, use, eu or jp"); }
+        let mut kind = wanted.kind;
+        let mut access = none();
+        let mut plus = false;
+        if kind == s("friends+") { kind = s("hidden"); }
+        else if kind == s("invite") { kind = s("private"); }
+        else if kind == s("invite+") { kind = s("private"); plus = true; }
+        else if kind == s("group") { access = s("members"); }
+        else if kind == s("group+") { kind = s("group"); access = s("plus"); }
+        else if kind == s("group-public") { kind = s("group"); access = s("public"); }
+        else if kind != s("public") && kind != s("friends") { return refused("there is no such kind of instance"); }
+        let mut body = json.object().set_string(s("worldId"), wanted.world_id).set_string(s("type"), kind).set_string(s("region"), wanted.region);
+        if kind != s("public") {
+            let mut owner = wanted.owner_id;
+            if kind == s("group") {
+                if !is_group_id(owner) { return bad_id("group"); }
+            } else {
+                if owner.len() == 0 { owner = self.my_id(); }
+                if !is_user_id(owner) { return bad_id("user"); }
+            }
+            body = body.set_string(s("ownerId"), owner);
+        }
+        if access.len() > 0 {
+            body = body.set_string(s("groupAccessType"), access).set_bool(s("queueEnabled"), wanted.queue);
+            if wanted.role_ids.len() > 0 {
+                let mut roles = json.array();
+                for id in wanted.role_ids {
+                    if !is_id(id, "grol") { return bad_id("role"); }
+                    roles = roles.add_string(id);
+                }
+                body = body.set_raw(s("roleIds"), roles.end());
+            }
+        }
+        if plus { body = body.set_bool(s("canRequestInvite"), true); }
+        if wanted.age_gate { body = body.set_bool(s("ageGate"), true); }
+        if wanted.name.len() > 0 { body = body.set_string(s("displayName"), wanted.name); }
+        self.ask("POST", s("/instances"), body.end(), an_object())
+    }
+
+    // Close an instance of your own or your group to new players.
+    pub fn close_instance(&mut self, location: String) -> Reply {
+        if !is_instance(location) { return bad_id("instance"); }
+        self.act("DELETE", "/instances/{location}", none())
+    }
+
+    // Send yourself an invite, to open in the game.
+    pub fn invite_self(&mut self, location: String) -> Reply {
+        if !is_instance(location) { return bad_id("instance"); }
+        self.act("POST", "/invite/myself/to/{location}", none())
+    }
+
+    // ---- avatars ----
+
+    pub fn avatar(&mut self, id: String) -> Reply {
+        if !is_avatar_id(id) { return bad_id("avatar"); }
+        self.object("/avatars/{id}")
+    }
+
+    // The avatars you uploaded, private ones too.
+    pub fn my_avatars(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/avatars?user=me&releaseStatus=all"), offset, count) }
+    pub fn favorite_avatars(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/avatars/favorites"), offset, count) }
+
+    // Change into an avatar.
+    pub fn select_avatar(&mut self, id: String) -> Reply {
+        if !is_avatar_id(id) { return bad_id("avatar"); }
+        self.act("PUT", "/avatars/{id}/select", none())
+    }
+
+    // ---- groups ----
+
+    pub fn group(&mut self, id: String) -> Reply {
+        if !is_group_id(id) { return bad_id("group"); }
+        self.object("/groups/{id}")
+    }
+
+    pub fn search_groups(&mut self, words: String, offset: i64, count: i64) -> Reply {
+        self.page(url.query().add(s("query"), words).onto(s("/groups")), offset, count)
+    }
+
+    // The groups a user is in.
+    pub fn groups_of(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.list("/users/{user_id}/groups")
+    }
+
+    // One list of a group, as in `group_page(id, "members", 0, 100)`.
+    fn group_page(&mut self, group_id: String, what: str, offset: i64, count: i64) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.page("/groups/{group_id}/{what}", offset, count)
+    }
+
+    pub fn group_members(&mut self, group_id: String, offset: i64, count: i64) -> Reply { self.group_page(group_id, "members", offset, count) }
+    pub fn group_bans(&mut self, group_id: String, offset: i64, count: i64) -> Reply { self.group_page(group_id, "bans", offset, count) }
+    pub fn group_join_requests(&mut self, group_id: String, offset: i64, count: i64) -> Reply { self.group_page(group_id, "requests", offset, count) }
+    // Newest first. To filter, use `page` with a query such as
+    // `/groups/grp_.../auditLogs?eventTypes=group.user.ban`.
+    pub fn group_audit_logs(&mut self, group_id: String, offset: i64, count: i64) -> Reply { self.group_page(group_id, "auditLogs", offset, count) }
+    pub fn group_posts(&mut self, group_id: String, offset: i64, count: i64) -> Reply { self.group_page(group_id, "posts", offset, count) }
+
+    pub fn group_member(&mut self, group_id: String, user_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.object("/groups/{group_id}/members/{user_id}")
+    }
+
+    pub fn group_roles(&mut self, group_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.list("/groups/{group_id}/roles")
+    }
+
+    pub fn group_instances(&mut self, group_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.list("/groups/{group_id}/instances")
+    }
+
+    // The announcement on the group's page, for `Reply.post`; empty when
+    // there is none.
+    pub fn group_announcement(&mut self, group_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.object("/groups/{group_id}/announcement")
+    }
+
+    // Write a new announcement; `notify` sends it to the members too.
+    pub fn announce(&mut self, group_id: String, title: String, words: String, notify: bool) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.act("POST", "/groups/{group_id}/announcement", json.object().set_string(s("title"), title).set_string(s("text"), words).set_bool(s("sendNotification"), notify).end())
+    }
+
+    // `public` shows the post to everyone, not only to members.
+    pub fn create_post(&mut self, group_id: String, title: String, words: String, public: bool, notify: bool) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        let who = if public { s("public") } else { s("group") };
+        self.act("POST", "/groups/{group_id}/posts", json.object().set_string(s("title"), title).set_string(s("text"), words).set_string(s("visibility"), who).set_bool(s("sendNotification"), notify).end())
+    }
+
+    pub fn delete_post(&mut self, group_id: String, post_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_notification_id(post_id) { return bad_id("post"); }
+        self.act("DELETE", "/groups/{group_id}/posts/{post_id}", none())
+    }
+
+    // Accept or refuse a request to join; `block` refuses later ones too.
+    pub fn answer_join_request(&mut self, group_id: String, user_id: String, accept: bool, block: bool) -> Reply {
+        let action = if accept { s("accept") } else { s("reject") };
+        self.on_member("PUT", group_id, "requests", user_id, json.object().set_string(s("action"), action).set_bool(s("block"), block && !accept).end())
+    }
+
+    fn on_member(&mut self, method: str, group_id: String, what: str, user_id: String, body: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act(method, "/groups/{group_id}/{what}/{user_id}", body)
+    }
+
+    pub fn kick_member(&mut self, group_id: String, user_id: String) -> Reply { self.on_member("DELETE", group_id, "members", user_id, none()) }
+    pub fn unban_member(&mut self, group_id: String, user_id: String) -> Reply { self.on_member("DELETE", group_id, "bans", user_id, none()) }
+
+    pub fn ban_member(&mut self, group_id: String, user_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("POST", "/groups/{group_id}/bans", json.object().set_string(s("userId"), user_id).end())
+    }
+
+    pub fn invite_to_group(&mut self, group_id: String, user_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("POST", "/groups/{group_id}/invites", json.object().set_string(s("userId"), user_id).end())
+    }
+
+    fn on_role(&mut self, method: str, group_id: String, user_id: String, role_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        if !is_user_id(user_id) { return bad_id("user"); }
+        if !is_id(role_id, "grol") { return bad_id("role"); }
+        self.act(method, "/groups/{group_id}/members/{user_id}/roles/{role_id}", none())
+    }
+
+    pub fn add_role(&mut self, group_id: String, user_id: String, role_id: String) -> Reply { self.on_role("PUT", group_id, user_id, role_id) }
+    pub fn remove_role(&mut self, group_id: String, user_id: String, role_id: String) -> Reply { self.on_role("DELETE", group_id, user_id, role_id) }
+
+    // Join a group, or ask to when it does not take everyone.
+    pub fn join_group(&mut self, group_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.act("POST", "/groups/{group_id}/join", none())
+    }
+
+    pub fn leave_group(&mut self, group_id: String) -> Reply {
+        if !is_group_id(group_id) { return bad_id("group"); }
+        self.act("POST", "/groups/{group_id}/leave", none())
+    }
+
+    // ---- notifications and invites ----
+
+    // Friend requests, invites and requests for one.
+    pub fn notifications(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/auth/user/notifications"), offset, count) }
+
+    // The newer kind, mostly about groups and events.
+    pub fn notifications_v2(&mut self, count: i64) -> Reply {
+        if count < 1 || count > 100 { return refused("ask for 1 to 100 notifications"); }
+        self.list("/notifications?limit={count}")
+    }
+
+    fn on_notification(&mut self, id: String, what: str) -> Reply {
+        if !is_notification_id(id) { return bad_id("notification"); }
+        self.act("PUT", "/auth/user/notifications/{id}/{what}", none())
+    }
+
+    // Accept a friend request by the id of its notification.
+    pub fn accept_friend_request(&mut self, notification_id: String) -> Reply { self.on_notification(notification_id, "accept") }
+    // Remove a notification; this also refuses a friend request.
+    pub fn hide_notification(&mut self, id: String) -> Reply { self.on_notification(id, "hide") }
+    pub fn see_notification(&mut self, id: String) -> Reply { self.on_notification(id, "see") }
+
+    // Press one of the buttons of a newer notification: `kind` and `data`
+    // are the `type` and `data` of one of its `responses`.
+    pub fn respond(&mut self, notification_id: String, kind: String, data: String) -> Reply {
+        if !is_notification_id(notification_id) { return bad_id("notification"); }
+        self.act("POST", "/notifications/{notification_id}/respond", json.object().set_string(s("responseType"), kind).set_string(s("responseData"), data).end())
+    }
+
+    // Invite a friend to an instance.
+    pub fn invite(&mut self, user_id: String, location: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        if !is_instance(location) { return bad_id("instance"); }
+        self.act("POST", "/invite/{user_id}", json.object().set_string(s("instanceId"), location).end())
+    }
+
+    // Ask a friend for an invite.
+    pub fn request_invite(&mut self, user_id: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        self.act("POST", "/requestInvite/{user_id}", s("{{}}"))
+    }
+
+    // Answer an invite with one of your twelve saved messages, 0 to 11.
+    pub fn answer_invite(&mut self, notification_id: String, slot: i64) -> Reply {
+        if !is_notification_id(notification_id) { return bad_id("notification"); }
+        if slot < 0 || slot > 11 { return refused("the slot is 0 to 11"); }
+        self.act("POST", "/invite/{notification_id}/response", json.object().set_int(s("responseSlot"), slot).end())
+    }
+
+    // ---- favourites ----
+
+    // `kind` is `world`, `avatar`, `friend` or `vrcPlusWorld`.
+    pub fn favorites(&mut self, kind: String, offset: i64, count: i64) -> Reply {
+        if !is_favorite(kind) { return refused("there is no such kind of favourite"); }
+        self.page("/favorites?type={kind}", offset, count)
+    }
+
+    pub fn favorite_groups(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/favorite/groups"), offset, count) }
+
+    // Put a world, avatar or friend into the favourite group `group`, such
+    // as `worlds1`, `avatars1` or `group_0`.
+    pub fn add_favorite(&mut self, kind: String, target_id: String, group: String) -> Reply {
+        if !is_favorite(kind) { return refused("there is no such kind of favourite"); }
+        if !is_world_id(target_id) && !is_avatar_id(target_id) && !is_user_id(target_id) { return bad_id("world, avatar or user"); }
+        if !made_of(group, "_-", 1, 64) { return refused("there is no such favourite group"); }
+        self.act("POST", s("/favorites"), json.object().set_string(s("type"), kind).set_string(s("favoriteId"), target_id).set_raw(s("tags"), json.array().add_string(group).end()).end())
+    }
+
+    // By the id of the favourite, or of the thing itself.
+    pub fn remove_favorite(&mut self, id: String) -> Reply {
+        if !is_id(id, "fvrt") && !is_world_id(id) && !is_avatar_id(id) && !is_user_id(id) { return bad_id("favourite"); }
+        self.act("DELETE", "/favorites/{id}", none())
+    }
+
+    // ---- files and pictures ----
+
+    // Your files with a tag: `gallery`, `icon`, `emoji`, `sticker`, ...
+    pub fn files(&mut self, tag: String, offset: i64, count: i64) -> Reply { self.page(url.query().add(s("tag"), tag).onto(s("/files")), offset, count) }
+
+    pub fn file(&mut self, id: String) -> Reply {
+        if !is_id(id, "file") { return bad_id("file"); }
+        self.object("/file/{id}")
+    }
+
+    pub fn delete_file(&mut self, id: String) -> Reply {
+        if !is_id(id, "file") { return bad_id("file"); }
+        self.act("DELETE", "/file/{id}", none())
+    }
+
+    // Upload a PNG to your own `gallery`, or as an `icon`, `emoji` or
+    // `sticker`. All of them need VRC+.
+    pub fn upload_image(&mut self, tag: String, png: Vec<u8>) -> Reply {
+        if !one_of(tag, Vec.from(["gallery", "icon", "emoji", "sticker"])) { return refused("the tag is gallery, icon, emoji or sticker"); }
+        if picture(png) != s("png") || png.len() > 10485760 { return refused("the picture must be a PNG of at most 10 MiB"); }
+        let random = libc.entropy(16);
+        if random.len() != 16 { return refused("the system gives no random bytes"); }
+        let line: String = "train-{bytes.hex(random)}";
+        let mut body = bytes.of("--{line}\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\n{tag}\r\n--{line}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n");
+        for b in png { body.push(b); }
+        for b in bytes.of("\r\n--{line}--\r\n") { body.push(b); }
+        let path = s("/file/image");
+        let req = http.post("{self.base}{path}").body(body).header(s("Content-Type"), "multipart/form-data; boundary={line}");
+        self.talk(s("POST"), path, req, none(), an_object())
+    }
+
+    // Fetch a picture whose address came in an answer, such as `User.image`.
+    // Only addresses of the API itself, and only pictures of at most 10 MiB:
+    // this is not a way to other people's avatar or world files.
+    pub fn image(&mut self, address: String) -> Image {
+        let mut ours = false;
+        for folder in ["image", "file"] { if text.starts_with(address, "{self.base}/{folder}/") { ours = true; } }
+        if !ours { return no_image(s("this is not the address of a picture of the API")); }
+        let why = path_problem(address.slice(self.base.len(), address.len()));
+        if why.len() > 0 { return no_image(why); }
+        let mut at = address;
+        let mut cookies = self.session();
+        // VRChat sends the reader on to its file servers, which must not
+        // see the session.
+        for _ in 0..4 {
+            let mut req = http.get(at).header(s("User-Agent"), self.agent).follow(false).timeout(self.timeout).max_bytes(10485760);
+            if cookies.len() > 0 { req = req.header(s("Cookie"), cookies); }
+            let sent = self.send(req, true);
+            if sent.limited { return no_image(s("VRChat asked for a pause; nothing was sent")); }
+            let r = sent.r;
+            if !r.ok { return no_image(tidy(r.error)); }
+            if r.status >= 300 && r.status < 400 {
+                at = r.header(s("Location"));
+                cookies = none();
+                let local = !text.starts_with(self.base, s("https://"));
+                if !text.starts_with(at, s("https://")) && !(local && safe_address(at, "https://", "http://")) { return no_image(s("VRChat sent the reader to an address that is not https://")); }
+                continue;
+            }
+            if r.status != 200 { return no_image(complaint(json.parse_bytes(r.body), r.status)); }
+            let kind = picture(r.body);
+            if kind.len() == 0 { return no_image(s("this file is not a picture")); }
+            return Image { ok: true, error: none(), kind: kind, data: r.body };
+        }
+        no_image(s("VRChat sent the reader on too often"))
+    }
+
+    // ---- moderation ----
+
+    // Whom you have blocked, muted and so on.
+    pub fn moderations(&mut self) -> Reply { self.list(s("/auth/user/playermoderations")) }
+
+    fn moderate(&mut self, method: str, path: str, user_id: String, kind: String) -> Reply {
+        if !is_user_id(user_id) { return bad_id("user"); }
+        if !one_of(kind, Vec.from(["block", "mute", "unmute", "hideAvatar", "showAvatar", "interactOn", "interactOff", "muteChat", "unmuteChat"])) { return refused("there is no such moderation"); }
+        self.act(method, s(path), json.object().set_string(s("moderated"), user_id).set_string(s("type"), kind).end())
+    }
+
+    // `kind` is `block`, `mute`, `hideAvatar`, `showAvatar`, `muteChat`,
+    // `interactOff`, ... and applies to what you see and hear.
+    pub fn add_moderation(&mut self, user_id: String, kind: String) -> Reply { self.moderate("POST", "/auth/user/playermoderations", user_id, kind) }
+    pub fn remove_moderation(&mut self, user_id: String, kind: String) -> Reply { self.moderate("PUT", "/auth/user/unplayermoderate", user_id, kind) }
+
+    // ---- VRC+ ----
+
+    // Your items: emoji, stickers, props, ...
+    pub fn inventory(&mut self, offset: i64, count: i64) -> Reply { self.page(s("/inventory"), offset, count) }
+
+    // Your prints. VRChat shows nobody else's.
+    pub fn prints(&mut self) -> Reply {
+        let id = self.my_id();
+        if id.len() == 0 { return refused("not logged in"); }
+        self.list("/prints/user/{id}")
+    }
+
+    pub fn delete_print(&mut self, id: String) -> Reply {
+        if !is_id(id, "prnt") { return bad_id("print"); }
+        self.act("DELETE", "/prints/{id}", none())
+    }
+
+    // ---- the service ----
+
+    // How many players are in VRChat now, or -1 when there is no answer.
+    pub fn players_online(&mut self) -> i64 {
+        let r = self.act("GET", s("/visits"), none());
+        if !r.ok || !r.data.is_int(r.data.root()) { return -1; }
+        r.data.as_int(r.data.root())
+    }
+
+    // The settings of the service. Works without logging in, so it also
+    // tells whether the API is up.
+    pub fn config(&mut self) -> Reply { self.object(s("/config")) }
+
+    // Since 2026 VRChat answers this one with 401 for most callers.
+    pub fn health(&mut self) -> Reply { self.object(s("/health")) }
+
+    // ---- live events ----
+
+    // The live connection of this session. Nothing is sent until the first
+    // `Events.next`.
+    pub fn events(&self) -> Events {
+        let mut nothing = websocket.connect(none());
+        nothing.error = none();
+        Events {
+            ok: self.auth.len() > 0,
+            error: if self.auth.len() > 0 { none() } else { s("not logged in") },
+            first_wait_ms: 5000,
+            longest_wait_ms: 300000,
+            ping_every_ms: 60000,
+            agent: self.agent,
+            address: "{self.pipeline}?authToken={url.encode(self.auth)}",
+            token: self.auth,
+            ws: nothing,
+            connected: false,
+            since: 0,
+            heard: 0,
+            failures: 0,
+            retry_at: 0,
+            last: none(),
+        }
+    }
+}
+
+fn is_favorite(kind: String) -> bool { one_of(kind, Vec.from(["world", "avatar", "friend", "vrcPlusWorld"])) }
+
+// `r` as a failure for another reason than its status.
+fn spoiled(r: Reply, why: str) -> Reply {
+    let mut out = r;
+    out.ok = false;
+    out.error = s(why);
+    out
+}
+
+// ---- live events ----
+
+pub struct Event {
+    // What happened: `friend-online`, `friend-offline`, `friend-active`,
+    // `friend-location`, `friend-update`, `friend-add`, `friend-delete`,
+    // `notification`, `notification-v2`, `user-update`, `user-location`,
+    // `group-joined`, `group-left`, `group-member-updated`, ...
+    //
+    // This package adds `connected`, when what you know may be out of date
+    // and is best asked for anew, and `disconnected`, with `text` saying
+    // why. Empty when `timed_out` or `closed`.
+    pub kind: String,
+    // Nothing happened in the time given.
+    pub timed_out: bool,
+    // The events have ended for good; `text` says why.
+    pub closed: bool,
+    // The content of the event.
+    pub data: json.Doc,
+    // The content when it is plain text, such as the id of a notification
+    // in `see-notification` and `hide-notification`.
+    pub text: String,
+}
+
+fn event(kind: String, words: String) -> Event { Event { kind: kind, timed_out: false, closed: false, data: json.parse(s("null")), text: words } }
+
+fn nothing_yet() -> Event {
+    let mut e = event(none(), none());
+    e.timed_out = true;
+    e
+}
+
+impl Event {
+    // Whom it is about.
+    pub fn user_id(&self) -> String {
+        // `friend-active` spells it `userid`.
+        either(self.data.text(s("userId")), either(self.data.text(s("userid")), self.data.text(s("user.id"))))
+    }
+    pub fn user(&self) -> User { read_user(self.data, self.data.find(s("user"))) }
+    // Where they are now; see `parse_location`.
+    pub fn location(&self) -> String { self.data.text(s("location")) }
+    // For `notification` and `notification-v2`.
+    pub fn notification(&self) -> Notification { read_notification(self.data, self.data.root()) }
+    // For the events about groups.
+    pub fn group_id(&self) -> String { either(self.data.text(s("groupId")), either(self.data.text(s("member.groupId")), self.data.text(s("role.groupId")))) }
+}
+
+pub struct Events {
+    // False once the events have ended for good; `error` says why.
+    pub ok: bool,
+    pub error: String,
+    // How long to wait before connecting again: this long after the first
+    // failure, twice as long after each one that follows, up to the longest.
+    // 5 seconds and 5 minutes unless changed.
+    pub first_wait_ms: i64,
+    pub longest_wait_ms: i64,
+    // After this long without a message, ping the server, so that a dead
+    // connection is noticed. One minute unless changed.
+    pub ping_every_ms: i64,
+    agent: String,
+    address: String,
+    token: String,
+    ws: websocket.Socket,
+    connected: bool,
+    // When this connection began, and when it was last heard or pinged.
+    since: i64,
+    heard: i64,
+    failures: u64,
+    // When to connect again.
+    retry_at: i64,
+    // The last message; VRChat often sends the same one twice in a row.
+    last: String,
+}
+
+impl Events {
+    fn end(&mut self, why: String) -> Event {
+        self.ws.close(1000);
+        self.connected = false;
+        self.ok = false;
+        self.error = why;
+        let mut e = event(none(), why);
+        e.closed = true;
+        e
+    }
+
+    // Hang up.
+    pub fn close(&mut self) { self.end(s("closed by the program")); }
+
+    fn lost(&mut self, why: String) -> Event {
+        self.ws.close(1000);
+        // A connection that held for a while starts the waits anew.
+        if self.connected && ticks() - self.since >= 60000 { self.failures = 0; }
+        self.failures += 1;
+        self.connected = false;
+        self.retry_at = ticks() + self.pause();
+        event(s("disconnected"), self.hide(why))
+    }
+
+    // `why` without the session: the server may repeat it in an error.
+    fn hide(&self, why: String) -> String { tidy(text.replace(why, self.token, s("..."))) }
+
+    // Milliseconds to wait before the next try, with a random part so that
+    // many programs do not come back at the same moment.
+    fn pause(&self) -> i64 {
+        let mut wait = self.first_wait_ms;
+        let mut k: u64 = 1;
+        while k < self.failures && wait < self.longest_wait_ms {
+            wait *= 2;
+            k += 1;
+        }
+        if wait > self.longest_wait_ms { wait = self.longest_wait_ms; }
+        let r = libc.entropy(1);
+        if r.len() == 1 { wait += wait * r[0] as i64 / 1024; }
+        wait
+    }
+
+    // Wait up to `timeout_ms` for the next event; a negative time waits for
+    // ever. Connects, and connects again when the connection breaks; that can
+    // take up to 15 seconds more.
+    pub fn next(&mut self, timeout_ms: i64) -> Event {
+        let deadline = ticks() + timeout_ms;
+        loop {
+            if !self.ok {
+                let mut e = event(none(), self.error);
+                e.closed = true;
+                return e;
+            }
+            let mut left: i64 = 86400000;
+            if timeout_ms >= 0 {
+                left = deadline - ticks();
+                if left < 0 { left = 0; }
+            }
+            if !self.connected {
+                let wait = self.retry_at - ticks();
+                if wait > left {
+                    libc.sleep_ms(left as u64);
+                    return nothing_yet();
+                }
+                if wait > 0 { libc.sleep_ms(wait as u64); }
+                self.ws = websocket.connect_with(self.address, Vec.from([s("User-Agent")]), Vec.from([self.agent]), 15000);
+                if !self.ws.ok {
+                    let why = self.ws.error;
+                    if text.contains(why, s(" 401")) || text.contains(why, s(" 403")) { return self.end(s("VRChat refused the session")); }
+                    return self.lost(why);
+                }
+                self.ws.max_message = 4194304;
+                self.connected = true;
+                self.since = ticks();
+                self.heard = self.since;
+                self.last = none();
+                return event(s("connected"), none());
+            }
+            let mut wait = self.heard + self.ping_every_ms - ticks();
+            if wait <= 0 {
+                self.ws.ping();
+                self.heard = ticks();
+                wait = self.ping_every_ms;
+            }
+            if wait > left { wait = left; }
+            let m = self.ws.next(wait);
+            if m.closed { return self.lost(either(m.reason, s("the server closed the connection"))); }
+            if m.ok {
+                self.heard = ticks();
+                let d = json.parse(m.text);
+                let err = d.text(s("err"));
+                if err.len() > 0 {
+                    // The session is no longer good: trying again cannot help.
+                    if text.contains(text.lower_ascii(err), s("authtoken")) { return self.end(self.hide("VRChat refused the session: {err}")); }
+                    return self.lost(err);
+                }
+                let kind = d.text(s("type"));
+                if made_of(kind, "_.-", 1, 64) && m.text != self.last {
+                    self.last = m.text;
+                    return opened(d, kind);
+                }
+            }
+            if timeout_ms >= 0 && ticks() >= deadline { return nothing_yet(); }
+        }
+    }
+}
+
+// The event in the message `d`. Its content is most often JSON text inside
+// the JSON, sometimes plain text, and may be missing.
+fn opened(d: json.Doc, kind: String) -> Event {
+    let content = d.find(s("content"));
+    let mut e = event(kind, none());
+    if d.is_string(content) {
+        let inner = json.parse(d.as_string(content));
+        if inner.ok && inner.is_object(inner.root()) { e.data = inner; } else { e.text = d.as_string(content); }
+    } else if content >= 0 {
+        e.data = json.parse(d.write(content));
+    }
+    e
+}

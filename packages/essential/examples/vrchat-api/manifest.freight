@@ -1,0 +1,10 @@
+freight {
+    name: "vrchat-api-example",
+    version: "0.1.0",
+    edition: "2026",
+    dependencies {
+        env: "^0.2.0"
+        fs: "^0.1.1"
+        vrchat-api: "^0.1.0"
+    }
+}

@@ -1,0 +1,92 @@
+board env;
+board fs;
+board vrchat_api;
+
+// Lists your online friends, then shows what they do until you stop it.
+//
+//   VRCHAT_CONTACT    your e-mail address or web page; VRChat asks for it
+//   VRCHAT_USERNAME   needed once, until the session is saved
+//   VRCHAT_PASSWORD   the same
+//   VRCHAT_CODE       the code of the second factor, when it asks for one
+//
+// The session is kept in `vrchat-session.txt`. Keep that file like a
+// password.
+
+fn s(t: str) -> String { String.from(t) }
+
+fn setting(name: str) -> String { env.get_or(s(name), s("")) }
+
+fn session_file() -> String { s("vrchat-session.txt") }
+
+// Where a friend is, in a few words.
+fn place(location: String) -> String {
+    let l = vrchat_api.parse_location(location);
+    if l.is_instance() { return "in a {l.kind} instance ({l.region})"; }
+    l.place
+}
+
+fn sign_in(client: vrchat_api.Client) -> Result<vrchat_api.Client, String> {
+    let mut c = client;
+    let saved = fs.read_text(session_file());
+    let restored = saved.ok && c.restore(saved.text);
+    let mut step = if restored { c.check_session() } else { c.login(setting("VRCHAT_USERNAME"), setting("VRCHAT_PASSWORD")) };
+    let mut ended = false;
+    match step {
+        vrchat_api.Login.Failed(r) => {
+            // Only an ended session is a reason to log in again.
+            ended = restored && r.status == 401;
+        },
+        _ => {},
+    }
+    if ended { step = c.login(setting("VRCHAT_USERNAME"), setting("VRCHAT_PASSWORD")); }
+    let code = setting("VRCHAT_CODE");
+    let mut missing = s("");
+    match step {
+        vrchat_api.Login.NeedsAppCode => {
+            if code.len() > 0 { step = c.verify_app_code(code); } else { missing = s("put the code of your authenticator app into VRCHAT_CODE"); }
+        },
+        vrchat_api.Login.NeedsEmailCode => {
+            if code.len() > 0 { step = c.verify_email_code(code); } else { missing = s("put the code from VRChat's e-mail into VRCHAT_CODE"); }
+        },
+        _ => {},
+    }
+    // Saved after half a login too: the next start goes on from there.
+    if !fs.write_text(session_file(), c.session()) { say("cannot save the session"); }
+    if missing.len() > 0 { return Result.Err(missing); }
+    match step {
+        vrchat_api.Login.Done(me) => {
+            say("Logged in as {me.name}");
+            Result.Ok(c)
+        },
+        vrchat_api.Login.Failed(r) => Result.Err(r.error),
+        _ => Result.Err(s("VRChat wants another code")),
+    }
+}
+
+depart {
+    let contact = setting("VRCHAT_CONTACT");
+    if contact.len() == 0 {
+        say("Set VRCHAT_CONTACT, VRCHAT_USERNAME and VRCHAT_PASSWORD first.");
+        return;
+    }
+    match vrchat_api.client(s("friend-watch"), s("0.1.0"), contact) {
+        Result.Err(why) => say(why),
+        Result.Ok(client) => match sign_in(client) {
+            Result.Err(why) => say("Not logged in: {why}"),
+            Result.Ok(signed_in) => {
+                let mut c = signed_in;
+                let friends = c.all_friends(false);
+                if !friends.ok { say(friends.error); }
+                for f in friends.users() { say("{f.name} is {place(f.location)}"); }
+
+                let mut events = c.events();
+                loop {
+                    let e = events.next(-1);
+                    if e.closed { say(e.text); return; }
+                    if e.kind == s("friend-online") || e.kind == s("friend-location") { say("{e.user().name} is {place(e.location())}"); }
+                    if e.kind == s("disconnected") { say("connection lost: {e.text}"); }
+                }
+            },
+        },
+    }
+}
