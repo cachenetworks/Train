@@ -1,0 +1,414 @@
+board redis;
+board env;
+board time;
+board random;
+board railway.text;
+
+// An end-to-end check of the `redis` package against a server.
+//
+//     redis-example HOST PORT [PASSWORD] [--mock]
+//
+// Use a disposable server: it kills pub/sub connections. Keys are made under a
+// random prefix and deleted. `--mock` adds the fault cases that only the mock
+// server of tests/redis_loopback.py can produce.
+
+fn s(x: str) -> String { String.from(x) }
+fn list(a: str, b: str) -> Vec<String> { Vec.from([s(a), s(b)]) }
+fn one(a: String) -> Vec<String> { Vec.from([a]) }
+
+fn client(o: redis.Options) -> redis.Client {
+    match redis.connect(o) {
+        Result.Ok(c) => c,
+        Result.Err(why) => { say(why); assert(false); loop {} }
+    }
+}
+
+fn must<T>(r: Result<T, String>) -> T {
+    match r {
+        Result.Ok(v) => v,
+        Result.Err(why) => { say(why); assert(false); loop {} }
+    }
+}
+
+// The error text; the call must have failed with one that holds `part`.
+fn fails<T>(r: Result<T, String>, part: str) -> String {
+    match r {
+        Result.Ok(_) => { say("no error, expected {part}"); assert(false); loop {} }
+        Result.Err(why) => {
+            if !text.contains(why, s(part)) { say("got: {why}, expected: {part}"); assert(false); }
+            why
+        }
+    }
+}
+
+fn is(a: Option<String>, b: str) -> bool {
+    match a { Option.Some(x) => x == s(b), Option.None => false }
+}
+fn none<T>(a: Option<T>) -> bool {
+    match a { Option.Some(_) => false, Option.None => true }
+}
+
+fn basics(o: redis.Options, p: String) {
+    let mut c = client(o);
+    assert(must(c.ping()));
+    let k: String = "{p}k";
+    assert(none(must(c.get(k))));
+    assert(must(c.set(k, s("va\r\nlue é"))));
+    assert(is(must(c.get(k)), "va\r\nlue é"));
+    assert(!must(c.set_with(k, Vec.from([1 as u8]), 0, redis.Condition.IfAbsent)));
+    let raw: Vec<u8> = Vec.from([0 as u8, 255, 13, 10]);
+    assert(must(c.set_with(k, raw, 100000, redis.Condition.IfExists)));
+    match must(c.get_bytes(k)) {
+        Option.Some(b) => assert(b.len() == 4 && b[0] == 0 && b[1] == 255 && b[3] == 10),
+        Option.None => assert(false),
+    }
+    fails(c.get(k), "not UTF-8");
+    assert(must(c.ttl(k)) > 90);
+    assert(must(c.persist(k)));
+    assert(must(c.ttl(k)) == -1);
+    assert(must(c.expire(k, 50)));
+    assert(must(c.exists(k)));
+    assert(must(c.key_type(k)) == s("string"));
+    let got = must(c.mget(Vec.from(["{p}nothing", "{p}nothing2"])));
+    assert(got.len() == 2 && none(got[0]));
+    let n: String = "{p}n";
+    assert(must(c.incr(n)) == 1);
+    assert(must(c.incr_by(n, -11)) == -10);
+    fails(c.incr(k), "ERR");
+    assert(must(c.del(Vec.from([k, n, "{p}nothing"]))) == 2);
+    assert(must(c.ttl(k)) == -2);
+
+    let h: String = "{p}h";
+    assert(must(c.hset(h, s("a"), s("1"))));
+    assert(!must(c.hset(h, s("a"), s("2"))));
+    assert(must(c.hincr_by(h, s("b"), 5)) == 5);
+    assert(is(must(c.hget(h, s("a"))), "2"));
+    assert(none(must(c.hget(h, s("zz")))));
+    let all = must(c.hgetall(h));
+    assert(all.len() == 2);
+    let page = must(c.hscan(h, s("0"), s(""), 100));
+    assert(page.done() && page.items.len() == 4);
+    assert(must(c.hdel(h, list("a", "zz"))) == 1);
+    fails(c.get(h), "WRONGTYPE");
+
+    let l: String = "{p}l";
+    assert(must(c.rpush(l, list("b", "c"))) == 2);
+    assert(must(c.lpush(l, one(s("a")))) == 3);
+    assert(must(c.llen(l)) == 3);
+    let items = must(c.lrange(l, 0, -1));
+    assert(items.len() == 3 && items[0] == s("a") && items[2] == s("c"));
+    assert(is(must(c.lpop(l)), "a"));
+    assert(is(must(c.rpop(l)), "c"));
+    match must(c.blpop(one(l), 1)) { Option.Some(x) => assert(x.name == l && x.value == s("b")), Option.None => assert(false) }
+    assert(none(must(c.brpop(one(l), 1))));
+    assert(none(must(c.lpop(l))));
+
+    let st: String = "{p}s";
+    assert(must(c.sadd(st, list("x", "y"))) == 2);
+    assert(must(c.sismember(st, s("x"))));
+    assert(must(c.scard(st)) == 2);
+    assert(must(c.smembers(st)).len() == 2);
+    assert(must(c.sscan(st, s("0"), s("x*"), 100)).items.len() == 1);
+    assert(must(c.srem(st, one(s("x")))) == 1);
+
+    let z: String = "{p}z";
+    assert(must(c.zadd(z, 2.5, s("two"))));
+    assert(must(c.zadd(z, 1.0, s("one"))));
+    assert(must(c.zadd(z, -3.0, s("neg"))));
+    assert(must(c.zincr_by(z, 0.25, s("two"))) == 2.75);
+    match must(c.zscore(z, s("two"))) { Option.Some(x) => assert(x == 2.75), Option.None => assert(false) }
+    assert(none(must(c.zscore(z, s("no")))));
+    match must(c.zrank(z, s("one"))) { Option.Some(x) => assert(x == 1), Option.None => assert(false) }
+    assert(none(must(c.zrank(z, s("no")))));
+    let r = must(c.zrange(z, 0, -1));
+    assert(r.len() == 3 && r[0] == s("neg"));
+    let w = must(c.zrange_with_scores(z, 0, -1));
+    assert(w.len() == 3 && w[0].member == s("neg") && w[0].score == -3.0 && w[2].score == 2.75);
+    assert(must(c.zscan(z, s("0"), s(""), 100)).items.len() == 6);
+    assert(must(c.zcard(z)) == 3);
+    assert(must(c.zrem(z, one(s("one")))) == 1);
+
+    let mut i: u64 = 0;
+    while i < 30 {
+        assert(must(c.set("{p}scan:{i}", s("x"))));
+        i += 1;
+    }
+    let found = must(c.keys("{p}scan:*", 100));
+    assert(found.len() == 30);
+    fails(c.keys("{p}scan:*", 10), "limit");
+    assert(must(c.del(found)) == 30);
+
+    // Refused before anything is sent.
+    fails(c.command(list("subscribe", "x")), "cannot be sent");
+    fails(c.command(list("SELECT", "1")), "cannot be sent");
+    fails(c.command(Vec.new()), "needs a name");
+    assert(must(c.ping()));
+
+    // A large value crosses many packets.
+    let big = text.repeat(s("0123456789"), 20000);
+    assert(must(c.set("{p}big", big)));
+    assert(is_same(must(c.get("{p}big")), big));
+
+    assert(must(c.del(Vec.from([h, st, z, "{p}big"]))) == 4);
+    say("ok basics");
+}
+
+fn is_same(a: Option<String>, b: String) -> bool {
+    match a { Option.Some(x) => x == b, Option.None => false }
+}
+
+fn batches(o: redis.Options, p: String) {
+    let mut c = client(o);
+    let mut other = client(o);
+    let n: String = "{p}n";
+    let mut pipe = redis.pipeline();
+    assert(must(c.run(pipe)).len() == 0);
+    let mut i: u64 = 0;
+    while i < 500 {
+        pipe.add(Vec.from([s("INCR"), n]));
+        i += 1;
+    }
+    pipe.add(Vec.from([s("LPUSH"), n, s("x")]));
+    pipe.add(Vec.from([s("GET"), n]));
+    let r = must(c.run(pipe));
+    assert(r.len() == 502);
+    assert(r.item(499).text() == s("500"));
+    assert(r.item(500).is_error());
+    assert(r.item(501).text() == s("500"));
+
+    let mut bad = redis.pipeline();
+    bad.add(one(s("MULTI")));
+    fails(c.run(bad), "cannot be sent");
+
+    let mut tx = redis.pipeline();
+    tx.add(Vec.from([s("INCR"), n]));
+    tx.add(Vec.from([s("LPUSH"), n, s("x")]));
+    assert(must(c.watch(one(n))));
+    let done = must(c.transaction(tx));
+    assert(done.len() == 2 && done.item(0).text() == s("501") && done.item(1).is_error());
+
+    // Someone else writes a watched key: nothing runs.
+    assert(must(c.watch(one(n))));
+    assert(must(other.set(n, s("7"))));
+    assert(must(c.transaction(tx)).is_null());
+    assert(is(must(c.get(n)), "7"));
+
+    // A command the server refuses to queue aborts all of it.
+    let mut wrong = redis.pipeline();
+    wrong.add(Vec.from([s("INCR"), n]));
+    wrong.add(one(s("NOTACOMMAND")));
+    let why = fails(c.transaction(wrong), "EXECABORT");
+    assert(text.contains(why, s("unknown command")));
+    assert(is(must(c.get(n)), "7"));
+
+    assert(must(c.watch(one(n))));
+    assert(must(c.unwatch()));
+    assert(must(c.del(one(n))) == 1);
+    say("ok pipelines and transactions");
+}
+
+fn kill(other: redis.Options, mut c: redis.Client) -> redis.Client {
+    let id = must(c.command(list("CLIENT", "ID"))).text();
+    let mut k = client(other);
+    must(k.command(Vec.from([s("CLIENT"), s("KILL"), s("ID"), id])));
+    time.sleep_ms(100);
+    c
+}
+
+fn failures(o: redis.Options, p: String) {
+    let n: String = "{p}r";
+    // A connection that died while idle is replaced before sending.
+    let mut c = kill(o, client(o));
+    assert(must(c.incr(n)) == 1);
+    assert(c.connected());
+
+    // A reply that does not come in time closes the connection.
+    fails(c.command_wait(redis.args(Vec.from([s("BLPOP"), "{p}empty", s("0")])), 200), "may or may not have run");
+    assert(!c.connected());
+    assert(must(c.incr(n)) == 2);
+
+    // Losing the connection under WATCH stops everything until unwatch.
+    assert(must(c.watch(one(n))));
+    c = kill(o, c);
+    fails(c.incr(n), "during WATCH or MULTI");
+    let mut tx = redis.pipeline();
+    tx.add(Vec.from([s("INCR"), n]));
+    fails(c.transaction(tx), "during WATCH or MULTI");
+    assert(must(c.unwatch()));
+    assert(must(c.incr(n)) == 3);
+    assert(must(c.del(one(n))) == 1);
+
+    let mut nowhere = o;
+    nowhere.port = 1;
+    fails(redis.connect(nowhere), "cannot connect");
+    say("ok failures and reconnect");
+}
+
+fn message(mut sub: redis.Subscriber, channel: String, body: str) -> redis.Subscriber {
+    let m = must(sub.next(3000));
+    match m.event {
+        redis.Event.Message => {}
+        _ => assert(false),
+    }
+    assert(m.channel == channel && m.text() == s(body));
+    sub
+}
+
+fn quiet(mut sub: redis.Subscriber) -> redis.Subscriber {
+    match must(sub.next(200)).event {
+        redis.Event.Timeout => {}
+        _ => assert(false),
+    }
+    sub
+}
+
+fn pubsub(o: redis.Options, p: String) {
+    let mut c = client(o);
+    let mut sub = must(redis.subscriber(o));
+    fails(sub.next(0), "subscribe first");
+    let a: String = "{p}a";
+    let b: String = "{p}b";
+    let pat: String = "{p}pat:*";
+    assert(must(sub.subscribe(Vec.from([a, b]))));
+    assert(must(sub.psubscribe(one(pat))));
+    sub = quiet(sub);
+    assert(must(c.publish(a, s("hi\r\nthere"))) == 1);
+    sub = message(sub, a, "hi\r\nthere");
+    assert(must(c.publish("{p}pat:1", s("p"))) == 1);
+    let m = must(sub.next(3000));
+    assert(m.pattern == pat && m.channel == "{p}pat:1");
+    // A message that arrives before a confirmation is kept.
+    assert(must(c.publish(a, s("early"))) == 1);
+    time.sleep_ms(100);
+    assert(must(sub.ping()));
+    sub = message(sub, a, "early");
+    assert(must(sub.unsubscribe(one(a))));
+    assert(must(c.publish(a, s("gone"))) == 0);
+    sub = quiet(sub);
+
+    must(c.command(Vec.from([s("CLIENT"), s("KILL"), s("TYPE"), s("pubsub")])));
+    time.sleep_ms(100);
+    fails(sub.next(1000), "messages may have been lost");
+    match must(sub.next(1000)).event {
+        redis.Event.Reconnected => {}
+        _ => assert(false),
+    }
+    assert(must(c.publish(b, s("again"))) == 1);
+    sub = message(sub, b, "again");
+    assert(must(sub.punsubscribe(one(pat))));
+    sub.close();
+    say("ok publish and subscribe");
+}
+
+fn locks(o: redis.Options, p: String) {
+    let mut c = client(o);
+    let k: String = "{p}lock";
+    match must(c.lock(k, 20000)) {
+        Option.Some(held) => {
+            assert(none(must(c.lock(k, 20000))));
+            assert(must(c.extend(held, 40000)));
+            assert(must(c.ttl(k)) > 30);
+            let thief = redis.Lock { key: k, token: s("not mine") };
+            assert(!must(c.unlock(thief)));
+            assert(must(c.unlock(held)));
+            assert(!must(c.unlock(held)));
+            assert(!must(c.extend(held, 1000)));
+        }
+        Option.None => assert(false),
+    }
+    fails(c.lock(k, 0), "time to live");
+    let script = s("return redis.call('incrby', KEYS[1], ARGV[1])");
+    let n: String = "{p}e";
+    assert(must(c.eval(script, one(n), one(s("5")))).text() == s("5"));
+    assert(must(c.del(one(n))) == 1);
+    say("ok scripts and locks");
+}
+
+// Faults only the mock server can make.
+fn hostile(o: redis.Options, p: String) {
+    let mut quick = o;
+    quick.timeout_ms = 500;
+    let mut c = client(quick);
+    let deep = must(c.command(list("MOCK", "NESTED")));
+    assert(deep.item(1).item(0).item(2).is_null());
+    assert(deep.item(2).is_error());
+    fails(c.command(list("MOCK", "HUGE")), "larger than max_reply");
+    fails(c.command(list("MOCK", "HUGEARRAY")), "too many items");
+    fails(c.command(list("MOCK", "DEEP")), "nested too deeply");
+    fails(c.command(list("MOCK", "GARBAGE")), "unknown reply type");
+    fails(c.command(list("MOCK", "HALF")), "closed the connection");
+    fails(c.command(list("MOCK", "SILENT")), "timed out");
+    let t = time.timer();
+    fails(c.command(list("MOCK", "TRICKLE")), "timed out");
+    assert(t.elapsed_ms() < 2000);
+    // Ran once, then the connection dropped: never sent again.
+    let n: String = "{p}once";
+    fails(c.command(Vec.from([s("MOCK"), s("INCRDROP"), n])), "may or may not have run");
+    assert(is(must(c.get(n)), "1"));
+    // An unasked extra reply: the connection is replaced, not misread.
+    assert(must(c.command(list("MOCK", "EXTRA"))).text() == s("OK"));
+    time.sleep_ms(100);
+    assert(is(must(c.get(n)), "1"));
+    assert(must(c.del(one(n))) == 1);
+
+    let mut small = o;
+    small.max_reply = 100;
+    let mut d = client(small);
+    fails(d.command(list("ECHO", "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x")), "larger than max_reply");
+
+    // A server that repeats the arguments must not put the password in errors.
+    let mut leak = o;
+    leak.resp3 = true;
+    leak.password = s("leak-me");
+    let why = fails(redis.connect(leak), "HELLO was refused");
+    assert(!text.contains(why, s("leak-me")));
+    say("ok hostile server");
+}
+
+depart {
+    let all = env.args().list;
+    let mut o = redis.options(s("127.0.0.1"), 6379);
+    let mut mock = false;
+    let mut words: Vec<String> = Vec.new();
+    let mut i: u64 = 1;
+    while i < all.len() {
+        if all[i] == s("--mock") { mock = true; } else { words.push(all[i]); }
+        i += 1;
+    }
+    if words.len() > 0 { o.host = words[0]; }
+    if words.len() > 1 {
+        match text.to_i64(words[1]) { Option.Some(n) => { o.port = n as u64; } Option.None => assert(false) }
+    }
+    if words.len() > 2 {
+        o.password = words[2];
+        let mut wrong = o;
+        wrong.password = s("wrong-password");
+        let why = fails(redis.connect(wrong), "was refused");
+        assert(!text.contains(why, s("wrong-password")));
+    }
+    for resp3 in [false, true] {
+        o.resp3 = resp3;
+        let mut version: u64 = 2;
+        if resp3 { version = 3; }
+        say("RESP{version}");
+        let token = random.hex(6);
+        let p: String = "train-test:{token}:";
+        basics(o, p);
+        batches(o, p);
+        failures(o, p);
+        pubsub(o, p);
+        locks(o, p);
+        if mock { hostile(o, p); }
+    }
+    // Another database has its own keys.
+    let mut second = o;
+    second.db = 1;
+    let mut a = client(o);
+    let mut b = client(second);
+    let token = random.hex(6);
+    let k: String = "train-test:{token}";
+    assert(must(b.set(k, s("1"))));
+    assert(!must(a.exists(k)));
+    assert(must(b.del(one(k))) == 1);
+    say("ALL OK");
+}

@@ -1,0 +1,17 @@
+freight {
+    name: "redis",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Redis and Valkey client: commands, pipelines, transactions, pub/sub, scripts and locks",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "redis, valkey, cache, database, pubsub, resp",
+
+    dependencies {
+        net: "^0.1.1"
+        bytes: "^0.1.0"
+        random: "^0.1.1"
+        time: "^0.1.1"
+        json: "^0.1.0"
+    }
+}

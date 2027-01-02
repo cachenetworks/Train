@@ -1,0 +1,11 @@
+freight {
+    name: "redis-example",
+    version: "0.1.0",
+    edition: "2026",
+    dependencies {
+        redis: "0.1.0"
+        env: "^0.2.0"
+        time: "^0.1.1"
+        random: "^0.1.1"
+    }
+}

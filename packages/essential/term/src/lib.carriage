@@ -1,0 +1,976 @@
+carriage term;
+
+board bytes;
+board env;
+board libc;
+board railway.text;
+board term.tables;
+
+// Command-line output: colours, text width, tables, progress bars, boxes and
+// simple questions.
+
+fn esc() -> char { '\u{1b}' }
+
+fn reset() -> String {
+    let mut s = String.new();
+    s.push(esc());
+    s.push_str("[0m");
+    s
+}
+
+// ---- colours and styles ----
+
+// A colour. `kind`: 0 none, 1 one of the 16, 2 one of the 256, 3 red green blue.
+pub struct Color { kind: u8, a: u8, b: u8, c: u8 }
+
+fn basic(n: u8) -> Color { Color { kind: 1, a: n, b: 0, c: 0 } }
+fn no_color() -> Color { Color { kind: 0, a: 0, b: 0, c: 0 } }
+
+pub fn black() -> Color { basic(0) }
+pub fn red() -> Color { basic(1) }
+pub fn green() -> Color { basic(2) }
+pub fn yellow() -> Color { basic(3) }
+pub fn blue() -> Color { basic(4) }
+pub fn magenta() -> Color { basic(5) }
+pub fn cyan() -> Color { basic(6) }
+pub fn white() -> Color { basic(7) }
+pub fn gray() -> Color { basic(8) }
+
+// The bright form of one of the eight named colours; others stay as they are.
+pub fn bright(color: Color) -> Color {
+    if color.kind == 1 && color.a < 8 { return basic(color.a + 8); }
+    color
+}
+
+pub fn ansi256(n: u8) -> Color { Color { kind: 2, a: n, b: 0, c: 0 } }
+pub fn rgb(r: u8, g: u8, b: u8) -> Color { Color { kind: 3, a: r, b: g, c: b } }
+
+// How text should look. Start with `style()` and add to it.
+pub struct Style {
+    front: Color,
+    back: Color,
+    is_bold: bool,
+    is_dim: bool,
+    is_italic: bool,
+    is_underline: bool,
+    is_inverse: bool,
+    is_strike: bool,
+}
+
+pub fn style() -> Style {
+    Style { front: no_color(), back: no_color(), is_bold: false, is_dim: false, is_italic: false,
+        is_underline: false, is_inverse: false, is_strike: false }
+}
+
+impl Style {
+    pub fn fg(self, color: Color) -> Style { let mut s = self; s.front = color; s }
+    pub fn bg(self, color: Color) -> Style { let mut s = self; s.back = color; s }
+    pub fn bold(self) -> Style { let mut s = self; s.is_bold = true; s }
+    pub fn dim(self) -> Style { let mut s = self; s.is_dim = true; s }
+    pub fn italic(self) -> Style { let mut s = self; s.is_italic = true; s }
+    pub fn underline(self) -> Style { let mut s = self; s.is_underline = true; s }
+    pub fn inverse(self) -> Style { let mut s = self; s.is_inverse = true; s }
+    pub fn strike(self) -> Style { let mut s = self; s.is_strike = true; s }
+}
+
+// The red, green and blue of one of the 256 colours (xterm's palette).
+fn parts(n: u64) -> Vec<i64> {
+    if n < 16 {
+        let t: Vec<i64> = Vec.from([
+            0, 0, 0, 205, 0, 0, 0, 205, 0, 205, 205, 0, 0, 0, 238, 205, 0, 205, 0, 205, 205, 229, 229, 229,
+            127, 127, 127, 255, 0, 0, 0, 255, 0, 255, 255, 0, 92, 92, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255]);
+        return Vec.from([t[n * 3], t[n * 3 + 1], t[n * 3 + 2]]);
+    }
+    if n >= 232 {
+        let v = (n - 232) as i64 * 10 + 8;
+        return Vec.from([v, v, v]);
+    }
+    let steps: Vec<i64> = Vec.from([0, 95, 135, 175, 215, 255]);
+    let m = n - 16;
+    Vec.from([steps[m / 36], steps[m / 6 % 6], steps[m % 6]])
+}
+
+fn cube_step(v: u8) -> u64 {
+    if v < 48 { return 0; }
+    if v < 115 { return 1; }
+    (v as u64 - 35) / 40
+}
+
+fn to_256(r: u8, g: u8, b: u8) -> u64 {
+    if r == g && g == b {
+        if r < 8 { return 16; }
+        if r > 248 { return 231; }
+        return 232 + (r as u64 - 8) * 24 / 247;
+    }
+    16 + 36 * cube_step(r) + 6 * cube_step(g) + cube_step(b)
+}
+
+fn to_16(n: u64) -> u64 {
+    if n < 16 { return n; }
+    let want = parts(n);
+    let mut best: u64 = 0;
+    let mut least: i64 = 1000000;
+    let mut i: u64 = 0;
+    while i < 16 {
+        let have = parts(i);
+        let r = have[0] - want[0];
+        let g = have[1] - want[1];
+        let b = have[2] - want[2];
+        let far = r * r + g * g + b * b;
+        if far < least { least = far; best = i; }
+        i += 1;
+    }
+    best
+}
+
+fn add_code(mut codes: String, code: String) -> String {
+    if codes.len() > 0 { codes.push(';'); }
+    codes.push_str(code);
+    codes
+}
+
+// The SGR numbers for a colour at a depth of 1 (16), 2 (256) or 3 (RGB).
+// `base` is 0 for the text and 10 for the background.
+fn color_code(color: Color, depth: u8, base: u64) -> String {
+    if color.kind == 3 && depth == 3 { return "{38 + base};2;{color.a};{color.b};{color.c}"; }
+    let mut n = color.a as u64;
+    if color.kind == 3 { n = to_256(color.a, color.b, color.c); }
+    if color.kind != 1 && depth >= 2 { return "{38 + base};5;{n}"; }
+    n = to_16(n);
+    if n < 8 { return "{30 + base + n}"; }
+    "{82 + base + n}"
+}
+
+// Decides which escape codes are written. Make one with `painter` or
+// `painter_with`.
+pub struct Painter {
+    styled: bool,
+    // 0 no colour, 1 16 colours, 2 256, 3 RGB
+    depth: u8,
+}
+
+// No escape codes for 0; 16 colours for 1, 256 for 2, RGB for 3 and above.
+pub fn painter_with(depth: u8) -> Painter {
+    let mut d = depth;
+    if d > 3 { d = 3; }
+    Painter { styled: d > 0, depth: d }
+}
+
+// What the environment says the terminal can show; 0 for nothing.
+fn guess() -> u8 {
+    let kind = env.get_or(String.from("TERM"), String.new());
+    let program = env.get_or(String.from("TERM_PROGRAM"), String.new());
+    let truecolor = env.get_or(String.from("COLORTERM"), String.new());
+    let windows_terminal = env.has(String.from("WT_SESSION"));
+    // The old Windows console prints escape codes as text unless a program
+    // switches them on, which this package cannot do.
+    if libc.windows() && !windows_terminal && kind.len() == 0 && program.len() == 0
+        && !env.has(String.from("ANSICON")) && env.get_or(String.from("ConEmuANSI"), String.new()) != String.from("ON") {
+        return 0;
+    }
+    if windows_terminal || truecolor == String.from("truecolor") || truecolor == String.from("24bit")
+        || text.ends_with(kind, String.from("-direct")) || program == String.from("iTerm.app")
+        || program == String.from("WezTerm") || program == String.from("vscode") {
+        return 3;
+    }
+    if text.contains(kind, String.from("256color")) || program == String.from("Apple_Terminal") { return 2; }
+    1
+}
+
+// The painter for an output. `is_terminal` says whether it goes to a
+// terminal: Train's published packages cannot find that out, so the program
+// says. `FORCE_COLOR`, `NO_COLOR` and `TERM=dumb` are honoured.
+pub fn painter(is_terminal: bool) -> Painter {
+    let force = env.get_or(String.from("FORCE_COLOR"), String.new());
+    if force.len() > 0 {
+        if force == String.from("0") || force == String.from("false") { return painter_with(0); }
+        if force == String.from("2") { return painter_with(2); }
+        if force == String.from("3") { return painter_with(3); }
+        let found = guess();
+        if found == 0 { return painter_with(1); }
+        return painter_with(found);
+    }
+    if !is_terminal || env.get_or(String.from("TERM"), String.new()) == String.from("dumb") {
+        return painter_with(0);
+    }
+    let mut p = painter_with(guess());
+    // no-color.org: colour goes, bold and underline may stay.
+    if env.get_or(String.from("NO_COLOR"), String.new()).len() > 0 { p.depth = 0; }
+    p
+}
+
+impl Painter {
+    // The number of colours: 0, 16, 256 or 16777216.
+    pub fn colors(&self) -> u64 {
+        if self.depth == 1 { return 16; }
+        if self.depth == 2 { return 256; }
+        if self.depth == 3 { return 16777216; }
+        0
+    }
+
+    // `body` in a style. Each line is opened and closed on its own, and the
+    // style comes back after a painted part inside `body` ends.
+    pub fn paint(&self, look: Style, body: String) -> String {
+        if !self.styled { return body; }
+        let mut codes = String.new();
+        if look.is_bold { codes = add_code(codes, String.from("1")); }
+        if look.is_dim { codes = add_code(codes, String.from("2")); }
+        if look.is_italic { codes = add_code(codes, String.from("3")); }
+        if look.is_underline { codes = add_code(codes, String.from("4")); }
+        if look.is_inverse { codes = add_code(codes, String.from("7")); }
+        if look.is_strike { codes = add_code(codes, String.from("9")); }
+        if self.depth > 0 {
+            if look.front.kind != 0 { codes = add_code(codes, color_code(look.front, self.depth, 0)); }
+            if look.back.kind != 0 { codes = add_code(codes, color_code(look.back, self.depth, 10)); }
+        }
+        if codes.len() == 0 { return body; }
+        let mut open = String.new();
+        open.push(esc());
+        open.push('[');
+        open.push_str(codes);
+        open.push('m');
+        let end = reset();
+        let mut again = end;
+        again.push_str(open);
+        let mut out = String.new();
+        let mut first = true;
+        for line in text.split(body, String.from("\n")) {
+            if !first { out.push('\n'); }
+            first = false;
+            if line.len() > 0 {
+                out.push_str(open);
+                out.push_str(text.replace(line, end, again));
+                out.push_str(end);
+            }
+        }
+        out
+    }
+
+    pub fn red(&self, body: String) -> String { self.paint(style().fg(basic(1)), body) }
+    pub fn green(&self, body: String) -> String { self.paint(style().fg(basic(2)), body) }
+    pub fn yellow(&self, body: String) -> String { self.paint(style().fg(basic(3)), body) }
+    pub fn blue(&self, body: String) -> String { self.paint(style().fg(basic(4)), body) }
+    pub fn magenta(&self, body: String) -> String { self.paint(style().fg(basic(5)), body) }
+    pub fn cyan(&self, body: String) -> String { self.paint(style().fg(basic(6)), body) }
+    pub fn gray(&self, body: String) -> String { self.paint(style().fg(basic(8)), body) }
+    pub fn bold(&self, body: String) -> String { self.paint(style().bold(), body) }
+    pub fn dim(&self, body: String) -> String { self.paint(style().dim(), body) }
+    pub fn underline(&self, body: String) -> String { self.paint(style().underline(), body) }
+}
+
+// ---- escape codes and untrusted text ----
+
+// The index after the escape sequence (ECMA-48) that starts at `i`, or `i`
+// when none starts there.
+fn after_escape(cs: Vec<char>, i: u64) -> u64 {
+    let n = cs.len();
+    let first = cs[i] as u32;
+    let mut j = i + 1;
+    let mut kind: u32 = 0;
+    if first == 27 {
+        if j >= n { return j; }
+        kind = cs[j] as u32;
+        j += 1;
+    } else if first == 155 {
+        kind = 91;
+    } else if first == 157 {
+        kind = 93;
+    } else if first == 144 || first == 152 || first == 158 || first == 159 {
+        kind = 80;
+    } else {
+        return i;
+    }
+    if kind == 91 {
+        while j < n && cs[j] as u32 >= 32 && cs[j] as u32 <= 63 { j += 1; }
+        if j < n && cs[j] as u32 >= 64 && cs[j] as u32 <= 126 { j += 1; }
+        return j;
+    }
+    // OSC, DCS, SOS, PM and APC run to a string terminator; OSC also to BEL.
+    if kind == 93 || kind == 80 || kind == 88 || kind == 94 || kind == 95 {
+        while j < n {
+            let c = cs[j] as u32;
+            if c == 156 || (kind == 93 && c == 7) { return j + 1; }
+            if c == 27 && j + 1 < n && cs[j + 1] == '\\' { return j + 2; }
+            j += 1;
+        }
+        return j;
+    }
+    j = i + 1;
+    while j < n && cs[j] as u32 >= 32 && cs[j] as u32 <= 47 { j += 1; }
+    if j < n && cs[j] as u32 >= 48 && cs[j] as u32 <= 126 { j += 1; }
+    j
+}
+
+// `s` without its escape sequences. Other control characters stay: for text
+// from outside, use `clean`.
+pub fn strip(s: String) -> String {
+    let cs = text.chars(s);
+    let mut out = String.new();
+    let mut i: u64 = 0;
+    while i < cs.len() {
+        let next = after_escape(cs, i);
+        if next > i {
+            i = next;
+        } else {
+            out.push(cs[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+// Control characters, line separators and the characters that reorder text.
+fn unsafe_char(c: u32) -> bool {
+    c < 32 || (c >= 127 && c < 160) || (c >= 8232 && c <= 8238) || (c >= 8294 && c <= 8297)
+}
+
+// Text from outside (a file name, a server's answer) made safe to print. The
+// characters that could drive the terminal are removed and the rest stays
+// visible, so nothing is hidden. Newlines and tabs stay.
+pub fn clean(s: String) -> String {
+    let mut out = String.new();
+    for c in text.chars(s) {
+        if c == '\n' || c == '\t' || !unsafe_char(c as u32) { out.push(c); }
+    }
+    out
+}
+
+// `clean`, on one line: newlines and tabs become spaces.
+pub fn clean_line(s: String) -> String {
+    let mut out = String.new();
+    for c in text.chars(s) {
+        if c == '\n' || c == '\t' {
+            out.push(' ');
+        } else if !unsafe_char(c as u32) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ---- width ----
+
+// What is drawn as one unit: a character with its marks, an emoji sequence,
+// or an escape sequence (`code`).
+struct Cell { from: u64, to: u64, width: u64, code: bool }
+
+fn within(table: Vec<u32>, c: u32) -> bool {
+    let mut low: u64 = 0;
+    let mut high: u64 = table.len() / 2;
+    while low < high {
+        let mid = (low + high) / 2;
+        if c < table[mid * 2] {
+            high = mid;
+        } else if c > table[mid * 2 + 1] {
+            low = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+fn columns_of(zero: Vec<u32>, wide: Vec<u32>, c: u32) -> u64 {
+    if c < 32 || (c >= 127 && c < 160) { return 0; }
+    if c < 768 { return 1; }
+    if within(zero, c) { return 0; }
+    if c >= 4352 && within(wide, c) { return 2; }
+    1
+}
+
+fn regional(c: u32) -> bool { c >= 127462 && c <= 127487 }
+
+fn cells(cs: Vec<char>) -> Vec<Cell> {
+    let mut zero: Vec<u32> = Vec.new();
+    let mut wide: Vec<u32> = Vec.new();
+    // The tables are only made for text that needs them.
+    for c in cs {
+        if c as u32 >= 768 {
+            zero = tables.zero();
+            wide = tables.wide();
+            break;
+        }
+    }
+    let mut out: Vec<Cell> = Vec.new();
+    let n = cs.len();
+    let mut i: u64 = 0;
+    while i < n {
+        let past = after_escape(cs, i);
+        if past > i {
+            out.push(Cell { from: i, to: past, width: 0, code: true });
+            i = past;
+            continue;
+        }
+        let first = cs[i] as u32;
+        let mut width = columns_of(zero, wide, first);
+        let mut j = i + 1;
+        if regional(first) && j < n && regional(cs[j] as u32) {
+            width = 2;
+            j += 1;
+        }
+        while width > 0 && j < n {
+            let c = cs[j] as u32;
+            if c == 8205 && width == 2 && j + 1 < n && columns_of(zero, wide, cs[j + 1] as u32) > 0 {
+                // a zero width joiner: the next emoji is part of this one
+                j += 2;
+            } else if c == 65039 && width == 1 && first >= 169 {
+                width = 2;
+                j += 1;
+            } else if width == 2 && c >= 127995 && c <= 127999 {
+                j += 1;
+            } else if c >= 768 && columns_of(zero, wide, c) == 0 {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        out.push(Cell { from: i, to: j, width: width, code: false });
+        i = j;
+    }
+    out
+}
+
+// The columns `s` takes on a terminal: those of its widest line. Escape
+// sequences, control characters (a tab too) and combining marks take none;
+// CJK characters and emoji take two.
+pub fn width(s: String) -> u64 {
+    let cs = text.chars(s);
+    let mut widest: u64 = 0;
+    let mut line: u64 = 0;
+    for cell in cells(cs) {
+        if !cell.code && cs[cell.from] == '\n' { line = 0; }
+        line += cell.width;
+        if line > widest { widest = line; }
+    }
+    widest
+}
+
+fn spaces(n: u64) -> String { text.repeat(String.from(" "), n) }
+
+fn missing(s: String, columns: u64) -> u64 {
+    let have = width(s);
+    if have >= columns { return 0; }
+    columns - have
+}
+
+// Spaces added after `s` up to `columns`.
+pub fn pad_right(s: String, columns: u64) -> String {
+    let mut out = s;
+    out.push_str(spaces(missing(s, columns)));
+    out
+}
+
+// Spaces added before `s` up to `columns`.
+pub fn pad_left(s: String, columns: u64) -> String {
+    let mut out = spaces(missing(s, columns));
+    out.push_str(s);
+    out
+}
+
+// `s` in the middle of `columns`; an odd space goes on the right.
+pub fn center(s: String, columns: u64) -> String {
+    let n = missing(s, columns);
+    let mut out = spaces(n / 2);
+    out.push_str(s);
+    out.push_str(spaces(n - n / 2));
+    out
+}
+
+fn push_range(mut out: String, cs: Vec<char>, from: u64, to: u64) -> String {
+    let mut i = from;
+    while i < to {
+        out.push(cs[i]);
+        i += 1;
+    }
+    out
+}
+
+// `s`, one line, cut to at most `columns`, with `tail` (such as "…") where
+// something was cut. Text that fits comes back unchanged.
+pub fn truncate(s: String, columns: u64, tail: String) -> String {
+    if width(s) <= columns { return s; }
+    let mut end = tail;
+    if width(end) > columns { end = String.new(); }
+    let room = columns - width(end);
+    let cs = text.chars(s);
+    let mut out = String.new();
+    let mut used: u64 = 0;
+    let mut coded = false;
+    for cell in cells(cs) {
+        if used + cell.width > room { break; }
+        used += cell.width;
+        if cell.code { coded = true; }
+        out = push_range(out, cs, cell.from, cell.to);
+    }
+    out.push_str(end);
+    if coded { out.push_str(reset()); }
+    out
+}
+
+// `s` as lines of at most `columns` (at least 1), broken at spaces; a word
+// that is too long is cut. Runs of spaces and tabs become one space, and
+// newlines stay. Escape sequences are removed: wrap first, then paint.
+pub fn wrap(s: String, columns: u64) -> Vec<String> {
+    let mut limit = columns;
+    if limit == 0 { limit = 1; }
+    let mut lines: Vec<String> = Vec.new();
+    let plain = text.replace(strip(s), String.from("\t"), String.from(" "));
+    for paragraph in text.split(plain, String.from("\n")) {
+        let mut line = String.new();
+        let mut used: u64 = 0;
+        for word in text.split(paragraph, String.from(" ")) {
+            if word.len() == 0 { continue; }
+            let size = width(word);
+            if used > 0 && used + 1 + size <= limit {
+                line.push(' ');
+                line.push_str(word);
+                used += 1 + size;
+                continue;
+            }
+            if used > 0 {
+                lines.push(line);
+                line = String.new();
+                used = 0;
+            }
+            if size <= limit {
+                line = word;
+                used = size;
+                continue;
+            }
+            let cs = text.chars(word);
+            for cell in cells(cs) {
+                if used > 0 && used + cell.width > limit {
+                    lines.push(line);
+                    line = String.new();
+                    used = 0;
+                }
+                line = push_range(line, cs, cell.from, cell.to);
+                used += cell.width;
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+// ---- tables ----
+
+// Text for a table or box: colour codes stay, everything else that could move
+// the cursor goes, and a tab is four spaces.
+fn contained(s: String) -> Vec<String> {
+    let cs = text.chars(s);
+    let mut lines: Vec<String> = Vec.new();
+    let mut line = String.new();
+    let mut coded = false;
+    let mut i: u64 = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == esc() && i + 1 < cs.len() && cs[i + 1] == '[' {
+            let mut j = i + 2;
+            while j < cs.len() && cs[j] as u32 >= 48 && cs[j] as u32 <= 59 { j += 1; }
+            if j < cs.len() && cs[j] == 'm' {
+                line = push_range(line, cs, i, j + 1);
+                // `ESC[m` and `ESC[0m` leave nothing to close.
+                coded = !(j == i + 2 || (j == i + 3 && cs[i + 2] == '0'));
+                i = j + 1;
+                continue;
+            }
+        }
+        if c == '\n' {
+            if coded { line.push_str(reset()); }
+            lines.push(line);
+            line = String.new();
+            coded = false;
+        } else if c == '\t' {
+            line.push_str("    ");
+        } else if !unsafe_char(c as u32) {
+            line.push(c);
+        }
+        i += 1;
+    }
+    if coded { line.push_str(reset()); }
+    lines.push(line);
+    lines
+}
+
+// A table. Add a header and rows, then `render` it.
+pub struct Table {
+    head: Vec<String>,
+    rows: Vec<Vec<String>>,
+    // per column: 0 left, 1 right, 2 centre
+    aligns: Vec<u8>,
+    // 0 Unicode borders, 1 ASCII borders, 2 no borders
+    look: u8,
+    // 0 for no limit
+    limit: u64,
+}
+
+pub fn table() -> Table {
+    Table { head: Vec.new(), rows: Vec.new(), aligns: Vec.new(), look: 0, limit: 0 }
+}
+
+fn line_of(mark: str, n: u64) -> String { text.repeat(String.from(mark), n) }
+
+fn border(left: str, fill: str, middle: str, right: str, widths: Vec<u64>) -> String {
+    let mut out = String.from(left);
+    let mut i: u64 = 0;
+    while i < widths.len() {
+        if i > 0 { out.push_str(middle); }
+        out.push_str(line_of(fill, widths[i] + 2));
+        i += 1;
+    }
+    out.push_str(right);
+    out
+}
+
+fn trim_end(s: String) -> String {
+    let mut n = s.len();
+    while n > 0 && s.byte(n - 1) == 32 { n -= 1; }
+    s.slice(0, n)
+}
+
+impl Table {
+    pub fn header(&mut self, cells: Vec<String>) { self.head = cells; }
+    pub fn row(&mut self, cells: Vec<String>) { self.rows.push(cells); }
+
+    fn align(&mut self, column: u64, how: u8) {
+        // A far larger number than any real table has is ignored.
+        if column >= 10000 { return; }
+        while self.aligns.len() <= column { self.aligns.push(0); }
+        self.aligns[column] = how;
+    }
+
+    // Columns count from 0.
+    pub fn right(&mut self, column: u64) { self.align(column, 1); }
+    pub fn center(&mut self, column: u64) { self.align(column, 2); }
+
+    // Borders of `+`, `-` and `|`.
+    pub fn ascii(&mut self) { self.look = 1; }
+
+    // No borders: two spaces between columns and a line under the header.
+    pub fn plain(&mut self) { self.look = 2; }
+
+    // Wrap cells so that the table is at most `columns` wide, if it can be.
+    pub fn max_width(&mut self, columns: u64) { self.limit = columns; }
+
+    fn aligned(&self, s: String, column: u64, columns: u64) -> String {
+        let mut how: u8 = 0;
+        if column < self.aligns.len() { how = self.aligns[column]; }
+        if how == 1 { return pad_left(s, columns); }
+        if how == 2 { return center(s, columns); }
+        pad_right(s, columns)
+    }
+
+    fn draw(&self, row: Vec<String>, widths: Vec<u64>) -> String {
+        let mut parts: Vec<Vec<String>> = Vec.new();
+        let mut height: u64 = 1;
+        let mut i: u64 = 0;
+        while i < widths.len() {
+            let mut body = String.new();
+            if i < row.len() { body = row[i]; }
+            let mut lines = contained(body);
+            let mut fits = true;
+            for l in lines {
+                if width(l) > widths[i] { fits = false; }
+            }
+            // A cell that must wrap loses its colour.
+            if !fits { lines = wrap(text.join(lines, String.from("\n")), widths[i]); }
+            if lines.len() > height { height = lines.len(); }
+            parts.push(lines);
+            i += 1;
+        }
+        let mut bar = "│";
+        if self.look == 1 { bar = "|"; }
+        let mut out = String.new();
+        let mut y: u64 = 0;
+        while y < height {
+            let mut line = String.new();
+            if self.look != 2 { line.push_str(bar); }
+            let mut x: u64 = 0;
+            while x < widths.len() {
+                let lines = parts[x];
+                let mut body = String.new();
+                if y < lines.len() { body = lines[y]; }
+                if self.look != 2 {
+                    line.push(' ');
+                    line.push_str(self.aligned(body, x, widths[x]));
+                    line.push(' ');
+                    line.push_str(bar);
+                } else {
+                    if x > 0 { line.push_str("  "); }
+                    line.push_str(self.aligned(body, x, widths[x]));
+                }
+                x += 1;
+            }
+            if self.look == 2 { line = trim_end(line); }
+            if y > 0 { out.push('\n'); }
+            out.push_str(line);
+            y += 1;
+        }
+        out
+    }
+
+    // The table as lines joined by newlines; empty when it has no cells.
+    pub fn render(&self) -> String {
+        let mut all: Vec<Vec<String>> = Vec.new();
+        if self.head.len() > 0 { all.push(self.head); }
+        for row in self.rows { all.push(row); }
+        let mut widths: Vec<u64> = Vec.new();
+        for row in all {
+            let mut i: u64 = 0;
+            while i < row.len() {
+                if i >= widths.len() { widths.push(0); }
+                for l in contained(row[i]) {
+                    let w = width(l);
+                    if w > widths[i] { widths[i] = w; }
+                }
+                i += 1;
+            }
+        }
+        let n = widths.len();
+        if n == 0 { return String.new(); }
+        if self.limit > 0 {
+            let mut total: u64 = 3 * n + 1;
+            if self.look == 2 { total = 2 * (n - 1); }
+            for w in widths { total += w; }
+            while total > self.limit {
+                let mut most: u64 = 0;
+                let mut i: u64 = 1;
+                while i < n {
+                    if widths[i] > widths[most] { most = i; }
+                    i += 1;
+                }
+                // two columns is the least that holds any character
+                if widths[most] <= 2 { break; }
+                widths[most] -= 1;
+                total -= 1;
+            }
+        }
+        let mut out: Vec<String> = Vec.new();
+        if self.look == 0 { out.push(border("┌", "─", "┬", "┐", widths)); }
+        if self.look == 1 { out.push(border("+", "-", "+", "+", widths)); }
+        let mut y: u64 = 0;
+        while y < all.len() {
+            out.push(self.draw(all[y], widths));
+            if y == 0 && self.head.len() > 0 {
+                if self.look == 0 {
+                    out.push(border("├", "─", "┼", "┤", widths));
+                } else if self.look == 1 {
+                    out.push(border("+", "-", "+", "+", widths));
+                } else {
+                    let mut under = String.new();
+                    let mut i: u64 = 0;
+                    while i < n {
+                        if i > 0 { under.push_str("  "); }
+                        under.push_str(line_of("-", widths[i]));
+                        i += 1;
+                    }
+                    out.push(under);
+                }
+            }
+            y += 1;
+        }
+        if self.look == 0 { out.push(border("└", "─", "┴", "┘", widths)); }
+        if self.look == 1 { out.push(border("+", "-", "+", "+", widths)); }
+        text.join(out, String.from("\n"))
+    }
+}
+
+// ---- boxes, rules and progress ----
+
+// A line `columns` wide, with `title` in it when that is not empty.
+pub fn rule(title: String, columns: u64, ascii: bool) -> String {
+    let mut mark = "─";
+    if ascii { mark = "-"; }
+    if title.len() == 0 || columns < 5 { return line_of(mark, columns); }
+    let mut tail = String.from("…");
+    if ascii { tail = String.from("."); }
+    let name = truncate(clean_line(title), columns - 4, tail);
+    let mut out = line_of(mark, 2);
+    out.push(' ');
+    out.push_str(name);
+    out.push(' ');
+    out.push_str(line_of(mark, columns - 4 - width(name)));
+    out
+}
+
+// `body` in a box, with `title` in its top edge when that is not empty.
+pub fn boxed(body: String, title: String, ascii: bool) -> String {
+    let lines = contained(body);
+    let name = clean_line(title);
+    let mut inner: u64 = 0;
+    for l in lines {
+        let w = width(l);
+        if w > inner { inner = w; }
+    }
+    if name.len() > 0 && width(name) + 1 > inner { inner = width(name) + 1; }
+    let mut marks: Vec<str> = Vec.from(["┌", "┐", "└", "┘", "─", "│"]);
+    if ascii { marks = Vec.from(["+", "+", "+", "+", "-", "|"]); }
+    let mut out = String.from(marks[0]);
+    if name.len() > 0 {
+        out.push_str(marks[4]);
+        out.push(' ');
+        out.push_str(name);
+        out.push(' ');
+        out.push_str(line_of(marks[4], inner - width(name) - 1));
+    } else {
+        out.push_str(line_of(marks[4], inner + 2));
+    }
+    out.push_str(marks[1]);
+    for l in lines {
+        out.push('\n');
+        out.push_str(marks[5]);
+        out.push(' ');
+        out.push_str(pad_right(l, inner));
+        out.push(' ');
+        out.push_str(marks[5]);
+    }
+    out.push('\n');
+    out.push_str(marks[2]);
+    out.push_str(line_of(marks[4], inner + 2));
+    out.push_str(marks[3]);
+    out
+}
+
+// Whole percent done, 100 only when `done` has reached `total`.
+pub fn percent(done: u64, total: u64) -> u64 {
+    if done >= total { return 100; }
+    let p = (done as f64 / total as f64 * 100.0) as u64;
+    if p > 99 { return 99; }
+    p
+}
+
+// A progress bar `columns` wide (at most 1000): eighths of a block, or `#`
+// and `-` with `ascii`.
+pub fn bar(done: u64, total: u64, columns: u64, ascii: bool) -> String {
+    let mut wide = columns;
+    if wide > 1000 { wide = 1000; }
+    let mut eighths = wide * 8;
+    if done < total {
+        eighths = (done as f64 / total as f64 * (wide * 8) as f64) as u64;
+        if eighths >= wide * 8 && wide > 0 { eighths = wide * 8 - 1; }
+    }
+    let full = eighths / 8;
+    if ascii {
+        let mut out = line_of("#", full);
+        out.push_str(line_of("-", wide - full));
+        return out;
+    }
+    let mut out = line_of("█", full);
+    let mut used = full;
+    let rest = eighths % 8;
+    if rest > 0 {
+        let parts: Vec<str> = Vec.from(["▏", "▎", "▍", "▌", "▋", "▊", "▉"]);
+        out.push_str(parts[rest - 1]);
+        used += 1;
+    }
+    out.push_str(spaces(wide - used));
+    out
+}
+
+// The frame of a spinner for a step counter that keeps going up.
+pub fn spinner(tick: u64, ascii: bool) -> String {
+    if ascii {
+        let frames: Vec<str> = Vec.from(["|", "/", "-", "\\"]);
+        return String.from(frames[tick % 4]);
+    }
+    let frames: Vec<str> = Vec.from(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]);
+    String.from(frames[tick % 10])
+}
+
+// The width the `COLUMNS` variable gives, or `fallback`. Shells do not always
+// export it, and the terminal itself cannot be asked yet.
+pub fn columns(fallback: u64) -> u64 {
+    match text.to_i64(env.get_or(String.from("COLUMNS"), String.new())) {
+        Option.Some(n) => {
+            if n > 0 && n <= 10000 { return n as u64; }
+            fallback
+        },
+        Option.None => fallback,
+    }
+}
+
+// ---- input and output ----
+
+fn send(descriptor: i32, s: String) -> bool {
+    // `say` is buffered when the output is a pipe or a file: send that first.
+    libc.flush(0);
+    libc.write_fd(descriptor, bytes.of(s))
+}
+
+// Write to standard output with no newline added, as a progress line needs.
+// False when it cannot be written.
+pub fn write(s: String) -> bool { send(1, s) }
+
+// The same for standard error.
+pub fn write_error(s: String) -> bool { send(2, s) }
+
+// One line from standard input, without its newline. It reads no further than
+// that, so the next call gets the next line.
+pub fn read_line() -> Result<String, String> {
+    let mut line: Vec<u8> = Vec.new();
+    loop {
+        let got = libc.read_fd(0, 1);
+        if !got.ok { return Result.Err(String.from("cannot read standard input")); }
+        if got.bytes.len() == 0 {
+            if line.len() == 0 { return Result.Err(String.from("end of input")); }
+            break;
+        }
+        let c = got.bytes[0];
+        if c == 10 { break; }
+        if line.len() >= 65536 { return Result.Err(String.from("the input line is longer than 65536 bytes")); }
+        line.push(c);
+    }
+    if line.len() > 0 && line[line.len() - 1] == 13 { line.pop(); }
+    Result.Ok(bytes.text(line))
+}
+
+// Show `question` and read the answer.
+pub fn ask(question: String) -> Result<String, String> {
+    write("{question} ");
+    read_line()
+}
+
+fn tries() -> u64 { 5 }
+
+// A yes or no question. An empty answer means `fallback`.
+pub fn confirm(question: String, fallback: bool) -> Result<bool, String> {
+    let mut hint = "[y/N]";
+    if fallback { hint = "[Y/n]"; }
+    let mut i: u64 = 0;
+    while i < tries() {
+        write("{question} {hint} ");
+        let answer = text.lower_ascii(text.trim(read_line()?));
+        if answer.len() == 0 { return Result.Ok(fallback); }
+        if answer == String.from("y") || answer == String.from("yes") { return Result.Ok(true); }
+        if answer == String.from("n") || answer == String.from("no") { return Result.Ok(false); }
+        i += 1;
+    }
+    Result.Err(String.from("no usable answer"))
+}
+
+// A numbered list to pick from: the index of the chosen option, from 0.
+pub fn choose(question: String, options: Vec<String>) -> Result<u64, String> {
+    if options.len() == 0 { return Result.Err(String.from("there is nothing to choose from")); }
+    let mut menu = question;
+    menu.push('\n');
+    let mut n: u64 = 0;
+    while n < options.len() {
+        let entry: String = "  {n + 1}) {clean_line(options[n])}\n";
+        menu.push_str(entry);
+        n += 1;
+    }
+    write(menu);
+    let mut i: u64 = 0;
+    while i < tries() {
+        write("Choice [1-{options.len()}]: ");
+        match text.to_i64(text.trim(read_line()?)) {
+            Option.Some(pick) => {
+                if pick >= 1 && pick as u64 <= options.len() { return Result.Ok(pick as u64 - 1); }
+            },
+            Option.None => {},
+        }
+        i += 1;
+    }
+    Result.Err(String.from("no usable answer"))
+}

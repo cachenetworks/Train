@@ -86,6 +86,8 @@ The entire collection remains source-stage candidates until publication.
 | --- | --- | --- |
 | regex 0.1.0 | Linear-time regular expressions: search, groups, replace, split | 9 tickets per native/LLVM, tens of thousands of random patterns against Python `re`, local publish + consumer |
 | digest 0.1.0 | SHA-256, HMAC-SHA256, SHA-1 and CRC-32 in pure Train, on every platform | 5 tickets per native/LLVM with values from Python, local publish + consumer |
+| term 0.1.0 | Colours, text width, wrapping, tables, progress bars, prompts | 13 tickets per native/LLVM, prompts driven through pipes, local publish + consumer |
+| redis 0.1.0 | Redis and Valkey client: RESP2/3, pipelines, transactions, pub/sub, locks | 6 tickets per native/LLVM, loopback against a mock server; real servers in hosted CI (`--redis`) |
 
 ## Next priorities
 

@@ -1,0 +1,1260 @@
+carriage redis;
+
+board net;
+board bytes;
+board random;
+board time;
+board json;
+board railway.text;
+board railway.set;
+
+// A client for Redis and Valkey (RESP2 and RESP3), without TLS or cluster mode.
+//
+// One rule about failures: a command is sent at most once. When the network,
+// the time limit or the protocol fails, the connection is closed, the call
+// returns an error, and the next call connects again.
+
+pub struct Options {
+    pub host: String,
+    pub port: u64,
+    // Empty for the `default` user.
+    pub user: String,
+    // Empty for no AUTH.
+    pub password: String,
+    pub db: u64,
+    // The limit for each reply, in milliseconds. Negative waits for ever.
+    pub timeout_ms: i64,
+    pub resp3: bool,
+    // The most bytes one reply may hold.
+    pub max_reply: u64,
+}
+
+pub fn options(host: String, port: u64) -> Options {
+    Options { host: host, port: port, user: String.new(), password: String.new(), db: 0, timeout_ms: 5000, resp3: false, max_reply: 67108864 }
+}
+
+fn max_items() -> u64 { 1000000 }
+fn max_depth() -> u64 { 32 }
+fn max_line() -> u64 { 65536 }
+
+// ---- replies ----
+
+// `tag` is the RESP type byte; `_` is every kind of null.
+struct Node {
+    tag: u8,
+    number: i64,
+    start: u64,
+    end: u64,
+    first: u64,
+    count: u64,
+}
+
+// One reply. A reply that holds others (array, map, set) gives them with
+// `item`; a map is flat: key, value, key, value.
+pub struct Reply {
+    nodes: Vec<Node>,
+    kids: Vec<u64>,
+    pool: Vec<u8>,
+    at: u64,
+}
+
+fn null_node() -> Node { Node { tag: 95, number: 0, start: 0, end: 0, first: 0, count: 0 } }
+
+fn null_reply() -> Reply {
+    let mut nodes: Vec<Node> = Vec.new();
+    nodes.push(null_node());
+    Reply { nodes: nodes, kids: Vec.new(), pool: Vec.new(), at: 0 }
+}
+
+impl Reply {
+    fn tag(&self) -> u8 { self.nodes[self.at].tag }
+
+    // "simple", "error", "integer", "bulk", "array", "null", "boolean",
+    // "double", "bignum", "verbatim", "map", "set" or "push".
+    pub fn kind(&self) -> String {
+        let t = self.tag();
+        if t == 43 { return String.from("simple"); }
+        if t == 45 || t == 33 { return String.from("error"); }
+        if t == 58 { return String.from("integer"); }
+        if t == 36 { return String.from("bulk"); }
+        if t == 42 { return String.from("array"); }
+        if t == 35 { return String.from("boolean"); }
+        if t == 44 { return String.from("double"); }
+        if t == 40 { return String.from("bignum"); }
+        if t == 61 { return String.from("verbatim"); }
+        if t == 37 { return String.from("map"); }
+        if t == 126 { return String.from("set"); }
+        if t == 62 { return String.from("push"); }
+        String.from("null")
+    }
+
+    pub fn is_null(&self) -> bool { self.tag() == 95 }
+    pub fn is_error(&self) -> bool { self.tag() == 45 || self.tag() == 33 }
+
+    // The bytes of a string, error or number; empty for the rest.
+    pub fn bytes(&self) -> Vec<u8> {
+        let n = self.nodes[self.at];
+        let mut out: Vec<u8> = Vec.new();
+        let mut i = n.start;
+        while i < n.end {
+            out.push(self.pool[i]);
+            i += 1;
+        }
+        out
+    }
+
+    // `bytes` as text; what is not UTF-8 becomes U+FFFD.
+    pub fn text(&self) -> String { bytes.text(self.bytes()) }
+
+    // An integer, a boolean (0 or 1), or a string that spells an integer.
+    pub fn int(&self) -> Option<i64> {
+        let t = self.tag();
+        if t == 58 || t == 35 { return Option.Some(self.nodes[self.at].number); }
+        text.to_i64(self.text())
+    }
+
+    // The number of items of an array, map (keys and values), set or push.
+    pub fn len(&self) -> u64 { self.nodes[self.at].count }
+
+    // A copy of item `i`, or a null reply when there is none. It copies that
+    // item only, so walking a long reply stays quick.
+    pub fn item(&self, i: u64) -> Reply {
+        let top = self.nodes[self.at];
+        if i >= top.count { return null_reply(); }
+        let start = self.kids[top.first + i];
+        let mut nodes = Vec.from([self.nodes[start]]);
+        let mut source = Vec.from([start]);
+        let mut kids: Vec<u64> = Vec.new();
+        let mut pool: Vec<u8> = Vec.new();
+        let mut done: u64 = 0;
+        while done < source.len() {
+            let n = self.nodes[source[done]];
+            let from = pool.len();
+            let mut k = n.start;
+            while k < n.end {
+                pool.push(self.pool[k]);
+                k += 1;
+            }
+            let first = kids.len();
+            let mut c: u64 = 0;
+            while c < n.count {
+                let child = self.kids[n.first + c];
+                kids.push(nodes.len());
+                source.push(child);
+                nodes.push(self.nodes[child]);
+                c += 1;
+            }
+            nodes[done] = Node { tag: n.tag, number: n.number, start: from, end: pool.len(), first: first, count: n.count };
+            done += 1;
+        }
+        Reply { nodes: nodes, kids: kids, pool: pool, at: 0 }
+    }
+}
+
+// ---- reading ----
+
+fn parse_int(line: Vec<u8>) -> Option<i64> {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < line.len() {
+        let c = line[i];
+        if !((c >= 48 && c <= 57) || (c == 45 && i == 0)) { return Option.None; }
+        s.push(c as char);
+        i += 1;
+    }
+    text.to_i64(s)
+}
+
+struct Wire {
+    conn: net.Conn,
+    buf: Vec<u8>,
+    pos: u64,
+    // `time.ticks_ms` by which the reply must be complete; -1 for no limit.
+    deadline: i64,
+    max_reply: u64,
+    used: u64,
+    items: u64,
+    nodes: Vec<Node>,
+    kids: Vec<u64>,
+    pool: Vec<u8>,
+}
+
+fn wire(conn: net.Conn, max_reply: u64) -> Wire {
+    Wire { conn: conn, buf: Vec.new(), pos: 0, deadline: -1, max_reply: max_reply, used: 0, items: 0, nodes: Vec.new(), kids: Vec.new(), pool: Vec.new() }
+}
+
+impl Wire {
+    fn limit(&mut self, timeout_ms: i64) {
+        self.deadline = -1;
+        if timeout_ms >= 0 { self.deadline = time.ticks_ms() + timeout_ms; }
+    }
+
+    fn fill(&mut self) -> Result<bool, String> {
+        if self.pos < self.buf.len() { return Result.Ok(true); }
+        if !self.conn.ok { return Result.Err(String.from("the reply is incomplete")); }
+        let mut wait: i64 = -1;
+        if self.deadline >= 0 {
+            wait = self.deadline - time.ticks_ms();
+            if wait < 0 { return Result.Err(String.from("timed out")); }
+        }
+        let d = self.conn.read(65536, wait);
+        if d.timed_out { return Result.Err(String.from("timed out")); }
+        if !d.ok { return Result.Err(String.from("the connection failed")); }
+        if d.closed { return Result.Err(String.from("the server closed the connection")); }
+        self.buf = d.bytes;
+        self.pos = 0;
+        Result.Ok(true)
+    }
+
+    fn byte(&mut self) -> Result<u8, String> {
+        self.fill()?;
+        let b = self.buf[self.pos];
+        self.pos += 1;
+        Result.Ok(b)
+    }
+
+    fn charge(&mut self, n: u64) -> Result<bool, String> {
+        if n > self.max_reply || self.used > self.max_reply - n { return Result.Err(String.from("the reply is larger than max_reply")); }
+        self.used += n;
+        Result.Ok(true)
+    }
+
+    // A line without its CR LF.
+    fn line(&mut self) -> Result<Vec<u8>, String> {
+        let mut out: Vec<u8> = Vec.new();
+        loop {
+            let b = self.byte()?;
+            if b == 13 { break; }
+            if b == 10 || out.len() >= max_line() { return Result.Err(String.from("bad reply line")); }
+            out.push(b);
+        }
+        if self.byte()? != 10 { return Result.Err(String.from("bad reply line")); }
+        self.charge(out.len())?;
+        Result.Ok(out)
+    }
+
+    fn number(&mut self) -> Result<i64, String> {
+        match parse_int(self.line()?) {
+            Option.Some(n) => Result.Ok(n),
+            Option.None => Result.Err(String.from("bad number in reply")),
+        }
+    }
+
+    fn add(&mut self, n: Node) -> u64 {
+        self.nodes.push(n);
+        self.nodes.len() - 1
+    }
+
+    fn keep(&mut self, tag: u8, number: i64, line: Vec<u8>) -> u64 {
+        let start = self.pool.len();
+        let mut i: u64 = 0;
+        while i < line.len() {
+            self.pool.push(line[i]);
+            i += 1;
+        }
+        self.add(Node { tag: tag, number: number, start: start, end: self.pool.len(), first: 0, count: 0 })
+    }
+
+    fn blob(&mut self, tag: u8, length: u64) -> Result<u64, String> {
+        self.charge(length)?;
+        let start = self.pool.len();
+        let mut left = length;
+        while left > 0 {
+            self.fill()?;
+            while left > 0 && self.pos < self.buf.len() {
+                self.pool.push(self.buf[self.pos]);
+                self.pos += 1;
+                left -= 1;
+            }
+        }
+        if self.byte()? != 13 || self.byte()? != 10 { return Result.Err(String.from("bad string length in reply")); }
+        let mut from = start;
+        // A verbatim string starts with its format, such as `txt:`.
+        if tag == 61 {
+            if length < 4 { return Result.Err(String.from("bad verbatim string")); }
+            from += 4;
+        }
+        Result.Ok(self.add(Node { tag: tag, number: 0, start: from, end: self.pool.len(), first: 0, count: 0 }))
+    }
+
+    // One value of any kind; the result is its node.
+    fn value(&mut self, depth: u64) -> Result<u64, String> {
+        self.items += 1;
+        if self.items > max_items() { return Result.Err(String.from("the reply has too many items")); }
+        let t = self.byte()?;
+        // + - : , (
+        if t == 43 || t == 45 || t == 44 || t == 40 {
+            let l = self.line()?;
+            return Result.Ok(self.keep(t, 0, l));
+        }
+        if t == 58 {
+            let l = self.line()?;
+            match parse_int(l) {
+                Option.Some(n) => { return Result.Ok(self.keep(t, n, l)); }
+                Option.None => { return Result.Err(String.from("bad number in reply")); }
+            }
+        }
+        // # boolean
+        if t == 35 {
+            let l = self.line()?;
+            if l.len() != 1 || (l[0] != 116 && l[0] != 102) { return Result.Err(String.from("bad boolean in reply")); }
+            let mut n: i64 = 0;
+            if l[0] == 116 { n = 1; }
+            return Result.Ok(self.keep(t, n, l));
+        }
+        // _ null
+        if t == 95 {
+            if self.line()?.len() != 0 { return Result.Err(String.from("bad null in reply")); }
+            return Result.Ok(self.add(null_node()));
+        }
+        // $ bulk, ! blob error, = verbatim
+        if t == 36 || t == 33 || t == 61 {
+            let n = self.number()?;
+            if n == -1 && t == 36 { return Result.Ok(self.add(null_node())); }
+            if n < 0 { return Result.Err(String.from("bad string length in reply")); }
+            return self.blob(t, n as u64);
+        }
+        // * array, % map, ~ set, > push, | attribute
+        if t == 42 || t == 37 || t == 126 || t == 62 || t == 124 {
+            let n = self.number()?;
+            if n == -1 && t == 42 { return Result.Ok(self.add(null_node())); }
+            if n < 0 { return Result.Err(String.from("bad item count in reply")); }
+            if n as u64 > max_items() { return Result.Err(String.from("the reply has too many items")); }
+            if depth >= max_depth() { return Result.Err(String.from("the reply is nested too deeply")); }
+            let mut count = n as u64;
+            if t == 37 || t == 124 { count = count * 2; }
+            let mut mine: Vec<u64> = Vec.new();
+            let mut i: u64 = 0;
+            while i < count {
+                mine.push(self.value(depth + 1)?);
+                i += 1;
+            }
+            // An attribute only describes the value after it; skip it.
+            if t == 124 { return self.value(depth + 1); }
+            return Result.Ok(self.gather(t, mine));
+        }
+        Result.Err(String.from("unknown reply type (is this a Redis server, without TLS?)"))
+    }
+
+    fn gather(&mut self, tag: u8, mine: Vec<u64>) -> u64 {
+        let first = self.kids.len();
+        let mut i: u64 = 0;
+        while i < mine.len() {
+            self.kids.push(mine[i]);
+            i += 1;
+        }
+        self.add(Node { tag: tag, number: 0, start: 0, end: 0, first: first, count: mine.len() })
+    }
+
+    fn clear(&mut self) {
+        self.nodes = Vec.new();
+        self.kids = Vec.new();
+        self.pool = Vec.new();
+    }
+
+    // The next reply that is not an out-of-band push, unless `pushes`.
+    fn next_value(&mut self, timeout_ms: i64, pushes: bool) -> Result<u64, String> {
+        self.limit(timeout_ms);
+        loop {
+            self.used = 0;
+            self.items = 0;
+            let id = self.value(0)?;
+            if pushes || self.nodes[id].tag != 62 { return Result.Ok(id); }
+        }
+        Result.Err(String.new())
+    }
+
+    fn reply(&mut self, id: u64) -> Reply {
+        let r = Reply { nodes: self.nodes, kids: self.kids, pool: self.pool, at: id };
+        self.clear();
+        r
+    }
+
+    // `count` replies as one array.
+    fn replies(&mut self, count: u64, timeout_ms: i64) -> Result<Reply, String> {
+        self.clear();
+        let mut mine: Vec<u64> = Vec.new();
+        while mine.len() < count { mine.push(self.next_value(timeout_ms, false)?); }
+        let id = self.gather(42, mine);
+        Result.Ok(self.reply(id))
+    }
+
+    fn close(&mut self) {
+        self.conn.close();
+        self.buf = Vec.new();
+        self.pos = 0;
+    }
+}
+
+// Read one reply from bytes: for tests and for tools that hold RESP data.
+pub fn decode(data: Vec<u8>) -> Result<Reply, String> {
+    let mut closed = net.connect(String.new(), 0);
+    closed.close();
+    let mut w = wire(closed, 67108864);
+    w.buf = data;
+    match w.next_value(-1, true) {
+        Result.Err(why) => Result.Err("redis: {why}"),
+        Result.Ok(id) => {
+            if w.pos != w.buf.len() { return Result.Err(String.from("redis: bytes left after the reply")); }
+            Result.Ok(w.reply(id))
+        }
+    }
+}
+
+// ---- writing ----
+
+pub fn args(words: Vec<String>) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec.new();
+    let mut i: u64 = 0;
+    while i < words.len() {
+        out.push(bytes.of(words[i]));
+        i += 1;
+    }
+    out
+}
+
+// Commands that change what a connection is, so a reconnect would lose them
+// or replies would stop matching commands.
+fn refusal(words: Vec<Vec<u8>>, in_pipeline: bool) -> String {
+    if words.len() == 0 { return String.from("redis: a command needs a name"); }
+    let verb = text.upper_ascii(bytes.text(words[0]));
+    let mut no = String.from(" AUTH HELLO SELECT RESET QUIT SUBSCRIBE PSUBSCRIBE SSUBSCRIBE UNSUBSCRIBE PUNSUBSCRIBE SUNSUBSCRIBE MONITOR SYNC PSYNC ");
+    if in_pipeline { no.push_str("WATCH UNWATCH MULTI EXEC DISCARD "); }
+    let padded: String = " {verb} ";
+    let mut reply_off = false;
+    if words.len() > 1 && verb == String.from("CLIENT") { reply_off = text.upper_ascii(bytes.text(words[1])) == String.from("REPLY"); }
+    if text.contains(no, padded) || text.contains(verb, String.from(" ")) || reply_off {
+        return "redis: {verb} cannot be sent this way (see Options, subscriber and transaction)";
+    }
+    String.new()
+}
+
+// Commands to send together. Also the encoder: every argument is sent with
+// its length, so no value can be read as part of the protocol.
+pub struct Pipeline {
+    data: Vec<u8>,
+    count: u64,
+    error: String,
+}
+
+pub fn pipeline() -> Pipeline { Pipeline { data: Vec.new(), count: 0, error: String.new() } }
+
+impl Pipeline {
+    fn head(&mut self, tag: u8, n: u64) {
+        self.data.push(tag);
+        let digits: String = "{n}";
+        let mut i: u64 = 0;
+        while i < digits.len() {
+            self.data.push(digits.byte(i));
+            i += 1;
+        }
+        self.data.push(13);
+        self.data.push(10);
+    }
+
+    fn push(&mut self, words: Vec<Vec<u8>>) {
+        self.head(42, words.len());
+        let mut i: u64 = 0;
+        while i < words.len() {
+            let word = words[i];
+            self.head(36, word.len());
+            let mut k: u64 = 0;
+            while k < word.len() {
+                self.data.push(word[k]);
+                k += 1;
+            }
+            self.data.push(13);
+            self.data.push(10);
+            i += 1;
+        }
+        self.count += 1;
+    }
+
+    pub fn add(&mut self, words: Vec<String>) { self.add_bytes(args(words)); }
+
+    // A refused command makes `run` and `transaction` fail without sending.
+    pub fn add_bytes(&mut self, words: Vec<Vec<u8>>) {
+        let why = refusal(words, true);
+        if why.len() > 0 { self.error = why; } else { self.push(words); }
+    }
+
+    pub fn len(&self) -> u64 { self.count }
+}
+
+// The bytes a command is sent as.
+pub fn encode(words: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut p = pipeline();
+    p.push(words);
+    p.data
+}
+
+// ---- connecting ----
+
+// The first word of a server error, such as WRONGPASS.
+fn code(message: String) -> String {
+    let parts = text.split(message, String.from(" "));
+    parts[0]
+}
+
+fn greet(w: Wire, o: Options, words: Vec<String>) -> Result<Wire, String> {
+    let mut wr = w;
+    let name = words[0];
+    if !wr.conn.write(encode(args(words))) { return Result.Err("redis: the connection failed during {name}"); }
+    match wr.replies(1, o.timeout_ms) {
+        Result.Err(why) => { wr.close(); return Result.Err("redis: {why} during {name}"); }
+        Result.Ok(all) => {
+            let r = all.item(0);
+            if r.is_error() {
+                wr.close();
+                let mut why = r.text();
+                // Some servers repeat the arguments: keep only the code.
+                if o.password.len() > 0 && name != String.from("SELECT") { why = code(why); }
+                return Result.Err("redis: {name} was refused: {why}");
+            }
+        }
+    }
+    Result.Ok(wr)
+}
+
+fn dial(o: Options) -> Result<Wire, String> {
+    let c = net.connect(o.host, o.port);
+    if !c.ok { return Result.Err("redis: cannot connect to {o.host}:{o.port}"); }
+    let mut w = wire(c, o.max_reply);
+    let mut user = o.user;
+    if user.len() == 0 { user = String.from("default"); }
+    if o.resp3 {
+        let mut hello = Vec.from([String.from("HELLO"), String.from("3")]);
+        if o.password.len() > 0 {
+            hello.push(String.from("AUTH"));
+            hello.push(user);
+            hello.push(o.password);
+        }
+        w = greet(w, o, hello)?;
+    } else if o.password.len() > 0 {
+        let mut auth = Vec.from([String.from("AUTH")]);
+        if o.user.len() > 0 { auth.push(o.user); }
+        auth.push(o.password);
+        w = greet(w, o, auth)?;
+    }
+    if o.db > 0 {
+        let db = o.db;
+        w = greet(w, o, Vec.from([String.from("SELECT"), "{db}"]))?;
+    }
+    Result.Ok(w)
+}
+
+// ---- helper results ----
+
+pub struct Pair { pub name: String, pub value: String }
+pub struct Scored { pub member: String, pub score: f64 }
+
+// One step of a SCAN. Continue with `cursor` until `done()`.
+pub struct Page { pub cursor: String, pub items: Vec<String> }
+
+impl Page {
+    pub fn done(&self) -> bool { self.cursor == String.from("0") }
+}
+
+pub struct Lock { pub key: String, pub token: String }
+
+pub enum Condition { Always, IfAbsent, IfExists }
+
+fn unexpected() -> String { String.from("redis: unexpected reply") }
+
+fn as_int(r: Reply) -> Result<i64, String> {
+    match r.int() {
+        Option.Some(n) => Result.Ok(n),
+        Option.None => Result.Err(unexpected()),
+    }
+}
+
+fn as_count(r: Reply) -> Result<u64, String> {
+    let n = as_int(r)?;
+    if n < 0 { return Result.Err(unexpected()); }
+    Result.Ok(n as u64)
+}
+
+fn as_text(r: Reply) -> Result<String, String> {
+    let b = r.bytes();
+    if !bytes.is_utf8(b) { return Result.Err(String.from("redis: the value is not UTF-8 text; use get_bytes or command_bytes")); }
+    Result.Ok(bytes.text(b))
+}
+
+fn as_maybe(r: Reply) -> Result<Option<String>, String> {
+    if r.is_null() { return Result.Ok(Option.None); }
+    Result.Ok(Option.Some(as_text(r)?))
+}
+
+fn as_list(r: Reply) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec.new();
+    let n = r.len();
+    let mut i: u64 = 0;
+    while i < n {
+        out.push(as_text(r.item(i))?);
+        i += 1;
+    }
+    Result.Ok(out)
+}
+
+fn as_score(r: Reply) -> Result<f64, String> {
+    let s = r.text();
+    let one: f64 = 1.0;
+    let zero: f64 = 0.0;
+    if s == String.from("inf") || s == String.from("+inf") { return Result.Ok(one / zero); }
+    if s == String.from("-inf") { return Result.Ok(-one / zero); }
+    let d = json.parse(s);
+    if !d.ok { return Result.Err(unexpected()); }
+    Result.Ok(d.as_float(d.root()))
+}
+
+fn one_of(word: String, rest: Vec<String>) -> Vec<String> {
+    let mut out = Vec.from([word]);
+    let mut i: u64 = 0;
+    while i < rest.len() {
+        out.push(rest[i]);
+        i += 1;
+    }
+    out
+}
+
+fn keyed(word: String, key: String, rest: Vec<String>) -> Vec<String> {
+    let mut out = Vec.from([word, key]);
+    let mut i: u64 = 0;
+    while i < rest.len() {
+        out.push(rest[i]);
+        i += 1;
+    }
+    out
+}
+
+// ---- the client ----
+
+pub struct Client {
+    options: Options,
+    wire: Wire,
+    watching: bool,
+    in_multi: bool,
+    // The connection died while `watching` or `in_multi`: going on over a new
+    // one would run the rest of the transaction unguarded.
+    lost: bool,
+}
+
+pub fn connect(o: Options) -> Result<Client, String> {
+    let w = dial(o)?;
+    Result.Ok(Client { options: o, wire: w, watching: false, in_multi: false, lost: false })
+}
+
+impl Client {
+    pub fn connected(&self) -> bool { self.wire.conn.ok }
+
+    pub fn close(&mut self) {
+        self.wire.close();
+        self.watching = false;
+        self.in_multi = false;
+        self.lost = false;
+    }
+
+    fn drop_connection(&mut self) {
+        self.wire.close();
+        if self.watching || self.in_multi { self.lost = true; }
+    }
+
+    // Before anything is sent: a dead or confused connection is replaced here,
+    // which is safe because nothing of the new command has left.
+    fn ready(&mut self) -> Result<bool, String> {
+        if self.wire.conn.ok {
+            let mut stale = self.wire.pos < self.wire.buf.len();
+            if !stale { stale = !self.wire.conn.read(1, 0).timed_out; }
+            if stale { self.drop_connection(); }
+        } else if self.watching || self.in_multi {
+            self.lost = true;
+        }
+        if self.lost {
+            return Result.Err(String.from("redis: the connection was lost during WATCH or MULTI; nothing was sent. Call unwatch() and start again"));
+        }
+        if !self.wire.conn.ok { self.wire = dial(self.options)?; }
+        Result.Ok(true)
+    }
+
+    fn exchange(&mut self, data: Vec<u8>, count: u64, timeout_ms: i64) -> Result<Reply, String> {
+        self.ready()?;
+        let mut why = String.from("sending failed");
+        if self.wire.conn.write(data) {
+            match self.wire.replies(count, timeout_ms) {
+                Result.Ok(all) => { return Result.Ok(all); }
+                Result.Err(e) => { why = e; }
+            }
+        }
+        self.drop_connection();
+        Result.Err("redis: {why}; the connection was closed and the command may or may not have run")
+    }
+
+    // Send one command and wait up to `timeout_ms` for its reply. A server
+    // error is returned as `Err`, starting with its code (`WRONGTYPE ...`).
+    pub fn command_wait(&mut self, words: Vec<Vec<u8>>, timeout_ms: i64) -> Result<Reply, String> {
+        let why = refusal(words, false);
+        if why.len() > 0 { return Result.Err(why); }
+        let verb = text.upper_ascii(bytes.text(words[0]));
+        let all = self.exchange(encode(words), 1, timeout_ms)?;
+        let r = all.item(0);
+        if verb == String.from("EXEC") || verb == String.from("DISCARD") {
+            self.watching = false;
+            self.in_multi = false;
+        }
+        if r.is_error() { return Result.Err(r.text()); }
+        if verb == String.from("WATCH") { self.watching = true; }
+        if verb == String.from("UNWATCH") && !self.in_multi { self.watching = false; }
+        if verb == String.from("MULTI") { self.in_multi = true; }
+        Result.Ok(r)
+    }
+
+    pub fn command_bytes(&mut self, words: Vec<Vec<u8>>) -> Result<Reply, String> {
+        self.command_wait(words, self.options.timeout_ms)
+    }
+
+    pub fn command(&mut self, words: Vec<String>) -> Result<Reply, String> { self.command_bytes(args(words)) }
+
+    // Send all of a pipeline, then read one reply per command. A command that
+    // failed has an error item; the others still ran.
+    pub fn run(&mut self, p: Pipeline) -> Result<Reply, String> {
+        if p.error.len() > 0 { return Result.Err(p.error); }
+        self.exchange(p.data, p.count, self.options.timeout_ms)
+    }
+
+    pub fn watch(&mut self, keys: Vec<String>) -> Result<bool, String> {
+        self.command(one_of(String.from("WATCH"), keys))?;
+        Result.Ok(true)
+    }
+
+    // Forget watched keys (and an open MULTI). Also the way on after the
+    // connection was lost during a transaction.
+    pub fn unwatch(&mut self) -> Result<bool, String> {
+        if self.lost || !self.wire.conn.ok {
+            self.wire.close();
+            self.lost = false;
+            self.watching = false;
+            self.in_multi = false;
+            return Result.Ok(true);
+        }
+        if self.in_multi { self.command(Vec.from([String.from("DISCARD")]))?; }
+        if self.watching { self.command(Vec.from([String.from("UNWATCH")]))?; }
+        Result.Ok(true)
+    }
+
+    // MULTI, the pipeline, EXEC. The result is the array of EXEC replies, or
+    // null when a watched key changed and nothing ran.
+    pub fn transaction(&mut self, p: Pipeline) -> Result<Reply, String> {
+        if p.error.len() > 0 { return Result.Err(p.error); }
+        if self.in_multi { return Result.Err(String.from("redis: a MULTI is already open")); }
+        // MULTI goes alone: were it refused, the commands would run one by one.
+        self.command(Vec.from([String.from("MULTI")]))?;
+        let mut body = p;
+        body.push(args(Vec.from([String.from("EXEC")])));
+        let watched = self.watching;
+        let mut all = null_reply();
+        match self.exchange(body.data, body.count, self.options.timeout_ms) {
+            Result.Ok(got) => { all = got; }
+            Result.Err(why) => {
+                // Without WATCH there is nothing left to guard once this failed.
+                if !watched {
+                    self.lost = false;
+                    self.in_multi = false;
+                }
+                return Result.Err(why);
+            }
+        }
+        self.watching = false;
+        self.in_multi = false;
+        let last = all.item(all.len() - 1);
+        if last.is_error() {
+            let mut why = last.text();
+            let mut i: u64 = 0;
+            while i + 1 < all.len() {
+                let r = all.item(i);
+                if r.is_error() {
+                    let first = r.text();
+                    why = "{why} ({first})";
+                    break;
+                }
+                i += 1;
+            }
+            return Result.Err(why);
+        }
+        Result.Ok(last)
+    }
+
+    // ---- strings and keys ----
+
+    pub fn ping(&mut self) -> Result<bool, String> {
+        self.command(Vec.from([String.from("PING")]))?;
+        Result.Ok(true)
+    }
+
+    fn one(&mut self, verb: str, key: String) -> Result<Reply, String> {
+        self.command(Vec.from([String.from(verb), key]))
+    }
+
+    fn two(&mut self, verb: str, key: String, x: String) -> Result<Reply, String> {
+        self.command(Vec.from([String.from(verb), key, x]))
+    }
+
+    fn three(&mut self, verb: str, key: String, x: String, y: String) -> Result<Reply, String> {
+        self.command(Vec.from([String.from(verb), key, x, y]))
+    }
+
+    fn many(&mut self, verb: str, key: String, rest: Vec<String>) -> Result<Reply, String> {
+        self.command(keyed(String.from(verb), key, rest))
+    }
+
+    pub fn get(&mut self, key: String) -> Result<Option<String>, String> { as_maybe(self.one("GET", key)?) }
+
+    pub fn get_bytes(&mut self, key: String) -> Result<Option<Vec<u8>>, String> {
+        let r = self.one("GET", key)?;
+        if r.is_null() { return Result.Ok(Option.None); }
+        Result.Ok(Option.Some(r.bytes()))
+    }
+
+    pub fn mget(&mut self, keys: Vec<String>) -> Result<Vec<Option<String>>, String> {
+        let r = self.command(one_of(String.from("MGET"), keys))?;
+        let mut out: Vec<Option<String>> = Vec.new();
+        let n = r.len();
+        let mut i: u64 = 0;
+        while i < n {
+            out.push(as_maybe(r.item(i))?);
+            i += 1;
+        }
+        Result.Ok(out)
+    }
+
+    pub fn set(&mut self, key: String, value: String) -> Result<bool, String> {
+        self.two("SET", key, value)?;
+        Result.Ok(true)
+    }
+
+    // `ttl_ms` 0 for no expiry. False when the condition kept it from writing.
+    pub fn set_with(&mut self, key: String, value: Vec<u8>, ttl_ms: u64, condition: Condition) -> Result<bool, String> {
+        let mut words = args(Vec.from([String.from("SET"), key]));
+        words.push(value);
+        if ttl_ms > 0 {
+            words.push(bytes.of(String.from("PX")));
+            words.push(bytes.of("{ttl_ms}"));
+        }
+        match condition {
+            Condition.Always => {}
+            Condition.IfAbsent => { words.push(bytes.of(String.from("NX"))); }
+            Condition.IfExists => { words.push(bytes.of(String.from("XX"))); }
+        }
+        let r = self.command_bytes(words)?;
+        Result.Ok(!r.is_null())
+    }
+
+    pub fn incr(&mut self, key: String) -> Result<i64, String> { as_int(self.one("INCR", key)?) }
+    pub fn incr_by(&mut self, key: String, n: i64) -> Result<i64, String> { as_int(self.two("INCRBY", key, "{n}")?) }
+
+    // How many of the keys existed.
+    pub fn del(&mut self, keys: Vec<String>) -> Result<u64, String> { as_count(self.command(one_of(String.from("DEL"), keys))?) }
+
+    pub fn exists(&mut self, key: String) -> Result<bool, String> { Result.Ok(as_int(self.one("EXISTS", key)?)? == 1) }
+    pub fn expire(&mut self, key: String, seconds: i64) -> Result<bool, String> { Result.Ok(as_int(self.two("EXPIRE", key, "{seconds}")?)? == 1) }
+    // Seconds left; -1 for no expiry, -2 for no such key.
+    pub fn ttl(&mut self, key: String) -> Result<i64, String> { as_int(self.one("TTL", key)?) }
+    pub fn persist(&mut self, key: String) -> Result<bool, String> { Result.Ok(as_int(self.one("PERSIST", key)?)? == 1) }
+    // "string", "list", "set", "zset", "hash", "stream" or "none".
+    pub fn key_type(&mut self, key: String) -> Result<String, String> { as_text(self.one("TYPE", key)?) }
+
+    // ---- hashes ----
+
+    // True when the field is new.
+    pub fn hset(&mut self, key: String, field: String, value: String) -> Result<bool, String> { Result.Ok(as_int(self.three("HSET", key, field, value)?)? == 1) }
+    pub fn hget(&mut self, key: String, field: String) -> Result<Option<String>, String> { as_maybe(self.two("HGET", key, field)?) }
+    pub fn hdel(&mut self, key: String, fields: Vec<String>) -> Result<u64, String> { as_count(self.many("HDEL", key, fields)?) }
+    pub fn hincr_by(&mut self, key: String, field: String, n: i64) -> Result<i64, String> { as_int(self.three("HINCRBY", key, field, "{n}")?) }
+
+    pub fn hgetall(&mut self, key: String) -> Result<Vec<Pair>, String> {
+        let r = self.one("HGETALL", key)?;
+        let mut out: Vec<Pair> = Vec.new();
+        let n = r.len();
+        let mut i: u64 = 0;
+        while i + 1 < n {
+            out.push(Pair { name: as_text(r.item(i))?, value: as_text(r.item(i + 1))? });
+            i += 2;
+        }
+        Result.Ok(out)
+    }
+
+    // ---- lists ----
+
+    // The length of the list afterwards.
+    pub fn lpush(&mut self, key: String, values: Vec<String>) -> Result<u64, String> { as_count(self.many("LPUSH", key, values)?) }
+    pub fn rpush(&mut self, key: String, values: Vec<String>) -> Result<u64, String> { as_count(self.many("RPUSH", key, values)?) }
+    pub fn lpop(&mut self, key: String) -> Result<Option<String>, String> { as_maybe(self.one("LPOP", key)?) }
+    pub fn rpop(&mut self, key: String) -> Result<Option<String>, String> { as_maybe(self.one("RPOP", key)?) }
+    pub fn llen(&mut self, key: String) -> Result<u64, String> { as_count(self.one("LLEN", key)?) }
+    // Both ends are included; -1 is the last element.
+    pub fn lrange(&mut self, key: String, start: i64, stop: i64) -> Result<Vec<String>, String> { as_list(self.three("LRANGE", key, "{start}", "{stop}")?) }
+
+    fn blocking_pop(&mut self, verb: str, keys: Vec<String>, wait_seconds: u64) -> Result<Option<Pair>, String> {
+        let mut words = one_of(String.from(verb), keys);
+        words.push("{wait_seconds}");
+        let mut limit: i64 = -1;
+        if wait_seconds > 0 && self.options.timeout_ms >= 0 { limit = wait_seconds as i64 * 1000 + self.options.timeout_ms; }
+        let r = self.command_wait(args(words), limit)?;
+        if r.is_null() { return Result.Ok(Option.None); }
+        Result.Ok(Option.Some(Pair { name: as_text(r.item(0))?, value: as_text(r.item(1))? }))
+    }
+
+    // Wait for an element of any of the lists; `name` is the key it came
+    // from. `wait_seconds` 0 waits for ever.
+    pub fn blpop(&mut self, keys: Vec<String>, wait_seconds: u64) -> Result<Option<Pair>, String> { self.blocking_pop("BLPOP", keys, wait_seconds) }
+    pub fn brpop(&mut self, keys: Vec<String>, wait_seconds: u64) -> Result<Option<Pair>, String> { self.blocking_pop("BRPOP", keys, wait_seconds) }
+
+    // ---- sets ----
+
+    pub fn sadd(&mut self, key: String, members: Vec<String>) -> Result<u64, String> { as_count(self.many("SADD", key, members)?) }
+    pub fn srem(&mut self, key: String, members: Vec<String>) -> Result<u64, String> { as_count(self.many("SREM", key, members)?) }
+    pub fn sismember(&mut self, key: String, member: String) -> Result<bool, String> { Result.Ok(as_int(self.two("SISMEMBER", key, member)?)? == 1) }
+    pub fn smembers(&mut self, key: String) -> Result<Vec<String>, String> { as_list(self.one("SMEMBERS", key)?) }
+    pub fn scard(&mut self, key: String) -> Result<u64, String> { as_count(self.one("SCARD", key)?) }
+
+    // ---- sorted sets ----
+
+    // True when the member is new.
+    pub fn zadd(&mut self, key: String, score: f64, member: String) -> Result<bool, String> { Result.Ok(as_int(self.three("ZADD", key, "{score}", member)?)? == 1) }
+    pub fn zincr_by(&mut self, key: String, n: f64, member: String) -> Result<f64, String> { as_score(self.three("ZINCRBY", key, "{n}", member)?) }
+    pub fn zrem(&mut self, key: String, members: Vec<String>) -> Result<u64, String> { as_count(self.many("ZREM", key, members)?) }
+    pub fn zcard(&mut self, key: String) -> Result<u64, String> { as_count(self.one("ZCARD", key)?) }
+
+    pub fn zscore(&mut self, key: String, member: String) -> Result<Option<f64>, String> {
+        let r = self.two("ZSCORE", key, member)?;
+        if r.is_null() { return Result.Ok(Option.None); }
+        Result.Ok(Option.Some(as_score(r)?))
+    }
+
+    // The place of a member counted from the lowest score, from 0.
+    pub fn zrank(&mut self, key: String, member: String) -> Result<Option<u64>, String> {
+        let r = self.two("ZRANK", key, member)?;
+        if r.is_null() { return Result.Ok(Option.None); }
+        Result.Ok(Option.Some(as_count(r)?))
+    }
+
+    pub fn zrange(&mut self, key: String, start: i64, stop: i64) -> Result<Vec<String>, String> { as_list(self.three("ZRANGE", key, "{start}", "{stop}")?) }
+
+    pub fn zrange_with_scores(&mut self, key: String, start: i64, stop: i64) -> Result<Vec<Scored>, String> {
+        let r = self.command(Vec.from([String.from("ZRANGE"), key, "{start}", "{stop}", String.from("WITHSCORES")]))?;
+        // RESP2 answers flat, RESP3 with one pair per member.
+        let nested = r.item(0).len() == 2;
+        let mut out: Vec<Scored> = Vec.new();
+        let n = r.len();
+        let mut i: u64 = 0;
+        while i < n {
+            if nested {
+                let pair = r.item(i);
+                out.push(Scored { member: as_text(pair.item(0))?, score: as_score(pair.item(1))? });
+                i += 1;
+            } else {
+                out.push(Scored { member: as_text(r.item(i))?, score: as_score(r.item(i + 1))? });
+                i += 2;
+            }
+        }
+        Result.Ok(out)
+    }
+
+    // ---- scanning ----
+
+    fn page(&mut self, words: Vec<String>, pattern: String, count: u64) -> Result<Page, String> {
+        let mut all = words;
+        if pattern.len() > 0 {
+            all.push(String.from("MATCH"));
+            all.push(pattern);
+        }
+        if count > 0 {
+            all.push(String.from("COUNT"));
+            all.push("{count}");
+        }
+        let r = self.command(all)?;
+        if r.len() != 2 { return Result.Err(unexpected()); }
+        Result.Ok(Page { cursor: as_text(r.item(0))?, items: as_list(r.item(1))? })
+    }
+
+    // Start with cursor "0". An empty pattern and a count of 0 are left out.
+    pub fn scan(&mut self, cursor: String, pattern: String, count: u64) -> Result<Page, String> { self.page(Vec.from([String.from("SCAN"), cursor]), pattern, count) }
+    // Items alternate field and value.
+    pub fn hscan(&mut self, key: String, cursor: String, pattern: String, count: u64) -> Result<Page, String> { self.page(Vec.from([String.from("HSCAN"), key, cursor]), pattern, count) }
+    pub fn sscan(&mut self, key: String, cursor: String, pattern: String, count: u64) -> Result<Page, String> { self.page(Vec.from([String.from("SSCAN"), key, cursor]), pattern, count) }
+    // Items alternate member and score.
+    pub fn zscan(&mut self, key: String, cursor: String, pattern: String, count: u64) -> Result<Page, String> { self.page(Vec.from([String.from("ZSCAN"), key, cursor]), pattern, count) }
+
+    // Every key matching `pattern`, once each, by a full SCAN. An error when
+    // there are more than `limit`.
+    pub fn keys(&mut self, pattern: String, limit: u64) -> Result<Vec<String>, String> {
+        let mut seen: set.Set<String> = set.new();
+        let mut out: Vec<String> = Vec.new();
+        let mut cursor = String.from("0");
+        loop {
+            let page = self.scan(cursor, pattern, 512)?;
+            let mut i: u64 = 0;
+            while i < page.items.len() {
+                if seen.insert(page.items[i]) {
+                    if out.len() >= limit { return Result.Err(String.from("redis: more keys than the limit")); }
+                    out.push(page.items[i]);
+                }
+                i += 1;
+            }
+            if page.done() { break; }
+            cursor = page.cursor;
+        }
+        Result.Ok(out)
+    }
+
+    // ---- publishing, scripts and locks ----
+
+    // How many subscribers got the message.
+    pub fn publish(&mut self, channel: String, message: String) -> Result<u64, String> { as_count(self.two("PUBLISH", channel, message)?) }
+
+    pub fn eval(&mut self, script: String, keys: Vec<String>, arguments: Vec<String>) -> Result<Reply, String> {
+        let n = keys.len();
+        let mut words = Vec.from([String.from("EVAL"), script, "{n}"]);
+        let mut i: u64 = 0;
+        while i < keys.len() {
+            words.push(keys[i]);
+            i += 1;
+        }
+        i = 0;
+        while i < arguments.len() {
+            words.push(arguments[i]);
+            i += 1;
+        }
+        self.command(words)
+    }
+
+    // Take the lock `key` for `ttl_ms`, or none when someone holds it.
+    pub fn lock(&mut self, key: String, ttl_ms: u64) -> Result<Option<Lock>, String> {
+        if ttl_ms == 0 { return Result.Err(String.from("redis: a lock needs a time to live")); }
+        let token = random.hex(16);
+        if !self.set_with(key, bytes.of(token), ttl_ms, Condition.IfAbsent)? { return Result.Ok(Option.None); }
+        Result.Ok(Option.Some(Lock { key: key, token: token }))
+    }
+
+    // False when the lock had expired or is someone else's now.
+    pub fn unlock(&mut self, held: Lock) -> Result<bool, String> {
+        let script = String.from("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end");
+        Result.Ok(as_int(self.eval(script, Vec.from([held.key]), Vec.from([held.token]))?)? == 1)
+    }
+
+    // Give a held lock `ttl_ms` more, counted from now.
+    pub fn extend(&mut self, held: Lock, ttl_ms: u64) -> Result<bool, String> {
+        let script = String.from("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end");
+        Result.Ok(as_int(self.eval(script, Vec.from([held.key]), Vec.from([held.token, "{ttl_ms}"]))?)? == 1)
+    }
+}
+
+// ---- subscribing ----
+
+pub enum Event {
+    Message,
+    // Nothing arrived in the time given.
+    Timeout,
+    // A new connection has the same subscriptions; messages published while
+    // there was none are lost.
+    Reconnected,
+}
+
+pub struct Message {
+    pub event: Event,
+    pub channel: String,
+    // The pattern that matched, for a pattern subscription.
+    pub pattern: String,
+    pub data: Vec<u8>,
+}
+
+impl Message {
+    pub fn text(&self) -> String { bytes.text(self.data) }
+}
+
+fn event(e: Event) -> Message { Message { event: e, channel: String.new(), pattern: String.new(), data: Vec.new() } }
+
+// A connection that only listens.
+pub struct Subscriber {
+    options: Options,
+    wire: Wire,
+    channels: Vec<String>,
+    patterns: Vec<String>,
+    // Messages that arrived while a confirmation was awaited.
+    waiting: Vec<Message>,
+    taken: u64,
+}
+
+pub fn subscriber(o: Options) -> Result<Subscriber, String> {
+    let w = dial(o)?;
+    Result.Ok(Subscriber { options: o, wire: w, channels: Vec.new(), patterns: Vec.new(), waiting: Vec.new(), taken: 0 })
+}
+
+fn without(list: Vec<String>, gone: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec.new();
+    let mut i: u64 = 0;
+    while i < list.len() {
+        let mut keep = true;
+        let mut k: u64 = 0;
+        while k < gone.len() {
+            if list[i] == gone[k] { keep = false; }
+            k += 1;
+        }
+        if keep { out.push(list[i]); }
+        i += 1;
+    }
+    out
+}
+
+impl Subscriber {
+    pub fn close(&mut self) {
+        self.wire.close();
+        self.channels = Vec.new();
+        self.patterns = Vec.new();
+        self.waiting = Vec.new();
+        self.taken = 0;
+    }
+
+    fn fail(&mut self, why: String) -> String {
+        self.wire.close();
+        "redis: {why}; messages may have been lost"
+    }
+
+    // Read one thing the server sent: "" for a message, which is queued, or
+    // the name of a confirmation.
+    fn take(&mut self) -> Result<String, String> {
+        self.wire.clear();
+        let mut r = null_reply();
+        match self.wire.next_value(self.options.timeout_ms, true) {
+            Result.Ok(id) => { r = self.wire.reply(id); }
+            Result.Err(why) => { return Result.Err(self.fail(why)); }
+        }
+        if r.is_error() { return Result.Err(r.text()); }
+        if r.len() == 0 { return Result.Ok(text.lower_ascii(r.text())); }
+        let what = r.item(0).text();
+        if what == String.from("message") && r.len() == 3 {
+            self.waiting.push(Message { event: Event.Message, channel: r.item(1).text(), pattern: String.new(), data: r.item(2).bytes() });
+            return Result.Ok(String.new());
+        }
+        if what == String.from("pmessage") && r.len() == 4 {
+            self.waiting.push(Message { event: Event.Message, channel: r.item(2).text(), pattern: r.item(1).text(), data: r.item(3).bytes() });
+            return Result.Ok(String.new());
+        }
+        Result.Ok(what)
+    }
+
+    // Send `verb` and wait for `count` confirmations named `answer`.
+    fn ask(&mut self, words: Vec<String>, answer: String, count: u64) -> Result<bool, String> {
+        if !self.wire.conn.write(encode(args(words))) { return Result.Err(self.fail(String.from("sending failed"))); }
+        let mut left = count;
+        let deadline = time.ticks_ms() + self.options.timeout_ms;
+        while left > 0 {
+            if self.take()? == answer { left -= 1; }
+            // A busy channel must not keep this waiting past the limit.
+            if left > 0 && self.options.timeout_ms >= 0 && time.ticks_ms() > deadline { return Result.Err(self.fail(String.from("timed out"))); }
+        }
+        Result.Ok(true)
+    }
+
+    // Connect again and subscribe to what was subscribed before.
+    fn restore(&mut self) -> Result<bool, String> {
+        if self.wire.conn.ok { return Result.Ok(false); }
+        self.wire = dial(self.options)?;
+        match self.resubscribe() {
+            Result.Ok(_) => Result.Ok(true),
+            // Half the subscriptions would go unnoticed: start over next time.
+            Result.Err(why) => { self.wire.close(); Result.Err(why) }
+        }
+    }
+
+    fn resubscribe(&mut self) -> Result<bool, String> {
+        if self.channels.len() > 0 { self.ask(one_of(String.from("SUBSCRIBE"), self.channels), String.from("subscribe"), self.channels.len())?; }
+        if self.patterns.len() > 0 { self.ask(one_of(String.from("PSUBSCRIBE"), self.patterns), String.from("psubscribe"), self.patterns.len())?; }
+        Result.Ok(true)
+    }
+
+    fn change(&mut self, verb: str, answer: str, names: Vec<String>) -> Result<bool, String> {
+        if names.len() == 0 { return Result.Err(String.from("redis: name at least one channel")); }
+        let again = self.restore()?;
+        if again && (self.channels.len() > 0 || self.patterns.len() > 0) {
+            self.waiting.push(event(Event.Reconnected));
+        }
+        self.ask(one_of(String.from(verb), names), String.from(answer), names.len())
+    }
+
+    pub fn subscribe(&mut self, channels: Vec<String>) -> Result<bool, String> {
+        self.change("SUBSCRIBE", "subscribe", channels)?;
+        let mut all = without(self.channels, channels);
+        let mut i: u64 = 0;
+        while i < channels.len() {
+            all.push(channels[i]);
+            i += 1;
+        }
+        self.channels = all;
+        Result.Ok(true)
+    }
+
+    pub fn psubscribe(&mut self, patterns: Vec<String>) -> Result<bool, String> {
+        self.change("PSUBSCRIBE", "psubscribe", patterns)?;
+        let mut all = without(self.patterns, patterns);
+        let mut i: u64 = 0;
+        while i < patterns.len() {
+            all.push(patterns[i]);
+            i += 1;
+        }
+        self.patterns = all;
+        Result.Ok(true)
+    }
+
+    pub fn unsubscribe(&mut self, channels: Vec<String>) -> Result<bool, String> {
+        self.change("UNSUBSCRIBE", "unsubscribe", channels)?;
+        self.channels = without(self.channels, channels);
+        Result.Ok(true)
+    }
+
+    pub fn punsubscribe(&mut self, patterns: Vec<String>) -> Result<bool, String> {
+        self.change("PUNSUBSCRIBE", "punsubscribe", patterns)?;
+        self.patterns = without(self.patterns, patterns);
+        Result.Ok(true)
+    }
+
+    // Check that the connection is alive: a quiet one can be dead unnoticed.
+    pub fn ping(&mut self) -> Result<bool, String> {
+        if !self.wire.conn.ok { return Result.Err(String.from("redis: not connected; call next()")); }
+        self.ask(Vec.from([String.from("PING")]), String.from("pong"), 1)
+    }
+
+    // The next message, waiting up to `timeout_ms` (negative for ever).
+    pub fn next(&mut self, timeout_ms: i64) -> Result<Message, String> {
+        let start = time.ticks_ms();
+        loop {
+            if self.taken < self.waiting.len() {
+                let m = self.waiting[self.taken];
+                self.taken += 1;
+                if self.taken == self.waiting.len() {
+                    self.waiting = Vec.new();
+                    self.taken = 0;
+                }
+                return Result.Ok(m);
+            }
+            if self.channels.len() == 0 && self.patterns.len() == 0 { return Result.Err(String.from("redis: subscribe first")); }
+            if self.restore()? {
+                self.waiting.push(event(Event.Reconnected));
+                continue;
+            }
+            if self.wire.pos >= self.wire.buf.len() {
+                let mut wait: i64 = -1;
+                if timeout_ms >= 0 {
+                    wait = start + timeout_ms - time.ticks_ms();
+                    if wait < 0 { wait = 0; }
+                }
+                let d = self.wire.conn.read(65536, wait);
+                if d.timed_out { return Result.Ok(event(Event.Timeout)); }
+                if !d.ok || d.closed { return Result.Err(self.fail(String.from("the connection was lost"))); }
+                self.wire.buf = d.bytes;
+                self.wire.pos = 0;
+            }
+            self.take()?;
+        }
+        Result.Ok(event(Event.Timeout))
+    }
+}

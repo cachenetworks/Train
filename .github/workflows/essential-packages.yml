@@ -52,3 +52,15 @@ jobs:
       - name: HTTP server real loopback (Linux)
         if: runner.os == 'Linux'
         run: bash packages/essential/test.sh "$TRAIN" native clang --http
+      - name: Redis and Valkey, real servers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          docker run -d -p 127.0.0.1:6401:6379 redis:7.4
+          docker run -d -p 127.0.0.1:6402:6379 valkey/valkey:8.0
+          for port in 6401 6402; do
+            for try in $(seq 1 30); do
+              [[ "$(printf 'PING\r\n' | timeout 2 nc -q1 127.0.0.1 $port | tr -d '\r\n')" == "+PONG" ]] && break
+              sleep 1
+            done
+          done
+          REDIS_PORTS="6401 6402" bash packages/essential/test.sh "$TRAIN" native clang --redis

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests packages against the installed released compiler, not a source build.
 set -euo pipefail
-[[ $# -ge 2 ]] || { echo "usage: $0 /path/to/train BACKEND... [--system|--http]" >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: $0 /path/to/train BACKEND... [--system|--http|--redis]" >&2; exit 2; }
 T="$1"; shift
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
@@ -11,12 +11,22 @@ cd "$TMP"
 mkdir -p .home .depot
 export TRAIN_HOME="$(cd .home && (pwd -W 2>/dev/null || pwd))"
 export TRAIN_DEPOT="$(cd .depot && (pwd -W 2>/dev/null || pwd))"
-packages=(csv config cli logging validation testing json time toml-config regex digest)
+packages=(csv config cli logging validation testing json time toml-config regex digest term)
 if [[ "${*: -1}" == "--http" ]]; then
   (cd http-server && "$T" publish --local --backend "$1")
   for backend in "${@:1:$#-1}"; do
     (cd http-server && "$T" test --backend "$backend")
     (cd http-server/examples/consumer && "$T" assemble --locked --backend "$backend" && python3 loopback.py build/debug/http-smoke)
+  done
+  exit 0
+fi
+# REDIS_PORTS: real servers on 127.0.0.1, which the test empties and disturbs.
+if [[ "${*: -1}" == "--redis" ]]; then
+  (cd redis && "$T" publish --local --backend "$1")
+  for backend in "${@:1:$#-1}"; do
+    (cd redis && "$T" test --backend "$backend")
+    (cd examples/redis && "$T" assemble --backend "$backend" && python3 ../../redis/tests/redis_loopback.py build/debug/redis-example)
+    for port in ${REDIS_PORTS:-}; do (cd examples/redis && timeout 60 build/debug/redis-example 127.0.0.1 "$port"); done
   done
   exit 0
 fi

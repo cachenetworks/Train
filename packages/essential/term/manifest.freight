@@ -1,0 +1,15 @@
+freight {
+    name: "term",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Command-line output: colours, text width, wrapping, tables, progress bars, boxes and prompts",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "terminal, color, ansi, table, progress, cli",
+
+    dependencies {
+        bytes: "^0.1.0"
+        env: "^0.2.0"
+        libc: "^0.2.0"
+    }
+}

@@ -1,0 +1,104 @@
+board redis;
+board bytes;
+board railway.text;
+
+fn dec(s: str) -> redis.Reply {
+    match redis.decode(bytes.of(String.from(s))) {
+        Result.Ok(r) => r,
+        Result.Err(why) => { say(why); assert(false); loop {} }
+    }
+}
+
+fn bad(s: str) {
+    match redis.decode(bytes.of(String.from(s))) {
+        Result.Ok(_) => { say("accepted: {s}"); assert(false); }
+        Result.Err(_) => {}
+    }
+}
+
+fn test_encode_is_binary_safe() {
+    let words = redis.args(Vec.from([String.from("SET"), String.from("k"), String.from("a\r\n*1")]));
+    assert(bytes.eq(redis.encode(words), bytes.of(String.from("*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$5\r\na\r\n*1\r\n"))));
+}
+
+fn test_resp2_vectors() {
+    assert(dec("+OK\r\n").text() == String.from("OK"));
+    assert(dec("+OK\r\n").kind() == String.from("simple"));
+    let e = dec("-ERR unknown command 'asdf'\r\n");
+    assert(e.is_error());
+    assert(e.text() == String.from("ERR unknown command 'asdf'"));
+    match dec(":-1000\r\n").int() { Option.Some(n) => assert(n == -1000), Option.None => assert(false) }
+    assert(dec("$5\r\nhello\r\n").text() == String.from("hello"));
+    assert(dec("$0\r\n\r\n").bytes().len() == 0);
+    assert(!dec("$0\r\n\r\n").is_null());
+    assert(dec("$-1\r\n").is_null());
+    assert(dec("*-1\r\n").is_null());
+    assert(dec("*0\r\n").len() == 0);
+    let a = dec("*2\r\n*3\r\n:1\r\n:2\r\n:3\r\n*2\r\n+Hello\r\n-World\r\n");
+    assert(a.len() == 2);
+    assert(a.item(0).len() == 3);
+    assert(a.item(0).item(2).text() == String.from("3"));
+    assert(a.item(1).item(1).is_error());
+    assert(a.item(9).is_null());
+    let n = dec("*3\r\n$5\r\nhello\r\n$-1\r\n$5\r\nworld\r\n");
+    assert(n.item(1).is_null());
+    assert(n.item(2).text() == String.from("world"));
+}
+
+fn test_resp3_vectors() {
+    assert(dec("_\r\n").is_null());
+    match dec("#t\r\n").int() { Option.Some(n) => assert(n == 1), Option.None => assert(false) }
+    assert(dec(",1.23\r\n").text() == String.from("1.23"));
+    assert(dec("(3492890328409238509324850943850943825024385\r\n").kind() == String.from("bignum"));
+    assert(dec("!21\r\nSYNTAX invalid syntax\r\n").is_error());
+    assert(dec("=15\r\ntxt:Some string\r\n").text() == String.from("Some string"));
+    let m = dec("%2\r\n+first\r\n:1\r\n+second\r\n:2\r\n");
+    assert(m.len() == 4);
+    assert(m.item(2).text() == String.from("second"));
+    assert(dec("~2\r\n+a\r\n+b\r\n").kind() == String.from("set"));
+    assert(dec(">2\r\n+a\r\n+b\r\n").kind() == String.from("push"));
+    let t = dec("*2\r\n|1\r\n+ttl\r\n:3600\r\n:1\r\n:2\r\n");
+    assert(t.len() == 2);
+    assert(t.item(0).text() == String.from("1"));
+}
+
+fn test_hostile_replies() {
+    bad("");
+    bad("+OK");
+    bad("+OK\n");
+    bad("?x\r\n");
+    bad("HTTP/1.1 200 OK\r\n");
+    bad("$5\r\nhi\r\n");
+    bad("$2\r\nhello\r\n");
+    bad("$-2\r\n");
+    bad("$999999999999\r\n");
+    bad("$9223372036854775807\r\n");
+    bad("$99999999999999999999999\r\n");
+    bad("*999999999999\r\n");
+    bad("%9223372036854775807\r\n");
+    bad("*-5\r\n");
+    bad(":12a\r\n");
+    bad(":1\r\n:2\r\n");
+}
+
+fn nested(depth: u64) -> String {
+    let mut s = String.new();
+    let mut i: u64 = 0;
+    while i < depth { s.push_str("*1\r\n"); i += 1; }
+    s.push_str(":1\r\n");
+    s
+}
+
+// Attributes describe the value after them; a chain of them is nesting too.
+fn test_endless_attributes() {
+    let mut s = text.repeat(String.from("|0\r\n"), 200000);
+    s.push_str(":1\r\n");
+    match redis.decode(bytes.of(s)) { Result.Ok(_) => assert(false), Result.Err(_) => {} }
+}
+
+fn test_depth_is_bounded() {
+    match redis.decode(bytes.of(nested(32))) { Result.Ok(_) => {} Result.Err(_) => assert(false) }
+    match redis.decode(bytes.of(nested(33))) { Result.Ok(_) => assert(false), Result.Err(_) => {} }
+}
+
+depart {}

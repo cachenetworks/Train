@@ -1,0 +1,48 @@
+board term;
+
+fn s(t: str) -> String { String.from(t) }
+
+fn answer(r: Result<String, String>) -> String {
+    match r {
+        Result.Ok(v) => term.clean_line(v),
+        Result.Err(why) => why,
+    }
+}
+
+depart {
+    // This program is meant to be run in a terminal. NO_COLOR, FORCE_COLOR and
+    // TERM=dumb are still honoured.
+    let out = term.painter(true);
+    say(out.paint(term.style().bold().fg(term.cyan()), s("Deploy")));
+    say(term.rule(s("services"), 30, false));
+
+    let mut t = term.table();
+    t.header(Vec.from([s("service"), s("state"), s("ms")]));
+    t.row(Vec.from([s("web"), out.green(s("ok")), s("12")]));
+    t.row(Vec.from([s("データベース"), out.red(s("down")), s("2040")]));
+    t.right(2);
+    say(t.render());
+
+    say(term.boxed(s("1 of 2 services is down.\nSee the log."), s("warning"), false));
+    say("{term.bar(3, 8, 20, false)} {term.percent(3, 8)}%");
+    say("{term.spinner(0, false)} waiting");
+
+    // A file name from somewhere else cannot clear the screen.
+    let mut name = s("report");
+    name.push('\u{1b}');
+    name.push_str("[2J.txt");
+    say(term.clean_line(name));
+
+    say("before the prompts");
+    let who = answer(term.ask(s("Your name?")));
+    say("\nhello {who}");
+    match term.confirm(s("Continue?"), true) {
+        Result.Ok(yes) => say("\ncontinue: {yes}"),
+        Result.Err(why) => say("\n{why}"),
+    }
+    match term.choose(s("Where to?"), Vec.from([s("staging"), s("production")])) {
+        Result.Ok(i) => say("\npicked {i}"),
+        Result.Err(why) => say("\n{why}"),
+    }
+    term.write_error(s("done\n"));
+}
