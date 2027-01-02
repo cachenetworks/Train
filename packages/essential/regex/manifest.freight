@@ -1,0 +1,9 @@
+freight {
+    name: "regex",
+    version: "0.1.0",
+    edition: "2026",
+    description: "Regular expressions that take linear time: search, groups, replace and split",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "regex, search, text, pattern",
+}

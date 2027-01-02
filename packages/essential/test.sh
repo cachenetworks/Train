@@ -11,7 +11,7 @@ cd "$TMP"
 mkdir -p .home .depot
 export TRAIN_HOME="$(cd .home && (pwd -W 2>/dev/null || pwd))"
 export TRAIN_DEPOT="$(cd .depot && (pwd -W 2>/dev/null || pwd))"
-packages=(csv config cli logging validation testing json time toml-config)
+packages=(csv config cli logging validation testing json time toml-config regex digest)
 if [[ "${*: -1}" == "--http" ]]; then
   (cd http-server && "$T" publish --local --backend "$1")
   for backend in "${@:1:$#-1}"; do

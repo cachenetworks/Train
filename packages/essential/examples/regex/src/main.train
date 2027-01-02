@@ -1,0 +1,16 @@
+board regex;
+
+depart {
+    match regex.compile(String.from("(\\w+)@(\\w+\\.\\w+)")) {
+        Result.Err(why) => say("bad pattern: {why}"),
+        Result.Ok(mail) => {
+            let text = String.from("write to ada@example.com or alan@example.org");
+            for m in mail.find_all(text) {
+                let name = m.group_or_empty(1);
+                let host = m.group_or_empty(2);
+                say("{name} at {host}");
+            }
+            say(mail.replace_all(text, String.from("<$1>")));
+        }
+    }
+}

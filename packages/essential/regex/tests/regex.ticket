@@ -1,0 +1,113 @@
+board regex;
+board railway.text;
+
+fn re(p: str) -> regex.Regex {
+    match regex.compile(String.from(p)) {
+        Result.Ok(r) => r,
+        Result.Err(why) => { say("{p}: {why}"); assert(false); re(p) }
+    }
+}
+
+// The matches of `p` in `s`, joined with `|`.
+fn all(p: str, s: str) -> String {
+    let mut out: Vec<String> = Vec.new();
+    for m in re(p).find_all(String.from(s)) { out.push(m.text); }
+    text.join(out, String.from("|"))
+}
+
+fn same(a: String, b: str) {
+    if a != String.from(b) { say("got `{a}`, expected `{b}`"); assert(false); }
+}
+
+fn refused(p: str) {
+    match regex.compile(String.from(p)) {
+        Result.Ok(_) => { say("`{p}` was accepted"); assert(false); }
+        Result.Err(why) => assert(why.len() > 0),
+    }
+}
+
+fn test_characters_and_classes() {
+    same(all("a.c", "abc a\nc axc"), "abc|axc");
+    same(all("[a-cx]+", "abcd xyz"), "abc|x");
+    same(all("[^0-9 ]+", "ab 12 c3"), "ab|c");
+    same(all("[]a-]+", "]-a b"), "]-a");
+    same(all("\\d+|\\w+", "12ab cd_3"), "12|ab|cd_3");
+    same(all("\\S+\\s\\D", "ab c1"), "ab c");
+    same(all("\\.\\*\\\\", "a.*\\b"), ".*\\");
+    same(all("(?i)straße|MÜNCHEN|[x-z]+", "Straße XYz"), "Straße|XYz");
+}
+
+fn test_repeats_and_choices() {
+    same(all("a*", "baac"), "|aa||");
+    same(all("a\{2,3\}", "aaaaaaa"), "aaa|aaa");
+    same(all("a\{2,\}?", "aaaaa"), "aa|aa");
+    same(all("<.+?>", "<a><b>"), "<a>|<b>");
+    same(all("<.+>", "<a><b>"), "<a><b>");
+    same(all("cat|category", "category"), "cat");
+    same(all("(?:ab)+", "ababa"), "abab");
+    same(all("x\{0,1\}y", "xxy"), "xy");
+}
+
+fn test_places() {
+    same(all("^a|b$", "aab b"), "a|b");
+    same(all("\\bcat\\b", "cat concat cat."), "cat|cat");
+    same(all("\\Bcat", "cat concat"), "cat");
+    assert(!re("^b").is_match(String.from("a\nb")));
+}
+
+fn test_groups_and_positions() {
+    let s = String.from("né: 2027-01-02!");
+    match re("(\\d+)-(\\d+)-(\\d+)(x)?").find(s) {
+        Option.None => assert(false),
+        Option.Some(m) => {
+            assert(m.start == 5 && m.end == 15);
+            same(s.slice(m.start, m.end), "2027-01-02");
+            same(m.group_or_empty(1), "2027");
+            same(m.group_or_empty(3), "02");
+            match m.group(4) { Option.Some(_) => assert(false), Option.None => {} }
+            match m.group(99) { Option.Some(_) => assert(false), Option.None => {} }
+        }
+    }
+    match re("z").find(s) { Option.Some(_) => assert(false), Option.None => {} }
+}
+
+fn test_replace_and_split() {
+    let swap = re("(\\w+) (\\w+)").replace_all(String.from("ada lovelace, alan turing"), String.from("$2 $1$$ $"));
+    same(swap, "lovelace ada$ $, turing alan$ $");
+    same(re("a*").replace_all(String.from("baac"), String.from("-")), "-b--c-");
+    same(text.join(re("\\s*[,;]\\s*").split(String.from("a , b;c")), String.from("|")), "a|b|c");
+    same(text.join(re(",").split(String.from(",a,")), String.from("|")), "|a|");
+    same(text.join(re("").split(String.from("ab")), String.from("|")), "ab");
+}
+
+fn test_bad_patterns_are_refused() {
+    for p in ["(", ")", "a)", "[a", "*a", "a**", "a\{2,1\}", "a\{0\}", "a\{", "a\{1001\}", "a\{x\}", "^*", "\\", "\\q", "[b-a]", "(?=a)",
+              "(((((a\{99\})\{99\})\{99\})\{99\})\{99\})"] { refused(p); }
+    refused("(?:");
+    let deep = text.repeat(String.from("("), 5000);
+    match regex.compile(deep) { Result.Ok(_) => assert(false), Result.Err(_) => {} }
+}
+
+fn test_escape() {
+    let odd = String.from("a.b*(c)[d]\{e\}^$|\\+?é");
+    match regex.compile(regex.escape(odd)) {
+        Result.Ok(r) => same(r.replace_all(odd, String.from("x")), "x"),
+        Result.Err(why) => { say(why); assert(false); }
+    }
+}
+
+// An engine with backtracking would need longer than the age of the universe.
+fn test_hostile_patterns_end() {
+    let s = text.repeat(String.from("a"), 3000);
+    for p in ["(a+)+$b", "(a|a)*b", "(a*)*b", "(a|aa)+$b", "(.*)*x", "(?:a?)\{30\}a\{30\}b"] {
+        assert(!re(p).is_match(s));
+    }
+}
+
+// Matches must not each hold on to the text that was searched.
+fn test_many_matches() {
+    let s = text.repeat(String.from("word 12 "), 20000);
+    assert(re("\\d+").find_all(s).len() == 20000);
+}
+
+depart {}

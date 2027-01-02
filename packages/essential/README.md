@@ -80,6 +80,13 @@ to the existing trainlang-owned package; new strict parsing is opt-in,
 and existing permissive parsing remains unchanged. Game audio is headless.
 The entire collection remains source-stage candidates until publication.
 
+## Fourth batch (source candidates)
+
+| Package | Purpose | Linux verification |
+| --- | --- | --- |
+| regex 0.1.0 | Linear-time regular expressions: search, groups, replace, split | 9 tickets per native/LLVM, tens of thousands of random patterns against Python `re`, local publish + consumer |
+| digest 0.1.0 | SHA-256, HMAC-SHA256, SHA-1 and CRC-32 in pure Train, on every platform | 5 tickets per native/LLVM with values from Python, local publish + consumer |
+
 ## Next priorities
 
 - SQLite later: transaction/session API and other-platform testing; the first package uses one connection per operation and LLVM system-library linking.

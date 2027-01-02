@@ -1,0 +1,10 @@
+freight {
+    name: "digest",
+    version: "0.1.0",
+    edition: "2026",
+    description: "SHA-256, SHA-1, HMAC and CRC-32 in plain Train, on every platform",
+    license: "MIT",
+    repository: "https://github.com/cachenetworks/Train",
+    keywords: "hash, sha256, hmac, checksum, crc32",
+    dependencies { bytes: "^0.1.0" },
+}

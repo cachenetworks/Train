@@ -1,0 +1,221 @@
+carriage digest;
+
+board bytes;
+
+// SHA-256, SHA-1, HMAC-SHA256 and CRC-32 in plain Train, so they work the same
+// on every platform and with every back end.
+
+// Train has no bitwise operators. `and` of two bytes comes from a table, and
+// the others follow from it: a ^ b = a + b - 2 * (a & b). Words are in an i64
+// and stay below 2^32.
+struct Bits { table: Vec<u8> }
+
+fn bits() -> Bits {
+    let mut t: Vec<u8> = Vec.new();
+    t.push(0);
+    let mut i: u64 = 1;
+    while i < 65536 {
+        let a = i / 256;
+        let b = i % 256;
+        t.push(t[a / 2 * 256 + b / 2] * 2 + ((a % 2) * (b % 2)) as u8);
+        i += 1;
+    }
+    Bits { table: t }
+}
+
+fn word() -> u64 { 4294967296 }
+
+impl Bits {
+    fn and(&self, a: u64, b: u64) -> u64 {
+        let a1 = a / 256;
+        let b1 = b / 256;
+        let a2 = a / 65536;
+        let b2 = b / 65536;
+        self.table[a % 256 * 256 + b % 256] as u64
+            + self.table[a1 % 256 * 256 + b1 % 256] as u64 * 256
+            + self.table[a2 % 256 * 256 + b2 % 256] as u64 * 65536
+            + self.table[a / 16777216 * 256 + b / 16777216] as u64 * 16777216
+    }
+
+    fn xor(&self, a: u64, b: u64) -> u64 { a + b - 2 * self.and(a, b) }
+}
+
+// `x` turned right by the number of bits that `p` = 2^bits stands for.
+fn turn(x: u64, p: u64) -> u64 { x / p + x % p * (4294967296 / p) }
+
+// The first 32 bits of the fractions of the cube roots of the first 64 primes.
+fn constants() -> [u64; 64] {
+    [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401,
+     607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628,
+     770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711,
+     113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+     2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616,
+     659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424,
+     2428436474, 2756734187, 3204031479, 3329325298]
+}
+
+// The data with its end as both SHA functions want it: a 1 bit, zeros, and the
+// length in bits.
+fn padded(data: Vec<u8>) -> Vec<u8> {
+    let mut m = data;
+    m.push(128);
+    while m.len() % 64 != 56 { m.push(0); }
+    let n = data.len() * 8;
+    let mut p: u64 = 72057594037927936;
+    while p > 0 {
+        m.push((n / p % 256) as u8);
+        p /= 256;
+    }
+    m
+}
+
+fn big_endian(m: Vec<u8>, i: u64) -> u64 {
+    m[i] as u64 * 16777216 + m[i + 1] as u64 * 65536 + m[i + 2] as u64 * 256 + m[i + 3] as u64
+}
+
+fn put(mut out: Vec<u8>, x: u64) -> Vec<u8> {
+    out.push((x / 16777216) as u8);
+    out.push((x / 65536 % 256) as u8);
+    out.push((x / 256 % 256) as u8);
+    out.push((x % 256) as u8);
+    out
+}
+
+fn sha256_with(b: Bits, data: Vec<u8>) -> Vec<u8> {
+    let k = constants();
+    let m = padded(data);
+    let mut h: [u64; 8] = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225];
+    let mut w: [u64; 64] = [0; 64];
+    let mut at: u64 = 0;
+    while at < m.len() {
+        for i in 0..16 { w[i] = big_endian(m, at + i as u64 * 4); }
+        for i in 16..64 {
+            let x = w[i - 15];
+            let y = w[i - 2];
+            let s0 = b.xor(b.xor(turn(x, 128), turn(x, 262144)), x / 8);
+            let s1 = b.xor(b.xor(turn(y, 131072), turn(y, 524288)), y / 1024);
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) % word();
+        }
+        let mut a = h[0];
+        let mut c1 = h[1];
+        let mut c2 = h[2];
+        let mut d = h[3];
+        let mut e = h[4];
+        let mut f = h[5];
+        let mut g = h[6];
+        let mut last = h[7];
+        for i in 0..64 {
+            let s1 = b.xor(b.xor(turn(e, 64), turn(e, 2048)), turn(e, 33554432));
+            // f where e is 1, and g where it is 0.
+            let choice = b.and(e, f) + (g - b.and(e, g));
+            let t1 = last + s1 + choice + k[i] + w[i];
+            let s0 = b.xor(b.xor(turn(a, 4), turn(a, 8192)), turn(a, 4194304));
+            let both = b.and(a, c1);
+            let most = both + b.and(c2, a + c1 - 2 * both);
+            last = g;
+            g = f;
+            f = e;
+            e = (d + t1) % word();
+            d = c2;
+            c2 = c1;
+            c1 = a;
+            a = (t1 + s0 + most) % word();
+        }
+        h = [(h[0] + a) % word(), (h[1] + c1) % word(), (h[2] + c2) % word(), (h[3] + d) % word(),
+             (h[4] + e) % word(), (h[5] + f) % word(), (h[6] + g) % word(), (h[7] + last) % word()];
+        at += 64;
+    }
+    let mut out: Vec<u8> = Vec.new();
+    for x in h { out = put(out, x); }
+    out
+}
+
+// The SHA-256 of `data`, 32 bytes.
+pub fn sha256(data: Vec<u8>) -> Vec<u8> { sha256_with(bits(), data) }
+
+// The SHA-256 of a text as 64 lowercase hexadecimal digits.
+pub fn sha256_hex(s: String) -> String { bytes.hex(sha256(bytes.of(s))) }
+
+// The SHA-1 of `data`, 20 bytes. SHA-1 is broken: use it only for old
+// protocols that ask for it, never to protect something new.
+pub fn sha1(data: Vec<u8>) -> Vec<u8> {
+    let b = bits();
+    let m = padded(data);
+    let mut h: [u64; 5] = [1732584193, 4023233417, 2562383102, 271733878, 3285377520];
+    let mut w: [u64; 80] = [0; 80];
+    let mut at: u64 = 0;
+    while at < m.len() {
+        for i in 0..16 { w[i] = big_endian(m, at + i as u64 * 4); }
+        for i in 16..80 { w[i] = turn(b.xor(b.xor(w[i - 3], w[i - 8]), b.xor(w[i - 14], w[i - 16])), 2147483648); }
+        let mut v = h;
+        for i in 0..80 {
+            let mut f: u64 = 0;
+            let mut k: u64 = 0;
+            if i < 20 {
+                f = b.and(v[1], v[2]) + (v[3] - b.and(v[1], v[3]));
+                k = 1518500249;
+            } else if i >= 40 && i < 60 {
+                let both = b.and(v[1], v[2]);
+                f = both + b.and(v[3], v[1] + v[2] - 2 * both);
+                k = 2400959708;
+            } else {
+                f = b.xor(b.xor(v[1], v[2]), v[3]);
+                k = 1859775393;
+                if i >= 60 { k = 3395469782; }
+            }
+            let t = (turn(v[0], 134217728) + f + v[4] + k + w[i]) % word();
+            v = [t, v[0], turn(v[1], 4), v[2], v[3]];
+        }
+        for i in 0..5 { h[i] = (h[i] + v[i]) % word(); }
+        at += 64;
+    }
+    let mut out: Vec<u8> = Vec.new();
+    for x in h { out = put(out, x); }
+    out
+}
+
+// HMAC-SHA256, 32 bytes: proof that whoever made it knew `key`.
+pub fn hmac_sha256(key: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
+    let b = bits();
+    let mut k = key;
+    if k.len() > 64 { k = sha256_with(b, k); }
+    while k.len() < 64 { k.push(0); }
+    let mut inner: Vec<u8> = Vec.new();
+    let mut outer: Vec<u8> = Vec.new();
+    for x in k {
+        inner.push(b.xor(x as u64, 54) as u8);
+        outer.push(b.xor(x as u64, 92) as u8);
+    }
+    for x in data { inner.push(x); }
+    for x in sha256_with(b, inner) { outer.push(x); }
+    sha256_with(b, outer)
+}
+
+// Whether two byte strings are equal, in a time that does not depend on where
+// they differ. Compare secrets and signatures with this and not with `==`.
+pub fn same(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut wrong: u64 = 0;
+    for i in 0..a.len() {
+        let x = a[i] as i64 - b[i] as i64;
+        wrong += (x * x) as u64;
+    }
+    wrong == 0
+}
+
+// The CRC-32 of zip, gzip and PNG files. It finds accidents, not attacks.
+pub fn crc32(data: Vec<u8>) -> u32 {
+    let b = bits();
+    let mut table: Vec<u64> = Vec.new();
+    let top: u64 = 256;
+    for n in 0..top {
+        let mut c = n;
+        for _ in 0..8 {
+            if c % 2 == 1 { c = b.xor(c / 2, 3988292384); } else { c /= 2; }
+        }
+        table.push(c);
+    }
+    let mut c: u64 = 4294967295;
+    for x in data { c = b.xor(c / 256, table[b.xor(c % 256, x as u64)]); }
+    (4294967295 - c) as u32
+}

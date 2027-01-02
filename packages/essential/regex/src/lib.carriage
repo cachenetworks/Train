@@ -1,0 +1,627 @@
+carriage regex;
+
+board railway.text;
+
+// Regular expressions without backtracking. A pattern is compiled to a small
+// program, and all of its possible matches are followed at the same time, so the
+// time grows with the length of the text times the length of the pattern and
+// never explodes, whoever wrote the pattern or the text.
+
+fn max_program() -> u64 { 20000 }
+fn max_repeat() -> u64 { 1000 }
+fn max_depth() -> u64 { 100 }
+
+// ---- the parsed pattern ----
+
+// kind: 0 empty, 1 set, 2 sequence, 3 alternatives, 4 repeat, 5 group, 6 assertion
+struct Node {
+    kind: u8,
+    kids: Vec<u64>,
+    // set: its index. group: its number (0 for `(?:`). assertion: 0 `^`, 1 `$`, 2 `\b`, 3 `\B`
+    n: u64,
+    min: u64,
+    // 0 stands for no limit
+    max: u64,
+    greedy: bool,
+}
+
+struct Range { low: u32, high: u32 }
+struct Chars { not: bool, ranges: Vec<Range> }
+
+fn digits() -> Vec<Range> { Vec.from([Range { low: 48, high: 57 }]) }
+fn words() -> Vec<Range> {
+    Vec.from([Range { low: 48, high: 57 }, Range { low: 65, high: 90 }, Range { low: 95, high: 95 }, Range { low: 97, high: 122 }])
+}
+fn spaces() -> Vec<Range> { Vec.from([Range { low: 9, high: 13 }, Range { low: 32, high: 32 }]) }
+
+// Everything that is not in `v`, which is sorted and has no overlaps.
+fn others(v: Vec<Range>) -> Vec<Range> {
+    let mut out: Vec<Range> = Vec.new();
+    let mut from: u32 = 0;
+    for r in v {
+        if r.low > from { out.push(Range { low: from, high: r.low - 1 }); }
+        from = r.high + 1;
+    }
+    out.push(Range { low: from, high: 1114111 });
+    out
+}
+
+struct Parser {
+    src: Vec<char>,
+    at: u64,
+    depth: u64,
+    groups: u64,
+    fold: bool,
+    nodes: Vec<Node>,
+    sets: Vec<Chars>,
+    error: String,
+}
+
+impl Parser {
+    fn more(&self) -> bool { self.at < self.src.len() }
+    fn peek(&self) -> char { if self.at < self.src.len() { self.src[self.at] } else { '\0' } }
+    fn is(&self, c: char) -> bool { self.at < self.src.len() && self.src[self.at] == c }
+    fn failed(&self) -> bool { self.error.len() > 0 }
+
+    fn fail(&mut self, why: str) -> u64 {
+        if self.error.len() == 0 { self.error = "{why} at character {self.at}"; }
+        0
+    }
+
+    fn add(&mut self, kind: u8, kids: Vec<u64>, n: u64) -> u64 {
+        self.nodes.push(Node { kind: kind, kids: kids, n: n, min: 0, max: 0, greedy: true });
+        self.nodes.len() - 1
+    }
+
+    fn add_set(&mut self, not: bool, ranges: Vec<Range>) -> u64 {
+        let mut all = ranges;
+        if self.fold {
+            for r in ranges {
+                // ASCII letters match in either case.
+                for shift in 0..2 {
+                    let mut first: u32 = 65;
+                    if shift == 1 { first = 97; }
+                    let mut low = r.low;
+                    let mut high = r.high;
+                    if low < first { low = first; }
+                    if high > first + 25 { high = first + 25; }
+                    if low <= high {
+                        if shift == 0 { all.push(Range { low: low + 32, high: high + 32 }); }
+                        else { all.push(Range { low: low - 32, high: high - 32 }); }
+                    }
+                }
+            }
+        }
+        self.sets.push(Chars { not: not, ranges: all });
+        let n = self.sets.len() - 1;
+        self.add(1, Vec.new(), n)
+    }
+
+    fn alternatives(&mut self) -> u64 {
+        let mut kids: Vec<u64> = Vec.new();
+        kids.push(self.sequence());
+        while !self.failed() && self.is('|') {
+            self.at += 1;
+            kids.push(self.sequence());
+        }
+        if kids.len() == 1 { return kids[0]; }
+        self.add(3, kids, 0)
+    }
+
+    fn sequence(&mut self) -> u64 {
+        let mut kids: Vec<u64> = Vec.new();
+        while !self.failed() && self.more() && !self.is('|') && !self.is(')') {
+            let one = self.atom();
+            kids.push(self.repeats(one));
+        }
+        self.add(2, kids, 0)
+    }
+
+    fn repeats(&mut self, one: u64) -> u64 {
+        if self.failed() || !self.more() { return one; }
+        let mut min: u64 = 0;
+        let mut max: u64 = 0;
+        if self.is('*') { self.at += 1; }
+        else if self.is('+') { self.at += 1; min = 1; }
+        else if self.is('?') { self.at += 1; max = 1; }
+        else if self.is('{') {
+            self.at += 1;
+            min = self.number();
+            max = min;
+            if self.is(',') {
+                self.at += 1;
+                max = 0;
+                if !self.is('}') {
+                    max = self.number();
+                    if !self.failed() && (max < min || max == 0) { return self.fail("bad repeat count"); }
+                }
+            } else if !self.failed() && max == 0 { return self.fail("bad repeat count"); }
+            if self.failed() { return 0; }
+            if !self.is('}') { return self.fail("expected a closing brace"); }
+            self.at += 1;
+        } else { return one; }
+        if self.nodes[one].kind == 6 { return self.fail("nothing to repeat"); }
+        let mut greedy = true;
+        if self.is('?') { self.at += 1; greedy = false; }
+        if self.is('*') || self.is('+') || self.is('?') || self.is('{') { return self.fail("repeat of a repeat"); }
+        self.nodes.push(Node { kind: 4, kids: Vec.from([one]), n: 0, min: min, max: max, greedy: greedy });
+        self.nodes.len() - 1
+    }
+
+    fn number(&mut self) -> u64 {
+        let start = self.at;
+        let mut n: u64 = 0;
+        while self.more() && self.peek() as u32 >= 48 && self.peek() as u32 <= 57 {
+            n = n * 10 + (self.peek() as u32 - 48) as u64;
+            if n > max_repeat() { return self.fail("repeat count over 1000"); }
+            self.at += 1;
+        }
+        if self.at == start { return self.fail("expected a number"); }
+        n
+    }
+
+    fn atom(&mut self) -> u64 {
+        let c = self.peek();
+        if c == '(' { return self.group(); }
+        if c == '[' { return self.class(); }
+        if c == '*' || c == '+' || c == '?' || c == '{' { return self.fail("nothing to repeat"); }
+        self.at += 1;
+        if c == '.' { return self.add_set(true, Vec.from([Range { low: 10, high: 10 }])); }
+        if c == '^' { return self.add(6, Vec.new(), 0); }
+        if c == '$' { return self.add(6, Vec.new(), 1); }
+        if c == '\\' {
+            if self.is('b') { self.at += 1; return self.add(6, Vec.new(), 2); }
+            if self.is('B') { self.at += 1; return self.add(6, Vec.new(), 3); }
+            let set = self.escape();
+            return self.add_set(false, set);
+        }
+        self.add_set(false, Vec.from([Range { low: c as u32, high: c as u32 }]))
+    }
+
+    fn group(&mut self) -> u64 {
+        self.at += 1;
+        if self.depth >= max_depth() { return self.fail("groups nested too deeply"); }
+        self.depth += 1;
+        let mut number: u64 = 0;
+        if self.is('?') {
+            self.at += 1;
+            if !self.is(':') { return self.fail("only (?: is supported after (?"); }
+            self.at += 1;
+        } else {
+            self.groups += 1;
+            number = self.groups;
+            if number > 50 { return self.fail("more than 50 groups"); }
+        }
+        let inner = self.alternatives();
+        if self.failed() { return 0; }
+        if !self.is(')') { return self.fail("missing )"); }
+        self.at += 1;
+        self.depth -= 1;
+        self.add(5, Vec.from([inner]), number)
+    }
+
+    // What follows a backslash, as a set of characters.
+    fn escape(&mut self) -> Vec<Range> {
+        if !self.more() { self.fail("nothing after the backslash"); return Vec.new(); }
+        let c = self.peek();
+        self.at += 1;
+        if c == 'd' { return digits(); }
+        if c == 'D' { return others(digits()); }
+        if c == 'w' { return words(); }
+        if c == 'W' { return others(words()); }
+        if c == 's' { return spaces(); }
+        if c == 'S' { return others(spaces()); }
+        let mut code = c as u32;
+        if c == 'n' { code = 10; }
+        else if c == 't' { code = 9; }
+        else if c == 'r' { code = 13; }
+        else if (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) {
+            self.at -= 1;
+            self.fail("unknown escape");
+            return Vec.new();
+        }
+        Vec.from([Range { low: code, high: code }])
+    }
+
+    fn class(&mut self) -> u64 {
+        self.at += 1;
+        let mut not = false;
+        if self.is('^') { not = true; self.at += 1; }
+        let mut ranges: Vec<Range> = Vec.new();
+        let start = self.at;
+        while self.more() && (!self.is(']') || self.at == start) {
+            let c = self.peek();
+            self.at += 1;
+            let mut one: Vec<Range> = Vec.from([Range { low: c as u32, high: c as u32 }]);
+            if c == '\\' { one = self.escape(); }
+            if self.failed() { return 0; }
+            let single = one.len() == 1 && one[0].low == one[0].high;
+            if single && self.is('-') && self.at + 1 < self.src.len() && self.src[self.at + 1] != ']' {
+                self.at += 1;
+                let d = self.peek();
+                self.at += 1;
+                let mut high: Vec<Range> = Vec.from([Range { low: d as u32, high: d as u32 }]);
+                if d == '\\' { high = self.escape(); }
+                if self.failed() { return 0; }
+                if high.len() != 1 || high[0].low != high[0].high || high[0].low < one[0].low { return self.fail("bad range"); }
+                one[0] = Range { low: one[0].low, high: high[0].low };
+            }
+            for r in one { ranges.push(r); }
+        }
+        if !self.more() { return self.fail("missing ]"); }
+        self.at += 1;
+        self.add_set(not, ranges)
+    }
+}
+
+// ---- the program ----
+
+// op: 0 a character of set x, 1 go to x, 2 try x and then y, 3 store the position in slot x,
+// 4 assertion x, 5 a match
+struct Step { op: u8, x: u64, y: u64 }
+
+struct Builder { nodes: Vec<Node>, steps: Vec<Step>, full: bool }
+
+impl Builder {
+    fn put(&mut self, op: u8, x: u64, y: u64) -> u64 {
+        if self.steps.len() >= max_program() { self.full = true; return 0; }
+        self.steps.push(Step { op: op, x: x, y: y });
+        self.steps.len() - 1
+    }
+
+    fn node(&mut self, at: u64) {
+        if self.full { return; }
+        let n = self.nodes[at];
+        if n.kind == 1 { self.put(0, n.n, 0); }
+        else if n.kind == 2 { for k in n.kids { self.node(k); } }
+        else if n.kind == 3 { self.either(n.kids); }
+        else if n.kind == 4 { self.repeat(n); }
+        else if n.kind == 5 {
+            if n.n > 0 { self.put(3, n.n * 2, 0); }
+            self.node(n.kids[0]);
+            if n.n > 0 { self.put(3, n.n * 2 + 1, 0); }
+        }
+        else if n.kind == 6 { self.put(4, n.n, 0); }
+    }
+
+    fn either(&mut self, kids: Vec<u64>) {
+        let mut ends: Vec<u64> = Vec.new();
+        for i in 0..kids.len() {
+            if i + 1 == kids.len() { self.node(kids[i]); }
+            else {
+                let split = self.put(2, 0, 0);
+                self.node(kids[i]);
+                ends.push(self.put(1, 0, 0));
+                if self.full { return; }
+                self.steps[split] = Step { op: 2, x: split + 1, y: self.steps.len() };
+            }
+        }
+        if self.full { return; }
+        for e in ends { self.steps[e] = Step { op: 1, x: self.steps.len(), y: 0 }; }
+    }
+
+    fn fork(&mut self, at: u64, inside: u64, after: u64, greedy: bool) {
+        if self.full { return; }
+        if greedy { self.steps[at] = Step { op: 2, x: inside, y: after }; }
+        else { self.steps[at] = Step { op: 2, x: after, y: inside }; }
+    }
+
+    fn repeat(&mut self, n: Node) {
+        if n.max == 0 {
+            // The test comes after the body, so that a body that matches nothing
+            // leaves the loop, as it does in an engine with backtracking.
+            let skip = self.steps.len();
+            if n.min == 0 { self.put(2, 0, 0); }
+            let mut body = self.steps.len();
+            self.node(n.kids[0]);
+            for _ in 1..n.min { body = self.steps.len(); self.node(n.kids[0]); if self.full { return; } }
+            let split = self.put(2, 0, 0);
+            let after = self.steps.len();
+            self.fork(split, body, after, n.greedy);
+            if n.min == 0 { self.fork(skip, skip + 1, after, n.greedy); }
+            return;
+        }
+        for _ in 0..n.min { self.node(n.kids[0]); if self.full { return; } }
+        let mut splits: Vec<u64> = Vec.new();
+        for _ in n.min..n.max {
+            splits.push(self.put(2, 0, 0));
+            self.node(n.kids[0]);
+            if self.full { return; }
+        }
+        let after = self.steps.len();
+        for s in splits { self.fork(s, s + 1, after, n.greedy); }
+    }
+}
+
+pub struct Regex {
+    steps: Vec<Step>,
+    sets: Vec<Chars>,
+    groups: u64,
+}
+
+// Prepare a pattern. The error says what is wrong and where.
+pub fn compile(pattern: String) -> Result<Regex, String> {
+    let mut p = Parser {
+        src: text.chars(pattern), at: 0, depth: 0, groups: 0, fold: false, nodes: Vec.new(), sets: Vec.new(),
+        error: String.new(),
+    };
+    if text.starts_with(pattern, String.from("(?i)")) { p.fold = true; p.at = 4; }
+    let root = p.alternatives();
+    if !p.failed() && p.more() { p.fail("unexpected )"); }
+    if p.failed() { return Result.Err(p.error); }
+    let mut b = Builder { nodes: p.nodes, steps: Vec.new(), full: false };
+    b.put(3, 0, 0);
+    b.node(root);
+    b.put(3, 1, 0);
+    b.put(5, 0, 0);
+    if b.full { return Result.Err(String.from("the pattern is too large")); }
+    Result.Ok(Regex { steps: b.steps, sets: p.sets, groups: p.groups })
+}
+
+// `text` with a backslash before every character that means something in a
+// pattern, to look for it as it is written.
+pub fn escape(literal: String) -> String {
+    let special = String.from("\\.+*?()[]\{\}^$|");
+    let mut out = String.new();
+    for c in text.chars(literal) {
+        let mut one = String.new();
+        one.push(c);
+        if text.contains(special, one) { out.push('\\'); }
+        out.push(c);
+    }
+    out
+}
+
+// ---- matching ----
+
+pub struct Match {
+    // Byte positions in the text that was searched.
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+    groups: Vec<Option<String>>,
+}
+
+impl Match {
+    // Group `n`, counted by opening parentheses from 1; 0 is the whole match.
+    // `None` when the group took no part, or there is no such group.
+    pub fn group(&self, n: u64) -> Option<String> {
+        if n == 0 { return Option.Some(self.text); }
+        if n > self.groups.len() { return Option.None; }
+        self.groups[n - 1]
+    }
+
+    // The same with an empty text in place of `None`.
+    pub fn group_or_empty(&self, n: u64) -> String {
+        match self.group(n) { Option.Some(s) => s, Option.None => String.new() }
+    }
+}
+
+// The text as code points, and the byte position of each and of the end.
+struct Subject { codes: Vec<u32>, at: Vec<u64> }
+
+fn subject(s: String) -> Subject {
+    let mut codes: Vec<u32> = Vec.new();
+    let mut at: Vec<u64> = Vec.new();
+    let mut i: u64 = 0;
+    let n = s.len();
+    while i < n {
+        let b = s.byte(i) as u32;
+        let mut size: u64 = 1;
+        let mut code = b;
+        if b >= 240 { size = 4; code = b - 240; }
+        else if b >= 224 { size = 3; code = b - 224; }
+        else if b >= 192 { size = 2; code = b - 192; }
+        for k in 1..size { code = code * 64 + (s.byte(i + k) as u32 - 128); }
+        codes.push(code);
+        at.push(i);
+        i += size;
+    }
+    at.push(n);
+    Subject { codes: codes, at: at }
+}
+
+fn is_word(c: u32) -> bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || c == 95 || (c >= 97 && c <= 122) }
+
+fn holds(kind: u64, codes: Vec<u32>, i: u64) -> bool {
+    if kind == 0 { return i == 0; }
+    if kind == 1 { return i == codes.len(); }
+    let before = i > 0 && is_word(codes[i - 1]);
+    let after = i < codes.len() && is_word(codes[i]);
+    if kind == 2 { before != after } else { before == after }
+}
+
+fn in_set(set: Chars, c: u32) -> bool {
+    for r in set.ranges { if c >= r.low && c <= r.high { return !set.not; } }
+    set.not
+}
+
+// Two lists of places in the program, each with the slots that led there. Side
+// `s` of the lists starts at `s * steps`.
+struct Machine {
+    list: Vec<u64>,
+    count: [u64; 2],
+    slots: Vec<i64>,
+    width: u64,
+    size: u64,
+    seen: Vec<u64>,
+    round: u64,
+    now: Vec<i64>,
+    // Work still to do in `follow`: a place, or a slot to put back.
+    todo: Vec<u64>,
+    old: Vec<i64>,
+}
+
+impl Regex {
+    fn machine(&self) -> Machine {
+        let size = self.steps.len();
+        let width = (self.groups + 1) * 2;
+        let mut m = Machine {
+            list: Vec.new(), count: [0, 0], slots: Vec.new(), width: width, size: size, seen: Vec.new(), round: 0,
+            now: Vec.new(), todo: Vec.new(), old: Vec.new(),
+        };
+        for _ in 0..size { m.seen.push(0); }
+        for _ in 0..size * 2 { m.list.push(0); }
+        for _ in 0..size * 2 * width { m.slots.push(-1); }
+        for _ in 0..width { m.now.push(-1); }
+        m
+    }
+
+    // The slots of the first match at or after `from`, or an empty list.
+    fn run(&self, t: Subject, from: u64) -> Vec<i64> {
+        let mut m = self.machine();
+        let mut best: Vec<i64> = Vec.new();
+        let mut i = from;
+        let mut side: u64 = 0;
+        m.round = 1;
+        loop {
+            if best.len() == 0 {
+                for k in 0..m.width { m.now[k] = -1; }
+                m.follow(self.steps, t, 0, i, side);
+            }
+            if m.count[side] == 0 && (best.len() > 0 || i >= t.codes.len()) { return best; }
+            let other = 1 - side;
+            m.count[other] = 0;
+            m.round += 1;
+            let mut k: u64 = 0;
+            while k < m.count[side] {
+                let pc = m.list[side * m.size + k];
+                let base = (side * m.size + pc) * m.width;
+                let step = self.steps[pc];
+                if step.op == 5 {
+                    // The ones after it in the list are less preferred.
+                    best = Vec.new();
+                    for w in 0..m.width { best.push(m.slots[base + w]); }
+                    k = m.count[side];
+                } else {
+                    if i < t.codes.len() && in_set(self.sets[step.x], t.codes[i]) {
+                        for w in 0..m.width { m.now[w] = m.slots[base + w]; }
+                        m.follow(self.steps, t, pc + 1, i + 1, other);
+                    }
+                    k += 1;
+                }
+            }
+            if i >= t.codes.len() { return best; }
+            side = other;
+            i += 1;
+        }
+    }
+
+    fn found(&self, source: String, slots: Vec<i64>) -> Match {
+        let mut groups: Vec<Option<String>> = Vec.new();
+        for g in 1..self.groups + 1 {
+            let a = slots[g * 2];
+            let b = slots[g * 2 + 1];
+            if a < 0 || b < 0 { groups.push(Option.None); }
+            else { groups.push(Option.Some(source.slice(a as u64, b as u64))); }
+        }
+        let a = slots[0] as u64;
+        let b = slots[1] as u64;
+        Match { start: a, end: b, text: source.slice(a, b), groups: groups }
+    }
+
+    pub fn is_match(&self, s: String) -> bool { self.run(subject(s), 0).len() > 0 }
+
+    // The first match.
+    pub fn find(&self, s: String) -> Option<Match> {
+        let slots = self.run(subject(s), 0);
+        if slots.len() == 0 { return Option.None; }
+        Option.Some(self.found(s, slots))
+    }
+
+    // Every match from left to right, without overlaps.
+    pub fn find_all(&self, s: String) -> Vec<Match> {
+        let t = subject(s);
+        let mut out: Vec<Match> = Vec.new();
+        let mut i: u64 = 0;
+        while i <= t.codes.len() {
+            let slots = self.run(t, i);
+            if slots.len() == 0 { return out; }
+            let m = self.found(s, slots);
+            while t.at[i] < m.end { i += 1; }
+            // An empty match must not be found again.
+            if m.start == m.end { i += 1; }
+            out.push(m);
+        }
+        out
+    }
+
+    // Every match replaced. `$0` to `$9` in `with` stand for groups and `$$` for
+    // a dollar sign.
+    pub fn replace_all(&self, s: String, with: String) -> String {
+        let parts = text.chars(with);
+        let mut out = String.new();
+        let mut from: u64 = 0;
+        for m in self.find_all(s) {
+            out.push_str(s.slice(from, m.start));
+            let mut i: u64 = 0;
+            while i < parts.len() {
+                let c = parts[i];
+                i += 1;
+                if c == '$' && i < parts.len() && parts[i] == '$' { out.push('$'); i += 1; }
+                else if c == '$' && i < parts.len() && parts[i] as u32 >= 48 && parts[i] as u32 <= 57 {
+                    out.push_str(m.group_or_empty((parts[i] as u32 - 48) as u64));
+                    i += 1;
+                } else { out.push(c); }
+            }
+            from = m.end;
+        }
+        out.push_str(s.slice(from, s.len()));
+        out
+    }
+
+    // The texts between the matches.
+    pub fn split(&self, s: String) -> Vec<String> {
+        let mut out: Vec<String> = Vec.new();
+        let mut from: u64 = 0;
+        for m in self.find_all(s) {
+            if m.end > m.start {
+                out.push(s.slice(from, m.start));
+                from = m.end;
+            }
+        }
+        out.push(s.slice(from, s.len()));
+        out
+    }
+}
+
+impl Machine {
+    // Add place `pc` to a list, and every place that can be reached from it
+    // without reading a character, the preferred ones first.
+    fn follow(&mut self, steps: Vec<Step>, t: Subject, pc: u64, i: u64, side: u64) {
+        self.todo.push(pc);
+        self.old.push(0);
+        while self.todo.len() > 0 {
+            let at = self.todo.pop();
+            let old = self.old.pop();
+            if at >= self.size { self.now[at - self.size] = old; }
+            else if self.seen[at] != self.round {
+                self.seen[at] = self.round;
+                let step = steps[at];
+                if step.op == 1 { self.todo.push(step.x); self.old.push(0); }
+                else if step.op == 2 {
+                    self.todo.push(step.y);
+                    self.old.push(0);
+                    self.todo.push(step.x);
+                    self.old.push(0);
+                }
+                else if step.op == 3 {
+                    self.todo.push(self.size + step.x);
+                    self.old.push(self.now[step.x]);
+                    self.now[step.x] = t.at[i] as i64;
+                    self.todo.push(at + 1);
+                    self.old.push(0);
+                }
+                else if step.op == 4 {
+                    if holds(step.x, t.codes, i) { self.todo.push(at + 1); self.old.push(0); }
+                }
+                else {
+                    self.list[side * self.size + self.count[side]] = at;
+                    self.count[side] += 1;
+                    let base = (side * self.size + at) * self.width;
+                    for w in 0..self.width { self.slots[base + w] = self.now[w]; }
+                }
+            }
+        }
+    }
+}

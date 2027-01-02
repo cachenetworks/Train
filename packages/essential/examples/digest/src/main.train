@@ -1,0 +1,11 @@
+board digest;
+board bytes;
+
+depart {
+    say(digest.sha256_hex(String.from("abc")));
+    let key = bytes.of(String.from("key"));
+    let signature = digest.hmac_sha256(key, bytes.of(String.from("message")));
+    say(bytes.hex(signature));
+    let given = bytes.from_hex(String.from("6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a"));
+    if given.ok && digest.same(signature, given.bytes) { say("the signature is right"); }
+}
