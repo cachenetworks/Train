@@ -8,19 +8,16 @@ file through crates/train-cli/tests/depot_server.rs.
 import io
 import json
 import os
-import re
 import socket
 import sys
 import tarfile
 import tempfile
 import threading
-import time
 import unittest
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import depot_server  # noqa: E402
-import depot_web  # noqa: E402
 
 API = "/depot/api/v1"
 PASSWORD = "a long password 1"
@@ -66,12 +63,11 @@ class Case(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.clock = Clock()
         self.depot = depot_server.Depot(self.dir.name, token_limit=1000, publish_limit=1000, clock=self.clock, account_limit=1000)
-        self.jar = {}
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def call(self, method, path, body=b"", token=None, headers=None, web=False, ip="10.0.0.1"):
+    def call(self, method, path, body=b"", token=None, headers=None, ip="10.0.0.1"):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
@@ -80,8 +76,7 @@ class Case(unittest.TestCase):
         if token:
             sent["Authorization"] = "Bearer " + token
         sent.update(headers or {})
-        responder = depot_web.handle if web else depot_server.handle
-        status, out, data = responder(method, path if web else API + path, sent, io.BytesIO(body), client_ip=ip, depot=self.depot)
+        status, out, data = depot_server.handle(method, API + path, sent, io.BytesIO(body), client_ip=ip, depot=self.depot)
         if out["Content-Type"].startswith("application/json"):
             return status, json.loads(data)
         return status, data
@@ -304,117 +299,6 @@ class Packages(Case):
         status, reply = self.call("PUT", "/geo/1.0.0", data, alice)
         self.assertEqual(status, 400)
         self.assertIn("set twice", reply["error"])
-
-
-class Markdown(unittest.TestCase):
-    def test_html_and_unsafe_links_are_not_passed_through(self):
-        text = "# T\n<script>alert(1)</script> <img src=x onerror=y>\n[a](javascript:alert(1)) [b](data:text/html,x)\n" \
-               '[c](https://ok.example/"onmouseover="x) `<i>` ![p](https://e.example/p.png)\n```\n</code><script>\n```\n'
-        out = depot_web.render_markdown(text)
-        self.assertNotIn("<script", out)
-        self.assertNotIn("<img", out)
-        self.assertNotIn("<i>", out)
-        self.assertNotIn('href="javascript', out)
-        self.assertNotIn('href="data', out)
-        for href in re.findall(r'href="([^"]*)"', out):
-            self.assertRegex(href, r"^(https?://|mailto:|#)")
-        self.assertNotIn('onmouseover="x', out.replace("&quot;", ""))
-
-    def test_common_markdown(self):
-        out = depot_web.render_markdown("## Use\n\n- a\n- **b**\n\n1. x\n\n| h |\n|---|\n| c |\n\n> q\n\ntext `code` *em*\n")
-        for piece in ['<h3 id="use">Use</h3>', "<ul><li>a</li><li><strong>b</strong></li></ul>", "<ol><li>x</li></ol>",
-                      "<th>h</th>", "<td>c</td>", "<blockquote><p>q</p></blockquote>", "<code>code</code>", "<em>em</em>"]:
-            self.assertIn(piece, out)
-
-
-    def test_hostile_text_takes_linear_time(self):
-        # Each of these took minutes or longer when the patterns could backtrack.
-        size = depot_server.MAX_README_BYTES
-        hostile = ["# a" + " " * size + "x", "```" + " " * size + "!", "a|b\n-" + " " * size + "x", "**a " * (size // 4),
-                   "*a " * (size // 3), " __a" * (size // 4), " _a" * (size // 3), "~~a " * (size // 4),
-                   ('[a](b "' + "x" * 20) * (size // 27), "[" * size]
-        for text in hostile:
-            start = time.process_time()
-            depot_web.render_markdown(text)
-            self.assertLess(time.process_time() - start, 20, text[:12])
-
-    def test_headings_and_tables_keep_their_forms(self):
-        out = depot_web.render_markdown("# A b ##  \n\n##\tC#\n\na|b\n:-: | --\n1|2\n\n``x ` y``\n\nc|d\n- | x\n")
-        for piece in ['<h2 id="a-b">A b</h2>', '<h3 id="c">C</h3>', "<th>a</th><th>b</th>", "<td>1</td><td>2</td>", "<code>x ` y</code>"]:
-            self.assertIn(piece, out)
-        self.assertEqual(out.count("<table>"), 1)
-
-
-class Website(Case):
-    def page(self, method, path, form=None, cookie=True):
-        headers = {}
-        body = b""
-        if form is not None:
-            body = urllib.parse.urlencode(form).encode()
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-        if cookie and self.jar:
-            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
-        status, out, data = depot_web.handle(method, "/depot" + path, {**headers, "Content-Length": str(len(body))},
-                                             io.BytesIO(body), client_ip="10.0.0.2", depot=self.depot)
-        if "Set-Cookie" in out:
-            name, _, value = out["Set-Cookie"].split(";")[0].partition("=")
-            self.jar[name] = value
-        return status, out, data.decode("utf-8")
-
-    def csrf(self, path="/account"):
-        return re.search(r'name="csrf" value="([^"]+)"', self.page("GET", path)[2]).group(1)
-
-    def test_pages_escape_package_text(self):
-        token = self.account("alice")
-        self.publish(token, "geo", "1.0.0", 'description: "<script>x</script>"', {"src/a.train": "let s = \"<b>\";\n"})
-        self.call("PUT", "/geo/1.0.0/readme", "# Geo\n<script>alert(1)</script>\n", token)
-        for path in ["/", "/search?q=geo", "/search?q=%3Cscript%3E", "/p/geo", "/p/geo/1.0.0?tab=files", "/p/geo?tab=versions",
-                     "/p/geo?tab=dependencies", "/p/geo/1.0.0/file/src/a.train", "/u/alice", "/help", "/account"]:
-            status, out, text = self.page("GET", path)
-            self.assertEqual(status, 200, path)
-            self.assertNotIn("<script>", text, path)
-            self.assertIn("default-src 'none'", out["Content-Security-Policy"])
-        for path in ["/p/nope", "/p/geo/9.9.9", "/p/geo/1.0.0/file/src/zzz.train", "/u/nobody", "/x", "/p/geo/1.0.0/file/..%2f..%2fetc"]:
-            self.assertEqual(self.page("GET", path)[0], 404, path)
-        self.assertEqual(self.page("GET", "/static/depot.css")[0], 200)
-
-    def test_sign_up_tokens_and_management(self):
-        status, out, _ = self.page("POST", "/account/register", {"name": "alice", "password": PASSWORD, "again": PASSWORD})
-        self.assertEqual(status, 303)
-        self.assertIn("HttpOnly", out["Set-Cookie"])
-        self.assertIn("SameSite=Strict", out["Set-Cookie"])
-        self.assertIn("Signed in", self.page("GET", "/account")[2])
-        csrf = self.csrf()
-        self.assertEqual(self.page("POST", "/account/token", {"csrf": "wrong", "name": "laptop", "days": "30"})[0], 403)
-        self.assertEqual(self.page("POST", "/account/token", {"csrf": csrf, "name": "laptop", "days": "30"}, cookie=False)[0], 303)
-        text = self.page("POST", "/account/token", {"csrf": csrf, "name": "laptop", "days": "30"})[2]
-        token = re.search(r"trn_[A-Za-z0-9_-]+", text).group(0)
-        self.assertEqual(self.publish(token, "geo", "1.0.0")[0], 201)
-        self.assertNotIn(token, self.page("GET", "/account")[2])
-        self.account("bob")
-        manage = {"csrf": csrf, "do": "add-owner", "account": "bob"}
-        self.assertEqual(self.page("POST", "/p/geo/manage", manage)[0], 303)
-        self.assertEqual(self.page("POST", "/p/geo/manage", {"csrf": csrf, "do": "yank", "version": "1.0.0"})[0], 303)
-        self.assertTrue(self.call("GET", "/geo/index")[1]["versions"][0]["yanked"])
-        self.assertEqual(self.call("GET", "/geo/owners")[1]["owners"], ["alice", "bob"])
-        token_id = self.depot.list_tokens("alice")[0]["id"]
-        self.assertEqual(self.page("POST", "/account/revoke", {"csrf": csrf, "id": token_id})[0], 303)
-        self.assertEqual(self.publish(token, "geo", "1.0.1")[0], 401)
-        change = {"csrf": csrf, "old": PASSWORD, "new": "a brand new password", "again": "a brand new password"}
-        self.assertEqual(self.page("POST", "/account/password", change)[0], 303)
-        self.assertEqual(self.page("POST", "/account/logout", {"csrf": csrf})[0], 303)
-        self.assertIn("Create an account", self.page("GET", "/account")[2])
-        self.assertEqual(self.page("POST", "/account/login", {"name": "alice", "password": PASSWORD})[0], 401)
-        self.assertEqual(self.page("POST", "/account/login", {"name": "alice", "password": "a brand new password"})[0], 303)
-
-    def test_strangers_cannot_manage(self):
-        token = self.account("alice")
-        self.publish(token, "geo", "1.0.0")
-        self.page("POST", "/account/register", {"name": "mallory", "password": PASSWORD, "again": PASSWORD})
-        csrf = self.csrf()
-        self.assertNotIn("Manage", self.page("GET", "/p/geo")[2])
-        self.assertEqual(self.page("POST", "/p/geo/manage", {"csrf": csrf, "do": "yank", "version": "1.0.0"})[0], 403)
-        self.assertFalse(self.call("GET", "/geo/index")[1]["versions"][0]["yanked"])
 
 
 if __name__ == "__main__":

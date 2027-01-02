@@ -266,9 +266,13 @@ structured native worker groups, typed signals and unsafe scalar C imports.
 Native objects and static archives can be linked via `trainc --link PATH`
 or the `native` section of `manifest.freight`.
 See [RFC 0002](docs/rfcs/0002-advanced-language.md) for the supported subset.
-First-class references, escaping closures and general futures remain *Proposed*.
+Closures can also be stored, passed and returned as [function values](docs/SPECIFICATION.md#function-values).
+First-class references and general futures remain *Proposed*.
 
 ## Documentation
+
+**[Start here: guides, how-tos and reference](docs/README.md)**, also at
+https://trainlang.xyz/docs/.
 
 - [Language specification](docs/SPECIFICATION.md) · [Grammar](docs/GRAMMAR.md) · [Diagnostic codes](docs/diagnostics/CODES.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Compiler intrinsics](docs/INTRINSICS.md) · [Railway](docs/RAILWAY.md) · [Decisions](DECISIONS.md) · [File types](docs/FILE_TYPES.md)
@@ -281,7 +285,7 @@ Locomotive (compiler, `trainc`), Freight (package manager), Depot (registry),
 Signal (LSP), Conductor (debugger), Rail (formatter), Inspector (linter),
 Speedometer (profiler), Ticket (tests), Manual (docs), Junction (toolchain
 manager), Railway (standard library), Platform (REPL), Trainyard (playground).
-Only Locomotive, the `train` CLI and Ticket's basic runner exist today.
+All of them exist. Junction is part of the Rust tools only.
 
 ## License
 

@@ -5,6 +5,16 @@ minor versions may contain breaking changes.
 
 ## [Unreleased]
 
+- Documentation: guides for every part of the language, a cookbook, a command
+  reference and troubleshooting (docs/README.md, docs/guide/). The test suite runs
+  their examples and compares what they print (D-129).
+- The registry at trainlang.xyz scans every package when it is published and
+  refuses one with clear signs of a token grabber or other malware. Milder
+  findings, and what a package can do, are on its Security tab and in the `scan`
+  field of the API (docs/FREIGHT.md).
+- The website of the Depot (`scripts/depot_web.py`) is no longer in this
+  repository (D-130). The reference registry server stays.
+
 ## [2.5.13] - 2027-01-01
 
 - Avoid deep copies of eligible immutable arguments inside Train calls.

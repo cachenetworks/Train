@@ -23,6 +23,9 @@ and 2.0.0 "Autonomous Locomotive" (2026-12-21). Released for
 Linux x86-64, Windows x86-64 and macOS (arm64, x86-64); archives are built
 by `scripts/package_selfhost.py` (workflow `release.yml`).
 
+**Since 2.5.13, not in a release:** the guides in [docs/](docs/README.md) (D-129).
+The website's code moved out of this repository (D-130).
+
 ## Self-hosting status (2026-12-21)
 
 Done and measured (Linux x86-64, Arch, clang 23): `trainself` bootstraps from
@@ -393,11 +396,11 @@ See the [bootstrap instructions](bootstrap/README.md).
 - The registry is complete and live at https://trainlang.xyz/depot/:
   accounts with hashed passwords, expiring and revocable tokens, shared
   ownership, yanking, search, download counts, package metadata and READMEs,
-  operator take-down commands, and a website over all of it
-  (`scripts/depot_server.py`, `scripts/depot_web.py`).
+  operator take-down commands (`scripts/depot_server.py`), and a website over all
+  of it, which is kept elsewhere (D-130).
 - Both `train` tools have `add`, `search`, `yank`, `owner` and `logout`,
   send the README on publish and skip yanked versions when resolving.
-- Tests: `scripts/depot_test.py` (16 tests of the server and the website,
+- Tests: `scripts/depot_test.py` (the tests of the server,
   run by `cargo test` through `depot_server.rs`), `registry.rs` (8 tests of
   the Rust client against the server) and, in `selfhost_train_tool.rs`,
   `registry_publish_login_and_install_like_the_rust_tool` and

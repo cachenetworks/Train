@@ -249,6 +249,26 @@ twice, path dependencies, native inputs other than system libraries, a dependenc
 `1.2.3` or `^1.2`, and metadata that breaks the rules under
 [Publishing](#publishing).
 
+### Security scan
+
+The registry at trainlang.xyz reads the source of every new version before it
+stores it. Nothing in a package runs when it is installed, so the scan looks for
+code that would do harm once a program uses it:
+
+| Level | What it is about | Effect |
+|-------|------------------|--------|
+| `danger` | Stealing logins, tokens, keys or wallets; a real webhook address, token or private key in the source; downloading and running scripts; cryptocurrency miners; starting at login; spying on the user; source that is written to mislead its reader | The publish is refused with `400`, naming the file and line |
+| `caution` | Running programs, loading code, hidden or unusual addresses, reading environment variables that usually hold secrets | Published, and shown on the package page |
+
+The result is in the `scan` field of `GET /<name>`, with what the package can do
+(use the network, read files, run programs, call C code) judged by its own source
+and its direct dependencies.
+
+The scan can miss malware, so a clean result is not a promise that a package is
+safe. If your package is refused by mistake, open an
+[issue](https://github.com/cachenetworks/Train/issues). The rules are not
+published, and the reference server below does not scan.
+
 ### Archive format
 
 A package archive is an uncompressed POSIX ustar file. It holds
@@ -285,13 +305,10 @@ Packages already in the local Depot are used without contacting the registry.
 ## Reference server
 
 `scripts/depot_server.py` implements the protocol with the Python 3 standard
-library, and `scripts/depot_web.py` adds the website on top of it (package
-pages, search, accounts; it serves the API too). trainlang.xyz runs
-`depot_web.py` as a separate service. Run either with:
+library. trainlang.xyz adds its website to it, which is not part of this repository.
 
 ```text
-python scripts/depot_web.py --host 127.0.0.1 --port 8080 --data-dir ./depot-data
-python scripts/depot_server.py --host 127.0.0.1 --port 8080 --data-dir ./depot-data   # API only
+python scripts/depot_server.py --host 127.0.0.1 --port 8080 --data-dir ./depot-data
 ```
 
 Configuration (environment variables; `--data-dir` overrides the storage
@@ -304,8 +321,6 @@ directory):
 | `DEPOT_RATE_PUBLISH_PER_MINUTE` | `20` | Publish attempts per client per minute, counted before authentication |
 | `DEPOT_RATE_ACCOUNTS_PER_HOUR` | `5` | Accounts created per client per hour |
 | `DEPOT_CLIENT_IP_HEADER` | unset | Header a trusted reverse proxy sets to the client address (for example `X-Real-IP`). Unset, the TCP peer address is used |
-| `DEPOT_SECURE_COOKIES` | unset | Set to `1` when the website is served over HTTPS (`depot_web.py`) |
-| `DEPOT_SITE_URL` | `https://trainlang.xyz` | Public address shown in examples (`depot_web.py`) |
 
 Sign-in attempts are limited to 10 per minute per client and per account, and
 other changes (yank, owners, token revocation) to 60 per minute per client.
@@ -340,18 +355,10 @@ its number cannot be published again. `remove-package` does that for every
 version and keeps the name unavailable. They are for content that must not
 stay online; owners use `train yank`.
 
-The website renders every page on the server, without inline script or
-style, and sends a Content-Security-Policy that allows only its own style
-sheet and script. README files are Markdown: all HTML in them is shown as
-text, and links are made only to `http`, `https` and `mailto` addresses.
-Signing in sets a session cookie (`HttpOnly`, `SameSite=Strict`), every
-form that changes something carries the session's CSRF token, and sessions
-are kept in memory, so a restart signs everyone out.
-
 To mount it in another `http.server` handler:
 
 ```python
-from depot_web import handle        # or depot_server.handle for the API alone
+from depot_server import handle
 
 status, headers, body = handle(self.command, self.path, self.headers,
                                self.rfile, client_ip=self.client_address[0])
@@ -362,9 +369,8 @@ optional `depot=` argument, a `Depot` instance, for a custom data directory or
 limits. Writes take a lock inside the process and, on Unix, a file lock on
 the data directory, so the operator commands can run beside a server; on
 Windows run one process per data directory. Serve it over HTTPS behind a
-reverse proxy that passes the `Cookie` request header and the `Set-Cookie`
-and `Location` response headers, and name the proxy's client-address header
-in `DEPOT_CLIENT_IP_HEADER`.
+reverse proxy, and name the proxy's client-address header in
+`DEPOT_CLIENT_IP_HEADER`.
 
 ## Package signing
 

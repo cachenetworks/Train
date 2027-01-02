@@ -22,8 +22,8 @@ paths are under /depot/api/v1:
     PUT    /<name>/owners/<account>     add an owner (Bearer, an owner)
     DELETE /<name>/owners/<account>     remove an owner (Bearer, an owner)
 
-The HTML pages of the registry (package pages, search, accounts) are in
-scripts/depot_web.py, which serves this API as well.
+The HTML pages of trainlang.xyz (package pages, search, accounts) are not part
+of this repository.
 
 Mounting inside another stdlib http.server handler:
 

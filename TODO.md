@@ -13,6 +13,8 @@ Tick a task only when it is implemented **and** covered by passing tests.
 - [x] Configure CI (Linux + Windows)
 - [x] Configure automated testing
 - [x] Create initial documentation
+- [x] Guides, cookbook and command reference with tested examples ([docs/README.md](docs/README.md), D-129)
+- [ ] Let a ticket with `test_` functions leave out its empty `depart {}` (`train test` reports T0012)
 - [x] Establish semantic versioning (CHANGELOG)
 
 ## Phase 1 — Frontend
@@ -128,7 +130,7 @@ See [RFC 0002](docs/rfcs/0002-advanced-language.md) and
 - [x] Depot registry (directory registry: `train publish`, version requirements, lock pinning; no HTTP server)
 - [x] Remote Depot: protocol, `train login`, publish and fetch over HTTPS, reference server (`scripts/depot_server.py`), tests
   - Registry deployment and package signing are tracked under [Needs the project owner](#needs-the-project-owner).
-- [x] Depot completed (D-099): accounts, expiring and revocable tokens, owners, yanking, search, download counts, package metadata and READMEs, operator take-down, the registry website (`scripts/depot_web.py`), and `train add`, `search`, `yank`, `owner`, `logout` in both tools
+- [x] Depot completed (D-099): accounts, expiring and revocable tokens, owners, yanking, search, download counts, package metadata and READMEs, operator take-down, the registry website (kept elsewhere, D-130), and `train add`, `search`, `yank`, `owner`, `logout` in both tools
 - [x] Platform variants of a carriage (`NAME.windows.carriage`), the same C import in several carriages, `ws2_32` on Windows links (D-101 to D-103, 2.2.0)
 - [x] The Depot's system packages on Windows (`libc` variant; tickets pass under Wine)
 - [ ] Run the Depot packages on macOS and on a real Windows machine (a CI job that installs them from the Depot)

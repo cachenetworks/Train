@@ -1,10 +1,10 @@
 //! Runs the registry server's own tests (scripts/depot_test.py): accounts,
-//! tokens, publishing rules, yanking, owners, search and the website.
+//! tokens, publishing rules, yanking, owners and search.
 use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
-fn depot_server_and_website_tests_pass() {
+fn depot_server_tests_pass() {
     let python = ["python3", "python"].into_iter().find(|p| {
         Command::new(p).arg("--version").output().is_ok_and(|o| {
             o.status.success()
